@@ -423,6 +423,25 @@ static bool ui_mods_relative_file(const std::wstring &path)
     return ui_mods_relative_path(path, L'/');
 }
 
+/* Allow only safe non-executable text and asset extensions through ShellExecuteW. */
+static bool ui_mods_allowed_open_extension(const std::wstring &rel)
+{
+    size_t slash = rel.find_last_of(L'/');
+    size_t name_start = (slash == std::wstring::npos) ? 0 : slash + 1;
+    size_t dot = rel.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot <= name_start || dot + 1 >= rel.size()) return false;
+    std::wstring ext = rel.substr(dot);
+    static const wchar_t *const kAllowed[] = {
+        L".json", L".decl", L".lua", L".txt", L".md", L".cfg",
+        L".png", L".jpg", L".jpeg", L".webp", L".tga", L".dds",
+        L".wav", L".ogg", L".glb", L".gltf", L".lwo", L".bimage", L".wem"
+    };
+    for (const wchar_t *ok_ext : kAllowed) {
+        if (_wcsicmp(ext.c_str(), ok_ext) == 0) return true;
+    }
+    return false;
+}
+
 /* Open in editor (the Files view): one file of a mod folder, "<folder>\t<path below it>", in the
  * program Windows opens it with; a kind with none (a .decl) gets Windows' own Open with dialog. */
 void ui_mods_open_file(const std::wstring &arg)
@@ -434,6 +453,10 @@ void ui_mods_open_file(const std::wstring &arg)
     bool ok = false;
     if (!ui_mods_relative_folder(folder) || !ui_mods_relative_file(rel)) {
         ui_mods_post_result(L"openFile", false, L"That file is not inside a mod folder.", nullptr);
+        return;
+    }
+    if (!ui_mods_allowed_open_extension(rel)) {
+        ui_mods_post_result(L"openFile", false, L"For safety, Snapmap+ only opens text and asset files from the Files view. Open the mod folder in Explorer to view other files.", nullptr);
         return;
     }
     memset(&call, 0, sizeof call);

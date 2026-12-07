@@ -40,7 +40,7 @@ stay current.
   pinned hash or lockfile.
 - Release artifacts ship a `MANIFEST.sha256` and a build-provenance attestation; verify a download with
   `gh attestation verify <file> --repo doom-snapmap/snapmap-plus`.
-- Release binaries are not code-signed yet. The release workflow has a disabled signing step, placed before
-  the hashes and the attestation, for when a signing account exists.
+- Release binaries are not code-signed yet; verify downloads with the published `MANIFEST.sha256` and
+  GitHub build-provenance attestations instead.
 
 Thank you for helping keep Snapmap+ and its users safe.

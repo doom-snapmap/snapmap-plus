@@ -1406,7 +1406,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         else toast('This entity could not be saved: it may have been deleted. Select it again and retry.', 'err');
       }
     } else if (d.kind === 'reportResult') {
-      if (crashInFlight) {   // the crash dialog and the feedback dialog share the relay round-trip
+      var isCrash = (typeof d.isCrash === 'boolean') ? d.isCrash : crashInFlight;
+      if (isCrash) {
         crashSendDone(d);
       } else {
         reportSendDone();
@@ -1417,7 +1418,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         } else {
           // keep the dialog open with everything the user typed -- nothing is lost on a failed send
           toast(d.reason === 'tooLarge' ? 'The report is too long to send. Shorten the details and send again.'
-                                        : 'Could not reach the feedback service. Check your internet connection and send again.', 'err');
+                : d.reason === 'busy' ? 'Another report is already being sent. Wait a moment and try again.'
+                                      : 'Could not reach the feedback service. Check your internet connection and send again.', 'err');
         }
       }
     } else if (d.kind === 'crashPending') {
@@ -1830,11 +1832,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   declFocusOverlay.addEventListener('mousedown', function(e){
     if (e.target === declFocusOverlay) setDeclFocus(false);
   });
-  // Prevent native text drag/drop from moving selected declaration text (ordinary drag selection still works).
-  // The capture-phase handler lets only the Prefabs and Timelines tree drags through.
+  // Prevent native text drag/drop and OS file drops from triggering navigation or moving declaration text.
+  // The capture-phase handlers let only Prefabs and Timelines tree drags start, while always preventing
+  // default Chromium dragover/drop navigation.
   function inPrefabTree(t) { return !!(t && t.closest && t.closest('#prefabTree, #timelineList')); }
   document.addEventListener('dragstart', function(e){ if (!inPrefabTree(e.target)) e.preventDefault(); }, true);
-  document.addEventListener('drop',      function(e){ if (!inPrefabTree(e.target)) e.preventDefault(); }, true);
+  document.addEventListener('dragover',  function(e){
+    e.preventDefault();
+    if (!inPrefabTree(e.target) && e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  }, true);
+  document.addEventListener('drop',      function(e){ e.preventDefault(); }, true);
 
 
   // Camera Origin: fields track the live camera while unfocused; Lock pins the displayed coordinates;
@@ -2576,7 +2583,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else {
       // keep the dialog (and the pending record) -- nothing is lost on a failed send
       toast(d.reason === 'tooLarge' ? 'The crash report is too large to send. Untick Attach recent logs and send again.'
-                                    : 'Could not reach the feedback service. Check your internet connection and send again.', 'err');
+            : d.reason === 'busy' ? 'Another report is already being sent. Wait a moment and try again.'
+                                  : 'Could not reach the feedback service. Check your internet connection and send again.', 'err');
     }
   }
   function crashPopulate(rec, count){

@@ -46,8 +46,9 @@ You need 64-bit **Windows 10 or 11** and the tools below. Install them in this o
 |---|---|---|---|
 | 1 | **Git** | any recent | <https://git-scm.com/download/win> |
 | 2 | **Visual Studio 2022 Build Tools** | 2022 (v17) | <https://aka.ms/vs/17/release/vs_BuildTools.exe> |
-| 3 | **Go** | 1.26+ | <https://go.dev/dl/> |
-| 4 | **DOOM 2016** | Steam (app 379720) | required to actually run/test the mod |
+| 3 | **Node.js** | 22.13+ | <https://nodejs.org/> |
+| 4 | **Go** | 1.26+ | <https://go.dev/dl/> |
+| 5 | **DOOM 2016** | Steam (app 379720) | required to actually run/test the mod |
 
 The frontend renders in the Microsoft Edge **WebView2 runtime**, preinstalled on Windows 11 and on most
 Windows 10 (via Edge) — nothing to install to build or run. (Its SDK headers + static loader are fetched
@@ -57,6 +58,8 @@ from NuGet at build time; there is nothing else to install.)
 workload. That installs the MSVC x64 compiler (`cl.exe`) and the Windows 10/11 SDK the build needs. The build
 locates the toolchain with `vswhere`, requiring the `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`
 component — included in that workload. You do **not** need the full Visual Studio IDE; the Build Tools suffice.
+
+**Node.js** (22.13+) is required by `tests\run-tests.ps1` for the JavaScript test suites and the `tools/gen_*.js` generators.
 
 **Go** is only needed to build the installer (`snapmap-plus.exe`); you can skip it if you only touch the DLLs.
 
@@ -124,7 +127,7 @@ A release build stamps its tag into the DLLs: `build.ps1 -Version v1.2.3` passes
 Build the installer once, then deploy your fresh `dist/` into your own DOOM with its **local** mode:
 
 ```powershell
-cd installer ; go build -o snapmap-plus.exe . ; cd ..
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
 installer\snapmap-plus.exe install --local dist
 ```
 

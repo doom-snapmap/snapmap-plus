@@ -960,18 +960,31 @@ var SnapmapTypedInspector = (function () {
     var model = createModel(options.fields || [], options.values || {});
     var onChange = typeof options.onChange === 'function' ? options.onChange : null;
     var onDirtyChange = typeof options.onDirtyChange === 'function' ? options.onDirtyChange : null;
+    var onErrorChange = typeof options.onErrorChange === 'function' ? options.onErrorChange : null;
+    var onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null;
     var emptyText = typeof options.emptyText === 'string' ? options.emptyText : 'No properties to edit.';
     var showGroups = options.showGroups !== false;
     var showReset = options.showReset !== false;
     var layout = options.layout === 'settings' ? 'settings' : 'stacked';
     var rowsByKey = {};
     var lastDirty = model.isDirty();
+    var lastHasErrors = model.hasErrors();
 
-    function notifyDirty() {
-      var now = model.isDirty();
-      if (now !== lastDirty) {
-        lastDirty = now;
-        if (onDirtyChange) onDirtyChange(now, model);
+    function notifyState() {
+      var nowDirty = model.isDirty();
+      var nowErr = model.hasErrors();
+      var dirtyChanged = nowDirty !== lastDirty;
+      var errChanged = nowErr !== lastHasErrors;
+      if (dirtyChanged) {
+        lastDirty = nowDirty;
+        if (onDirtyChange) onDirtyChange(nowDirty, model);
+      }
+      if (errChanged) {
+        lastHasErrors = nowErr;
+        if (onErrorChange) onErrorChange(nowErr, model);
+      }
+      if ((dirtyChanged || errChanged) && onStateChange) {
+        onStateChange({ dirty: nowDirty, hasErrors: nowErr }, model);
       }
     }
 
@@ -1005,8 +1018,8 @@ var SnapmapTypedInspector = (function () {
       if (res.ok) {
         if (res.clamped && rowsByKey[key] && rowsByKey[key].sync) rowsByKey[key].sync(res.value);
         if (res.changed && onChange) onChange(key, res.value, model);
-        notifyDirty();
       }
+      notifyState();
       return res;
     }
 
@@ -1288,7 +1301,7 @@ var SnapmapTypedInspector = (function () {
               var res = model.resetField(fieldKey);
               applyControlValue(fieldKey);
               if (res.changed && onChange) onChange(fieldKey, res.value, model);
-              notifyDirty();
+              notifyState();
             });
           }(f.key));
         }
@@ -1342,7 +1355,7 @@ var SnapmapTypedInspector = (function () {
     function setState(nextFields, nextValues, resetBase) {
       model.load(nextFields, nextValues, resetBase);
       render();
-      notifyDirty();
+      notifyState();
     }
 
     function syncValues(nextValues) {
@@ -1354,13 +1367,13 @@ var SnapmapTypedInspector = (function () {
         model.setValue(f.key, nextValues[f.key], { clamp: true });
         applyControlValue(f.key);
       }
-      notifyDirty();
+      notifyState();
     }
 
     function refreshAll() {
       var fields = model.getFields();
       for (var i = 0; i < fields.length; i++) applyControlValue(fields[i].key);
-      notifyDirty();
+      notifyState();
     }
 
     function destroy() {

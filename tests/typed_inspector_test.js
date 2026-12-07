@@ -450,4 +450,45 @@ test('settings layout hides per-row Reset buttons, groups cards, and renders 2-o
   assert.strictEqual(segBtns[0].getAttribute('aria-pressed'), 'false');
 });
 
+test('onErrorChange and onStateChange fire on invalid input and when fixed back to original value', () => {
+  const doc = createFakeDom();
+  const host = doc.createElement('div');
+  const errEvents = [];
+  const stateEvents = [];
+  const view = inspector.mount(host, {
+    document: doc,
+    fields: [
+      { key: 'flag', label: 'Flag', type: 'bool', defaultValue: false },
+      { key: 'count', label: 'Count', type: 'int', min: 1, max: 10, defaultValue: 5 }
+    ],
+    values: { flag: false, count: 5 },
+    onErrorChange: (hasErr) => errEvents.push(hasErr),
+    onStateChange: (st) => stateEvents.push(st)
+  });
+
+  /* Dirty one field first so model.isDirty() stays true throughout. */
+  const toggle = host.findAll(n => n.classList.contains('ti-toggle-input'))[0];
+  toggle.checked = true;
+  toggle.dispatch('change');
+  assert.strictEqual(view.getModel().isDirty(), true);
+  assert.strictEqual(view.getModel().hasErrors(), false);
+
+  /* Enter an invalid number in count: res.ok === false, error transitions false -> true. */
+  const numInput = host.findAll(n => n.classList.contains('ti-num'))[0];
+  numInput.value = '999';
+  numInput.dispatch('input');
+  assert.strictEqual(view.getModel().hasErrors(), true);
+  assert.deepStrictEqual(errEvents, [true]);
+
+  /* Fix count back to its original value (5): res.changed === false, error transitions true -> false. */
+  numInput.value = '5';
+  numInput.dispatch('input');
+  assert.strictEqual(view.getModel().hasErrors(), false);
+  assert.deepStrictEqual(errEvents, [true, false]);
+  assert.deepStrictEqual(stateEvents.slice(-2), [
+    { dirty: true, hasErrors: true },
+    { dirty: true, hasErrors: false }
+  ]);
+});
+
 console.log('typed_inspector_test: ' + passed + ' test(s) passed');

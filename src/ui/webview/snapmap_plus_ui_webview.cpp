@@ -1067,6 +1067,12 @@ static void ui_create_window()
 
 static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args)
 {
+    if (!args) return S_OK;
+    LPWSTR source = nullptr;
+    bool trusted = SUCCEEDED(args->get_Source(&source)) && source &&
+                   (_wcsicmp(source, kEmbeddedPageUrl) == 0);
+    if (source) CoTaskMemFree(source);
+    if (!trusted) return S_OK;
     LPWSTR jp = nullptr;
     if (SUCCEEDED(args->get_WebMessageAsJson(&jp)) && jp) {
         sh_config_message config_message = sh_extract_config_message(jp, SIZE_MAX, SIZE_MAX);
@@ -1167,10 +1173,37 @@ static HRESULT on_web_resource_requested(ICoreWebView2 *, ICoreWebView2WebResour
     return S_OK;
 }
 
+static HRESULT on_navigation_starting(ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args)
+{
+    if (!args) return S_OK;
+    LPWSTR uri = nullptr;
+    bool allowed = false;
+    if (SUCCEEDED(args->get_Uri(&uri)) && uri) {
+        allowed = (_wcsicmp(uri, kEmbeddedPageUrl) == 0);
+        CoTaskMemFree(uri);
+    }
+    if (!allowed) args->put_Cancel(TRUE);
+    return S_OK;
+}
+
+static HRESULT on_new_window_requested(ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args)
+{
+    if (args) args->put_Handled(TRUE);
+    return S_OK;
+}
+
 static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *controller)
 {
     if (FAILED(result) || !controller) { ui_logf("controller creation FAILED hr=0x%08lx", (unsigned long)result); return result; }
     g_controller = controller; g_controller->AddRef();
+    {
+        ComPtr<ICoreWebView2Controller4> controller4;
+        if (SUCCEEDED(g_controller->QueryInterface(__uuidof(ICoreWebView2Controller4),
+                                                   reinterpret_cast<void **>(controller4.GetAddressOf()))) &&
+            controller4) {
+            controller4->put_AllowExternalDrop(FALSE);
+        }
+    }
     g_controller->get_CoreWebView2(&g_webview);
     if (!g_webview) { ui_log("get_CoreWebView2 null"); return E_FAIL; }
     g_webview17.Reset();
@@ -1184,6 +1217,10 @@ static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *co
     }
     RECT rc; GetClientRect(g_hwnd, &rc); g_controller->put_Bounds(rc);
     EventRegistrationToken tok;
+    g_webview->add_NavigationStarting(
+        Callback<ICoreWebView2NavigationStartingEventHandler>(on_navigation_starting).Get(), &tok);
+    g_webview->add_NewWindowRequested(
+        Callback<ICoreWebView2NewWindowRequestedEventHandler>(on_new_window_requested).Get(), &tok);
     g_webview->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(on_message).Get(), &tok);
     g_webview->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(on_nav_completed).Get(), &tok);
     g_webview->AddWebResourceRequestedFilter(kEmbeddedPageUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);

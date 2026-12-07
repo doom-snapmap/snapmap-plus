@@ -202,26 +202,37 @@ void ui_handle_report_submit(const std::wstring &json)
 {
     /* opaque transport: the page composed the full report JSON; this side only size-caps it
      * and ships it to the relay on a worker thread. */
-    std::wstring payload;
-    if (sh_webview_json::get_string(json, L"payload", payload) && !payload.empty() && !g_report_inflight) {
-        std::string p8 = sh_webview_json::to_utf8(payload);
-        if (p8.size() <= REPORT_PAYLOAD_CAP) {
-            g_report_payload.swap(p8);
-            g_report_inflight = true;
-            HANDLE h = CreateThread(nullptr, 0, report_thread, nullptr, 0, nullptr);
-            if (h) CloseHandle(h);
-            else {
-                g_report_inflight = false;
-                ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false}");
-            }
-        } else ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"reason\":\"tooLarge\"}");
+    if (g_report_inflight) {
+        ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":false,\"reason\":\"busy\"}");
+        return;
     }
+    std::wstring payload;
+    if (!sh_webview_json::get_string(json, L"payload", payload) || payload.empty()) {
+        ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":false}");
+        return;
+    }
+    std::string p8 = sh_webview_json::to_utf8(payload);
+    if (p8.size() <= REPORT_PAYLOAD_CAP) {
+        g_report_payload.swap(p8);
+        g_report_is_crash = false;
+        g_report_inflight = true;
+        HANDLE h = CreateThread(nullptr, 0, report_thread, nullptr, 0, nullptr);
+        if (h) CloseHandle(h);
+        else {
+            g_report_inflight = false;
+            ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":false}");
+        }
+    } else ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":false,\"reason\":\"tooLarge\"}");
 }
 
 void ui_handle_crash_submit(const std::wstring &json)
 {
     /* Compose crash reports here to add optional local log tails, then use the
      * same worker and result message as ordinary feedback. */
+    if (g_report_inflight) {
+        ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":true,\"reason\":\"busy\"}");
+        return;
+    }
     std::wstring title, bodyw, contact, hp, renderer, game;
     int attach = 0;
     sh_webview_json::get_string(json, L"title", title);
@@ -234,41 +245,43 @@ void ui_handle_crash_submit(const std::wstring &json)
     /* Same for the game identity recorded at arm time. */
     sh_webview_json::get_string(json, L"game", game);
     sh_webview_json::get_int(json, L"attachLogs", &attach);
-    if (!title.empty() && !bodyw.empty() && !g_report_inflight) {
-        std::string logs = attach ? crash_collect_logs() : std::string();
-        std::string rend = renderer.empty() ? std::string(sh_host_renderer_name())
-                                            : sh_webview_json::to_utf8(renderer);
-        std::string p;
-        p.reserve(logs.size() + 12288);
-        p += "{\"category\":\"crash\",\"title\":\"";  p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(title));
-        p += "\",\"body\":\"";                         p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(bodyw));
-        p += "\",\"contact\":\"";                      p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(contact));
-        p += "\",\"version\":\"";                      p += sh_webview_json::escape_utf8(g_version);
-        p += "\",\"renderer\":\"";                     p += sh_webview_json::escape_utf8(rend);
-        p += "\",\"game\":\"";                         p += sh_webview_json::escape_utf8(
-            game.empty() ? g_game : sh_webview_json::to_utf8(game));
-        p += "\",\"website\":\"";                      p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(hp));
-        p += "\",\"logs\":\"";
-        /* The logs give way first: their oldest lines go until the report fits the cap. */
-        {
-            size_t room = REPORT_PAYLOAD_CAP > p.size() + 2 ? REPORT_PAYLOAD_CAP - p.size() - 2 : 0;
-            size_t cut = rs_fit_escaped_tail(logs.data(), logs.size(), room);
-            if (cut) ui_logf("crash report: logs trimmed by %lu byte(s) to fit the report", (unsigned long)cut);
-            p += sh_webview_json::escape_utf8(logs.substr(cut));
-        }
-        p += "\"}";
-        if (p.size() <= REPORT_PAYLOAD_CAP) {
-            g_report_payload.swap(p);
-            g_report_is_crash = true;
-            g_report_inflight = true;
-            HANDLE h = CreateThread(nullptr, 0, report_thread, nullptr, 0, nullptr);
-            if (h) CloseHandle(h);
-            else {
-                g_report_inflight = false; g_report_is_crash = false;
-                ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false}");
-            }
-        } else ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"reason\":\"tooLarge\"}");
+    if (title.empty() || bodyw.empty()) {
+        ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":true}");
+        return;
     }
+    std::string logs = attach ? crash_collect_logs() : std::string();
+    std::string rend = renderer.empty() ? std::string(sh_host_renderer_name())
+                                        : sh_webview_json::to_utf8(renderer);
+    std::string p;
+    p.reserve(logs.size() + 12288);
+    p += "{\"category\":\"crash\",\"title\":\"";  p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(title));
+    p += "\",\"body\":\"";                         p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(bodyw));
+    p += "\",\"contact\":\"";                      p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(contact));
+    p += "\",\"version\":\"";                      p += sh_webview_json::escape_utf8(g_version);
+    p += "\",\"renderer\":\"";                     p += sh_webview_json::escape_utf8(rend);
+    p += "\",\"game\":\"";                         p += sh_webview_json::escape_utf8(
+        game.empty() ? g_game : sh_webview_json::to_utf8(game));
+    p += "\",\"website\":\"";                      p += sh_webview_json::escape_utf8(sh_webview_json::to_utf8(hp));
+    p += "\",\"logs\":\"";
+    /* The logs give way first: their oldest lines go until the report fits the cap. */
+    {
+        size_t room = REPORT_PAYLOAD_CAP > p.size() + 2 ? REPORT_PAYLOAD_CAP - p.size() - 2 : 0;
+        size_t cut = rs_fit_escaped_tail(logs.data(), logs.size(), room);
+        if (cut) ui_logf("crash report: logs trimmed by %lu byte(s) to fit the report", (unsigned long)cut);
+        p += sh_webview_json::escape_utf8(logs.substr(cut));
+    }
+    p += "\"}";
+    if (p.size() <= REPORT_PAYLOAD_CAP) {
+        g_report_payload.swap(p);
+        g_report_is_crash = true;
+        g_report_inflight = true;
+        HANDLE h = CreateThread(nullptr, 0, report_thread, nullptr, 0, nullptr);
+        if (h) CloseHandle(h);
+        else {
+            g_report_inflight = false; g_report_is_crash = false;
+            ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":true}");
+        }
+    } else ui_post_json(L"{\"kind\":\"reportResult\",\"ok\":false,\"isCrash\":true,\"reason\":\"tooLarge\"}");
 }
 
 void ui_handle_crash_dismiss()
@@ -282,11 +295,13 @@ void ui_poll_reports_and_crashes(unsigned frame)
 {
     if (g_report_done) {   /* feedback/crash POST finished on its worker thread -- relay the result */
         g_report_done = false;
+        const bool is_crash = g_report_is_crash;
         std::wstring m = L"{\"kind\":\"reportResult\",\"ok\":"; m += g_report_ok ? L"true" : L"false";
+        m += L",\"isCrash\":"; m += is_crash ? L"true" : L"false";
         m += L",\"mode\":\""; m += sh_webview_json::escape_wide(g_report_mode);
         m += L"\",\"number\":"; m += std::to_wstring(g_report_number); m += L"}";
         ui_post_json(m.c_str());
-        if (g_report_is_crash) {
+        if (is_crash) {
             /* a successfully-sent crash report is handled -- clear the pending records (same as
              * Dismiss); a failed send keeps them, so the dialog can retry / reappear next launch. */
             if (g_report_ok) { crash_clear_pending(); g_crash_last_sent.clear(); g_crash_last_seen.clear(); }

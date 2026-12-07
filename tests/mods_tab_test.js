@@ -2223,4 +2223,33 @@ test('inline missing-mod recovery banner, off-tab repaint (#100 #4), and unnamed
   assert.equal(unnamedAfter.disabled, true, 'off-tab repaint updates open This map modal buttons');
 });
 
+test('Open in editor allows only safe text/asset extensions and content read failure surfaces error', () => {
+  for (const ok of ['mod.json', 'a/b.DECL', 'scripts/ai.lua', 'notes.txt', 'README.md', 'a.cfg',
+                    'a.png', 'a.jpg', 'a.jpeg', 'a.webp', 'a.tga', 'a.dds',
+                    'a.wav', 'a.ogg', 'a.glb', 'a.gltf', 'a.lwo', 'a.bimage', 'a.wem'])
+    assert.equal(modsTab.canOpenInEditor(ok), true, ok + ' should be allowed');
+  for (const bad of ['tool.exe', 'run.BAT', 'x.cmd', 'p.js', 'p.vbs', 'p.ps1', 'p.hta', 'a.lnk', 'a.scr', 'a.msi',
+                     'mod.json.exe', '.json', 'dir.json/noext', 'noext'])
+    assert.equal(modsTab.canOpenInEditor(bad), false, bad + ' must be refused');
+  assert.ok(host.includes('ui_mods_allowed_open_extension(rel)'), 'host enforces extension allowlist before ShellExecuteW');
+
+  const folders = clone(FOLDERS);
+  folders['alex.r2-imp'].files.push({path: 'tools/helper.ps1', size: 120, kind: 'text', 'class': 'add', game: false, container: '', inFolder: true, cause: ''});
+  const h = harness({store: standIn(v4, folders)});
+  h.ui.show();
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsFilesBtn.click();
+  h.ui.selectFile('tools/helper.ps1');
+  assert.equal(h.nodes.modsFilesHost.all('mf-open').length, 0, 'executable script extension hides Open in editor');
+
+  /* A failed content read clears loading and records content.error for Settings. */
+  const h2 = harness();
+  h2.ui.show();
+  h2.ui.onMessage({kind: 'mods', data: v4});
+  assert.equal(h2.ui.storage().content.loading, true);
+  h2.ui.onMessage({kind: 'modsActionResult', action: 'content', ok: false, message: 'Could not read map content.'});
+  assert.equal(h2.ui.storage().content.loading, false);
+  assert.equal(h2.ui.storage().content.error, 'Could not read map content.');
+});
+
 console.log('mods_tab_test: OK (' + passed + ' tests)');

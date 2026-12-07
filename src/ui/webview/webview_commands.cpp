@@ -659,8 +659,10 @@ static void cmd_rawmap_save_pick(const std::wstring &) { ui_begin_pick(1); }
 static void cmd_rawmap_load_now(const std::wstring &)
 {
     char *said = nullptr;
-    int ok = g_iface->vtbl->rawmap_load_now(g_iface, &said);
+    int ok = (g_iface && g_iface->vtbl && g_iface->vtbl->rawmap_load_now)
+        ? g_iface->vtbl->rawmap_load_now(g_iface, &said) : 0;
     std::string msg = ui_take(said);
+    if (!ok && msg.empty()) msg = "Rawmap loading is unavailable.";
     ui_log(ok ? "rawmap load-now: accepted" : "rawmap load-now: refused");
     ui_send_rawmap_status(ok ? L"Opening as a new map -- Save will ask you to name it."
                               : sh_webview_json::escape_wide(msg.c_str()).c_str(), nullptr, !ok);

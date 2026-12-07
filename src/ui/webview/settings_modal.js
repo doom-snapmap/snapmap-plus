@@ -299,7 +299,8 @@
           showGroups: true,
           emptyText: 'No map settings available.',
           onChange: function () { settingsUpdateButtons(); },
-          onDirtyChange: function () { settingsUpdateButtons(); }
+          onDirtyChange: function () { settingsUpdateButtons(); },
+          onErrorChange: function () { settingsUpdateButtons(); }
         });
       } else {
         mapSettingsInspector.setState(allMapFields, mapValues, resetBase !== false);
@@ -316,7 +317,8 @@
           showGroups: true,
           emptyText: 'No editor settings available.',
           onChange: function () { settingsUpdateButtons(); },
-          onDirtyChange: function () { settingsUpdateButtons(); }
+          onDirtyChange: function () { settingsUpdateButtons(); },
+          onErrorChange: function () { settingsUpdateButtons(); }
         });
       } else {
         editorSettingsInspector.setState(allEditorFields, edValues, resetBase !== false);
@@ -333,7 +335,8 @@
           showGroups: true,
           emptyText: 'No mod settings available.',
           onChange: function () { settingsUpdateButtons(); },
-          onDirtyChange: function () { settingsUpdateButtons(); }
+          onDirtyChange: function () { settingsUpdateButtons(); },
+          onErrorChange: function () { settingsUpdateButtons(); }
         });
       } else {
         modsSettingsInspector.setState(BUILTIN_MODS_SETTINGS, modsValues, resetBase !== false);
@@ -530,8 +533,12 @@
 
     settingsSetText(byId('settingsModsRoot'), (mods && mods.root) ? String(mods.root) : 'Open the Mods tab once to read it.');
     var content = mods && mods.content;
-    settingsSetText(byId('settingsContentNote'),
-      (content && content.known && content.storage) ? String(content.storage) : 'Reading the map content...');
+    var contentNote = 'No map content stored on this computer.';
+    if (content && content.known && content.storage) contentNote = String(content.storage);
+    else if (content && content.loading) contentNote = 'Reading the map content...';
+    else if (content && content.error) contentNote = String(content.error);
+    else if (!content || !content.known) contentNote = 'Open the Mods tab once to read it.';
+    settingsSetText(byId('settingsContentNote'), contentNote);
     var openBtn = byId('settingsModsOpenFolder');
     if (openBtn) openBtn.disabled = !mods;
     var viewBtn = byId('settingsContentView');

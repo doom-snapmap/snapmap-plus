@@ -14,6 +14,28 @@
 
 /* ---- Rawmap and prefab file picker ------------------------------------------------------------- */
 
+/* Single gate across every modal IFileDialog::Show(g_hwnd) owner (rawmap/prefab picker,
+ * Workshop screenshots picker, asset export picker, and Mods install/key pickers) so two
+ * modal dialogs can never open on g_hwnd from separate STA threads at the same time. */
+static volatile LONG g_file_dialog_busy = 0;
+
+struct UiFileDialogGuard {
+    bool owned = false;
+    bool try_acquire() {
+        if (owned) return true;
+        owned = (InterlockedCompareExchange(&g_file_dialog_busy, 1, 0) == 0);
+        return owned;
+    }
+    void adopt() { owned = true; }
+    void release() {
+        if (owned) {
+            owned = false;
+            InterlockedExchange(&g_file_dialog_busy, 0);
+        }
+    }
+    ~UiFileDialogGuard() { release(); }
+};
+
 /* The rawmap/prefab file picker runs off the UI thread. `busy` keeps a second dialog from opening
  * behind the first; `done` is the handoff, written last, so the interlocked write is the barrier. */
 static volatile LONG g_pick_busy = 0;
@@ -157,8 +179,10 @@ void ui_rawmap_configure(const char *load_path, const char *save_path, int arm,
                          const wchar_t *ok_note)
 {
     char *said = nullptr;
-    int ok = g_iface->vtbl->rawmap_configure(g_iface, load_path, save_path, arm, &said);
+    int ok = (g_iface && g_iface->vtbl && g_iface->vtbl->rawmap_configure)
+        ? g_iface->vtbl->rawmap_configure(g_iface, load_path, save_path, arm, &said) : 0;
     std::string msg = ui_take(said);
+    if (!ok && msg.empty()) msg = "Rawmap configuration is unavailable.";
     /* On refusal the backend's message says why; on success the caller's sentence wins, and a null sentence
      * (Save Rawmap As) shows the backend's own, which knows whether the file was written or awaits an editor save. */
     std::wstring note = ok ? (ok_note ? std::wstring(ok_note) : sh_webview_json::escape_wide(msg.c_str()))
@@ -242,7 +266,15 @@ void ui_begin_pick(int kind)
 {
     HANDLE h;
 
-    if (InterlockedExchange(&g_pick_busy, 1) != 0) {
+    if (InterlockedCompareExchange(&g_file_dialog_busy, 1, 0) != 0) {
+        if (kind >= 2)
+            ui_post_json(kind == 2 ? L"{\"kind\":\"prefabFileResult\",\"op\":\"export\",\"ok\":false,\"message\":\"A file dialog is already open.\"}"
+                                    : L"{\"kind\":\"prefabFileResult\",\"op\":\"import\",\"ok\":false,\"message\":\"A file dialog is already open.\"}");
+        else ui_send_rawmap_status(L"A file dialog is already open. Finish it first.", nullptr, true);
+        return;
+    }
+    if (InterlockedCompareExchange(&g_pick_busy, 1, 0) != 0) {
+        InterlockedExchange(&g_file_dialog_busy, 0);
         if (kind >= 2)
             ui_post_json(kind == 2 ? L"{\"kind\":\"prefabFileResult\",\"op\":\"export\",\"ok\":false,\"message\":\"A file dialog is already open.\"}"
                                     : L"{\"kind\":\"prefabFileResult\",\"op\":\"import\",\"ok\":false,\"message\":\"A file dialog is already open.\"}");
@@ -260,6 +292,7 @@ void ui_begin_pick(int kind)
     h = CreateThread(nullptr, 0, ui_pick_thread, (LPVOID)(intptr_t)kind, 0, nullptr);
     if (h == nullptr) {
         InterlockedExchange(&g_pick_busy, 0);
+        InterlockedExchange(&g_file_dialog_busy, 0);
         ui_send_rawmap_status(L"Windows could not open the file dialog. Try again.", nullptr, true);
         return;
     }
@@ -268,7 +301,8 @@ void ui_begin_pick(int kind)
 
 void ui_begin_export_prefab_pick(const std::wstring &name, const std::wstring &folder)
 {
-    if (InterlockedCompareExchange(&g_pick_busy, 0, 0) == 0) {
+    if (InterlockedCompareExchange(&g_pick_busy, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_file_dialog_busy, 0, 0) == 0) {
         g_pick_prefab_name = sh_webview_json::to_utf8(name);
         g_pick_prefab_folder = sh_webview_json::to_utf8(folder);
         g_pick_file_name = name + L".zip";
@@ -356,6 +390,7 @@ static void ui_finish_pick()
     g_pick_path.clear();
     InterlockedExchange(&g_pick_done, 0);
     InterlockedExchange(&g_pick_busy, 0);
+    InterlockedExchange(&g_file_dialog_busy, 0);
 
     if (kind >= 2) {
         ui_finish_prefab_pick(kind, picked, p8);
@@ -398,6 +433,7 @@ static void ui_finish_workshop_images_pick()
     g_ws_img_json.clear();
     InterlockedExchange(&g_ws_img_done, 0);
     InterlockedExchange(&g_pick_busy, 0);
+    InterlockedExchange(&g_file_dialog_busy, 0);
     if (!msg.empty()) ui_post_json(msg.c_str());
 }
 
@@ -417,6 +453,11 @@ bool ui_pick_mods(std::wstring &out)
     IFileOpenDialog *dlg = nullptr;
     bool ok = false;
     out.clear();
+    UiFileDialogGuard dialog_guard;
+    if (!dialog_guard.try_acquire()) {
+        ui_log("dialogs: mods picker refused -- another file dialog is already open");
+        return false;
+    }
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) || !dlg)
         return false;
     FILEOPENDIALOGOPTIONS opt = 0;
@@ -693,13 +734,19 @@ void ui_begin_workshop_images_pick(int max_count)
 {
     if (max_count < 1) max_count = 1;
     if (max_count > 8) max_count = 8;
-    if (InterlockedExchange(&g_pick_busy, 1) != 0) {
+    if (InterlockedCompareExchange(&g_file_dialog_busy, 1, 0) != 0) {
+        ui_post_json(L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"message\":\"A file dialog is already open.\"}");
+        return;
+    }
+    if (InterlockedCompareExchange(&g_pick_busy, 1, 0) != 0) {
+        InterlockedExchange(&g_file_dialog_busy, 0);
         ui_post_json(L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"message\":\"A file dialog is already open.\"}");
         return;
     }
     HANDLE h = CreateThread(nullptr, 0, ui_ws_images_thread, (LPVOID)(intptr_t)max_count, 0, nullptr);
     if (!h) {
         InterlockedExchange(&g_pick_busy, 0);
+        InterlockedExchange(&g_file_dialog_busy, 0);
         ui_post_json(L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"message\":\"Windows could not open the file dialog. Try again.\"}");
         return;
     }
@@ -713,6 +760,11 @@ bool ui_pick_key_file(bool save, std::wstring &out)
     IFileDialog *dlg = nullptr;
     bool ok = false;
     out.clear();
+    UiFileDialogGuard dialog_guard;
+    if (!dialog_guard.try_acquire()) {
+        ui_log("dialogs: key file picker refused -- another file dialog is already open");
+        return false;
+    }
     if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&dlg))) || !dlg)
         return false;
@@ -860,6 +912,7 @@ static bool ui_export_pick(bool folder, const std::wstring &title, const std::ws
 
 static bool ui_export_call(int op, const UiExportJob &job, const std::string &args, std::string &out)
 {
+    if (!SH_IFACE_HAS_SLOT(g_iface, assets)) return false;
     sh_assets_call call = {};
     call.op = op;
     call.kind = job.kind;
@@ -898,7 +951,7 @@ static std::string ui_export_errors(const std::string &json)
     return json.substr(at, end - at);
 }
 
-static void ui_export_one(const UiExportJob &job)
+static void ui_export_one(const UiExportJob &job, UiFileDialogGuard &dialog_guard)
 {
     std::string plan, out;
     char vbuf[32];
@@ -910,8 +963,10 @@ static void ui_export_one(const UiExportJob &job)
     const bool folder = plan.find("\"folder\":true") != std::string::npos;
     const std::wstring file_name = ui_export_str(plan, L"fileName");
     std::wstring picked;
-    if (!ui_export_pick(folder, folder ? L"Export " + job.label + L" into a folder" : L"Export " + job.label,
-                        file_name, job.start_dir, picked)) {
+    bool ok_pick = ui_export_pick(folder, folder ? L"Export " + job.label + L" into a folder" : L"Export " + job.label,
+                                  file_name, job.start_dir, picked);
+    dialog_guard.release();
+    if (!ok_pick) {
         ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"asset\",\"cancelled\":true}");
         return;
     }
@@ -934,10 +989,12 @@ static void ui_export_one(const UiExportJob &job)
                     + L",\"path\":" + ui_export_qw(picked) + L",\"exported\":" + std::to_wstring(count < 0 ? 0 : count) + L"}");
 }
 
-static void ui_export_folder(const UiExportJob &job)
+static void ui_export_folder(const UiExportJob &job, UiFileDialogGuard &dialog_guard)
 {
     std::wstring dir;
-    if (!ui_export_pick(true, L"Export " + job.label + L" into a folder", std::wstring(), job.start_dir, dir)) {
+    bool ok_pick = ui_export_pick(true, L"Export " + job.label + L" into a folder", std::wstring(), job.start_dir, dir);
+    dialog_guard.release();
+    if (!ok_pick) {
         ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"folder\",\"cancelled\":true}");
         return;
     }
@@ -1007,9 +1064,12 @@ static void ui_export_folder(const UiExportJob &job)
 static DWORD WINAPI export_thread(LPVOID param)
 {
     UiExportJob *job = (UiExportJob *)param;
+    UiFileDialogGuard dialog_guard;
+    dialog_guard.adopt();
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (job->folder) ui_export_folder(*job);
-    else ui_export_one(*job);
+    if (job->folder) ui_export_folder(*job, dialog_guard);
+    else ui_export_one(*job, dialog_guard);
+    dialog_guard.release();
     if (SUCCEEDED(init)) CoUninitialize();
     delete job;
     InterlockedExchange(&g_export_busy, 0);
@@ -1020,7 +1080,13 @@ void ui_begin_export(const std::wstring &json, bool folder)
 {
     const wchar_t *op = folder ? L"folder" : L"asset";
     if (!SH_IFACE_HAS_SLOT(g_iface, assets)) { ui_export_fail(op, "This build of Snapmap+ cannot export assets."); return; }
-    if (InterlockedCompareExchange(&g_pick_busy, 0, 0) != 0 || InterlockedExchange(&g_export_busy, 1) != 0) {
+    if (InterlockedCompareExchange(&g_export_busy, 1, 0) != 0) {
+        ui_post_json((std::wstring(L"{\"kind\":\"exportAssetResult\",\"op\":\"") + op
+                      + L"\",\"ok\":false,\"message\":\"An export or file dialog is already open.\"}").c_str());
+        return;
+    }
+    if (InterlockedCompareExchange(&g_file_dialog_busy, 1, 0) != 0) {
+        InterlockedExchange(&g_export_busy, 0);
         ui_post_json((std::wstring(L"{\"kind\":\"exportAssetResult\",\"op\":\"") + op
                       + L"\",\"ok\":false,\"message\":\"An export or file dialog is already open.\"}").c_str());
         return;
@@ -1047,6 +1113,7 @@ void ui_begin_export(const std::wstring &json, bool folder)
     job->start_dir = ui_pick_start_folder(sh_rawmap_picker::KIND_ASSET_EXPORT);
     if (!folder && job->name.empty()) {
         delete job;
+        InterlockedExchange(&g_file_dialog_busy, 0);
         InterlockedExchange(&g_export_busy, 0);
         ui_export_fail(op, "Select an asset to export first.");
         return;
@@ -1054,6 +1121,7 @@ void ui_begin_export(const std::wstring &json, bool folder)
     HANDLE h = CreateThread(nullptr, 8u << 20, export_thread, job, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!h) {
         delete job;
+        InterlockedExchange(&g_file_dialog_busy, 0);
         InterlockedExchange(&g_export_busy, 0);
         ui_export_fail(op, "Snapmap+ could not start the export.");
         return;

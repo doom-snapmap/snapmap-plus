@@ -190,8 +190,19 @@ jobs:
         shell: pwsh
         working-directory: installer
         run: |
+          $ErrorActionPreference = 'Stop'
           $u = gofmt -l .
           if ($u) { throw "gofmt: these files need formatting: $u" }
           go vet ./...;   if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
           go test ./...;  if ($LASTEXITCODE -ne 0) { throw "go test failed" }
-          go build -o snapmap-plus.exe .; if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+          ..\tests\run-tests.ps1 -Only unit_cli
+          if ($LASTEXITCODE -ne 0) { throw "unit_cli build failed" }
+          Copy-Item -LiteralPath ..\tests\obj\unit_cli.exe -Destination .\earlier-units.exe -Force
+          try {
+            go vet -tags earlier_units ./...;  if ($LASTEXITCODE -ne 0) { throw "go vet (-tags earlier_units) failed" }
+            go test -tags earlier_units ./...; if ($LASTEXITCODE -ne 0) { throw "go test (-tags earlier_units) failed" }
+          } finally {
+            Remove-Item -LiteralPath .\earlier-units.exe -Force -ErrorAction SilentlyContinue
+          }
+          .\build.ps1 -Out snapmap-plus.exe
+          if ($LASTEXITCODE -ne 0) { throw "installer build.ps1 failed" }

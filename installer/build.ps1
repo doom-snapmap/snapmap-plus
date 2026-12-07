@@ -43,5 +43,7 @@ try {
     Write-Host "built: installer\$Out (version $Version)"
 }
 finally {
+    Remove-Item -LiteralPath (Join-Path $here "earlier-units.exe") -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $here "resource.syso") -Force -ErrorAction SilentlyContinue
     Pop-Location
 }

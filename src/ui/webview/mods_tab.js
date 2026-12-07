@@ -802,6 +802,20 @@ var modsTab = (function () {
   }
   function fileLeaf(path) { var s = str(path); return s.slice(s.lastIndexOf('/') + 1); }
   /* A game file the mod carries unchanged: read-only, shown muted with the game glyph. */
+  /* Keep in step with ui_mods_allowed_open_extension in webview_mods.cpp. */
+  var OPEN_FILE_EXTS = {
+    '.json': true, '.decl': true, '.lua': true, '.txt': true, '.md': true, '.cfg': true,
+    '.png': true, '.jpg': true, '.jpeg': true, '.webp': true, '.tga': true, '.dds': true,
+    '.wav': true, '.ogg': true, '.glb': true, '.gltf': true, '.lwo': true, '.bimage': true, '.wem': true
+  };
+  function canOpenInEditor(path) {
+    var p = str(path);
+    var slash = p.lastIndexOf('/');
+    var nameStart = slash >= 0 ? slash + 1 : 0;
+    var dot = p.lastIndexOf('.');
+    if (dot <= nameStart || dot + 1 >= p.length) return false;
+    return !!OPEN_FILE_EXTS[p.slice(dot).toLowerCase()];
+  }
   function gameFile(f) { return f.game && f.cls !== 'edit'; }
   /* The file's phrases under its path: what it is, where a game file comes from, the size of what has no text. */
   function fileMeta(f) {
@@ -868,7 +882,7 @@ var modsTab = (function () {
               titleNode: null, stateNode: null, selNode: null};
     /* Map content on disk: the backend's content answer (the storage line and one line per map), and
        whether the next answer is the result of the Remove button. */
-    var content = {storage: '', rows: [], known: false}, contentSweep = false, contentDue = false, contentLoading = false;
+    var content = {storage: '', rows: [], known: false}, contentSweep = false, contentDue = false, contentLoading = false, contentError = '';
     var reveal = '';   /* a mod the last action made or installed: its organizing folder opens */
     /* The map modal: open, which page ('list' or 'confirm'), the dry run the confirmation shows,
        what opened the confirmation ('map' or 'uninstall') and the element focus returns to. */
@@ -1305,8 +1319,8 @@ var modsTab = (function () {
     function playedCount() { return content.rows.filter(function (r) { return /^A map you played\b/.test(r.text); }).length; }
     function storageInfo() {
       return {loaded: loaded, root: model.root, busy: busy, sweeping: busy === 'content',
-              content: {known: content.known, loading: contentLoading, storage: content.storage, maps: content.rows.length,
-                        played: playedCount()}};
+              content: {known: content.known, loading: contentLoading, storage: content.storage, error: contentError,
+                        maps: content.rows.length, played: playedCount()}};
     }
     /* Remove content of maps you only played: the one sweep, wherever it is asked from. */
     function sweepContent() {
@@ -1318,19 +1332,22 @@ var modsTab = (function () {
     /* Read the map content again unless a read or another action is running (the Settings modal asks at open). */
     function refreshStorage() {
       ensureLoaded();
-      if (!busy && !contentLoading) { contentLoading = true; storageChanged(); read('content'); return true; }
+      if (!busy && !contentLoading) { contentLoading = true; contentError = ''; storageChanged(); read('content'); return true; }
       return false;
     }
     function askContent() {
       contentDue = false;
-      if (!busy && !contentLoading) { contentLoading = true; storageChanged(); read('content'); }
+      if (!busy && !contentLoading) { contentLoading = true; contentError = ''; storageChanged(); read('content'); }
     }
     function onContentResult(ok, message, data) {
       var swept = contentSweep;
       contentSweep = false;
       contentLoading = false;
       if (ok) {
+        contentError = '';
         content = normContent(data);
+      } else {
+        contentError = str(message) || 'Could not read the map content.';
       }
       if (swept) {
         setBusy('');
@@ -2402,8 +2419,8 @@ var modsTab = (function () {
         meta.appendChild(s);
       });
       head.appendChild(meta);
-      /* The view is read-only: Open in editor hands a file of the folder to the system's editor. */
-      if (f.inFolder) {
+      /* The view is read-only: Open in editor hands a safe text or asset file of the folder to the system's editor. */
+      if (f.inFolder && canOpenInEditor(f.path)) {
         var ed = el('button', 'btn mf-open', 'Open in editor');
         ed.type = 'button';
         ed.title = 'Open this file in your editor; press Refresh in the Mods tab after you save it';
@@ -2773,7 +2790,7 @@ var modsTab = (function () {
           clashOption: clashOption, whyIncluded: whyIncluded, normRules: normRules, ruleTitle: ruleTitle, audienceText: audienceText, normMap: normMap, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
           PATH_TITLES: PATH_TITLES,
           FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, normFiles: normFiles,
-          fileTree: fileTree, fileMeta: fileMeta,
+          fileTree: fileTree, fileMeta: fileMeta, canOpenInEditor: canOpenInEditor,
           scriptLines: scriptLines, scriptRunText: scriptRunText, scriptEntityInfo: scriptEntityInfo,
           luaTokens: luaTokens, SCRIPT_RUN_TEXT: SCRIPT_RUN_TEXT, SCRIPT_LOG_NOTE: SCRIPT_LOG_NOTE, SCRIPT_LOG_EMPTY: SCRIPT_LOG_EMPTY,
           SCRIPT_DYNAMIC_TEXT: SCRIPT_DYNAMIC_TEXT, SCRIPT_POLL_MS: SCRIPT_POLL_MS,

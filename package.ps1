@@ -18,10 +18,18 @@ foreach ($d in @($backendDll, $uiDll)) {
     if (-not (Test-Path $d)) { throw "missing $d -- run build.ps1 first (repo root; builds backend + frontend together)." }
 }
 
-# Reject diagnostic backends: sh_diag.log is present only in diagnostic builds.
+# Reject diagnostic builds: sh_diag.log is present only in diagnostic backends, and
+# --remote-debugging-port= / devtools-port only in diagnostic UI builds.
 $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($backendDll))
 if ($ascii.Contains("sh_diag.log")) {
-    throw "build\XINPUT1_4.dll is a -Diag build (DO NOT DISTRIBUTE). Rebuild release with src\backend\build.ps1 (no -Diag)."
+    throw "build\XINPUT1_4.dll is a -Diag build (DO NOT DISTRIBUTE). Rebuild release with .\build.ps1 (no -Diag)."
+}
+$uiHex = [System.BitConverter]::ToString([System.IO.File]::ReadAllBytes($uiDll))
+foreach ($marker in @("--remote-debugging-port=", "devtools-port")) {
+    $needleHex = [System.BitConverter]::ToString([System.Text.Encoding]::Unicode.GetBytes($marker))
+    if ($uiHex.Contains($needleHex)) {
+        throw "build\webview\snapmap-plus-ui.dll is a -Diag build (DO NOT DISTRIBUTE). Rebuild release with .\build.ps1 (no -Diag)."
+    }
 }
 
 # Recreate the bundle directory.

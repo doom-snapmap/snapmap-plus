@@ -24,5 +24,17 @@ check(cameraFrameAt >= 0 && slowPollAt > cameraFrameAt,
 check(!host.includes('if (!g_cam_lock) ui_cam_read_send();'),
       'camera feedback is not nested in the slow entity poll');
 
+const page=fs.readFileSync(path.join(root,'src','ui','webview','mockup.html'),'utf8');
+check(host.includes('ICoreWebView2Controller4') && host.includes('put_AllowExternalDrop(FALSE)'),
+      'WebView2 controller disables external drops');
+check(host.includes('add_NavigationStarting') && host.includes('put_Cancel(TRUE)'),
+      'WebView2 cancels navigations away from the embedded page URL');
+check(host.includes('add_NewWindowRequested') && host.includes('put_Handled(TRUE)'),
+      'WebView2 suppresses new-window requests');
+check(host.includes('args->get_Source(&source)') && host.includes('_wcsicmp(source, kEmbeddedPageUrl) == 0'),
+      'WebView2 validates IPC message origin against kEmbeddedPageUrl');
+check(/document\.addEventListener\('dragover',\s*function\(e\)\{[\s\S]*?e\.preventDefault\(\);/.test(page),
+      'page prevents default dragover navigation in capture phase');
+
 if(failures){console.error('window_chrome_contract_test: '+failures+' failure(s)');process.exit(1);}
 console.log('window_chrome_contract_test: OK');

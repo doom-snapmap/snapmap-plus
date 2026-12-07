@@ -408,4 +408,49 @@ test('the page wires the dialog to the Mods tab and the Workshop window', () => 
   assert.ok(!/innerHTML/.test(settingsSrc));
 });
 
+test('Apply disables immediately on invalid setting input and re-enables when fixed back to original value', () => {
+  const p = page();
+  p.ctx.settingsReceiveState({
+    mapOpen: true,
+    mapSettings: [],
+    editorSettings: [
+      { key: 'mod/limit', label: 'Wave Limit', group: 'Mod Settings', type: 'int', min: 1, max: 10, defaultValue: 5, value: 5 }
+    ]
+  });
+  /* Make a valid change so Apply becomes enabled. */
+  const navBox = toggleOf(rowOf(p, 'navmesh.enabled'));
+  navBox.checked = false;
+  navBox.dispatch('change');
+  assert.equal(p.byId('settingsApplyBtn').disabled, false);
+
+  /* Type an out-of-range integer into mod/limit: Apply must disable immediately. */
+  const limitRow = rowOf(p, 'mod/limit');
+  const numInput = limitRow.querySelectorAll('input').filter(i => i.classList.contains('ti-num'))[0];
+  numInput.value = '999';
+  numInput.dispatch('input');
+  assert.equal(p.byId('settingsApplyBtn').disabled, true, 'Apply disables on invalid input');
+  assert.equal(p.byId('settingsDirtyNote').textContent, 'Fix invalid values');
+
+  /* Restore original value (5): res.changed is false, but error clears so Apply must re-enable. */
+  numInput.value = '5';
+  numInput.dispatch('input');
+  assert.equal(p.byId('settingsApplyBtn').disabled, false, 'Apply re-enables once invalid input is fixed');
+  assert.equal(p.byId('settingsDirtyNote').textContent, 'Unsaved changes');
+});
+
+test('Mods > Storage note shows reading only while loading, error on failure, and settled fallback otherwise', () => {
+  const p = page();
+  p.storage.content = {known: false, loading: false, storage: '', error: 'Could not read the map content.', maps: 0, played: 0};
+  p.ctx.settingsSyncExternalRows();
+  assert.equal(p.byId('settingsContentNote').textContent, 'Could not read the map content.');
+
+  p.storage.content = {known: true, loading: false, storage: '', error: '', maps: 0, played: 0};
+  p.ctx.settingsSyncExternalRows();
+  assert.equal(p.byId('settingsContentNote').textContent, 'No map content stored on this computer.');
+
+  p.storage.content = {known: false, loading: false, storage: '', error: '', maps: 0, played: 0};
+  p.ctx.settingsSyncExternalRows();
+  assert.equal(p.byId('settingsContentNote').textContent, 'Open the Mods tab once to read it.');
+});
+
 console.log('settings_modal_test: ' + passed + ' tests passed');

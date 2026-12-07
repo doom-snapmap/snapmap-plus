@@ -44,7 +44,9 @@ resource and executable; CI passes the release tag. The script installs
 `versioninfo.json` for each release.
 
 A plain `go build -o snapmap-plus.exe .` is useful for local checks but does not
-embed the Windows resources. Use `build.ps1` for distributable executables.
+embed the Windows resources or the `-tags earlier_units` offline unit slicer
+(`earlier-units.exe`). Use `build.ps1` for distributable executables; it builds
+and embeds both and cleans up `resource.syso` and `earlier-units.exe` afterward.
 
 ## Commands
 

@@ -492,8 +492,9 @@ foreach ($t in $tests) {
     $defs = if ($t.defs) { " $($t.defs)" } else { "" }
     $cxx  = if ($t.cxx)  { " /EHsc /std:c++17" } else { "" }
     # /we4013: a call to a function with no declaration in scope is an error, not an int-returning guess (a missing
-# include once truncated a returned pointer to 32 bits and crashed a suite; R-NM1).
-$flags = "/nologo /O2 /MT /we4013 /I..\src\backend /I..\src\common /I..\src\fault_shield /I..\src\ui\webview$cxx$defs"
+    # include once truncated a returned pointer to 32 bits and crashed a suite; R-NM1).
+    $repro = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
+    $flags = "/nologo /O2 /MT$repro /we4013 /I..\src\backend /I..\src\common /I..\src\fault_shield /I..\src\ui\webview$cxx$defs"
     $hash = (-join ($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($flags)) | ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
     $setDir = Join-Path $cache $hash
     $t.objs = @()
@@ -534,13 +535,17 @@ foreach ($t in $tests) {
         Write-Host "[FAIL] compile $($t.name)"; $fail++; $t.skip = $true; continue
     }
     $exe = Join-Path $obj ($t.name + ".exe")
-    $libs = if ($t.libs) { " /link $($t.libs)" } else { "" }
+    $reproCompile = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
+    $linkArgs = @()
+    if ($t.name -eq "unit_cli") { $linkArgs += "/Brepro" }
+    if ($t.libs) { $linkArgs += $t.libs }
+    $libs = if ($linkArgs.Count) { " /link " + ($linkArgs -join " ") } else { "" }
     $objArgs = ($t.objs | ForEach-Object { '"' + $_ + '"' }) -join " "
     # The objects go in a response file: a suite that links many sources from a deep checkout passes cmd.exe's
     # 8,191-character line limit, and cmd then fails before the compiler writes a log.
     $rsp = Join-Path $obj ($t.name + ".objs.rsp")
     [System.IO.File]::WriteAllText($rsp, $objArgs)
-    $cmd = "cl /nologo /O2 /MT$($t.cxx) `"@$rsp`" /Fe:obj\$($t.name).exe$libs"
+    $cmd = "cl /nologo /O2 /MT$reproCompile$($t.cxx) `"@$rsp`" /Fe:obj\$($t.name).exe$libs"
     $record = Join-Path $obj ($t.name + ".link.txt")
     $want = Get-CbLinkRecord $cmd $t.objs
     if (-not (Test-Path $exe) -or -not (Test-Path $record) -or [System.IO.File]::ReadAllText($record) -ne $want) {

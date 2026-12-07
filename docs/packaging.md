@@ -22,8 +22,8 @@ Plus `MANIFEST.sha256` (the installer's file list + per-file hash verify). The m
 goes into DOOM, because every installer, the earliest included, installs each file it lists. **Nothing
 else ships** — the
 frontend renders in the **system-installed WebView2 runtime** (preinstalled on Windows 11; the evergreen
-runtime on most Windows 10), so there is no UI-toolkit runtime to bundle. The two DLLs' exact sizes shift per build
-(MSVC embeds a build timestamp), so equivalence is judged on the export/ordinal surface, not byte size.
+runtime on most Windows 10), so there is no UI-toolkit runtime to bundle. Both DLLs are compiled and linked with
+`/Brepro` so clean and incremental builds from the same inputs produce byte-identical outputs on the same toolchain.
 
 **The version.** `build.ps1 -Version <tag>` (release.yml passes the tag) defines `SNAPMAP_PLUS_VERSION`
 for every compile through `tools/cbuild.ps1`; a local build is `dev`. The DLLs report that string as their
