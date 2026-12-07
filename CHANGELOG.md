@@ -3,6 +3,17 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.5 -- 2026-12-06 (beta)
+
+**Open upgraded modded My Maps saves directly from My Maps**
+
+Fixes the update loop where upgraded modded saves still showed the earlier-Snapmap+ notice in My Maps while the installer reported nothing left to migrate. My Maps now opens your upgraded modded copies automatically, and updating links any saves already upgraded by earlier 1.0 betas.
+
+### Fixed
+- **My Maps:** Opening an upgraded modded pre-1.0 map from My Maps now loads its updated format-3 copy automatically instead of showing the earlier-Snapmap+ notice.
+- **Installer:** Updating or running `snapmap-plus migrate --maps` automatically links My Maps saves that were already upgraded in earlier 1.0 betas without duplicating files, and notes when all earlier saves are already linked.
+- **Compatibility:** Multi-account Windows `savegame.user` folders now resolve local save redirects reliably when opening upgraded maps from My Maps.
+
 ## v1.0.0-beta.4 -- 2026-12-06 (beta)
 
 **Fix startup crash on Steam launches and finish per-item migration isolation**
