@@ -10,12 +10,14 @@ import (
 
 // Only recorded names or a recorded owning namespace implicate a placement or a typed override.
 type vanillaOwners struct {
-	historical map[string]vanillaBinding
-	sites      map[int][]vanillaSite
-	names      map[string]bool
-	ids        map[string]bool
-	stock      map[string]map[string]bool
-	doom       string
+	historical   map[string]vanillaBinding
+	sites        map[int][]vanillaSite
+	names        map[string]bool
+	ids          map[string]bool
+	protected    map[string]bool
+	protectedIDs map[string]bool
+	stock        map[string]map[string]bool
+	doom         string
 }
 
 func (o *vanillaOwners) row(r earlierObject) error {
@@ -99,13 +101,21 @@ func (o *vanillaOwners) carried(root earlierObject, sets map[string]*earlierCarr
 
 func (o *vanillaOwners) implicated(value string) bool {
 	name := strings.ToLower(value)
+	if o.protected[name] {
+		return false
+	}
 	if o.names[name] {
 		return true
 	}
 	parts := strings.Split(name, "/")
 	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] == "mods" && o.ids[parts[i+1]] {
-			return true
+		if parts[i] == "mods" {
+			if o.protectedIDs[parts[i+1]] {
+				return false
+			}
+			if o.ids[parts[i+1]] {
+				return true
+			}
 		}
 	}
 	return false

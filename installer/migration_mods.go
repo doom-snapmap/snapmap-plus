@@ -468,6 +468,10 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			}
 			target = filepath.Join(destination, rel)
 			if err = p.convertMod(dir, target, pruned); err != nil {
+				if errors.Is(err, errUntranslatableEarlierAsset) && p.Export == "" {
+					p.Deferred = append(p.Deferred, fmt.Sprintf("%s: %v", dir, err))
+					return filepath.SkipDir
+				}
 				return fmt.Errorf("%s: %w", dir, err)
 			}
 		} else if descriptor == "mod.json" && !overrides && samePath(root, destination) {

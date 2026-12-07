@@ -370,6 +370,88 @@ func (p *earlierPins) checkRows(rows []earlierObject) error {
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
 const modBuildRules = 24
 
+func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, error) {
+	if err := p.ready(); err != nil {
+		return nil, nil, err
+	}
+	if b.staged == "" {
+		work, err := os.MkdirTemp(p.temp, "build-*")
+		if err != nil {
+			return nil, nil, err
+		}
+		salt, err := p.stage(b, work)
+		if err != nil {
+			return nil, nil, err
+		}
+		b.staged, b.salt = work, salt
+		if b.inline && !b.assets && !b.upgraded && b.rules == modBuildRules {
+			b.built = b.hash
+		}
+	}
+	work, salt := b.staged, b.salt
+	display := pinString(row, "name")
+	if display == "" {
+		var doc earlierObject
+		_ = json.Unmarshal(b.descriptor, &doc)
+		display = pinString(doc, "name")
+	}
+	translated := make([]string, len(names))
+	origByTrans := make(map[string]string, len(names))
+	for i, s := range names {
+		t := strings.ReplaceAll(s, "mods/"+id+"/", "mods/"+salt+"/")
+		if f, _, ok := b.added.at(s, "entitydef"); ok {
+			t = f.engine
+		} else if b.inline && id != salt && p.placements != nil {
+			if o := p.placements.owners[salt]; o != nil {
+				if ref := o.Entities[strings.ToLower(s)]; ref != "" {
+					t = "mods/" + salt + "/" + strings.TrimPrefix(ref, "entities/")
+				}
+			}
+		}
+		translated[i] = t
+		origByTrans[strings.ToLower(t)] = s
+	}
+	next, err := p.slice(work, salt, display, translated, usesMap, b.built)
+	if err != nil {
+		return nil, nil, err
+	}
+	if b.built == "" {
+		raw, err := os.ReadFile(filepath.Join(work, "mod", ".build", "manifest.json"))
+		if err != nil {
+			return nil, nil, err
+		}
+		var side earlierObject
+		if json.Unmarshal(raw, &side) != nil || !pinHash(pinString(side, "build")) {
+			return nil, nil, fmt.Errorf("unreadable generated build")
+		}
+		b.built = pinString(side, "build")
+	}
+	for _, k := range []string{"choices", "labels", "modules"} {
+		if row[k] != nil {
+			next[k] = row[k]
+		}
+	}
+	if b.inZIP {
+		p.consumed[b.folder] = true
+		expectedPaths := []string{"bundle.canonical.json", "bundle.json"}
+		if b.originalFile != "" {
+			expectedPaths = append(expectedPaths, b.originalFile)
+		}
+		if b.inline {
+			expectedPaths = []string{"mod.json", ".build/manifest.json"}
+		}
+		for _, f := range b.files {
+			if f.Stock == nil {
+				expectedPaths = append(expectedPaths, f.Path)
+			}
+		}
+		for _, rel := range expectedPaths {
+			p.observed[strings.ToLower(b.folder+"/"+rel)] = true
+		}
+	}
+	return next, origByTrans, nil
+}
+
 func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	id, candidates, err := p.candidatesForRow(row)
 	if err != nil {
@@ -381,76 +463,10 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	}
 	var last error
 	for _, b := range candidates {
-		if err := p.ready(); err != nil {
-			return nil, err
-		}
-		if b.staged == "" {
-			work, err := os.MkdirTemp(p.temp, "build-*")
-			if err != nil {
-				return nil, err
-			}
-			salt, err := p.stage(b, work)
-			if err != nil {
-				last = err
-				continue
-			}
-			b.staged, b.salt = work, salt
-			if b.inline && !b.assets && !b.upgraded && b.rules == modBuildRules {
-				b.built = b.hash
-			}
-		}
-		work, salt := b.staged, b.salt
-		display := pinString(row, "name")
-		if display == "" {
-			var doc earlierObject
-			_ = json.Unmarshal(b.descriptor, &doc)
-			display = pinString(doc, "name")
-		}
-		translated := make([]string, len(names))
-		for i, s := range names {
-			translated[i] = strings.ReplaceAll(s, "mods/"+id+"/", "mods/"+salt+"/")
-			if f, _, ok := b.added.at(s, "entitydef"); ok {
-				translated[i] = f.engine
-			}
-		}
-		next, err := p.slice(work, salt, display, translated, usesMap, b.built)
+		next, _, err := p.resolveBundleRow(row, id, b, names, usesMap)
 		if err != nil {
 			last = err
 			continue
-		}
-		if b.built == "" {
-			raw, err := os.ReadFile(filepath.Join(work, "mod", ".build", "manifest.json"))
-			if err != nil {
-				return nil, err
-			}
-			var side earlierObject
-			if json.Unmarshal(raw, &side) != nil || !pinHash(pinString(side, "build")) {
-				return nil, fmt.Errorf("unreadable generated build")
-			}
-			b.built = pinString(side, "build")
-		}
-		for _, k := range []string{"choices", "labels", "modules"} {
-			if row[k] != nil {
-				next[k] = row[k]
-			}
-		}
-		if b.inZIP {
-			p.consumed[b.folder] = true
-			expectedPaths := []string{"bundle.canonical.json", "bundle.json"}
-			if b.originalFile != "" {
-				expectedPaths = append(expectedPaths, b.originalFile)
-			}
-			if b.inline {
-				expectedPaths = []string{"mod.json", ".build/manifest.json"}
-			}
-			for _, f := range b.files {
-				if f.Stock == nil {
-					expectedPaths = append(expectedPaths, f.Path)
-				}
-			}
-			for _, rel := range expectedPaths {
-				p.observed[strings.ToLower(b.folder+"/"+rel)] = true
-			}
 		}
 		return next, nil
 	}
@@ -458,6 +474,344 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 		last = fmt.Errorf("the original build files are unavailable")
 	}
 	return nil, &missingEarlierPins{items: []missingEarlierPin{{mod: id, build: candidates[0].hash, reason: last.Error()}}, cause: last}
+}
+
+func isHistoricalBundleFolder(folder string) bool {
+	low := strings.ToLower(filepath.ToSlash(folder))
+	return strings.Contains(low, "/.builds/") || strings.Contains(low, "/legacy-builds/") || strings.Contains(low, "/backups/")
+}
+
+func (p *earlierPins) fallbackCandidatesForRow(row earlierObject) (string, []*earlierBundle, error) {
+	if err := p.index(); err != nil {
+		return "", nil, err
+	}
+	id, hash, salted := strings.Cut(pinString(row, "mod"), "@")
+	if !salted {
+		id, hash = pinString(row, "id"), pinString(row, "bundle")
+	}
+	if !pinHash(hash) || !earlierID.MatchString(id) || (salted && !modSalt.MatchString(id)) {
+		return "", nil, fmt.Errorf("invalid earlier mod identity %q", id)
+	}
+	if _, _, err := rowRoots(row); err != nil {
+		return "", nil, err
+	}
+	var found []*earlierBundle
+	for _, b := range p.candidatesByID[strings.ToLower(id)] {
+		if b.inZIP || b.hash == hash || b.inline != salted {
+			continue
+		}
+		found = append(found, b)
+	}
+	if !salted && len(found) == 0 {
+		for _, b := range p.candidatesByID[strings.ToLower(earlierSalt(id))] {
+			if b.inZIP || b.hash == hash || !b.inline {
+				continue
+			}
+			found = append(found, b)
+		}
+	}
+	slices.SortFunc(found, func(a, b *earlierBundle) int {
+		if a.inline != b.inline {
+			if !a.inline {
+				return -1
+			}
+			return 1
+		}
+		if a.build != b.build {
+			if a.build > b.build {
+				return -1
+			}
+			return 1
+		}
+		ha, hb := isHistoricalBundleFolder(a.folder), isHistoricalBundleFolder(b.folder)
+		if ha != hb {
+			if !ha {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.folder), strings.ToLower(b.folder))
+	})
+	return id, found, nil
+}
+
+type recoverableRowResult struct {
+	row           earlierObject
+	fallback      bool
+	origID        string
+	salt          string
+	resolvedNames []string
+	missingNames  []string
+}
+
+func uniqueObjectRootCount(names []string) int {
+	seen := map[string]bool{mapRoot: true, supportRoot: true}
+	count := 0
+	for _, n := range names {
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		count++
+	}
+	return count
+}
+
+func (p *earlierPins) unitManifestCovers(units map[string]string) map[string]bool {
+	covered := map[string]bool{}
+	for _, root := range []string{supportRoot, mapRoot} {
+		hash := units[root]
+		if !pinHash(hash) {
+			continue
+		}
+		file := p.content["units/"+hash+".json"]
+		if file == "" {
+			file = filepath.Join(p.output, "cache", "content", "units", hash+".json")
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var u struct {
+			Files []struct{ Path string }
+			Game  []struct{ Path, At string }
+		}
+		if json.Unmarshal(raw, &u) != nil {
+			continue
+		}
+		addPath := func(s string) {
+			s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "native/")
+			if s == "" {
+				return
+			}
+			covered[s] = true
+			if rest, ok := strings.CutPrefix(s, "generated/decls/"); ok && strings.HasSuffix(rest, ".decl") {
+				if _, name, ok := strings.Cut(strings.TrimSuffix(rest, ".decl"), "/"); ok && name != "" {
+					covered[name] = true
+				}
+			} else if rest, ok := strings.CutPrefix(s, "cooked/model/"); ok && strings.HasSuffix(rest, ".bmodel") {
+				stem := strings.TrimSuffix(rest, ".bmodel")
+				covered[stem] = true
+				covered[stem+".lwo"] = true
+				covered[stem+".bmodel"] = true
+				covered[stem+".ase"] = true
+				covered[stem+".obj"] = true
+			} else if rest, ok := strings.CutPrefix(s, "generated/image/"); ok && strings.HasSuffix(rest, ".bimage") {
+				stem := strings.TrimSuffix(rest, ".bimage")
+				covered[stem] = true
+				if base, _, hasDollar := strings.Cut(stem, "$"); hasDollar {
+					covered[base] = true
+				}
+			}
+		}
+		for _, f := range u.Files {
+			addPath(f.Path)
+		}
+		for _, g := range u.Game {
+			addPath(g.Path)
+			addPath(g.At)
+		}
+	}
+	return covered
+}
+
+func namespacedFallbackRoots(b *earlierBundle, id, salt string, names []string) ([]string, []earlierGlobalName) {
+	if b.inline || len(names) == 0 {
+		return names, nil
+	}
+	lowID := strings.ToLower(id)
+	ownPrefix := "mods/" + lowID + "/"
+	entityDefs := map[string]bool{}
+	models := map[string]bool{}
+	for _, f := range b.files {
+		req := earlierOwnSpelling(lowID, strings.ToLower(strings.TrimPrefix(f.Path, "assets/")))
+		if rest, ok := strings.CutPrefix(req, "generated/decls/entitydef/"+ownPrefix); ok && strings.HasSuffix(rest, ".decl") {
+			entityDefs[strings.TrimSuffix(rest, ".decl")] = true
+		} else if rest, ok := strings.CutPrefix(req, "cooked/model/"+ownPrefix); ok && strings.HasSuffix(rest, ".bmodel") {
+			models[strings.TrimSuffix(rest, ".bmodel")] = true
+		}
+	}
+	if len(entityDefs) == 0 && len(models) == 0 {
+		return names, nil
+	}
+	out := make([]string, len(names))
+	var renames []earlierGlobalName
+	for i, s := range names {
+		out[i] = s
+		low := strings.ToLower(s)
+		if strings.HasPrefix(low, "mods/") || strings.Contains(low, "/mods/") || isNonObjectRoot(low) {
+			continue
+		}
+		if entityDefs[low] {
+			out[i] = "mods/" + id + "/" + s
+			renames = append(renames, earlierGlobalName{
+				kind: "entitydef", name: low,
+				file: "entities/" + low + ".decl", reference: "entities/" + low,
+				engine: "mods/" + salt + "/" + low, build: b.hash,
+			})
+			continue
+		}
+		for _, ext := range []string{".lwo", ".bmodel", ".ase", ".obj"} {
+			if stem, ok := strings.CutSuffix(low, ext); ok && models[stem] {
+				out[i] = "meshes/" + stem + ".bmodel"
+				renames = append(renames, earlierGlobalName{
+					kind: "model", name: low,
+					file: "meshes/" + stem + ".bmodel", reference: "meshes/" + stem + ".bmodel",
+					engine: "mods/" + salt + "/" + low, build: b.hash,
+				})
+				break
+			}
+		}
+	}
+	return out, renames
+}
+
+func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlobalNames) (recoverableRowResult, error) {
+	if prior, err := p.restoreRetry(row, added); err != nil || prior != nil {
+		if err != nil {
+			return recoverableRowResult{}, err
+		}
+		res := recoverableRowResult{row: prior, salt: pinString(prior, "mod")}
+		if units, e := rowUnits(prior); e == nil {
+			for k := range units {
+				if !isNonObjectRoot(k) {
+					res.resolvedNames = append(res.resolvedNames, k)
+				}
+			}
+		}
+		return res, nil
+	}
+	origID, _, salted := strings.Cut(pinString(row, "mod"), "@")
+	if !salted {
+		origID = pinString(row, "id")
+	}
+	names, usesMap, err := rowRoots(row)
+	if err != nil {
+		return recoverableRowResult{}, err
+	}
+	next, err := p.row(row)
+	if err == nil {
+		salt := pinString(next, "mod")
+		res := recoverableRowResult{row: next, origID: origID, salt: salt}
+		for _, n := range names {
+			if !isNonObjectRoot(n) {
+				res.resolvedNames = append(res.resolvedNames, n)
+			}
+		}
+		if units, e := rowUnits(next); e == nil {
+			for k := range units {
+				if !isNonObjectRoot(k) {
+					res.resolvedNames = append(res.resolvedNames, k)
+				}
+			}
+		}
+		for _, b := range p.candidates[pinString(row, "bundle")] {
+			if b.salt != salt {
+				continue
+			}
+			for _, f := range b.added.files {
+				if err := added.add(f); err != nil {
+					return recoverableRowResult{}, err
+				}
+				res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
+			}
+		}
+		return res, nil
+	}
+	var missing *missingEarlierPins
+	if !errors.As(err, &missing) {
+		return recoverableRowResult{}, err
+	}
+	if missing.cause != nil && !errors.Is(missing.cause, os.ErrNotExist) && !errors.Is(missing.cause, errEarlierBlobMismatch) {
+		return recoverableRowResult{}, missing.cause
+	}
+	id, fallbacks, fbErr := p.fallbackCandidatesForRow(row)
+	if fbErr != nil {
+		return recoverableRowResult{}, fbErr
+	}
+	requestedCount := uniqueObjectRootCount(names)
+	for _, b := range fallbacks {
+		saltGuess := b.id
+		if !b.inline {
+			saltGuess = earlierSalt(id)
+		}
+		adjustedNames, extraRenames := namespacedFallbackRoots(b, id, saltGuess, names)
+		candRow, origByTrans, e := p.resolveBundleRow(row, id, b, adjustedNames, usesMap)
+		if e != nil {
+			continue
+		}
+		// Map any adjusted names back to their original pre-salt names from the map row.
+		origByAdjusted := make(map[string]string, len(names))
+		for i, adj := range adjustedNames {
+			origByAdjusted[strings.ToLower(adj)] = names[i]
+		}
+		var unavail []string
+		if raw := candRow["unavailable"]; raw != nil {
+			_ = json.Unmarshal(raw, &unavail)
+		}
+		units, _ := rowUnits(candRow)
+		covered := p.unitManifestCovers(units)
+		var trulyMissing []string
+		coveredCount := 0
+		trulyMissingSet := map[string]bool{}
+		for _, u := range unavail {
+			low := strings.ToLower(u)
+			orig := origByTrans[low]
+			if mapped := origByAdjusted[strings.ToLower(orig)]; mapped != "" {
+				orig = mapped
+			}
+			if covered[low] || (orig != "" && covered[strings.ToLower(orig)]) {
+				coveredCount++
+				continue
+			}
+			trulyMissingSet[low] = true
+			trulyMissing = append(trulyMissing, u)
+			if orig != "" && !strings.EqualFold(orig, u) {
+				trulyMissingSet[strings.ToLower(orig)] = true
+				trulyMissing = append(trulyMissing, orig)
+			}
+		}
+		resolvedObjCount := requestedCount - len(unavail)
+		if requestedCount > 0 && resolvedObjCount <= 0 && coveredCount == 0 && !usesMap {
+			continue
+		}
+		delete(candRow, "unavailable")
+		salt := pinString(candRow, "mod")
+		res := recoverableRowResult{
+			row:          candRow,
+			fallback:     true,
+			origID:       id,
+			salt:         salt,
+			missingNames: trulyMissing,
+		}
+		for _, n := range names {
+			if !isNonObjectRoot(n) && !trulyMissingSet[strings.ToLower(n)] {
+				res.resolvedNames = append(res.resolvedNames, n)
+			}
+		}
+		for k := range units {
+			if !isNonObjectRoot(k) {
+				res.resolvedNames = append(res.resolvedNames, k)
+			}
+		}
+		for _, f := range b.added.files {
+			if err := added.add(f); err != nil {
+				return recoverableRowResult{}, err
+			}
+			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
+		}
+		for _, f := range extraRenames {
+			if trulyMissingSet[f.name] {
+				continue
+			}
+			if err := added.add(f); err != nil {
+				return recoverableRowResult{}, err
+			}
+			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
+		}
+		return res, nil
+	}
+	return recoverableRowResult{}, missing
 }
 
 // The caller has verified and translated this embedded package in a private folder.
@@ -655,7 +1009,16 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 	}
 	row["units"], row["size"] = pinJSON(units), pinJSON(size)
 	if len(unavailable) > 0 {
-		row["unavailable"] = pinJSON(unavailable)
+		covered := p.unitManifestCovers(units)
+		filtered := make([]string, 0, len(unavailable))
+		for _, u := range unavailable {
+			if !covered[strings.ToLower(u)] {
+				filtered = append(filtered, u)
+			}
+		}
+		if len(filtered) > 0 {
+			row["unavailable"] = pinJSON(filtered)
+		}
 	}
 	// Under Support vs. Map Rules, "map" in "units" itself turns the default map rule on (modmanifest.c:169).
 	if usesMap && units[mapRoot] == "" && len(roots) > 0 {

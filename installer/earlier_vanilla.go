@@ -123,6 +123,101 @@ func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
 	return out, nil
 }
 
+// Strip only the unavailable mod rows and individual removed roots from a partially recovered map,
+// keeping the migrated "snapmap-plus" block, variables, and every resolved mod's placements intact.
+func stripUnavailableFromMap(doc []byte, unavailableRows []earlierObject, missingRoots []string, protectedNames, protectedIDs map[string]bool, pins *earlierPins) ([]byte, error) {
+	if len(unavailableRows) == 0 && len(missingRoots) == 0 {
+		return doc, nil
+	}
+	raw := bytes.TrimPrefix(doc, []byte{0xef, 0xbb, 0xbf})
+	view := earlierJSONText(raw)
+	var root earlierObject
+	if err := json.Unmarshal(view, &root); err != nil {
+		return nil, err
+	}
+	owners := vanillaOwners{
+		names:        map[string]bool{},
+		ids:          map[string]bool{},
+		protected:    protectedNames,
+		protectedIDs: protectedIDs,
+	}
+	if pins != nil {
+		owners.doom = pins.doom
+	}
+	for _, r := range unavailableRows {
+		if err := owners.row(r); err != nil {
+			return nil, err
+		}
+		if id := pinString(r, "id"); earlierID.MatchString(id) {
+			salt := strings.ToLower(earlierSalt(id))
+			if !protectedIDs[salt] {
+				owners.ids[salt] = true
+			}
+		}
+	}
+	for _, name := range missingRoots {
+		low := strings.ToLower(strings.TrimSpace(name))
+		if low != "" && !isNonObjectRoot(low) {
+			owners.names[low] = true
+		}
+	}
+	g := vanillaLinks{removed: map[int]bool{}, modules: -1}
+	changes := map[string][]byte{}
+	source := func(key string) ([]byte, error) {
+		a, b, _, err := earlierMemberSpan(raw, key)
+		if err != nil || a == b {
+			return nil, err
+		}
+		return raw[a:b], nil
+	}
+	instances, err := source("instances")
+	if err != nil {
+		return nil, err
+	}
+	if instances != nil {
+		next, err := g.instances(instances, root, &owners)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(next, instances) {
+			changes["instances"] = next
+		}
+	}
+	entities, err := source("entities")
+	if err != nil {
+		return nil, err
+	}
+	if entities != nil {
+		seen := map[int]bool{}
+		value, err := vanillaArray(entities, func(i int, row []byte) ([]byte, error) { return owners.entity(i, row, &g, seen) })
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(value, entities) {
+			changes["entities"] = value
+		}
+	}
+	if len(changes) == 0 && len(g.removed) == 0 && len(g.removedModules) == 0 {
+		return doc, nil
+	}
+	out, err := vanillaObject(raw, func(k string, v []byte) ([]byte, error) {
+		if val, ok := changes[k]; ok {
+			return val, nil
+		}
+		if len(g.removed) != 0 || len(g.removedModules) != 0 {
+			return g.table(k, v)
+		}
+		return v, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != len(doc) {
+		out = append([]byte{0xef, 0xbb, 0xbf}, out...)
+	}
+	return out, nil
+}
+
 // A prototype row is removable only if its payload authenticates the matching serialized identity.
 func vanillaPrototype(vars []earlierVariable, original []byte, owners *vanillaOwners) (map[string]bool, error) {
 	active := map[string]bool{}

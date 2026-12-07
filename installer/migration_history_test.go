@@ -163,7 +163,7 @@ func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
 	}
 }
 
-func TestPartialMapDropsAllPinsAndTheirUnneededContent(t *testing.T) {
+func TestPartialMapKeepsAvailablePinsAndRetiresHistory(t *testing.T) {
 	useEarlierUnitTool(t)
 	data := t.TempDir()
 	snap, _ := frozenTiny(t, data)
@@ -176,9 +176,24 @@ func TestPartialMapDropsAllPinsAndTheirUnneededContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := currentRows([]byte(readF(t, mapFile)))
-	if err != nil || len(rows) != 0 || earlierPathExists(snap) || earlierPathExists(companionPath(mapFile, 0)) ||
-		earlierPathExists(filepath.Join(data, "cache", "migration-units")) || earlierPathExists(filepath.Join(data, "cache", "content", "units")) {
-		t.Fatalf("partial map retained mod data: %v, %v", rows, err)
+	if err != nil || len(rows) != 1 || pinString(rows[0], "mod") != earlierSalt("alex.tiny") || earlierPathExists(snap) ||
+		earlierPathExists(filepath.Join(data, "cache", "migration-units")) || !earlierPathExists(filepath.Join(data, "cache", "content", "units")) {
+		t.Fatalf("partial map did not keep resolved mod cleanly: %v, %v", rows, err)
+	}
+
+	// When zero mods are available, the map falls back cleanly to vanilla with no cached units.
+	dataAllMissing := t.TempDir()
+	missing2 := tinyPin("mods/alex.other/a")
+	missing2["id"], missing2["bundle"] = pinJSON("alex.other"), pinJSON(strings.Repeat("3", 64))
+	allMissingFile := filepath.Join(dataAllMissing, "rawmaps", "gone.json")
+	writeF(t, allMissingFile, earlierTestMap(missing, missing2))
+	if err := convertEarlierData("", dataAllMissing); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = currentRows([]byte(readF(t, allMissingFile)))
+	if err != nil || len(rows) != 0 || earlierPathExists(companionPath(allMissingFile, 0)) ||
+		earlierPathExists(filepath.Join(dataAllMissing, "cache", "migration-units")) || earlierPathExists(filepath.Join(dataAllMissing, "cache", "content", "units")) {
+		t.Fatalf("all-missing map retained mod data: %v, %v", rows, err)
 	}
 }
 

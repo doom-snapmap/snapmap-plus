@@ -43,6 +43,15 @@ func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (m
 		if missing != nil && missing.cause != nil && !errors.Is(missing.cause, os.ErrNotExist) && !errors.Is(missing.cause, errEarlierBlobMismatch) {
 			return migratedDocument{}, missing.cause
 		}
+		if missing != nil && pins != nil {
+			recovered, ok, rerr := convertRecoverableMap(original, side, pins)
+			if rerr != nil {
+				return migratedDocument{}, rerr
+			}
+			if ok {
+				return migratedDocument{body: recovered, changed: true, vanilla: false}, nil
+			}
+		}
 		out, err = projectVanillaMap(original, pins)
 		if err != nil {
 			return migratedDocument{}, err
@@ -76,27 +85,213 @@ func convertEarlierPinnedJSON(original, side []byte, pins *earlierPins) ([]byte,
 		return nil, false, err
 	}
 	for name, src := range staged {
-		rel, err := filepath.Rel(stage, src)
-		if err != nil || !filepath.IsLocal(rel) {
-			return nil, false, fmt.Errorf("invalid staged unit %s", name)
-		}
-		target := filepath.Join(pins.output, rel)
-		hash := strings.TrimSuffix(filepath.Base(name), ".json")
-		if existing, err := migrationFileHash(target); err != nil {
+		if err := pins.promoteStagedUnit(stage, name, src); err != nil {
 			return nil, false, err
-		} else if existing == "" {
-			if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return nil, false, err
-			}
-			if err = os.Rename(src, target); err != nil {
-				return nil, false, err
-			}
-		} else if existing != hash {
-			return nil, false, fmt.Errorf("different temporary unit content at %s", name)
 		}
-		pins.content[name] = target
 	}
 	return out, changed, nil
+}
+
+func (pins *earlierPins) promoteStagedUnit(stage, name, src string) error {
+	rel, err := filepath.Rel(stage, src)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("invalid staged unit %s", name)
+	}
+	target := filepath.Join(pins.output, rel)
+	hash := strings.TrimSuffix(filepath.Base(name), ".json")
+	if existing, err := migrationFileHash(target); err != nil {
+		return err
+	} else if existing == "" {
+		if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+		if err = os.Rename(src, target); err != nil {
+			if cerr := copyFile(src, target); cerr != nil {
+				return err
+			}
+			_ = os.Remove(src)
+		}
+	} else if existing != hash {
+		return fmt.Errorf("different temporary unit content at %s", name)
+	}
+	pins.content[name] = target
+	return nil
+}
+
+const dropRowSentinelKey = "__smp_drop__"
+
+func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bool, error) {
+	if pins == nil {
+		return nil, false, nil
+	}
+	useStage := pins.placements != nil && under(pins.placements.plan.work, pins.output)
+	var stage string
+	var origOutput string
+	var origContent map[string]string
+	if useStage {
+		var err error
+		stage, err = os.MkdirTemp(pins.placements.plan.work, "document-*")
+		if err != nil {
+			return nil, false, err
+		}
+		defer os.RemoveAll(stage)
+		origOutput, origContent = pins.output, pins.content
+		pins.output, pins.content = stage, map[string]string{}
+	} else {
+		// Isolate unit files even outside a migrationPlan (e.g. direct migrateDocument calls) so a 0-resolved fallback leaves output clean.
+		var err error
+		stage, err = os.MkdirTemp("", "snapmap-recover-*")
+		if err != nil {
+			return nil, false, err
+		}
+		defer os.RemoveAll(stage)
+		origOutput, origContent = pins.output, pins.content
+		pins.output, pins.content = stage, map[string]string{}
+	}
+	restore := func() map[string]string {
+		staged := pins.content
+		pins.output, pins.content = origOutput, origContent
+		return staged
+	}
+
+	var added earlierGlobalNames
+	var unavailableRows []earlierObject
+	var missingRoots []string
+	protectedNames := map[string]bool{}
+	protectedIDs := map[string]bool{}
+	resolvedAny := false
+
+	resolve := func(row earlierObject) (earlierObject, error) {
+		res, err := pins.resolveRowRecoverable(row, &added)
+		if err != nil {
+			var missing *missingEarlierPins
+			if errors.As(err, &missing) && (missing.cause == nil || errors.Is(missing.cause, os.ErrNotExist) || errors.Is(missing.cause, errEarlierBlobMismatch)) {
+				unavailableRows = append(unavailableRows, row)
+				return earlierObject{dropRowSentinelKey: pinJSON(true)}, nil
+			}
+			return nil, err
+		}
+		resolvedAny = true
+		if res.origID != "" {
+			low := strings.ToLower(res.origID)
+			protectedIDs[low] = true
+			protectedIDs[strings.ReplaceAll(low, "-", "_")] = true
+		}
+		if res.salt != "" {
+			protectedIDs[strings.ToLower(res.salt)] = true
+		}
+		for _, n := range res.resolvedNames {
+			if low := strings.ToLower(strings.TrimSpace(n)); low != "" {
+				protectedNames[low] = true
+			}
+		}
+		missingRoots = append(missingRoots, res.missingNames...)
+		return res.row, nil
+	}
+	carried := func(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string) ([]json.RawMessage, error) {
+		rows, err := pins.pinEarlierDeliveries(root, deliveries, ids, &added)
+		if err == nil && len(rows) > 0 {
+			resolvedAny = true
+		}
+		return rows, err
+	}
+
+	out, _, err := convertEarlierMapContent(original, side, resolve, carried, nil)
+	if err != nil {
+		restore()
+		return nil, false, err
+	}
+
+	// Filter dropped rows out of "snapmap-plus".mods and protect any already-current surviving rows.
+	rawBlock, err := earlierMemberValue(out, carrierKey)
+	if err != nil {
+		restore()
+		return nil, false, err
+	}
+	var surviving int
+	if rawBlock != nil {
+		var block earlierObject
+		if err = json.Unmarshal(rawBlock, &block); err != nil || block == nil {
+			restore()
+			return nil, false, fmt.Errorf("unreadable Snapmap+ map member")
+		}
+		if block["mods"] != nil {
+			var rows []earlierObject
+			if err = json.Unmarshal(block["mods"], &rows); err != nil {
+				restore()
+				return nil, false, err
+			}
+			kept := make([]earlierObject, 0, len(rows))
+			for _, r := range rows {
+				if r[dropRowSentinelKey] != nil {
+					continue
+				}
+				kept = append(kept, r)
+				mod := pinString(r, "mod")
+				if mod != "" && mod != carrierKey {
+					surviving++
+					protectedIDs[strings.ToLower(mod)] = true
+				}
+				if units, e := rowUnits(r); e == nil {
+					for k := range units {
+						if !isNonObjectRoot(k) {
+							protectedNames[strings.ToLower(k)] = true
+						}
+					}
+				}
+			}
+			if surviving > 0 && len(kept) != len(rows) {
+				block["mods"] = pinJSON(kept)
+				if err = currentBlockRows(block); err != nil {
+					restore()
+					return nil, false, err
+				}
+				out, err = earlierSetMember(out, carrierKey, pinJSON(block))
+				if err != nil {
+					restore()
+					return nil, false, err
+				}
+			}
+		}
+	}
+
+	if !resolvedAny && surviving == 0 {
+		restore()
+		return nil, false, nil
+	}
+	if surviving == 0 {
+		// Every mod row was unavailable; let the caller project a clean vanilla map.
+		restore()
+		return nil, false, nil
+	}
+
+	next, err := added.placedReferences(out)
+	if err != nil {
+		restore()
+		return nil, false, err
+	}
+	if len(unavailableRows) > 0 || len(missingRoots) > 0 {
+		next, err = stripUnavailableFromMap(next, unavailableRows, missingRoots, protectedNames, protectedIDs, pins)
+		if err != nil {
+			restore()
+			return nil, false, err
+		}
+	}
+	if pins.placements != nil {
+		next, err = pins.translatePlacements(original, next)
+		if err != nil {
+			restore()
+			return nil, false, err
+		}
+	}
+
+	staged := restore()
+	for name, src := range staged {
+		if err := pins.promoteStagedUnit(stage, name, src); err != nil {
+			return nil, false, err
+		}
+	}
+	return next, true, nil
 }
 func convertPinnedDocument(original, side []byte, pins *earlierPins) ([]byte, bool, error) {
 	if pins == nil {
@@ -165,7 +360,7 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			var id, salt string
 			_ = json.Unmarshal(row["id"], &id)
 			_ = json.Unmarshal(next["mod"], &salt)
-			if id != "" && id != salt {
+			if id != "" && salt != "" && id != salt {
 				ids[id] = salt
 			}
 			return next, nil

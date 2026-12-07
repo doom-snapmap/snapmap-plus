@@ -84,14 +84,19 @@ func earlierAuthorPath(id, request string) (string, error) {
 			return kind.folder + "/" + rest, nil
 		}
 	}
-	// Earlier image recipes could put the namespace after the texture directory.
+	// Earlier image and model recipes could put the namespace after the asset directory.
 	if image, ok := strings.CutPrefix(r, "generated/image/"); ok && path.Ext(image) == ".bimage" {
 		if prefix, rest, found := strings.Cut(image, "/"+own); found {
 			return "images/" + prefix + "/" + rest, nil
 		}
 	}
+	if model, ok := strings.CutPrefix(r, "cooked/model/"); ok && path.Ext(model) == ".bmodel" {
+		if prefix, rest, found := strings.Cut(model, "/"+own); found {
+			return "meshes/" + prefix + "/" + rest, nil
+		}
+	}
 	if strings.Contains(r, "/mods/") || strings.HasPrefix(r, "mods/") {
-		return "", fmt.Errorf("unrecognized mod asset path %s", request)
+		return "", fmt.Errorf("%w: unrecognized mod asset path %s", errUntranslatableEarlierAsset, request)
 	}
 	return "native/" + r, nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -153,6 +154,8 @@ func (p *earlierPins) classifyRequests(work string, requests []string) (map[stri
 	return found, nil
 }
 
+var errUntranslatableEarlierAsset = errors.New("the added asset cannot be translated")
+
 func (p *earlierPins) classifiedNames(id, build, work string, files []earlierProvided) (earlierGlobalNames, error) {
 	var g earlierGlobalNames
 	requests := []string{}
@@ -207,7 +210,7 @@ func (p *earlierPins) classifiedNames(id, build, work string, files []earlierPro
 			folder, ext = "meshes", ".bmd6model"
 			engine = "md6/mods/" + salt + "/" + stem + ".md6mesh"
 		default:
-			return g, fmt.Errorf("the added %s cannot be translated from %s", f.Provides.Type, f.Request)
+			return g, fmt.Errorf("%w (%s from %s)", errUntranslatableEarlierAsset, f.Provides.Type, f.Request)
 		}
 		if request != expected || !pinRelative(stem) {
 			return g, fmt.Errorf("the request and typed provider disagree for %s", f.Request)
@@ -266,7 +269,7 @@ func earlierReferenceKind(owner, key, container string) string {
 		}
 	case "inherit":
 		return owner
-	case "entitydef":
+	case "entitydef", "entitystatic", "entitypinata", "capdecl", "doordecl", "triggerdef":
 		return "entitydef"
 	case "encountertospawn":
 		return "snapaiencounter"
@@ -274,6 +277,14 @@ func earlierReferenceKind(owner, key, container string) string {
 		return "material"
 	case "rendermodelname":
 		return "md6def"
+	case "model":
+		if strings.EqualFold(container, "renderModelInfo") {
+			return "model"
+		}
+	case "rendermodeltouse":
+		return "model"
+	case "useablecomponentdecl", "inventoryitemdecl", "inventorydecl":
+		return "weapon"
 	case "mesh":
 		if owner == "md6def" {
 			return "basemodel"

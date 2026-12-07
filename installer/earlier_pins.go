@@ -52,6 +52,7 @@ type earlierPins struct {
 	entries                map[string]*zip.File
 	carried                map[string]*earlierBundle
 	candidates             map[string][]*earlierBundle
+	candidatesByID         map[string][]*earlierBundle
 	consumed               map[string]bool
 	content                map[string]string
 	observed               map[string]bool
@@ -63,6 +64,7 @@ func newEarlierPins(data, doom string, z *zip.Reader) *earlierPins {
 	return &earlierPins{
 		data: data, output: data, doom: doom, archive: z,
 		entries: map[string]*zip.File{}, carried: map[string]*earlierBundle{}, candidates: map[string][]*earlierBundle{},
+		candidatesByID: map[string][]*earlierBundle{},
 		consumed: map[string]bool{}, content: map[string]string{}, observed: map[string]bool{}, blobs: map[string][]earlierBlobSource{},
 	}
 }
@@ -259,6 +261,10 @@ func (p *earlierPins) index() error {
 func (p *earlierPins) find() error {
 	add := func(b *earlierBundle) {
 		p.candidates[b.hash] = append(p.candidates[b.hash], b)
+		if !b.inZIP {
+			key := strings.ToLower(b.id)
+			p.candidatesByID[key] = append(p.candidatesByID[key], b)
+		}
 		for _, f := range b.files {
 			if f.Stock == nil {
 				p.blobs[f.hash()] = append(p.blobs[f.hash()], earlierBlobSource{b, f.Path})
