@@ -231,3 +231,55 @@ func TestVanillaProjectionChecksStructuredAssetArraysAndNativeIcon(t *testing.T)
 		t.Fatal("guessed the native type of an opaque selected array")
 	}
 }
+
+func TestProjectVanillaMapInventoryAndEditDeclOverrides(t *testing.T) {
+	pins := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/action/player/give_weapon", "e1", 1, 1, 1, 0},
+		testResource{"entityDef", "snapmaps/action/player/take_weapon", "e2", 2, 1, 1, 0},
+		testResource{"weapon", "weapon/zion/player/sp/shotgun", "w1", 3, 1, 1, 0},
+		testResource{"throwable", "throwable/zion/player/coop/health_dispenser", "t1", 4, 1, 1, 0},
+		testResource{"env", "snapmap/snap_dark", "env1", 5, 1, 1, 0},
+	)
+	giveStock := map[string]any{
+		"~type": "idSnapEntity", "uniqueId": 10,
+		"entityDef": map[string]any{
+			"~type": "idDeclEntityDef", "inherit": "snapmaps/action/player/give_weapon",
+			"state": map[string]any{"edit": map[string]any{
+				"inventoryItemDecl": "weapon/zion/player/sp/shotgun",
+				"newEnvironment":    "snapmap/snap_dark",
+			}},
+		},
+	}
+	takeCustom := map[string]any{
+		"~type": "idSnapEntity", "uniqueId": 11,
+		"entityDef": map[string]any{
+			"~type": "idDeclEntityDef", "inherit": "snapmaps/action/player/take_weapon",
+			"state": map[string]any{"edit": map[string]any{
+				"inventoryItemDecl": "weapon/custom/missing_gun",
+				"pickupParticle":    "particles/custom/missing_fx",
+				"renderModelToUse":  "models/custom/missing.lwo",
+				"actionDelay":       map[string]any{"constantValue": 2.5},
+			}},
+		},
+	}
+	root := map[string]any{
+		"~type": "idSnapMap",
+		"snapmap-plus": map[string]any{"format": 1, "mods": []any{
+			vanillaTestRow("sp-weapon-decls", "weapon/zion/player/sp/shotgun", "weapon/custom/missing_gun", "particles/custom/missing_fx", "models/custom/missing.lwo", "snapmap/snap_dark"),
+		}},
+		"entities": []any{giveStock, takeCustom},
+	}
+	out, err := projectVanillaMap(pinJSON(root), pins)
+	if err != nil {
+		t.Fatalf("projectVanillaMap: %v", err)
+	}
+	if !bytes.Contains(out, []byte(`"weapon/zion/player/sp/shotgun"`)) || !bytes.Contains(out, []byte(`"snapmap/snap_dark"`)) {
+		t.Fatalf("dropped stock inventoryItemDecl or newEnvironment override: %s", out)
+	}
+	if bytes.Contains(out, []byte(`"weapon/custom/missing_gun"`)) || bytes.Contains(out, []byte(`"particles/custom/missing_fx"`)) || bytes.Contains(out, []byte(`"models/custom/missing.lwo"`)) {
+		t.Fatalf("kept unavailable decl override: %s", out)
+	}
+	if !bytes.Contains(out, []byte(`"constantValue":2.5`)) {
+		t.Fatalf("dropped sibling authored field: %s", out)
+	}
+}

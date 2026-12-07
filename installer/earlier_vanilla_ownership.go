@@ -147,8 +147,11 @@ func (o *vanillaOwners) unavailable(kind, name string) (bool, error) {
 		o.stock = index
 	}
 	kinds := o.stock[strings.ToLower(name)]
-	if kind == "model" {
+	switch kind {
+	case "model":
 		return !kinds["model"] && !kinds["md6def"], nil
+	case "inventory":
+		return !kinds["weapon"] && !kinds["throwable"] && !kinds["ammo"] && !kinds["inventoryitem"] && !kinds["propitem"] && !kinds["inventory"], nil
 	}
 	return !kinds[strings.ToLower(kind)], nil
 }
@@ -191,7 +194,8 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 	}
 	kind := earlierReferenceKind("entitydef", key, container)
 	switch {
-	case strings.EqualFold(container, "renderModelInfo") && strings.EqualFold(key, "model"):
+	case (strings.EqualFold(container, "renderModelInfo") && strings.EqualFold(key, "model")) ||
+		strings.EqualFold(key, "renderModelToUse"):
 		kind = "model"
 	case strings.EqualFold(key, "customMaterial"):
 		kind = "material"
@@ -199,6 +203,15 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		kind = "sound"
 	case strings.EqualFold(key, "animWeb"):
 		kind = "animweb"
+	case strings.EqualFold(key, "inventoryItemDecl") || strings.EqualFold(key, "inventoryDecl") ||
+		strings.EqualFold(key, "useableComponentDecl") || strings.EqualFold(container, "weapons"):
+		kind = "inventory"
+	case strings.EqualFold(key, "newEnvironment") || strings.EqualFold(key, "environmentDecl"):
+		kind = "env"
+	case strings.EqualFold(key, "pickupParticle") || strings.EqualFold(key, "particleDecl"):
+		kind = "particle"
+	case strings.EqualFold(key, "capDecl") || strings.EqualFold(key, "doorDecl") || strings.EqualFold(key, "triggerDef"):
+		kind = "entitydef"
 	}
 	if kind == "" {
 		switch strings.ToLower(key) {
