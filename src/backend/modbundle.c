@@ -889,6 +889,18 @@ static int mb_common_fields(sh_mb_bundle *b, const mpj *root)
     return 1;
 }
 
+static int mb_locale_key_ok(const char *s, size_t n)
+{
+    size_t i;
+    if (!s || n == 0 || n > 32 || strlen(s) != n) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
 /* The author block of mod.json (the file without its "snapmap-plus" member). `block` is the builder block of
  * the same file, or NULL. A key mb_retired_key names refuses the folder; every other key that is not a known
  * field is kept verbatim in "extra" (strings, hud, companions, description, ...). */
@@ -923,8 +935,23 @@ int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int b
             for (k = 0; known[k]; k++)
                 if (strlen(known[k]) == root->klens[i] && memcmp(known[k], root->keys[i], root->klens[i]) == 0) is_known = 1;
             if (is_known) continue;
-            if ((root->klens[i] == 7 && memcmp(root->keys[i], "strings", 7) == 0 && root->items[i]->type != MPJ_OBJ) ||
-                (root->klens[i] == 3 && memcmp(root->keys[i], "hud", 3) == 0 && root->items[i]->type != MPJ_OBJ)) {
+            if (root->klens[i] == 7 && memcmp(root->keys[i], "strings", 7) == 0) {
+                const mpj *strs = root->items[i];
+                int s;
+                if (strs->type != MPJ_OBJ) {
+                    mb_error(b, "mod.json %s must be an object", root->keys[i]);
+                    free(tmp.items); free(tmp.keys); free(tmp.klens);
+                    return 0;
+                }
+                for (s = 0; s < strs->n; s++) {
+                    if (!mb_locale_key_ok(strs->keys[s], strs->klens[s])) {
+                        mb_error(b, "mod.json strings locale key must be 1 to 32 ASCII letters, digits, '_' or '-'");
+                        free(tmp.items); free(tmp.keys); free(tmp.klens);
+                        return 0;
+                    }
+                }
+            }
+            if (root->klens[i] == 3 && memcmp(root->keys[i], "hud", 3) == 0 && root->items[i]->type != MPJ_OBJ) {
                 mb_error(b, "mod.json %s must be an object", root->keys[i]);
                 free(tmp.items); free(tmp.keys); free(tmp.klens);
                 return 0;

@@ -477,11 +477,27 @@ static void signals_wanted(void)
     g_signals_wanted = 1;
 }
 
+static int cvar_restricted(const char *name)
+{
+    static const char *const k_blocked[] = {
+        "fs_", "log", "com_log", "net_", "sys_", "win_",
+        "r_screenshot", "con_", "in_", "m_", "bind", "exec", "path"
+    };
+    size_t i;
+    if (!name) return 1;
+    for (i = 0; i < sizeof k_blocked / sizeof k_blocked[0]; i++) {
+        if (!_strnicmp(name, k_blocked[i], strlen(k_blocked[i]))) return 1;
+    }
+    return 0;
+}
+
 /* console_variable(name[, value]) */
 static int l_cvar(lua_State *L)
 {
     const char *name = sh_script_api_check_text(L, 1, "console_variable", "the cvar's name", SH_SCRIPT_TEXT_ANY);
     char *was;
+    if (cvar_restricted(name))
+        return sh_script_refuse(L, "\"console_variable\" cannot access %s: scripts may not read or change system, file, log, network or input cvars", name);
     if (!OP(cvar_get)) return sh_script_refuse(L, "\"console_variable\" is unavailable: the game's cvars could not be reached in this session");
     if (!(was = g_ops.cvar_get(name))) return sh_script_refuse(L, "\"console_variable\" found no cvar named %s in the game", name);
     if (lua_gettop(L) < 2) {

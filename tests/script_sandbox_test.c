@@ -420,6 +420,12 @@ static void test_never_returns(void)
     st = run_one("api = 1\nlocal s = string.rep('a', 4000)\nfor w in s:gmatch(string.rep('a*', 10) .. 'b') do end\n");
     CHECK(st == SH_SCRIPT_STOPPED);
     sh_script_map_end();
+
+    /* per-mod memory cap (64 MiB): runaway allocation stops cleanly even inside pcall */
+    st = run_one("api = 1\npcall(function() local t = {} for i = 1, 200 do t[i] = string.rep('a', 1024 * 1024) end end)\n");
+    CHECK(st == SH_SCRIPT_STOPPED);
+    CHECK(strstr(stop_of("aaaaaaaa"), "ran out of memory") != NULL);
+    sh_script_map_end();
 }
 
 /* No limit of its own: memory, work and text grow as far as the process allows. */

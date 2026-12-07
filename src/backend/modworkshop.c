@@ -39,6 +39,8 @@ static char *g_notices;                        /* newline-separated sentences fo
 static volatile LONG g_sync_running, g_sync_done, g_sync_rescan, g_sync_again;
 static volatile LONG g_ready_said;               /* the editor's "ready" notice for this sync's releases was said */
 static SRWLOCK g_known_lock = SRWLOCK_INIT;
+static SRWLOCK g_materialize_lock = SRWLOCK_INIT;
+static volatile LONG g_materialize_seq;
 static char *g_known;                            /* ",<id>,<id>,"; NULL before the first sync */
 static long long g_known_checked;
 /* The release the sync downloads (g_lock): its transfers' bytes, the finished ones in base. */
@@ -809,6 +811,7 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     sh_mb_resolver r = ws_resolver();
     wchar_t *wt = NULL, *wd = NULL;
     DWORD merr = 0;
+    LONG seq;
     int rc = -1;
     memset(&src, 0, sizeof src);
     memset(&out, 0, sizeof out);
@@ -820,24 +823,36 @@ static int ws_materialize(const char *id, const char *unit, char **why)
         return 0;
     }
     src.m = mpj_parse(manifest, len);
-    tmp = sh_textf("%s.part-%lu", dir, GetCurrentProcessId());
+    seq = InterlockedIncrement(&g_materialize_seq);
+    tmp = sh_textf("%s.part-%lu-%lu-%ld", dir, GetCurrentProcessId(), GetCurrentThreadId(), (long)seq);
     if (!src.m || !tmp) { if (why) *why = sh_text("out of memory"); goto done; }
+    AcquireSRWLockExclusive(&g_materialize_lock);
+    if (ws_built(dir)) {
+        ReleaseSRWLockExclusive(&g_materialize_lock);
+        rc = 1;
+        goto done;
+    }
     ws_rmtree(tmp);
     {
         char *parent = sh_text(tmp), *cut;
         if (parent && (cut = strrchr(parent, '\\')) != NULL) { *cut = 0; ws_mkdirs(parent); }
         free(parent);
     }
-    if (!sh_unit_materialize_release(manifest, len, ws_source, &src, g_resolver_set ? &r : NULL, tmp, &out, why)) goto done;
+    if (!sh_unit_materialize_release(manifest, len, ws_source, &src, g_resolver_set ? &r : NULL, tmp, &out, why)) {
+        ReleaseSRWLockExclusive(&g_materialize_lock);
+        goto done;
+    }
     sh_mb_free(&out);
     ws_rmtree(dir);   /* a folder that did not load is made again */
     wt = ws_w(tmp);
     wd = ws_w(dir);
     if (!wt || !wd || !ws_move_dir(wt, wd, &merr)) {
+        ReleaseSRWLockExclusive(&g_materialize_lock);
         if (why && !*why) *why = sh_textf("the release folder could not be put in place (error %lu)", merr);
         ws_rmtree(tmp);
         goto done;
     }
+    ReleaseSRWLockExclusive(&g_materialize_lock);
     rc = 1;
 done:
     if (rc < 0 && tmp) ws_rmtree(tmp);
@@ -2426,6 +2441,18 @@ static int ws_write_bytes(const char *path, const char *data, size_t len)
     return ok;
 }
 
+static int ws_locale_key_ok(const char *s, size_t n)
+{
+    size_t i;
+    if (!s || n == 0 || n > 32 || strlen(s) != n) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
 /* Unfold a Workshop release's folded mod.json ("editor" and locale "strings") into editor/*.json and
  * editor/strings/<locale>.json so an editable copy in mods\ builds cleanly under from_unit=0.
  * Owned tiles (with "entity") are already compiled into decls/snapeditorentitydef/*.decl and are dropped
@@ -2490,6 +2517,7 @@ static int ws_unfold_editor(const char *dir, const char *rename_to)
                     if (!sdir || !ws_mkdirs(sdir)) ok = 0;
                     for (i = 0; ok && i < strs->n; i++) {
                         if (!strs->items[i] || strs->items[i]->type != MPJ_OBJ) continue;
+                        if (!ws_locale_key_ok(strs->keys[i], strs->klens[i])) { ok = 0; break; }
                         size_t slen = 0;
                         char *stext = mpj_dump(strs->items[i], &slen);
                         char *sf = sh_textf("%s\\%s.json", sdir, strs->keys[i]);

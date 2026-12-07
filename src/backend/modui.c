@@ -3042,7 +3042,7 @@ static int mu_unzip(const char *zip, char **dir, char **mod, char **cause)
             free(wp);
             path[k] = '\\';
         }
-        bytes = sh_zip_reader_read(&r, (long)i, (size_t)-1, &len, &why);
+        bytes = sh_zip_reader_read(&r, (long)i, (size_t)256u << 20, &len, &why);
         if (!bytes) {
             sh_text_set(cause, "%s in it cannot be read (%s)", name, why ? why : "out of memory");
             free(path);

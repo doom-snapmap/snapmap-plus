@@ -1000,7 +1000,11 @@ static void remove_listeners_for_state(lua_State *L)
 
 static int node_input_state_gc(lua_State *L)
 {
-    remove_listeners_for_state(L);
+    lua_State *main_L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    main_L = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    remove_listeners_for_state(main_L ? main_L : L);
     return 0;
 }
 
@@ -1153,10 +1157,16 @@ static int l_on_node_input(lua_State *L)
     lua_rawseti(L, -2, (lua_Integer)id);
     lua_pop(L, 1);
 
+    lua_State *main_L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    main_L = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    if (!main_L) main_L = L;
+
     g_in_listeners[g_nin_listeners].id = id;
     g_in_listeners[g_nin_listeners].target = tdup;
     g_in_listeners[g_nin_listeners].pin = pdup;
-    g_in_listeners[g_nin_listeners].L = L;
+    g_in_listeners[g_nin_listeners].L = main_L;
     g_nin_listeners++;
 
     if (g_ln_ops.want_input_hook) g_ln_ops.want_input_hook(g_ln_ops.context);

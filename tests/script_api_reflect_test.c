@@ -369,6 +369,12 @@ static void test_restore(void)
     sh_script_map_end();
     CHECK(g_enc.value == 7);
     g_enc.value = 9;
+
+    /* persistent write refused when the decl cannot be re-resolved by (cls, name) */
+    g_reparsed = 1;
+    refused("api = 1\nent(0):set('encounter.value', 42)\n", "cannot be safely restored at map end by name");
+    CHECK(g_enc.value == 9);
+    g_reparsed = 0;
 }
 
 static void *h_resolve(uint32_t id) { return f_resolve(id); }

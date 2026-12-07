@@ -566,6 +566,25 @@ static void test_reentrancy(void)
     sh_script_event_bus_intercept(&g_ents[0], &ret, ping, NULL, fake_orig);
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
     CHECK(strstr(read_log("moda"), "PING_DONE\t1") != NULL);
+
+    /* Listener registered from a coroutine that exits and is collected must still run on main_L safely */
+    start_one(
+        "api = 1\n"
+        "local co = coroutine.create(function()\n"
+        "    on.event(nil, 'activate', function(e)\n"
+        "        print('CORO_LISTENER_FIRED')\n"
+        "        return false\n"
+        "    end)\n"
+        "end)\n"
+        "coroutine.resume(co)\n"
+        "co = nil\n"
+        "local junk = {} for i = 1, 2000 do junk[i] = string.rep('x', 128) end\n"
+    );
+    CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
+    memset(&ret, 0, sizeof ret);
+    sh_script_event_bus_intercept(&g_ents[0], &ret, act, NULL, fake_orig);
+    CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
+    CHECK(strstr(read_log("moda"), "CORO_LISTENER_FIRED") != NULL);
 }
 
 /* ---- 9. Main-thread safety (worker thread must bypass Lua -> orig) ----- */

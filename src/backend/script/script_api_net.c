@@ -1276,6 +1276,11 @@ static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const c
 {
     int i, slot = -1;
     uint32_t id;
+    lua_State *main_L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    main_L = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    if (!main_L) main_L = L;
     AcquireSRWLockExclusive(&g_net_lock);
     for (i = 0; i < g_nlisteners; i++) {
         if (!g_listeners[i].id) { slot = i; break; }
@@ -1297,7 +1302,7 @@ static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const c
     g_listeners[slot].is_var = is_var ? 1 : 0;
     _snprintf_s(g_listeners[slot].salt, sizeof g_listeners[slot].salt, _TRUNCATE, "%s", salt);
     _snprintf_s(g_listeners[slot].key, sizeof g_listeners[slot].key, _TRUNCATE, "%s", key);
-    g_listeners[slot].L = L;
+    g_listeners[slot].L = main_L;
     ReleaseSRWLockExclusive(&g_net_lock);
 
     if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS) != LUA_TTABLE) {

@@ -66,8 +66,7 @@ static int rd(const void *addr, void *out, size_t n)
  * entity): put back at the map's end, newest first. A record names the object by class and name, never by an address
  * a re-parse can free, and the field by its path from it; a field no longer holding the script's value is left. */
 typedef struct undo {
-    char *cls, *name;          /* the anchor: the object's class and name (name NULL: an unnamed object, by address) */
-    const void *object;        /* the anchor's address, used only when it has no name */
+    char *cls, *name;          /* the anchor: the object's class and name */
     char *path;                /* the field, from the anchor */
     int kind;                  /* SH_RF_STR (texts), SH_RF_POINTER to a named resource (names), or bytes */
     uint32_t n;
@@ -119,11 +118,10 @@ static undo *undo_add(int kind)
     u = &g_undo[g_nundo];
     memset(u, 0, sizeof *u);
     u->kind = kind;
-    u->object = g_at.object;
     u->cls = dup_text(g_at.cls);
     u->name = g_at.name ? dup_text(g_at.name) : NULL;
     u->path = dup_text(g_at.path ? g_at.path : "");
-    if (!u->cls || (g_at.name && !u->name) || !u->path) { undo_free(u); return NULL; }
+    if (!u->cls || !u->name || !u->path) { undo_free(u); return NULL; }
     g_nundo++;
     return u;
 }
@@ -137,8 +135,7 @@ void sh_script_reflect_restore(void)
 {
     while (g_nundo > 0) {
         undo *u = &g_undo[--g_nundo];
-        const void *obj = u->name ? (g_ops.resource_find ? g_ops.resource_find(g_ops.ctx, u->cls, u->name) : NULL)
-                                  : u->object;
+        const void *obj = (u->name && g_ops.resource_find) ? g_ops.resource_find(g_ops.ctx, u->cls, u->name) : NULL;
         sh_rf_loc loc;
         char err[64];
         if (obj && sh_rf_resolve(&g_host, obj, u->cls, u->path, &loc, err, sizeof err)) {
@@ -445,8 +442,15 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
         void *p = NULL;
         if (lua_isnil(L, idx)) p = NULL;
         else if (is_a(loc->type, "idEntity")) {
+            const char *actual;
             p = g_ops.to_entity ? g_ops.to_entity(L, g_ops.ctx, idx) : NULL;
             if (!p) { say(err, cap, "it takes an entity or nil, not %s", lua_kind(L, idx)); return 0; }
+            actual = g_ops.entity_class ? g_ops.entity_class(g_ops.ctx, p) : NULL;
+            if (!actual || !actual[0] || !is_a(actual, loc->type)) {
+                say(err, cap, "it takes a %s or nil, not %s", loc->type,
+                    (actual && actual[0]) ? actual : "an unknown entity");
+                return 0;
+            }
         } else if (is_resource_class(loc->type)) {
             if (lua_type(L, idx) != LUA_TSTRING) { say(err, cap, "it takes the name of a %s or nil, not %s", loc->type, lua_kind(L, idx)); return 0; }
             p = g_ops.resource_find ? g_ops.resource_find(g_ops.ctx, loc->type, lua_tostring(L, idx)) : NULL;
@@ -609,11 +613,19 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
     } else ok = 1;
     if (g_at.on) {
         g_at.name = g_ops.resource_name ? g_ops.resource_name(g_ops.ctx, g_at.object) : NULL;
-        /* By name only when the name finds this very object again; else (a type whose name does not round-trip) by
-         * its address. */
-        if (g_at.name && (!g_ops.resource_find || g_ops.resource_find(g_ops.ctx, g_at.cls, g_at.name) != g_at.object))
+        /* Only allow persistent writes on objects that can be re-resolved by (cls, name) at map end,
+         * so restore never dereferences a stale raw pointer after a reload or re-parse. */
+        if (!g_at.name || !g_at.name[0] || !g_ops.resource_find ||
+            g_ops.resource_find(g_ops.ctx, g_at.cls, g_at.name) != g_at.object) {
             g_at.name = NULL;
-        if (!ok) say(err, sizeof err, "there was not enough memory");
+            if (ok) {
+                say(err, sizeof err, "the object %s cannot be safely restored at map end by name",
+                    g_at.cls ? g_at.cls : "there");
+                ok = 0;
+            }
+        } else if (!ok) {
+            say(err, sizeof err, "there was not enough memory");
+        }
     }
     if (ok) ok = sh_script_reflect_store(L, &loc, idx, err, sizeof err);
     free(g_at.path);

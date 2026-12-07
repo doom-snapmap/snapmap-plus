@@ -402,6 +402,11 @@ static int me_walk(sh_zip_reader *r, const wchar_t *abs, const char *rel, char *
     return ok;
 }
 
+/* Per-entry size bounds when reading untrusted export ZIPs or folders. */
+#define ME_MAX_JSON_BYTES     ((size_t)64u << 20)
+#define ME_MAX_MANIFEST_BYTES ((size_t)16u << 20)
+#define ME_MAX_BLOB_BYTES     ((size_t)256u << 20)
+
 /* An export of an earlier shape (whole mod folders mods/<folder>/..., a bundle.canonical.json, or an export.json
  * index), refused with MODEXPORT_EARLIER. */
 static int me_retired(const sh_zip_reader *r)
@@ -420,7 +425,7 @@ static int me_retired(const sh_zip_reader *r)
     if (idx >= 0) {
         char *ignored = NULL, type[64];
         size_t len = 0;
-        unsigned char *text = sh_zip_reader_read(r, idx, (size_t)-1, &len, &ignored);
+        unsigned char *text = sh_zip_reader_read(r, idx, ME_MAX_JSON_BYTES, &len, &ignored);
         int t = text ? sh_prefab_block_top_type((const char *)text, len, type, sizeof type) : -1;
         free(ignored);
         free(text);
@@ -488,7 +493,7 @@ static int me_open(sh_zip_reader *zr, const char *path, int want, char **text, s
         }
         if (*idx < 0) { sh_zip_reader_close(zr); return me_cause(cause, "the export holds no %s", me_kind_word(want)); }
     }
-    *text = (char *)sh_zip_reader_read(zr, *idx, (size_t)-1, len, cause);
+    *text = (char *)sh_zip_reader_read(zr, *idx, ME_MAX_JSON_BYTES, len, cause);
     if (!*text) { sh_zip_reader_close(zr); return 0; }
     kind = me_classify(*text, *len);
     if (kind != want) {
@@ -542,7 +547,7 @@ static int me_take(sh_zip_reader *zr, int kind, modexport_stats *st, char **caus
             const mpj *files;
             int k, scripts = 0;
             if (_strnicmp(zr->e[i].name, "units/", 6)) continue;
-            if (!(bytes = sh_zip_reader_read(zr, (long)i, (size_t)-1, &blen, cause))) return 0;
+            if (!(bytes = sh_zip_reader_read(zr, (long)i, ME_MAX_MANIFEST_BYTES, &blen, cause))) return 0;
             m = mpj_parse((const char *)bytes, blen);
             free(bytes);
             files = m ? mpj_get(m, "files") : NULL;
@@ -576,7 +581,7 @@ static int me_take(sh_zip_reader *zr, int kind, modexport_stats *st, char **caus
             char *have = sh_cache_blob_path(name + 6);
             if (have) { free(have); continue; }
         }
-        bytes = sh_zip_reader_read(zr, (long)i, (size_t)-1, &blen, cause);
+        bytes = sh_zip_reader_read(zr, (long)i, unit ? ME_MAX_MANIFEST_BYTES : ME_MAX_BLOB_BYTES, &blen, cause);
         if (!bytes) return 0;
         if (unit) {
             char hash[SH_MB_HASH_HEX + 1];

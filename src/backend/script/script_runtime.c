@@ -167,8 +167,10 @@ void sh_script_set_map_provider(sh_script_map_mods_fn fn, void *context)
 
 /* ----------------------------------------------------------- allocation */
 
-/* Counts every byte (sh_script_bytes_in_use); refuses nothing the process
- * can give. Lua never asks a shrink to fail. */
+/* Per-mod Lua memory cap (64 MiB). Returning NULL lets Lua run emergency GC before raising LUA_ERRMEM. */
+#define SHS_MEM_LIMIT ((size_t)64u << 20)
+
+/* Counts every byte (sh_script_bytes_in_use) and enforces SHS_MEM_LIMIT per mod. Lua never asks a shrink to fail. */
 static void *shs_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
 {
     shs_mod *m = (shs_mod *)ud;
@@ -177,6 +179,10 @@ static void *shs_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
     if (nsize == 0) {
         if (ptr) { m->mem -= old; free(ptr); }
         return NULL;
+    }
+    if (nsize > old) {
+        size_t delta = nsize - old;
+        if (delta > SHS_MEM_LIMIT || m->mem > SHS_MEM_LIMIT - delta) return NULL;
     }
     p = realloc(ptr, nsize);
     if (!p) return (nsize <= old) ? ptr : NULL;
@@ -288,6 +294,7 @@ static void shs_hook(lua_State *L, lua_Debug *ar)
 
 void shs_call_reset(shs_mod *m)
 {
+    if (m->charging > 1) return;
     m->pattern_steps = 0;
     m->wall_start = qpc();
     free(m->last_src);
@@ -297,8 +304,8 @@ void shs_call_reset(shs_mod *m)
 
 static void call_begin(shs_mod *m)
 {
-    shs_call_reset(m);
-    m->charging = 1;
+    if (m->charging == 0) shs_call_reset(m);
+    m->charging++;
 }
 
 /* ---------------------------------------------------------- delivery */
@@ -426,12 +433,13 @@ static int run_job(shs_mod *m, lua_CFunction job, void *ud)
     m->err_line = 0;
     call_begin(m);
     status = lua_pcall(L, 1, 0, base + 1);
-    m->charging = 0;
-    if (status == LUA_OK) {
+    if (m->charging > 0) m->charging--;
+    if (status == LUA_OK && m->stop < 0) {
         lua_settop(L, base);
         return 1;
     }
-    stop_from_error(m, L, status);
+    if (status == LUA_OK) lua_pushnil(L);
+    stop_from_error(m, L, status == LUA_OK ? LUA_ERRRUN : status);
     close_mod(m, SH_SCRIPT_STOPPED);
     return 0;
 }
@@ -1380,6 +1388,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
     for (i = 1; i <= nsnap; i++) {
         shs_entity_ud *ent_key;
         int key_idx, fn_idx, is_ent = 0, nargs = 0, call_base, nret;
+        if (m->stop >= 0) break;
         lua_rawgeti(L, t_snap, i);
         key_idx = lua_gettop(L);
         lua_pushvalue(L, key_idx);
@@ -1408,7 +1417,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
         lua_pushvalue(L, fn_idx);
         if (is_ent) lua_pushvalue(L, key_idx);
         if (rq->push_args) nargs = rq->push_args(L, rq->ctx);
-        shs_call_reset(m);
+        if (m->charging <= 1) shs_call_reset(m);
         lua_call(L, is_ent + nargs, LUA_MULTRET);
         nret = lua_gettop(L) - call_base;
         /* notify: every handler runs and its returns are ignored; filter: a handler that cancels stops the rest (a
@@ -1533,17 +1542,39 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
             (void)run_job(m, hook_dispatch_job, &req);
         } else {
             /* Nested hook inside an active Lua call (e.g. Lua calling e:damage() triggering before_damage).
-             * Run protected without closing m->L while the outer call is still on the stack. */
+             * Preserve any outer deadline for this mod; close immediately only if this mod has no outer frame. */
             lua_State *L = m->L;
             int top = lua_gettop(L);
-            int msgh;
+            int msgh, status;
+            int was_charging = m->charging;
+            if (m->stop >= 0) continue;
+            if (!was_charging) {
+                free(m->err_file);
+                m->err_file = NULL;
+                m->err_line = 0;
+                shs_call_reset(m);
+            }
+            m->charging++;
             lua_pushcfunction(L, shs_msgh);
             msgh = lua_gettop(L);
             lua_pushcfunction(L, hook_dispatch_job);
             lua_pushlightuserdata(L, &req);
-            if (lua_pcall(L, 1, 0, msgh) != LUA_OK) {
+            status = lua_pcall(L, 1, 0, msgh);
+            if (m->charging > 0) m->charging--;
+            if (status != LUA_OK) {
+                if (status == LUA_ERRMEM && m->stop < 0) m->stop = SH_SCRIPT_STOP_MEMORY;
+                if (m->charging == 0) {
+                    stop_from_error(m, L, status);
+                    close_mod(m, SH_SCRIPT_STOPPED);
+                    continue;
+                }
                 const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : "nested hook error";
                 shs_log(m, msg);
+            } else if (m->stop >= 0 && m->charging == 0) {
+                lua_pushnil(L);
+                stop_from_error(m, L, LUA_ERRRUN);
+                close_mod(m, SH_SCRIPT_STOPPED);
+                continue;
             }
             lua_settop(L, top);
         }
@@ -1590,18 +1621,38 @@ int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud)
                 ok = run_job(m, job, ud);
             } else {
                 int top = lua_gettop(L);
-                int msgh;
-                lua_pushcfunction(L, shs_msgh);
-                msgh = lua_gettop(L);
-                lua_pushcfunction(L, job);
-                lua_pushlightuserdata(L, ud);
-                if (lua_pcall(L, 1, 0, msgh) == LUA_OK) {
-                    ok = 1;
-                } else {
-                    const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : "nested event error";
-                    shs_log(m, msg);
+                int msgh, status;
+                int was_charging = m->charging;
+                if (m->stop < 0) {
+                    if (!was_charging) {
+                        free(m->err_file);
+                        m->err_file = NULL;
+                        m->err_line = 0;
+                        shs_call_reset(m);
+                    }
+                    m->charging++;
+                    lua_pushcfunction(L, shs_msgh);
+                    msgh = lua_gettop(L);
+                    lua_pushcfunction(L, job);
+                    lua_pushlightuserdata(L, ud);
+                    status = lua_pcall(L, 1, 0, msgh);
+                    if (m->charging > 0) m->charging--;
+                    if (status == LUA_OK && m->stop < 0) {
+                        ok = 1;
+                        lua_settop(L, top);
+                    } else if (m->charging == 0) {
+                        if (status == LUA_OK) lua_pushnil(L);
+                        stop_from_error(m, L, status == LUA_OK ? LUA_ERRRUN : status);
+                        close_mod(m, SH_SCRIPT_STOPPED);
+                    } else {
+                        if (status == LUA_ERRMEM && m->stop < 0) m->stop = SH_SCRIPT_STOP_MEMORY;
+                        if (status != LUA_OK) {
+                            const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : "nested event error";
+                            shs_log(m, msg);
+                        }
+                        lua_settop(L, top);
+                    }
                 }
-                lua_settop(L, top);
             }
         }
     }

@@ -334,6 +334,17 @@ static void zip64_reads(void)
         memcpy(z, g_z64, g_z64_len);
         put32(z + g_z64_len - 22 - 20 + 16, 2);  /* two disks */
         CHECK(spit(z, g_z64_len) && !exercise(cause, sizeof cause) && strstr(cause, "split across several files"));
+        /* ZIP64 deflate entry claiming usize = UINT64_MAX must be refused even when max == (size_t)-1. */
+        memcpy(z, g_z64, g_z64_len);
+        put16(z + cd + 10, 8);                                    /* deflate */
+        put64(z + cd + 46 + 5 + 4, 0xFFFFFFFFFFFFFFFFull);        /* usize = SIZE_MAX */
+        CHECK(spit(z, g_z64_len));
+        if (HO(cause, sh_zip_reader_open(&r, g_path, HO_P(0)))) {
+            b = HOT(unsigned char *, cause, sh_zip_reader_read(&r, sh_zip_reader_find(&r, "a.txt"), (size_t)-1, &n, HO_P(0)));
+            CHECK(!b && strstr(cause, "larger than") != NULL);
+            free(b);
+            sh_zip_reader_close(&r);
+        }
     }
     free(z);
     free(g_z64);

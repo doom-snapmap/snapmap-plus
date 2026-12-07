@@ -539,7 +539,8 @@ static unsigned char *zip_read_dir_entry(const sh_zip_reader *r, const sh_zip_re
     unsigned char *dst;
     free(w);
     if (h == INVALID_HANDLE_VALUE) { zip_cause(cause, "cannot open %s", e->name); return NULL; }
-    if (!GetFileSizeEx(h, &sz) || (unsigned long long)sz.QuadPart > max) {
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0 || (unsigned long long)sz.QuadPart >= (size_t)-1 ||
+        (unsigned long long)sz.QuadPart > max) {
         CloseHandle(h);
         zip_cause(cause, "%s is larger than %zu bytes", e->name, max);
         return NULL;
@@ -568,7 +569,7 @@ unsigned char *sh_zip_reader_read(const sh_zip_reader *r, long idx, size_t max, 
     e = &r->e[idx];
     /* A folder reader's entries are its own; an archive's were checked at open. */
     if (r->dir) return zip_read_dir_entry(r, e, max, out_len, cause);
-    if (e->usize > max || (size_t)e->usize != e->usize || (size_t)e->csize != e->csize) {
+    if (e->usize >= (size_t)-1 || e->usize > max || (size_t)e->usize != e->usize || (size_t)e->csize != e->csize) {
         zip_cause(cause, "%s is larger than %zu bytes", e->name, max);
         return NULL;
     }

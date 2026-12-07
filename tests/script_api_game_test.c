@@ -132,7 +132,7 @@ static const sh_script_reflect_ops k_rops = { NULL, o_class, o_write, NULL, NULL
 static char g_signals[1024];
 static struct { const char *name; char value[64]; int locked; const char *def; } g_cvars_fake[] = {
     { "g_gravity", "1066", 0, "1066" }, { "ai_name", "doom", 0, "" }, { "g_scale", "0.5", 0, "0.5" },
-    { "fs_basepath", "D:", 1, "D:" },
+    { "g_locked", "1", 1, "1" }, { "fs_basepath", "D:", 1, "D:" }, { "logFile", "0", 0, "0" },
 };
 static char g_journal[4096];
 static int g_journaled;
@@ -474,7 +474,13 @@ static void test_cvars(void)
     cvar_put("g_gravity", "1066");
 
     refused("api = 1\nconsole_variable('g_nope')\n", "\"console_variable\" found no cvar named g_nope in the game");
-    refused("api = 1\nconsole_variable('fs_basepath', 'C:')\n", "\"console_variable\" cannot set fs_basepath: the game only takes it when it starts");
+    refused("api = 1\nconsole_variable('g_locked', '2')\n", "\"console_variable\" cannot set g_locked: the game only takes it when it starts");
+    refused("api = 1\nconsole_variable('fs_basepath')\n", "\"console_variable\" cannot access fs_basepath:");
+    refused("api = 1\nconsole_variable('FS_SAVEPATH', 'C:')\n", "\"console_variable\" cannot access FS_SAVEPATH:");
+    refused("api = 1\nconsole_variable('logFile', '2')\n", "\"console_variable\" cannot access logFile:");
+    refused("api = 1\nconsole_variable('net_ip')\n", "\"console_variable\" cannot access net_ip:");
+    refused("api = 1\nconsole_variable('sys_lang')\n", "\"console_variable\" cannot access sys_lang:");
+    refused("api = 1\nconsole_variable('r_screenshotFormat')\n", "\"console_variable\" cannot access r_screenshotFormat:");
     refused("api = 1\nconsole_variable('g_gravity', {})\n", "\"console_variable\" needs the value as a number, true or false, or text, got a table");
 }
 

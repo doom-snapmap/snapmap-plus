@@ -972,6 +972,7 @@ static void m_string_edits(const char *f)
 }
 static void m_strings_slash(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"mods/alexrimp/t\":\"x\"}}")); }
 static void m_strings_bare(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"has space\":\"x\"}}")); }
+static void m_strings_locale_traversal(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"../pwn\":{\"t\":\"x\"}}")); }
 static void m_bad_version(const char *f) { mt_write(f, "mod.json", "{\"version\":\"1/2\",\"name\":\"x\"}"); }
 static void m_reserved(const char *f) { mt_write(f, "mod.json", DESC(",\"files\":[]")); }
 static void m_float(const char *f) { mt_write(f, "mod.json", DESC(",\"hud\":{\"scale\":1.5e1}")); }
@@ -1213,6 +1214,7 @@ static void test_refusals(const char *fixture, const char *tmp)
     refused(fixture, tmp, m_strings_outside, &RESOLVER, "mod.json strings key alexrimp_mods/other/t ");
     refused(fixture, tmp, m_strings_slash, &RESOLVER, "mod.json strings key alexrimp_mods/alexrimp/t ");
     refused(fixture, tmp, m_strings_bare, &RESOLVER, "mod.json strings key alexrimp_has space ");
+    refused(fixture, tmp, m_strings_locale_traversal, &RESOLVER, "mod.json strings locale key must be");
     /* Keys the game or Snapmap+ defines are string edits, unprefixed. */
     accepted(fixture, tmp, m_string_edits, &b);
     CHECK(b.errors == 0 && b.registries &&

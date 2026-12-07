@@ -624,6 +624,7 @@ static int l_on_event(lua_State *L)
     evbus_entry *e;
     evhook_ud *u;
     int32_t *pp;
+    lua_State *main_L;
 
     /* Arg 1: target (nil | Entity | string) */
     if (lua_isnil(L, 1)) {
@@ -676,6 +677,11 @@ static int l_on_event(lua_State *L)
     id = g_next_id++;
     if (!id) id = g_next_id++;
 
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    main_L = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    if (!main_L) main_L = L;
+
     e = &g_entries[slot];
     memset(e, 0, sizeof *e);
     e->id = id;
@@ -683,7 +689,7 @@ static int l_on_event(lua_State *L)
     e->target_kind = target_kind;
     e->target_handle = target_handle;
     e->target_sid = target_sid;
-    e->L = L;
+    e->L = main_L;
     e->next = -1;
     if (target_kind == EV_TARGET_NAME) {
         e->target_name = _strdup(target_str);

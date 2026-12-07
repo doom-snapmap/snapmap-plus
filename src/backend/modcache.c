@@ -382,18 +382,11 @@ static char *mc_blob_verified_path(const char *sha, unsigned long long size)
 
 char *sh_cache_blob_path(const char *sha) { return mc_blob_path(sha, NULL); }
 
-int sh_cache_put_blob(const char *from, const char *sha, unsigned long long size)
+static int mc_put_blob_locked(const char *from, const char *sha, unsigned long long size)
 {
-    char have[SH_MB_HASH_HEX + 1], *dest, *dir;
-    unsigned long long got = 0;
+    char *dest, *dir;
     wchar_t *w;
     int ok;
-    if (!from || !mc_hex64(sha)) return 0;
-    if (!sh_mb_sha256_file(from, &got, have) || strcmp(have, sha) || got != size) {
-        mc_logf("MODS: content: a downloaded file was not the bytes its SHA-256 names (%.16s); it was discarded", sha);
-        mc_delete(from);
-        return 0;
-    }
     dir = mc_path("files\\%.2s", sha);
     dest = mc_path("files\\%.2s\\%s", sha, sha);
     ok = dir && dest && mc_mkdirs(dir);
@@ -419,6 +412,29 @@ int sh_cache_put_blob(const char *from, const char *sha, unsigned long long size
     return ok;
 }
 
+static int mc_put_blob_verify(const char *from, const char *sha, unsigned long long size)
+{
+    char have[SH_MB_HASH_HEX + 1];
+    unsigned long long got = 0;
+    if (!from || !mc_hex64(sha)) return 0;
+    if (!sh_mb_sha256_file(from, &got, have) || strcmp(have, sha) || got != size) {
+        mc_logf("MODS: content: a downloaded file was not the bytes its SHA-256 names (%.16s); it was discarded", sha);
+        mc_delete(from);
+        return 0;
+    }
+    return 1;
+}
+
+int sh_cache_put_blob(const char *from, const char *sha, unsigned long long size)
+{
+    int ok;
+    if (!mc_put_blob_verify(from, sha, size)) return 0;
+    AcquireSRWLockShared(&g_disk);
+    ok = mc_put_blob_locked(from, sha, size);
+    ReleaseSRWLockShared(&g_disk);
+    return ok;
+}
+
 int sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *damaged)
 {
     char have[SH_MB_HASH_HEX + 1], *dir, *dest;
@@ -428,6 +444,7 @@ int sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *da
     if (!mc_hex64(sha)) return 0;
     sh_mb_sha256_hex(bytes, len, have);
     if (strcmp(have, sha)) { *damaged = 1; return 0; }
+    AcquireSRWLockShared(&g_disk);
     dir = mc_path("files\\%.2s", sha);
     dest = dir ? sh_textf("%s\\%s", dir, sha) : NULL;
     ok = dest && mc_mkdirs(dir);
@@ -441,6 +458,7 @@ int sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *da
         ok = mc_write(dest, bytes, len) || mc_blob_verified(dest, sha, (unsigned long long)len);
     }
     if (ok && (w = sh_mb_wpath(dest)) != NULL) { SetFileAttributesW(w, FILE_ATTRIBUTE_READONLY); free(w); }
+    ReleaseSRWLockShared(&g_disk);
     free(dest);
     free(dir);
     return ok;
@@ -453,9 +471,11 @@ int sh_cache_put_manifest(const char *hash, const void *bytes, size_t len)
     if (!mc_hex64(hash) || !bytes || !len) return 0;
     sh_mb_sha256_hex(bytes, len, have);
     if (strcmp(have, hash)) return 0;
+    AcquireSRWLockShared(&g_disk);
     dir = mc_path("units");
     path = mc_path("units\\%s.json", hash);
     ok = dir && path && mc_mkdirs(dir) && (mc_exists(path, NULL) || mc_write(path, bytes, len));
+    ReleaseSRWLockShared(&g_disk);
     free(dir);
     free(path);
     return ok;
@@ -2084,7 +2104,8 @@ static int mc_view_write(const char *chash, const char *generation, const char *
                 wt = tmp ? sh_mb_wpath(tmp) : NULL;
                 if (wf && wt && part && mc_mkdirs(part) && CopyFileW(wf, wt, FALSE)) {
                     SetFileAttributesW(wt, FILE_ATTRIBUTE_NORMAL);
-                    put = sh_cache_put_blob(tmp, f->blob, f->size);
+                    /* mc_view_write already holds g_disk shared; avoid recursive SRWLOCK acquire. */
+                    put = mc_put_blob_verify(tmp, f->blob, f->size) && mc_put_blob_locked(tmp, f->blob, f->size);
                 }
                 free(wf);
                 free(wt);
@@ -3500,7 +3521,20 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         if (len != 69 || strcmp(names[i] + 64, ".json")) { free(path); continue; }
         memcpy(hash, names[i], 64);
         hash[64] = 0;
-        if (!mc_set_has(&kept.units, hash)) { if (mc_delete(path)) st.units_removed++; free(path); continue; }
+        if (!mc_set_has(&kept.units, hash)) {
+            int held_now = 0;
+            size_t j;
+            AcquireSRWLockShared(&g_lock);
+            for (j = 0; j < g_ninflight_units; j++)
+                if (!strcmp(g_inflight_units[j].hash, hash)) { held_now = 1; break; }
+            ReleaseSRWLockShared(&g_lock);
+            if (!held_now) {
+                if (mc_delete(path)) st.units_removed++;
+                free(path);
+                continue;
+            }
+            mc_set_add(&kept.units, hash);
+        }
         st.units_kept++;
         {
             mc_unit u;
@@ -3540,6 +3574,13 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         if (!stale) {
             memcpy(hash, names[i], 65);
             stale = !mc_hex64(hash) || !mc_set_has(&kept.comps, hash);
+            if (stale && mc_hex64(hash)) {
+                size_t j;
+                AcquireSRWLockShared(&g_lock);
+                for (j = 0; j < g_ninflight_comps; j++)
+                    if (!strcmp(g_inflight_comps[j].hash, hash)) { stale = 0; break; }
+                ReleaseSRWLockShared(&g_lock);
+            }
         } else {
             stale = path && mc_untouched_for(path, MC_PARTIAL_IDLE_S);
         }
