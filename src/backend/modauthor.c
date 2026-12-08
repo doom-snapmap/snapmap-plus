@@ -1,5 +1,6 @@
 /* modauthor.c -- the mod folder an author writes, and the engine names it stands for (modauthor.h). Pure. */
 #include "modauthor.h"
+#include "modsalt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -577,7 +578,7 @@ char *sh_ma_text(const char *salt, const char *text, size_t len, sh_ma_key_fn ow
 {
     ma_buf b = { NULL, 0, 0, 0 };
     if (out_len) *out_len = 0;
-    if (!salt || !text) return NULL;
+    if (!salt || !salt[0] || !_stricmp(salt, SH_SALT_STOCK) || !text) return NULL;
     if (!ma_rewrite(salt, text, len, own_key, ctx, &b)) { free(b.p); return NULL; }
     if (b.oom) { free(b.p); if (out_len) *out_len = (size_t)-1; return NULL; }
     if (out_len) *out_len = b.n;

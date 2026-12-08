@@ -1142,7 +1142,8 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
     ub_put(&o, "", 0);
     if (f->is_decl || f->is_module) {
         size_t elen = 0;
-        char *engine = ur_engine_text(salt, bytes, len, &elen);
+        char *engine = f->stock ? sh_textn((const char *)bytes, len) : ur_engine_text(salt, bytes, len, &elen);
+        if (f->stock && engine) elen = len;
         if (!engine) { free(o.p); return NULL; }
         ur_strings(&o, bytes, len);
         ur_keys(&o, (const unsigned char *)engine, elen, salt, salt);

@@ -909,6 +909,8 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       0x1571D50u, 0x1572EE0u },
     { "ResourceExcluded", /* Native resource-name blacklist, build 13954591. */
       "40 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 48 8B F9 75 08 32 C0 48 83 C4 20 5F C3 48 85 FF 74 F3 41 B8 01 00 00 00", 0x395150u, 0x3949C0u },
+    { "ImageExcluded",    /* Native image-name blacklist, build 13954591. */
+      "40 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 48 8B F9 75 08 32 C0 48 83 C4 20 5F C3 48 85 FF 74 F3 41 B8 05 00 00 00", 0x394FC0u, 0x394830u },
     { "ResourceMaterialize", /* idResourceList find-or-load: resource*(list, name, makeDefault, quiet); VK
                               * 0x1572660, GL 0x15737F0. Asks ResourceLookup, loads via ResourceGenericLoad
                               * (+0x249); called, not detoured. */

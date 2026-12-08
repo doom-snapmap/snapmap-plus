@@ -134,7 +134,8 @@ void ms_index_free(ms_index *x)
     free(x->captions);
     free(x->root);
     free(x->cache);
-    free(x->bundles); free(x->files); free(x->needs); free(x->slots); free(x->pslots); free(x->conflict_list);
+    free(x->bundles); free(x->files); free(x->needs); free(x->slots); free(x->pslots);
+    free(x->preview_rslots); free(x->preview_islots); free(x->conflict_list);
     free(x->gone); free(x->alts); free((void *)x->reg_ids);
     free(x);
 }
@@ -2517,6 +2518,74 @@ int ms_build_tables(ms_index *x)
         if (!f->served) continue;
         key = ms_pkey(x, f->ptype, f->pname);
         if (key && ms_find(x->pslots, x->pmask, key) < 0) ms_insert(x->pslots, x->pmask, key, i);
+    }
+    /* Editor preview blacklist lookup: blacklisted stock surfaces supplied by admitted bundles. */
+    {
+        uint32_t nr = 0, ni = 0;
+        int pass;
+        for (i = 0; i < x->nfiles; ++i) {
+            const ms_file *f = &x->files[i];
+            if (!x->bundles[f->bundle].admitted || !ms_surface(f) || !f->ptype || !f->pname) continue;
+            if (sh_mb_snapmap_resource_blacklisted(f->ptype, f->pname) ||
+                sh_mb_snapmap_resource_blacklisted(NULL, f->request))
+                nr += 3;
+            if (sh_mb_snapmap_image_blacklisted(f->pname) || sh_mb_snapmap_image_blacklisted(f->request))
+                ni += 3;
+        }
+        if (nr) {
+            nslots = ms_pow2(nr);
+            x->preview_rslots = (ms_slot *)calloc(nslots, sizeof(ms_slot));
+            if (!x->preview_rslots) return 0;
+            x->preview_rmask = nslots - 1;
+        }
+        if (ni) {
+            nslots = ms_pow2(ni);
+            x->preview_islots = (ms_slot *)calloc(nslots, sizeof(ms_slot));
+            if (!x->preview_islots) return 0;
+            x->preview_imask = nslots - 1;
+        }
+        for (pass = 0; (nr || ni) && pass < 2; ++pass) {
+            for (i = 0; i < x->nfiles; ++i) {
+                const ms_file *f = &x->files[i];
+                const ms_bundle *b = &x->bundles[f->bundle];
+                if (!b->admitted || !ms_surface(f) || !f->ptype || !f->pname) continue;
+                if ((b->place != NULL) != pass) continue;
+                if (x->preview_rslots &&
+                    (sh_mb_snapmap_resource_blacklisted(f->ptype, f->pname) ||
+                     sh_mb_snapmap_resource_blacklisted(NULL, f->request))) {
+                    size_t tl = strlen(f->ptype), nl = strlen(f->pname);
+                    char *typed = (char *)ms_alloc(x, tl + nl + 2);
+                    if (ms_find(x->preview_rslots, x->preview_rmask, f->pname) < 0)
+                        ms_insert(x->preview_rslots, x->preview_rmask, f->pname, i);
+                    if (ms_find(x->preview_rslots, x->preview_rmask, f->request) < 0)
+                        ms_insert(x->preview_rslots, x->preview_rmask, f->request, i);
+                    if (typed) {
+                        memcpy(typed, f->ptype, tl);
+                        typed[tl] = '/';
+                        memcpy(typed + tl + 1, f->pname, nl + 1);
+                        ms_lower(typed);
+                        if (ms_find(x->preview_rslots, x->preview_rmask, typed) < 0)
+                            ms_insert(x->preview_rslots, x->preview_rmask, typed, i);
+                    }
+                }
+                if (x->preview_islots &&
+                    (sh_mb_snapmap_image_blacklisted(f->pname) || sh_mb_snapmap_image_blacklisted(f->request))) {
+                    size_t nl = strlen(f->pname);
+                    char *bimg = (char *)ms_alloc(x, nl + 8);
+                    if (ms_find(x->preview_islots, x->preview_imask, f->pname) < 0)
+                        ms_insert(x->preview_islots, x->preview_imask, f->pname, i);
+                    if (ms_find(x->preview_islots, x->preview_imask, f->request) < 0)
+                        ms_insert(x->preview_islots, x->preview_imask, f->request, i);
+                    if (bimg) {
+                        memcpy(bimg, f->pname, nl);
+                        memcpy(bimg + nl, ".bimage", 8);
+                        ms_lower(bimg);
+                        if (ms_find(x->preview_islots, x->preview_imask, bimg) < 0)
+                            ms_insert(x->preview_islots, x->preview_imask, bimg, i);
+                    }
+                }
+            }
+        }
     }
     return 1;
 }

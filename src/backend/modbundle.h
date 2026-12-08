@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           26
+#define SH_MB_RULES           27
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -21,6 +21,10 @@
 /* 1 when the console setting `name` (n bytes) is one the build sets for the mod's campaign content (the resource and
  * image blacklists): a requirement that travels with whatever a map places of the mod. */
 int sh_mb_campaign_cvar(const char *name, size_t n);
+/* 1 when DOOM 13954591's SnapMap resource or image blacklist excludes `name` (or `<type>/<name>` when `type`
+ * is given) while g_useResourceBlackList / g_useImageBlackList is 1. */
+int sh_mb_snapmap_resource_blacklisted(const char *type, const char *name);
+int sh_mb_snapmap_image_blacklisted(const char *name);
 
 
 /* The refusal of a descriptor written by a later Snapmap+ (a block "format" above SH_MB_DESCRIPTOR_FORMAT). */

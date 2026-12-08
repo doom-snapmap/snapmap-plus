@@ -1949,10 +1949,81 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
     return visited;
 }
 
+static int ms_preview_one_ok(const ms_index *x, const ms_file *f, const char *cvar)
+{
+    const ms_bundle *b = &x->bundles[f->bundle];
+    int k;
+    if (!b->admitted || !ms_surface(f) || f->withdrawn ||
+        InterlockedCompareExchange((volatile LONG *)&b->req_lost_to, 0, 0))
+        return 0;
+    if (b->place && InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0))
+        return 0;
+    for (k = 0; k < b->req_ncvars; ++k)
+        if (!_stricmp(b->req_cvars[k].name, cvar) && sh_map_cvar_same(b->req_cvars[k].value, "0"))
+            return 1;
+    return 0;
+}
+
+static int ms_preview_path_permitted(const ms_index *x, int idx, const char *cvar)
+{
+    const ms_file *w;
+    int a, wi;
+    if (idx < 0 || idx >= x->nfiles) return 0;
+    if (ms_preview_one_ok(x, &x->files[idx], cvar)) return 1;
+    wi = x->files[idx].served ? idx : x->files[idx].alt_of;
+    if (wi < 0 || wi >= x->nfiles) return 0;
+    w = &x->files[wi];
+    if (wi != idx && ms_preview_one_ok(x, w, cvar)) return 1;
+    for (a = 0; a < w->alt_count; ++a)
+        if (ms_preview_one_ok(x, &x->files[x->alts[w->alt_first + a]], cvar)) return 1;
+    return 0;
+}
+
+int sh_modserve_editor_permits_resource(const char *name)
+{
+    const ms_index *x;
+    int idx, ok = 0;
+    if (!name || !name[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x && x->preview_rslots) {
+        idx = ms_find(x->preview_rslots, x->preview_rmask, name);
+        ok = ms_preview_path_permitted(x, idx, "g_useResourceBlackList");
+    }
+    sh_modserve_read_end();
+    return ok;
+}
+
+int sh_modserve_editor_permits_image(const char *name)
+{
+    const ms_index *x;
+    int idx = -1, ok = 0;
+    if (!name || !name[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x && x->preview_islots) {
+        idx = ms_find(x->preview_islots, x->preview_imask, name);
+        if (idx < 0) {
+            const char *dollar = strchr(name, '$');
+            size_t len = dollar ? (size_t)(dollar - name) : strlen(name);
+            char stack[512];
+            if (len > 4 && !_strnicmp(name + len - 4, ".tga", 4)) len -= 4;
+            if (len > 0 && len < sizeof stack && (dollar || len != strlen(name))) {
+                memcpy(stack, name, len);
+                stack[len] = 0;
+                idx = ms_find(x->preview_islots, x->preview_imask, stack);
+            }
+        }
+        ok = ms_preview_path_permitted(x, idx, "g_useImageBlackList");
+    }
+    sh_modserve_read_end();
+    return ok;
+}
+
 /* Raw resources first served before their bundle's gates were live: the
  * models and images whose load resolved names against the blacklists,
  * surfaces included. */
-int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
+int sh_modserve_each_ungated_raw_preview(sh_modserve_unopened_fn fn, void *context, int preview_surfaces)
 {
     const ms_index *x;
     int i, visited = 0;
@@ -1962,17 +2033,26 @@ int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
     if (!x) { sh_modserve_read_end(); return 0; }
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = (ms_file *)&x->files[i], *ef;
-        int eff;
+        int eff, is_img, preview_ok = 0;
         if (f->is_decl || !f->served || f->withdrawn || !x->bundles[f->bundle].admitted || !f->ptype || !f->pname ||
-            (_stricmp(f->ptype, "baseModel") && _stricmp(f->ptype, "image")) || (eff = ms_scoped(x, i)) < 0)
+            (_stricmp(f->ptype, "baseModel") && _stricmp(f->ptype, "image")))
             continue;
+        is_img = !_stricmp(f->ptype, "image");
+        eff = ms_scoped(x, i);
+        if (eff < 0) {
+            if (!preview_surfaces || !ms_surface(f)) continue;
+            eff = i;
+        }
         ef = (ms_file *)&x->files[eff];
+        if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0)) continue;
+        if (preview_surfaces && ms_surface(ef))
+            preview_ok = ms_preview_path_permitted(x, eff, is_img ? "g_useImageBlackList" : "g_useResourceBlackList");
         /* A surface (the game's own model or image) is offered too: one the game loaded at boot with the
          * blacklists on holds no materials for its blacklisted names until it is loaded again with them off.
          * This is the one pass that touches a surface. One never opened through the provider is offered as
          * well, as ms_stale offers a decl, since a boot that builds the mod folders loads the mesh while the
          * index is empty and the open never reaches the provider. */
-        if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0) || !ms_gates_live_for(x, ef) ||
+        if (!(ms_gates_live_for(x, ef) || preview_ok) ||
             !(InterlockedCompareExchange(&ef->opened_ungated, 0, 0) ||
               (ms_surface(ef) && !InterlockedCompareExchange(&ef->opens, 0, 0) && !ef->settled)))
             continue;
@@ -1982,6 +2062,11 @@ int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
     }
     sh_modserve_read_end();
     return visited;
+}
+
+int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
+{
+    return sh_modserve_each_ungated_raw_preview(fn, context, 0);
 }
 
 /* ------------------------------------------------------------------ refresh */

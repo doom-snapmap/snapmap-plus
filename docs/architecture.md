@@ -742,8 +742,11 @@ These backend files share the work:
   such name a file needs, at any depth through the decls brought along, is
   added as a pointer at the game's own path (a surface, `"closure": true`,
   nothing carried or uploaded), found with `sh_mb_stock_container` (a name
-  both archives hold is SnapMap's own and adds nothing; a name no archive
-  holds is resolved as before). A decl added this way is scanned for its own
+  both archives hold is SnapMap's own and adds nothing unless
+  `g_useResourceBlackList`, `g_useImageBlackList` or a skinned `.bmd6model`'s
+  submesh materials withhold it from SnapMap, in which case it is closed over
+  as a pointer too; stock declarations keep their game paths unsalted; a name
+  no archive holds is resolved as before). A decl added this way is scanned for its own
   needs; what it names and no archive holds is the game's own hole and is not
   reported. There is no file or manifest cap; the build notes "N game files
   borrowed for completeness". Another installed mod pointing at the same
@@ -840,7 +843,10 @@ These backend files share the work:
   once. Each lifetime check still reads the current map's providers and the
   engine's current resources. The check for models held by permanent
   declarations opens a lifetime snapshot on its first required load,
-  unless an enclosing snapshot already covers it.
+  unless an enclosing snapshot already covers it. It also detours
+  `ResourceExcluded` and `ImageExcluded` so blacklisted stock resources and
+  images closed over by an installed mod can be previewed in the editor before
+  placement activates the map's `requirements.cvars`.
 - `modtypeinfo.c` serves the default property trees of the entity types the
   editor's type-info cache (`idSnapTypeInfoCache`) lacks. The game builds
   that cache once per process, one default property tree per

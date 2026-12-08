@@ -1717,6 +1717,142 @@ static void test_head_filter(const char *tmp, const char *d1)
     sh_modstock_reset();
 }
 
+static void bl_put_be32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+static void bl_put_le32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+    p[2] = (unsigned char)(v >> 16);
+    p[3] = (unsigned char)(v >> 24);
+}
+
+static size_t bl_make_bmd6model(unsigned char *buf, const char *skl, const char *mat)
+{
+    size_t sl = strlen(skl), ml = strlen(mat), at = 12;
+    memset(buf, 0, 512);
+    bl_put_be32(buf + 0, 0x2b024d4du);
+    bl_put_le32(buf + at, (uint32_t)sl); at += 4;
+    memcpy(buf + at, skl, sl); at += sl;
+    at += 25 + 4 + 2 + 24 + 4 + 36 + 4;
+    bl_put_be32(buf + at, 1u); at += 4;
+    bl_put_le32(buf + at, (uint32_t)ml); at += 4;
+    memcpy(buf + at, mat, ml); at += ml + 12;
+    bl_put_be32(buf + at, 0x2b024d4du); at += 4;
+    return at;
+}
+
+static void test_snapmap_blacklist_closure_and_stock_rewrite(const char *tmp)
+{
+    static const char hg_md6[] =
+        "{\r\n\tinit {\r\n\t\tmesh \"md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.md6mesh\"\r\n\t}\r\n"
+        "\tevents {\r\n\t\tsound \"effects/gore/gore_bolt_on_guts_glorykill\"\r\n\t}\r\n}\r\n";
+    static const char smm_mat[] =
+        "{\r\n\tdiffusemap\t\"models/monsters/spidermastermind/brain_damage\"\r\n}\r\n";
+    static const char cyb_mat[] =
+        "{\r\n\tdiffusemap\t\"models/monsters/cyberdemon/cyberdemon_body_d\"\r\n}\r\n";
+    static const char required[] = "{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}}";
+    unsigned char smm_mesh[512], cyb_mesh[512], skl_b[64], img_smm[80], img_cyb[80], dummy[16];
+    size_t smm_len, cyb_len, i;
+    char dbl[MAX_PATH * 2], dir[MAX_PATH * 2], sdir[MAX_PATH * 2];
+    sh_mb_bundle b;
+    sh_unit u;
+    char *why = NULL;
+
+    for (i = 0; i < sizeof skl_b; i++) skl_b[i] = (unsigned char)(i + 1);
+    for (i = 0; i < sizeof img_smm; i++) img_smm[i] = (unsigned char)(i * 3 + 7);
+    for (i = 0; i < sizeof img_cyb; i++) img_cyb[i] = (unsigned char)(i * 5 + 11);
+    memset(dummy, 0x42, sizeof dummy);
+    smm_len = bl_make_bmd6model(smm_mesh, "md6/smm/base.md6skl", "models/monsters/spidermastermind/spidermastermind_body");
+    cyb_len = bl_make_bmd6model(cyb_mesh, "md6/smm/base.md6skl", "models/monsters/cyberdemon/cyberdemon_body");
+
+    _snprintf_s(dbl, sizeof dbl, _TRUNCATE, "%s\\dbl", tmp);
+    {
+        entry g[] = {
+            { "generated/image/campaign_unused.bimage", dummy, sizeof dummy, 0, 0 }
+        };
+        entry s[] = {
+            { "generated/decls/md6def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6.decl",
+              (const unsigned char *)hg_md6, sizeof hg_md6 - 1, 0, 0 },
+            { "generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model",
+              smm_mesh, smm_len, 0, 0 },
+            { "generated/basemodel/md6/characters/monsters/cyberdemon/base/assets/mesh/cyberdemon.bmd6model",
+              cyb_mesh, cyb_len, 0, 0 },
+            { "generated/skeleton/md6/smm/base.bmd6skl", skl_b, sizeof skl_b, 0, 0 },
+            { "generated/decls/material/models/monsters/spidermastermind/spidermastermind_body.decl",
+              (const unsigned char *)smm_mat, sizeof smm_mat - 1, 0, 0 },
+            { "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
+              (const unsigned char *)cyb_mat, sizeof cyb_mat - 1, 0, 0 },
+            { "generated/image/models/monsters/spidermastermind/brain_damage.bimage",
+              img_smm, sizeof img_smm, 0, 0 },
+            { "generated/image/models/monsters/cyberdemon/cyberdemon_body_d.bimage",
+              img_cyb, sizeof img_cyb, 0, 0 },
+        };
+        write_container(dbl, "gameresources", g, 1);
+        write_container(dbl, "snap_gameresources", s, 8);
+    }
+    sh_modstock_set_install(dbl);
+
+    CHECK(sh_mb_snapmap_resource_blacklisted("md6Def", "zion/characters/monsters/talisman_guard/base/talisman_guard.md6") == 1);
+    CHECK(sh_mb_snapmap_resource_blacklisted("material", "models/monsters/spidermastermind/spidermastermind_body") == 1);
+    CHECK(sh_mb_snapmap_resource_blacklisted("material", "models/characters/mp/Phoenix01/torso") == 1);
+    CHECK(sh_mb_snapmap_resource_blacklisted("loadoutArmor", "mp_phoenix_02") == 1);
+    CHECK(sh_mb_snapmap_resource_blacklisted("material", "models/monsters/cyberdemon/cyberdemon_body") == 0);
+    CHECK(sh_mb_snapmap_image_blacklisted("models/monsters/cyberdemon/cyberdemon_body_d") == 1);
+    CHECK(sh_mb_snapmap_image_blacklisted("models/monsters/spidermastermind/brain_damage$smoothness=foo") == 1);
+    CHECK(sh_mb_snapmap_image_blacklisted("generated/image/env/default_hdr_prefiltered.bimage") == 1);
+
+    /* A mod referencing snap_gameresources assets blocked by g_useResourceBlackList, g_useImageBlackList or
+     * transitive .bmd6model material taint closes over them and records both blacklist cvars. */
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\bl_mod", tmp);
+    mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tblmod00\"},\"name\":\"Blacklist closure\"}");
+    mt_write(dir, "decls\\animweb\\sync.decl",
+             "{\r\n\tprops {\r\n\t\tmodelInfos {\r\n"
+             "\t\t\t\"zion/characters/monsters/talisman_guard/base/talisman_guard.md6\" \"\"\r\n"
+             "\t\t}\r\n\t}\r\n}\r\n");
+    mt_write(dir, "meshes\\cyber_preview.md6.decl",
+             "{\r\n\tinit {\r\n"
+             "\t\tmesh \"md6/characters/monsters/cyberdemon/base/assets/mesh/cyberdemon.md6mesh\"\r\n"
+             "\t}\r\n}\r\n");
+    CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0);
+    if (b.errors) fprintf(stderr, "  blacklist closure: %s\n", sh_mb_first_cause(&b));
+    CHECK(find(&b, "generated/decls/md6def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6.decl") != NULL);
+    CHECK(find(&b, "generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model") != NULL);
+    CHECK(find(&b, "generated/decls/material/models/monsters/spidermastermind/spidermastermind_body.decl") != NULL);
+    CHECK(find(&b, "generated/image/models/monsters/spidermastermind/brain_damage.bimage") != NULL);
+    CHECK(find(&b, "generated/image/models/monsters/cyberdemon/cyberdemon_body_d.bimage") != NULL);
+    /* Non-tainted mesh and non-resource-blacklisted material are bridged, not added to the manifest. */
+    CHECK(find(&b, "generated/basemodel/md6/characters/monsters/cyberdemon/base/assets/mesh/cyberdemon.bmd6model") == NULL);
+    CHECK(find(&b, "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl") == NULL);
+    CHECK(b.requirements && !strcmp(b.requirements, required));
+    sh_mb_free(&b);
+
+    /* Direct stock unit closure for a snap_gameresources blacklisted md6Def is non-empty, and composing a
+     * stock decl carrying a missing "effects/..." string under zzstock0 or a mod salt never rewrites it to mods/<salt>/. */
+    CHECK(sh_unit_stock("zion/characters/monsters/talisman_guard/base/talisman_guard.md6", &u, &why) && !u.empty && u.pointers == 4);
+    free(why);
+    sh_unit_free(&u);
+
+    _snprintf_s(sdir, sizeof sdir, _TRUNCATE, "%s\\bl_zzstock", tmp);
+    mt_write(sdir, "mod.json",
+             "{\"name\":\"DOOM campaign content\","
+             "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}},"
+             "\"snapmap-plus\":{\"format\":2,\"salt\":\"zzstock0\"}}");
+    put_req(sdir, "zzstock0",
+            "generated/decls/md6def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6.decl",
+            hg_md6, sizeof hg_md6 - 1);
+    CHECK(sh_mb_build_composition(sdir, "zzstock0", &RESOLVER, &b) && b.errors == 0);
+    if (b.errors) fprintf(stderr, "  zzstock0 composition: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.canonical && !strstr(b.canonical, "mods/zzstock0/"));
+    sh_mb_free(&b);
+}
+
 int main(void)
 {
     char tmp[MAX_PATH], d1[MAX_PATH * 2], d2[MAX_PATH * 2], data[MAX_PATH * 2], doom[MAX_PATH * 2];
@@ -1739,6 +1875,7 @@ int main(void)
     test_shader_closure(tmp);
     test_program_sync(tmp);
     test_campaign_actor_unit(tmp);
+    test_snapmap_blacklist_closure_and_stock_rewrite(tmp);
     sh_modstock_set_install(d1);
     test_store(tmp, d1, d2);
     sh_modstock_reset();

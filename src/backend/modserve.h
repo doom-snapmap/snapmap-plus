@@ -891,6 +891,12 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context);
  * every served baseModel and image first opened while its requirements were not live, surfaces included
  * (sh_modserve_is_surface), once they are; `fn` returns 1 when it reloaded the resource. Returns the number visited. */
 int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context);
+int sh_modserve_each_ungated_raw_preview(sh_modserve_unopened_fn fn, void *context, int preview_surfaces);
+
+/* 1 when an admitted, non-conflicting mod supplies `name` as a blacklisted stock surface and asks the matching
+ * SnapMap blacklist off, allowing editor preview and Toybox placement before map CVar requirements flip. */
+int sh_modserve_editor_permits_resource(const char *name);
+int sh_modserve_editor_permits_image(const char *name);
 
 /* Refresh: a rescan replaces the table while the engine keeps every decl it parsed and every model and image it
  * loaded from the old bytes. Each publication compares, per request path, the new table with the one it replaced:

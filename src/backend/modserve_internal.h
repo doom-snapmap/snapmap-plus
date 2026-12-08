@@ -254,6 +254,8 @@ typedef struct ms_index {
     ms_caption *captions; int ncaptions, ccaptions;
     ms_slot *slots; uint32_t mask; int nkeys;
     ms_slot *pslots; uint32_t pmask;
+    ms_slot *preview_rslots; uint32_t preview_rmask;
+    ms_slot *preview_islots; uint32_t preview_imask;
     ms_conflict *conflict_list; int nconflict_list, cconflict_list;   /* sorted by request */
     int *alts; int nalts, calts;          /* shadow paths' other providers (ms_file.alt_first) */
     int admitted, served_files, conflicts, composed, shadows;

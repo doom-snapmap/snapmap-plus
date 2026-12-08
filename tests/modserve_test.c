@@ -8284,6 +8284,78 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static int collect_preview_raw(void *ctx, const char *type, const char *name, const char *request, const char *bundle_id)
+{
+    char *buf = (char *)ctx;
+    size_t len = strlen(buf);
+    (void)name;
+    (void)bundle_id;
+    _snprintf_s(buf + len, 1024 - len, _TRUNCATE, "%s:%s;", type, request);
+    return 0;
+}
+
+static void test_editor_blacklist_preview_permissions(void)
+{
+    static const char *restores[] = {
+        "generated/decls/md6def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6.decl",
+        "generated/decls/material/models/monsters/spidermastermind/spidermastermind_body.decl",
+        "generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model",
+        "generated/image/models/monsters/spidermastermind/brain_damage.bimage",
+        NULL
+    };
+    static const fx_file f_preview[] = {
+        { "generated/decls/snapeditorentitydef/mods/prvmod00/smm_enc.decl",
+          "{ entityDef = \"mods/prvmod00/smm\"; }", -1,
+          "snapEditorEntityDef", "mods/prvmod00/smm_enc", "[]", '1' },
+        { "generated/decls/entitydef/mods/prvmod00/smm.decl",
+          "{ class = \"idAI2\"; }", -1,
+          "entityDef", "mods/prvmod00/smm", "[]", '2' },
+        { "generated/decls/md6def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6.decl",
+          "{ }", -1,
+          "md6Def", "zion/characters/monsters/talisman_guard/base/talisman_guard.md6", "[]", '3' },
+        { "generated/decls/material/models/monsters/spidermastermind/spidermastermind_body.decl",
+          "{ }", -1,
+          "material", "models/monsters/spidermastermind/spidermastermind_body", "[]", '4' },
+        { "generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model",
+          "MMBM", 4,
+          "baseModel", "md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.md6mesh", "[]", '5' },
+        { "generated/image/models/monsters/spidermastermind/brain_damage.bimage",
+          "BIMG", 4,
+          "image", "models/monsters/spidermastermind/brain_damage", "[]", '6' }
+    };
+    char root[MAX_PATH], seen[1024] = "";
+
+    printf("-- editor blacklist preview permissions and boot preview surface reload\n");
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s_blpreview", g_root);
+    mkdirs(root);
+
+    g_fx_restores = restores;
+    g_bundle_extra = "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}},";
+    make_bundle(root, "prvmod00", "prvmod00", 'b', NULL, f_preview, _countof(f_preview), NULL);
+    g_bundle_extra = NULL;
+    g_fx_restores = NULL;
+
+    CHECK(sh_modserve_index_build(root) == 1);
+    /* Before any map declares prvmod00, its cvar gates remain off, yet editor preview permits its supplied surfaces. */
+    CHECK(sh_modserve_editor_permits_resource("zion/characters/monsters/talisman_guard/base/talisman_guard.md6") == 1);
+    CHECK(sh_modserve_editor_permits_resource("md6Def/zion/characters/monsters/talisman_guard/base/talisman_guard.md6") == 1);
+    CHECK(sh_modserve_editor_permits_resource("models/monsters/spidermastermind/spidermastermind_body") == 1);
+    CHECK(sh_modserve_editor_permits_resource("models/monsters/oliviasguard/unowned") == 0);
+    CHECK(sh_modserve_editor_permits_image("models/monsters/spidermastermind/brain_damage") == 1);
+    CHECK(sh_modserve_editor_permits_image("models/monsters/spidermastermind/brain_damage.bimage") == 1);
+    CHECK(sh_modserve_editor_permits_image("models/monsters/spidermastermind/brain_damage$smoothness=models/other") == 1);
+    CHECK(sh_modserve_editor_permits_image("models/monsters/cyberdemon/unowned") == 0);
+
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 0) == 0);
+    seen[0] = 0;
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 2);
+    CHECK(strstr(seen, "baseModel:generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model;") != NULL);
+    CHECK(strstr(seen, "image:generated/image/models/monsters/spidermastermind/brain_damage.bimage;") != NULL);
+
+    remove_tree(root);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -8373,6 +8445,7 @@ int main(void)
     test_audit_107_serving();
     test_stock_restore_not_root_attributed();
     test_campaign_map_entitydef_and_animweb_planned();
+    test_editor_blacklist_preview_permissions();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

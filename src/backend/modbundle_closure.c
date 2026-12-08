@@ -544,7 +544,8 @@ void mb_text_pointer(sh_mb_bundle *b, sh_mb_file *f, const wchar_t *root)
     full = sh_mb_payload_wpath(root, f->path);
     copy = full ? mb_read_wfile(full, MB_ANY_SIZE, &clen) : NULL;
     free(full);
-    copy = mb_engine_text(b, copy, &clen);
+    if (!copy || !sh_mb_text_same(game, glen, copy, clen))
+        copy = mb_engine_text(b, copy, &clen);
     if (copy && sh_mb_text_same(game, glen, copy, clen)) {
         char *source = mb_strdup(f->request);
         if (!source) {
@@ -1618,7 +1619,10 @@ static const sh_mb_file *mb_file_at(const sh_mb_bundle *b, const char *request)
     return NULL;
 }
 
-/* A SnapMap-resident reference needs no manifest entry. Keep an authored or campaign-only provider. */
+static int mb_snapmap_unavailable(const sh_mb_stock_ops *ops, const char *request, const char *where);
+static int mb_snapmap_material_reaches_unavailable(const sh_mb_stock_ops *ops, const char *request);
+
+/* A SnapMap-resident reference needs no manifest entry. Keep an authored, campaign-only or SnapMap-blacklisted provider. */
 static void mb_optional_provider(mb_need_ctx *c, const char *type, const char *value, size_t len, const char *name, int concrete)
 {
     const sh_mb_stock_ops *ops = mb_stock();
@@ -1630,7 +1634,8 @@ static void mb_optional_provider(mb_need_ctx *c, const char *type, const char *v
         const sh_mb_file *own = c->bundle ? mb_file_at(c->bundle, req[i]) : NULL;
         if (own && own != c->file) needed = 1;
         else if (ops && ops->container && ops->container(ops->context, req[i], NULL, where, sizeof where) == SH_MB_STOCK_OK)
-            needed = !strcmp(where, "gameresources") || !strcmp(where, SH_MODPROG_CONTAINER);
+            needed = mb_snapmap_unavailable(ops, req[i], where) ||
+                     (!strcmp(type, "material") && mb_snapmap_material_reaches_unavailable(ops, req[i]));
     }
     if (needed) mb_need_cb(c, type, name, len);
     sh_mb_requests_free(req, count);
@@ -1833,49 +1838,60 @@ static int mb_mat_set_add(mb_mat_set *s, const char *raw, size_t len)
     return 1;
 }
 
-static void mb_model_materials(const unsigned char *data, size_t len, int skinned, mb_need_ctx *c)
+static int mb_collect_model_materials(const unsigned char *data, size_t len, int skinned, mb_mat_set *set, int *oom)
 {
     size_t size, table, at;
     uint32_t i, remap;
-    mb_mat_set set = {0};
+    memset(set, 0, sizeof *set);
     if (skinned) {
-        if (len < 8 || mb_be32(data+len-4) != 0x2b024d4d) return;
+        if (len < 8 || mb_be32(data + len - 4) != 0x2b024d4d) return 0;
         len -= 4;
         at = mb_md6_material_table(data, len);
     } else at = mb_static_material_table(data, len);
-    if (!at || len-at < 4) return;
+    if (!at || len - at < 4) return 0;
 
     remap = mb_be32(data + at); at += 4; table = at;
-    if (remap > (len - at) / 16) return;
+    if (remap > (len - at) / 16) return 0;
     for (i = 0; i < remap; i++) {
         if (!mb_model_string(data, len, &at, &size) || !size || len - at < 12 ||
-            memchr(data + at - size, 0, size)) return;
+            memchr(data + at - size, 0, size)) return 0;
         at += 12;
     }
-    if (at != len) return;
+    if (at != len) return 0;
 
     if (!skinned) {
         uint32_t magic = mb_be32(data), surfaces = mb_be32(data + 8), j;
         size_t pos = 12;
-        for (i = 0; i < surfaces && !c->oom; i++) {
+        for (i = 0; i < surfaces && (!oom || !*oom); i++) {
             uint32_t patches, verts, indices;
             mb_model_string(data, len, &pos, &size);
-            if (!mb_mat_set_add(&set, (const char *)data + pos - size, size)) { c->oom = 1; break; }
+            if (!mb_mat_set_add(set, (const char *)data + pos - size, size)) { if (oom) *oom = 1; break; }
             if (magic == 0x1b4c4d42) pos += 4;
             patches = mb_be32(data + pos + 8); pos += 12;
             for (j = 0; j < patches; j++) {
                 mb_model_string(data, len, &pos, &size);
-                if (!mb_mat_set_add(&set, (const char *)data + pos - size, size)) { c->oom = 1; break; }
+                if (!mb_mat_set_add(set, (const char *)data + pos - size, size)) { if (oom) *oom = 1; break; }
             }
             verts = mb_be32(data + pos); indices = mb_be32(data + pos + 4); pos += 52;
             pos += (size_t)verts * 48 + (size_t)indices * 2 + 32;
         }
     }
     at = table;
-    for (i = 0; i < remap && !c->oom; i++) {
+    for (i = 0; i < remap && (!oom || !*oom); i++) {
         mb_model_string(data, len, &at, &size);
-        if (!mb_mat_set_add(&set, (const char *)data + at - size, size)) { c->oom = 1; break; }
+        if (!mb_mat_set_add(set, (const char *)data + at - size, size)) { if (oom) *oom = 1; break; }
         at += 12;
+    }
+    return !oom || !*oom;
+}
+
+static void mb_model_materials(const unsigned char *data, size_t len, int skinned, mb_need_ctx *c)
+{
+    size_t size;
+    mb_mat_set set = {0};
+    if (!mb_collect_model_materials(data, len, skinned, &set, &c->oom)) {
+        mb_mat_set_free(&set);
+        return;
     }
     for (size = 0; size < set.count && !c->oom; size++) {
         const char *raw = set.items[size].raw;
@@ -1887,6 +1903,265 @@ static void mb_model_materials(const unsigned char *data, size_t len, int skinne
         free(respelled);
     }
     mb_mat_set_free(&set);
+}
+
+/* DOOM 13954591's SnapMap blacklists (ResourceExcluded VK 0x140395150 / GL 0x1403949c0; ImageExcluded VK 0x140394fc0
+ * / GL 0x140394830; wildcard matcher VK 0x14038df60 / GL 0x14038d800). Both renderers use the exact same tables. */
+static const char *const MB_SNAPMAP_RES_BLACKLIST[] = {
+    "models/monsters/spidermastermind/*",
+    "models/monsters/oliviasguard/*",
+    "models/monsters/worm/*",
+    "models/monsters/smm/*",
+    "zion/characters/monsters/cyberdemon/*",
+    "zion/characters/monsters/talisman_guard/*",
+    "zion/characters/monsters/spider_mastermind/*",
+    "zion/characters/monsters/spider_mastermind_minion/*",
+    "zion/characters/monsters/titan/*",
+    "zion/characters/monsters/worm/*",
+    "zion/characters/monsters/oliviasguard/*",
+    "loadoutArmor/mp_phoenix_01",
+    "loadoutArmor/mp_phoenix_02",
+    "loadoutArmor/mp_phoenix_03",
+    "unlockarmor/phoenix01/*",
+    "unlockarmor/phoenix02/*",
+    "unlockarmor/phoenix03/*",
+    "material/models/characters/mp/Phoenix01/*",
+    "material/models/characters/mp/Phoenix02/*",
+    "material/models/characters/mp/Phoenix03/*"
+};
+
+static const char *const MB_SNAPMAP_IMG_BLACKLIST[] = {
+    "fonts/idakagi_semibold/*",
+    "fonts/korataki_rg/*",
+    "fonts/microgrammadbolext/*",
+    "fonts/uniwars_rg/*",
+    "fonts/zero_threes/*",
+    "env/default_hdr_prefiltered.bimage",
+    "generated/swf/watermark.bimage",
+    "generated/swf/vegasim/*",
+    "generated/swf/interactables/nightmare/*",
+    "models/characters/female_scientist/*",
+    "models/characters/hair/*",
+    "models/characters/helmet_interior/*",
+    "models/characters/olivia/*",
+    "models/characters/spidermastermind/*",
+    "models/effects/scanner/*",
+    "models/effects/dynamic_sky/*",
+    "models/monsters/spidermastermind/*",
+    "models/monsters/cyberdemon/*",
+    "models/monsters/pinky/*",
+    "models/monsters/mp_harvester/*",
+    "models/props_char/chargeball/*",
+    "models/weapons/salvo_cannon/*",
+    "models/characters/mp/Phoenix01/*",
+    "models/characters/mp/Phoenix02/*",
+    "models/characters/mp/Phoenix03/*",
+    "textures/automap/*",
+    "textures/dossier/*",
+    "textures/effects/hud/hud_broken*",
+    "textures/effects/particles/hud/cracks_dir*",
+    "textures/effects/particles/hud/hud_boot_up*",
+    "textures/effects/particles/hud/hud_edgerough*",
+    "textures/effects/particles/misc/powerup_eyeball_invis",
+    "textures/guis/menu_shell/classicmaps/*",
+    "textures/guis/menu_shell/hellchallenges/*",
+    "textures/guis/menu_shell/level_screens/*",
+    "textures/guis/icons/researchprojects/*",
+    "textures/guis/icons/perks/*",
+    "textures/guis/icons/upgrades/*",
+    "textures/guis/icons/weapons/dossier/*",
+    "textures/guis/codex_images/*",
+    "textures/guis/hud/online/medals/*",
+    "textures/guis/hud/online/map_icons/*",
+    "textures/guis/hud/online/doomguys/*",
+    "textures/guis/hud/online/gamemode_icons/*",
+    "textures/guis/hud/online/commendations/*",
+    "textures/guis/hud/online/hackmodules/*",
+    "textures/guis/loading/mp/*",
+    "textures/guis/tooltip_icons/echelon/*",
+    "textures/guis/hud/doomguys/*",
+    "textures/hud/icon/commendations/*",
+    "textures/skies/*"
+};
+
+static char mb_bl_char(char c)
+{
+    if (c == '\\') return '/';
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+static int mb_bl_match(const char *pat, const char *s, size_t slen)
+{
+    size_t plen = strlen(pat), i;
+    int prefix = plen > 0 && pat[plen - 1] == '*';
+    if (prefix) {
+        plen--;
+        if (slen < plen) return 0;
+    } else if (slen != plen) {
+        return 0;
+    }
+    for (i = 0; i < plen; i++)
+        if (mb_bl_char(pat[i]) != mb_bl_char(s[i])) return 0;
+    return 1;
+}
+
+static int mb_bl_any(const char *const *table, size_t count, const char *s, size_t slen)
+{
+    size_t i;
+    if (!s || !slen) return 0;
+    for (i = 0; i < count; i++)
+        if (mb_bl_match(table[i], s, slen)) return 1;
+    return 0;
+}
+
+int sh_mb_snapmap_resource_blacklisted(const char *type, const char *name)
+{
+    const size_t count = sizeof MB_SNAPMAP_RES_BLACKLIST / sizeof *MB_SNAPMAP_RES_BLACKLIST;
+    size_t nlen;
+    if (!name || !name[0]) return 0;
+    nlen = strlen(name);
+    if (mb_bl_any(MB_SNAPMAP_RES_BLACKLIST, count, name, nlen)) return 1;
+    if (type && type[0]) {
+        char stack[512], *heap = NULL, *typed = stack;
+        size_t tlen = strlen(type), total = tlen + 1 + nlen;
+        int hit;
+        if (total >= sizeof stack) {
+            if (!(heap = (char *)malloc(total + 1))) return 0;
+            typed = heap;
+        }
+        memcpy(typed, type, tlen);
+        typed[tlen] = '/';
+        memcpy(typed + tlen + 1, name, nlen + 1);
+        hit = mb_bl_any(MB_SNAPMAP_RES_BLACKLIST, count, typed, total);
+        free(heap);
+        if (hit) return 1;
+    }
+    return 0;
+}
+
+static int mb_img_bl_span(const char *s, size_t len)
+{
+    const size_t count = sizeof MB_SNAPMAP_IMG_BLACKLIST / sizeof *MB_SNAPMAP_IMG_BLACKLIST;
+    const char *dollar;
+    if (!s || !len) return 0;
+    if (mb_bl_any(MB_SNAPMAP_IMG_BLACKLIST, count, s, len)) return 1;
+    dollar = (const char *)memchr(s, '$', len);
+    if (dollar && dollar > s && mb_bl_any(MB_SNAPMAP_IMG_BLACKLIST, count, s, (size_t)(dollar - s))) return 1;
+    if (len > 7 && !_strnicmp(s + len - 7, ".bimage", 7) &&
+        mb_bl_any(MB_SNAPMAP_IMG_BLACKLIST, count, s, len - 7))
+        return 1;
+    return 0;
+}
+
+int sh_mb_snapmap_image_blacklisted(const char *name)
+{
+    static const char *const prefixes[] = {
+        "generated/image/",
+        "generated/transsortatlas/",
+        "generated/decalatlas/",
+        "generated/lightatlas/"
+    };
+    size_t len, i;
+    if (!name || !name[0]) return 0;
+    len = strlen(name);
+    if (mb_img_bl_span(name, len)) return 1;
+    for (i = 0; i < sizeof prefixes / sizeof *prefixes; i++) {
+        size_t plen = strlen(prefixes[i]);
+        if (len > plen && !_strnicmp(name, prefixes[i], plen) && mb_img_bl_span(name + plen, len - plen))
+            return 1;
+    }
+    return 0;
+}
+
+/* 1 when a stock cooked model in snap_gameresources names any material that SnapMap blocks or omits. When loaded
+ * under g_useResourceBlackList=1, idMD6Model::Load / idStaticModel resolves those surfaces to NULL materials while
+ * still returning load state 0, so the model itself must join the mod's stock closure for gated reload. */
+static int mb_snapmap_model_tainted(const sh_mb_stock_ops *ops, const char *request, int skinned)
+{
+    char sha[SH_MB_HASH_HEX + 1];
+    unsigned long long size = 0;
+    unsigned char *bytes = NULL;
+    size_t len = 0, i;
+    mb_mat_set set = {0};
+    int oom = 0, tainted = 0;
+    if (!ops || !ops->identify || !ops->read || !ops->container) return 0;
+    if (ops->identify(ops->context, request, sha, &size) != SH_MB_STOCK_OK ||
+        ops->read(ops->context, request, sha, &bytes, &len) != SH_MB_STOCK_OK)
+        return 0;
+    if (mb_collect_model_materials(bytes, len, skinned, &set, &oom)) {
+        for (i = 0; i < set.count && !tainted; i++) {
+            char *mname = sh_textn(set.items[i].raw, set.items[i].len);
+            char *mreq[SH_MB_NEED_REQUESTS], mwhere[32];
+            int count, k;
+            if (!mname) break;
+            mb_lower(mname);
+            if (sh_mb_snapmap_resource_blacklisted("material", mname)) tainted = 1;
+            count = !tainted ? sh_mb_need_requests("material", mname, mreq, SH_MB_NEED_REQUESTS) : 0;
+            for (k = 0; k < count && !tainted; k++)
+                if (ops->container(ops->context, mreq[k], NULL, mwhere, sizeof mwhere) == SH_MB_STOCK_OK &&
+                    (!strcmp(mwhere, "gameresources") || !strcmp(mwhere, SH_MODPROG_CONTAINER)))
+                    tainted = 1;
+            if (count > 0) sh_mb_requests_free(mreq, count);
+            free(mname);
+        }
+    }
+    mb_mat_set_free(&set);
+    HeapFree(GetProcessHeap(), 0, bytes);
+    return tainted;
+}
+
+static int mb_snapmap_unavailable(const sh_mb_stock_ops *ops, const char *request, const char *where)
+{
+    char type[SH_MB_TYPE_CAP], *name = NULL;
+    int unavailable = 0;
+    if (!where || !where[0] || !request || !request[0]) return 0;
+    if (!strcmp(where, "gameresources") || !strcmp(where, SH_MODPROG_CONTAINER)) return 1;
+    if (!sh_mb_logical_name(request, type, &name))
+        return sh_mb_snapmap_resource_blacklisted(NULL, request) || sh_mb_snapmap_image_blacklisted(request);
+    if (sh_mb_snapmap_resource_blacklisted(type, name) || sh_mb_snapmap_resource_blacklisted(NULL, request))
+        unavailable = 1;
+    else if ((!strcmp(type, "image") || !strcmp(type, "transsortatlas") || !strcmp(type, "decalatlas") ||
+              !strcmp(type, "lightatlas") || mb_ends(request, ".bimage")) &&
+             (sh_mb_snapmap_image_blacklisted(name) || sh_mb_snapmap_image_blacklisted(request)))
+        unavailable = 1;
+    else if (!strcmp(type, "baseModel") && mb_ends(request, ".bmd6model") &&
+             mb_snapmap_model_tainted(ops, request, 1))
+        unavailable = 1;
+    free(name);
+    return unavailable;
+}
+
+/* 1 when a SnapMap-resident material decl names an image or render program that SnapMap blocks or omits. */
+static int mb_snapmap_material_reaches_unavailable(const sh_mb_stock_ops *ops, const char *request)
+{
+    char sha[SH_MB_HASH_HEX + 1], where[32];
+    unsigned long long size = 0;
+    unsigned char *text = NULL;
+    size_t len = 0, i;
+    sh_mb_file tmp;
+    int reaches = 0;
+    if (!ops || !ops->identify || !ops->read || !ops->container) return 0;
+    if (ops->identify(ops->context, request, sha, &size) != SH_MB_STOCK_OK ||
+        ops->read(ops->context, request, sha, &text, &len) != SH_MB_STOCK_OK)
+        return 0;
+    memset(&tmp, 0, sizeof tmp);
+    if (sh_decl_text_well_formed(text, len)) {
+        mb_need_ctx nc = { &tmp, 0, NULL };
+        mb_scan_refs("material", text, len, NULL, mb_need_cb, &nc);
+        for (i = 0; i < tmp.need_count && !reaches; i++) {
+            char *cand[SH_MB_NEED_REQUESTS];
+            int n = sh_mb_need_requests(tmp.needs[i].type, tmp.needs[i].name, cand, SH_MB_NEED_REQUESTS), k;
+            for (k = 0; k < n && !reaches; k++)
+                if (ops->container(ops->context, cand[k], NULL, where, sizeof where) == SH_MB_STOCK_OK &&
+                    mb_snapmap_unavailable(ops, cand[k], where))
+                    reaches = 1;
+            sh_mb_requests_free(cand, n);
+        }
+    }
+    for (i = 0; i < tmp.need_count; i++) { free(tmp.needs[i].type); free(tmp.needs[i].name); }
+    free(tmp.needs);
+    HeapFree(GetProcessHeap(), 0, text);
+    return reaches;
 }
 
 int mb_cooked_material_needs(sh_mb_bundle *b, size_t i, const wchar_t *root)
@@ -2101,17 +2376,20 @@ static const sh_mb_file *mb_closure_src(const mb_closure *c, int is_bridge, size
     return is_bridge ? &c->bridges[file] : &c->b->files[file];
 }
 
-/* Queue a non-campaign stock decl (`snap_gameresources`) reached from campaign closure so any campaign-only
- * assets it still names (such as additive twitch .bmd6anim clips stripped from snap_gameresources while
- * their md6Def remained shared) are closed over without adding the shared decl itself to the manifest. */
-static void mb_closure_bridge_decl(mb_closure *c, const char *request)
+/* Queue a SnapMap-resident stock decl or cooked model (`snap_gameresources`) reached during closure so any
+ * campaign-only or SnapMap-blacklisted assets it still names (such as additive twitch .bmd6anim clips stripped
+ * from snap_gameresources, or blacklisted .bimage textures on a non-blacklisted model's materials) are closed
+ * over without adding the shared parent itself to the manifest. */
+static void mb_closure_bridge(mb_closure *c, const char *request)
 {
     char sha[SH_MB_HASH_HEX + 1], type[SH_MB_TYPE_CAP], *name = NULL;
     unsigned long long size = 0;
-    unsigned char *text = NULL;
+    unsigned char *bytes = NULL;
     size_t i, len = 0;
     sh_mb_file *bf;
-    if (!mb_starts(request, "generated/decls/") && !sh_mb_is_map_material_decl(request)) return;
+    int is_decl = mb_starts(request, "generated/decls/") || sh_mb_is_map_material_decl(request);
+    int skinned = !is_decl && mb_starts(request, "generated/basemodel/") && mb_ends(request, ".bmd6model");
+    if (!is_decl && !skinned) return;
     for (i = 0; i < c->nbridges; i++)
         if (!strcmp(c->bridges[i].request, request)) return;
     if (c->ops->identify(c->ops->context, request, sha, &size) != SH_MB_STOCK_OK || strlen(sha) != SH_MB_HASH_HEX ||
@@ -2143,14 +2421,51 @@ static void mb_closure_bridge_decl(mb_closure *c, const char *request)
     bf->closure = 1;
     bf->is_decl = mb_starts(request, "generated/decls/");
     c->nbridges++;
-    if (c->ops->read(c->ops->context, request, sha, &text, &len) == SH_MB_STOCK_OK) {
-        if (sh_decl_text_well_formed(text, len)) {
+    if (c->ops->read(c->ops->context, request, sha, &bytes, &len) == SH_MB_STOCK_OK) {
+        if (is_decl && sh_decl_text_well_formed(bytes, len)) {
             mb_need_ctx nc = { bf, 0, c->b };
-            mb_scan_refs(bf->ptype, text, len, mb_optional_need, mb_need_cb, &nc);
-            if (nc.oom) { HeapFree(GetProcessHeap(), 0, text); mb_error(c->b, "out of memory"); c->stopped = 1; return; }
+            mb_scan_refs(bf->ptype, bytes, len, mb_optional_need, mb_need_cb, &nc);
+            if (nc.oom) { HeapFree(GetProcessHeap(), 0, bytes); mb_error(c->b, "out of memory"); c->stopped = 1; return; }
+            if (!strcmp(bf->ptype, "md6Def")) {
+                size_t k, count = bf->need_count;
+                for (k = 0; k < count; k++) {
+                    char *mesh = NULL, *skl = NULL, *clip = NULL, msha[SH_MB_HASH_HEX + 1];
+                    unsigned long long msize = 0;
+                    unsigned char *mbytes = NULL;
+                    size_t mlen = 0;
+                    if (strcmp(bf->needs[k].type, "baseModel") != 0 ||
+                        sh_mb_need_requests("baseModel", bf->needs[k].name, &mesh, 1) != 1) continue;
+                    if (c->ops->identify(c->ops->context, mesh, msha, &msize) == SH_MB_STOCK_OK &&
+                        c->ops->read(c->ops->context, mesh, msha, &mbytes, &mlen) == SH_MB_STOCK_OK) {
+                        skl = mb_mesh_skeleton(mbytes, mlen);
+                        HeapFree(GetProcessHeap(), 0, mbytes);
+                    }
+                    free(mesh);
+                    if (!skl) continue;
+                    clip = sh_textf("%s/_default.md6anim", skl);
+                    if (!mb_has_need(bf, "skeleton", skl) && mb_need_held(c->b, c->r, "skeleton", skl))
+                        (void)mb_add_need(bf, "skeleton", skl, strlen(skl));
+                    if (clip && !mb_has_need(bf, "anim", clip) && mb_need_held(c->b, c->r, "anim", clip))
+                        (void)mb_add_need(bf, "anim", clip, strlen(clip));
+                    free(skl);
+                    free(clip);
+                }
+            }
+            if (bf->need_count > 1) qsort(bf->needs, bf->need_count, sizeof(sh_mb_need), mb_need_cmp);
+        } else if (skinned) {
+            mb_mat_set set = {0};
+            int oom = 0;
+            if (mb_collect_model_materials(bytes, len, 1, &set, &oom)) {
+                mb_need_ctx nc = { bf, 0, c->b };
+                for (i = 0; i < set.count && !nc.oom; i++)
+                    mb_need_cb(&nc, "material", set.items[i].raw, set.items[i].len);
+                oom |= nc.oom;
+            }
+            mb_mat_set_free(&set);
+            if (oom) { HeapFree(GetProcessHeap(), 0, bytes); mb_error(c->b, "out of memory"); c->stopped = 1; return; }
             if (bf->need_count > 1) qsort(bf->needs, bf->need_count, sizeof(sh_mb_need), mb_need_cmp);
         }
-        HeapFree(GetProcessHeap(), 0, text);
+        HeapFree(GetProcessHeap(), 0, bytes);
     }
 }
 
@@ -2172,9 +2487,9 @@ static int mb_closure_offer(mb_closure *c, int is_bridge, size_t file, const sh_
     for (i = 0; i < n; i++) {
         char where[32];
         if (c->ops->container(c->ops->context, cand[i], NULL, where, sizeof where) != SH_MB_STOCK_OK) continue;
-        /* SnapMap loads it on its own, unless the campaign archive or the product's derived programs hold it */
-        if (strcmp(where, "gameresources") != 0 && strcmp(where, SH_MODPROG_CONTAINER) != 0) {
-            if (is_bridge || mb_closure_src(c, is_bridge, file)->closure) mb_closure_bridge_decl(c, cand[i]);
+        /* SnapMap loads it on its own unless the campaign archive, derived programs or SnapMap blacklists hold it back */
+        if (!mb_snapmap_unavailable(c->ops, cand[i], where)) {
+            mb_closure_bridge(c, cand[i]);
             return 1;
         }
         if (campaign < 0) { campaign = i; derived = !strcmp(where, SH_MODPROG_CONTAINER); }
@@ -3072,7 +3387,7 @@ void mb_warn_native_same(sh_mb_bundle *b)
         int unneeded = 0;
         if (!f->stock || f->absent || !f->path || !mb_starts(f->path, SH_MA_NATIVE)) continue;
         if (f->stock_source && sh_mb_stock_container(f->stock_source, f->blob, where, sizeof where) &&
-            strcmp(where, "gameresources") != 0)
+            !mb_snapmap_unavailable(mb_stock(), f->stock_source, where))
             unneeded = 1;
         for (j = 0; !unneeded && f->ptype && f->pname && j < b->file_count; j++) {
             const sh_mb_file *g = &b->files[j];

@@ -139,7 +139,7 @@ unsigned char *mb_engine_text(const sh_mb_bundle *b, unsigned char *raw, size_t 
     size_t n = 0;
     char *t;
     unsigned char *out;
-    if (!raw || !b->id[0]) return raw;
+    if (!raw || !b->id[0] || !_stricmp(b->id, SH_SALT_STOCK)) return raw;
     keys.keys = b->own_keys;
     keys.count = b->own_key_count;
     t = sh_ma_text(b->id, (const char *)raw, *len, sh_ma_keys_has, &keys, &n);
@@ -1734,6 +1734,7 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         } else if (f->is_decl || f->is_module || sh_mb_is_map_material_decl(f->request) ||
                    (f->ptype && !strcmp(f->ptype, "handsSubweb"))) {
             size_t len = 0;
+            int stock_text = !_stricmp(b->id, SH_SALT_STOCK);
             unsigned char *text = mb_read_wfile(full, MB_ANY_SIZE, &len);
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
             sh_mb_sha256_hex(text, len, f->blob);
@@ -1742,8 +1743,26 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
             mb_spelled_text(b, f, text, len, &one);
             kind = 'd';
             cacheable = !mb_compiled_type(f->ptype);
-            /* read as the engine will: the mod's names as the engine names them */
-            if (!(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
+            if (!stock_text && stock && stock->match) {
+                char *source = NULL;
+                if (stock->match(stock->context, f->request, got, f->blob, head.bytes, head.len, &source) == SH_MB_STOCK_OK &&
+                    source && sh_mb_check_source(source, NULL))
+                    stock_text = 1;
+                free(source);
+            }
+            if (!stock_text && stock && mb_decl_text(f)) {
+                char ssha[SH_MB_HASH_HEX + 1];
+                unsigned long long ssize = 0;
+                unsigned char *game = NULL;
+                size_t glen = 0;
+                if (sh_mb_stock_identify(f->request, ssha, &ssize) == SH_MB_STOCK_OK &&
+                    sh_mb_stock_read(f->request, ssha, &game, &glen, f->path, NULL) == SH_MB_STOCK_OK) {
+                    stock_text = sh_mb_text_same(game, glen, text, len);
+                    HeapFree(GetProcessHeap(), 0, game);
+                }
+            }
+            /* read as the engine will: DOOM's own text as written, or the mod's names as the engine names them */
+            if (!stock_text && !(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
             if (!sh_decl_text_well_formed(text, len)) {
                 mb_error(b, "%s is not a well-formed decl (unbalanced braces, quotes or comments, or a NUL byte)", f->path);
             } else if (f->is_module) {

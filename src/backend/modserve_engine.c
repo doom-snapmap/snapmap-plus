@@ -87,9 +87,12 @@ static materialize_fn g_materialize;   /* ResourceMaterialize: find-or-load in o
 typedef unsigned char (*resource_excluded_fn)(const char *);
 static resource_excluded_fn g_resource_excluded;
 static sig_result g_resource_excluded_sig;
+static resource_excluded_fn g_image_excluded;
+static sig_result g_image_excluded_sig;
 static const void *g_model_check_returns[2];
 static __declspec(thread) const char *t_model_name;
 static __declspec(thread) unsigned t_model_check;
+static __declspec(thread) int t_editor_preview_pass;
 static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
@@ -436,9 +439,27 @@ static int me_model_permits(const char *name, const void *caller)
     return 1;
 }
 
+static int me_editor_preview_active(void)
+{
+    return t_editor_preview_pass ||
+           (sh_modserve_scope_map_open() && sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR);
+}
+
 static unsigned char me_resource_excluded(const char *name)
 {
-    return me_model_permits(name, _ReturnAddress()) ? 0 : g_resource_excluded(name);
+    if (me_model_permits(name, _ReturnAddress())) return 0;
+    if (me_editor_preview_active() && sh_mb_snapmap_resource_blacklisted(NULL, name) &&
+        sh_modserve_editor_permits_resource(name))
+        return 0;
+    return g_resource_excluded(name);
+}
+
+static unsigned char me_image_excluded(const char *name)
+{
+    if (me_editor_preview_active() && sh_mb_snapmap_image_blacklisted(name) &&
+        sh_modserve_editor_permits_image(name))
+        return 0;
+    return g_image_excluded(name);
 }
 
 static int me_matcher_call(const unsigned char *call)
@@ -468,6 +489,28 @@ static int me_bind_model_scope(void)
     if (sh_uninstall_detour(tramp)) g_resource_excluded = NULL;
     g_resource_excluded_sig.addr = 0;
     return 0;
+}
+
+static int me_bind_image_scope(void)
+{
+    void *tramp;
+    if (g_image_excluded) return 1;
+    if (!g_image_excluded_sig.addr) return 0;
+    /* 13954591 VK/GL: PUSH RDI, SUB RSP, CMP [RIP+disp32],0, MOV RDI,RCX. */
+    tramp = hook_prepare_rip_cmp32((void *)g_image_excluded_sig.addr, (void *)me_image_excluded, 16, 6);
+    if (!tramp) return 0;
+    g_image_excluded = (resource_excluded_fn)tramp;
+    if (sh_commit_detour(tramp) == B2_PATCH_OK) return 1;
+    if (sh_uninstall_detour(tramp)) g_image_excluded = NULL;
+    g_image_excluded_sig.addr = 0;
+    return 0;
+}
+
+static int me_bind_blacklist_scope(void)
+{
+    int res_ok = me_bind_model_scope();
+    int img_ok = me_bind_image_scope();
+    return res_ok && img_ok;
 }
 
 static int op_find_supplied_model(void *context, const char *name)
@@ -1116,6 +1159,7 @@ static void me_closure_end(me_closure *c, const char *phase, const char *what)
 }
 
 static void me_reparse_early(const char *phase, int in_heap);
+static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_surfaces);
 static void me_reload_ungated(const char *phase, int in_heap);
 
 static int me_run_plan(sh_modserve_plan *plan, const char *phase)
@@ -1147,12 +1191,19 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
         int n = sh_modserve_plan_split(plan, &kept, &rest);
         if (n > 0) {
             me_closure c;
-            int ra, rb = 0, part = g_refresh_part;
+            int ra = -1, rb = 0, part = g_refresh_part, preview_scope = me_bind_blacklist_scope();
             me_closure_begin(&c);
-            g_refresh_part = SH_MODSERVE_PART_EDITOR;
-            ra = me_run_plan(&kept, phase);
-            g_refresh_part = part;
-            me_closure_end(&c, phase, "decls editor rows need");
+            __try {
+                if (preview_scope) t_editor_preview_pass = 1;
+                g_refresh_part = SH_MODSERVE_PART_EDITOR;
+                ra = me_run_plan(&kept, phase);
+                g_refresh_part = part;
+                me_closure_end(&c, phase, "decls editor rows need");
+                if (preview_scope) me_reload_ungated_ex(phase, 0, 1);
+            } __finally {
+                g_refresh_part = part;
+                t_editor_preview_pass = 0;
+            }
             sh_modserve_plan_merge_ready(plan, &kept);
             if (rest.count) {
                 (void)sh_modserve_plan_block_failed_needs(&rest);
@@ -1369,9 +1420,10 @@ static void me_ensure_probe(void)
     sh_modserve_stats st;
     me_ensure_lookup();
     me_ensure_load();
-    if (g_probe_orig || !g_probe_sig_ok) return;
     sh_modserve_get_stats(&st);
     if (!st.files && !sh_modserve_has_actor_rows()) return;
+    (void)me_bind_blacklist_scope();
+    if (g_probe_orig || !g_probe_sig_ok) return;
     tramp = sh_prepare_detour_sig(&g_probe_sig, (void *)me_probe_hook, PROBE_STOLEN);
     if (!tramp) { me_log("existence probe detour refused; new decl identities cannot load"); g_probe_sig_ok = 0; return; }
     g_probe_orig = (probe_fn)tramp;
@@ -1431,9 +1483,12 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
     g_generic_load = (generic_load_fn)me_clean(results, count, "ResourceGenericLoad");
     /* Optional: without it the held models are loaded only when the engine has created them. */
     g_materialize = (materialize_fn)me_clean(results, count, "ResourceMaterialize");
-    for (i = 0; i < count; ++i)
+    for (i = 0; i < count; ++i) {
         if (results[i].status == SIG_OK && results[i].name && !strcmp(results[i].name, "ResourceExcluded"))
             g_resource_excluded_sig = results[i];
+        if (results[i].status == SIG_OK && results[i].name && !strcmp(results[i].name, "ImageExcluded"))
+            g_image_excluded_sig = results[i];
+    }
     /* Requirements: optional, so a build without them still registers every
      * bundle that needs none. */
     g_cvar_set = (cvar_set_fn)me_clean(results, count, "CvarSetString");
@@ -1695,6 +1750,20 @@ static int me_raw_settle(void *context, const char *type, const char *name, cons
     return 1;
 }
 
+static int me_raw_settle_done(void *context, const char *type, const char *name, const char *request,
+                              const char *bundle_id)
+{
+    const me_raw *r = (const me_raw *)context;
+    int i, kind = me_raw_kind(type);
+    (void)bundle_id;
+    for (i = 0; i < r->n; ++i) {
+        if (!r->names[i].done || r->names[i].kind != kind) continue;
+        if (request && r->names[i].request && !strcmp(r->names[i].request, request)) return 1;
+        if (me_name_eq(r->names[i].name, name)) return 1;
+    }
+    return 0;
+}
+
 static void me_raw_note(me_raw *r, const char *name)
 {
     if (strlen(r->first) + strlen(name) + 3 < sizeof r->first)
@@ -1843,7 +1912,7 @@ static int me_anim_dependents(const me_raw *raw, me_reparse *decls)
     return c.found;
 }
 
-static void me_reload_ungated(const char *phase, int in_heap)
+static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_surfaces)
 {
     me_raw r;
     sh_process_heap_scope heap = { 0 };
@@ -1852,7 +1921,7 @@ static void me_reload_ungated(const char *phase, int in_heap)
     double t0 = me_now_ms();
     if (!g_bound || !g_res_head || !sh_modserve_active() || me_on_main() != 1) return;
     memset(&r, 0, sizeof r);
-    (void)sh_modserve_each_ungated_raw(me_raw_collect, &r);
+    (void)sh_modserve_each_ungated_raw_preview(me_raw_collect, &r, preview_surfaces);
     if (r.n && me_rig_conflict(NULL, 0, 0)) { free(r.names); return; }
     if (r.dropped) me_log("%s: out of memory: %d gated model(s) and image(s) not reloaded", phase, r.dropped);
     if (!r.n) { free(r.names); return; }
@@ -1872,13 +1941,20 @@ static void me_reload_ungated(const char *phase, int in_heap)
         if (own) me_closure_end(&keeper, phase, "gated reload");
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: gated reload heap scope did not balance", phase);
     }
-    (void)sh_modserve_each_ungated_raw(me_raw_settle, NULL);
-    me_log("%s: reloaded %d model(s) and %d image(s) loaded before their bundles' requirements were live in %.1f ms "
-           "(%.1f ms in native loads; %d failed, %d faulted; %d of %d not held)%s%s%s", phase, r.models, r.images,
-           me_now_ms() - t0, r.load_ms, r.failed,
-           r.faulted, r.n - r.reloaded - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
-           r.reloaded > 0 && strlen(r.first) + 40 >= sizeof r.first ? ", ..." : "");
+    (void)sh_modserve_each_ungated_raw_preview(preview_surfaces ? me_raw_settle_done : me_raw_settle, &r,
+                                               preview_surfaces);
+    if (!preview_surfaces || r.reloaded || r.failed || r.faulted)
+        me_log("%s: reloaded %d model(s) and %d image(s) loaded before their bundles' requirements were live in %.1f ms "
+               "(%.1f ms in native loads; %d failed, %d faulted; %d of %d not held)%s%s%s", phase, r.models, r.images,
+               me_now_ms() - t0, r.load_ms, r.failed,
+               r.faulted, r.n - r.reloaded - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
+               r.reloaded > 0 && strlen(r.first) + 40 >= sizeof r.first ? ", ..." : "");
     free(r.names);
+}
+
+static void me_reload_ungated(const char *phase, int in_heap)
+{
+    me_reload_ungated_ex(phase, in_heap, 0);
 }
 
 /* Applies what a rescan changed (sh_modserve_each_refresh): changed or gone-shadow decls the engine holds parsed
@@ -2052,9 +2128,16 @@ static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh
     if (g_mark_depth) { me_refresh_apply_part(phase, in_heap, out, g_refresh_part); return; }
     if (g_bound && me_on_main() == 1 && sh_modserve_refresh_editor_pending() > 0) {
         me_closure c;
+        int preview_scope = me_bind_blacklist_scope();
         me_closure_begin(&c);
-        me_refresh_apply_part(phase, in_heap, out, SH_MODSERVE_PART_EDITOR);
-        me_closure_end(&c, phase, "editor rows' refresh");
+        __try {
+            if (preview_scope) t_editor_preview_pass = 1;
+            me_refresh_apply_part(phase, in_heap, out, SH_MODSERVE_PART_EDITOR);
+            me_closure_end(&c, phase, "editor rows' refresh");
+            if (preview_scope) me_reload_ungated_ex(phase, in_heap, 1);
+        } __finally {
+            t_editor_preview_pass = 0;
+        }
         me_refresh_apply_part(phase, in_heap, out, SH_MODSERVE_PART_REST);
         return;
     }
