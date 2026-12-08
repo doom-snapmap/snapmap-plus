@@ -953,6 +953,9 @@ done:
 }
 
 static mpj *ms_salts_record(void);
+static mpj *ms_subscriptions_record(void);
+static wchar_t *ms_ws_root_w(const wchar_t *mods_root);
+static int ms_salt_foreign_workshop(const mpj *subs, const wchar_t *ws_root, const char *salt);
 static int ms_keeps_salt(const mpj *rec, const char *salt, const char *a_name, const char *a_folder, const char *b_name,
                          const char *b_folder);
 
@@ -962,28 +965,38 @@ static int ms_older(const mpj *rec, const sh_ms_entry *a, const sh_ms_entry *b)
     return ms_keeps_salt(rec, a->salt, a->name, a->folder, b->name, b->folder);
 }
 
-/* Two folders of one salt: the older keeps the salt and the others wait for
- * the scan's new salt. */
+/* Two folders of one salt, or a folder carrying a non-owned Workshop mod's salt: the older owned folder keeps the salt
+ * and any duplicate or foreign Workshop copy waits for the scan's new salt. */
 static void ms_mark_duplicates(sh_ms_list *l)
 {
     size_t i, k, *keeper;
-    mpj *rec;
-    if (l->count < 2 || !(keeper = (size_t *)malloc(l->count * sizeof *keeper))) return;
+    int *foreign;
+    mpj *rec, *subs;
+    wchar_t *root, *ws_root;
+    if (!l->count || !(keeper = (size_t *)malloc(l->count * sizeof *keeper))) return;
+    if (!(foreign = (int *)calloc(l->count, sizeof *foreign))) { free(keeper); return; }
     rec = ms_salts_record();
+    subs = ms_subscriptions_record();
+    root = ms_wroot();
+    ws_root = ms_ws_root_w(root);
     for (i = 0; i < l->count; i++) {
         const sh_ms_entry *e = &l->items[i];
         keeper[i] = (size_t)-1;
         if (!e->salt[0] || e->refused) continue;
+        if (ms_salt_foreign_workshop(subs, ws_root, e->salt)) { foreign[i] = 1; continue; }
         for (k = 0; k < l->count; k++) {
             const sh_ms_entry *o = &l->items[k];
             if (k == i || o->refused || !o->salt[0] || _stricmp(o->salt, e->salt)) continue;
             if (ms_older(rec, o, e) && (keeper[i] == (size_t)-1 || ms_older(rec, o, &l->items[keeper[i]]))) keeper[i] = k;
         }
     }
+    free(ws_root);
+    free(root);
+    mpj_free(subs);
     mpj_free(rec);
     for (i = 0; i < l->count; i++) {
         sh_ms_entry *e = &l->items[i];
-        if (keeper[i] == (size_t)-1) continue;
+        if (keeper[i] == (size_t)-1 && !foreign[i]) continue;
         e->refused = 1;
         {
             /* A copy the scan could not give a new salt (its binaries name
@@ -991,11 +1004,15 @@ static void ms_mark_duplicates(sh_ms_list *l)
              * any other waits for the scan's new salt. */
             char *why = sh_ms_build_cause(e->folder);
             if (!why)
-                why = sh_textf("%s is a copy of your folder %s; Refresh in the Mods tab makes it a new mod", e->name,
+                why = foreign[i]
+                    ? sh_textf("%s carries a Workshop mod's ID (%s); Refresh in the Mods tab makes it a new mod",
+                               e->name, e->salt)
+                    : sh_textf("%s is a copy of your folder %s; Refresh in the Mods tab makes it a new mod", e->name,
                                l->items[keeper[i]].name);
             if (why) { free(e->cause); e->cause = why; }
         }
     }
+    free(foreign);
     free(keeper);
 }
 
@@ -1173,11 +1190,70 @@ static void ms_block_salt(const wchar_t *folder, char out[SH_SALT_LEN + 1])
     free(p);
 }
 
+static mpj *ms_subscriptions_record(void)
+{
+    const char *rootu = sh_ms_root();
+    char *text = NULL;
+    mpj *doc = NULL;
+    if (!rootu) return NULL;
+    if (sh_mb_record_get(rootu, "subscriptions", &text) == 1 && text) doc = mpj_parse(text, strlen(text));
+    free(text);
+    if (doc && doc->type != MPJ_OBJ) { mpj_free(doc); doc = NULL; }
+    return doc;
+}
+
+static wchar_t *ms_ws_root_w(const wchar_t *mods_root)
+{
+    const wchar_t *slash;
+    wchar_t *parent, *ws;
+    size_t len;
+    if (!mods_root) return NULL;
+    len = wcslen(mods_root);
+    while (len > 0 && mods_root[len - 1] == L'\\') len--;
+    slash = len ? wcsrchr(mods_root, L'\\') : NULL;
+    if (!slash || slash >= mods_root + len) return NULL;
+    parent = (wchar_t *)malloc(((size_t)(slash - mods_root) + 1) * sizeof *parent);
+    if (!parent) return NULL;
+    memcpy(parent, mods_root, (size_t)(slash - mods_root) * sizeof *parent);
+    parent[slash - mods_root] = 0;
+    ws = ms_wjoin(parent, L"workshop");
+    free(parent);
+    return ws;
+}
+
+/* 1 when `salt` belongs to a Workshop mod on this computer that this computer does not own (`subscriptions.<salt>`
+ * without `owned`, or a `<data>\workshop\<salt>` release folder not marked `owned`). */
+static int ms_salt_foreign_workshop(const mpj *subs, const wchar_t *ws_root, const char *salt)
+{
+    int i;
+    if (!salt || !sh_salt_valid(salt, strlen(salt))) return 0;
+    if (subs && subs->type == MPJ_OBJ) {
+        for (i = 0; i < subs->n; i++) {
+            const mpj *entry, *owned;
+            if (!subs->keys[i] || _stricmp(subs->keys[i], salt)) continue;
+            entry = subs->items[i];
+            owned = entry && entry->type == MPJ_OBJ ? mpj_get(entry, "owned") : NULL;
+            if (owned && ((mpj_is_num(owned) && mpj_int(owned) != 0) || (owned->type == MPJ_BOOL && owned->b)))
+                return 0;
+            return 1;
+        }
+    }
+    if (ws_root && ms_is_dir(ws_root)) {
+        wchar_t *dir = ms_wjoin_utf8(ws_root, salt);
+        int present = dir && ms_is_dir(dir);
+        free(dir);
+        if (present) return 1;
+    }
+    return 0;
+}
+
 static void ms_salts_read(ms_salts *h, const char *also)
 {
-    wchar_t *root = ms_wroot();
+    wchar_t *root = ms_wroot(), *ws_root;
     ms_found_list found;
+    mpj *subs;
     size_t i;
+    int k;
     memset(h, 0, sizeof *h);
     h->also = also;
     if (!root) return;
@@ -1188,6 +1264,26 @@ static void ms_salts_read(ms_salts *h, const char *also)
         if (s[0]) ms_salts_add(h, s);
     }
     ms_found_free(&found);
+    subs = ms_subscriptions_record();
+    for (k = 0; subs && k < subs->n; k++)
+        if (subs->keys[k]) ms_salts_add(h, subs->keys[k]);
+    mpj_free(subs);
+    ws_root = ms_ws_root_w(root);
+    if (ws_root && ms_is_dir(ws_root)) {
+        wchar_t *pat = ms_wjoin(ws_root, L"*");
+        WIN32_FIND_DATAW fd;
+        HANDLE hf = pat ? FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0) : INVALID_HANDLE_VALUE;
+        free(pat);
+        while (hf != INVALID_HANDLE_VALUE) {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') {
+                char *u = sh_mb_utf8(fd.cFileName);
+                if (u && sh_salt_valid(u, strlen(u))) ms_salts_add(h, u);
+                free(u);
+            }
+            if (!FindNextFileW(hf, &fd)) { FindClose(hf); hf = INVALID_HANDLE_VALUE; }
+        }
+    }
+    free(ws_root);
     free(root);
 }
 
@@ -2751,7 +2847,7 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
     char *name = NULL, *one = NULL, *why = NULL, *leaf = NULL;
     char *author = NULL;
     size_t i, author_len = 0;
-    int ok = 0, state, copy_of_root = 0, replaced = 0;
+    int ok = 0, state, copy_of_root = 0, foreign_ws = 0, replaced = 0;
 
     memset(st, 0, sizeof *st);
     memset(&b, 0, sizeof b);
@@ -2834,12 +2930,19 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
     if (!sh_mb_build(folder, NULL, &chain_resolver, &b)) { ms_cause(cause, "%s", sh_mb_first_cause(&b)); goto done; }
     {
         const sh_ms_entry *here = sh_ms_find_salt(&list, b.id, NULL);
+        if (!to_root) {
+            mpj *subs = ms_subscriptions_record();
+            wchar_t *ws_root = ms_ws_root_w(root);
+            foreign_ws = ms_salt_foreign_workshop(subs, ws_root, b.id);
+            free(ws_root);
+            mpj_free(subs);
+        }
         if (to_root && here && !(here->loaded && !_stricmp(here->bundle.hash, b.hash) && sh_ms_entry_usable(here))) {
             /* One build per salt at the root: the player's own folder of this mod stays theirs. */
             ms_cause(cause, "your mods already hold %s, in your folder %s", b.name && b.name[0] ? b.name : "this mod",
                      here->name);
             goto done;
-        } else if (here && here->loaded && !_stricmp(here->bundle.hash, b.hash) && sh_ms_entry_usable(here)) {
+        } else if (!foreign_ws && here && here->loaded && !_stricmp(here->bundle.hash, b.hash) && sh_ms_entry_usable(here)) {
             name = _strdup(here->name);
             st->present = 1;
             ms_log("MODS: store: %s (salt %s, build %.16s) is already installed as mods\\%s; nothing was copied",
@@ -2848,8 +2951,8 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
             name = ms_free_root_name(root, leaf);
         }
         if (!name) { ms_cause(cause, "out of memory"); goto done; }
-        /* The arriving folder of a salt the root holds is a copy of it. */
-        if (!st->present && here && _stricmp(here->name, name)) copy_of_root = 1;
+        /* The arriving folder of a salt the root or a foreign Workshop subscription holds becomes a new mod. */
+        if (!st->present && (foreign_ws || (here && _stricmp(here->name, name)))) copy_of_root = 1;
     }
     if (st->present) {
         for (i = 0; i < b.file_count; i++)
@@ -2933,7 +3036,10 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
                 free(fu);
                 goto done;
             }
-            ms_log("MODS: store: mods\\%s is a copy of mods\\%s; it is a new mod now", name, here ? here->name : "?");
+            if (foreign_ws)
+                ms_log("MODS: store: mods\\%s carried Workshop mod %s's ID; it is a new mod of salt %s now", name, was, salt);
+            else
+                ms_log("MODS: store: mods\\%s is a copy of mods\\%s; it is a new mod now", name, here ? here->name : "?");
             st->resalted = 1;
             sh_mb_free(&b);
             if (!ms_build_in_place(ms_plain(fu), NULL, resolver, &b, cause)) {
@@ -3112,32 +3218,49 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
         v[i].built = 0;
         v[i].current = 0;
     }
-    /* 2. A salt in two root folders: the folder the record names keeps it, else the one created first.
-     * Keepers are settled before anything changes, so three copies resolve at once. */
+    /* 2. A salt in two root folders (or matching a non-owned Workshop mod): the recorded/older owned folder keeps it,
+     * and any duplicate or foreign Workshop copy takes a new salt before building. */
     {
         size_t *keep = n ? (size_t *)malloc(n * sizeof *keep) : NULL;
-        mpj *rec = ms_salts_record();
-        for (i = 0; keep && i < n; i++) keep[i] = v[i].state == SH_MB_DESC_BUILT ? ms_sf_keeper(rec, v, n, i) : (size_t)-1;
+        int *foreign = n ? (int *)calloc(n, sizeof *foreign) : NULL;
+        mpj *rec = ms_salts_record(), *subs = ms_subscriptions_record();
+        wchar_t *ws_root = ms_ws_root_w(root);
+        for (i = 0; keep && foreign && i < n; i++) {
+            keep[i] = (size_t)-1;
+            if (v[i].state != SH_MB_DESC_BUILT) continue;
+            if (ms_salt_foreign_workshop(subs, ws_root, v[i].salt)) foreign[i] = 1;
+            else keep[i] = ms_sf_keeper(rec, v, n, i);
+        }
+        free(ws_root);
+        mpj_free(subs);
         mpj_free(rec);
-        for (i = 0; keep && i < n; i++) {
+        for (i = 0; keep && foreign && i < n; i++) {
             char salt[SH_SALT_LEN + 1], was[SH_SALT_LEN + 1], *cause = NULL;
-            if (keep[i] == (size_t)-1) continue;
+            if (keep[i] == (size_t)-1 && !foreign[i]) continue;
             strcpy_s(was, sizeof was, v[i].salt);
             if (ms_assign(v[i].folder, was, 0, salt, &cause) < 0) {
                 st->failed++;
                 ms_note_cause(v[i].folder, cause ? cause : "out of memory");
-                ms_log("MODS: store: %s is a copy of %s and could not become a new mod: %s", v[i].name, v[keep[i]].name,
-                       cause ? cause : "out of memory");
+                if (foreign[i])
+                    ms_log("MODS: store: %s carried Workshop mod %s's ID and could not become a new mod: %s",
+                           v[i].name, was, cause ? cause : "out of memory");
+                else
+                    ms_log("MODS: store: %s is a copy of %s and could not become a new mod: %s", v[i].name, v[keep[i]].name,
+                           cause ? cause : "out of memory");
                 free(cause);
-                v[i].state = 0;   /* not built: it serves nothing while it carries another folder's salt */
+                v[i].state = 0;   /* not built: it serves nothing while it carries another mod's salt */
                 continue;
             }
-            ms_log("MODS: store: mods\\%s is a copy of mods\\%s; it is a new mod now", v[i].name, v[keep[i]].name);
+            if (foreign[i])
+                ms_log("MODS: store: mods\\%s carried Workshop mod %s's ID; it is a new mod of salt %s now", v[i].name, was, salt);
+            else
+                ms_log("MODS: store: mods\\%s is a copy of mods\\%s; it is a new mod now", v[i].name, v[keep[i]].name);
             st->resalted++;
             strcpy_s(v[i].salt, sizeof v[i].salt, salt);
             v[i].built = 0;
             v[i].current = 0;
         }
+        free(foreign);
         free(keep);
     }
     /* Each salt's folder, for the next scan's copy rule. */
@@ -3211,9 +3334,18 @@ int sh_ms_sync_pending(void)
     modlibrary_lock();
     n = ms_sync_scan(root, &v);
     rec = ms_salts_record();
-    for (i = 0; i < n; i++) {
-        if (v[i].state == SH_MB_DESC_FRESH) pending++;
-        else if (v[i].state == SH_MB_DESC_BUILT && (!v[i].current || ms_sf_keeper(rec, v, n, i) != (size_t)-1)) pending++;
+    {
+        mpj *subs = ms_subscriptions_record();
+        wchar_t *ws_root = ms_ws_root_w(root);
+        for (i = 0; i < n; i++) {
+            if (v[i].state == SH_MB_DESC_FRESH) pending++;
+            else if (v[i].state == SH_MB_DESC_BUILT &&
+                     (!v[i].current || ms_sf_keeper(rec, v, n, i) != (size_t)-1 ||
+                      ms_salt_foreign_workshop(subs, ws_root, v[i].salt)))
+                pending++;
+        }
+        free(ws_root);
+        mpj_free(subs);
     }
     mpj_free(rec);
     ms_sf_free(v, n);

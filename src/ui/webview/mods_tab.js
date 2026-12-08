@@ -1,6 +1,6 @@
-/* The Mods tab: the player's mods, the content of the maps on this computer, and the selected mod's details with the
-   few actions a player uses. Renders the one document the backend (backend/modui.c) posts as {kind:'mods', data}
-   (docs/webview-ui.md); all text goes through textContent. Browser global plus CommonJS test export, pure ASCII. */
+/* The Mods tab: the player's mods and the selected mod's details with the few actions a player uses. Renders the one
+   document the backend (backend/modui.c) posts as {kind:'mods', data} (docs/webview-ui.md); all text goes through
+   textContent. Browser global plus CommonJS test export, pure ASCII. */
 var modsTab = (function () {
   var STATES = {
     ready: {label: 'Ready', tone: 'ok'},
@@ -32,12 +32,9 @@ var modsTab = (function () {
   /* An action whose files landed while the game did not take its part (the host's applyPending). */
   var APPLY_PENDING_TEXT = 'The game has not taken the change yet; press Refresh to bring it in.';
   var EMPTY_TEXT = 'No mods yet. Add a mod folder or ZIP you have with Install.';
-  /* The list's Maps on this computer entry selects this key (no mod folder can be named with a colon); the details
-     pane then shows the content of the maps on this computer instead of a mod. */
-  var CONTENT_KEY = ':maps';
   /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod has the
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
-  var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod', 'addToMine',
+  var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
                  'modFiles', 'modFileText', 'content', 'mapUpdate', 'mapRule'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
@@ -101,8 +98,6 @@ var modsTab = (function () {
   /* A folder of editor tweaks only (facts.editorOnly): a map never records it. */
   var EDITOR_ONLY_NOTE = "Changes only this computer's editor; maps made with it need nothing.";
   var USE_TITLE = 'Use this mod in the whole open map; the map carries what the mod changes in it when you save';
-  /* A downloaded map's mod: the short view, its map, Add to my mods and Remove. */
-  var ADD_MINE_TITLE = "Copy this map's objects of the mod into your own mods, so your own maps can use them";
   /* Editor tweaks always apply in this computer's editor, a downloaded map included; a map never
      records them and Play never sees them. */
   var EDITOR_TWEAKS_TEXT = 'they apply in your editor whatever map is open and are never saved with a map or used at Play';
@@ -563,8 +558,7 @@ var modsTab = (function () {
   }
   function inMapState(s) { return s.state === 'map' || s.state === 'objects' || s.state === 'needed'; }
   function refText(r) { return REF_KINDS[r.kind] + ': ' + r.name; }
-  /* The content answer: the storage line and one row per kept map's mod ({text, token}); "rows" runs parallel to
-     "lines", "" naming the storage line, a token the map mod Add to my mods copies. */
+  /* The content answer: the storage line and one row per kept or played map's mod ({text, token}). */
   function normContent(d) {
     d = obj(d) || {};
     var lines = arr(d.lines).map(str), rows = arr(d.rows), out = {storage: str(d.storage), rows: [], known: true}, i;
@@ -574,19 +568,6 @@ var modsTab = (function () {
       else if (!out.storage) out.storage = lines[i];
     }
     return out;
-  }
-  /* One content line the backend wrote, "A map you kept|played: NAME, N objects, SIZE[ (SHARED of it shared with other maps)].[ NOTE]",
-     taken apart for the content view; null when it is not that shape. NAME may hold commas: the match anchors from the right. */
-  var CONTENT_LINE = /^A map you (kept|played): (.+), (\d+) objects?, (\d[\d.,]* ?[A-Za-z]+)(?: \((\d[\d.,]* ?[A-Za-z]+) of it shared with other maps\))?\.(?: (.+))?$/;
-  function parseContentLine(text) {
-    var m = CONTENT_LINE.exec(str(text));
-    if (!m) return null;
-    return {kind: m[1], name: m[2], objects: parseInt(m[3], 10), size: m[4], shared: m[5] || '', note: m[6] || ''};
-  }
-  /* The storage line, "Map content: SIZE for N map(s)."; null when it is not that shape. */
-  function parseStorageLine(text) {
-    var m = /^Map content: (\d[\d.,]* ?[A-Za-z]+) for (\d+) maps?\.$/.exec(str(text));
-    return m ? {size: m[1], maps: parseInt(m[2], 10)} : null;
   }
   /* The consequence lines of a dry run, in the order the confirmation lists them. Each line is
      {text, list?} where list is the names behind a count. */
@@ -979,8 +960,7 @@ var modsTab = (function () {
                      mapRemoveMod: 'Removing the mod from the map...', uninstall: 'Uninstalling...',
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
                      mapUpdate: 'Updating the map to your version...', mapRule: 'Changing the map rule...',
-                     addToMine: 'Copying it into your mods...',
-                     content: 'Removing the content of maps you only played...'};
+                     content: 'Clearing cached map content...'};
 
     function selectedMod() {
       for (var i = 0; i < model.mods.length; i++) if (model.mods[i].key === selectedKey) return model.mods[i];
@@ -1171,148 +1151,9 @@ var modsTab = (function () {
       if (busy) setStatus(BUSY_TEXT[busy] || 'Working...', 'busy');
     }
 
-    /* ---- Map content on disk: "Maps on this computer", with the backend's content answer (the storage line and
-       one line per map) and the one action, Remove content of maps you only played. The list holds a single entry
-       (CONTENT_KEY); the details pane shows the content. */
-    function contentEntry() {
-      var on = selectedKey === CONTENT_KEY;
-      var area = el('div', 'mods-area mods-content-area mods-content');
-      area.setAttribute('data-group', 'area:content');
-      area.appendChild(el('div', 'mods-area-head mods-content-head', 'On this computer'));
-      var row = el('div', 'mods-row mods-content-entry' + (on ? ' selected' : ''));
-      row.setAttribute('role', 'option');
-      row.setAttribute('data-key', CONTENT_KEY);
-      row.setAttribute('aria-selected', on ? 'true' : 'false');
-      row.title = content.storage || 'The content of the maps on this computer';
-      var glyph = el('span', 'mods-status-icon content');
-      glyph.setAttribute('aria-hidden', 'true');
-      glyph.appendChild(icon('hard-drive'));
-      row.appendChild(glyph);
-      var text = el('div', 'mods-row-text');
-      var total = parseStorageLine(content.storage);
-      text.appendChild(el('div', 'mods-row-name', 'Maps on this computer'));
-      text.appendChild(el('div', 'mods-row-sub', total ? total.size + ', ' + plural(total.maps, 'map') : plural(content.rows.length, 'map mod')));
-      row.appendChild(text);
-      row.addEventListener('click', function () { select(CONTENT_KEY); });
-      rowNodes[CONTENT_KEY] = row;
-      area.appendChild(row);
-      return area;
-    }
-    function contentButton(cls, label, tip, small) {
-      var b = el('button', 'btn st-btn' + (small ? ' small' : '') + (cls ? ' ' + cls : ''), label);
-      b.type = 'button';
-      b.title = tip;
-      return b;
-    }
-    /* A kept or played map's mod: flat hairline row, no repeated icons, plain text button. */
-    function contentLine(r) {
-      var p = parseContentLine(r.text);
-      var row = el('div', 'mods-content-line');
-      row.setAttribute('role', 'listitem');
-      if (p) {
-        var body = el('div', 'mods-content-body');
-        body.setAttribute('aria-hidden', 'true');
-        var top = el('div', 'mods-content-top');
-        top.appendChild(el('span', 'mods-content-name', p.name));
-        top.appendChild(el('span', 'mods-content-tag', p.kind === 'kept' ? 'Kept' : 'Played'));
-        body.appendChild(top);
-        var meta = el('div', 'st-dot-meta mods-content-meta');
-        meta.appendChild(el('span', '', plural(p.objects, 'object')));
-        meta.appendChild(el('span', '', p.size));
-        if (p.shared) meta.appendChild(el('span', '', p.shared + ' shared'));
-        body.appendChild(meta);
-        if (p.note) {
-          var missing = /missing/i.test(p.note);
-          var note = el('div', 'mods-content-note' + (missing ? ' warn' : ''));
-          if (missing) note.appendChild(icon('triangle-alert'));
-          note.appendChild(el('span', '', p.note));
-          body.appendChild(note);
-        }
-        row.appendChild(body);
-        row.appendChild(el('span', 'mods-content-text mods-content-sr', r.text));
-      } else row.appendChild(el('span', 'mods-content-text mods-content-raw', r.text));
-      if (r.token) {
-        var add = contentButton('mods-content-add', 'Add to my mods', ADD_MINE_TITLE, true);
-        add.disabled = !!busy;
-        add.addEventListener('click', function () { act('addToMine', r.token); });
-        row.appendChild(add);
-      }
-      return row;
-    }
-    /* The details pane for CONTENT_KEY: flat top summary + single hairline-divided card list. */
-    function renderContentView(box) {
-      box.className = 'panel-body pad mods-side mods-insp mods-content-view';
-      if (!content.known) { box.appendChild(el('div', 'mods-content-loading', 'Reading the map content...')); return; }
-      var total = parseStorageLine(content.storage);
-      var played = playedCount();
-
-      var sum = el('section', 'st-section mods-content-summary');
-      var hrow = el('div', 'mods-content-headrow');
-      hrow.appendChild(el('span', 'mods-content-title', 'Maps on this computer'));
-      if (total) hrow.appendChild(el('span', 'mods-content-total', total.size + ' across ' + plural(total.maps, 'map')));
-      else if (content.storage) hrow.appendChild(el('span', 'mods-content-total', content.storage));
-      sum.appendChild(hrow);
-      sum.appendChild(el('p', 'mods-content-intro',
-        'Maps you saved or published always stay. Maps you only played can be cleared to free space; playing one again gets their content back.'));
-      var bar = el('div', 'mods-content-bar');
-      bar.appendChild(el('span', 'mods-content-played', played > 0 ? plural(played, 'played map') : 'No played maps to clear'));
-      var rm = contentButton('mods-content-remove', 'Clear played maps',
-                             'Maps you kept are not touched; playing one of the others again gets its content back', false);
-      rm.disabled = !!busy || contentLoading || played === 0;
-      rm.addEventListener('click', function () { sweepContent(); });
-      bar.appendChild(rm);
-      sum.appendChild(bar);
-      box.appendChild(sum);
-
-      var maps = el('section', 'st-section mods-content-maps');
-      var mhead = el('div', 'st-section-head');
-      mhead.appendChild(el('div', 'st-section-title', 'Mods that maps brought'));
-      mhead.appendChild(el('span', 'mods-content-played', String(content.rows.length)));
-      maps.appendChild(mhead);
-      var mcard = el('div', 'st-card st-plain mods-content-list-card');
-      if (content.rows.length) {
-        var list = el('div', 'mods-content-lines');
-        list.setAttribute('role', 'list');
-        content.rows.forEach(function (r) { list.appendChild(contentLine(r)); });
-        mcard.appendChild(list);
-      } else {
-        var empty = el('div', 'empty-state mods-content-empty');
-        empty.appendChild(el('p', '', "No maps have brought mods' content yet."));
-        mcard.appendChild(empty);
-      }
-      maps.appendChild(mcard);
-      box.appendChild(maps);
-
-      var published = env.workshop ? env.workshop.publishedLines() : [];
-      if (published.length) {
-        var pub = el('section', 'st-section mods-content-published');
-        var phead = el('div', 'st-section-head');
-        phead.appendChild(el('div', 'st-section-title', 'Your published maps'));
-        pub.appendChild(phead);
-        var pcard = el('div', 'st-card st-plain mods-content-list-card');
-        var plist = el('div', 'mods-content-lines');
-        plist.setAttribute('role', 'list');
-        published.forEach(function (line) {
-          var row = el('div', 'mods-content-line mods-content-release');
-          row.setAttribute('role', 'listitem');
-          row.appendChild(el('span', 'mods-content-text', line));
-          var again = contentButton('mods-content-add', 'Republish', 'How to publish the map again with the release you have now', true);
-          again.addEventListener('click', function () { setStatus(env.workshop.republishText, 'ok'); env.toast(env.workshop.republishText, 'ok'); });
-          row.appendChild(again);
-          plist.appendChild(row);
-        });
-        pcard.appendChild(plist);
-        pub.appendChild(pcard);
-        box.appendChild(pub);
-      }
-    }
+    /* ---- Map content cache state for Settings -> Mods */
     function renderContent() {
       storageChanged();
-      if (!loaded || !content.known) return;
-      if (windowVisible && sl.visible) {
-        renderList();
-        if (selectedKey === CONTENT_KEY) renderDetail();
-      } else needsPaint = true;
     }
     /* The Settings modal's Mods page mirrors the mods folder and the map content: it hears every change here. */
     function storageChanged() { if (env.storageChanged) env.storageChanged(); }
@@ -1322,7 +1163,7 @@ var modsTab = (function () {
               content: {known: content.known, loading: contentLoading, storage: content.storage, error: contentError,
                         maps: content.rows.length, played: playedCount()}};
     }
-    /* Remove content of maps you only played: the one sweep, wherever it is asked from. */
+    /* Clear cached map content not pinned by My Maps, Downloaded Maps or Prefabs. */
     function sweepContent() {
       if (contentLoading) return false;
       contentSweep = true;
@@ -1343,29 +1184,25 @@ var modsTab = (function () {
       var swept = contentSweep;
       contentSweep = false;
       contentLoading = false;
-      if (ok) {
-        contentError = '';
-        content = normContent(data);
-      } else {
-        contentError = str(message) || 'Could not read the map content.';
-      }
+      if (data && Array.isArray(data.lines)) content = normContent(data);
+      if (ok) contentError = '';
+      else if (!swept) contentError = str(message) || 'Could not read the map content.';
       if (swept) {
         setBusy('');
         setStatus(message, ok ? 'ok' : 'err');
         if (message) env.toast(message, ok ? 'ok' : 'err');
-      } else renderContent();
+      }
+      storageChanged();
     }
 
-    /* ---- the list: "Your mods" (organizing folders first), then one group per downloaded map holding the mods
-       it brought; a closed group hides its rows for the session. view is the rows shown, in arrow-key order. */
+    /* ---- the list: "Your mods" (organizing folders first); a closed group hides its rows for the session.
+       view is the rows shown, in arrow-key order. */
     function computeView() {
       var shown = filterMods(model.mods, filter);
       if (attnOnly) shown = shown.filter(needsAttention);
       view = shown;
       return shown;
     }
-    /* The Maps on this computer entry shows once the content answer came, while no filter narrows the list. */
-    function contentShown() { return content.known && (content.rows.length || !!content.storage) && !str(filter).trim() && !attnOnly; }
     function groupClosed(g) { return closedGroups[g] === true && !str(filter).trim() && !attnOnly; }
     /* One collapsible group: an area ('area' kind: Your mods, or a map) or an organizing folder. */
     function groupRow(id, label, members, fill, area) {
@@ -1440,7 +1277,6 @@ var modsTab = (function () {
           root.forEach(function (b) { body.appendChild(modRow(b)); view.push(b); });
         }, true));
       }
-      if (contentShown()) box.appendChild(contentEntry());
     }
     function modRow(b) {
       var info = statusInfo(b), on = b.key === selectedKey, ms = stateOf(b), used = inMapState(ms);
@@ -1490,7 +1326,6 @@ var modsTab = (function () {
     function onListKey(e) {
       var keys = {ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity};
       var order = view.map(function (b) { return b.key; });
-      if (contentShown()) order.push(CONTENT_KEY);
       if (!order.length || !has(keys, e.key)) return;
       var at = order.indexOf(selectedKey);
       var step = keys[e.key];
@@ -1704,7 +1539,6 @@ var modsTab = (function () {
       clear(box);
       sl.box = sl.stateNode = sl.copy = null;
       if (selectedKey !== detailShown) { box.scrollTop = 0; detailShown = selectedKey; }
-      if (selectedKey === CONTENT_KEY) { renderContentView(box); return; }
       var b = selectedMod();
       if (!b) {
         box.className = 'panel-body placeholder';
@@ -2516,7 +2350,7 @@ var modsTab = (function () {
     }
 
     function renderAll() {
-      if (selectedKey && selectedKey !== CONTENT_KEY && !selectedMod()) selectedKey = '';
+      if (selectedKey && !selectedMod()) selectedKey = '';
       if (reveal && selectedMod() && selectedKey === reveal) {
         openGroupsOf(selectedMod());
         reveal = '';
@@ -2622,7 +2456,7 @@ var modsTab = (function () {
       }
       setStatus(message, ok ? 'ok' : 'err');
       if (message) env.toast(message, ok ? 'ok' : 'err');
-      if ((action === 'install' || action === 'addToMine') && ok && data.key) reveal = selectedKey = str(data.key);
+      if (action === 'install' && ok && data.key) reveal = selectedKey = str(data.key);
       if (action === 'uninstall' && ok) { selectedKey = ''; modal.opener = byId('modsList'); }
       /* After the real action the modal shows the next document: the list, or nothing after an
          uninstall started from the details pane. A refusal goes back the same way. */
@@ -2727,23 +2561,6 @@ var modsTab = (function () {
       sweepContent: sweepContent,
       refreshStorage: refreshStorage,
       openFolder: function () { return act('openFolder'); },
-      /* Show the Maps on this computer view (the page switches to the Mods tab first). */
-      /* Settings' View maps: the content view, with the list's entry in sight (a filter for mods would hide it). */
-      showContent: function () {
-        var f = byId('modsFilter');
-        if (filter || attnOnly) {
-          filter = '';
-          if (f) f.value = '';
-          attnOnly = false;
-          renderHead();
-          renderList();
-        }
-        select(CONTENT_KEY);
-        if (!content.known && !contentLoading) {
-          if (!busy && !waiting) askContent();
-          else contentDue = true;
-        }
-      },
       clearSelection: function () { if (selectedKey) select(''); },
       setAttentionOnly: setAttnOnly,
       openMap: function () { openMap(); },
@@ -2775,15 +2592,15 @@ var modsTab = (function () {
     };
   }
 
-  return {STATES: STATES, STATUS: STATUS, ACTIONS: ACTIONS, CONTENT_KEY: CONTENT_KEY, YOUR_MODS: YOUR_MODS, READY_TEXT: READY_TEXT, REFRESH_TEXT: REFRESH_TEXT,
+  return {STATES: STATES, STATUS: STATUS, ACTIONS: ACTIONS, YOUR_MODS: YOUR_MODS, READY_TEXT: READY_TEXT, REFRESH_TEXT: REFRESH_TEXT,
           APPLY_PENDING_TEXT: APPLY_PENDING_TEXT,
           EMPTY_TEXT: EMPTY_TEXT, BORROWS_NOTE: BORROWS_NOTE, NEEDS_NOTE: NEEDS_NOTE, EDITOR_ONLY_NOTE: EDITOR_ONLY_NOTE,
           IN_MAP_TEXT: IN_MAP_TEXT, IN_MAP_GLYPH: IN_MAP_GLYPH, compareMods: compareMods,
-          sameFilesText: sameFilesText, bareName: bareName, ADD_MINE_TITLE: ADD_MINE_TITLE, folderRuleText: folderRuleText,
+          sameFilesText: sameFilesText, bareName: bareName, folderRuleText: folderRuleText,
           normalize: normalize, formatSize: formatSize, formatDate: formatDate, statusInfo: statusInfo, subText: subText,
           filterMods: filterMods, actionMessage: actionMessage, consequenceLines: consequenceLines, normPreview: normPreview,
           mapModStatus: mapModStatus, UNINSTALL_HEAD: UNINSTALL_HEAD, uninstallHead: uninstallHead, savedMapsText: savedMapsText,
-          SCOPE: SCOPE, create: create, normContent: normContent, parseContentLine: parseContentLine, parseStorageLine: parseStorageLine, MAP_STATE: MAP_STATE, MAP_LINES: MAP_LINES, mapState: mapState, mapEntry: mapEntry,
+          SCOPE: SCOPE, create: create, normContent: normContent, MAP_STATE: MAP_STATE, MAP_LINES: MAP_LINES, mapState: mapState, mapEntry: mapEntry,
           inMapState: inMapState, usesText: usesText, placeable: placeable, NOT_IN_MAP_GLYPH: NOT_IN_MAP_GLYPH,
           EDITOR_TWEAKS_TEXT: EDITOR_TWEAKS_TEXT, NOTHING_CHANGED_TEXT: NOTHING_CHANGED_TEXT,
           changeLines: changeLines, slotText: slotText, CLASH_KINDS: CLASH_KINDS, normClash: normClash, clashText: clashText,

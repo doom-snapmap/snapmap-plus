@@ -347,6 +347,8 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
  * under the Blueprint cursor (Space places as one undo step, Esc cancels). 2 accepted (poll STATUS
  * with seq), -1 unknown/unusable module, -4 not in Blueprint, -7 map changed, 0 refused. */
 #define SH_MODULE_PREFAB_PLACE_MODULE 14
+/* Schedule a background cache sweep after prefab files were deleted (any thread). */
+#define SH_MODULE_PREFAB_SWEEP        15
 typedef struct sh_module_prefab_call {
     int         op;
     const char *path;        /* SAVE, MODS_RECORD, META_WRITE, EXPORT: prefab file; IMPORT: prefabs folder */
@@ -407,7 +409,7 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_PUBLISH_PROGRESS 10 /* any thread: live Workshop publish upload progress JSON in out */
 /* SH_MODS_SCRIPTS answers a log's tail; an arg of this prefix and the salt asks for the whole log (Copy log). */
 #define SH_MODS_SCRIPTS_FULL "full:"
-/* Op 5 and actions 2, 5 to 9, 14, 15, 17 and 19 are unassigned; the slot answers them "Unknown action.". */
+/* Op 5 and actions 2, 5 to 9, 14, 15, 17, 19 and 24 are unassigned; the slot answers them "Unknown action.". */
 #define SH_MODS_ACT_INSTALL     1    /* arg: absolute folders, newline-separated: install them (any thread) */
 #define SH_MODS_ACT_RESCAN      3    /* Refresh: build every changed folder, then bring the changes into the game (any thread) */
 #define SH_MODS_ACT_PALETTE     4
@@ -421,7 +423,6 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_ACT_FILE_TEXT          21    /* arg: "<folder>\t<path below the folder>": one text file (read-only; no list) */
 #define SH_MODS_ACT_NEW_MOD            22    /* arg: a display name: a new mod folder with a working example, then the rescan (any thread) */
 #define SH_MODS_ACT_APPLY              23    /* main thread: finish the file action that ran off it (its "apply": true) */
-#define SH_MODS_ACT_ADD_MINE           24    /* arg: a content line's row: Add to my mods from a map's units, a new mod of your own (any thread) */
 #define SH_MODS_ACT_MAP_UPDATE         26    /* arg: a salt: move the open map's row of that mod to the installed version */
 #define SH_MODS_ACT_KEY                27    /* arg: the publishing key's Settings request (modclaim.h modclaim_key_action; any thread, no list follows) */
 #define SH_MODS_ACT_EDITOR_IDS         28    /* arg: native Toybox tile ID */
@@ -433,9 +434,8 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 static inline int sh_mods_worker_action(int action)
 {
     return action == SH_MODS_ACT_INSTALL || action == SH_MODS_ACT_NEW_MOD || action == SH_MODS_ACT_RESCAN ||
-           action == SH_MODS_ACT_ADD_MINE || action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_FILES ||
-           action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT || action == SH_MODS_ACT_WORKSHOP ||
-           action == SH_MODS_ACT_WORKSHOP_READ;
+           action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
+           action == SH_MODS_ACT_CONTENT || action == SH_MODS_ACT_WORKSHOP || action == SH_MODS_ACT_WORKSHOP_READ;
 }
 
 typedef struct sh_mods_call {

@@ -1572,6 +1572,68 @@ static void test_nested(const char *tmp)
     if (r == SH_MS_RECYCLED) CHECK(log_has("MODS: store: moved mods\\demon-mods\\bosses\\spider to the Recycle Bin"));
 }
 
+static void test_foreign_workshop_salt_rotation(const char *tmp)
+{
+    char user[MAX_PATH], root[MAX_PATH], ws_disk[MAX_PATH], ext[MAX_PATH], manual[MAX_PATH], owned_dir[MAX_PATH];
+    char name[HO_TEXT + 1], cause[300];
+    sh_ms_install_stats st;
+    sh_ms_sync_stats ss;
+    sh_ms_list list;
+    const sh_ms_entry *e;
+
+    printf("-- foreign Workshop salt rotation: non-owned Workshop salts rotate on both Install and folder scan; owned Workshop salts stay\n");
+    _snprintf_s(user, sizeof user, _TRUNCATE, "%s\\ws_salt_user", tmp);
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\mods", user);
+    _snprintf_s(ws_disk, sizeof ws_disk, _TRUNCATE, "%s\\workshop\\diskws01", user);
+    CreateDirectoryA(user, NULL);
+    CreateDirectoryA(root, NULL);
+    mt_mkdirs_for(ws_disk);
+    CreateDirectoryA(ws_disk, NULL);
+    CHECK(sh_ms_set_root(root));
+    CHECK(sh_mb_record_put(root, "subscriptions",
+                           "{\"frgnws01\":{\"name\":\"Foreign Mod\",\"state\":\"subscribed\"},"
+                           "\"ownws001\":{\"name\":\"My Published Mod\",\"state\":\"subscribed\",\"owned\":1}}"));
+
+    /* 1. Studio Install of a downloaded/hand-shared mod folder carrying a non-owned Workshop salt rotates its salt. */
+    _snprintf_s(ext, sizeof ext, _TRUNCATE, "%s\\ws_salt_ext\\foreign_pack", tmp);
+    mt_write(ext, "mod.json",
+             "{\"name\":\"Foreign Pack\",\"version\":\"1.0.0\",\"snapmap-plus\":{\"format\":2,\"salt\":\"frgnws01\"}}");
+    mt_write(ext, "entities\\prop.decl",
+             "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tedit = {\r\n\t\tdecl = \"mods/frgnws01/prop\";\r\n\t}\r\n}\r\n");
+    CHECK(HO2(name, cause, sh_ms_install_from_folder(ext, &RESOLVER, HO_P(0), &st, NULL, HO_P(1))));
+    CHECK(sh_ms_enumerate(&list));
+    e = find_entry(&list, name);
+    CHECK(e && e->loaded && sh_salt_valid(e->salt, strlen(e->salt)));
+    CHECK(e && strcmp(e->salt, "frgnws01") != 0 && strcmp(e->salt, "diskws01") != 0 && strcmp(e->salt, "ownws001") != 0);
+    sh_ms_list_free(&list);
+
+    /* 2. Manual Explorer unzip directly into mods\ carrying a non-owned workshop\<salt> folder salt rotates on sh_ms_sync. */
+    _snprintf_s(manual, sizeof manual, _TRUNCATE, "%s\\manual_unzip", root);
+    mt_write(manual, "mod.json",
+             "{\"name\":\"Manual Unzip\",\"version\":\"1.0.0\",\"snapmap-plus\":{\"format\":2,\"salt\":\"diskws01\"}}");
+    mt_write(manual, "entities\\item.decl",
+             "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tedit = {\r\n\t\tdecl = \"mods/diskws01/item\";\r\n\t}\r\n}\r\n");
+    memset(&ss, 0, sizeof ss);
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.resalted == 1);
+    CHECK(sh_ms_enumerate(&list));
+    e = find_entry(&list, "manual_unzip");
+    CHECK(e && e->loaded && sh_salt_valid(e->salt, strlen(e->salt)));
+    CHECK(e && strcmp(e->salt, "diskws01") != 0 && strcmp(e->salt, "frgnws01") != 0 && strcmp(e->salt, "ownws001") != 0);
+    sh_ms_list_free(&list);
+
+    /* 3. Author's own Workshop mod ("owned": 1) keeps its salt on scan and rebuild. */
+    _snprintf_s(owned_dir, sizeof owned_dir, _TRUNCATE, "%s\\my_published", root);
+    mt_write(owned_dir, "mod.json",
+             "{\"name\":\"My Published Mod\",\"version\":\"1.0.0\",\"snapmap-plus\":{\"format\":2,\"salt\":\"ownws001\"}}");
+    mt_write(owned_dir, "entities\\mine.decl", "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n}\r\n");
+    memset(&ss, 0, sizeof ss);
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.resalted == 0);
+    CHECK(sh_ms_enumerate(&list));
+    e = find_entry(&list, "my_published");
+    CHECK(e && e->loaded && !strcmp(e->salt, "ownws001"));
+    sh_ms_list_free(&list);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], fixture[MAX_PATH], got[MAX_PATH];
@@ -1615,6 +1677,7 @@ int main(int argc, char **argv)
     test_install_to_root(tmp);
     test_boot_sync(fixture, tmp);
     test_boot_release(tmp);
+    test_foreign_workshop_salt_rotation(tmp);
     sh_ms_set_root(NULL);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modlibrary_test: %d failure(s)\n", failures); return 1; }

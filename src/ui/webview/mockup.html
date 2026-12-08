@@ -616,15 +616,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                   <button type="button" class="btn" id="settingsModsOpenFolder">Open folder</button>
                 </div>
               </div>
-              <div class="settings-row" id="settingsContentRow" data-keywords="disk space cache storage remove delete clean free gigabytes maps played kept downloaded">
+              <div class="settings-row" id="settingsContentRow" data-keywords="disk space cache storage remove delete clean clear free gigabytes maps played kept downloaded">
                 <div class="settings-row-copy">
-                  <div class="settings-row-title">Content of maps on this computer</div>
-                  <div class="settings-row-desc">Maps you keep always stay. Played maps can be cleared to free space; playing one again gets it back.</div>
+                  <div class="settings-row-title">Map content cache</div>
+                  <div class="settings-row-desc">Cached mod content from published maps you played. Maps saved in My Maps, Downloaded Maps, or Prefabs keep their content until deleted.</div>
                   <div class="settings-row-meta plain" id="settingsContentNote">Reading the map content...</div>
                 </div>
                 <div class="settings-row-actions">
-                  <button type="button" class="btn" id="settingsContentView">View maps</button>
-                  <button type="button" class="btn" id="settingsContentSweep">Clear played maps</button>
+                  <button type="button" class="btn" id="settingsContentSweep">Clear cache</button>
                 </div>
               </div>
             </div>
@@ -2343,12 +2342,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     // The mods folder and the map content changed: the Settings modal's Mods page follows them.
     storageChanged: function(){ if (typeof settingsSyncExternalRows === 'function') settingsSyncExternalRows(); }
   });
-  // Settings > Mods > View maps: the Mods tab's Maps on this computer view.
-  function showModsContent() {
-    var modsTabBtn = document.getElementById('tab-mods');
-    if (modsTabBtn && activeTabName !== 'mods') modsTabBtn.click();
-    modsUi.showContent();
-  }
   // Settings > Workshop & Publishing > Link this PC: the Workshop window's This PC page, the one place the link runs.
   function openWorkshopAccount(opener) { wsUi.open('account', opener); }
   modsUi.bind();

@@ -909,10 +909,8 @@ These backend files share the work:
   the installer), says when another of the player's mods carries at least
   half of a mod's files at equal bytes (`sameFilesAs`, informational: two
   mods stay two mods), describes the open map and the mods it uses, and runs
-  Install (folders or ZIPs), Refresh and Add to my mods (a
-  content line's row copied into `mods\<name> (my copy)\` under a new salt:
-  `sh_cache_stage_copy`, then `sh_ms_add_copy`), whose file work runs on the
-  window's worker with no time limit while only their game part
+  Install (folders or ZIPs), Refresh and Workshop actions, whose file work runs
+  on the window's worker with no time limit while only their game part
   (`SH_MODS_ACT_APPLY`) runs on the main thread, and Uninstall, Use in this
   map, Remove from map, their dry runs and the registry choice on the main
   thread, as in [The Mods tab's map scope](#the-mods-tabs-map-scope). There
@@ -931,10 +929,8 @@ These backend files share the work:
   `sh_mods new` (`newMod` in `mods_message.h`) creates an example mod folder from the console.
   The rows a map save writes are resolved through `sh_modserve_row_build`
   (the resolver modui.c binds). The `content` answer (`mu_content`) reports
-  the map content on disk: `lines`, one per kept or played map's mod and then
-  the storage line, and `rows` beside them, each line's row for Add to my mods
-  (`addToMine`). A copyable row carries its composition hash, a partial or
-  empty row carries JSON null, and the storage line carries an empty string.
+  the map content cache size and per-map lines for Settings -> Mods and runs
+  `Clear cache` (`removePlayed`).
   `modmap.c` reads the open map's entities, wires and Timeline references from
   its serialized JSON for it.
 - `modpublished.c` holds a published or My Maps launch whose manifest names a
@@ -1049,12 +1045,14 @@ or `sh_mods new`; there is no folder watcher. Under the store lock it:
    `<salt>_<stem>` by the serving index, never renamed in the folder. A folder name that is a salt of the store names that mod; renaming a
    folder changes nothing. A file that cannot be read refuses the folder alone
    with that cause (`MODS: store: <folder> refused: ...`);
-2. settles a salt two root folders carry (a copied folder): the folder the
+2. settles a salt two root folders carry (a copied folder) or a salt belonging
+   to a non-owned Workshop mod (`subscriptions` without `"owned": 1` or
+   `workshop\<salt>` on disk): for duplicate local folders, the folder the
    record's `salts` section names (the one that held it at the last scan)
    keeps it, else the folder created first, never the build time (an Explorer
-   copy carries the same `built`); every other one is salted anew with `from` the old salt, one
-   line each ("mods\<b> is a copy of mods\<a>; it is a new mod now");
-   until then the listing shows the copy refused with that reason;
+   copy carries the same `built`); every duplicate or non-owned Workshop copy
+   is salted anew with `from` the old salt (Workshop `subscriptions` and
+   `workshop\*` salts are reserved so `ms_new_salt` never draws one);
 3. builds every root folder whose build manifest is missing, or whose recorded tree hash (`sh_mb_tree_hash`: the
    author's bytes and the size and time of every file in the mod's folders) or rules
    (`SH_MB_RULES`) differ from the folder's, or whose last build failed
@@ -1075,23 +1073,14 @@ where earlier versions kept the mods of downloaded maps; this version does not
 read it. Move it to the top of your mods folder and press Refresh".
 
 Install at the root (`sh_ms_install_to_root`). A built folder from outside the
-store (a received build unpacked elsewhere) is copied to `mods\<its name>`
-keeping its salt and verified; a root folder of the salt at that very build is
-the install, and one at another build refuses it (the player's own folder of a
-mod stays theirs). No map or prefab path calls it.
-
-Add to my mods. The Mods tab's `addToMine` takes a
-content line's row (the `rows` array of the `content` answer: the composition
-hash of a pinned row of a map kept or played here). `sh_cache_stage_copy` makes
-a mod folder of the row's units' files, with their shares of `mod.json` merged,
-named `<the row's name> (my copy)`, at a staging folder of the content cache
-(copies, never links); `sh_ms_add_copy` moves its files from the units'
-namespace to a new salt drawn then, rewriting every reference as a copied
-folder's are, puts it at `mods\<name>` (` (2)` when taken), and the scan builds
-it. It carries only the objects that map has. It is refused with a sentence when
-no map here has the row or when its content is not all here. A unit whose
-binaries spell their namespace copies as any other: the copy's build records
-them as `spelled` and serving maps them to the copy's salt.
+store (such as `Edit this mod here` for an owned Workshop mod) is copied to
+`mods\<its name>` keeping its salt and verified; a root folder of the salt at
+that very build is the install, and one at another build refuses it (the
+player's own folder of a mod stays theirs). No map or prefab path calls it.
+Workshop's `Make a copy` (`sh_ws_make_copy`) uses `sh_ms_add_copy` to copy a
+complete subscribed Workshop mod into `mods\<name> (my copy)` with a new salt
+(recording `"spelled"` when a binary spells the old namespace so serving maps
+it).
 
 Install (`sh_ms_install_from_folder`). A folder of the store is built in
 place. From elsewhere the source is only read: a new mod is copied whole to
@@ -6172,24 +6161,30 @@ the refresh after a rescan, and the open's one notice is what the store could
 not supply, or, when the editor shows the new objects only at the next open,
 that they are here.
 
-The sweep (`sh_cache_sweep`, at start on a thread of its own, and from the Mods
-tab) keeps every unit a kept map names (the local saves of My Maps, read
-through `saved_maps.c`, the one reader of the game's save slots, since a map
-saved offline exists only there; the cloud copies in the game's `saved-maps`;
-and, unless the player chose Remove content of maps you only played,
-`published-maps`), the open map's, the units and compositions named by prefabs in the library, and the units of every claim and queued
-claim this computer holds (`sh_cache_sweep_kept`, `modclaim_held`, so the
-self-repair of a claim keeps its files after its map left), and removes the
-rest, then the files no remaining manifest names, then the compositions no kept
-map or library prefab uses (one being made or replaced is left alone unless nothing has written
-it for an hour, and so is a partial download that long), then partial downloads
-whose unit or file nothing names. The sweep also runs, off the calling thread,
-after a map is deleted from My Maps and after a mod is uninstalled
-(`sh_cache_sweep_async`). A kept map whose text is there and does not
-read (a slot that does not decode, a row that does not parse, a folder that
-cannot be listed) may use anything, so that sweep removes nothing and says
-why. A row of an earlier Snapmap+ shape (`id`, `bundle`) is refused but names no
-unit, so it does not count (`sh_modmanifest_list.earlier`). It never touches a local mod's files and never runs on a timer. The Mods tab's
+The sweep (`sh_cache_sweep`, at start on a thread of its own, and from Settings
+-> Mods -> Clear cache) keeps every unit a kept map names (the local saves of
+My Maps, read through `saved_maps.c`, the one reader of the game's save slots,
+since a map saved offline exists only there; the cloud copies in the game's
+`saved-maps` whose item id does not already have a signed local `savegame.user`
+slot; `rawmaps\` and `.local` JSON maps; and, unless the player chose Clear
+cache, `published-maps`), the open map's, the units and compositions named by
+prefabs in the library, and the units of every claim, queued claim, and active
+Workshop subscription this computer holds (`sh_cache_sweep_kept`,
+`modclaim_held`, `sh_ws_held`), and removes the rest, then the files no
+remaining manifest names, then the compositions no kept map or library prefab
+uses (one being made or replaced is left alone unless nothing has written it
+for an hour, and so is a partial download that long), then partial downloads
+whose unit or file nothing names. The sweep also runs, off the calling thread
+(`sh_cache_sweep_async`), after a map is unpublished (purging its
+`published-maps` `.decl`), after a map is deleted from My Maps or Downloaded
+Maps (purging its `saved-maps` `.decl` while leaving `published-maps` warm),
+after a mod is uninstalled or unsubscribed from the Workshop, and after a
+prefab is deleted. A kept map whose text is there and does not read (a slot
+that does not decode, a row that does not parse, a folder that cannot be
+listed) may use anything, so that sweep removes nothing and says why. Earlier
+format-1 and format-2 carriers do not block sweeps (while any 64-hex unit
+digest quoted inside an unmigrated format-2 carrier is retained until the
+installer migrates it). It never touches a local mod's files and never runs on a timer. The Mods tab's
 "Map content on disk" reads the cached manifests and checks which files are present.
 It shows a mod once per map and distinct composition when it finds a complete
 unit or a cached file of the declared size. Revisions of the same cloud item count as one map. A signed save

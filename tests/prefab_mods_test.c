@@ -1327,93 +1327,25 @@ static void rebuilt_folder_unit_is_here(const char *tmp, const char *store)
     sh_modmanifest_row_free(&mod);
 }
 
-/* Add to my mods end to end: a played map's row staged from the content cache, made a mod of the player's own with a
- * new salt by the store, built by the scan, and served from the root. */
-static void add_to_my_mods_end_to_end(const char *tmp, const char *store)
-{
-    static const char decl[] = "{\r\n\tinherit = \"snapmaps/unknown\";\r\n}";
-    char sha[65], man[600], mh[65], src[MAX_PATH], played[MAX_PATH], saved[MAX_PATH], path[MAX_PATH], err[128];
-    char *mtext, *made = NULL, *cause = NULL, *why = NULL;
-    const char *roots[1], *units[1];
-    sh_modmanifest_row pr;
-    sh_modmanifest_list one;
-    sh_cache_copy copy;
-    sh_ms_list l;
-    size_t mlen = 0, i;
-    int ml, found = 0;
-    FILE *f = NULL;
-    printf("-- Add to my mods: a map's row becomes a mod of your own with a new salt, built and served (5.15)\n");
-    sh_mb_sha256_hex(decl, sizeof decl - 1, sha);
-    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\copy-src.decl", tmp);
-    CHECK(spit(src, decl, sizeof decl - 1));
-    CHECK(sh_cache_put_blob(src, sha, sizeof decl - 1));
-    ml = _snprintf_s(man, sizeof man, _TRUNCATE, "{\"files\":[{\"path\":\"entities/copied.decl\",\"sha256\":\"%s\","
-                     "\"size\":%u}],\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
-                     "\"name\":\"entities/copied\"}}", sha, (unsigned)(sizeof decl - 1));
-    sh_mb_sha256_hex(man, (size_t)ml, mh);
-    CHECK(sh_cache_put_manifest(mh, man, (size_t)ml));
-    memset(&pr, 0, sizeof pr);
-    strcpy_s(pr.salt, sizeof pr.salt, "cpysrc01");
-    roots[0] = "entities/copied"; units[0] = mh;
-    CHECK(sh_modmanifest_row_pin(&pr, roots, units, 1) && sh_modmanifest_row_set_name(&pr, "Copied Pack"));
-    memset(&one, 0, sizeof one);
-    CHECK(sh_modmanifest_list_add(&one, &pr));
-    mtext = sh_modmanifest_write("{\"entities\":[]}", 15, &one, &mlen, err, sizeof err);
-    _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\copy-played", tmp);
-    _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\copy-saved", tmp);
-    CreateDirectoryA(played, NULL);
-    CreateDirectoryA(saved, NULL);
-    sh_cache_set_map_folders(saved, played);
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\cpy1_cpy2_map.decl", played);
-    if (mtext && !fopen_s(&f, path, "wb") && f) { fwrite(mtext, 1, mlen, f); fclose(f); }
-    free(mtext);
-    CHECK(sh_cache_stage_copy(pr.build, &copy, &why) == 1 && !why);
-    CHECK(sh_ms_add_copy(copy.dir, copy.modjson, copy.modjson_len, copy.salt, copy.name, &made, &cause) == 1);
-    CHECK(made && !strcmp(made, "Copied Pack (my copy)"));
-    sh_cache_copy_free(&copy);
-    CHECK(sh_ms_sync(NULL, NULL) >= 0);
-    CHECK(sh_ms_enumerate(&l));
-    for (i = 0; i < l.count; i++) {
-        const sh_ms_entry *e = &l.items[i];
-        if (made && !strcmp(e->name, made)) {
-            found = 1;
-            CHECK(sh_ms_entry_usable(e) && e->salt[0] && strcmp(e->salt, "cpysrc01"));
-            CHECK(e->bundle.name && !strcmp(e->bundle.name, "Copied Pack (my copy)"));
-        }
-    }
-    CHECK(found);
-    sh_ms_list_free(&l);
-    CHECK(sh_modserve_index_build(store) >= 1);
-    free(made);
-    free(cause);
-    free(why);
-    sh_modmanifest_list_free(&one);
-    sh_modmanifest_row_free(&pr);
-    sh_cache_set_map_folders(NULL, NULL);
-}
-
-/* Add to my mods of one Tyrant from a two-demon pack whose model binary spells the pack's namespace: the copy gets a
- * new salt and its texts follow, its binary is kept as written, its build records the old namespace as "spelled", and
- * the serving index serves the binary with the copy's namespace. */
+/* Copying a mod whose model binary spells the pack's namespace (sh_ms_add_copy, used by Workshop Make a copy):
+ * the copy gets a new salt and its texts follow, its binary is kept as written, its build records the old namespace
+ * as "spelled", and the serving index serves the binary with the copy's namespace. */
 static void copy_a_demon_whose_binary_spells(const char *tmp, const char *store)
 {
     static const char tyrant[] =
         "{\r\n\tinherit = \"snapmaps/props/crate\";\r\n\tedit = {\r\n\t\trenderModelInfo = {\r\n"
         "\t\t\tmodel = \"mods/spdemon1/models/tyrant.lwo\";\r\n\t\t}\r\n\t}\r\n}\r\n";
     static const char mesh[] = "BMODEL\0\0\0material mods/spdemon1/tyrant_skin\0\0\0\0";
-    char src[MAX_PATH], path[MAX_PATH], played[MAX_PATH], saved[MAX_PATH], err[128], *mtext, *made = NULL, *cause = NULL;
-    char *why = NULL, req[400] = "";
+    static const char copy_mj[] = "{\"name\":\"Spelling Demons (my copy)\",\"version\":\"1.0.0\"}";
+    char src[MAX_PATH], stage[MAX_PATH], path[MAX_PATH], *made = NULL, *cause = NULL, req[400] = "";
     sh_modmanifest_row pack, row;
-    sh_modmanifest_list one;
     sh_modpin_row_result res;
-    sh_cache_copy copy;
     sh_ms_list l;
-    size_t mlen = 0, i, k, blen = 0;
+    size_t i, k, blen = 0;
     unsigned char *bytes = NULL;
     int found = 0, newsp = 0, oldsp = 0;
-    FILE *f = NULL;
     char newsalt[16] = "";
-    printf("-- Add to my mods of a Tyrant whose model spells its pack's namespace: copied, served with the copy's (D29, D12)\n");
+    printf("-- Make a copy of a Tyrant whose model spells its pack's namespace: copied, served with the copy's (D29, D12)\n");
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\spdemon-src", tmp);
     CreateDirectoryA(src, NULL);
     mt_write(src, "entities\\marauder.decl", "{\r\n\tinherit = \"snapmaps/doors/industrial_door_vertical\";\r\n}");
@@ -1435,23 +1367,11 @@ static void copy_a_demon_whose_binary_spells(const char *tmp, const char *store)
         CHECK(m && strstr(m, "tyrant.bmodel") && strstr(m, "\"spelled\":\"spdemon1\"") && !strstr(m, "marauder"));
         free(m);
     }
-    memset(&one, 0, sizeof one);
-    CHECK(sh_modmanifest_list_add(&one, &row));
-    mtext = sh_modmanifest_write("{\"entities\":[]}", 15, &one, &mlen, err, sizeof err);
-    _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\spell-played", tmp);
-    _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\spell-saved", tmp);
-    CreateDirectoryA(played, NULL);
-    CreateDirectoryA(saved, NULL);
-    sh_cache_set_map_folders(saved, played);
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\spl1_spl2_map.decl", played);
-    if (mtext && !fopen_s(&f, path, "wb") && f) { fwrite(mtext, 1, mlen, f); fclose(f); }
-    free(mtext);
-    /* Staged, copied with a new salt, built by the scan. */
-    CHECK(sh_cache_stage_copy(row.build, &copy, &why) == 1 && !why);
-    if (why) fprintf(stderr, "stage copy: %s\n", why);
-    CHECK(sh_ms_add_copy(copy.dir, copy.modjson, copy.modjson_len, copy.salt, copy.name, &made, &cause) == 1);
+    _snprintf_s(stage, sizeof stage, _TRUNCATE, "%s\\spdemon-stage", tmp);
+    CHECK(mt_copy_tree(src, stage));
+    CHECK(sh_ms_add_copy(stage, copy_mj, sizeof copy_mj - 1, "spdemon1", "Spelling Demons (my copy)", &made, &cause) == 1);
     if (cause) fprintf(stderr, "add copy: %s\n", cause);
-    sh_cache_copy_free(&copy);
+    mt_remove_tree(stage);
     CHECK(sh_ms_sync(NULL, NULL) >= 0);
     CHECK(sh_ms_enumerate(&l));
     for (i = 0; i < l.count; i++) {
@@ -1478,10 +1398,8 @@ static void copy_a_demon_whose_binary_spells(const char *tmp, const char *store)
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     free(made);
     free(cause);
-    sh_modmanifest_list_free(&one);
     sh_modmanifest_row_free(&row);
     sh_modmanifest_row_free(&pack);
-    sh_cache_set_map_folders(NULL, NULL);
 }
 
 static void resolving(const sh_modmanifest_row *door)
@@ -2503,7 +2421,6 @@ int main(int argc, char **argv)
     notices_name_objects_as_the_author_sees_them();
     published_map_follows_rebuild(tmp, storeA);
     rebuilt_folder_unit_is_here(tmp, storeA);
-    add_to_my_mods_end_to_end(tmp, storeA);
     copy_a_demon_whose_binary_spells(tmp, storeA);
 
     sh_cache_set_mods_root(NULL);

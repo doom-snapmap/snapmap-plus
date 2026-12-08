@@ -36,6 +36,8 @@
 
 static void mp_link_record(const char *item, const char *cloud, const char *local);
 static void mp_link_forget(const char *item);
+static void mp_purge_cloud_cache(int published, const char *item_id);
+static void mp_sweep_if_live(void);
 
 enum { MP_DIALOG_PENDING = 0, MP_DIALOG_ACCEPTED = 1 };
 /* HOLD_RESUME: a publish held at FINISH is ready; the EditorFrame detour closes the screens and starts it. */
@@ -930,9 +932,12 @@ static void mp_job_report(mp_job *job)
         }
         break;
     case JOB_RELEASE:
-        if (job->code == MODNET_OK) mp_link_forget(job->ref);
-        else mp_logf("MODS: publish: the release of '%s' failed: %s%s", job->ref, cause,
-                     modnet_transient(job->code) ? " (queued; retried at the next start)" : "");
+        if (job->code == MODNET_OK) {
+            mp_link_forget(job->ref);
+            mp_purge_cloud_cache(1, job->ref);
+            mp_sweep_if_live();
+        } else mp_logf("MODS: publish: the release of '%s' failed: %s%s", job->ref, cause,
+                       modnet_transient(job->code) ? " (queued; retried at the next start)" : "");
         break;
     case JOB_FETCH:
         mp_logf("MODS: copy: the content of %zu row(s) of the copied map %s", job->nunits,
@@ -1591,8 +1596,10 @@ void sh_modpublish_unpublished(const char *item_id)
         mp_logf("MODS: unpublish: the item id '%s' is not a usable claim ref", item_id ? item_id : "");
         return;
     }
+    mp_purge_cloud_cache(1, item_id);
     if (!modclaim_known(item_id)) {
         mp_logf("MODS: unpublish: item '%s' has no claim of this computer; nothing to release", item_id);
+        mp_sweep_if_live();
         return;
     }
     (void)mp_queue_release(item_id, "the map was unpublished");
@@ -1870,6 +1877,9 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
         return;
     }
     if (!mp_link_id(cloud_id) && !mp_link_id(local_id)) return;
+    /* Deleting a map from My Maps or Downloaded Maps drops DOOM's saved-maps copy so the map no longer pins cached mod
+     * slices offline, while published-maps keeps any played online copy warm until Clear cache runs. */
+    mp_purge_cloud_cache(0, cloud_id);
     if (mp_link_id(cloud_id) && mp_link_id(local_id)) {
         /* A provisional claim of this map made before it had a cloud-saved id learns it now: its reconcile lists the
          * items published from it, even once the map is gone. */
@@ -2174,7 +2184,8 @@ static void mp_poll_checks(void)
     }
 }
 
-static char *g_cache_root;   /* tests: the cache folder (malloc'd), or NULL for the game's */
+static char *g_cache_root;   /* tests: the published-maps cache folder (malloc'd), or NULL for the game's */
+static char *g_saved_root;   /* tests: the saved-maps cache folder (malloc'd), or NULL for the game's */
 
 static int mp_plain_id(const char *s)
 {
@@ -2183,6 +2194,45 @@ static int mp_plain_id(const char *s)
         if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '-' || *s == '_'))
             return 0;
     return 1;
+}
+
+static void mp_purge_cloud_cache(int published, const char *item_id)
+{
+    char *root, *pat;
+    wchar_t *wpat;
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    size_t id_len;
+    if (!mp_plain_id(item_id)) return;
+    id_len = strlen(item_id);
+    root = published ? (g_cache_root ? sh_text(g_cache_root) : sh_saved_maps_cloud_dir(1))
+                     : (g_saved_root ? sh_text(g_saved_root) : sh_saved_maps_cloud_dir(0));
+    if (!root) return;
+    pat = sh_textf("%s\\%s_*_map.decl", root, item_id);
+    wpat = pat ? sh_mb_wpath(pat) : NULL;
+    free(pat);
+    h = wpat ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
+    free(wpat);
+    while (h != INVALID_HANDLE_VALUE) {
+        if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+            char *leaf = sh_mb_utf8(fd.cFileName);
+            size_t len = leaf ? strlen(leaf) : 0;
+            if (leaf && len > id_len + 10 && !_strnicmp(leaf, item_id, id_len) && leaf[id_len] == '_' &&
+                !_stricmp(leaf + len - 9, "_map.decl")) {
+                char *full = sh_textf("%s\\%s", root, leaf);
+                wchar_t *wfull = full ? sh_mb_wpath(full) : NULL;
+                if (wfull) {
+                    SetFileAttributesW(wfull, FILE_ATTRIBUTE_NORMAL);
+                    (void)DeleteFileW(wfull);
+                }
+                free(wfull);
+                free(full);
+            }
+            free(leaf);
+        }
+        if (!FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
+    }
+    free(root);
 }
 
 char *sh_modpublish_cache_path(const char *item_id, const char *revision)
@@ -2675,11 +2725,18 @@ void sh_modpublish_test_set_cache_root(const char *root)
     free(g_cache_root);
     g_cache_root = root ? sh_text(root) : NULL;
 }
+void sh_modpublish_test_set_saved_root(const char *root)
+{
+    free(g_saved_root);
+    g_saved_root = root ? sh_text(root) : NULL;
+}
 #endif
 
 /* Everything below binds the seam to DOOM build 13954591 (both renderers; the offsets are equal, the addresses are not).
  * Every engine read and call is SEH-guarded; a failed bind installs nothing; the byte checks are in modpub_sites.c. */
-#ifndef SH_MODPUBLISH_PURE
+#ifdef SH_MODPUBLISH_PURE
+static void mp_sweep_if_live(void) {}
+#else
 #include "signatures.h"
 #include "hook.h"
 #include "patch.h"
@@ -3535,6 +3592,11 @@ static const sh_modpublish_ops ENG_OPS = {
 static int eng_live(void)
 {
     return InterlockedCompareExchange(&g_eng.ready, 0, 0) != 0;
+}
+
+static void mp_sweep_if_live(void)
+{
+    if (eng_live()) sh_cache_sweep_async();
 }
 
 static void eng_after_save_detour(void *editor)

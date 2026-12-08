@@ -1502,6 +1502,8 @@ static void pm_json_put_kv(pm_buf *b, const char *key, const char *value, int fi
     pm_put_str(b, value);
 }
 
+static void pm_sweep_cache_async(void);
+
 int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
 {
     const sh_prefab_mods_ops *o = pm_ops();
@@ -1620,6 +1622,9 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
         free(name);
         return r;
     }
+    case SH_MODULE_PREFAB_SWEEP:
+        pm_sweep_cache_async();
+        return 1;
     default:
         return 0;
     }
@@ -1852,6 +1857,7 @@ void sh_prefab_mods_test_reset(void)
 #ifdef SH_PREFAB_MODS_PURE
 static void pm_bind_defaults(void) { g_ops_bound = 1; }
 static char *pm_default_root(void) { return NULL; }
+static void pm_sweep_cache_async(void) {}
 #else
 #include <shlobj.h>
 #include "commands.h"
@@ -1954,6 +1960,11 @@ static char *pm_default_root(void)
 {
     const char *base = sh_mb_user_root();
     return base ? sh_textf("%s\\prefabs\\", base) : NULL;
+}
+
+static void pm_sweep_cache_async(void)
+{
+    sh_cache_sweep_async();
 }
 
 void h_sh_prefab(idCmdArgs *a)

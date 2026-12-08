@@ -221,27 +221,10 @@ void  sh_cache_hold_unit(const char *hash);
 void  sh_cache_release_unit(const char *hash);
 
 /* Map content on disk: one call per kept map with what its rows hold, then the storage line ("Map content: 1.3
- * GB for 14 maps."). Lines are plain text, never a hash, salt or path. `row` is the line's row, its composition
- * hash for Add to my mods, "" when it cannot be copied, or NULL for the storage line. Returns the lines. */
+ * GB for 14 maps."). Lines are plain text, never a hash, salt or path. `row` is the line's composition hash when
+ * complete and editable, "" otherwise, or NULL for the storage line. Returns the lines. */
 typedef void (*sh_cache_line_fn)(void *context, const char *line, const char *row);
 int   sh_cache_report(sh_cache_line_fn fn, void *context);
-
-/* Add to my mods from a row of a map on this computer: the pinned row whose composition hash is `row`, found in
- * the kept and played maps' texts, made a mod folder from its units' files and their mod shares merged, named
- * "<the row's name> (my copy)", at a staging folder of the content cache (copies, never links). The caller
- * salts it into the store (modlibrary.h sh_ms_add_copy) and frees the stage (sh_cache_copy_free). A unit whose
- * binaries spell its namespace copies as any other, serving mapping it to the copy's salt. 1 staged; 0 with the
- * player's sentence in *why (malloc'd); any thread. */
-typedef struct sh_cache_copy {
-    char *dir;                  /* the staged mod folder (UTF-8, absolute) */
-    char *modjson;              /* its author text: the name and the merged mod shares, no builder block */
-    size_t modjson_len;
-    char salt[SH_MB_ID_MAX + 1];  /* the namespace its files are under */
-    char *name;                 /* "<the row's name> (my copy)" */
-    size_t objects;             /* the placed objects it carries (the row's object roots) */
-} sh_cache_copy;
-int   sh_cache_stage_copy(const char *row, sh_cache_copy *out, char **why);
-void  sh_cache_copy_free(sh_cache_copy *copy);
 /* The storage line alone (malloc'd). */
 char *sh_cache_storage_line(void);
 

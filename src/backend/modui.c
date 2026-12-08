@@ -2435,7 +2435,6 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_FILE_TEXT: return "modFileText";
     case SH_MODS_ACT_EDITOR_IDS: return "editorIds";
     case SH_MODS_ACT_NEW_MOD: return "newMod";
-    case SH_MODS_ACT_ADD_MINE: return "addToMine";
     case SH_MODS_ACT_CONTENT: return "content";
     case SH_MODS_ACT_MAP_UPDATE: return "mapUpdate";
     case SH_MODS_ACT_KEY: return "publishingKey";
@@ -2623,13 +2622,14 @@ static void mu_put_refresh(mu_buf *b, const sh_modserve_refresh *rf)
     mu_putn(b, "}", 1);
 }
 
-/* ---- the file actions: Install, New mod, Refresh and Add to my mods */
+/* ---- the file actions: Install, New mod, Refresh and Workshop */
 
 /* The file work (copies, salts, builds) runs on the calling thread, which may be the window's worker, and is never
  * failed for taking long. Off the main thread the result is kept here and "apply": true asks for SH_MODS_ACT_APPLY,
  * which runs the game's part (mu_apply) and finishes it; on the main thread both run in one call. */
 static int  g_owed_action;
 static int  g_owed_ok;
+static int  g_owed_sweep;
 static char *g_owed_msg;     /* malloc'd, or NULL */
 static char *g_owed_extra;
 
@@ -2753,13 +2753,19 @@ static int mu_workshop(int action, const char *arg)
     memset(&extra, 0, sizeof extra);
     if (members) mu_puts(&extra, members);
     free(members);
-    if (action == SH_MODS_ACT_WORKSHOP_MAP && ok == 1 && changed) {
-        (void)sh_modscope_apply_current("workshop keep");
-        sh_modscope_note_changed();
-        mu_mark_modified("Keep Workshop Release");
-        changed = 0;   /* applied on main thread directly; no deferred apply pass needed */
-    } else if (changed) sh_modscope_note_changed();
-    ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
+    {
+        int unsub_sweep = (action == SH_MODS_ACT_WORKSHOP && ok == 1 && arg &&
+                           (!strncmp(arg, "unsubscribe\t", 12) || !strcmp(arg, "unsubscribe")));
+        if (action == SH_MODS_ACT_WORKSHOP_MAP && ok == 1 && changed) {
+            (void)sh_modscope_apply_current("workshop keep");
+            sh_modscope_note_changed();
+            mu_mark_modified("Keep Workshop Release");
+            changed = 0;   /* applied on main thread directly; no deferred apply pass needed */
+        } else if (changed) sh_modscope_note_changed();
+        if (unsub_sweep && changed && !mu_on_main()) g_owed_sweep = 1;
+        ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
+        if (unsub_sweep && (!changed || mu_on_main())) sh_cache_sweep_async();
+    }
     free(message);
     return ok;
 }
@@ -2778,9 +2784,11 @@ static int mu_apply_owed(void)
 {
     sh_modserve_refresh rf;
     char why[200] = "";
-    int r, ok = g_owed_ok;
+    int r, ok = g_owed_ok, sweep = g_owed_sweep;
+    g_owed_sweep = 0;
     if (!g_owed_action) return mu_simple_result(SH_MODS_ACT_APPLY, 1, "");
     if (mu_apply(&rf, why, sizeof why) < 0 && g_owed_action == SH_MODS_ACT_RESCAN) ok = 0;
+    if (sweep) sh_cache_sweep_async();
     r = mu_finish(g_owed_action, ok, g_owed_msg, g_owed_extra, &rf, why);
     g_owed_action = 0;
     free(g_owed_extra);
@@ -4828,7 +4836,7 @@ static int mu_file_text(const char *arg)
     return mu_result_tail(&b);
 }
 
-/* ---- Add to my mods */
+/* ---- Map content cache */
 
 /* Remove a tree this file made (wide long path), links removed and never followed. */
 static void mu_remove_tree(const wchar_t *dir)
@@ -4862,8 +4870,8 @@ static void mu_remove_tree(const wchar_t *dir)
 }
 
 /* content: the map content on disk, one line per kept or played map's mod and a storage line, from this computer
- * alone: "lines" the texts and "rows" the token Add to my mods takes per line ("" for storage). With arg
- * "removePlayed", the content of maps only played is removed first. */
+ * alone. With arg "removePlayed", the content of maps not kept in My Maps, Downloaded Maps or Prefabs is cleared
+ * first. */
 typedef struct mu_lines { mu_buf text, rows; char *storage; int n; } mu_lines;
 static void mu_content_line(void *context, const char *line, const char *row)
 {
@@ -4881,19 +4889,32 @@ static int mu_content(const char *arg)
     char *message = NULL;
     mu_buf b;
     mu_lines lines = {0};
-    int swept = arg && !strcmp(arg, "removePlayed");
+    int ok = 1, swept = arg && !strcmp(arg, "removePlayed");
     if (swept) {
         sh_cache_sweep_stats st;
-        double mb;
         memset(&st, 0, sizeof st);
         (void)sh_cache_sweep_kept(1, &st);
-        mb = (double)st.bytes_removed / (1024.0 * 1024.0);
-        message = st.bytes_removed ? sh_textf("Removed %.1f MB of content of maps you only played; playing one of them again gets it back.", mb)
-                                   : sh_text("No map you only played had content to remove.");
+        if (st.unreadable) {
+            ok = 0;
+            message = sh_textf("Could not clear cached map content because %zu saved map%s or prefab%s could not be read.",
+                               st.unreadable, st.unreadable == 1 ? "" : "s", st.unreadable == 1 ? "" : "s");
+        } else if (st.bytes_removed >= 1024ull * 1024ull * 1024ull) {
+            message = sh_textf("Cleared %.1f GB of cached map content.",
+                               (double)st.bytes_removed / (1024.0 * 1024.0 * 1024.0));
+        } else if (st.bytes_removed) {
+            double mb = (double)st.bytes_removed / (1024.0 * 1024.0);
+            message = mb >= 0.1
+                ? sh_textf("Cleared %.1f MB of cached map content.", mb)
+                : sh_textf("Cleared %llu KB of cached map content.", (st.bytes_removed + 1023ull) / 1024ull);
+        } else if (st.units_removed || st.served_removed || st.partials_removed) {
+            message = sh_text("Cleared cached map content.");
+        } else {
+            message = sh_text("No cached map content to clear.");
+        }
     }
     (void)sh_cache_report(mu_content_line, &lines);
     memset(&b, 0, sizeof b);
-    mu_result_head(&b, action, 1, message ? message : lines.storage ? lines.storage : "");
+    mu_result_head(&b, action, ok, message ? message : lines.storage ? lines.storage : "");
     mu_kstr(&b, "storage", lines.storage ? lines.storage : "", 0);
     mu_key(&b, "lines", 0);
     mu_putn(&b, "[", 1);
@@ -4909,47 +4930,6 @@ static int mu_content(const char *arg)
     free(lines.storage);
     free(message);
     return mu_result_tail(&b);
-}
-/* addToMine (arg: a content line's row, mu_content): the row's units made a mod folder of the player's own, "<name>
- * (my copy)", with a new salt, built by the rescan. Only the objects that map has. */
-static int mu_add_mine(const char *row)
-{
-    const int action = SH_MODS_ACT_ADD_MINE;
-    sh_cache_copy copy;
-    char *why = NULL, *made = NULL, *cause = NULL, *msg = NULL;
-    const char *shown;
-    int ok = 0, rc;
-    mu_buf x;
-    memset(&x, 0, sizeof x);
-    if (!row || !row[0]) return mu_simple_result(action, 0, "Select a map's mod first.");
-    if (!sh_cache_stage_copy(row, &copy, &why)) {
-        mu_log("add to my mods %.16s: refused: %s", row, why ? why : "");
-        rc = mu_simple_result(action, 0, why ? why : "This mod could not be copied.");
-        free(why);
-        return rc;
-    }
-    /* A row with no name is copied under its salt: a sentence never says it. */
-    shown = copy.salt[0] && copy.name && !strncmp(copy.name, copy.salt, strlen(copy.salt)) ? "This mod" : copy.name;
-    mu_log("add to my mods %.16s: copying %s (%zu object(s)) into your mods", row, copy.name, copy.objects);
-    ok = sh_ms_add_copy(copy.dir, copy.modjson, copy.modjson_len, copy.salt, copy.name, &made, &cause);
-    if (ok) {
-        mu_log("add to my mods %.16s: now mods\\%s", row, made ? made : "");
-        mu_sync();
-        if (copy.objects)
-            mu_msg(&msg, "%s is now one of your mods: the %zu object%s from this map.", shown, copy.objects,
-                   copy.objects == 1 ? "" : "s");
-        else mu_msg(&msg, "%s is now one of your mods: what this map uses of it.", shown);
-    } else {
-        mu_log("add to my mods %.16s: refused: %s", row, cause ? cause : "");
-        msg = mu_sentence_end(sh_textf("%s was not added to your mods: %s", shown, cause && cause[0] ? cause : "it could not be copied"));
-    }
-    sh_cache_copy_free(&copy);
-    mu_kstr(&x, "key", ok && made ? made : "", 0);
-    rc = mu_file_result(action, ok, msg ? msg : "", &x, ok);
-    free(made);
-    free(cause);
-    free(msg);
-    return rc;
 }
 
 /* newMod: a mod folder named after the mod with a working example (an entityDef and its Toybox row), built at once
@@ -5270,8 +5250,6 @@ int sh_modui_run(int action, const char *arg)
         return mu_editor_ids(arg);
     case SH_MODS_ACT_NEW_MOD:
         return mu_new_mod(arg);
-    case SH_MODS_ACT_ADD_MINE:
-        return mu_add_mine(arg);
     case SH_MODS_ACT_CONTENT:
         return mu_content(arg);
     case SH_MODS_ACT_MAP_UPDATE:

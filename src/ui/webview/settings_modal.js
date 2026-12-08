@@ -541,12 +541,10 @@
     settingsSetText(byId('settingsContentNote'), contentNote);
     var openBtn = byId('settingsModsOpenFolder');
     if (openBtn) openBtn.disabled = !mods;
-    var viewBtn = byId('settingsContentView');
-    if (viewBtn) viewBtn.disabled = !mods;
     var sweepBtn = byId('settingsContentSweep');
     if (sweepBtn) {
-      settingsSetText(sweepBtn, (mods && mods.sweeping) ? 'Clearing...' : 'Clear played maps');
-      sweepBtn.disabled = !mods || !!mods.busy || !!(content && content.loading) || !!(content && content.known && content.played === 0);
+      settingsSetText(sweepBtn, (mods && mods.sweeping) ? 'Clearing...' : 'Clear cache');
+      sweepBtn.disabled = !mods || !!mods.busy || !!(content && content.loading);
     }
 
     var statusEl = byId('settingsWsStatus');
@@ -569,10 +567,6 @@
     };
     on('settingsModsOpenFolder', function () {
       if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.openFolder === 'function') modsUi.openFolder();
-    });
-    on('settingsContentView', function () {
-      closeSettingsModal();
-      if (typeof showModsContent === 'function') showModsContent();
     });
     on('settingsContentSweep', function () {
       if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.sweepContent === 'function') modsUi.sweepContent();

@@ -372,6 +372,14 @@ static int ui_delete_one_prefab(const std::string &folder, const std::string &na
     return result;
 }
 
+static void ui_prefab_sweep_cache()
+{
+    sh_module_prefab_call call;
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODULE_PREFAB_SWEEP;
+    (void)ui_module_prefab_call(&call);
+}
+
 void ui_exec_delete_prefab(const std::string &name, const std::string &folder)
 {
     const wchar_t *reason = L"";
@@ -380,7 +388,10 @@ void ui_exec_delete_prefab(const std::string &name, const std::string &folder)
     m += L",\"reason\":\""; m += reason; m += L"\"";
     m += L",\"name\":\""; m += sh_webview_json::escape_wide(name.c_str()); m += L"\"}";
     ui_post_json(m.c_str());
-    if (result == 1) ui_send_prefabs();
+    if (result == 1) {
+        ui_send_prefabs();
+        ui_prefab_sweep_cache();
+    }
 }
 
 void ui_exec_delete_prefabs(const std::vector<std::string> &names, const std::vector<std::string> &folders)
@@ -397,7 +408,10 @@ void ui_exec_delete_prefabs(const std::vector<std::string> &names, const std::ve
     m += L",\"failed\":"; m += std::to_wstring(failed);
     m += L",\"reason\":\""; m += reason; m += L"\"}";
     ui_post_json(m.c_str());
-    if (deleted) ui_send_prefabs();
+    if (deleted) {
+        ui_send_prefabs();
+        ui_prefab_sweep_cache();
+    }
 }
 
 void ui_exec_rename_prefab(const std::string &old_name, const std::string &new_name, const std::string &folder)

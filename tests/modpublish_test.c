@@ -1818,6 +1818,40 @@ int main(int argc, char **argv)
         sh_cache_set_mods_root(NULL);
     }
 
+    printf("-- unpublish purges published-maps cache immediately; My Maps / Downloaded Maps delete purges saved-maps while keeping published-maps warm\n");
+    {
+        char pub_dir[MAX_PATH * 2], sav_dir[MAX_PATH * 2], pfile[MAX_PATH * 2], pother[MAX_PATH * 2], sfile[MAX_PATH * 2], pwarm[MAX_PATH * 2];
+        _snprintf_s(pub_dir, sizeof pub_dir, _TRUNCATE, "%s\\unpub_published", tmp);
+        _snprintf_s(sav_dir, sizeof sav_dir, _TRUNCATE, "%s\\unpub_saved", tmp);
+        CreateDirectoryA(pub_dir, NULL);
+        CreateDirectoryA(sav_dir, NULL);
+        sh_modpublish_test_set_cache_root(pub_dir);
+        sh_modpublish_test_set_saved_root(sav_dir);
+
+        _snprintf_s(pfile, sizeof pfile, _TRUNCATE, "%s\\6b164fe0f6c9461756d5a537_1_map.decl", pub_dir);
+        _snprintf_s(pother, sizeof pother, _TRUNCATE, "%s\\6b164fe0f6c9461756d5a537extra_1_map.decl", pub_dir);
+        _snprintf_s(pwarm, sizeof pwarm, _TRUNCATE, "%s\\6b9999990000000000000001_1_map.decl", pub_dir);
+        _snprintf_s(sfile, sizeof sfile, _TRUNCATE, "%s\\6b8888880000000000000002_2_map.decl", sav_dir);
+        mt_write(pub_dir, "6b164fe0f6c9461756d5a537_1_map.decl", "{\"entities\":[]}");
+        mt_write(pub_dir, "6b164fe0f6c9461756d5a537extra_1_map.decl", "{\"entities\":[]}");
+        mt_write(pub_dir, "6b9999990000000000000001_1_map.decl", "{\"entities\":[]}");
+        mt_write(sav_dir, "6b8888880000000000000002_2_map.decl", "{\"entities\":[]}");
+        CHECK(mt_exists(pfile) && mt_exists(pother) && mt_exists(pwarm) && mt_exists(sfile));
+
+        /* Unpublishing purges <item_id>_*_map.decl from published-maps without touching unrelated prefixes. */
+        sh_modpublish_unpublished("6b164fe0f6c9461756d5a537");
+        PUMP_UNTIL(idle_all());
+        CHECK(!mt_exists(pfile) && mt_exists(pother) && mt_exists(pwarm));
+
+        /* Deleting a map (even with no links record in snapmap-plus.json) purges saved-maps while keeping published-maps warm. */
+        (void)sh_mb_record_put(store, "links", NULL);
+        sh_modpublish_deleted("", "6b8888880000000000000002");
+        CHECK(!mt_exists(sfile) && mt_exists(pwarm));
+
+        sh_modpublish_test_set_saved_root(NULL);
+        sh_modpublish_test_set_cache_root(cache);
+    }
+
     sh_modmanifest_list_free(&g_rows);
     sh_modpublish_test_reset();
     sh_modpublish_test_set_ops(NULL);

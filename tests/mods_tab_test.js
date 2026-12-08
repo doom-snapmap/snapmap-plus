@@ -167,10 +167,10 @@ function standIn(initial, folders, kept) {
     if (a === 'openFolder') return [];
     if (a === 'content') {
       /* The kept maps' content: the result alone, as the host answers it (no fresh document): the storage line and
-         one line per map's mod, its token in the parallel rows. */
+         one line per map's mod. */
       if (key === 'removePlayed') {
         held = {storage: 'Map content: 205.8 MB for 1 map.', lines: [], rows: []};
-        msg = 'Removed 1.1 GB of content of maps you only played; playing one of them again gets it back.';
+        msg = 'Cleared 1.1 GB of cached map content.';
       } else msg = held.storage;
       data.ok = true; data.message = msg; data.storage = held.storage;
       data.lines = held.lines.slice();
@@ -230,19 +230,7 @@ function standIn(initial, folders, kept) {
     }
     var r = mapModOf(key), b = modOf(key);
     if (a === 'rescan') msg = '';
-    else if (a === 'addToMine') {
-      /* The token of a kept map's mod: the folder name it is copied to is the token's last part. */
-      var at = held.rows.indexOf(key), made = key.slice(key.lastIndexOf('\\') + 1);
-      if (at < 0 || !key) { ok = false; msg = 'That map is no longer on this computer.'; }
-      else if (modOf(made)) msg = made + ' is already one of your mods.';
-      else {
-        mods().push({key: made, salt: 'hellgd3k', name: made, author: '', size: 900, files: 4, state: 'ready', cause: '',
-                     editorRows: 1, modules: 0, folder: made, group: '', description: '', requirements: {cvars: {}},
-                     editorRowNames: [made], publishedMaps: 0, facts: null, borrows: {paths: [], count: 0}, warnings: []});
-        data.key = made;
-        msg = 'Added ' + made + ' to your mods, in your folder ' + made + '; your own maps can use it now.';
-      }
-    } else if (a === 'mapAddMod') {
+    else if (a === 'mapAddMod') {
       if (!docu.map || docu.map.entities === -1 || !Array.isArray(docu.map.mods)) { ok = false; msg = 'No map is open in the editor.'; }
       else if (!b) { ok = false; msg = key + ' is not installed.'; }
       else if (r && r.usesMap) msg = nameOf(key) + ' is already used by the whole of ' + docu.map.name + '.';
@@ -1365,15 +1353,12 @@ test('the fake host answers as the host does', () => {
   assert.deepEqual(store({cmd: 'modsAction', action: 'uninstallPreview', arg: 'alex.r2-imp'})[0].data.preview.editorRows,
     ['Imp (R2)', 'Imp (R2, caged)']);
   assert.equal(v4.mods.length, 7, 'the fixture is untouched');
-  /* content: the result alone, the lines with their tokens in rows; addToMine takes a token */
+  /* content: the result alone, no fresh document follows */
   const kept = standIn(v4, null, {storage: 'Map content: 1.3 GB for 14 maps.', lines: ['Eternal Demons: Hell Guards'], rows: ['maps\\Eternal Demons\\Hell Guards']});
   const c = kept({cmd: 'modsAction', action: 'content'});
   assert.deepEqual(c.map(m => m.kind), ['modsActionResult'], 'no fresh document follows a read of the content');
   assert.deepEqual([c[0].data.lines, c[0].data.rows], [['Eternal Demons: Hell Guards'], ['maps\\Eternal Demons\\Hell Guards']]);
-  assert.equal(kept({cmd: 'modsAction', action: 'addToMine', arg: 'nope'})[0].ok, false);
-  const added = kept({cmd: 'modsAction', action: 'addToMine', arg: 'maps\\Eternal Demons\\Hell Guards'});
-  assert.equal(added[0].data.key, 'Hell Guards');
-  assert.ok(added[1].data.mods.some(b => b.key === 'Hell Guards' && b.modules === 0 && !('place' in b)));
+  assert.equal(modsTab.actionMessage('addToMine', 'maps\\Eternal Demons\\Hell Guards'), null, 'addToMine is retired');
 });
 
 /* ---- the page and host contract --------------------------------------------------------------- */
@@ -1717,254 +1702,61 @@ test('page contract', () => {
   assert.match(standin, /if \(a === 'content'\)[\s\S]*?rows: \['', '[^']+'/, 'the preview answers content with rows');
   for (const k of ['"salt"', '"borrows"', '"sameFilesAs"', '"cause"', '"editorRowNames"', '"facts"',
                    '"requirements"', '"publishedMaps"', '"warnings"', 'mapRemoveModPreview', 'uninstallPreview', 'mapAddMod',
-                   '"placedEntities"', '"references"', '"vanilla"', '"savedMaps"', '"undoCleared"', '"usesMap"', 'addToMine', 'openFile',
+                   '"placedEntities"', '"references"', '"vanilla"', '"savedMaps"', '"undoCleared"', '"usesMap"', 'openFile',
                    '"scripts"', '"scriptRun"', '"restartBanks"', 'modsScripts', 'mods.scripted_maps'])
     assert.ok(docs.indexOf(k) >= 0, 'docs/webview-ui.md documents ' + k);
 });
-/* ---- Maps on this computer: one entry at the end of the list, its content in the details pane ---------- */
-/* The backend's own lines (modcache.c mc_storage_report): a kept and a played map's mod, both copyable. */
+/* ---- Map content cache state for Settings -> Mods (no Maps on this computer entry in the Mods sidebar) ---------- */
 const KEPT = {storage: 'Map content: 1.3 GB for 14 maps.',
               lines: ['A map you kept: Hell Guards, 3 objects, 205.8 MB (40.1 MB of it shared with other maps).',
                       'A map you played: Door Pack, 2 objects, 12.0 MB.'],
               rows: ['maps\\Eternal Demons\\Hell Guards', 'maps\\Eternal Demons\\Door Pack']};
-function contentEntry(h) { return h.nodes.modsList.all('mods-content-entry')[0]; }
-/* The content view: selects the entry as a click does, then reads the details pane. */
-function contentView(h) {
-  if (h.ui.state().selectedKey !== modsTab.CONTENT_KEY) contentEntry(h).click();
-  return h.nodes.modsDetail;
-}
-function contentLines(h) { return contentView(h).all('mods-content-maps')[0].all('mods-content-line'); }
-function removeButton(h) { return contentView(h).all('mods-content-remove')[0]; }
 test('the content answer: lines and a parallel rows array of tokens; "" marks the storage line', () => {
   assert.deepEqual(modsTab.normContent(null), {storage: '', rows: [], known: true});
   assert.deepEqual(modsTab.normContent({storage: 'S', lines: ['A', 'B'], rows: ['ta', 'tb']}),
                    {storage: 'S', rows: [{text: 'A', token: 'ta'}, {text: 'B', token: 'tb'}], known: true});
-  /* the storage line as the "" row of lines, when no storage member says it */
   assert.deepEqual(modsTab.normContent({lines: ['Map content: 1 GB for 2 maps.', 'A', 'B'], rows: ['', 'ta', 'tb']}),
                    {storage: 'Map content: 1 GB for 2 maps.', rows: [{text: 'A', token: 'ta'}, {text: 'B', token: 'tb'}], known: true});
-  /* a storage member wins; a line with no token is not a row; empty lines are skipped */
   const n = modsTab.normContent({storage: 'S', lines: ['Map content: x', '', 'A', 'C'], rows: ['', 'tz', 'ta']});
   assert.deepEqual(n, {storage: 'S', rows: [{text: 'A', token: 'ta'}], known: true});
   assert.deepEqual(modsTab.normContent({lines: ['only a line']}), {storage: 'only a line', rows: [], known: true}, 'an answer without rows has no rows');
   assert.deepEqual(modsTab.normContent({storage: 7, lines: 'no', rows: {}}), {storage: '7', rows: [], known: true});
 });
-test('a content line and the storage line are taken apart as the backend writes them', () => {
-  const p = modsTab.parseContentLine;
-  assert.deepEqual(p('A map you kept: Eternal Demons: Hell Guards, 3 objects, 205.8 MB (40.1 MB of it shared with other maps).'),
-                   {kind: 'kept', name: 'Eternal Demons: Hell Guards', objects: 3, size: '205.8 MB', shared: '40.1 MB', note: ''});
-  assert.deepEqual(p('A map you played: Hi, there, 1 object, 12.0 MB. Some content is missing. Play this map online to get it.'),
-                   {kind: 'played', name: 'Hi, there', objects: 1, size: '12.0 MB', shared: '',
-                    note: 'Some content is missing. Play this map online to get it.'}, 'a name with a comma, and the trailing sentence');
-  assert.deepEqual(p('A map you kept: Trap Kit, 2 objects, 640 KB. This mod has no editable content.'),
-                   {kind: 'kept', name: 'Trap Kit', objects: 2, size: '640 KB', shared: '', note: 'This mod has no editable content.'});
-  assert.equal(p('Complete mod'), null, 'any other text is not taken apart');
-  assert.equal(p(''), null);
-  assert.equal(p(null), null);
-  assert.deepEqual(modsTab.parseStorageLine('Map content: 1.3 GB for 14 maps.'), {size: '1.3 GB', maps: 14});
-  assert.deepEqual(modsTab.parseStorageLine('Map content: 205.8 MB for 1 map.'), {size: '205.8 MB', maps: 1});
-  assert.equal(modsTab.parseStorageLine('Map content'), null);
-  /* the backend's format strings, so a change there is seen here */
-  const cache = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'modcache.c'), 'utf8');
-  assert.ok(cache.indexOf('"A map you %s: %s, %zu object%s, %s%s%s%s.%s"') >= 0, 'modcache.c writes the line the view parses');
-  assert.ok(cache.indexOf('"Map content: %s for %zu map%s."') >= 0, 'modcache.c writes the storage line the entry parses');
-});
-test('an incomplete map row remains visible without an Add button', () => {
-  const h = live(v4, {storage: 'Map content', lines: ['Complete mod', 'Partly downloaded mod'], rows: ['copy', null]});
-  const rows = contentLines(h);
-  assert.equal(rows.length, 2);
-  assert.equal(rows[1].all('mods-content-text')[0].textContent, 'Partly downloaded mod');
-  assert.equal(rows[1].tags('button').length, 0);
-  assert.equal(rows[0].tags('button').length, 1);
-  /* a line the view cannot take apart is shown as it is */
-  assert.match(rows[1].all('mods-content-text')[0].className, /\bmods-content-raw\b/);
-});
-test('Maps on this computer: one entry at the end of the list; its content shows in the details pane', () => {
+test('Mods sidebar lists only Your mods (never Maps on this computer) while exposing storage and Clear cache for Settings', () => {
   const h = live(v4, KEPT);
-  const areas = h.nodes.modsList.children;
-  assert.equal(areas.length, 2);
-  assert.equal(areas[0].getAttribute('data-group'), 'area:own');
-  const g = areas[1];
-  assert.equal(g.getAttribute('data-group'), 'area:content');
-  assert.match(g.className, /\bmods-content\b/);
-  assert.equal(g.all('mods-content-head')[0].textContent, 'On this computer');
-  /* the entry: an option row like a mod's, with the total from the storage line */
-  const e = contentEntry(h);
-  assert.equal(e.getAttribute('role'), 'option');
-  assert.equal(e.getAttribute('data-key'), modsTab.CONTENT_KEY);
-  assert.equal(e.getAttribute('aria-selected'), 'false');
-  assert.equal(e.all('mods-row-name')[0].textContent, 'Maps on this computer');
-  assert.equal(e.all('mods-row-sub')[0].textContent, '1.3 GB, 14 maps');
-  assert.equal(e.title, KEPT.storage);
-  assert.equal(g.all('mods-content-line').length, 0, 'the list holds the entry only');
-  /* selecting it shows the content view */
-  e.click();
-  assert.equal(h.ui.state().selectedKey, modsTab.CONTENT_KEY);
-  assert.equal(contentEntry(h).getAttribute('aria-selected'), 'true');
-  assert.match(contentEntry(h).className, /\bselected\b/);
-  const v = h.nodes.modsDetail;
-  assert.match(v.className, /\bmods-content-view\b/);
-  assert.equal(v.all('mods-content-summary').length, 1);
-  assert.equal(v.all('mods-content-total')[0].textContent, '1.3 GB across 14 maps');
-  const lines = contentLines(h);
-  assert.deepEqual(lines.map(n => n.all('mods-content-text')[0].textContent), KEPT.lines, "the backend's words are kept for a screen reader");
-  assert.deepEqual(lines.map(n => n.all('mods-content-name')[0].textContent), ['Hell Guards', 'Door Pack']);
-  assert.deepEqual(lines.map(n => n.all('mods-content-tag')[0].textContent), ['Kept', 'Played']);
-  assert.ok(lines[0].all('mods-content-meta')[0].textContent.indexOf('40.1 MB shared') >= 0);
-  lines.forEach(n => {
-    assert.equal(n.getAttribute('role'), 'listitem');
-    assert.equal(n.tags('button').length, 1);
-    assert.equal(n.tags('button')[0].textContent, 'Add to my mods');
-    assert.equal(n.tags('button')[0].title, modsTab.ADD_MINE_TITLE);
-    assert.equal(n.tags('button')[0].disabled, false);
-  });
-  assert.equal(contentView(h).all('mods-content-played')[0].textContent, '1 played map');
-  assert.ok(!/\b(store|hash|salt)\b|[A-Z]:[\\/]/i.test(v.textContent), 'no store, hash, salt or path in the words');
-  assert.ok(!KEPT.rows.some(t => v.textContent.indexOf(t) >= 0), 'the token is never read');
-  const rm = removeButton(h);
-  assert.equal(rm.textContent, 'Clear played maps');
-  assert.equal(rm.tagName, 'button');
-  assert.equal(rm.title, 'Maps you kept are not touched; playing one of the others again gets its content back');
-  /* the arrow keys reach it after the last mod, and leave it again */
+  assert.equal(h.nodes.modsList.children.length, 1, 'only Your mods sits in the sidebar');
+  assert.equal(h.nodes.modsList.children[0].getAttribute('data-group'), 'area:own');
+  assert.equal(h.nodes.modsList.all('mods-content-entry').length, 0);
+  assert.equal(typeof h.ui.showContent, 'undefined');
+
+  /* ArrowDown at the end of Your mods stays on the last mod */
   h.ui.select('alex.r2-imp');
   h.nodes.modsList.dispatch('keydown', {key: 'ArrowDown'});
-  assert.equal(h.ui.state().selectedKey, modsTab.CONTENT_KEY, 'ArrowDown from the last mod reaches the entry');
-  h.nodes.modsList.dispatch('keydown', {key: 'ArrowUp'});
   assert.equal(h.ui.state().selectedKey, 'alex.r2-imp');
-  h.nodes.modsList.dispatch('keydown', {key: 'End'});
-  assert.equal(h.ui.state().selectedKey, modsTab.CONTENT_KEY);
-  /* a filter or the attention filter hides it: they are for mods */
-  h.nodes.modsFilter.value = 'arena';
-  h.nodes.modsFilter.dispatch('input');
-  assert.equal(h.nodes.modsList.children.length, 1, 'a filter hides the entry');
-  h.nodes.modsFilter.value = '';
-  h.nodes.modsFilter.dispatch('input');
-  assert.equal(h.nodes.modsList.children.length, 2);
-  h.nodes.modsAttnBtn.click();
-  assert.equal(h.nodes.modsList.children.length, 1, 'the attention filter hides the entry');
-  h.nodes.modsAttnBtn.click();
-  assert.equal(h.nodes.modsList.children.length, 2);
-  /* Settings' View maps clears a filter for mods so the entry shows selected */
-  h.nodes.modsFilter.value = 'arena';
-  h.nodes.modsFilter.dispatch('input');
-  h.ui.showContent();
-  assert.equal(h.nodes.modsFilter.value, '');
-  assert.equal(h.ui.state().selectedKey, modsTab.CONTENT_KEY);
-  assert.equal(contentEntry(h).getAttribute('aria-selected'), 'true');
-  /* A storage line alone is enough to show the entry; the view then says no map brought content. */
-  const only = live(v4, {storage: 'Map content: 0 B for 0 maps.', lines: [], rows: []});
-  assert.equal(only.nodes.modsList.children.length, 2);
-  assert.equal(contentEntry(only).all('mods-row-sub')[0].textContent, '0 B, 0 maps');
-  assert.equal(contentView(only).all('mods-content-line').length, 0);
-  assert.equal(only.nodes.modsDetail.all('mods-content-empty').length, 1);
-  assert.equal(live(v4, {storage: '', lines: [], rows: []}).nodes.modsList.children.length, 1, 'no content, no entry');
-  assert.equal(live(v4).nodes.modsList.children.length, 1, 'an empty answer from the host: no entry');
-  const none = live(Object.assign(clone(v4), {mods: []}));
-  assert.equal(none.nodes.modsList.all('mods-empty').length, 1);
-  assert.equal(none.nodes.modsList.all('mods-content').length, 0);
-  /* the entry follows the content answer that arrives after the list, and shows after the first answer only */
-  const late = harness();
-  late.ui.show();
-  late.ui.onMessage({kind: 'mods', data: v4});
-  assert.equal(late.nodes.modsList.children.length, 1, 'nothing before the first answer');
-  late.ui.hide();
-  late.ui.onMessage({kind: 'modsActionResult', action: 'content', ok: true, data: {storage: 'S', lines: ['A'], rows: ['t']}});
-  assert.equal(late.nodes.modsList.children.length, 1, 'a late response leaves the hidden tree alone');
-  late.ui.show();
-  assert.equal(late.nodes.modsList.children.length, 2);
-  assert.equal(contentEntry(late).all('mods-row-sub')[0].textContent, '1 map mod', 'a storage line that is not the usual shape: the count of rows');
-  late.ui.onMessage({kind: 'modsActionResult', action: 'content', ok: false, message: 'No.', data: {}});
-  assert.equal(late.nodes.modsList.children.length, 2, 'a failed read leaves what was known');
-});
-test('Maps on this computer: a missing-content note is a warning; a selection survives a fresh list', () => {
-  const h = live(v4, {storage: 'Map content: 18.4 MB for 1 map.',
-                      lines: ['A map you played: Neon Signs, 12 objects, 18.4 MB. Some content is missing. Play this map online to get it.'],
-                      rows: [null]});
-  const line = contentLines(h)[0];
-  const note = line.all('mods-content-note')[0];
-  assert.equal(note.textContent, 'Some content is missing. Play this map online to get it.');
-  assert.match(note.className, /\bwarn\b/);
-  assert.equal(line.tags('button').length, 0, 'not copyable: no Add to my mods');
-  /* a fresh list keeps the content view selected */
-  h.nodes.modsRefreshBtn.click();
-  assert.equal(h.ui.state().selectedKey, modsTab.CONTENT_KEY);
-  assert.match(h.nodes.modsDetail.className, /\bmods-content-view\b/);
-  /* the storage summary is offered to the page (Settings reads it) */
+
+  /* storage() feeds Settings -> Mods */
   const s = h.ui.storage();
   assert.equal(s.content.known, true);
-  assert.equal(s.content.storage, 'Map content: 18.4 MB for 1 map.');
-  assert.equal(s.content.maps, 1);
+  assert.equal(s.content.storage, 'Map content: 1.3 GB for 14 maps.');
+  assert.equal(s.content.maps, 2);
   assert.equal(s.content.played, 1);
   assert.equal(s.root, v4.root);
-});
-test('a player with no author mods can keep content from a played map', () => {
-  const list = {kind: 'mods', data: Object.assign(clone(v4), {mods: []})};
-  const content = {kind: 'modsActionResult', action: 'content', ok: true, data: KEPT};
-  for (const messages of [[list, content], [content, list]]) {
-    const h = harness();
-    h.ui.show();
-    messages.forEach(m => h.ui.onMessage(m));
-    assert.equal(h.nodes.modsList.all('mods-empty').length, 1);
-    const rows = contentLines(h);
-    assert.equal(rows.length, KEPT.rows.length);
-    const add = rows[1].tags('button')[0];
-    assert.equal(add.disabled, false);
-    add.click();
-    assert.deepEqual(h.sent.filter(m => m.action === 'addToMine'),
-                     [{cmd: 'modsAction', action: 'addToMine', arg: KEPT.rows[1]}]);
-  }
-});
-test('Maps on this computer: Add to my mods posts the token; the copy is selected in your mods', () => {
-  const h = live(v4, KEPT);
-  const add = contentLines(h)[0].tags('button')[0];
-  add.click();
-  assert.deepEqual(h.sent.filter(m => m.action === 'addToMine'), [{cmd: 'modsAction', action: 'addToMine', arg: 'maps\\Eternal Demons\\Hell Guards'}]);
-  assert.equal(h.toasts.pop().text, 'Added Hell Guards to your mods, in your folder Hell Guards; your own maps can use it now.');
-  assert.equal(h.ui.state().selectedKey, 'Hell Guards', 'your new copy is selected');
-  assert.ok(rowOf(h, 'Hell Guards'), 'it is one of your mods now');
-  assert.equal(h.nodes.modsBadge.textContent, '8');
-  assert.equal(inMap(h).state, 'out');
-  assert.equal(h.nodes.modsList.children.length, 2, 'the entry stays');
-  const second = contentLines(h)[1].tags('button')[0];
-  second.click();
-  assert.deepEqual(h.sent.filter(m => m.action === 'addToMine').slice(-1)[0], {cmd: 'modsAction', action: 'addToMine', arg: 'maps\\Eternal Demons\\Door Pack'});
-  assert.ok(rowOf(h, 'Door Pack'));
-  /* a refusal: the status line says it, nothing is selected */
-  h.ui.act('addToMine', 'maps\\Gone\\Gone');
-  assert.deepEqual(h.toasts.pop(), {text: 'That map is no longer on this computer.', kind: 'err'});
-  assert.equal(h.nodes.modsStatus.className, 'mods-status err');
-  /* held while another action runs */
-  const b = harness();
-  shown(b);
-  b.ui.onMessage({kind: 'modsActionResult', action: 'content', ok: true, data: KEPT});
-  const btns = () => contentView(b).tags('button').filter(x => /mods-content-(add|remove)/.test(x.className));
-  assert.deepEqual(btns().map(x => x.disabled), [false, false, false]);
-  b.nodes.modsRefreshBtn.click();
-  assert.deepEqual(btns().map(x => x.disabled), [true, true, true], 'Add to my mods and Clear played maps are held while busy');
-  const before = b.sent.length;
-  btns()[0].click();
-  assert.equal(b.sent.length, before, 'a held button posts nothing');
-});
-test('Maps on this computer: the removal of what was only played reads the answer again; the view follows the result', () => {
-  const h = live(v4, KEPT);
-  assert.deepEqual(h.sent.filter(m => m.action === 'content'), [{cmd: 'modsAction', action: 'content'}], 'read once the fresh list arrived');
-  removeButton(h).click();
+
+  /* sweepContent() runs Clear cache and updates storage() */
+  assert.deepEqual(h.sent.filter(m => m.action === 'content'), [{cmd: 'modsAction', action: 'content'}]);
+  assert.equal(h.ui.sweepContent(), true);
   assert.deepEqual(h.sent.filter(m => m.action === 'content'),
                    [{cmd: 'modsAction', action: 'content'}, {cmd: 'modsAction', action: 'content', arg: 'removePlayed'}]);
-  assert.equal(h.nodes.modsStatus.textContent, 'Removed 1.1 GB of content of maps you only played; playing one of them again gets it back.');
+  assert.equal(h.nodes.modsStatus.textContent, 'Cleared 1.1 GB of cached map content.');
   assert.equal(h.nodes.modsStatus.className, 'mods-status ok');
-  assert.equal(h.toasts.length, 1);
+  assert.equal(h.ui.storage().content.storage, 'Map content: 205.8 MB for 1 map.');
   assert.equal(h.ui.state().busy, '');
-  assert.equal(h.nodes.modsDetail.all('mods-content-total')[0].textContent, '205.8 MB across 1 map', 'the view follows the result');
-  assert.equal(removeButton(h).disabled, true, 'Clear played maps disables when 0 played maps remain');
-  assert.equal(h.nodes.modsDetail.all('mods-content-line').length, 0);
-  assert.equal(contentEntry(h).all('mods-row-sub')[0].textContent, '205.8 MB, 1 map', 'the entry follows the result');
-  /* the page's own entry point (Settings) does the same */
-  h.ui.sweepContent();
-  assert.equal(h.sent.filter(m => m.action === 'content' && m.arg === 'removePlayed').length, 2);
-  /* a plain read says nothing; Refresh reads it again */
+
+  /* Refresh reads storage again silently */
+  const toastsBefore = h.toasts.length;
   h.nodes.modsRefreshBtn.click();
-  assert.equal(h.sent.filter(m => m.action === 'content').length, 4);
-  assert.equal(h.toasts.length, 2, 'a plain read of the content says nothing');
+  assert.equal(h.sent.filter(m => m.action === 'content').length, 3);
+  assert.equal(h.toasts.length, toastsBefore, 'a plain read of the content says nothing');
 });
 test('Toybox previews update Limits without requesting a mod document', () => {
   const handler = html.split("} else if (d.kind === 'budgetUsage') {")[1].split("} else if (")[0];

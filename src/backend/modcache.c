@@ -4867,12 +4867,36 @@ static void mc_set_add(mc_set *s, const char *h)
     strcpy_s(s->v[s->n++], SH_CACHE_HASH_HEX + 1, h);
 }
 
+typedef struct mc_slot_item { char *id; int pinned; } mc_slot_item;
+
 /* What the kept maps use: every unit and composition their pinned rows name. A kept map whose text is
  * there and does not read (a file that cannot be opened, a slot that does not decode, a row that does not parse) is
  * counted in `unreadable`: what it uses is unknown, so the sweep removes nothing while there is one. */
-typedef struct mc_kept { mc_set units, comps; size_t maps, unreadable; } mc_kept;
+typedef struct mc_kept {
+    mc_set units, comps;
+    mc_slot_item *slots;
+    size_t nslots;
+    size_t maps, unreadable;
+} mc_kept;
 
-static void mc_kept_text(mc_kept *k, const char *text, size_t len)
+/* Retain any 64-hex unit digest named inside an earlier carrier member so a sweep before the installer runs never
+ * drops cached units that an unmigrated map still references. */
+static void mc_kept_earlier_units(mc_kept *k, const char *s, size_t len)
+{
+    size_t i;
+    for (i = 0; s && i + SH_CACHE_HASH_HEX + 2 <= len; i++) {
+        char hex[SH_CACHE_HASH_HEX + 1];
+        if (s[i] != '"' || s[i + 1 + SH_CACHE_HASH_HEX] != '"') continue;
+        memcpy(hex, s + i + 1, SH_CACHE_HASH_HEX);
+        hex[SH_CACHE_HASH_HEX] = 0;
+        if (mc_hex64(hex)) {
+            mc_set_add(&k->units, hex);
+            i += SH_CACHE_HASH_HEX + 1;
+        }
+    }
+}
+
+static size_t mc_kept_text(mc_kept *k, const char *text, size_t len)
 {
     size_t i, u, pinned = 0;
     unsigned rejected = 0;
@@ -4880,8 +4904,12 @@ static void mc_kept_text(mc_kept *k, const char *text, size_t len)
     memset(&rows, 0, sizeof rows);
     {
         sh_carrier_view member;
-        if (!sh_carrier_view_read(text, len, &member)) { k->unreadable++; return; }
-        if (member.format == 1) return;   /* A released earlier version's map: it named whole builds, never a unit. */
+        if (!sh_carrier_view_read(text, len, &member)) { k->unreadable++; return 0; }
+        if (member.format == 1) return 0;   /* A released earlier version's map: it named whole builds, never a unit. */
+        if (member.format >= 2 && member.format < SH_CARRIER_FORMAT[0] - '0') {
+            mc_kept_earlier_units(k, text + member.value_from, member.value_to - member.value_from);
+            return 0;
+        }
         if (member.state == SH_CARRIER_MALFORMED) k->unreadable++;
         if (member.state == SH_CARRIER_PRESENT && member.mods.present)
             sh_modmanifest_read(text, len, &rows, &rejected);
@@ -4897,6 +4925,7 @@ static void mc_kept_text(mc_kept *k, const char *text, size_t len)
     }
     if (pinned) k->maps++;
     sh_modmanifest_list_free(&rows);
+    return pinned;
 }
 
 /* The files of `dir` matching `pattern` (leaf names, malloc'd array of malloc'd). *failed (optional) is set when the
@@ -4934,8 +4963,10 @@ static char **mc_list(const char *dir, const char *pattern, int dirs, size_t *co
 
 static void mc_list_free(char **v, size_t n) { size_t i; for (i = 0; i < n; i++) free(v[i]); free(v); }
 
-/* Every map text (*.decl) of one of the game's map folders. */
-static void mc_kept_dir(mc_kept *k, const char *dir)
+/* Every map text (*.decl) of one of the game's map folders. When `skip_unpinned_slots` is set (saved-maps), any
+ * publish-upload cloud copy whose item id belongs to an unpinned signed local savegame.user slot is skipped so the
+ * author's local slot remains authoritative, while downloaded maps with pinned slots keep both revisions. */
+static void mc_kept_dir(mc_kept *k, const char *dir, int skip_unpinned_slots)
 {
     char **names;
     size_t n, i;
@@ -4945,11 +4976,18 @@ static void mc_kept_dir(mc_kept *k, const char *dir)
     if (failed) k->unreadable++;
     for (i = 0; names && i < n; i++) {
         size_t len = 0;
-        char *path;
+        char *leaf = names[i], *rev = strchr(leaf, '_'), *path;
         unsigned char *text;
-        path = sh_textf("%s\\%s", dir, names[i]);
+        if (skip_unpinned_slots && rev && rev != leaf && strlen(rev) > 10 &&
+            !_stricmp(leaf + strlen(leaf) - 9, "_map.decl")) {
+            size_t plen = (size_t)(rev - leaf), slot;
+            for (slot = 0; slot < k->nslots; slot++)
+                if (strlen(k->slots[slot].id) == plen && !_strnicmp(leaf, k->slots[slot].id, plen)) break;
+            if (slot != k->nslots && !k->slots[slot].pinned) continue;
+        }
+        path = sh_textf("%s\\%s", dir, leaf);
         text = path ? sh_mb_read_file(path, (size_t)1 << 31, &len) : NULL;
-        if (text) mc_kept_text(k, (const char *)text, len);
+        if (text) (void)mc_kept_text(k, (const char *)text, len);
         else k->unreadable++;
         free(text);
         free(path);
@@ -4959,9 +4997,27 @@ static void mc_kept_dir(mc_kept *k, const char *dir)
 
 static void mc_kept_slot(void *context, const char *local_id, const char *item_id, const char *text, size_t len)
 {
+    mc_kept *k = (mc_kept *)context;
+    size_t before = k->unreadable, pinned, s;
     (void)local_id;
-    (void)item_id;
-    mc_kept_text((mc_kept *)context, text, len);
+    pinned = mc_kept_text(k, text, len);
+    if (item_id && *item_id && k->unreadable == before) {
+        for (s = 0; s < k->nslots; s++) {
+            if (!_stricmp(k->slots[s].id, item_id)) {
+                if (pinned) k->slots[s].pinned = 1;
+                return;
+            }
+        }
+        {
+            char *copy = sh_text(item_id);
+            mc_slot_item *slots = copy ? (mc_slot_item *)realloc(k->slots, (k->nslots + 1) * sizeof *slots) : NULL;
+            if (!slots) { free(copy); k->unreadable++; return; }
+            k->slots = slots;
+            slots[k->nslots].id = copy;
+            slots[k->nslots].pinned = pinned != 0;
+            k->nslots++;
+        }
+    }
 }
 
 /* Prepare a rawmap or migrated .local JSON text for carrier inspection: strips UTF-8 BOM and, when present, blanks
@@ -5024,8 +5080,16 @@ static void mc_kept_note_map(mc_kept *k, const char *text, size_t len)
     rc = mc_clean_json_view(text, len, &owned, &p, &n);
     if (rc < 0) { k->unreadable++; return; }
     if (!rc) return;
-    if (!sh_carrier_view_read(p, n, &member) || member.format == 1 ||
-        member.state != SH_CARRIER_PRESENT || !member.mods.present) {
+    if (!sh_carrier_view_read(p, n, &member) || member.format == 1) {
+        free(owned);
+        return;
+    }
+    if (member.format >= 2 && member.format < SH_CARRIER_FORMAT[0] - '0') {
+        mc_kept_earlier_units(k, p + member.value_from, member.value_to - member.value_from);
+        free(owned);
+        return;
+    }
+    if (member.state != SH_CARRIER_PRESENT || !member.mods.present) {
         free(owned);
         return;
     }
@@ -5141,8 +5205,8 @@ static void mc_kept_read(mc_kept *k, int drop_played)
     ReleaseSRWLockShared(&g_lock);
     if (sh_saved_maps_each(mc_kept_slot, k, &bad) < 0) k->unreadable++;
     k->unreadable += bad;
-    mc_kept_dir(k, saved);
-    if (!drop_played) mc_kept_dir(k, published);
+    mc_kept_dir(k, saved, 1);
+    if (!drop_played) mc_kept_dir(k, published, 0);
     mods_root = mc_mods_root();
     user_root = mc_user_root_from_mods(mods_root);
     if (user_root) {
@@ -5399,6 +5463,8 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
 done:
     ReleaseSRWLockExclusive(&g_library_lock);
     if (out) *out = st;
+    for (i = 0; i < kept.nslots; i++) free(kept.slots[i].id);
+    free(kept.slots);
     free(kept.units.v);
     free(kept.comps.v);
     free(blobs.v);
@@ -5441,8 +5507,6 @@ typedef struct mc_report {
     char **slot_items; size_t nslots;
     mpj *links;
     unsigned long long total;
-    const char *want;
-    sh_modmanifest_list found;
     int failed;
 } mc_report;
 
@@ -5481,10 +5545,6 @@ static void mc_report_add(mc_report *rep, const sh_modmanifest_row *row, const c
     size_t i, k, f, present = 0, start = rep->nuses;
     int new_map = 1;
     mc_report_row r = {0}, *grown;
-    if (rep->want) {
-        if (!rep->found.count && !_stricmp(row->build, rep->want)) (void)sh_modmanifest_list_add(&rep->found, row);
-        return;
-    }
     for (i = 0; i < rep->nrows; i++) {
         if (_stricmp(map, rep->rows[i].map)) continue;
         new_map = 0;
@@ -5561,7 +5621,7 @@ static void mc_report_dir(mc_report *rep, const char *dir, int published)
     size_t n, i;
     if (!dir) return;
     names = mc_list(dir, "*.decl", 0, &n);
-    for (i = 0; names && i < n && !rep->failed && !rep->found.count; i++) {
+    for (i = 0; names && i < n && !rep->failed; i++) {
         size_t len = 0;
         char *leaf = names[i], *rev = strchr(leaf, '_'), *path = sh_textf("%s\\%s", dir, leaf);
         unsigned char *text;
@@ -5586,7 +5646,7 @@ static void mc_report_user_json_file(mc_report *rep, const char *path, const cha
     unsigned char *text;
     char *owned = NULL;
     const char *clean = NULL;
-    if (!path || !key || rep->failed || rep->found.count || !mc_exists(path, NULL)) return;
+    if (!path || !key || rep->failed || !mc_exists(path, NULL)) return;
     text = sh_mb_read_file(path, (size_t)1 << 31, &len);
     if (!text) return;
     if (mc_clean_json_view((const char *)text, len, &owned, &clean, &clen) > 0)
@@ -5602,7 +5662,7 @@ static void mc_report_walk_json(mc_report *rep, const char *dir, const char *rel
     wchar_t *wp;
     WIN32_FIND_DATAW fd;
     HANDLE h;
-    if (!dir || !rel_prefix || depth > 16 || rep->failed || rep->found.count) return;
+    if (!dir || !rel_prefix || depth > 16 || rep->failed) return;
     if ((skip_mods && !_stricmp(dir, skip_mods)) || !mc_dir_exists(dir)) return;
     pat = sh_textf("%s\\*", dir);
     wp = pat ? sh_mb_wpath(pat) : NULL;
@@ -5610,7 +5670,7 @@ static void mc_report_walk_json(mc_report *rep, const char *dir, const char *rel
     free(wp);
     free(pat);
     while (h != INVALID_HANDLE_VALUE) {
-        if (!rep->failed && !rep->found.count && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        if (!rep->failed && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
             wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                 if (fd.cFileName[0] != L'.' || !_wcsicmp(fd.cFileName, L".local")) {
@@ -5749,121 +5809,6 @@ int sh_cache_report(sh_cache_line_fn fn, void *context)
     if (fn && summary) { fn(context, summary, NULL); lines++; }
     free(summary);
     return lines;
-}
-
-void sh_cache_copy_free(sh_cache_copy *c)
-{
-    if (!c) return;
-    if (c->dir && mc_dir_exists(c->dir)) (void)mc_rmtree(c->dir);
-    free(c->dir);
-    free(c->modjson);
-    free(c->name);
-    memset(c, 0, sizeof *c);
-}
-
-int sh_cache_stage_copy(const char *chash, sh_cache_copy *out, char **why)
-{
-    mc_report rep;
-    const sh_modmanifest_row *row;
-    mc_unit *units = NULL;
-    const char **manifests = NULL;
-    size_t *lens = NULL, i, n;
-    sh_mb_bundle built;
-    sh_mb_resolver resolver;
-    mc_src src;
-    char *reason = NULL, *text = NULL;
-    const char *title;
-    int ok = 0, editable = 0;
-    if (why) *why = NULL;
-    if (out) memset(out, 0, sizeof *out);
-    memset(&built, 0, sizeof built);
-    memset(&src, 0, sizeof src);
-    if (!out || !mc_hex64(chash)) { if (why) *why = sh_text("This map's mod could not be found on this computer."); return 0; }
-    memset(&rep, 0, sizeof rep);
-    rep.want = chash;
-    mc_report_run(&rep);
-    mc_report_free(&rep);
-    if (!rep.found.count) {
-        if (why) *why = sh_text("No map on this computer uses this mod any more; press Refresh.");
-        sh_modmanifest_list_free(&rep.found);
-        return 0;
-    }
-    row = &rep.found.rows[0];
-    title = sh_modmanifest_row_name(row)[0] ? row->name : "This mod";
-    n = row->unit_count;
-    if (row->unavailable) {
-        reason = sh_textf("%s could not be copied because the published map is missing some of its mod content.", title);
-        goto done;
-    }
-    units = n ? (mc_unit *)calloc(n, sizeof *units) : NULL;
-    manifests = n ? (const char **)calloc(n, sizeof *manifests) : NULL;
-    lens = n ? (size_t *)calloc(n, sizeof *lens) : NULL;
-    if (n && (!units || !manifests || !lens)) { reason = sh_textf("%s could not be copied: Snapmap+ ran out of memory.", title); goto done; }
-    for (i = 0; i < n; i++) {
-        mc_unit_load(&units[i], row->units[i]);
-        if (units[i].state != 1) {
-            reason = sh_textf("%s cannot be copied: some of its content is not on this computer. Play the map once online, "
-                              "then try again.", title);
-            goto done;
-        }
-        /* A unit whose binaries spell its namespace copies too; the copy's binaries keep spelling it, its build records
-         * "spelled", and serving maps that namespace to the copy's salt (modserve.c). */
-        manifests[i] = units[i].bytes;
-        lens[i] = units[i].len;
-        if (units[i].author_content) editable = 1;
-        if (sh_unit_root_is_object(row->roots[i])) out->objects++;
-    }
-    if (!editable) { reason = sh_textf("%s has no editable content to copy.", title); goto done; }
-    strcpy_s(out->salt, sizeof out->salt, row->salt);
-    out->name = sh_modmanifest_row_name(row)[0] ? sh_textf("%s (my copy)", row->name) : sh_text("My copy of a mod");
-    out->dir = mc_path("partial\\copy-%lu-%llu", GetCurrentThreadId(), (unsigned long long)GetTickCount64());
-    if (!out->name || !out->dir) { reason = sh_textf("%s could not be copied: Snapmap+ ran out of memory.", title); goto done; }
-    {
-        char *partial = mc_path("partial");
-        int made = partial && mc_mkdirs(partial);
-        free(partial);
-        if (!made) { reason = sh_textf("%s could not be copied: the content folder could not be written.", title); goto done; }
-    }
-    memset(&resolver, 0, sizeof resolver);
-    if (g_resolver_set) resolver = g_resolver;
-    mc_src_init(&src, units, n);
-    /* Copies (link 0): the folder becomes the player's own, whose files they may edit; a hard link would edit the
-     * cache's bytes. */
-    if (!sh_unit_compose_ex(manifests, lens, n, mc_compose_source, &src, NULL, 0, 0, row->salt, out->name, &resolver,
-                            out->dir, &built, &reason)) {
-        char *said = sh_textf("%s could not be copied: %s.", title, reason ? reason : "its files did not check");
-        free(reason);
-        reason = said;
-        goto done;
-    }
-    {
-        char *mj = sh_textf("%s\\mod.json", out->dir);
-        size_t len = 0;
-        unsigned char *bytes = mj ? sh_mb_read_file(mj, (size_t)1 << 24, &len) : NULL;
-        int had = 0;
-        text = bytes ? sh_mb_author_bytes((const char *)bytes, len, &out->modjson_len, &had) : NULL;
-        free(bytes);
-        free(mj);
-        if (!text) { reason = sh_textf("%s could not be copied: its mod.json could not be read back.", title); goto done; }
-        out->modjson = text;
-        text = NULL;
-    }
-    ok = 1;
-done:
-    mc_src_free(&src);
-    sh_mb_free(&built);
-    for (i = 0; units && i < n; i++) mc_unit_free(&units[i]);
-    free(units);
-    free((void *)manifests);
-    free(lens);
-    free(text);
-    sh_modmanifest_list_free(&rep.found);
-    if (!ok) {
-        sh_cache_copy_free(out);
-        if (why) *why = reason;
-        else free(reason);
-    } else free(reason);
-    return ok;
 }
 
 /* The units this computer's published maps claim (modclaim.h modclaim_held), kept by every sweep: a claim's

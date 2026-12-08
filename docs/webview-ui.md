@@ -23,7 +23,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/prefab_transform.js` | Sparse saved transforms and inherited scale composition. |
 | `src/ui/webview/publishing_key.js` | Settings' publishing key (**Workshop & Publishing**): its status, the backup and restore dialogs and the backup offer after the first publish; the passphrase is never kept. Node-testable. |
 | `src/ui/webview/mods_message.h` | The host's route of a page's mods action by name to the backend's action number, and back. `tests/publishing_key_dispatch_test.cpp`. |
-| `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods, and Maps on this computer), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
+| `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
 | `src/ui/webview/prefab_budget.js` | What a prefab adds to the editor's limits: block sums, the five HUD meter ratios, the reached rule, the meter colour levels and a bounded memo. No DOM. |
 | `src/ui/webview/prefab_host.h` | The host's Prefabs tab decisions: Create's precheck, a prefab's kind by its file's `~type`, and the live usage gate. Pure; `tests/prefab_host_test.cpp`. |
 | `src/ui/sh_entity_desc.h`, `src/ui/sh_event_docs.h` | Compiled entity and Timeline descriptions. The generators remove research notes and name-only entries before these tables are built. |
@@ -440,7 +440,7 @@ The page renders only from the last document and the last dry run, never from it
 bookkeeping. Every folder's state, conflicts, replaced game files and verification stay in
 `sh_mods doctor [verify]`.
 
-**Builds run off the game's thread.** Install, Refresh and Add to my mods do their file
+**Builds run off the game's thread.** Install, Refresh and Workshop changes do their file
 work (copies, salts, builds) on the window's worker, never on DOOM's main thread, and nothing calls
 a build failed for taking long. The status line says what is running ("Installing and
 building...", "Reading your mods and building what changed...") and, when the host posts
@@ -497,9 +497,8 @@ anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`), read thr
 
 **Settings > Mods > Storage.** Two rows the Mods tab keeps in step (`settings_modal.js`
 `settingsSyncExternalRows`, refreshed each time the dialog opens): **Mods folder**, its path in Consolas with
-Open folder (`openFolder` with no argument); and **Content of maps on this computer**, its storage line, View maps
-(selects Maps on this computer in the Mods tab) and Remove content of maps you only played (the same `sweepContent`
-as the content view; "Removing..." while it runs).
+Open folder (`openFolder` with no argument); and **Map content cache**, its storage line and **Clear cache**
+(`sweepContent`; "Clearing..." while it runs).
 
 **Settings > Workshop & Publishing.** **This PC**: a status pill (Checking..., Linked, Linking..., Not linked, from
 `wsUi.linkState()`) and Link this PC... (or Open Workshop once linked), which open the Workshop window's This PC page.
@@ -537,16 +536,7 @@ in Explorer on a click, Enter or Space; each mod's own folder opens from its det
 
 The list has **Your mods** (the root of `mods\`), a Prefabs folder row (caret, title, count) that closes for
 the session, holding the organizing folders of `mods\` first (their own caret rows, `group`) and then the mods
-at the top; and, under the heading **On this computer**, one entry, **Maps on this computer** (the map content
-cache; `hard-drive` glyph, its total and map count from the storage line). The entry shows when the content is
-known and no filter is on; `modsUi.showContent()` (Settings' View maps) clears the filters and selects it.
-Selected, the details pane shows the content view: a summary card ("Maps you kept or played brought their mods'
-content to this computer.", the two kinds Kept maps and Maps you only played, each with its pill, and a foot with
-the storage line, "N played" and **Remove content of maps you only played**), then **Mods that maps brought**, one
-row per map's mod laid out from the backend's line (`parseContentLine`, kept in step with `modcache.c` by
-`mods_tab_test`: name, Kept or Played pill, objects, size, the part shared with other maps, and its note, a
-missing-content note with the triangle) with **Add to my mods** where the row carries a token; the backend's own
-line stays for a screen reader. The published maps that use an older release follow, each with Republish. Inside a group the rows are sorted by display name without case, then by folder. A closed group
+at the top. Inside a group the rows are sorted by display name without case, then by folder. A closed group
 with a mod that needs attention shows the triangle on its row; a filter, the attention filter and
 selecting a mod inside open it. Each row is one status glyph, the mod's name and its size (a mod has no
 version). The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
@@ -793,8 +783,7 @@ offer answered.
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
 | `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
-| `addToMine` | `arg` is a kept map's mod's token from the content answer's `rows`: the objects that map has of the mod, copied into `mods\<name> (my copy)\` as a mod of the player's own; `data` is `{key}`, the new folder, which the list selects. File work off the game's thread, like Install. |
-| `content` | `arg` empty: the map content on disk, `{storage, lines, rows}`, `rows` parallel to `lines` (a token per kept map's mod, "" for the storage line); `removePlayed`: Remove content of maps you only played, then the same answer. |
+| `content` | `arg` empty: the map content cache report, `{storage, lines, rows}` for Settings -> Mods; `removePlayed`: Clear cache (evicts cached content not pinned by My Maps, Downloaded Maps, rawmaps or Prefabs), then the same answer. |
 | `mapUpdate` | `arg` is a salt: the Update of the This map card and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
 | `publishingKey` | Settings modal's Workshop & Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |

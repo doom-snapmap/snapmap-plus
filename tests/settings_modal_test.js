@@ -283,23 +283,20 @@ test('the scripts permission follows the config the page reads, unless the playe
   assert.deepEqual(plain(p.S('BUILTIN_EDITOR_SETTINGS').map(f => f.key)), ['theme', 'navmesh.enabled', 'navmesh.preview', 'navmesh.embed_in_saved_maps']);
 });
 
-test('Mods > Storage: the mods folder and the map content, from the Mods tab', () => {
+test('Mods > Storage: the mods folder and the map content cache, with one Clear cache control', () => {
   const p = page();
   p.ctx.openSettingsModal('mods');
   assert.ok(p.log.calls.indexOf('refreshStorage') >= 0, 'opening asks for the map content');
   assert.ok(p.log.calls.indexOf('wsRefresh') >= 0, 'and for the link state');
   assert.equal(p.byId('settingsModsRoot').textContent, p.storage.root);
   assert.equal(p.byId('settingsContentNote').textContent, 'Map content: 1.3 GB for 14 maps.');
+  assert.equal(p.byId('settingsContentView'), null, 'View maps button is gone');
   const sweep = p.byId('settingsContentSweep');
-  assert.equal(sweep.textContent.trim(), 'Clear played maps');
+  assert.equal(sweep.textContent.trim(), 'Clear cache');
   assert.equal(sweep.disabled, false);
   p.byId('settingsModsOpenFolder').click();
   sweep.click();
   assert.deepEqual(p.log.calls.filter(c => c === 'openFolder' || c === 'sweepContent'), ['openFolder', 'sweepContent']);
-  /* View maps closes the dialog and shows the content in the Mods tab */
-  p.byId('settingsContentView').click();
-  assert.equal(p.log.dialogs.slice(-1)[0], 'close');
-  assert.equal(p.log.calls.slice(-1)[0], 'showModsContent');
   /* the rows follow the Mods tab: a removal in progress, then the new total */
   p.storage.busy = 'content'; p.storage.sweeping = true;
   p.ctx.settingsSyncExternalRows();
@@ -307,18 +304,19 @@ test('Mods > Storage: the mods folder and the map content, from the Mods tab', (
   assert.equal(sweep.disabled, true);
   p.storage.busy = ''; p.storage.sweeping = false; p.storage.content.storage = 'Map content: 205.8 MB for 1 map.';
   p.ctx.settingsSyncExternalRows();
-  assert.equal(sweep.textContent, 'Clear played maps');
+  assert.equal(sweep.textContent, 'Clear cache');
   assert.equal(p.byId('settingsContentNote').textContent, 'Map content: 205.8 MB for 1 map.');
-  /* when played is 0, Clear played maps is disabled */
+  /* Clear cache remains clickable even when played is 0 so unreferenced orphan units can always be swept */
   p.storage.content.played = 0;
   p.ctx.settingsSyncExternalRows();
-  assert.equal(sweep.disabled, true);
+  assert.equal(sweep.disabled, false);
   p.storage.content.played = 3;
   /* before the Mods tab read anything */
   p.storage.root = ''; p.storage.content = {known: false, loading: true, storage: '', maps: 0, played: 0};
   p.ctx.settingsSyncExternalRows();
   assert.equal(p.byId('settingsModsRoot').textContent, 'Open the Mods tab once to read it.');
   assert.equal(p.byId('settingsContentNote').textContent, 'Reading the map content...');
+  assert.equal(sweep.disabled, true);
   /* a page without the Mods tab: the rows say nothing wrong and their buttons are off */
   const bare = page({noMods: true, noWorkshop: true});
   bare.ctx.openSettingsModal('mods');
@@ -373,7 +371,7 @@ test('search: every category at once, keywords included; categories with no matc
   assert.ok(p.shownRows('publishing').length >= 1);
   p.search('disk space');
   assert.ok(!p.pane('mods').hidden, 'storage words find the map content');
-  assert.ok(p.shownRows('mods').some(r => r.textContent.indexOf('Clear played maps') >= 0));
+  assert.ok(p.shownRows('mods').some(r => r.textContent.indexOf('Clear cache') >= 0));
   assert.equal(p.shownRows('mods').filter(r => r.getAttribute('data-ti-key') === modsTab.SCRIPTED_MAPS_KEY).length, 0);
   p.search('link');
   assert.ok(p.shownRows('publishing').some(r => r.querySelector('#settingsWsLink')), 'the Workshop account row');
@@ -401,7 +399,7 @@ test('the page wires the dialog to the Mods tab and the Workshop window', () => 
             'the Mods tab and the Workshop window tell the dialog when their state changes');
   assert.ok(/openSettings: function\s*\(section\)\s*\{\s*wsUi\.close\(\);\s*openSettingsModal\(section \|\| 'publishing'\);/.test(html),
             "the Workshop window's Publishing key settings opens this dialog");
-  assert.ok(/function showModsContent\(\)/.test(html) && /function openWorkshopAccount\(opener\)/.test(html));
+  assert.ok(!/function showModsContent\(\)/.test(html) && /function openWorkshopAccount\(opener\)/.test(html));
   assert.ok(html.indexOf('<script src="mods_tab.js"></script>') < html.indexOf('<script src="settings_modal.js"></script>'),
             'modsTab is loaded before the dialog reads its key');
   assert.ok(!/[^\x00-\x7f]/.test(settingsSrc), 'ASCII');

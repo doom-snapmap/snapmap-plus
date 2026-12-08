@@ -45,8 +45,17 @@ static void log_clear(void) { g_logat = 0; g_logbuf[0] = 0; }
 
 /* Link stubs for the map-content cache (modcache.c is not in this test's sources). */
 #include "modcache.h"
+static sh_cache_sweep_stats g_sweep_stats;
+static int g_sweeps_sync, g_last_drop_played;
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
-{ (void)drop_played; (void)held; (void)held_count; if (out) memset(out, 0, sizeof *out); return 1; }
+{
+    (void)held;
+    (void)held_count;
+    g_sweeps_sync++;
+    g_last_drop_played = drop_played;
+    if (out) *out = g_sweep_stats;
+    return 1;
+}
 /* The content report: the test sets the lines and their row tokens (a NULL row is the storage line's). */
 static const char *g_cache_line[4];
 static const char *g_cache_row[4];
@@ -56,38 +65,6 @@ int sh_cache_report(sh_cache_line_fn fn, void *context)
     int i;
     for (i = 0; i < g_cache_lines_n; i++) fn(context, g_cache_line[i], g_cache_row[i]);
     return g_cache_lines_n;
-}
-/* Add to my mods' stage: a refusal sentence (g_stage_why) or a staged folder the test prepared in its temp store. */
-static char g_stage_dir[MAX_PATH * 2];
-static const char *g_stage_why;
-static const char *g_stage_json = "{\"name\":\"Stage Mod (my copy)\",\"version\":\"1.0.0\",\"author\":\"tester\"}";
-static const char *g_stage_name = "Stage Mod (my copy)";
-static const char *g_stage_salt = "stagedsr";
-static size_t g_stage_objects;
-static char g_stage_row_seen[200];
-static int g_stage_calls, g_stage_frees;
-int sh_cache_stage_copy(const char *row, sh_cache_copy *out, char **why)
-{
-    g_stage_calls++;
-    strcpy_s(g_stage_row_seen, sizeof g_stage_row_seen, row ? row : "");
-    memset(out, 0, sizeof *out);
-    if (g_stage_why) { if (why) *why = _strdup(g_stage_why); return 0; }
-    out->dir = _strdup(g_stage_dir);
-    out->modjson = _strdup(g_stage_json);
-    out->modjson_len = strlen(g_stage_json);
-    strcpy_s(out->salt, sizeof out->salt, g_stage_salt);
-    out->name = _strdup(g_stage_name);
-    out->objects = g_stage_objects;
-    return 1;
-}
-void sh_cache_copy_free(sh_cache_copy *copy)
-{
-    if (!copy) return;
-    free(copy->dir);
-    free(copy->modjson);
-    free(copy->name);
-    memset(copy, 0, sizeof *copy);
-    g_stage_frees++;
 }
 /* modpin.c is not linked: whether the installed version would change what the pinned row serves (modpin.h). */
 #include "modpin.h"
@@ -1394,7 +1371,7 @@ int main(int argc, char **argv)
         CHECK(!prose_ok("the bundle 0123456789abcdef0123 is gone"));
     }
 
-    printf("-- the content answer: lines and, beside them, the row token Add to my mods takes (\"\" for none)\n");
+    printf("-- the content answer and Clear cache: storage, lines, cleared totals, and honest unreadable failures\n");
     {
         g_cache_line[0] = "Imp Arena: R2 Imp copy, 2 objects, 1.2 MB";
         g_cache_row[0] = "00aa11bb22cc33dd44ee55ff66778899";
@@ -1411,103 +1388,28 @@ int main(int argc, char **argv)
         CHECK(has(doc, "\"rows\":[\"00aa11bb22cc33dd44ee55ff66778899\",\"99887766ff55ee44dd33cc22bb11aa00\",\"\",null]"));
         CHECK(has(doc, "\"storage\":\"Map content: 1.6 MB for 2 maps.\""));
         free(doc);
+
+        memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
+        g_sweep_stats.bytes_removed = (unsigned long long)(1.9 * 1024.0 * 1024.0 * 1024.0);
+        g_sweeps_sync = 0;
         g_cache_lines_n = 0;
-        doc = run_doc(SH_MODS_ACT_CONTENT, NULL);
-        CHECK(has(doc, "\"lines\":[],\"rows\":[]"));
-        free(doc);
-    }
-
-    printf("-- Add to my mods: a map's row becomes a mod of the player's own, with a new salt, off the game's thread\n");
-    {
-        char staged[MAX_PATH * 2], leaf[600], esc[700], salt_new[16] = "", salt_second[16] = "", dir[MAX_PATH * 2];
-        static const char ROW[] = "00aa11bb22cc33dd44ee55ff66778899";
-        _snprintf_s(staged, sizeof staged, _TRUNCATE, "%s\\authoring\\staged_copy", tmp);
-        put_fresh_mod(staged, "Stage Mod (my copy)", "stage", "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tstaged = 1;\r\n}\r\n");
-        strcpy_s(g_stage_dir, sizeof g_stage_dir, staged);
-        g_stage_why = NULL;
-        g_stage_objects = 2;
-        g_stage_calls = g_stage_frees = 0;
-        (void)leaf;
-
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, "");
-        CHECK(has(doc, "\"ok\":false,\"message\":\"Select a map's mod first.\"") && g_stage_calls == 0);
+        doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
+        CHECK(g_sweeps_sync == 1 && g_last_drop_played == 1);
+        CHECK(has(doc, "\"ok\":true,\"message\":\"Cleared 1.9 GB of cached map content.\"") && doc_prose_ok(doc));
         free(doc);
 
-        g_main = 0;
-        g_refreshes = 0;
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        if (!has(doc, "\"ok\":true")) printf("    %s\n", doc ? doc : "(null)");
-        CHECK(has(doc, "\"action\":\"addToMine\",\"ok\":true,\"message\":\"Stage Mod (my copy) is now one of your mods: the 2 "
-                       "objects from this map.\""));
-        CHECK(has(doc, "\"key\":\"Stage Mod (my copy)\"") && has(doc, "\"apply\":true") && g_refreshes == 0);
-        CHECK(!strcmp(g_stage_row_seen, ROW) && g_stage_calls == 1 && g_stage_frees == 1);
-        free(doc);
-        g_main = 1;
-        doc = run_doc(SH_MODS_ACT_APPLY, NULL);
-        CHECK(has(doc, "\"action\":\"addToMine\",\"ok\":true") && has(doc, "\"key\":\"Stage Mod (my copy)\"") && g_refreshes == 1);
-        free(doc);
-        doc = list_doc();
-        CHECK(bundle_has(doc, "Stage Mod (my copy)", "\"state\":\"ready\""));
-        row_salt(doc, "Stage Mod (my copy)", salt_new, sizeof salt_new);
-        CHECK(sh_salt_valid(salt_new, strlen(salt_new)) && strcmp(salt_new, g_stage_salt));   /* a mod of its own */
-        note_salt(salt_new);
+        memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
+        g_sweep_stats.unreadable = 2;
+        doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
+        CHECK(has(doc, "\"ok\":false,\"message\":\"Could not clear cached map content because 2 saved maps or prefabs could not be read.\""));
         CHECK(doc_prose_ok(doc));
         free(doc);
-        _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\Stage Mod (my copy)\\mod.json", g_root);
-        CHECK(mt_exists(dir));
-        _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\Stage Mod (my copy)\\entities\\twin.decl", g_root);
-        CHECK(mt_exists(dir));
+        memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
 
-        /* Again, a row that uses only the mod's whole: the same name is taken, so it is the next free folder, with
-         * another salt of its own. */
-        g_stage_objects = 0;
-        g_stage_salt = "stagedss";
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        CHECK(has(doc, "\"ok\":true,\"message\":\"Stage Mod (my copy) is now one of your mods: what this map uses of it.\""));
-        CHECK(has(doc, "\"key\":\"Stage Mod (my copy) (2)\""));
+        /* Action 24 (retired addToMine) is unassigned and answers Unknown action. */
+        doc = run_doc(24, "00aa11bb22cc33dd44ee55ff66778899");
+        CHECK(has(doc, "\"action\":\"unknown\",\"ok\":false,\"message\":\"Unknown action.\""));
         free(doc);
-        doc = list_doc();
-        row_salt(doc, "Stage Mod (my copy) (2)", salt_second, sizeof salt_second);
-        CHECK(sh_salt_valid(salt_second, strlen(salt_second)) && strcmp(salt_second, salt_new));
-        note_salt(salt_second);
-        free(doc);
-
-        /* One object: the singular. */
-        g_stage_objects = 1;
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        CHECK(has(doc, "\"message\":\"Stage Mod (my copy) is now one of your mods: the 1 object from this map.\""));
-        free(doc);
-
-        /* The stage's refusal is the answer, as it is: nothing is added. */
-        g_stage_why = "Two Demons cannot be copied: some of its content is not on this computer. Play the map once online, then try again.";
-        g_stage_calls = g_stage_frees = 0;
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        CHECK(has(doc, "\"action\":\"addToMine\",\"ok\":false,\"message\":\"Two Demons cannot be copied: some of its content is "
-                       "not on this computer. Play the map once online, then try again.\""));
-        CHECK(g_stage_calls == 1 && !has(doc, "\"apply\":true"));
-        free(doc);
-        g_stage_why = "No map on this computer has that mod's content.";
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        CHECK(has(doc, "\"ok\":false,\"message\":\"No map on this computer has that mod's content.\""));
-        free(doc);
-        g_stage_why = NULL;
-
-        /* The store cannot take the staged folder: the name and the plain cause, the stage still freed. */
-        _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\authoring\\no_such_stage", tmp);
-        strcpy_s(g_stage_dir, sizeof g_stage_dir, dir);
-        g_stage_frees = 0;
-        doc = run_doc(SH_MODS_ACT_ADD_MINE, ROW);
-        if (!has(doc, "\"ok\":false")) printf("    %s\n", doc ? doc : "(null)");
-        CHECK(has(doc, "\"action\":\"addToMine\",\"ok\":false,\"message\":\"Stage Mod (my copy) was not added to your mods: "));
-        CHECK(g_stage_frees == 1 && doc_prose_ok(doc));
-        free(doc);
-
-        (void)esc;
-        free(run_doc(SH_MODS_ACT_UNINSTALL, "Stage Mod (my copy)"));
-        free(run_doc(SH_MODS_ACT_UNINSTALL, "Stage Mod (my copy) (2)"));
-        free(run_doc(SH_MODS_ACT_UNINSTALL, "Stage Mod (my copy) (3)"));
-        mt_remove_tree(staged);
-        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }
 
     printf("-- the open map: rows by salt, the asset rule's states, plain causes\n");

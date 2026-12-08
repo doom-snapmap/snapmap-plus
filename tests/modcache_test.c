@@ -1145,116 +1145,6 @@ static void test_cache(const char *top)
         }
         CHECK(sh_cache_sweep(0, NULL, 0, &st));
         CHECK(st.units_removed == 0 && st.served_removed == 0);   /* both compositions are some kept map's */
-        /* Add to my mods: the played map's row staged as a mod folder of copies, its author text named "(my copy)" with
-         * no builder block; refused for a row no map has, a unit that spells its namespace, or a unit without its files. */
-        {
-            sh_cache_copy copy;
-            char *why = NULL, staged_dir[MAX_PATH * 2];
-            /* The crates' binaries spell their namespace: staged as they are; serving maps it. */
-            CHECK(sh_cache_stage_copy(chash, &copy, &why) == 1 && !why && copy.objects == 2 &&
-                  !strcmp(copy.name, "Crates and barrels (my copy)") && !strcmp(copy.salt, SALT));
-            if (copy.dir) {
-                char *bin;
-                size_t blen = 0, bi;
-                int spells = 0;
-                _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\meshes\\models\\crate.bmodel", copy.dir);
-                bin = (char *)sh_mb_read_file(path, 1u << 20, &blen);
-                for (bi = 0; bin && bi + 14 <= blen && !spells; bi++) spells = !memcmp(bin + bi, "mods/" SALT "/", 14);
-                CHECK(spells && links_of(path) == 1);
-                free(bin);
-            }
-            sh_cache_copy_free(&copy);
-            /* A unit of text only: staged as copies, never links to the cache's blobs. */
-            {
-                static const char decl[] = "{\r\n\tinherit = \"snapmaps/unknown\";\r\n}";
-                char sha[65], man[600], mh[65], src[MAX_PATH * 2], *mtext;
-                const char *roots[1], *units[1];
-                sh_modmanifest_row pr;
-                sh_modmanifest_list one_more;
-                FILE *f = NULL;
-                size_t mlen = 0;
-                int ml;
-                sh_mb_sha256_hex(decl, sizeof decl - 1, sha);
-                _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\plain-src.decl", top);
-                write_file(src, decl, sizeof decl - 1);
-                CHECK(sh_cache_put_blob(src, sha, sizeof decl - 1));
-                ml = _snprintf_s(man, sizeof man, _TRUNCATE, "{\"files\":[{\"path\":\"entities/plain.decl\",\"sha256\":\"%s\","
-                                 "\"size\":%u}],\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
-                                 "\"name\":\"entities/plain\"}}", sha, (unsigned)(sizeof decl - 1));
-                sh_mb_sha256_hex(man, (size_t)ml, mh);
-                CHECK(sh_cache_put_manifest(mh, man, (size_t)ml));
-                memset(&pr, 0, sizeof pr);
-                strcpy_s(pr.salt, sizeof pr.salt, "pl4inpk1");
-                roots[0] = "entities/plain"; units[0] = mh;
-                CHECK(sh_modmanifest_row_pin(&pr, roots, units, 1) && sh_modmanifest_row_set_name(&pr, "Plain Pack"));
-                memset(&one_more, 0, sizeof one_more);
-                CHECK(sh_modmanifest_list_add(&one_more, &pr));
-                mtext = sh_modmanifest_write(body, strlen(body), &one_more, &mlen, err, sizeof err);
-                _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\pppp_qqqq_map.decl", saved);
-                if (mtext && !fopen_s(&f, path, "wb") && f) { fwrite(mtext, 1, mlen, f); fclose(f); }
-                free(mtext);
-                CHECK(sh_cache_stage_copy(pr.build, &copy, &why) == 1 && !why);
-                CHECK(copy.dir && copy.objects == 1 && !strcmp(copy.salt, "pl4inpk1") && !strcmp(copy.name, "Plain Pack (my copy)"));
-                CHECK(copy.modjson && strstr(copy.modjson, "\"Plain Pack (my copy)\"") && !strstr(copy.modjson, "snapmap-plus"));
-                if (copy.dir) {
-                    _snprintf_s(staged_dir, sizeof staged_dir, _TRUNCATE, "%s\\entities\\plain.decl", copy.dir);
-                    CHECK(mt_exists(staged_dir) && links_of(staged_dir) == 1);
-                    strcpy_s(staged_dir, sizeof staged_dir, copy.dir);
-                }
-                sh_cache_copy_free(&copy);
-                CHECK(!mt_exists(staged_dir) && !copy.dir);
-                CHECK(DeleteFileA(path));
-                sh_modmanifest_list_free(&one_more);
-                sh_modmanifest_row_free(&pr);
-            }
-            CHECK(sh_cache_stage_copy("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", &copy, &why) == 0 && why &&
-                  !strcmp(why, "No map on this computer uses this mod any more; press Refresh."));
-            free(why);
-            why = NULL;
-            {
-                static const char spelled[] = "{\"files\":[],\"format\":2,\"game\":[],\"mod\":{\"requirements\":"
-                                              "{\"cvars\":{\"g_useResourceBlackList\":0}}},\"root\":{\"kind\":\"entity\","
-                                              "\"name\":\"entities/spelt\"},\"spelled\":\"" SALT "\"}";
-                static const char lacking[] = "{\"files\":[{\"path\":\"entities/gone.decl\",\"sha256\":"
-                                              "\"0000000000000000000000000000000000000000000000000000000000000001\",\"size\":7}],"
-                                              "\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\",\"name\":\"entities/gone\"}}";
-                char uh[65], lh[65], *mtext;
-                const char *roots[1], *units[1];
-                sh_modmanifest_row sr, lr;
-                sh_modmanifest_list two;
-                FILE *f = NULL;
-                size_t mlen = 0;
-                sh_mb_sha256_hex(spelled, sizeof spelled - 1, uh);
-                sh_mb_sha256_hex(lacking, sizeof lacking - 1, lh);
-                CHECK(sh_cache_put_manifest(uh, spelled, sizeof spelled - 1) && sh_cache_put_manifest(lh, lacking, sizeof lacking - 1));
-                memset(&sr, 0, sizeof sr);
-                memset(&lr, 0, sizeof lr);
-                strcpy_s(sr.salt, sizeof sr.salt, SALT2);
-                strcpy_s(lr.salt, sizeof lr.salt, "zx9lack1");
-                roots[0] = "entities/spelt"; units[0] = uh;
-                CHECK(sh_modmanifest_row_pin(&sr, roots, units, 1) && sh_modmanifest_row_set_name(&sr, "Spelt"));
-                roots[0] = "entities/gone"; units[0] = lh;
-                CHECK(sh_modmanifest_row_pin(&lr, roots, units, 1) && sh_modmanifest_row_set_name(&lr, "Gone Pack"));
-                memset(&two, 0, sizeof two);
-                CHECK(sh_modmanifest_list_add(&two, &sr) && sh_modmanifest_list_add(&two, &lr));
-                mtext = sh_modmanifest_write(body, strlen(body), &two, &mlen, err, sizeof err);
-                CHECK(mtext != NULL);
-                _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\gggg_hhhh_map.decl", saved);
-                if (mtext && !fopen_s(&f, path, "wb") && f) { fwrite(mtext, 1, mlen, f); fclose(f); }
-                free(mtext);
-                CHECK(sh_cache_stage_copy(sr.build, &copy, &why) == 1 && !why);   /* a unit that spells copies too */
-                sh_cache_copy_free(&copy);
-                CHECK(sh_cache_stage_copy(lr.build, &copy, &why) == 0 && why &&
-                      !strcmp(why, "Gone Pack cannot be copied: some of its content is not on this computer. Play the map once "
-                                   "online, then try again."));
-                free(why);
-                why = NULL;
-                CHECK(DeleteFileA(path));
-                sh_modmanifest_list_free(&two);
-                sh_modmanifest_row_free(&sr);
-                sh_modmanifest_row_free(&lr);
-            }
-        }
         CHECK(sh_cache_unit_state(barrel.hash, NULL, NULL, NULL) == 1);
         t = sh_cache_storage_line();
         CHECK(t && !strncmp(t, "Map content: ", 13) && strstr(t, "for 2 maps."));
@@ -2005,14 +1895,12 @@ static void report_map(const char *dir, const char *leaf, const char *const *has
 static void test_partly_cached_unit(const char *mods, const char *played, const char *first_sha)
 {
     char second[2049], sha[65], hash[65], pin[65], manifest[600];
-    char local[MAX_PATH*2], output[MAX_PATH*3], copy_sha[65], *blob_path, *why = NULL;
-    unsigned long long size = 0;
+    char local[MAX_PATH*2], *blob_path, *why = NULL;
     const char *units[] = {hash};
     int damaged = 0;
     size_t len;
     report_result r;
     sh_mb_bundle built;
-    sh_cache_copy copy;
 
     memset(second, ' ', sizeof second - 1);
     memcpy(second, "-- second script\n", 17);
@@ -2026,8 +1914,6 @@ static void test_partly_cached_unit(const char *mods, const char *played, const 
     report_map(played, "aaaa_revision1_map.decl", units, 1, pin);
     check_report(&r, 1, 1, 1);
     CHECK(!r.tokens[0][0] && strstr(r.lines[0], "Some content is missing"));
-    CHECK(!sh_cache_stage_copy(pin, &copy, &why) && why && !copy.dir);
-    free(why); why = NULL;
 
     CHECK(sh_cache_import_blob(sha, second, sizeof second - 1, &damaged));
     check_report(&r, 1, 1, 3);
@@ -2050,25 +1936,17 @@ static void test_partly_cached_unit(const char *mods, const char *played, const 
     sh_cache_local_changed();
     check_report(&r, 1, 1, 1);
     CHECK(!strcmp(r.tokens[0], pin));
-    CHECK(sh_cache_stage_copy(pin, &copy, &why) && !why && copy.dir);
-    if (copy.dir) {
-        snprintf(output, sizeof output, "%s\\scripts\\second.lua", copy.dir);
-        CHECK(sh_mb_sha256_file(output, &size, copy_sha) && size == sizeof second - 1 && !strcmp(copy_sha, sha));
-    }
-    sh_cache_copy_free(&copy);
-    free(why);
 }
 
 static void test_local_content_report(const char *top)
 {
     char dir[MAX_PATH*2], mods[MAX_PATH*2], saves[MAX_PATH*2], saved[MAX_PATH*2], played[MAX_PATH*2];
-    char blob[1024], digest[65], manifest[600], unit[65], empty_hash[65], pin[65], *why = NULL;
+    char blob[1024], digest[65], manifest[600], unit[65], empty_hash[65], pin[65];
     const char nil[] = "{\"format\":2,\"files\":[],\"mod\":{},\"game\":[]}";
     const char *hashes[2] = {unit, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     size_t len;
     int damaged = 0;
     report_result r;
-    sh_cache_copy copy;
     snprintf(dir, sizeof dir, "%s\\report", top);
     snprintf(mods, sizeof mods, "%s\\mods", dir);
     snprintf(saves, sizeof saves, "%s\\saves", dir);
@@ -2099,8 +1977,6 @@ static void test_local_content_report(const char *top)
     check_report(&r, 0, 0, 0);
     CHECK(sh_cache_put_manifest(unit, manifest, len));
     check_report(&r, 0, 0, 0);
-    CHECK(!sh_cache_stage_copy(pin, &copy, &why) && why && !copy.dir);
-    free(why); why = NULL;
 
     CHECK(sh_cache_import_blob(digest, blob, sizeof blob, &damaged));
     test_partly_cached_unit(mods, played, digest);
@@ -2108,21 +1984,10 @@ static void test_local_content_report(const char *top)
     report_map(played, "aaaa_revision2_map.decl", hashes, 1, NULL);
     check_report(&r, 1, 1, 1);
     CHECK(!strstr(r.lines[0], "shared") && strstr(r.lines[0], "1 object, 1 KB.") && !strcmp(r.tokens[0], pin));
-    CHECK(sh_cache_stage_copy(pin, &copy, &why) && !why && copy.dir);
-    if (copy.dir) {
-        char path[MAX_PATH*3];
-        snprintf(path, sizeof path, "%s\\scripts\\first.lua", copy.dir);
-        CHECK(mt_exists(path) && links_of(path) == 1);
-        snprintf(path, sizeof path, "%s\\scripts\\second.lua", copy.dir);
-        CHECK(mt_exists(path) && links_of(path) == 1);
-    }
-    sh_cache_copy_free(&copy);
 
     report_map(saved, "aaaa_revision3_map.decl", hashes, 2, pin);
     check_report(&r, 1, 2, 1);
     CHECK(!r.tokens[0][0] && strstr(r.lines[0], "Some content is missing") && !strstr(r.lines[0], "shared"));
-    CHECK(!sh_cache_stage_copy(pin, &copy, &why) && why && !copy.dir);
-    free(why); why = NULL;
 
     report_map(played, "bbbb_revision1_map.decl", hashes, 1, NULL);
     check_report(&r, 2, 3, 1);
@@ -2134,8 +1999,6 @@ static void test_local_content_report(const char *top)
     report_map(played, "cccc_revision1_map.decl", hashes, 1, pin);
     check_report(&r, 3, 4, 1);
     CHECK(strstr(r.lines[3], "no editable content") && !r.tokens[3][0]);
-    CHECK(!sh_cache_stage_copy(pin, &copy, &why) && why && strstr(why, "no editable content") && !copy.dir);
-    free(why);
     hashes[0] = unit;
     report_map(saved, "source_revision1_map.decl", hashes, 1, NULL);
     check_report(&r, 4, 5, 1);
@@ -2785,17 +2648,18 @@ static void test_audit_regressions(const char *top)
             CHECK(check != NULL && !strcmp(check, good));
             free(check);
         }
-        /* #103 #4: mc_rmtree must NOT strip FILE_ATTRIBUTE_READONLY from shared hardlinked cache blobs. */
+        /* #103 #4: mc_rmtree (via sweep of an unreferenced served composition) must NOT strip FILE_ATTRIBUTE_READONLY
+         * from shared hardlinked cache blobs. */
         if (bp) {
-            char linkdir[MAX_PATH * 2], linkfile[MAX_PATH * 2];
-            sh_cache_copy fake_copy;
-            _snprintf_s(linkdir, sizeof linkdir, _TRUNCATE, "%s\\hl-rm", root);
+            char sroot[MAX_PATH * 2], linkdir[MAX_PATH * 2], linkfile[MAX_PATH * 2];
+            sh_cache_sweep_stats rst;
+            _snprintf_s(sroot, sizeof sroot, _TRUNCATE, "%s\\cache\\content\\served", root);
+            _snprintf_s(linkdir, sizeof linkdir, _TRUNCATE,
+                        "%s\\eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", sroot);
             _snprintf_s(linkfile, sizeof linkfile, _TRUNCATE, "%s\\linked.bin", linkdir);
-            CreateDirectoryA(linkdir, NULL);
+            mt_mkdirs_for(linkfile);
             if (CreateHardLinkA(linkfile, bp, NULL)) {
-                memset(&fake_copy, 0, sizeof fake_copy);
-                fake_copy.dir = sh_text(linkdir);
-                sh_cache_copy_free(&fake_copy);
+                CHECK(sh_cache_sweep(1, NULL, 0, &rst));
                 CHECK(!mt_exists(linkdir));
                 CHECK((GetFileAttributesA(bp) & FILE_ATTRIBUTE_READONLY) != 0);
             }
@@ -3876,17 +3740,12 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     CHECK(sh_cache_composed(r_barrel.build, &complete) && complete);
     CHECK(sh_cache_composed(r_support.build, &complete) && complete);
 
-    /* sh_cache_report & sh_cache_stage_copy see all 3 migrated maps without double-counting .local pointer JSON. */
+    /* sh_cache_report sees all 3 migrated maps without double-counting .local pointer JSON. */
     {
         mig_report_ctx rc = {0};
-        sh_cache_copy copy = {0};
         CHECK(sh_cache_report(mig_report_line, &rc) >= 3);
         CHECK(rc.crate_rows == 1 && rc.barrel_rows == 1 && rc.support_rows == 1);
         CHECK(strstr(rc.storage, "for 3 maps.") != NULL);
-        CHECK(sh_cache_stage_copy(r_crate.build, &copy, &why) == 1);
-        free(why);
-        why = NULL;
-        sh_cache_copy_free(&copy);
     }
 
     /* 2a. Tier 0B derives support + map + rule/hard + object manifests offline from built mods\ folder (0 HTTP). */
@@ -4025,6 +3884,75 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     sh_mb_free(&b);
 }
 
+static void test_sweep_format2_and_slot_precedence(const char *top)
+{
+    char dir[MAX_PATH * 2], mods[MAX_PATH * 2], saves[MAX_PATH * 2], saved[MAX_PATH * 2], played[MAX_PATH * 2];
+    char f2_unit[65], orphan_unit[65], staged_unit[65], f2_map[512], bad_path[MAX_PATH * 2];
+    static const char m_f2[] = "{\"format\":2,\"files\":[],\"mod\":{},\"game\":[],\"root\":{\"kind\":\"entity\",\"name\":\"entities/a\"}}";
+    static const char m_orphan[] = "{\"format\":2,\"files\":[],\"mod\":{},\"game\":[],\"root\":{\"kind\":\"entity\",\"name\":\"entities/b\"}}";
+    static const char m_staged[] = "{\"format\":2,\"files\":[],\"mod\":{},\"game\":[],\"root\":{\"kind\":\"entity\",\"name\":\"entities/c\"}}";
+    const char *staged_hashes[1] = { staged_unit };
+    sh_cache_sweep_stats st;
+
+    printf("-- sweep: format-2 maps do not block sweeps while keeping quoted units, and local slots supersede saved-maps staging\n");
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\f2_sweep", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\mods", dir);
+    _snprintf_s(saves, sizeof saves, _TRUNCATE, "%s\\saves", dir);
+    _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\saved", dir);
+    _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\played", dir);
+    CreateDirectoryA(dir, NULL);
+    CreateDirectoryA(mods, NULL);
+    CreateDirectoryA(saves, NULL);
+    CreateDirectoryA(saved, NULL);
+    CreateDirectoryA(played, NULL);
+
+    sh_cache_set_mods_root(mods);
+    sh_cache_set_map_folders(saved, played);
+    sh_saved_maps_set_root(saves);
+    sh_modmanifest_reset();
+
+    sh_mb_sha256_hex(m_f2, sizeof m_f2 - 1, f2_unit);
+    sh_mb_sha256_hex(m_orphan, sizeof m_orphan - 1, orphan_unit);
+    sh_mb_sha256_hex(m_staged, sizeof m_staged - 1, staged_unit);
+    CHECK(sh_cache_put_manifest(f2_unit, m_f2, sizeof m_f2 - 1));
+    CHECK(sh_cache_put_manifest(orphan_unit, m_orphan, sizeof m_orphan - 1));
+    CHECK(sh_cache_put_manifest(staged_unit, m_staged, sizeof m_staged - 1));
+
+    /* Format-2 map in saved-maps referencing f2_unit, plus a format-2 settings-only map in savegame.user. */
+    {
+        static const char f2_slot[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":2,\"settings\":{\"render\":\"1;0\"}}}";
+        _snprintf_s(f2_map, sizeof f2_map, _TRUNCATE,
+                    "{\"entities\":[],\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"abcd1234@x\",\"units\":[\"%s\"]}]}}",
+                    f2_unit);
+        mt_write(saved, "f2item_1_map.decl", f2_map);
+        write_slot(saves, "11112222333344445555", "", f2_slot, sizeof f2_slot - 1);
+    }
+
+    /* Publish-upload staging copy in saved-maps pinned to staged_unit, superseded by unpinned signed local slot. */
+    report_map(saved, "6b117e7a04debf3997ee6f86_1_map.decl", staged_hashes, 1, NULL);
+    write_slot(saves, "7955B7A4309C41F3818A", "6b117e7a04debf3997ee6f86", "{\"entities\":[]}", 15);
+
+    memset(&st, 0, sizeof st);
+    CHECK(sh_cache_sweep(1, NULL, 0, &st));
+    CHECK(st.unreadable == 0);
+    CHECK(sh_cache_unit_state(f2_unit, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_unit_state(orphan_unit, NULL, NULL, NULL) == -1);
+    CHECK(sh_cache_unit_state(staged_unit, NULL, NULL, NULL) == -1);
+
+    /* Genuine structural corruption in snapmap-plus still counts as unreadable and blocks removal. */
+    CHECK(sh_cache_put_manifest(orphan_unit, m_orphan, sizeof m_orphan - 1));
+    _snprintf_s(bad_path, sizeof bad_path, _TRUNCATE, "%s\\corrupt_1_map.decl", saved);
+    mt_write(saved, "corrupt_1_map.decl", "{\"entities\":[],\"snapmap-plus\":\"not-an-object\"}");
+    memset(&st, 0, sizeof st);
+    CHECK(sh_cache_sweep(1, NULL, 0, &st) && st.unreadable == 1 && st.units_removed == 0);
+    CHECK(sh_cache_unit_state(orphan_unit, NULL, NULL, NULL) == 1);
+    DeleteFileA(bad_path);
+
+    sh_saved_maps_set_root(NULL);
+    sh_cache_set_map_folders(NULL, NULL);
+    sh_cache_set_mods_root(NULL);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -4062,6 +3990,7 @@ int main(void)
     test_audit_regressions(top);
     test_dedup_and_resilience(top);
     test_migration_sweep_recovery_and_empty_view(top);
+    test_sweep_format2_and_slot_precedence(top);
     (void)g_current_rows;
     mt_remove_tree(top);
     if (failures) { fprintf(stderr, "modcache_test: %d check(s) failed\n", failures); return 1; }

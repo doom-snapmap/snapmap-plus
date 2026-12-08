@@ -221,6 +221,7 @@ void sh_modpublish_test_set_rows_for(int (*fn)(const char *const *names, size_t 
 size_t sh_modpublish_test_context_units(void);    /* the units the feed post would claim */
 int  sh_modpublish_test_background_busy(void);    /* queued or running background jobs */
 void sh_modpublish_test_set_cache_root(const char *root);
+void sh_modpublish_test_set_saved_root(const char *root);
 int  sh_modpublish_test_delete_checks(void);      /* delete checks waiting for an answer */
 void sh_modpublish_test_age_delete_checks(unsigned long long ms);   /* make them older */
 void sh_modpublish_test_set_link_min_age(long long seconds);        /* default 3600 */
