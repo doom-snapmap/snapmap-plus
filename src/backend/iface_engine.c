@@ -966,15 +966,6 @@ static char *slot_get_displayname(sh_iface *self, int id)
     return ie_owned_bytes(data, len);
 }
 
-static void *g_prev_inherit_defsub = NULL;
-static char g_prev_inherit_name[256];
-
-static void ie_clear_prev_inherit(void)
-{
-    g_prev_inherit_defsub = NULL;
-    g_prev_inherit_name[0] = '\0';
-}
-
 static void ie_read_defsub_inherit(const void *defsub, char *out, size_t cap)
 {
     const char *p = NULL;
@@ -1042,6 +1033,19 @@ static char *slot_get_declsource(sh_iface *self, int id)
 }
 
 
+/* 0 only when `cls` is known not to derive from the class `inh` gives its entities, which the engine's
+ * entityDef parse throws on; that class is written to `base`. A pair whose types cannot be read passes. */
+int sh_iface_pair_derives(const char *cls, const char *inh, char *base, size_t cap)
+{
+    const char *y;
+    if (base && cap) base[0] = '\0';
+    if (!cls || !cls[0] || !inh || !inh[0] || !base || !cap) return 1;
+    y = sh_typeinfo_inherit_base(inh, base, cap);
+    if (!y || !y[0]) { base[0] = '\0'; return 1; }
+    if (y != base) strcpy_s(base, cap, y);
+    return !strcmp(cls, base) || sh_typeinfo_class_derives(cls, base) != 0;
+}
+
 /* Reject known fatal class/inherit derivation mismatches before engine parsing and tell the player; null/empty
  * arguments keep the live values and a pair whose types cannot be read passes. Callable from any thread. */
 int sh_iface_class_inherit_ok(int id, const char *newClass, const char *newInherit)
@@ -1062,10 +1066,8 @@ int sh_iface_class_inherit_ok(int id, const char *newClass, const char *newInher
     }
     if (!cls || !inh) return 1;                       /* can't determine the resulting pair -> fail-open */
     char ybuf[256];
-    const char *Y = sh_typeinfo_inherit_base(inh, ybuf, sizeof ybuf);
-    if (!Y || !Y[0]) return 1;
-    if (strcmp(cls, Y) == 0) return 1;
-    if (sh_typeinfo_class_derives(cls, Y) == 0) {     /* Known incompatible pair. */
+    const char *Y = ybuf;
+    if (!sh_iface_pair_derives(cls, inh, ybuf, sizeof ybuf)) {     /* Known incompatible pair. */
         char msg[360];
         _snprintf_s(msg, sizeof msg, _TRUNCATE,
             "IFACE: class/inherit change REJECTED -- class '%s' does not derive from inherit '%s's base "
@@ -1080,108 +1082,6 @@ int sh_iface_class_inherit_ok(int id, const char *newClass, const char *newInher
     return 1;
 }
 
-static void slot_set_classname(sh_iface *self, int id, const char *cstr)
-{
-    (void)self;
-    if (!g_idstr_assign || !cstr || !cstr[0]) return;
-    if (!defsub_for_id(id)) return;
-    if (!sh_iface_class_inherit_ok(id, cstr, NULL)) return;
-    void *defsub = deshare_defsub_for_id(id);
-    if (!defsub) return;
-    __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, cstr); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {}
-    sh_apply_engine_refresh_entity(id);
-}
-
-
-static void ie_sync_edited_inherit(int id, const void *defsub, const char *new_inh)
-{
-    char cls[256] = "";
-    const void *sedef;
-    void *ent;
-    if (!new_inh || !new_inh[0]) return;
-    __try {
-        const char *p = defsub ? *(const char * const *)((const uint8_t *)defsub + DEFSUB_CLASS_OFF) : NULL;
-        if (p && p[0]) lstrcpynA(cls, p, (int)sizeof cls);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { cls[0] = '\0'; }
-    /* Activate any newly referenced Campaign/MP stock closure before g_decl_rebuild or visual refresh runs. */
-    (void)sh_modscope_refresh("entity edit");
-    sh_modserve_ensure_direct_actor(cls[0] ? cls : NULL, new_inh);
-    sedef = sh_modserve_find_actor_sedef(new_inh);
-    if (sedef) {
-        ent = deshare_entity_for_id(id);
-        if (ent) {
-            __try { *(const void **)((uint8_t *)ent + ENT_DECL_OFF) = sedef; }
-            __except (EXCEPTION_EXECUTE_HANDLER) {}
-        }
-    }
-}
-
-static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
-{
-    char old_inh[256];
-    int wrote = 0;
-    (void)self;
-    if (!g_idstr_assign || !cstr || !cstr[0]) return;
-    if (!defsub_for_id(id)) return;
-    if (!sh_iface_class_inherit_ok(id, NULL, cstr)) return;
-    void *defsub = deshare_defsub_for_id(id);
-    if (!defsub) return;
-    ie_read_defsub_inherit(defsub, old_inh, sizeof old_inh);
-    ie_clear_prev_inherit();
-    sh_apply_engine_note_edit();
-    __try {
-        g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, cstr);
-        wrote = 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        wrote = 0;
-    }
-    if (wrote && old_inh[0] && strcmp(old_inh, cstr) != 0) {
-        g_prev_inherit_defsub = defsub;
-        lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
-    }
-    if (wrote) ie_sync_edited_inherit(id, defsub, cstr);
-    sh_apply_engine_refresh_entity(id);
-}
-
-/* Validate the final class/inherit pair once (null/empty leaves a field unchanged), restoring both originals
- * if either write faults. The caller rebuilds only after a complete success. */
-static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, const char *inh)
-{
-    char old_inh[256];
-    (void)self;
-    if (!g_idstr_assign) return 0;
-    if (!defsub_for_id(id)) return 0;
-    const char *c = (cls && cls[0]) ? cls : NULL;
-    const char *h = (inh && inh[0]) ? inh : NULL;
-    if (!c && !h) return 0;
-    if (!sh_iface_class_inherit_ok(id, c, h)) return 0;
-    void *defsub = deshare_defsub_for_id(id);
-    if (!defsub) return 0;
-    old_inh[0] = '\0';
-    if (h) {
-        ie_read_defsub_inherit(defsub, old_inh, sizeof old_inh);
-        ie_clear_prev_inherit();
-    }
-    int result = sh_edit_pair_apply((uint8_t *)defsub + DEFSUB_CLASS_OFF,
-                                    (uint8_t *)defsub + DEFSUB_INHERIT_OFF,
-                                    c, h, g_idstr_assign);
-    if (result == SH_EDIT_PAIR_PARTIAL) {
-        backend_log("IFACE: class/inherit update faulted and rollback failed");
-        slot_toast(NULL, "Entity edit",
-                   "Changing the class and inherit failed partway and could not be undone; check the entity "
-                   "before editing it again.");
-    } else if (result == 1) {
-        if (h && old_inh[0] && strcmp(old_inh, h) != 0) {
-            g_prev_inherit_defsub = defsub;
-            lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
-        }
-        if (h) ie_sync_edited_inherit(id, defsub, h);
-        sh_apply_engine_refresh_entity(id);
-    }
-    return result;
-}
-
 /* Assign the full display-name idStr through IdStrAssignCStr; empty names are allowed. */
 static void slot_set_displayname(sh_iface *self, int id, const char *cstr)
 {
@@ -1193,49 +1093,216 @@ static void slot_set_displayname(sh_iface *self, int id, const char *cstr)
     __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
-/* Rebuild canonical source headers from the current class/inherit and own-state delta body. */
-static void slot_rebuild_declsource(sh_iface *self, int id, const char *cstr)
+/* ---- One Entity State edit (entity_state.h): the engine's side of each step ---------------------------- */
+
+static int es_read_pair(void *ctx, int id, char *cls, char *inh, size_t cap)
+{
+    void *defsub = defsub_for_id(id);
+    int ok = 0;
+    (void)ctx;
+    cls[0] = inh[0] = '\0';
+    if (!defsub) return 0;
+    __try {
+        const char *c = *(const char * const *)((const uint8_t *)defsub + DEFSUB_CLASS_OFF);
+        const char *h = *(const char * const *)((const uint8_t *)defsub + DEFSUB_INHERIT_OFF);
+        ok = (!c || strlen(c) < cap) && (!h || strlen(h) < cap);
+        if (ok && c) strcpy_s(cls, cap, c);
+        if (ok && h) strcpy_s(inh, cap, h);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
+    if (!ok) cls[0] = inh[0] = '\0';
+    return ok;
+}
+
+static int es_pair_ok(void *ctx, int id, const char *cls, const char *inh)
+{
+    (void)ctx;
+    return sh_iface_class_inherit_ok(id, cls, inh);
+}
+
+static int es_write_pair(void *ctx, int id, const char *cls, const char *inh)
+{
+    void *defsub;
+    int result;
+    (void)ctx;
+    if (!g_idstr_assign || !(defsub = deshare_defsub_for_id(id))) return SH_EDIT_PAIR_REFUSED;
+    sh_apply_engine_note_edit();
+    result = sh_edit_pair_apply((uint8_t *)defsub + DEFSUB_CLASS_OFF, (uint8_t *)defsub + DEFSUB_INHERIT_OFF,
+                                cls, inh, g_idstr_assign);
+    if (result == SH_EDIT_PAIR_PARTIAL) {
+        backend_log("IFACE: class/inherit update faulted and rollback failed");
+        slot_toast(NULL, "Entity edit",
+                   "Changing the class and inherit failed partway and could not be undone; check the entity "
+                   "before editing it again.");
+    }
+    return result;
+}
+
+/* A Campaign or Multiplayer definition the map names for the first time is registered here, before the
+ * rebuild parses the body under it and before anything draws the entity. */
+static void es_activate(void *ctx, int id)
+{
+    (void)ctx; (void)id;
+    (void)sh_modscope_refresh("entity edit");
+}
+
+static const void *es_row_for(void *ctx, int id, const char *cls, const char *inh)
+{
+    (void)ctx; (void)id;
+    if (!inh || !inh[0]) return NULL;
+    sh_modserve_ensure_direct_actor(cls && cls[0] ? cls : NULL, inh);
+    return sh_modserve_find_actor_sedef(inh);
+}
+
+static void es_no_row(void *ctx, int id, const char *inh)
+{
+    char msg[400];
+    (void)ctx;
+    _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                "IFACE: inherit change REFUSED -- id=%d: no editor row serves '%s' and none could be made; "
+                "the previous class and inherit were put back.", id, inh);
+    backend_log(msg);
+    _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                "Inherit %s cannot be placed in a map: the editor has no entry for it and could not make one. "
+                "Nothing was changed.", inh);
+    slot_toast(NULL, "Entity edit", msg);
+}
+
+static char *es_current_text(void *ctx, int id)
+{
+    (void)ctx;
+    return slot_get_declsource(NULL, id);
+}
+
+/* The entity's own body under new_inh: what it keeps of `text` once the leaves it would inherit anyway are
+ * dropped (sh_decl_text_rebase decides what a move away from old_inh keeps). NULL keeps `text` as given. */
+static char *es_own_text(void *ctx, int id, const char *text, const char *old_inh, const char *new_inh)
+{
+    const size_t pcap = 4u * 1024u * 1024u;
+    size_t len = strlen(text), cap = len * 2u + 64u, plen = 0, nlen = 0, olen = 0;
+    char *prev = NULL, *next = NULL, *own = NULL;
+    (void)ctx; (void)id;
+    if (!len) return NULL;
+    own = (char *)HeapAlloc(GetProcessHeap(), 0, cap);
+    next = (char *)malloc(pcap);
+    if (old_inh && old_inh[0]) prev = (char *)malloc(pcap);
+    if (own && next) {
+        if (new_inh && new_inh[0]) nlen = sh_typeinfo_inherit_text(new_inh, next, pcap);
+        if (prev) plen = sh_typeinfo_inherit_text(old_inh, prev, pcap);
+        if (!sh_decl_text_rebase((const unsigned char *)text, len, (const unsigned char *)prev, plen,
+                                 (const unsigned char *)next, nlen, own, cap, &olen)) {
+            HeapFree(GetProcessHeap(), 0, own);
+            own = NULL;
+        }
+    } else if (own) {
+        HeapFree(GetProcessHeap(), 0, own);
+        own = NULL;
+    }
+    free(prev);
+    free(next);
+    return own;
+}
+
+static void es_release(void *ctx, char *text)
+{
+    (void)ctx;
+    sh_iface_text_free(text);
+}
+
+static int es_rebuild(void *ctx, int id, const char *own)
 {
     sh_process_heap_scope scope;
-    size_t src_len, cap;
-    char *buf;
-    int heap_pushed;
-    (void)self;
-    if (!g_decl_rebuild || !cstr) return;
-    void *defsub = deshare_defsub_for_id(id);
-    if (!defsub) return;
-    src_len = strlen(cstr);
-    cap = src_len * 2u + 64u;
-    if (cap < 32u) cap = 32u;
-    buf = (char *)malloc(cap);
-    if (buf) {
-        memcpy(buf, cstr, src_len + 1u);
-        if (g_prev_inherit_defsub == defsub && g_prev_inherit_name[0]) {
-            ie_strip_against_inherit_name(g_prev_inherit_name, buf, cap);
-            ie_clear_prev_inherit();
-        }
-        if (cap - 1u <= (size_t)INT_MAX)
-            sh_iface_declsource_own_state(defsub, buf, (int)(cap - 1u));
-        else
-            sh_iface_declsource_own_state(defsub, buf, (int)strlen(buf));
-    } else if (g_prev_inherit_defsub == defsub) {
-        ie_clear_prev_inherit();
-    }
+    void *defsub;
+    int heap_pushed, ok = 0;
+    (void)ctx;
+    if (!g_decl_rebuild || !(defsub = deshare_defsub_for_id(id))) return 0;
     sh_apply_engine_note_edit();
     heap_pushed = sh_process_heap_enter(&g_mods_heap, &scope);
     __try {
         __try {
-            g_decl_rebuild(defsub, buf ? buf : cstr, 1);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            g_decl_rebuild(defsub, own, 1);
+            ok = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
     } __finally {
         if (heap_pushed && !sh_process_heap_leave(&scope))
             backend_log("IFACE: process heap scope could not be restored");
     }
-    free(buf);
+    if (!ok) backend_log("IFACE: the engine faulted rebuilding an entity's definition; its text is unchanged");
+    return ok;
+}
+
+static void es_bind_row(void *ctx, int id, const void *row)
+{
+    void *ent = deshare_entity_for_id(id);
+    (void)ctx;
+    if (!ent) return;
+    __try { *(const void **)((uint8_t *)ent + ENT_DECL_OFF) = row; }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+static void es_set_displayname(void *ctx, int id, const char *name)
+{
+    (void)ctx;
+    slot_set_displayname(NULL, id, name);
+}
+
+static void es_commit(void *ctx, int id)
+{
+    (void)ctx;
     (void)sh_editor_commit_entity_edit("Entity edit");
     (void)sh_modscope_refresh("entity edit");
     sh_apply_engine_nav_decl_rewritten(id);
+}
+
+static void es_refresh(void *ctx, int id)
+{
+    (void)ctx;
     sh_apply_engine_refresh_entity(id);
+}
+
+static const sh_entity_state_ops g_entity_state_ops = {
+    es_read_pair, es_pair_ok, es_write_pair, es_activate, es_row_for, es_no_row, es_current_text,
+    es_own_text, es_release, es_rebuild, es_bind_row, es_set_displayname, es_commit, es_refresh
+};
+
+int sh_iface_entity_pair_begin(int id, const char *cls, const char *inh, sh_entity_state_tx *tx)
+{
+    return sh_entity_state_begin(&g_entity_state_ops, NULL, id, cls, inh, tx);
+}
+
+int sh_iface_entity_pair_settle(int id, const sh_entity_state_tx *tx)
+{
+    return sh_entity_state_settle(&g_entity_state_ops, NULL, id, tx);
+}
+
+void sh_iface_entity_pair_abort(int id, const sh_entity_state_tx *tx)
+{
+    sh_entity_state_abort(&g_entity_state_ops, NULL, id, tx);
+}
+
+static int slot_apply_entity_state(sh_iface *self, int id, const sh_entity_state_edit *edit)
+{
+    (void)self;
+    if (!edit || !defsub_for_id(id)) return SH_EDIT_PAIR_REFUSED;
+    return sh_entity_state_apply(&g_entity_state_ops, NULL, id, edit->classname, edit->inherit,
+                                 edit->declsource, edit->displayname);
+}
+
+static void slot_set_classname(sh_iface *self, int id, const char *cstr)
+{
+    sh_entity_state_edit edit = { cstr, NULL, NULL, NULL };
+    if (cstr && cstr[0]) (void)slot_apply_entity_state(self, id, &edit);
+}
+
+static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
+{
+    sh_entity_state_edit edit = { NULL, cstr, NULL, NULL };
+    if (cstr && cstr[0]) (void)slot_apply_entity_state(self, id, &edit);
+}
+
+static void slot_rebuild_declsource(sh_iface *self, int id, const char *cstr)
+{
+    sh_entity_state_edit edit = { NULL, NULL, cstr, NULL };
+    if (cstr) (void)slot_apply_entity_state(self, id, &edit);
 }
 
 /* Batch Delete through DOOM's Delete Selection. Main thread only. */
@@ -1792,7 +1859,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.mods                   = sh_modui_slot;
 
     slots.enum_decls_of_resclass = slot_enum_decls_of_resclass;
-    slots.apply_class_inherit    = slot_apply_class_inherit;
+    slots.apply_entity_state     = slot_apply_entity_state;
     slots.enum_valid_classes     = slot_enum_valid_classes;
     slots.enum_inherits          = slot_enum_inherits;
     slots.id_dev_layer_hidden    = slot_id_dev_layer_hidden;

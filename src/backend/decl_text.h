@@ -16,4 +16,18 @@ int sh_decl_text_own_state(const unsigned char *prepared, size_t prepared_length
                            const unsigned char *inherited, size_t inherited_length,
                            char *out, size_t capacity, size_t *out_length);
 
+/* 1 when `text` holds at least one value inside its top-level `edit` block: a definition that gives the
+ * entities inheriting it state of their own. Malformed or empty text is 0. */
+int sh_decl_text_has_edit_state(const unsigned char *text, size_t length);
+
+/* A placed entity's own text after its inherit moves from the definition whose prepared text is `previous`
+ * to the one whose text is `next` (either may be empty). Moving to a definition with edit state drops the
+ * leaves the entity still shares with `previous`, so the new definition's defaults take their place. Moving
+ * to a definition without edit state detaches the entity: everything it held stays, as its own. Leaves equal
+ * to `next` are then dropped as in sh_decl_text_own_state, whose result rules apply. */
+int sh_decl_text_rebase(const unsigned char *prepared, size_t prepared_length,
+                        const unsigned char *previous, size_t previous_length,
+                        const unsigned char *next, size_t next_length,
+                        char *out, size_t capacity, size_t *out_length);
+
 #endif /* BACKEND_DECL_TEXT_H */

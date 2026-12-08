@@ -185,7 +185,7 @@ void sh_iface_bind_engine_slots(const sh_iface_engine_slots *s)
     g_iface_vtbl_live.resolve_prefab_path      = s->resolve_prefab_path;
 
     g_iface_vtbl_live.enum_decls_of_resclass   = s->enum_decls_of_resclass;
-    g_iface_vtbl_live.apply_class_inherit      = s->apply_class_inherit;
+    g_iface_vtbl_live.apply_entity_state       = s->apply_entity_state;
     g_iface_vtbl_live.enum_valid_classes       = s->enum_valid_classes;
     g_iface_vtbl_live.enum_inherits            = s->enum_inherits;
     g_iface_vtbl_live.id_dev_layer_hidden      = s->id_dev_layer_hidden;

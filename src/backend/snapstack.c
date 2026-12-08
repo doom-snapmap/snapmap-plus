@@ -284,22 +284,13 @@ static char *ic_inherit(sh_iface *iface, int id)
     if (!iface || !iface->vtbl || !iface->vtbl->get_inherit_copy) return NULL;
     return iface->vtbl->get_inherit_copy(iface, id);
 }
-static char *ic_declsource_text(sh_iface *iface, int id)
-{
-    if (!iface || !iface->vtbl || !iface->vtbl->get_declsource_copy) return NULL;
-    return iface->vtbl->get_declsource_copy(iface, id);
-}
-static void ic_rebuild_declsource(sh_iface *iface, int id, const char *src)
-{
-    if (iface && iface->vtbl && iface->vtbl->rebuild_set_declsource)
-        iface->vtbl->rebuild_set_declsource(iface, id, src);
-}
-/* Apply the final pair: 1 applied, 0 refused, -1 slot missing, -2 partial.
- * Only complete success permits a dependent source rebuild. */
+/* One Entity State edit of the pair, the entity's body kept: 1 applied, 0 refused, -1 slot missing,
+ * -2 incomplete after a fault. */
 static int ic_apply_class_inherit(sh_iface *iface, int id, const char *cls, const char *inh)
 {
-    if (!iface || !iface->vtbl || !iface->vtbl->apply_class_inherit) return -1;
-    return iface->vtbl->apply_class_inherit(iface, id, cls, inh);
+    sh_entity_state_edit edit = { cls, inh, NULL, NULL };
+    if (!iface || !iface->vtbl || !iface->vtbl->apply_entity_state) return -1;
+    return iface->vtbl->apply_entity_state(iface, id, &edit);
 }
 /* the id-STRING leaf value (bse/accl/acctargets/mkcmd), owned; decimal fallback if the slot is
  * absent or empty. NULL only when memory runs out. */
@@ -894,9 +885,9 @@ static void h_mkcmd(void *ctx, int argc, const char **argv)
     if (!ok) ic_toast(iface, "SnapStack", "mkcmd: the editor did not accept the command entity; open the map in the editor and try again.");
 }
 
-/* bscls <stack> <class>, bsin <stack> <inherit>, bsincls <stack> <inherit> <class>. Each pair is checked
- * (the engine faults when the class does not derive from the inherit's type), written, then the decl
- * source is rebuilt and the pair written again so appended old source cannot win. */
+/* bscls <stack> <class>, bsin <stack> <inherit>, bsincls <stack> <inherit> <class>. Each entity takes the pair
+ * as one Entity State edit: checked (the engine faults when the class does not derive from the inherit's type),
+ * written, its body rebuilt under the new pair and the entity redrawn once. */
 static void do_class_inherit(sh_iface *iface, const char *op, int argc, const char **argv,
                              const char *cls, const char *inh)
 {
@@ -906,19 +897,9 @@ static void do_class_inherit(sh_iface *iface, const char *op, int argc, const ch
     int n = ss_take(argc, argv, &ids, &stack);
     if (n <= 0) { free(ids); ss_toastf(iface, "%s: no entities on the stack.", op); return; }
     for (int i = 0; i < n; i++) {
-        if (!iface || !iface->vtbl || !iface->vtbl->apply_class_inherit ||
-            !iface->vtbl->get_declsource_copy || !iface->vtbl->rebuild_set_declsource) {
-            refused++;
-            continue;
-        }
         int r = ic_apply_class_inherit(iface, ids[i], cls, inh);
-        if (r == 1) {
-            char *rsrc = ic_declsource_text(iface, ids[i]);
-            ic_rebuild_declsource(iface, ids[i], rsrc ? rsrc : "");
-            ic_free(rsrc);
-            if (ic_apply_class_inherit(iface, ids[i], cls, inh) == 1) completed++;
-            else again++; /* Source rebuild and the first pair already ran. */
-        } else if (r == 0 || r == -1) refused++;
+        if (r == 1) completed++;
+        else if (r == 0 || r == -1) refused++;
         else again++;
     }
     free(ids);

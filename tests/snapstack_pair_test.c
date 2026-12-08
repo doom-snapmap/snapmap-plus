@@ -18,34 +18,21 @@ char *sh_iface_textf(const char *fmt, ...)
 }
 void sh_iface_text_free(void *text) { if (text) HeapFree(GetProcessHeap(), 0, text); }
 
-static int pair_calls[6], rebuild_calls[6], reads[6];
+static int state_calls[6];
 static int toasts, applies, apply_result = 1;
 static unsigned long generation = 7;
 static char message[300];
-static int pair(sh_iface *self, int id, const char *cls, const char *inh)
+/* One call carries the whole edit: the pair, no declaration text, no display name. */
+static int entity_state(sh_iface *self, int id, const sh_entity_state_edit *edit)
 {
     (void)self;
-    assert(!strcmp(cls, "class") && !strcmp(inh, "inherit"));
+    assert(edit && !strcmp(edit->classname, "class") && !strcmp(edit->inherit, "inherit"));
+    assert(!edit->declsource && !edit->displayname);
     assert(id >= 0 && id < 6);
-    int call = pair_calls[id]++;
+    state_calls[id]++;
     if (id == 1) return 0;
     if (id == 2) return -2;
-    if (id == 3 && call == 1) return 0;
-    if (id == 4 && call == 1) return -2;
     return 1;
-}
-static char *source(sh_iface *self, int id)
-{
-    (void)self;
-    assert(id != 1 && id != 2 && pair_calls[id] == 1);
-    reads[id]++;
-    return sh_iface_textf("source");
-}
-static void rebuild(sh_iface *self, int id, const char *text)
-{
-    (void)self;
-    assert(reads[id] == 1 && pair_calls[id] == 1 && !strcmp(text, "source"));
-    rebuild_calls[id]++;
 }
 static void toast(sh_iface *self, const char *title, const char *text)
 {
@@ -66,9 +53,7 @@ int main(void)
     sh_iface iface = {0};
     int ids[] = {0, 1, 2, 3, 4, 5};
     const char *args[] = {"bsincls", "0", "inherit", "class"};
-    table.apply_class_inherit = pair;
-    table.get_declsource_copy = source;
-    table.rebuild_set_declsource = rebuild;
+    table.apply_entity_state = entity_state;
     table.toast = toast;
     table.is_valid_id = valid;
     table.serialize_entity = serialize;
@@ -76,23 +61,16 @@ int main(void)
     iface.vtbl = &table;
     sh_snapstack_push_ids_backend(0, ids, 6);
     h_bsincls(&iface, 4, args);
-    assert(strstr(message, "2 changed, 1 refused, 3 need the command again (of 6 entities)"));
-    assert(pair_calls[0] == 2 && pair_calls[5] == 2);
-    assert(pair_calls[1] == 1 && pair_calls[2] == 1);
-    assert(!reads[1] && !reads[2] && !rebuild_calls[1] && !rebuild_calls[2]);
-    assert(rebuild_calls[0] == 1 && rebuild_calls[3] == 1 && rebuild_calls[4] == 1);
+    /* Exactly one Entity State edit per entity: no second pass, no separate rebuild. */
+    assert(strstr(message, "4 changed, 1 refused, 1 need the command again (of 6 entities)"));
+    for (int i = 0; i < 6; i++) assert(state_calls[i] == 1);
 
-    table.apply_class_inherit = NULL;
+    table.apply_entity_state = NULL;
     sh_snapstack_push_ids_backend(0, ids, 1);
     h_bsincls(&iface, 4, args);
     assert(strstr(message, "0 changed, 1 refused (of 1 entities)"));
-    assert(pair_calls[0] == 2 && rebuild_calls[0] == 1);
-    table.apply_class_inherit = pair;
-    table.rebuild_set_declsource = NULL;
-    sh_snapstack_push_ids_backend(0, ids, 1);
-    h_bsincls(&iface, 4, args);
-    assert(strstr(message, "0 changed, 1 refused (of 1 entities)"));
-    assert(pair_calls[0] == 2 && rebuild_calls[0] == 1);
+    assert(state_calls[0] == 1);
+    table.apply_entity_state = entity_state;
 
     /* A different map empties every stack before anything reads it. */
     sh_snapstack_push_ids_backend(3, ids, 4);

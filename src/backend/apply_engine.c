@@ -46,6 +46,7 @@
 #include "grid_room_native.h"
 #include "engine_build.h"
 #include "prefab_grab.h"
+#include "prefab_pairs.h"
 #include "script/script_api_game.h"
 #include <math.h>
 
@@ -742,40 +743,6 @@ static int ae_deserialize_to_obj(const char *text, void *dstObj, const char *typ
     return ok;
 }
 
-/* Extract a bounded string field from JSON or engine decl text. */
-static int ae_extract_field(const char *text, const char *field, char *buf, size_t cap)
-{
-    if (cap < 2) return 0;
-    buf[0] = '\0';
-    if (!text || !field || !field[0]) return 0;
-    size_t flen = strlen(field);
-    const char *p = text;
-    while ((p = strstr(p, field)) != NULL) {
-        char before = (p == text) ? ' ' : p[-1];
-        char after  = p[flen];
-        int btok = (before==' '||before=='\t'||before=='\n'||before=='\r'||before=='{'||before==','||before=='"');
-        int atok = (after==' '||after=='\t'||after=='='||after==':'||after=='"');
-        if (btok && atok) {
-            const char *sep = p + flen;
-            while (*sep && *sep != '=' && *sep != ':' && *sep != '\n' && *sep != '}') sep++;
-            if (*sep == '=' || *sep == ':') {
-                const char *q1 = strchr(sep, '"');
-                if (q1) {
-                    const char *q2 = strchr(q1 + 1, '"');
-                    if (q2 && (size_t)(q2 - (q1 + 1)) < cap) {
-                        size_t len = (size_t)(q2 - (q1 + 1));
-                        memcpy(buf, q1 + 1, len);
-                        buf[len] = '\0';
-                        if (buf[0]) return 1;
-                    }
-                }
-            }
-        }
-        p += flen;
-    }
-    return 0;
-}
-
 /* Undo snapshots share entity holders by the refcount at holder+0, so a write to a shared holder also rewrites
  * those snapshots. EntityDeshare replaces a shared holder in the array cell with a private copy and returns
  * holder+8. Returns 1 when the cell holds an unshared holder (or the helper is unbound), 0 on failure. */
@@ -1005,13 +972,21 @@ static int ae_apply_one(int id, const char *patched_text)
     void *defsub = NULL;
     if (!sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &defsub) || defsub == NULL) return 0;
 
-    /* Omitted class/inherit keep the live values: empty replacements can raise fatal engine declaration errors. */
+    /* Omitted class/inherit keep the live values: empty replacements can raise fatal engine declaration errors.
+     * A pair the text changes goes through the Entity State edit's own first half (entity_state.h), so the new
+     * inherit's content is active and its editor row found before the commit below rebuilds the body under it. */
+    sh_entity_state_tx pair;
+    int pair_begun = 0;
+    memset(&pair, 0, sizeof pair);
     {
         char newcls[256], newinh[256];
-        int hc = ae_extract_field(patched_text, "class",   newcls, sizeof newcls);
-        int hi = ae_extract_field(patched_text, "inherit", newinh, sizeof newinh);
-        if ((hc || hi) && !sh_iface_class_inherit_ok(id, hc ? newcls : NULL, hi ? newinh : NULL))
+        int named = sh_entity_json_pair(patched_text, strlen(patched_text), newcls, sizeof newcls,
+                                        newinh, sizeof newinh);
+        int hc = (named & SH_ENTITY_JSON_CLASS) != 0, hi = (named & SH_ENTITY_JSON_INHERIT) != 0;
+        if ((hc || hi) &&
+            sh_iface_entity_pair_begin(id, hc ? newcls : NULL, hi ? newinh : NULL, &pair) != SH_EDIT_PAIR_APPLIED)
             return 0;
+        pair_begun = hc || hi;
     }
 
     /* Text that omits the property leaves the byte alone. Turning Static off
@@ -1046,6 +1021,8 @@ static int ae_apply_one(int id, const char *patched_text)
         }
     }
     sh_iface_text_free(original);
+    if (pair_begun && applied) (void)sh_iface_entity_pair_settle(id, &pair);
+    else if (pair_begun) sh_iface_entity_pair_abort(id, &pair);
 
     /* Logs once the thread and heap class of the rebuilt source; off-main or unknown identity means a caller
      * bypassed the main-thread dispatch. */
@@ -1191,10 +1168,44 @@ done:
 }
 
 /* Deserialize idSnapEntityPrefab into the pending editor slot. Return success. */
+#ifndef SH_APPLY_ENGINE_TESTING
+static int ae_prefab_pair_ok(void *ctx, const char *cls, const char *inherit)
+{
+    return sh_iface_pair_derives(cls, inherit, (char *)ctx, 256);
+}
+
+/* Names the first entity of a prefab whose class cannot stand on its inherit, or returns NULL. The engine
+ * builds each staged entity's definition from that pair and throws on a class that does not derive. */
+static const char *ae_prefab_pair_refusal(const char *prefab_text)
+{
+    static char why[720];   /* game thread; read by the place watch after this item */
+    char cls[256], inh[256], base[256];
+    int bad = sh_prefab_first_bad_pair(prefab_text, strlen(prefab_text), ae_prefab_pair_ok, base,
+                                       cls, sizeof cls, inh, sizeof inh);
+    if (bad < 0) return NULL;
+    _snprintf_s(why, sizeof why, _TRUNCATE,
+                "entity %d of the prefab uses class %s with inherit %s, which needs a class that derives from %s",
+                bad + 1, cls, inh, base);
+    return why;
+}
+#endif
+
 static int ae_mkcmd_one(const char *prefab_text)
 {
     const uint8_t *ed = ae_editor_session();
     if (!ed || !prefab_text) return 0;
+#ifndef SH_APPLY_ENGINE_TESTING
+    {
+        const char *refusal = ae_prefab_pair_refusal(prefab_text);
+        if (refusal) {
+            char line[800];
+            _snprintf_s(line, sizeof line, _TRUNCATE, "APPLY stage: REFUSED -- %s; nothing was staged.", refusal);
+            backend_log(line);
+            g_place_why = refusal;
+            return 0;
+        }
+    }
+#endif
     void *staging = (void *)(ed + PASTE_STAGING_OFF);
     /* Reused staging is reconstructed before deserializing, since stale nested strings can fault. The constructor
      * does not free fields, so contents in a live process or persistent allocation (a previous Load / Place's) are

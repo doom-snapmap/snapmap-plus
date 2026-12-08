@@ -102,11 +102,13 @@ $tests = @(
     @{ name = "json_patch_test"; src = 'json_patch_test.c ..\src\backend\json_patch.c'; arg = "" }
     @{ name = "edit_pair_test"; src = 'edit_pair_test.c'; arg = "" }
     @{ name = "decl_text_own_state_test"; src = 'decl_text_own_state_test.c ..\src\backend\decl_text.c'; arg = "" }
+    @{ name = "entity_state_test"; src = 'entity_state_test.c'; arg = "" }
+    @{ name = "prefab_pairs_test"; src = 'prefab_pairs_test.c ..\src\backend\mp_json.c'; arg = "" }
     @{ name = "engine_cvar_read_test"; src = 'engine_cvar_read_test.c'; arg = "" }
     @{ name = "modhud_scene_test"; src = 'modhud_scene_test.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = "" }
     @{ name = "script_hud_text_test"; src = 'script_hud_text_test.c ..\src\backend\script\script_hud_text.c'; arg = "" }
     @{ name = "modscene_place_test"; src = 'modscene_place_test.c ..\src\backend\modscene_place.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING /DSH_MODSCENE_PLACE_PURE'; arg = "" }
-    @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\backend\prefab_grab.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
+    @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\backend\prefab_grab.c ..\src\backend\mp_json.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_placed_names_test"; src = 'editor_placed_names_test.c ..\src\backend\editor_placed_names.c ..\src\backend\editor_undo.c'; defs = '/DSH_EDITOR_UNDO_TESTING'; arg = "" }
     @{ name = "snapstack_pair_test"; src = 'snapstack_pair_test.c'; defs = '/Gy'; arg = "" }
     @{ name = "crash_report_test"; src = 'crash_report_test.c ..\src\fault_shield\shield_module.c ..\src\fault_shield\crash_record_format.c ..\src\backend\config_json.c'; arg = "" }

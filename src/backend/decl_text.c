@@ -372,3 +372,52 @@ done:
     free(parent.nodes);
     return ok;
 }
+
+static int strip_has_value(const strip_tree *tree, int list)
+{
+    for (int i = list; i >= 0; i = tree->nodes[i].next) {
+        const strip_node *node = &tree->nodes[i];
+        if (node->value || strip_has_value(tree, node->first_child)) return 1;
+    }
+    return 0;
+}
+
+int sh_decl_text_has_edit_state(const unsigned char *text, size_t length)
+{
+    strip_tree tree = {0};
+    int first = -1, found = 0;
+    if (!text || !length) return 0;
+    if (strip_parse(&tree, text, length, &first)) {
+        for (int k = first; k >= 0 && !found; k = tree.nodes[k].next) {
+            const strip_node *node = &tree.nodes[k];
+            if (!node->value && strip_same(node->key, node->key_length, (const unsigned char *)"edit", 4))
+                found = strip_has_value(&tree, node->first_child);
+        }
+    }
+    free(tree.nodes);
+    return found;
+}
+
+int sh_decl_text_rebase(const unsigned char *prepared, size_t prepared_length,
+                        const unsigned char *previous, size_t previous_length,
+                        const unsigned char *next, size_t next_length,
+                        char *out, size_t capacity, size_t *out_length)
+{
+    char *shed = NULL;
+    size_t shed_length = 0;
+    int ok;
+    if (out_length) *out_length = 0;
+    if (out && capacity) out[0] = '\0';
+    if (!prepared || !prepared_length || !out || capacity < 2) return 0;
+    if (previous && previous_length && sh_decl_text_has_edit_state(next, next_length)) {
+        shed = (char *)malloc(capacity);
+        if (shed && sh_decl_text_own_state(prepared, prepared_length, previous, previous_length,
+                                           shed, capacity, &shed_length) && shed_length) {
+            prepared = (const unsigned char *)shed;
+            prepared_length = shed_length;
+        }
+    }
+    ok = sh_decl_text_own_state(prepared, prepared_length, next, next_length, out, capacity, out_length);
+    free(shed);
+    return ok;
+}

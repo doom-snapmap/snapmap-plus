@@ -56,6 +56,42 @@ static const char *ROCK_ENTITY =
     "\tspawnPosition = {\n\t\tx = 1100;\n\t\ty = 1500;\n\t\tz = 0.25;\n\t}\n"
     "}";
 
+
+static void rebase(const char *prepared, const char *previous, const char *next, const char *want)
+{
+    char out[4096];
+    size_t n = 0;
+    int ok = sh_decl_text_rebase((const unsigned char *)prepared, strlen(prepared),
+                                 (const unsigned char *)previous, previous ? strlen(previous) : 0,
+                                 (const unsigned char *)next, next ? strlen(next) : 0, out, sizeof out, &n);
+    if (!ok || strcmp(out, want) != 0 || n != strlen(out)) {
+        printf("FAIL rebase\n--- got (%d)\n%s\n--- want\n%s\n", ok, out, want);
+        assert(0);
+    }
+}
+
+static int has_state(const char *text)
+{
+    return sh_decl_text_has_edit_state((const unsigned char *)text, text ? strlen(text) : 0);
+}
+
+/* Two demons and the stateless definition a custom entity stands on. */
+static const char *IMP =
+    "{\n\tclass = \"idAI2\";\n\tedit = {\n"
+    "\t\trenderModelInfo = {\n\t\t\tmodel = \"imp.md6\";\n\t\t}\n"
+    "\t\tmass = 40;\n\t\tfactionName = \"imp\";\n\t}\n}";
+static const char *KNIGHT =
+    "{\n\tclass = \"idAI2\";\n\tedit = {\n"
+    "\t\trenderModelInfo = {\n\t\t\tmodel = \"knight.md6\";\n\t\t}\n"
+    "\t\tmass = 400;\n\t\tfactionName = \"knight\";\n\t}\n}";
+static const char *UNKNOWN = "{\n\tclass = \"idEntity\";\n\tedit = {\n\t}\n}";
+/* A placed imp as Entity State shows it: every inherited value, one the player changed, and its position. */
+static const char *IMP_ENTITY =
+    "edit = {\n"
+    "\trenderModelInfo = {\n\t\tmodel = \"imp.md6\";\n\t}\n"
+    "\tmass = 55;\n\tfactionName = \"imp\";\n"
+    "\tspawnPosition = {\n\t\tx = 8;\n\t}\n}";
+
 int main(void)
 {
     char small[16];
@@ -212,6 +248,52 @@ int main(void)
     assert(!own("{ edit = {\n\ta = 1;\n} } trailing", NULL, small, sizeof small));
     assert(!own(ROCK_ENTITY, NULL, small, sizeof small));
     assert(!own("edit = {\n}", "edit = {", small, sizeof small));
+
+    /* A definition gives its entities state when its edit block holds a value, at any depth. */
+    assert(has_state(IMP));
+    assert(!has_state(UNKNOWN));
+    assert(!has_state("{\n\tclass = \"idEntity\";\n}"));
+    assert(has_state("edit = {\n\ta = {\n\t\tb = 1;\n\t}\n}"));
+    assert(!has_state("edit = {\n\ta = {\n\t}\n}"));
+    assert(!has_state(NULL) && !has_state(""));
+    assert(!has_state("edit = {\n\ta = 1;\n"));
+
+    /* Concrete to concrete: the first demon's untouched defaults go, so the second demon's take their place;
+     * what the player changed and the position stay. */
+    rebase(IMP_ENTITY, IMP, KNIGHT,
+           "edit = {\n\tmass = 55;\n\tspawnPosition = {\n\t\tx = 8;\n\t}\n}");
+    /* A value the two demons share is still not the entity's own. */
+    rebase("edit = {\n\tmass = 40;\n\tspawnPosition = {\n\t\tx = 8;\n\t}\n}", IMP,
+           "{\n\tedit = {\n\t\tmass = 40;\n\t}\n}",
+           "edit = {\n\tspawnPosition = {\n\t\tx = 8;\n\t}\n}");
+
+    /* Concrete to a stateless definition detaches the entity: every materialized value is kept as its own,
+     * which is what makes a custom demon out of a stock one. */
+    rebase(IMP_ENTITY, IMP, UNKNOWN, IMP_ENTITY);
+    rebase(IMP_ENTITY, IMP, "", IMP_ENTITY);
+    rebase(IMP_ENTITY, IMP, NULL, IMP_ENTITY);
+
+    /* Back from the stateless definition to a demon: the custom values that differ from it stay, the ones it
+     * already gives are inherited again. */
+    rebase(IMP_ENTITY, UNKNOWN, IMP,
+           "edit = {\n\tmass = 55;\n\tspawnPosition = {\n\t\tx = 8;\n\t}\n}");
+    rebase(IMP_ENTITY, UNKNOWN, KNIGHT, IMP_ENTITY);
+
+    /* No previous definition is an ordinary own-state pass against the next one. */
+    rebase(IMP_ENTITY, NULL, IMP,
+           "edit = {\n\tmass = 55;\n\tspawnPosition = {\n\t\tx = 8;\n\t}\n}");
+
+    /* Malformed text and a full buffer are refused as in the own-state pass. */
+    {
+        size_t n = 7;
+        const char *cut = "edit = {\n\ta = 1;\n";
+        assert(!sh_decl_text_rebase((const unsigned char *)cut, strlen(cut), (const unsigned char *)IMP,
+                                    strlen(IMP), (const unsigned char *)KNIGHT, strlen(KNIGHT), small, sizeof small, &n));
+        assert(n == 0 && small[0] == '\0');
+        assert(!sh_decl_text_rebase((const unsigned char *)IMP_ENTITY, strlen(IMP_ENTITY), (const unsigned char *)IMP,
+                                    strlen(IMP), (const unsigned char *)UNKNOWN, strlen(UNKNOWN), small, sizeof small, &n));
+        assert(!sh_decl_text_rebase(NULL, 0, NULL, 0, NULL, 0, small, sizeof small, &n));
+    }
 
     printf("decl_text_own_state_test: OK\n");
     return 0;

@@ -548,7 +548,10 @@ int main(void)
 /* Dependencies outside the dispatch boundary must never run in this test. */
 uintptr_t sig_addr_by_name(const sig_result *r, size_t n, const char *name) { (void)r; (void)n; (void)name; assert(0); return 0; }
 void *sh_typeinfo_get_declmgr(void) { assert(ns_allowed); return &ns_declmgr; }
-int sh_iface_class_inherit_ok(int id, const char *c, const char *h) { (void)id; (void)c; (void)h; assert(0); return 0; }
+int sh_iface_entity_pair_begin(int id, const char *c, const char *h, sh_entity_state_tx *tx)
+{ (void)id; (void)c; (void)h; (void)tx; assert(0); return 0; }
+int sh_iface_entity_pair_settle(int id, const sh_entity_state_tx *tx) { (void)id; (void)tx; assert(0); return 0; }
+void sh_iface_entity_pair_abort(int id, const sh_entity_state_tx *tx) { (void)id; (void)tx; assert(0); }
 char *ie_resolve_id_string(int id) { (void)id; assert(0); return NULL; }
 uintptr_t glb_resolve(const uint8_t *base, const char *name, glb_status *status) { (void)base; (void)name; (void)status; assert(0); return 0; }
 int sh_host_is_supported_build(void) { assert(0); return 0; }

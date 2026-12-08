@@ -630,15 +630,14 @@ static int ui_apply_save(const UiPendingCommand &cmd)
         int id = cmd.eid;
         if (id < 0) return -2;
         if (g_iface->vtbl->is_valid_id && !g_iface->vtbl->is_valid_id(g_iface, id)) return -2;
-        auto apply_pair = g_iface->vtbl->apply_class_inherit;
-        if (!apply_pair) return -2;
-        int r = apply_pair(g_iface, id, cmd.classname.c_str(), cmd.inherit.c_str());
-        if (r == 1) {
-            if (g_iface->vtbl->rebuild_set_declsource) g_iface->vtbl->rebuild_set_declsource(g_iface, id, cmd.decl.c_str());
-            if (apply_pair(g_iface, id, cmd.classname.c_str(), cmd.inherit.c_str()) != 1) return -2;
-            if (g_iface->vtbl->set_entity_0x170) g_iface->vtbl->set_entity_0x170(g_iface, id, cmd.displayname.c_str());
-            result = 1;
-        } else result = r == 0 ? 0 : -2;
+        /* One call carries the whole edit: the backend writes the pair, rebuilds the body under it, names the
+         * entity and redraws it once (entity_state.h). */
+        auto apply = g_iface->vtbl->apply_entity_state;
+        if (!apply) return -2;
+        sh_entity_state_edit edit = { cmd.classname.c_str(), cmd.inherit.c_str(), cmd.decl.c_str(),
+                                      cmd.displayname.c_str() };
+        int r = apply(g_iface, id, &edit);
+        result = r == 1 ? 1 : r == 0 ? 0 : -2;
     } __except (EXCEPTION_EXECUTE_HANDLER) { result = -2; }
     return result;
 }

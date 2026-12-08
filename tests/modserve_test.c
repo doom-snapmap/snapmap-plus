@@ -8284,6 +8284,69 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+/* What an entity's definition needs registered before it parses, for decl types outside the five the map plan
+ * registers: the engine finds a parent with a lookup that only sees registered sources below lifecycle state 2,
+ * so a campaign-only parent is planned ahead of its child whatever its type; a campaign decl a typed field
+ * merely names is loaded by the engine's own creating lookup and needs no step. */
+static void test_campaign_parent_of_any_type_planned(void)
+{
+    static const char *const stock[] = {
+        "generated/decls/damage/campaign/base.decl",
+        "generated/decls/damage/campaign/named.decl",
+        "generated/decls/material/campaign/skin.decl",
+        NULL
+    };
+    static const fx_file f_pack[] = {
+        { "generated/decls/snapeditorentitydef/mods/prtpack0/row.decl",
+          "{ edit = { entityDef = \"mods/prtpack0/thing\"; } }", -1,
+          "snapEditorEntityDef", "mods/prtpack0/row",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/prtpack0/thing\"}]", '1' },
+        { "generated/decls/entitydef/mods/prtpack0/thing.decl",
+          "{ class = \"idProp2\"; }", -1, "entityDef", "mods/prtpack0/thing",
+          "[{\"type\":\"damage\",\"name\":\"mods/prtpack0/hit\"}]", '2' },
+        { "generated/decls/damage/mods/prtpack0/hit.decl",
+          "{\n\tinherit = \"campaign/base\";\n}\n", -1, "damage", "mods/prtpack0/hit",
+          "[{\"type\":\"damage\",\"name\":\"campaign/base\"},{\"type\":\"damage\",\"name\":\"campaign/named\"},"
+          "{\"type\":\"material\",\"name\":\"campaign/skin\"}]", '3' },
+        { "generated/decls/damage/campaign/base.decl", "{ }", -1, "damage", "campaign/base", "[]", '4' },
+        { "generated/decls/damage/campaign/named.decl", "{ }", -1, "damage", "campaign/named", "[]", '5' },
+        { "generated/decls/material/campaign/skin.decl", "{ }", -1, "material", "campaign/skin", "[]", '6' }
+    };
+    char root[MAX_PATH], h[65];
+    const char *hashes[1];
+    sh_mb_stock_ops sops;
+    sh_modserve_plan map;
+
+    printf("-- campaign parents: a campaign-only parent of any decl type is planned before its child\n");
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s_campparent", g_root);
+    mkdirs(root);
+    hashes[0] = hash64('f', h);
+
+    memset(&sops, 0, sizeof sops);
+    sops.container = cm_container;
+    sops.read = cm_stock_read;
+    sh_mb_set_stock_ops(&sops);
+
+    g_fx_restores = stock;
+    g_fx_closures = stock;
+    make_bundle(root, "prtpack0", "prtpack0", 'f', NULL, f_pack, _countof(f_pack), NULL);
+    g_fx_restores = NULL;
+    g_fx_closures = NULL;
+
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_plan_bundles(hashes, 1, &map, NULL) > 0);
+    CHECK(step_index(&map, "damage", "mods/prtpack0/hit") >= 0);
+    CHECK(step_index(&map, "damage", "campaign/base") >= 0);
+    CHECK(step_index(&map, "damage", "campaign/base") < step_index(&map, "damage", "mods/prtpack0/hit"));
+    CHECK(step_index(&map, "damage", "campaign/named") < 0);
+    CHECK(step_index(&map, "material", "campaign/skin") < 0);
+    sh_modserve_plan_free(&map);
+
+    sh_mb_set_stock_ops(NULL);
+    remove_tree(root);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 static int collect_preview_raw(void *ctx, const char *type, const char *name, const char *request, const char *bundle_id)
 {
     char *buf = (char *)ctx;
@@ -8445,6 +8508,7 @@ int main(void)
     test_audit_107_serving();
     test_stock_restore_not_root_attributed();
     test_campaign_map_entitydef_and_animweb_planned();
+    test_campaign_parent_of_any_type_planned();
     test_editor_blacklist_preview_permissions();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');

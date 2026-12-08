@@ -57,14 +57,13 @@ typedef char        *(*sh_get_displayname_fn)(struct sh_iface *self, int id);
 /* The entity's own decl source, owned; NULL for an invalid id. */
 typedef char        *(*sh_get_declsource_fn)(struct sh_iface *self, int id);
 
-/* Set nonempty classname when the resulting class/inherit pair is not known invalid. */
+/* One-field forms of apply_entity_state: a nonempty classname, a nonempty inherit, or a new body. Each is the
+ * same single transaction with the other fields kept. */
 typedef void         (*sh_set_classname_fn)(struct sh_iface *self, int id, const char *cstr);
-/* Set nonempty inherit when the resulting class/inherit pair is not known invalid. */
 typedef void         (*sh_set_inherit_fn)(struct sh_iface *self, int id, const char *cstr);
+typedef void         (*sh_rebuild_declsource_fn)(struct sh_iface *self, int id, const char *cstr);
 /* Set the full display-name idStr; empty names are allowed. */
 typedef void         (*sh_set_displayname_fn)(struct sh_iface *self, int id, const char *cstr);
-/* Rebuild canonical decl source from current class/inherit and the supplied body. */
-typedef void         (*sh_rebuild_declsource_fn)(struct sh_iface *self, int id, const char *cstr);
 
 /* Serialize selected entities as prefab JSON, owned; NULL on failure. */
 typedef char        *(*sh_serialize_selection_fn)(struct sh_iface *self);
@@ -79,11 +78,20 @@ typedef char        *(*sh_resolve_prefab_path_fn)(struct sh_iface *self, const c
 typedef int          (*sh_enum_decls_of_resclass_fn)(struct sh_iface *self, const char *res_class,
                                                     char **out, int *out_count);
 
-/* Validate the final class/inherit pair once, then assign the supplied fields (null/empty keeps a field). Returns 1
- * when all writes succeed, 0 on refusal or successful rollback, -2 when rollback also faults; rebuild decl source only
- * after 1. */
-typedef int          (*sh_apply_class_inherit_fn)(struct sh_iface *self, int id,
-                                                  const char *cls, const char *inh);
+/* One Entity State edit. A NULL or empty classname or inherit keeps the live one, a NULL declsource keeps the
+ * entity's effective body ("" empties it) and a NULL displayname keeps the name ("" clears it). */
+typedef struct sh_entity_state_edit {
+    const char *classname;
+    const char *inherit;
+    const char *declsource;
+    const char *displayname;
+} sh_entity_state_edit;
+
+/* Apply the whole edit as one transaction (entity_state.h): the pair is validated and written, the body is rebuilt
+ * under it, the entity is bound to the editor row of its inherit and redrawn once. Returns 1 when applied, 0 when
+ * refused with the entity untouched, -2 when a fault left the edit incomplete. */
+typedef int          (*sh_apply_entity_state_fn)(struct sh_iface *self, int id,
+                                                 const sh_entity_state_edit *edit);
 
 /* Classes derived from the inherit's base, packed as enum_decls_of_resclass packs, from collected live type records
  * (static fallback when unavailable); an empty inherit uses idEntity. Returns 1 and the count for a nonempty result. */
@@ -624,7 +632,7 @@ typedef struct sh_iface_vtbl {
     sh_hovered_id_fn               hovered_id;               /* +0x0C0 */
     sh_toast_fn                    toast;                    /* +0x0C8 */
     sh_is_entity_mode_fn           is_entity_mode;           /* +0x0D0 EntityMode query */
-    sh_apply_class_inherit_fn      apply_class_inherit;      /* +0x0D8 final-pair validation and writes */
+    sh_apply_entity_state_fn       apply_entity_state;       /* +0x0D8 one Entity State edit, whole */
     sh_enum_valid_classes_fn       enum_valid_classes;       /* +0x0E0 class-dropdown enumerator */
     sh_enum_inherits_fn            enum_inherits;            /* +0x0E8 inherit-dropdown enumerator */
     sh_id_dev_layer_hidden_fn      id_dev_layer_hidden;      /* +0x0F0 dev-layer entity-hidden query */
@@ -663,6 +671,7 @@ typedef struct sh_iface_vtbl {
     sh_sound_params_fn             sound_params;             /* +0x1F8 sound preview volume/speed */
 } sh_iface_vtbl;
 
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, apply_entity_state) == 0x0D8);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x110);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_set_json) == 0x118);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, manipulation_in_progress) == 0x120);
@@ -714,9 +723,10 @@ struct sh_iface {
 SH_STATIC_ASSERT(offsetof(sh_iface, sub) == 0x58);
 SH_STATIC_ASSERT(sizeof(sh_iface) == 0x60);
 
-/* The backend records its vtable marker and exact byte size in the first reserved cell.
- * Compacted v2 ("SHV2") rejects any pre-compaction ("SHVT") backend even if sizes ever collide. */
-#define SH_IFACE_VTBL_MARK 0x53485632u  /* "SHV2" */
+/* The backend records its vtable marker and exact byte size in the first reserved cell. The marker changes
+ * whenever a slot changes meaning at an unchanged table size: "SHV3" took the whole Entity State edit at +0x0D8,
+ * where "SHV2" took the class/inherit pair alone, and the compacted "SHV2" replaced the wider "SHVT". */
+#define SH_IFACE_VTBL_MARK 0x53485633u  /* "SHV3" */
 
 static __inline uint32_t sh_iface_vtbl_bytes(const struct sh_iface *self)
 {
@@ -795,7 +805,7 @@ typedef struct sh_iface_engine_slots {
     sh_resolve_prefab_path_fn      resolve_prefab_path;
 
     sh_enum_decls_of_resclass_fn   enum_decls_of_resclass;
-    sh_apply_class_inherit_fn      apply_class_inherit;
+    sh_apply_entity_state_fn       apply_entity_state;
     sh_enum_valid_classes_fn       enum_valid_classes;
     sh_enum_inherits_fn            enum_inherits;
     sh_id_dev_layer_hidden_fn      id_dev_layer_hidden;

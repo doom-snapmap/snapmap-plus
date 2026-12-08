@@ -357,10 +357,20 @@ Asset Workbench dispatcher in `asset_inspect.c` across all stage backends
 `asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c` plus
 single-asset and folder-batch export in `asset_export.c`), and `sound_params`
 (live volume and pitch parameters for in-game audio audition). The backend
-writes `SH_IFACE_VTBL_MARK` (`"SHV2"`) and the exact table size (`sizeof(sh_iface_vtbl)`)
+writes `SH_IFACE_VTBL_MARK` (`"SHV3"`) and the exact table size (`sizeof(sh_iface_vtbl)`)
 into the object's first reserved cell (`+0x08`). `SH_IFACE_HAS_SLOT` requires an
 exact size match under that marker, so a mismatched DLL pair refuses every call.
 Static assertions pin the layout; update both DLLs together when changing slots.
+
+An Entity State edit is one call, `apply_entity_state` (`+0x0D8`), carrying the classname, inherit,
+declaration text and display name together. `entity_state.h` holds its order as plain C over a table of
+engine steps, so the order is tested without the game: the pair is validated and written, the content the
+new inherit names is activated, its editor row is found (an inherit no row serves is refused and the old
+pair put back), the body is rebased onto the new inherit (`sh_decl_text_rebase`) and rebuilt, the entity is
+bound to the new row, and only then is the edit committed as one undo step and the entity redrawn once.
+The window's Save, SnapStack's `bsin`/`bscls`/`bsincls`, the one-field slots and the entity-JSON commit in
+`apply_engine.c` all go through it. The editor draws an entity from its row and its definition together,
+which is why no step before the last one may redraw it.
 
 Text crosses the interface as owned strings, never in a buffer the caller sized:
 every slot that hands text or bytes to the window returns it, or stores it in
