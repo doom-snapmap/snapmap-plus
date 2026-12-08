@@ -6403,6 +6403,47 @@ with blend shapes and collision polygons, and share those decoders with `asset_e
 sets, textured/animated glTF 2.0 `.glb`, `.obj` + `.mtl`, PCM16 `.wav`, and UTF-8 `.decl`
 files to a user-chosen destination (`dialogs.asset_export`).
 
+## Editor selection boxes
+
+One local box per placed entity (`se+0x2c4`, six floats) is what the editor picks, outlines and grabs it
+by. `GridEntityBounds` (VK `0x14119ff40` / GL `0x14119f170`), called from the entity's read of its
+declaration, fills it from the first source that yields a box: the palette row's `renderInfo.size`
+and `offset`, else the entity's `clipModelInfo.size`, else the collision model the row loaded, else
+(for a row with `checkRenderModelForBounds`) the drawn model's bounds, else
+(-16,-16,0)..(16,16,16). The first three are authored and say where the entity is picked whatever
+it draws.
+
+`entity_bounds.c` holds the rules and `apply_engine.c` the engine side; `tests/entity_bounds_test.c`
+and `tests/apply_dispatch_test.c` drive both.
+
+- **Which box.** The detour on `GridEntityBounds` replaces the engine's box with the drawn model's
+  in two cases only: nothing was authored, or the entity's own declaration names a
+  `renderModelInfo.model`, so the row's box describes a model it no longer draws. An entity
+  `clipModelInfo.size` always stands. The model is the entity's own, else the model the row draws
+  when the row names one, else the declaration's; `_empty` or none leaves the engine's box. Bounds
+  come from the `md6Def` for an `.md6` name (the render-model manager answers one with a 16-unit
+  stand-in), else the render-model manager, the particle declaration for a `.prt`, or the staged
+  model cache, and are scaled by `renderModelInfo.scale` and the row's `modelScale` and moved by
+  its `modelWorldOffset`, as the editor draws the model.
+- **Picking.** The object pick (`EditorObjectPick`, VK `0x1411f60e0` / GL `0x1411f5300`) casts the
+  view line to its reach (the hover passes 1024 units) in each module instance's frame, skips a box
+  that holds the line's start, and cannot meet a box wholly beyond the reach. An engine box sits on
+  the entity's origin; a model's need not. For the length of one pick, the detour gives an entity
+  whose model box the pick cannot return from this view the engine's default box at its origin,
+  provided that box is within reach, and puts the model box back when the pick returns. The
+  geometric test runs first; only the few entities it singles out have their declaration read, and
+  that answer is kept per entity block while its row, declaration text and box are unchanged.
+- **Grabbing.** The grab-frame helper (`PrefabGrabFrame`, VK `0x1412164d0` / GL `0x141215920`) takes
+  the middle of the view line's stretch inside the box as the point the entity is carried by, and
+  the grab update keeps that point at its distance along the view. For an entity whose box is a
+  model's, the detour takes the depth from the entity instead: the point of the view line level
+  with the origin raised to the middle of the box's height (the point the engine takes a new entity
+  by), or that point itself at its straight distance when it is not in front of the view. Each
+  correction is logged as a `GRAB:` line. The prefab Create guard on the same helper is unchanged.
+
+A missing `EditorObjectPick` signature logs `PICK: origin handle SKIPPED` and leaves the engine's
+pick alone.
+
 ## Module prefabs
 
 `module_prefab.c` saves the selected Blueprint modules as an `idSnapMap` file,

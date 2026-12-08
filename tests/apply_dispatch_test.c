@@ -402,10 +402,429 @@ static void test_network_static_edit(void)
     free(editor);
 }
 
+/* GridEntityBounds detour against a controlled entity: which records keep the engine's box. */
+typedef struct eb_model { unsigned char head[AE_MODEL_BOUNDS_OFF]; float bounds[6]; } eb_model;
+static struct { const char *name; eb_model model; } eb_models[8];
+static int eb_model_count, eb_assigns;
+static float eb_native_box[6];
+
+static void *eb_find(void *mgr, const char *name, int flags)
+{
+    int i;
+    (void)mgr; (void)flags;
+    for (i = 0; i < eb_model_count; i++) if (!_stricmp(name, eb_models[i].name)) return &eb_models[i].model;
+    return NULL;
+}
+
+static void eb_add_model(const char *name, float x0, float y0, float z0, float x1, float y1, float z1)
+{
+    const float b[6] = { x0, y0, z0, x1, y1, z1 };
+    eb_models[eb_model_count].name = name;
+    memcpy(eb_models[eb_model_count].model.bounds, b, sizeof b);
+    eb_model_count++;
+}
+
+static void eb_native(void *se, void *tree)
+{
+    (void)tree;
+    memcpy((uint8_t *)se + BODY_BOUNDS_OFF, eb_native_box, sizeof eb_native_box);
+}
+
+static void eb_assign(void *idstr, const char *text)
+{
+    /* se+0x1a0 is the idStr; its length and data sit at +8 and +0x10 (se+0x1a8, se+0x1b0). */
+    *(int *)((uint8_t *)idstr + (AE_SE_MODEL_LEN_OFF - AE_SE_MODEL_OFF)) = (int)strlen(text);
+    *(const char **)((uint8_t *)idstr + (AE_SE_MODEL_PTR_OFF - AE_SE_MODEL_OFF)) = text;
+    eb_assigns++;
+}
+
+typedef struct eb_case {
+    float row_size[3];          /* renderInfo.size */
+    int   row_model;            /* the row names a renderModelName */
+    float model_scale[3], world_offset[3];
+    float clip_size[3];
+    int   collision;
+    float scale[3];
+    const char *own, *resolved; /* declaration text: the entity's own, and the resolved one */
+    const char *drawn;          /* the model the engine chose to draw */
+    float native_box[6];
+} eb_case;
+
+/* Runs the detour on the case; `box` receives se+0x2c4 and `drawn` the model left in se+0x1b0. */
+static void eb_run(const eb_case *c, float box[6], const char **drawn)
+{
+    static unsigned char se[0x440], sedef[0x400], defsub[0x200];
+    static int marker;
+    memset(se, 0, sizeof se); memset(sedef, 0, sizeof sedef); memset(defsub, 0, sizeof defsub);
+    *(void **)se = sedef;
+    *(void **)(se + ENT_CLONE_DEFSUB_OFF) = defsub;
+    *(const char **)(se + AE_SE_MODEL_PTR_OFF) = c->drawn;
+    *(int *)(se + AE_SE_MODEL_LEN_OFF) = c->drawn ? (int)strlen(c->drawn) : 0;
+    memcpy(se + AE_SE_SCALE_OFF, c->scale, sizeof c->scale);
+    memcpy(se + AE_SE_CLIP_SIZE_OFF, c->clip_size, sizeof c->clip_size);
+    if (c->collision) *(void **)(se + AE_SE_COLLISION_OFF) = &marker;
+    memcpy(sedef + AE_SEDEF_ROW_SIZE_OFF, c->row_size, sizeof c->row_size);
+    memcpy(sedef + AE_SEDEF_MODEL_SCALE_OFF, c->model_scale, sizeof c->model_scale);
+    memcpy(sedef + AE_SEDEF_WORLD_OFF_OFF, c->world_offset, sizeof c->world_offset);
+    *(int *)(sedef + AE_SEDEF_ROW_MODEL_LEN_OFF) = c->row_model ? 1 : 0;
+    *(const char **)(defsub + AE_DEFSUB_OWN_PTR_OFF) = c->own;
+    *(int *)(defsub + AE_DEFSUB_OWN_LEN_OFF) = (int)strlen(c->own);
+    *(const char **)(defsub + AE_DEFSUB_TEXT_PTR_OFF) = c->resolved;
+    *(int *)(defsub + AE_DEFSUB_TEXT_LEN_OFF) = (int)strlen(c->resolved);
+    memcpy(eb_native_box, c->native_box, sizeof eb_native_box);
+    ae_entity_bounds_detour(se, NULL);
+    memcpy(box, se + BODY_BOUNDS_OFF, 6 * sizeof(float));
+    *drawn = *(const char **)(se + AE_SE_MODEL_PTR_OFF);
+}
+
+static int eb_box_is(const float *b, float x0, float y0, float z0, float x1, float y1, float z1)
+{
+    const float w[6] = { x0, y0, z0, x1, y1, z1 };
+    int i;
+    for (i = 0; i < 6; i++) if (fabsf(b[i] - w[i]) > 0.01f) return 0;
+    return 1;
+}
+
+static void test_entity_bounds_detour(void)
+{
+    static void *vtable[3] = { NULL, NULL, (void *)eb_find };
+    static void *manager_object, *manager;
+    static const char DOOR[] = "zion/objects/props_set/doors/snapdoors/vertical.md6";
+    static const char HOTSPOT[] = "industrial/metal_panels_darkgrey.hotspot";
+    static const char BOX[] = "models/mapobjects/snapmaps/box_trigger.lwo";
+    static const char BARREL[] = "models/snapmaps/props/new/barrel01.lwo";
+    static const char CRATE[] = "models/mods/crate.lwo", CARD[] = "models/sky/card.lwo";
+    static const char DEMON[] = "md6/mods/demon.md6", FRAME[] = "models/snapmaps/door_frames/frame_01.lwo";
+    float box[6];
+    const char *drawn;
+
+    manager_object = vtable;
+    manager = &manager_object;
+    g_render_model_mgr_slot = (void * const *)&manager;
+    g_entity_bounds_tramp = eb_native;
+    g_idstr_cstr_assign = eb_assign;
+    eb_model_count = 0;
+    eb_add_model(DOOR, -8, -64, 0, 8, 64, 128);
+    eb_add_model(HOTSPOT, -0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f);
+    eb_add_model(BOX, -0.5f, -0.5f, 0, 0.5f, 0.5f, 1);
+    eb_add_model(BARREL, -22, -22, 0, 22, 22, 54);
+    eb_add_model(CRATE, -40, -30, 0, 40, 30, 20);
+    eb_add_model(CARD, 30000, -8000, 2000, 30000, 8000, 9000);
+    eb_add_model(DEMON, -30, -30, 0, 30, 30, 90);
+    eb_add_model(FRAME, -16, -96, 0, 16, 96, 160);
+
+    {   /* A Door Node: the row's hexagon box at z 96, never the door model on the floor under it. */
+        eb_case c = { {32, 48, 48}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 0, {1, 1, 1},
+            "{ }", "{ edit = { renderModelInfo = { model = \"zion/objects/props_set/doors/snapdoors/vertical.md6\"; } } }",
+            DOOR, {-16, -24, 96, 16, 24, 144} };
+        eb_assigns = 0;
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -16, -24, 96, 16, 24, 144) && drawn == DOOR && eb_assigns == 0);
+    }
+    {   /* A logic node: the row's box and the row's own gizmo. */
+        eb_case c = { {6, 24, 24}, 1, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 0, {1, 1, 1},
+            "{ }", "{ edit = { } }", "models/snapmaps/logic/snapedit_logic_circle.lwo", {-3, -12, 0, 3, 12, 24} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -3, -12, 0, 3, 12, 24));
+    }
+    {   /* A stock blocking volume. */
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {16, 128, 64}, 0, {16, 128, 64},
+            "{ }", "{ edit = { renderModelInfo = { model = \"models/mapobjects/snapmaps/box_trigger.lwo\"; } } }",
+            BOX, {-8, -64, 0, 8, 64, 64} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -8, -64, 0, 8, 64, 64));
+    }
+    {   /* The volume with the hotspot model the stock inspector writes: drawn, and still its clip box. */
+        static const char own[] = "{ edit = { renderModelInfo = { model = \"industrial/metal_panels_darkgrey.hotspot\"; "
+                                  "scale = { x = 112; y = 112; z = 512; } } clipModelInfo = { size = { x = 112; y = 112; z = 512; } } } }";
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {112, 112, 512}, 0, {112, 112, 512},
+            own, own, BOX, {-56, -56, 0, 56, 56, 512} };
+        eb_assigns = 0;
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -56, -56, 0, 56, 56, 512));
+        assert(eb_assigns == 1 && !strcmp(drawn, HOTSPOT));
+    }
+    {   /* The volume with a custom .lwo. */
+        static const char own[] = "{ edit = { renderModelInfo = { model = \"models/mods/crate.lwo\"; } } }";
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {64, 256, 128}, 0, {64, 256, 128},
+            own, own, BOX, {-32, -128, 0, 32, 128, 128} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -32, -128, 0, 32, 128, 128) && !strcmp(drawn, CRATE));
+    }
+    {   /* A model placed from Assets on the barrel carrier: the mesh, scaled as drawn. */
+        static const char own[] = "{ edit = { renderModelInfo = { model = \"models/mods/crate.lwo\"; } } }";
+        eb_case c = { {44.5426f, 44.5426f, 54.0973f}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 1, {2, 2, 2},
+            own, own, BARREL, {-22.27f, -22.27f, 0, 22.27f, 22.27f, 54.1f} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -80, -60, 0, 80, 60, 40) && !strcmp(drawn, CRATE));
+    }
+    {   /* A sky card on the carrier: the box is on the card, far from the origin, one unit thick. */
+        static const char own[] = "{ edit = { renderModelInfo = { model = \"models/sky/card.lwo\"; } } }";
+        eb_case c = { {44.5426f, 44.5426f, 54.0973f}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 0, {1, 1, 1},
+            own, own, BARREL, {-22.27f, -22.27f, 0, 22.27f, 22.27f, 54.1f} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, 29999.5f, -8000, 2000, 30000.5f, 8000, 9000));
+    }
+    {   /* An actor placed directly: no authored box, so the model its row draws, at the row's scale. */
+        eb_case c = { {0, 0, 0}, 1, {2, 2, 2}, {0, 0, 4}, {0, 0, 0}, 0, {1, 1, 1},
+            "{ }", "{ edit = { renderModelInfo = { model = \"md6/mods/hidden.md6\"; } } }",
+            DEMON, {-16, -16, 0, 16, 16, 16} };
+        eb_assigns = 0;
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -60, -60, 4, 60, 60, 184) && drawn == DEMON && eb_assigns == 0);
+    }
+    {   /* A prop placed directly through a row that names no model: the declaration's. */
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 0, {1, 1, 1},
+            "{ }", "{ edit = { renderModelInfo = { model = \"models/mods/crate.lwo\"; } } }",
+            CRATE, {-16, -16, 0, 16, 16, 16} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -40, -30, 0, 40, 30, 20));
+    }
+    {   /* The same prop with an authored clip box keeps it. */
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {8, 8, 8}, 0, {1, 1, 1},
+            "{ }", "{ edit = { renderModelInfo = { model = \"models/mods/crate.lwo\"; } } }",
+            CRATE, {-4, -4, 0, 4, 4, 8} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -4, -4, 0, 4, 4, 8));
+    }
+    {   /* A door cap: the box of the collision model the row loaded. */
+        eb_case c = { {0, 0, 0}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 1, {1, 1, 1},
+            "{ }", "{ edit = { renderModelInfo = { model = \"models/snapmaps/door_frames/frame_01.lwo\"; } } }",
+            FRAME, {-20, -100, 0, 20, 100, 170} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -20, -100, 0, 20, 100, 170));
+    }
+    {   /* A model the engine does not hold, an _empty model and no model leave the engine's box. */
+        eb_case c = { {44, 44, 54}, 0, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, 0, {1, 1, 1},
+            "{ edit = { renderModelInfo = { model = \"models/mods/missing.lwo\"; } } }",
+            "{ edit = { renderModelInfo = { model = \"models/mods/missing.lwo\"; } } }",
+            BARREL, {-22, -22, 0, 22, 22, 54} };
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -22, -22, 0, 22, 22, 54));
+        c.own = c.resolved = "{ edit = { renderModelInfo = { model = \"_empty\"; } } }";
+        eb_assigns = 0;
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -22, -22, 0, 22, 22, 54) && eb_assigns == 0);
+        memset(c.row_size, 0, sizeof c.row_size);
+        c.own = "{ }"; c.resolved = "{ edit = { particleSystem = \"smoke\"; } }"; c.drawn = "smoke.prt";
+        memcpy(c.native_box, (const float[6]){ -16, -16, 0, 16, 16, 16 }, sizeof c.native_box);
+        eb_run(&c, box, &drawn);
+        assert(eb_box_is(box, -16, -16, 0, 16, 16, 16));
+    }
+    g_render_model_mgr_slot = NULL; g_entity_bounds_tramp = NULL; g_idstr_cstr_assign = NULL;
+}
+
+/* The grab frame: an entity whose box is a model's is held level with its origin; every other entity keeps
+ * the helper's frame. */
+static float gf_native[12];
+/* The object pick's detour: which entities are tested by the handle box for one pick, and that every model
+ * box is back afterwards. The stand-in pick records the box each entity held while it ran. */
+#define OP_ENTS 6
+static unsigned char op_ent[OP_ENTS][ENT_VALID_OFF + 0x440], op_row[2][0x400];
+static float op_seen[OP_ENTS][6];
+static int op_calls;
+
+static void *op_native(void *map, void *out, void *world, const float *start, const float *end,
+                       float *point, float *normal)
+{
+    int i;
+    (void)map; (void)world; (void)start; (void)end; (void)point; (void)normal;
+    for (i = 0; i < OP_ENTS; i++) memcpy(op_seen[i], op_ent[i] + ENT_VALID_OFF + BODY_BOUNDS_OFF, sizeof op_seen[i]);
+    op_calls++;
+    return out;
+}
+
+/* Entity `i` on palette row `row`. `model_box`: its own declaration names a model, so its box is that model's;
+ * otherwise it is a volume with a clip size, whose box is the engine's. */
+static void op_place(int i, int row, float x, float y, float z, const float box[6], int model_box)
+{
+    static unsigned char defsub[OP_ENTS][0x200];
+    static const char own[] = "{ edit = { renderModelInfo = { model = \"models/sky/dome.lwo\"; } } }";
+    static const char plain[] = "{ }";
+    const float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, clip[3] = { 4000, 4000, 2000 };
+    unsigned char *se = op_ent[i] + ENT_VALID_OFF;
+    const float origin[3] = { x, y, z };
+    const char *text = model_box ? own : plain;
+    memset(op_ent[i], 0, sizeof op_ent[i]);
+    memset(defsub[i], 0, sizeof defsub[i]);
+    *(void **)se = op_row[row];
+    *(void **)(se + ENT_CLONE_DEFSUB_OFF) = defsub[i];
+    *(const char **)(defsub[i] + AE_DEFSUB_OWN_PTR_OFF) = text;
+    *(int *)(defsub[i] + AE_DEFSUB_OWN_LEN_OFF) = (int)strlen(text);
+    *(const char **)(defsub[i] + AE_DEFSUB_TEXT_PTR_OFF) = text;
+    *(int *)(defsub[i] + AE_DEFSUB_TEXT_LEN_OFF) = (int)strlen(text);
+    if (!model_box) memcpy(se + AE_SE_CLIP_SIZE_OFF, clip, sizeof clip);
+    memcpy(se + BODY_ORIGIN_OFF, origin, sizeof origin);
+    memcpy(se + BODY_AXIS_OFF, identity, sizeof identity);
+    memcpy(se + BODY_BOUNDS_OFF, box, 6 * sizeof(float));
+}
+
+static void test_object_pick_handles(void)
+{
+    static unsigned char map[0x800], modules[2 * MODULE_RECORD_SIZE];
+    static uint8_t *ents[OP_ENTS];
+    static void *loaded = &loaded, *decl = &loaded;
+    /* Lists: module 0 holds entities 0..3, module 1 (not placed) holds 4, the unowned list holds 5. */
+    static const int ids[OP_ENTS] = { 0, 1, 2, 3, 4, 5 }, starts[4] = { 0, 4, 5, 6 };
+    const float dome[6] = { -23542, -23542, -23542, 23542, 23542, 23542 };
+    const float card[6] = { -13282, 6000, -10903, 13682, 6001, 10743 };
+    const float prop[6] = { -18, -18, 0, 18, 18, 52 }, volume[6] = { -2000, -2000, 0, 2000, 2000, 2000 };
+    const float handle[6] = { -16, -16, 0, 16, 16, 16 };
+    /* Module 0 sits at (6400, 8320, 0) turned to orientation 3; the view is 300 units from its origin. */
+    const float mod_origin[3] = { 6400, 8320, 0 }, start[3] = { 6400, 8020, 60 }, end[3] = { 6400, 9044, 60 };
+    const float decal_size[3] = { 64, 64, 8 };
+    int out[2] = { -1, -1 }, i;
+    float point[3], normal[3];
+
+    memset(map, 0, sizeof map); memset(modules, 0, sizeof modules); memset(op_row, 0, sizeof op_row);
+    op_row[1][DECL_CENTRED_BOX_OFF] = DECL_CENTRED_BOX_BIT;
+    for (i = 0; i < 2; i++) {
+        unsigned char *m = modules + i * MODULE_RECORD_SIZE;
+        *(void **)(m + MODULE_DECL_OFF) = &decl;
+        memcpy(m + MODULE_ORIGIN_OFF, mod_origin, sizeof mod_origin);
+        *(int *)(m + MODULE_ORIENT_OFF) = 3;
+        m[MODULE_PLACED_OFF] = i == 0;
+    }
+    for (i = 0; i < OP_ENTS; i++) ents[i] = op_ent[i];
+    *(uint8_t ***)(map + ARR_ENT_ARRAY_OFF) = ents;
+    *(unsigned *)(map + ARR_ENT_COUNT_OFF) = OP_ENTS;
+    *(const int **)(map + MAP_LIST_IDS_OFF) = ids;
+    *(const int **)(map + MAP_LIST_STARTS_OFF) = starts;
+    *(int *)(map + MAP_LIST_COUNT_OFF) = 4;
+    *(unsigned char **)(map + MAP_MODULES_OFF) = modules;
+    *(int *)(map + MAP_MODULE_COUNT_OFF) = 2;
+
+    op_place(0, 0, 0, 0, 0, dome, 1);        /* a sky dome at the module's origin: its box holds the view */
+    op_place(1, 0, 100, 0, 0, card, 1);      /* a sky card whose mesh is 6000 units off */
+    op_place(2, 0, 200, 100, 0, prop, 1);    /* a custom prop beside the view */
+    op_place(3, 0, 0, 0, 0, volume, 0);      /* a volume the view stands in: the engine's box, never touched */
+    op_place(4, 0, 0, 0, 0, dome, 1);        /* a dome in a module that is not placed: the pick skips its list */
+    op_place(5, 0, 6400, 8300, 0, dome, 1);  /* a dome no module owns: tested in the world's frame */
+    g_object_pick_tramp = op_native;
+
+    assert(ae_object_pick_detour(map, out, NULL, start, end, point, normal) == out && op_calls == 1);
+    assert(memcmp(op_seen[0], handle, sizeof handle) == 0);
+    assert(memcmp(op_seen[1], handle, sizeof handle) == 0);
+    assert(memcmp(op_seen[2], prop, sizeof prop) == 0);
+    assert(memcmp(op_seen[3], volume, sizeof volume) == 0);
+    assert(memcmp(op_seen[4], dome, sizeof dome) == 0);
+    assert(memcmp(op_seen[5], handle, sizeof handle) == 0);
+    /* Every model box is back once the pick has run. */
+    assert(memcmp(op_ent[0] + ENT_VALID_OFF + BODY_BOUNDS_OFF, dome, sizeof dome) == 0);
+    assert(memcmp(op_ent[1] + ENT_VALID_OFF + BODY_BOUNDS_OFF, card, sizeof card) == 0);
+    assert(memcmp(op_ent[5] + ENT_VALID_OFF + BODY_BOUNDS_OFF, dome, sizeof dome) == 0);
+
+    /* From beyond the reach of an entity's origin the handle is no use and nothing is written. */
+    {
+        const float far_start[3] = { 6400, 3000, 60 }, far_end[3] = { 6400, 4024, 60 };
+        assert(ae_object_pick_detour(map, out, NULL, far_start, far_end, point, normal) == out);
+        assert(memcmp(op_seen[0], dome, sizeof dome) == 0 && memcmp(op_seen[5], dome, sizeof dome) == 0);
+    }
+    /* The verdict follows the entity: the same block made a volume is the engine's box again. */
+    op_place(0, 0, 0, 0, 0, dome, 0);
+    assert(ae_object_pick_detour(map, out, NULL, start, end, point, normal) == out);
+    assert(memcmp(op_seen[0], dome, sizeof dome) == 0);
+    /* A decal row is picked by its centred box, not this one: left alone. */
+    op_place(0, 1, 0, 0, 0, dome, 1);
+    memcpy(op_ent[0] + ENT_VALID_OFF + BODY_SIZE_X_OFF, decal_size, 2 * sizeof(float));
+    assert(ae_object_pick_detour(map, out, NULL, start, end, point, normal) == out);
+    assert(memcmp(op_seen[0], dome, sizeof dome) == 0);
+    /* A map whose lists cannot be read leaves the pick the engine's alone. */
+    *(const int **)(map + MAP_LIST_STARTS_OFF) = NULL;
+    assert(ae_object_pick_detour(map, out, NULL, start, end, point, normal) == out);
+    assert(memcmp(op_seen[1], card, sizeof card) == 0 && memcmp(op_seen[5], dome, sizeof dome) == 0);
+    g_object_pick_tramp = NULL;
+}
+
+static float gf_native_distance;
+
+static void gf_native_frame(void *editor, void *body, float *frame, float *distance)
+{
+    (void)editor; (void)body;
+    memcpy(frame, gf_native, sizeof gf_native);
+    *distance = gf_native_distance;
+}
+
+static void test_grab_model_box_frame(void)
+{
+    static unsigned char editor[0x200], se[0x440], sedef[0x400], defsub[0x200];
+    static const char own[] = "{ edit = { renderModelInfo = { model = \"models/sky/card.lwo\"; } } }";
+    static const char plain[] = "{ }";
+    const float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    /* Looking along +x from 300 units west and 500 south of the origin. */
+    const float origin[3] = { 0, 0, 0 }, view[3] = { -300, -500, 5400 }, angles[3] = { 0, 0, 0 };
+    const float card[6] = { 29999.5f, -8000, 2000, 30000.5f, 8000, 9000 };
+    const float barrel[3] = { 44.5426f, 44.5426f, 54.0973f }, clip[3] = { 4000, 4000, 4000 };
+    float frame[12], distance;
+    int i;
+
+    g_grab_frame_tramp = gf_native_frame;
+    g_grab_armed_thread = 0;
+    /* The helper's answer for the card: the middle of the view line's chord through it. */
+    for (i = 0; i < 12; i++) gf_native[i] = 0.0f;
+    gf_native[0] = 30000.0f; gf_native[1] = -500.0f; gf_native[2] = 5400.0f;
+    gf_native_distance = 30300.0f;
+
+    *(void **)se = sedef;
+    *(void **)(se + ENT_CLONE_DEFSUB_OFF) = defsub;
+    memcpy(se + BODY_ORIGIN_OFF, origin, sizeof origin);
+    memcpy(se + BODY_AXIS_OFF, identity, sizeof identity);
+    memcpy(se + BODY_BOUNDS_OFF, card, sizeof card);
+    memcpy(editor + ED_VIEW_ORIGIN_OFF, view, sizeof view);
+    memcpy(editor + ED_VIEW_ANGLES_OFF, angles, sizeof angles);
+    memcpy(sedef + AE_SEDEF_ROW_SIZE_OFF, barrel, sizeof barrel);
+    *(const char **)(defsub + AE_DEFSUB_OWN_PTR_OFF) = own;
+    *(int *)(defsub + AE_DEFSUB_OWN_LEN_OFF) = (int)(sizeof own - 1);
+    *(const char **)(defsub + AE_DEFSUB_TEXT_PTR_OFF) = own;
+    *(int *)(defsub + AE_DEFSUB_TEXT_LEN_OFF) = (int)(sizeof own - 1);
+
+    /* A sky card on the carrier: held where the view line passes its origin, 300 units out, not on the card
+     * 30000 units away. */
+    ae_grab_frame_detour(editor, se, frame, &distance);
+    assert(fabsf(frame[0]) < 0.01f && fabsf(frame[1] + 500.0f) < 0.01f && fabsf(frame[2] - 5400.0f) < 0.01f);
+    assert(!memcmp(frame + 3, identity, sizeof identity));
+    assert(fabsf(distance - 300.0f) < 0.01f);
+
+    /* Looking the other way, the origin is behind: the engine's origin frame, the origin raised to the middle
+     * of the box's z range at its straight distance. */
+    {
+        const float west[3] = { 0, 180, 0 };
+        memcpy(editor + ED_VIEW_ANGLES_OFF, west, sizeof west);
+        ae_grab_frame_detour(editor, se, frame, &distance);
+        assert(fabsf(frame[0]) < 0.01f && fabsf(frame[1]) < 0.01f && fabsf(frame[2] - 5500.0f) < 0.01f);
+        assert(fabsf(distance - sqrtf(300.0f * 300.0f + 500.0f * 500.0f + 100.0f * 100.0f)) < 0.01f);
+        memcpy(editor + ED_VIEW_ANGLES_OFF, angles, sizeof angles);
+    }
+    /* A blocking volume is the engine's own box and keeps the engine's frame, model or not. */
+    {
+        const float zero[3] = { 0, 0, 0 }, volume[6] = { -2000, -2000, 0, 2000, 2000, 4000 };
+        memcpy(sedef + AE_SEDEF_ROW_SIZE_OFF, zero, sizeof zero);
+        memcpy(se + AE_SE_CLIP_SIZE_OFF, clip, sizeof clip);
+        memcpy(se + BODY_BOUNDS_OFF, volume, sizeof volume);
+        ae_grab_frame_detour(editor, se, frame, &distance);
+        assert(!memcmp(frame, gf_native, sizeof gf_native) && distance == gf_native_distance);
+        memset(se + AE_SE_CLIP_SIZE_OFF, 0, sizeof clip);
+    }
+    /* A stock prop with no model of its own keeps it too. */
+    {
+        memcpy(sedef + AE_SEDEF_ROW_SIZE_OFF, barrel, sizeof barrel);
+        *(const char **)(defsub + AE_DEFSUB_OWN_PTR_OFF) = plain;
+        *(int *)(defsub + AE_DEFSUB_OWN_LEN_OFF) = (int)(sizeof plain - 1);
+        *(const char **)(defsub + AE_DEFSUB_TEXT_PTR_OFF) = plain;
+        *(int *)(defsub + AE_DEFSUB_TEXT_LEN_OFF) = (int)(sizeof plain - 1);
+        ae_grab_frame_detour(editor, se, frame, &distance);
+        assert(!memcmp(frame, gf_native, sizeof gf_native) && distance == gf_native_distance);
+    }
+    g_grab_frame_tramp = NULL;
+}
+
 int main(void)
 {
     snapshot_dimensions_follow_array_order();
     test_network_static_edit();
+    test_entity_bounds_detour();
+    test_grab_model_box_frame();
+    test_object_pick_handles();
     unsigned char editor[0x20500] = {0};
     sh_apply_item item = {0, 1, "original"};
     g_editor = editor;

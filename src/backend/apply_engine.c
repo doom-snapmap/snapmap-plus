@@ -46,6 +46,7 @@
 #include "grid_room_native.h"
 #include "engine_build.h"
 #include "prefab_grab.h"
+#include "entity_bounds.h"
 #include "prefab_pairs.h"
 #include "script/script_api_game.h"
 #include <math.h>
@@ -2643,8 +2644,9 @@ int sh_apply_engine_edit_revision(unsigned long *revision)
 }
 
 /* PrefabGrabFrame(editor, body, frame, grabDistance): VK 0x1412164d0 / GL 0x141215920; the stolen 19 bytes are
- * five pushes, an LEA and a SUB. The guard acts only on the thread that armed it in slot_serialize_selection,
- * so native Ctrl+C copy and the selection-grab caller keep the engine's behaviour. */
+ * five pushes, an LEA and a SUB. The prefab guard acts only on the thread that armed it in
+ * slot_serialize_selection; native Ctrl+C copy and the selection-grab caller keep the engine's frame, except
+ * for an entity whose box is a model's (ae_grab_model_box_frame). */
 #define AE_GRAB_FRAME_STOLEN   19
 #define ED_VIEW_ORIGIN_OFF     0x170        /* editor+0x170: view origin the helper clips from */
 #define ED_VIEW_ANGLES_OFF     0x17c        /* editor+0x17c: pitch, yaw (+0x180, cameraYaw), roll */
@@ -2682,6 +2684,45 @@ static int ae_grab_read_box(const uint8_t *body, sh_prefab_grab_box *box)
     return 1;
 }
 
+static const char *ae_entity_bounds_model(const uint8_t *s, char *own_model, size_t own_cap,
+                                          char *res_model, size_t res_cap);
+
+/* An entity whose box is a model's is carried by the point of the view line level with its origin, in place
+ * of the middle of the line's chord through the box (entity_bounds.h). Entities with a box the engine made
+ * keep the helper's frame. By the time the grab asks, the engine has put the held entity in world space
+ * (origin and axis), the space of the view. */
+static void ae_grab_model_box_frame(void *editor, void *body, float *frame, float *distance)
+{
+    sh_prefab_grab_box box;
+    float view[3], angles[3], forward[3], native_point[3], native_distance;
+    char own_model[512], res_model[512], line[400];
+    const char *model;
+    int kind;
+
+    if (!editor || !body) return;
+    __try {
+        model = ae_entity_bounds_model((const uint8_t *)body, own_model, sizeof own_model,
+                                       res_model, sizeof res_model);
+        if (!model) return;
+        if (!ae_grab_read_box((const uint8_t *)body, &box)) return;
+        memcpy(view, (const uint8_t *)editor + ED_VIEW_ORIGIN_OFF, sizeof view);
+        memcpy(angles, (const uint8_t *)editor + ED_VIEW_ANGLES_OFF, sizeof angles);
+        sh_prefab_grab_forward(angles, forward);
+        memcpy(native_point, frame, sizeof native_point);
+        native_distance = *distance;
+        kind = sh_entity_bounds_grab_frame(box.origin, box.axis, box.bmin, box.bmax, view, forward,
+                                           frame, distance);
+        if (!kind) return;
+        _snprintf_s(line, sizeof line, _TRUNCATE,
+            "GRAB: %s is held %s at (%g %g %g), distance %g (the middle of its box on the view line was "
+            "(%g %g %g), distance %g)",
+            model, kind == SH_EB_GRAB_LEVEL ? "level with its origin" : "by its origin",
+            (double)frame[0], (double)frame[1], (double)frame[2], (double)*distance,
+            (double)native_point[0], (double)native_point[1], (double)native_point[2], (double)native_distance);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    backend_log(line);
+}
+
 static void ae_grab_frame_detour(void *editor, void *body, float *frame, float *distance)
 {
     sh_prefab_grab_box box;
@@ -2691,7 +2732,11 @@ static void ae_grab_frame_detour(void *editor, void *body, float *frame, float *
     char line[400];
 
     if (g_grab_frame_tramp) g_grab_frame_tramp(editor, body, frame, distance);
-    if (!g_grab_frame_tramp || g_grab_armed_thread != GetCurrentThreadId() || !frame || !distance) return;
+    if (!g_grab_frame_tramp || !frame || !distance) return;
+    if (g_grab_armed_thread != GetCurrentThreadId()) {
+        ae_grab_model_box_frame(editor, body, frame, distance);
+        return;
+    }
     __try {
         memcpy(view, (const uint8_t *)editor + ED_VIEW_ORIGIN_OFF, sizeof view);
         memcpy(angles, (const uint8_t *)editor + ED_VIEW_ANGLES_OFF, sizeof angles);
@@ -2733,9 +2778,11 @@ void sh_apply_engine_nav_decl_rewritten(int id)
 /* GridEntityBounds(se, tree): VK 0x119ff40 / GL 0x119f170; 15-byte safe prologue.
  * Runs at the end of GridRefreshEntityFromDef (on live Apply/Save, Place in map, and map reload).
  * Extends native editor visual refresh so that:
- *   1. An explicit renderModelInfo.model override in defsub overrides any catalog editor-model
- *      placeholder (*se+0x1e0) and recomputes selection/hover bounds from the actual render model.
- *   2. An explicit renderModelInfo.customMaterial override in defsub applies to any entity class
+ *   1. A renderModelInfo.model in the entity's own declaration is the model the editor draws, over the
+ *      row's editor model (sedef+0x1e0).
+ *   2. The selection box (se+0x2c4) follows the drawn model where entity_bounds.h says the engine had no
+ *      authored box for it; a row's renderInfo.size and an entity's clipModelInfo.size otherwise stand.
+ *   3. An explicit renderModelInfo.customMaterial override in defsub applies to any entity class
  *      (not only idVolume_Blocking) so Custom Material and Virtual Mapping show live in the 3D view. */
 #define AE_ENTITY_BOUNDS_STOLEN   15
 #define AE_SE_MODEL_OFF           0x1a0
@@ -2743,9 +2790,12 @@ void sh_apply_engine_nav_decl_rewritten(int id)
 #define AE_SE_MODEL_PTR_OFF       0x1b0
 #define AE_SE_CUSTOM_MAT_OFF      0x1e0
 #define AE_SE_SCALE_OFF           0x1e8
-#define AE_SE_CLIP_TYPE_PTR_OFF   0x268
-#define AE_SE_CLIP_SIZE_OFF       0x2b8
+#define AE_SE_CLIP_SIZE_OFF       0x2b8       /* clipModelInfo.size, read only for a row without a size */
+#define AE_SE_COLLISION_OFF       0x328       /* the row's loaded collision model, a bounds source */
+#define AE_SEDEF_ROW_MODEL_LEN_OFF 0x1e8      /* renderInfo.renderModelName length */
 #define AE_SEDEF_WORLD_OFF_OFF    0x230
+#define AE_SEDEF_ALT_MODEL_LEN_OFF 0x248      /* renderInfo.alternateRenderModelPath length */
+#define AE_SEDEF_ROW_SIZE_OFF     0x274       /* renderInfo.size */
 #define AE_SEDEF_MODEL_SCALE_OFF  0x28c
 #define AE_DEFSUB_OWN_PTR_OFF     0x38
 #define AE_DEFSUB_OWN_LEN_OFF     0x40
@@ -2897,6 +2947,152 @@ static int ae_text_extract_rm_field(const char *text, int len, const char *field
     return 0;
 }
 
+/* The object pick (entity_bounds.h): void *(map, out {instance, entity}, world, start, end, point, normal),
+ * VK 0x1411f60e0 / GL 0x1411f5300; the stolen 14 bytes are a MOV RAX,RSP and seven pushes. It walks
+ * each placed module instance's entity list with the line in that instance's frame, then the list of entities
+ * no instance owns with the line in the world's. */
+#define AE_OBJECT_PICK_STOLEN  14
+#define MAP_LIST_IDS_OFF       0x708        /* int *: entity ids, list after list */
+#define MAP_LIST_STARTS_OFF    0x720        /* int *: where each list starts in the ids */
+#define MAP_LIST_COUNT_OFF     0x728        /* int: starts held; the last list is the unowned entities' */
+#define MAP_MODULE_COUNT_OFF   0x758
+#define MODULE_RECORD_SIZE     0x98
+#define MODULE_DECL_OFF        0x00         /* a pointer to the module's loaded declaration pointer */
+#define MODULE_ORIGIN_OFF      0x0c
+#define MODULE_ORIENT_OFF      0x18
+#define MODULE_PLACED_OFF      0x30
+#define AE_PICK_HANDLES        64
+
+typedef void *(*ae_object_pick_fn)(void *map, void *out, void *world, const float *start, const float *end,
+                                   float *point, float *normal);
+static ae_object_pick_fn g_object_pick_tramp;
+
+typedef struct ae_pick_handle {
+    uint8_t *se;
+    float    model[6];
+} ae_pick_handle;
+
+/* Whether the entity's box is a model's (entity_bounds.h's rule, read from its declaration), remembered per
+ * entity block for as long as the block holds the same row, declaration text and box. Only the few entities
+ * the geometry has already singled out are asked, and only the thread that runs the pick asks. */
+#define AE_PICK_VERDICTS 256u        /* a power of two */
+typedef struct ae_pick_verdict {
+    const uint8_t *se;
+    const void    *row, *defsub, *own;
+    int            own_len;
+    float          box[6];
+    int            model_box;
+} ae_pick_verdict;
+static ae_pick_verdict g_pick_verdicts[AE_PICK_VERDICTS];
+
+static int ae_pick_model_box(const uint8_t *se, const float box[6])
+{
+    ae_pick_verdict *v = &g_pick_verdicts[((uintptr_t)se >> 4) & (AE_PICK_VERDICTS - 1u)];
+    const void *row = *(const void *const *)se;
+    const uint8_t *defsub = *(const uint8_t *const *)(se + ENT_CLONE_DEFSUB_OFF);
+    const void *own = defsub ? *(const void *const *)(defsub + AE_DEFSUB_OWN_PTR_OFF) : NULL;
+    int own_len = defsub ? *(const int *)(defsub + AE_DEFSUB_OWN_LEN_OFF) : 0;
+    char own_model[512], res_model[512];
+
+    if (v->se == se && v->row == row && v->defsub == defsub && v->own == own && v->own_len == own_len &&
+        memcmp(v->box, box, sizeof v->box) == 0)
+        return v->model_box;
+    v->se = se;
+    v->row = row;
+    v->defsub = defsub;
+    v->own = own;
+    v->own_len = own_len;
+    memcpy(v->box, box, sizeof v->box);
+    v->model_box = ae_entity_bounds_model(se, own_model, sizeof own_model, res_model, sizeof res_model) != NULL;
+    return v->model_box;
+}
+
+/* Gives the entity the handle box for this pick when the rule asks for it. */
+static void ae_pick_offer_handle(uint8_t *ent, const float start[3], float reach, ae_pick_handle *held, int *n)
+{
+    uint8_t *se = ent + ENT_VALID_OFF;
+    const uint8_t *row = *(const uint8_t *const *)se;
+    const float *origin = (const float *)(se + BODY_ORIGIN_OFF), *axis = (const float *)(se + BODY_AXIS_OFF);
+    float box[6], handle[6];
+
+    if (*n >= AE_PICK_HANDLES || !row || (row[DECL_CENTRED_BOX_OFF] & DECL_CENTRED_BOX_BIT)) return;
+    memcpy(box, se + BODY_BOUNDS_OFF, sizeof box);
+    if (sh_entity_bounds_pick_reaches(origin, axis, box, start, reach)) return;
+    sh_entity_bounds_handle_box(handle);
+    if (!sh_entity_bounds_pick_reaches(origin, axis, handle, start, reach)) return;
+    if (!ae_pick_model_box(se, box)) return;
+    held[*n].se = se;
+    memcpy(held[*n].model, box, sizeof box);
+    (*n)++;
+    memcpy(se + BODY_BOUNDS_OFF, handle, sizeof handle);
+}
+
+static void ae_pick_offer_list(uint8_t *const *ents, unsigned ent_count, const int *ids, int from, int to,
+                               const float start[3], float reach, ae_pick_handle *held, int *n)
+{
+    int k;
+    if (from < 0 || to < from) return;
+    for (k = from; k < to && *n < AE_PICK_HANDLES; k++) {
+        int id = ids[k];
+        if (id >= 0 && (unsigned)id < ent_count && ents[id])
+            ae_pick_offer_handle(ents[id], start, reach, held, n);
+    }
+}
+
+/* Puts the handle box on every entity the rule names for a pick along start..end; `n` counts them as they are
+ * handed out, so the caller puts every model box back even when a read here faults part-way. */
+static void ae_pick_offer_handles(const uint8_t *map, const float *start, const float *end, ae_pick_handle *held,
+                                  int *n)
+{
+    if (!map || !start || !end) return;
+    __try {
+        uint8_t *const *ents = *(uint8_t *const *const *)(map + ARR_ENT_ARRAY_OFF);
+        unsigned ent_count = *(const unsigned *)(map + ARR_ENT_COUNT_OFF);
+        const int *ids = *(const int *const *)(map + MAP_LIST_IDS_OFF);
+        const int *starts = *(const int *const *)(map + MAP_LIST_STARTS_OFF);
+        int lists = *(const int *)(map + MAP_LIST_COUNT_OFF);
+        const uint8_t *modules = *(const uint8_t *const *)(map + MAP_MODULES_OFF);
+        int module_count = *(const int *)(map + MAP_MODULE_COUNT_OFF);
+        float reach = sqrtf((end[0] - start[0]) * (end[0] - start[0]) + (end[1] - start[1]) * (end[1] - start[1]) +
+                            (end[2] - start[2]) * (end[2] - start[2]));
+        int i;
+
+        if (!ents || !ids || !starts || lists < 2 || ent_count > (1u << 20)) return;
+        for (i = 0; modules && i < module_count && i < lists - 2; i++) {
+            const uint8_t *m = modules + (size_t)i * MODULE_RECORD_SIZE;
+            const void *const *decl = *(const void *const *const *)(m + MODULE_DECL_OFF);
+            float local[3];
+            if (!decl || !*decl || !m[MODULE_PLACED_OFF]) continue;
+            if (!sh_entity_bounds_instance_local((const float *)(m + MODULE_ORIGIN_OFF),
+                                                 *(const int *)(m + MODULE_ORIENT_OFF), start, local))
+                continue;
+            ae_pick_offer_list(ents, ent_count, ids, starts[i], starts[i + 1], local, reach, held, n);
+        }
+        ae_pick_offer_list(ents, ent_count, ids, starts[lists - 2], starts[lists - 1], start, reach, held, n);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { /* what was handed out is still put back by the caller */ }
+}
+
+static void *ae_object_pick_detour(void *map, void *out, void *world, const float *start, const float *end,
+                                   float *point, float *normal)
+{
+    static volatile LONG s_logged;
+    ae_pick_handle held[AE_PICK_HANDLES];
+    void *ret;
+    int n = 0;
+
+    ae_pick_offer_handles((const uint8_t *)map, start, end, held, &n);
+    __try {
+        ret = g_object_pick_tramp(map, out, world, start, end, point, normal);
+    } __finally {
+        int i;
+        for (i = 0; i < n; i++) memcpy(held[i].se + BODY_BOUNDS_OFF, held[i].model, sizeof held[i].model);
+    }
+    if (n && InterlockedExchange(&s_logged, 1) == 0)
+        backend_log("PICK: an entity whose model box this view cannot pick is picked by the engine's box at "
+                    "its origin (logged once)");
+    return ret;
+}
+
 static int ae_raw_bounds_valid(const float b[6])
 {
     if (!_finite(b[0]) || !_finite(b[1]) || !_finite(b[2]) ||
@@ -2907,21 +3103,50 @@ static int ae_raw_bounds_valid(const float b[6])
     return (b[3] - b[0]) > 0.01f || (b[4] - b[1]) > 0.01f || (b[5] - b[2]) > 0.01f;
 }
 
-static int ae_is_primitive_clip_type(const char *ct)
+/* The model whose bounds are the entity's box (entity_bounds.h), or NULL when the engine's box stands.
+ * `own_model` receives the renderModelInfo.model of the entity's own declaration and `res_model` the resolved
+ * declaration's, each empty when absent. Faults are the caller's to catch. */
+static const char *ae_entity_bounds_model(const uint8_t *s, char *own_model, size_t own_cap,
+                                          char *res_model, size_t res_cap)
 {
-    if (!ct || !ct[0]) return 0;
-    return _stricmp(ct, "CLIPMODEL_BOX") == 0 ||
-           _stricmp(ct, "CLIPMODEL_CYLINDER") == 0 ||
-           _stricmp(ct, "CLIPMODEL_CONE") == 0 ||
-           _stricmp(ct, "CLIPMODEL_DODECAHEDRON") == 0;
+    const uint8_t *sedef, *defsub = NULL;
+    const char *res_text = NULL, *own_base = NULL;
+    int res_len = 0, own_total = 0, own_boff = 0, row_names_model = 0;
+    sh_eb_facts facts;
+
+    own_model[0] = '\0';
+    res_model[0] = '\0';
+    if (!sh_read_ptr(s + ENT_CLONE_DEFSUB_OFF, (void **)&defsub) || !defsub) return NULL;
+    if (sh_read_ptr(defsub + AE_DEFSUB_OWN_PTR_OFF, (void **)&own_base) && own_base &&
+        ae_read_u32_safe(defsub + AE_DEFSUB_OWN_LEN_OFF, &own_total) &&
+        ae_read_u32_safe(defsub + AE_DEFSUB_OWN_BODY_OFF, &own_boff) &&
+        own_boff >= 0 && own_total > own_boff && own_total < AE_DECL_TEXT_CAP)
+        (void)ae_text_extract_rm_field(own_base + own_boff, own_total - own_boff, "model", own_model, own_cap);
+    if (ae_read_u32_safe(defsub + AE_DEFSUB_TEXT_LEN_OFF, &res_len) && res_len > 0 && res_len < AE_DECL_TEXT_CAP &&
+        sh_read_ptr(defsub + AE_DEFSUB_TEXT_PTR_OFF, (void **)&res_text) && res_text)
+        (void)ae_text_extract_rm_field(res_text, res_len, "model", res_model, res_cap);
+
+    memset(&facts, 0, sizeof facts);
+    facts.own_model = own_model[0] && _stricmp(own_model, "_empty") != 0;
+    memcpy(facts.clip_size, s + AE_SE_CLIP_SIZE_OFF, sizeof facts.clip_size);
+    facts.collision_bounds = *(void * const *)(s + AE_SE_COLLISION_OFF) != NULL;
+    sedef = *(const uint8_t * const *)s;
+    if (sedef) {
+        memcpy(facts.row_size, sedef + AE_SEDEF_ROW_SIZE_OFF, sizeof facts.row_size);
+        row_names_model = *(const int *)(sedef + AE_SEDEF_ROW_MODEL_LEN_OFF) != 0 ||
+                          *(const int *)(sedef + AE_SEDEF_ALT_MODEL_LEN_OFF) != 0;
+    }
+    if (sh_entity_bounds_source(&facts) != SH_EB_MODEL) return NULL;
+    return sh_entity_bounds_model(own_model, row_names_model, *(const char * const *)(s + AE_SE_MODEL_PTR_OFF),
+                                  res_model);
 }
 
 static void ae_entity_bounds_detour(void *se, void *tree)
 {
     const uint8_t *s = (const uint8_t *)se;
     void *defsub = NULL;
-    const char *res_text = NULL, *own_base = NULL, *own_ptr = NULL, *mname = NULL;
-    int res_len = 0, own_total = 0, own_boff = 0, own_len = 0;
+    const char *res_text = NULL, *mname = NULL;
+    int res_len = 0;
     char own_model[512], res_model[512];
 #ifndef SH_APPLY_ENGINE_TESTING
     char matname[512];
@@ -2937,16 +3162,9 @@ static void ae_entity_bounds_detour(void *se, void *tree)
     own_model[0] = '\0';
     res_model[0] = '\0';
     __try {
-        if (sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_OWN_PTR_OFF, (void **)&own_base) && own_base &&
-            ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_OWN_LEN_OFF, &own_total) &&
-            ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_OWN_BODY_OFF, &own_boff) &&
-            own_boff >= 0 && own_total >= own_boff && own_total < AE_DECL_TEXT_CAP) {
-            own_ptr = own_base + own_boff;
-            own_len = own_total - own_boff;
-            if (own_len > 0)
-                (void)ae_text_extract_rm_field(own_ptr, own_len, "model", own_model, sizeof own_model);
-        }
-        (void)ae_text_extract_rm_field(res_text, res_len, "model", res_model, sizeof res_model);
+        /* Read before the drawn model is forced below: a row that names its own model is only consulted when
+         * the entity names none. */
+        const char *moverride = ae_entity_bounds_model(s, own_model, sizeof own_model, res_model, sizeof res_model);
 
         /* Only force-write se+0x1a0 when the entity's own delta explicitly overrides model,
          * so stock editor gizmos at sedef+0x1e0 are never hijacked by inherited entityDef models. */
@@ -2957,31 +3175,26 @@ static void ae_entity_bounds_detour(void *se, void *tree)
         }
 
         {
-            const char *moverride = own_model[0] ? own_model : res_model;
-            const char *clip_type = *(const char * const *)(s + AE_SE_CLIP_TYPE_PTR_OFF);
-            float cs[3];
-            int preserve_volume = 0;
+            const uint8_t *sedef = *(const uint8_t * const *)s;
 
-            memcpy(cs, s + AE_SE_CLIP_SIZE_OFF, sizeof cs);
-            if (!moverride[0] || _stricmp(moverride, "_empty") == 0) {
-                preserve_volume = 1;
-            } else if (!own_model[0]) {
-                if (_stricmp(moverride, "models/mapobjects/snapmaps/box_trigger.lwo") == 0 ||
-                    _stricmp(moverride, "models/mapobjects/snapmaps/cylinder_trigger.lwo") == 0 ||
-                    _stricmp(moverride, "_unitCube") == 0 ||
-                    (ae_is_primitive_clip_type(clip_type) &&
-                     _finite(cs[0]) && _finite(cs[1]) && _finite(cs[2]) &&
-                     cs[0] > 0.0f && cs[1] > 0.0f && cs[2] > 0.0f)) {
-                    preserve_volume = 1;
-                }
-            }
-
-            if (!preserve_volume) {
+            if (moverride) {
                 int have_bounds = 0;
                 size_t mlen = strlen(moverride);
                 int is_prt = (mlen > 4u && _stricmp(moverride + mlen - 4u, ".prt") == 0);
+                int is_md6 = (mlen > 4u && _stricmp(moverride + mlen - 4u, ".md6") == 0);
 
-                if (!is_prt && g_render_model_mgr_slot) {
+#ifndef SH_APPLY_ENGINE_TESTING
+                /* An animated model's extent is its md6Def's; the render-model manager answers an .md6 name
+                 * with a 16-unit stand-in cube. */
+                if (is_md6 && ae_on_main_thread() == 1) {
+                    void *md6 = sh_modserve_engine_decl("md6Def", moverride);
+                    if (md6) {
+                        memcpy(b, (const uint8_t *)md6 + AE_MD6_DECL_BOUNDS_OFF, sizeof b);
+                        if (ae_raw_bounds_valid(b)) have_bounds = 1;
+                    }
+                }
+#endif
+                if (!have_bounds && !is_prt && g_render_model_mgr_slot) {
                     void *mgr = *g_render_model_mgr_slot;
                     void *model = NULL;
                     if (mgr) {
@@ -2996,7 +3209,7 @@ static void ae_entity_bounds_detour(void *se, void *tree)
                     }
                 }
 #ifndef SH_APPLY_ENGINE_TESTING
-                if (!have_bounds && !is_prt && ae_on_main_thread() == 1) {
+                if (!have_bounds && !is_prt && !is_md6 && ae_on_main_thread() == 1) {
                     void *md6 = sh_modserve_engine_decl("md6Def", moverride);
                     if (md6) {
                         memcpy(b, (const uint8_t *)md6 + AE_MD6_DECL_BOUNDS_OFF, sizeof b);
@@ -3022,40 +3235,12 @@ static void ae_entity_bounds_detour(void *se, void *tree)
                 }
 #endif
                 if (have_bounds) {
-                    const uint8_t *sedef = *(const uint8_t * const *)s;
-                    float sc[3], msc[3] = { 1.0f, 1.0f, 1.0f }, off[3] = { 0.0f, 0.0f, 0.0f };
-                    int a, any_extent = 0, all_finite = 1;
-
-                    memcpy(sc, s + AE_SE_SCALE_OFF, sizeof sc);
-                    if (sedef) {
-                        memcpy(msc, sedef + AE_SEDEF_MODEL_SCALE_OFF, sizeof msc);
-                        memcpy(off, sedef + AE_SEDEF_WORLD_OFF_OFF, sizeof off);
-                    }
-                    for (a = 0; a < 3; a++) {
-                        float s_comp = (_finite(sc[a]) && sc[a] != 0.0f) ? sc[a] : 1.0f;
-                        float m_comp = (_finite(msc[a]) && msc[a] != 0.0f) ? msc[a] : 1.0f;
-                        float o_comp = _finite(off[a]) ? off[a] : 0.0f;
-                        float factor = s_comp * m_comp;
-                        float lo = b[a] * factor;
-                        float hi = b[a + 3] * factor;
-                        if (lo > hi) { float tmp = lo; lo = hi; hi = tmp; }
-                        lo += o_comp;
-                        hi += o_comp;
-                        if (!_finite(lo) || !_finite(hi)) { all_finite = 0; break; }
-                        if (hi - lo > 0.01f) any_extent = 1;
-                        b[a] = lo;
-                        b[a + 3] = hi;
-                    }
-                    if (all_finite && any_extent) {
-                        for (a = 0; a < 3; a++) {
-                            if (b[a + 3] - b[a] < 1.0f) {
-                                float mid = 0.5f * (b[a] + b[a + 3]);
-                                b[a] = mid - 0.5f;
-                                b[a + 3] = mid + 0.5f;
-                            }
-                        }
-                        memcpy((uint8_t *)se + BODY_BOUNDS_OFF, b, sizeof b);
-                    }
+                    float box[6];
+                    if (sh_entity_bounds_from_model(b, (const float *)(s + AE_SE_SCALE_OFF),
+                                                    sedef ? (const float *)(sedef + AE_SEDEF_MODEL_SCALE_OFF) : NULL,
+                                                    sedef ? (const float *)(sedef + AE_SEDEF_WORLD_OFF_OFF) : NULL,
+                                                    box))
+                        memcpy((uint8_t *)se + BODY_BOUNDS_OFF, box, sizeof box);
                 }
             }
         }
@@ -3213,6 +3398,12 @@ void sh_apply_engine_install_edit_hook(const sig_result *results, size_t n)
                 "APPLY: overridden-model selection bounds hook SKIPPED");
         }
     }
+    if (g_entity_bounds_tramp)
+        g_object_pick_tramp = (ae_object_pick_fn)ae_detour_named(
+            results, n, "EditorObjectPick", (void *)ae_object_pick_detour,
+            AE_OBJECT_PICK_STOLEN,
+            "PICK: origin handle SKIPPED -- an entity whose model box holds the view, or lies wholly "
+            "beyond the pick's reach, cannot be hovered from there");
 }
 
 void sh_apply_engine_nav_request_update(void)

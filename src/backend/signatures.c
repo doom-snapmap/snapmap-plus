@@ -1197,6 +1197,8 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 74 24 58 48 8B F2", 0x11A3750u, 0x11A2980u },
     { "GridEntityBounds", /* void(idSnapEntityEdit *se, void *tree): computes local hover/selection box at se+0x2c4..+0x2d8; +0x1b7 loads idRenderModelManager**. Detoured (15 bytes). VK 119ff40, GL 119f170. */
       "48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 60 0F 29 74 24 50 48 8B 05", 0x119FF40u, 0x119F170u },
+    { "EditorObjectPick", /* void *(map, out {int instance, int entity}, world, const float start[3], const float end[3], float point[3], float normal[3]): the hover's nearest editable entity box along start..end, per module instance in its frame; skips a box holding the start. Detoured (14 bytes: MOV RAX,RSP and seven pushes). Only caller is the hover's pick (VK 11f4280, GL 11f34a0). VK 11f60e0, GL 11f5300. */
+      "48 8B C4 55 53 57 41 54 41 55 41 56 41 57 48 8D A8 B8 FE FF FF 48 81 EC 10 02 00 00", 0x11F60E0u, 0x11F5300u },
     { "ModuleAlloc", /* int(editData): allocates a new Blueprint module instance index. VK 11faf90, GL 11fa1b0. */
       "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 09 E8", 0x11FAF90u, 0x11FA1B0u },
     { "ModuleSetFromRecord", /* void(editData, int idx, const void *paletteRecord): copies 0x98 template and sizes portal slots. VK 11fcb60, GL 11fbe00. */
