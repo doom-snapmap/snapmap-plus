@@ -64,6 +64,7 @@ typedef struct ms_file {
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
     int is_restore;                       /* a stock pointer restoring installed content under its own name */
+    int is_closure;                       /* a stock pointer borrowed by campaign closure rather than a loose copy */
     int product;                          /* a pointer to an SDK-generated asset */
     int need_first, need_count;
     int served;

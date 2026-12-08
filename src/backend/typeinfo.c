@@ -15,6 +15,8 @@
 #include "engine_globals.h"
 #include "class_universe.h"
 #include "engine_build.h"
+#include "imgpreview.h"
+#include "decl_tree.h"
 
 /* Engine call contracts. */
 
@@ -215,19 +217,129 @@ int sh_typeinfo_class_derives(const char *className, const char *baseName)
 /* Find the inherit declaration through the read-only hash lookup and copy className@+0x60; load-or-create is
  * avoided because unresolved names reach engine fatal paths. Returns NULL if unavailable (the compatibility guard then opens). */
 #define DECL_CLASSNAME_OFF     0x60u        /* idDeclEntityDef.className char* (vtbl+0xb0 = return *(this+0x60)) */
+#define TI_ARCHIVE_DECL_MAX    (1024u * 1024u)
+#define TI_INHERIT_DEPTH_MAX   24
+
+static int ti_dt_unquote(const sh_dt_node *n, char *out, size_t cap)
+{
+    size_t len;
+    if (!n || !n->val || n->val_n < 3 || n->val[0] != '"' || n->val[n->val_n - 1] != '"') return 0;
+    len = n->val_n - 2;
+    if (!len || len >= cap) return 0;
+    memcpy(out, n->val + 1, len);
+    out[len] = '\0';
+    return 1;
+}
+
+/* Resolve class / visual model from the installed archive (SnapMap + Campaign/MP gameresources)
+ * when the entityDef has not yet been loaded into g_resource_mgr_ctx. */
+static int ti_archive_inherit_base(const char *inheritName, char *buf, size_t cap)
+{
+    char seen[TI_INHERIT_DEPTH_MAX][256];
+    char cur[256];
+    int depth, i;
+    if (!inheritName || !inheritName[0] || strlen(inheritName) >= sizeof cur) return 0;
+    strcpy_s(cur, sizeof cur, inheritName);
+    for (depth = 0; depth < TI_INHERIT_DEPTH_MAX; depth++) {
+        unsigned char *bytes = NULL;
+        size_t len = 0;
+        sh_dt *t;
+        sh_dt_node *r, *cls_node, *inh_node;
+        char next[256];
+        int has_cls = 0, has_next = 0;
+        for (i = 0; i < depth; i++)
+            if (_stricmp(seen[i], cur) == 0) return 0;
+        strcpy_s(seen[depth], sizeof seen[depth], cur);
+        if (!sh_imgpreview_read_payload(SH_ASSET_ENTITYDEF, cur, TI_ARCHIVE_DECL_MAX, &bytes, &len) || !bytes)
+            return 0;
+        t = sh_dt_parse((const char *)bytes, len, NULL, 0);
+        r = sh_dt_root(t);
+        cls_node = sh_dt_child(r, "class");
+        if (ti_dt_unquote(cls_node, buf, cap)) has_cls = 1;
+        else {
+            inh_node = sh_dt_child(r, "inherit");
+            has_next = ti_dt_unquote(inh_node, next, sizeof next);
+        }
+        sh_dt_free(t);
+        free(bytes);
+        if (has_cls) return 1;
+        if (!has_next) return 0;
+        strcpy_s(cur, sizeof cur, next);
+    }
+    return 0;
+}
+
+static int ti_archive_inherit_model(const char *inheritName, char *buf, size_t cap)
+{
+    char seen[TI_INHERIT_DEPTH_MAX][256];
+    char cur[256], rm_model[512] = "", att_model[512] = "";
+    int depth, i, have_hide = 0, hide_rm = 0;
+    const char *chosen;
+    if (!inheritName || !inheritName[0] || strlen(inheritName) >= sizeof cur) return 0;
+    strcpy_s(cur, sizeof cur, inheritName);
+    for (depth = 0; depth < TI_INHERIT_DEPTH_MAX; depth++) {
+        unsigned char *bytes = NULL;
+        size_t len = 0;
+        sh_dt *t;
+        sh_dt_node *r, *edit, *h, *rmi, *att, *it0, *m, *inh_node;
+        char tmp[512], next[256];
+        int has_next = 0;
+        for (i = 0; i < depth; i++)
+            if (_stricmp(seen[i], cur) == 0) break;
+        if (i < depth) break;
+        strcpy_s(seen[depth], sizeof seen[depth], cur);
+        if (!sh_imgpreview_read_payload(SH_ASSET_ENTITYDEF, cur, TI_ARCHIVE_DECL_MAX, &bytes, &len) || !bytes)
+            break;
+        t = sh_dt_parse((const char *)bytes, len, NULL, 0);
+        r = sh_dt_root(t);
+        edit = sh_dt_child(r, "edit");
+        if (!have_hide && (h = sh_dt_child(edit, "hideRenderModel")) != NULL && h->val) {
+            if (h->val_n == 4 && _strnicmp(h->val, "true", 4) == 0) { hide_rm = 1; have_hide = 1; }
+            else if (h->val_n == 5 && _strnicmp(h->val, "false", 5) == 0) { hide_rm = 0; have_hide = 1; }
+        }
+        if (!rm_model[0] && (rmi = sh_dt_child(edit, "renderModelInfo")) != NULL) {
+            m = sh_dt_child(rmi, "model");
+            if (ti_dt_unquote(m, tmp, sizeof tmp) && _stricmp(tmp, "_empty") != 0)
+                strcpy_s(rm_model, sizeof rm_model, tmp);
+        }
+        if (!att_model[0] && (att = sh_dt_child(edit, "attachments")) != NULL &&
+            (it0 = sh_dt_child(att, "item[0]")) != NULL) {
+            m = sh_dt_child(it0, "renderModel");
+            if (ti_dt_unquote(m, tmp, sizeof tmp) && _stricmp(tmp, "_empty") != 0)
+                strcpy_s(att_model, sizeof att_model, tmp);
+        }
+        inh_node = sh_dt_child(r, "inherit");
+        has_next = ti_dt_unquote(inh_node, next, sizeof next);
+        sh_dt_free(t);
+        free(bytes);
+        if (!has_next) break;
+        strcpy_s(cur, sizeof cur, next);
+    }
+    chosen = (hide_rm && att_model[0]) ? att_model : (rm_model[0] ? rm_model : att_model);
+    if (!chosen[0] || strlen(chosen) >= cap) return 0;
+    strcpy_s(buf, cap, chosen);
+    return 1;
+}
+
 const char *sh_typeinfo_inherit_base(const char *inheritName, char *buf, size_t cap)
 {
     if (buf && cap) buf[0] = '\0';
     if (!inheritName || !inheritName[0] || !buf || cap < 2) return NULL;
-    if (!g_resource_mgr_ctx || !g_decl_find) return NULL;
-    __try {
-        void *decl = g_decl_find(g_resource_mgr_ctx, inheritName);
-        if (!decl) return NULL;
-        const char *cn = *(const char * const *)((const uint8_t *)decl + DECL_CLASSNAME_OFF);
-        if (!cn || !cn[0]) return NULL;
-        lstrcpynA(buf, cn, (int)cap);
-        return buf[0] ? buf : NULL;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; return NULL; }
+    if (g_resource_mgr_ctx && g_decl_find) {
+        __try {
+            void *decl = g_decl_find(g_resource_mgr_ctx, inheritName);
+            if (decl) {
+                const char *cn = *(const char * const *)((const uint8_t *)decl + DECL_CLASSNAME_OFF);
+                if (cn && cn[0]) {
+                    lstrcpynA(buf, cn, (int)cap);
+                    if (buf[0]) return buf;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; }
+    }
+    if (ti_archive_inherit_base(inheritName, buf, cap) && buf[0]) return buf;
+    buf[0] = '\0';
+    return NULL;
 }
 
 /* Resolved-text idStr@+0x130 has its data pointer at +0x140. */
@@ -300,17 +412,24 @@ int sh_typeinfo_inherit_model(const char *inheritName, char *buf, size_t cap)
 {
     if (buf && cap) buf[0] = '\0';
     if (!inheritName || !inheritName[0] || !buf || cap < 2) return 0;
-    if (!g_resource_mgr_ctx || !g_decl_find) return 0;
-    __try {
-        const uint8_t *decl = (const uint8_t *)g_decl_find(g_resource_mgr_ctx, inheritName);
-        if (!decl) return 0;
-        const char *text = *(const char * const *)(decl + DECL_RESOLVED_TEXT_OFF);
-        if (!text) return 0;
-        size_t len = 0;
-        while (len < DECL_RESOLVED_TEXT_CAP && text[len]) ++len;
-        if (len == 0 || len == DECL_RESOLVED_TEXT_CAP) return 0;
-        return ti_model_from_resolved_text(text, len, buf, cap);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; return 0; }
+    if (g_resource_mgr_ctx && g_decl_find) {
+        __try {
+            const uint8_t *decl = (const uint8_t *)g_decl_find(g_resource_mgr_ctx, inheritName);
+            if (decl) {
+                const char *text = *(const char * const *)(decl + DECL_RESOLVED_TEXT_OFF);
+                if (text) {
+                    size_t len = 0;
+                    while (len < DECL_RESOLVED_TEXT_CAP && text[len]) ++len;
+                    if (len > 0 && len < DECL_RESOLVED_TEXT_CAP &&
+                        ti_model_from_resolved_text(text, len, buf, cap) &&
+                        _stricmp(buf, "_empty") != 0)
+                        return 1;
+                    buf[0] = '\0';
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; }
+    }
+    return ti_archive_inherit_model(inheritName, buf, cap);
 }
 
 size_t sh_typeinfo_inherit_text(const char *inheritName, char *buf, size_t cap)

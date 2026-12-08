@@ -2994,6 +2994,47 @@ void sh_modserve_restore_direct_actors(void)
     me_rebuild_actor_rows(sh_modserve_restore_actor_rows(pal_has_actor, pal_admit_actor));
 }
 
+void sh_modserve_ensure_direct_actor(const char *cls, const char *actor)
+{
+    if (!g_bound || !sh_timeline_actor_filter_ready() || me_on_main() != 1) return;
+    me_rebuild_actor_rows(sh_modserve_ensure_actor_row(cls, actor, pal_has_actor, pal_admit_actor));
+}
+
+const void *sh_modserve_find_actor_sedef(const char *actor)
+{
+    const unsigned char *manager, *found_stock = NULL, *found_direct = NULL;
+    CRITICAL_SECTION *lock;
+    if (!actor || !*actor) return NULL;
+    __try { manager = me_manager("snapEditorEntityDef"); } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
+    if (!manager) return NULL;
+    lock = me_lock();
+    __try {
+        const unsigned char *const *items = *(const unsigned char *const *const *)(manager + ME_LIST_ENTRIES);
+        int count = *(const int *)(manager + ME_LIST_COUNT);
+        for (int i = 0; items && i < count && count <= PAL_MAX && !found_stock; ++i) {
+            const unsigned char *d = items[i], *target;
+            const char *row, *name;
+            if (!d || *(const void *const *)(d + ME_RES_LIST) != manager || d[RES_STATE_OFF] & 3) continue;
+            row = *(const char *const *)(d + SEDEF_NAME_OFF);
+            target = *(const unsigned char *const *)(d + SEDEF_ENTITYDEF_OFF);
+            if (!row || !target) continue;
+            name = *(const char *const *)(target + ME_RES_NAME);
+            if (!name || _stricmp(actor, name)) continue;
+            if (!_strnicmp(row, SH_DIRECT_ACTOR_ID, sizeof(SH_DIRECT_ACTOR_ID) - 1)) {
+                if (!found_direct && sh_modserve_actor_enabled(row)) found_direct = d;
+            } else if (!_strnicmp(row, "mods/", 5)) {
+                char *request = sh_textf("generated/decls/snapeditorentitydef/%s.decl", row);
+                if (request && sh_modserve_lookup(request, NULL)) found_stock = d;
+                free(request);
+            } else {
+                found_stock = d;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { found_stock = NULL; found_direct = NULL; }
+    me_unlock(lock);
+    return found_stock ? found_stock : found_direct;
+}
+
 int sh_modserve_prefab_rows(const char *const *inherits, size_t count, const char **missing)
 {
     int rebuilt = 0, before = -1, after = -1;

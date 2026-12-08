@@ -749,6 +749,10 @@
   var abPendingDims = {};
   var abModelInfoCache = {};
   var abPendingPlacement = {};
+  var abEntityInfoCache = {};
+  var abPendingEntityInfo = {};
+  var abEntityReqSeq = 0;
+  var abPendingNewEntity = null;
 
   function abDimsOf(name) {
     var r = abRectOf(name);
@@ -757,6 +761,59 @@
   }
   function abModelPlacementOf(name) {
     return abModelInfoCache[(name || '').toLowerCase()] || null;
+  }
+  function abEntityPlacementOf(name) {
+    return abEntityInfoCache[(name || '').toLowerCase()] || null;
+  }
+  function abRequestEntityPlacement(m, name) {
+    var key = String(name || '').toLowerCase();
+    if (!key || abPendingEntityInfo[key]) return;
+    var pst = m ? abStageSelection(m) : null;
+    var ak = (pst && pst.type === 'entityDef' && typeof pst.assetKind === 'number') ? pst.assetKind : 8;
+    var id = - (++abEntityReqSeq);
+    abPendingEntityInfo[key] = id;
+    abPendingEntityInfo['#' + id] = name;
+    post({cmd: 'assetRequest', id: id, op: 'inspect', assetKind: ak, name: name,
+          stage: 'gameplay', action: 'placement', args: ''});
+  }
+  function abRecordEntityPlacement(name, info) {
+    if (!name || !info) return;
+    var key = String(name).toLowerCase();
+    abEntityInfoCache[key] = {
+      className: info.className || '',
+      model: info.model || '',
+      placeable: !!info.placeable && !!info.className
+    };
+    for (var i = 0; i < abMounts.length; i++)
+      if (abMounts[i].type === 'entityDef' && String(abMounts[i].sel || '').toLowerCase() === key)
+        abRenderInsp(abMounts[i]);
+    if (abPendingNewEntity && String(abPendingNewEntity.name || '').toLowerCase() === key) {
+      var pn = abPendingNewEntity;
+      abPendingNewEntity = null;
+      if (pn.m && pn.m.type === 'entityDef' && String(pn.m.sel || '').toLowerCase() === key)
+        abNewEntity(pn.m);
+    }
+  }
+  function onEntityPlacementResult(msg) {
+    var own = typeof msg.id === 'number' && msg.id < 0;
+    if (own) {
+      var reqName = abPendingEntityInfo['#' + msg.id];
+      delete abPendingEntityInfo['#' + msg.id];
+      if (reqName) delete abPendingEntityInfo[String(reqName).toLowerCase()];
+      if (msg.ok && msg.data) {
+        abRecordEntityPlacement(msg.data.name || reqName, msg.data);
+      } else if (abPendingNewEntity && reqName &&
+                 String(abPendingNewEntity.name || '').toLowerCase() === String(reqName).toLowerCase()) {
+        abPendingNewEntity = null;
+        toast((msg && msg.error) ? msg.error : 'Could not inspect this entity definition.', 'err');
+      }
+      return true;
+    }
+    if (msg.ok && msg.data && msg.data.entityPlacement && msg.data.name) {
+      delete abPendingEntityInfo[String(msg.data.name).toLowerCase()];
+      abRecordEntityPlacement(msg.data.name, msg.data.entityPlacement);
+    }
+    return false;
   }
   function abMaterialAspectY(dims) {
     var w = dims && dims.w > 0 ? dims.w : 0;
@@ -1574,6 +1631,7 @@
     m.wb.dispatch = function(msg) {
       if (msg && msg.kind === 'modelPlacementInfoResult') { onModelPlacementInfo(msg); return; }
       if (msg && msg.kind === 'materialDimsResult') { onMaterialDims(msg); return; }
+      if (msg && msg.kind === 'assetResult' && onEntityPlacementResult(msg)) return;
       origWbDispatch(msg);
     };
     m.el('inspBtn').addEventListener('click', function(){ abSetInspectorOpen(m, !m.inspOpen, true); });
@@ -2034,6 +2092,10 @@
       if (em.known && !em.blueprint) return 'Switch to Blueprint mode (Tab in the editor) to place as a room module.';
       return null;
     }
+    if (m.type === 'entityDef') {
+      var ep = abEntityPlacementOf(m.sel);
+      if (ep && !ep.placeable) return 'This definition has no placeable entity class.';
+    }
     if (em.known && em.mapOpen === 0) return 'Open a SnapMap in Object mode first.';
     if (em.known && !em.entityMode) return 'Switch to Object mode (Tab in the editor) to place in map.';
     return null;
@@ -2055,8 +2117,15 @@
     if (denied) { toast(denied, isDirty() ? 'warn' : 'err'); return; }
     if (m.type === 'entityDef' && m.carrier === 'inh') {
       var inherit = document.getElementById('fInherit');
-      if (inherit.value === m.sel) { toast('This entity already uses that definition.'); return; }
+      var clsBox = document.getElementById('fClassname');
+      var epApply = abEntityPlacementOf(m.sel);
+      var nextCls = (epApply && epApply.placeable && epApply.className) ? epApply.className : '';
+      if (inherit.value === m.sel && (!nextCls || !clsBox || clsBox.value === nextCls)) {
+        toast('This entity already uses that definition.');
+        return;
+      }
       inherit.value = m.sel;
+      if (nextCls && clsBox && clsBox.value !== nextCls) clsBox.value = nextCls;
       updateDirty();
       if (doSave() && m.mode === 'modal') abCloseModal();
       return;
@@ -2880,6 +2949,9 @@
     }
     if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
     abFetchQualifier(type);
+    if (type === 'entityDef' && m.mode === 'modal' && !abEntityPlacementOf(path)) {
+      abRequestEntityPlacement(m, path);
+    }
     if ((type === 'model' || type === 'bmodel') && !abQualified(AB_KIND_PARTMESH, path)) {
       var pkey = String(path).toLowerCase();
       if (!abModelPlacementOf(path) && !abPendingPlacement[pkey]) {
@@ -3073,7 +3145,9 @@
     light:    [{id:'point',    label:'Point light',
                 inherit:'snapmaps/light/user_dynamic_point', cls:'idSnapMapGameEntity_Light'},
                {id:'spot',     label:'Spotlight',
-                inherit:'snapmaps/light/user_dynamic_spot',  cls:'idSnapMapGameEntity_Light'}]
+                inherit:'snapmaps/light/user_dynamic_spot',  cls:'idSnapMapGameEntity_Light'}],
+    entityDef:[{id:'entity',   label:'Entity',
+                inherit:'',                                  cls:''}]
   };
   function abNewOptions(type, path) {
     if (path && ((type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path))
@@ -3355,6 +3429,20 @@
     if (chosenId) {
       for (var i = 0; i < opts.length; i++)
         if (!opts[i].disabled && opts[i].id === chosenId) opt = opts[i];
+    }
+    if (m.type === 'entityDef') {
+      var epNew = abEntityPlacementOf(m.sel);
+      if (!epNew) {
+        abPendingNewEntity = {m: m, name: m.sel};
+        abRequestEntityPlacement(m, m.sel);
+        return;
+      }
+      if (!epNew.placeable || !epNew.className) {
+        toast('This definition has no placeable entity class.', 'warn');
+        return;
+      }
+      abNewEntityNow(m, {id:'entity', label:'Entity', inherit: m.sel, cls: epNew.className}, m.sel, null);
+      return;
     }
     if (m.type === 'material' && opt.id !== 'decal' && m.carrier === 'vm') {
       /* Same shortcut as abApply: a baked cross-platform entry already knows its rect. */

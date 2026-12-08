@@ -1094,6 +1094,29 @@ static void slot_set_classname(sh_iface *self, int id, const char *cstr)
 }
 
 
+static void ie_sync_edited_inherit(int id, const void *defsub, const char *new_inh)
+{
+    char cls[256] = "";
+    const void *sedef;
+    void *ent;
+    if (!new_inh || !new_inh[0]) return;
+    __try {
+        const char *p = defsub ? *(const char * const *)((const uint8_t *)defsub + DEFSUB_CLASS_OFF) : NULL;
+        if (p && p[0]) lstrcpynA(cls, p, (int)sizeof cls);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { cls[0] = '\0'; }
+    /* Activate any newly referenced Campaign/MP stock closure before g_decl_rebuild or visual refresh runs. */
+    (void)sh_modscope_refresh("entity edit");
+    sh_modserve_ensure_direct_actor(cls[0] ? cls : NULL, new_inh);
+    sedef = sh_modserve_find_actor_sedef(new_inh);
+    if (sedef) {
+        ent = deshare_entity_for_id(id);
+        if (ent) {
+            __try { *(const void **)((uint8_t *)ent + ENT_DECL_OFF) = sedef; }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+}
+
 static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
 {
     char old_inh[256];
@@ -1117,6 +1140,7 @@ static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
         g_prev_inherit_defsub = defsub;
         lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
     }
+    if (wrote) ie_sync_edited_inherit(id, defsub, cstr);
     sh_apply_engine_refresh_entity(id);
 }
 
@@ -1152,6 +1176,7 @@ static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, con
             g_prev_inherit_defsub = defsub;
             lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
         }
+        if (h) ie_sync_edited_inherit(id, defsub, h);
         sh_apply_engine_refresh_entity(id);
     }
     return result;
@@ -1364,31 +1389,64 @@ static int slot_enum_valid_classes(sh_iface *self, const char *inherit, char **o
     return sh_ti_pack_finish(&pack, names, out, out_count);
 }
 
-/* Collect loaded entityDef names, sort/deduplicate, and pack into caller storage.
- * An unreachable manager returns zero for the frontend's static fallback. */
+/* Collect loaded entityDef names (including installed mods) and all indexed SnapMap + Campaign/MP
+ * SH_ASSET_ENTITYDEF archive names, sort/deduplicate, and pack into caller storage. */
 static int ec_cstr_ptr_cmp(const void *a, const void *b)
 {
-    return strcmp(*(const char * const *)a, *(const char * const *)b);
+    const char *sa = *(const char * const *)a, *sb = *(const char * const *)b;
+    int ci = _stricmp(sa, sb);
+    return ci != 0 ? ci : strcmp(sa, sb);
 }
 static int slot_enum_inherits(sh_iface *self, char **out, int *out_count)
 {
     sh_ti_pack pack = { NULL, 0, 0, 0 };
+    const char **live = NULL, **all = NULL;
+    char *cat = NULL;
+    size_t total = 0, cap = 0;
+    int k, cnt = 0;
     (void)self;
     if (out_count) *out_count = 0;
     if (out) *out = NULL;
     if (!out) return 0;
 
-    const char **names = NULL;
-    int k = sh_typeinfo_collect_inherits(&names);
-    if (k <= 0) { free((void *)names); return 0; }
-    qsort((void *)names, (size_t)k, sizeof(const char *), ec_cstr_ptr_cmp);   /* Sort for adjacent deduplication; cast removes top-level pointer const. */
-    int cnt = 0;
-    for (int i = 0; i < k; i++) {
-        if (i > 0 && strcmp(names[i], names[i - 1]) == 0) continue;
-        if (!vcm_pack(&pack, names[i])) break;
+    k = sh_typeinfo_collect_inherits(&live);
+    if (k < 0) k = 0;
+    cat = sh_imgpreview_list(SH_ASSET_ENTITYDEF);
+    if (k > 0 || (cat && cat[0])) {
+        size_t lines = 0;
+        char *p;
+        for (p = cat; p && *p; ++p) if (*p == '\n') ++lines;
+        cap = (size_t)k + lines + 2u;
+        all = (const char **)malloc(cap * sizeof *all);
+        if (all) {
+            int i;
+            for (i = 0; i < k; ++i) all[total++] = live[i];
+            p = cat;
+            while (p && *p) {
+                char *nl = strchr(p, '\n');
+                if (nl) *nl = '\0';
+                if (nl && nl > p && nl[-1] == '\r') nl[-1] = '\0';
+                if (*p && total < cap) all[total++] = p;
+                if (!nl) break;
+                p = nl + 1;
+            }
+        }
+    }
+    if (!all || total == 0) {
+        free((void *)all);
+        free((void *)live);
+        sh_iface_text_free(cat);
+        return 0;
+    }
+    qsort((void *)all, total, sizeof(const char *), ec_cstr_ptr_cmp);
+    for (size_t i = 0; i < total; i++) {
+        if (i > 0 && _stricmp(all[i], all[i - 1]) == 0) continue;
+        if (!vcm_pack(&pack, all[i])) break;
         cnt++;
     }
-    free((void *)names);
+    free((void *)all);
+    free((void *)live);
+    sh_iface_text_free(cat);
     return sh_ti_pack_finish(&pack, cnt, out, out_count);
 }
 

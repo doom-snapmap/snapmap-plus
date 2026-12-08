@@ -170,11 +170,18 @@ static const char *g_fx_restore;
 static const char *g_fx_stock_source; /* an alias may name a different game resource */
 static const char *g_fx_restore2;   /* a second one, or NULL */
 static const char *const *g_fx_restores;   /* more, NULL-terminated, or NULL */
+static const char *const *g_fx_closures;   /* closure-borrowed subset of restores, NULL-terminated, or NULL */
 static int fx_is_restore(const char *path)
 {
     const char *const *r;
     if ((g_fx_restore && !strcmp(g_fx_restore, path)) || (g_fx_restore2 && !strcmp(g_fx_restore2, path))) return 1;
     for (r = g_fx_restores; r && *r; ++r) if (!strcmp(*r, path)) return 1;
+    return 0;
+}
+static int fx_is_closure(const char *path)
+{
+    const char *const *r;
+    for (r = g_fx_closures; r && *r; ++r) if (!strcmp(*r, path)) return 1;
     return 0;
 }
 /* Write the source descriptor, generated manifest and files the serving index reads. A bundle written in the
@@ -217,9 +224,10 @@ static void make_bundle(const char *parent, const char *folder, const char *id, 
         free(author);
         if (fx_is_restore(f->path))
             at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE,
-                              "      {\"path\": \"%s\", \"stock\": {\"source\": \"%s\", \"sha256\": \"%s\"}, "
+                              "      {\"path\": \"%s\", \"stock\": {\"source\": \"%s\", \"sha256\": \"%s\"%s}, "
                               "\"provides\": {\"type\": \"%s\", \"name\": \"%s\"}, \"needs\": %s}%s\n",
                               ap, g_fx_stock_source ? g_fx_stock_source : f->path, hash64(f->blob, b),
+                              fx_is_closure(f->path) ? ", \"closure\": true" : "",
                               f->ptype, f->pname, f->needs ? f->needs : "[]",
                               i + 1 < n ? "," : "");
         else
@@ -5330,6 +5338,11 @@ static const char *cs_base(const char *source)
     if (!strcmp(source, "generated/decls/entitydef/test/invalid.decl")) return "{ class = \"invented\"; }";
     if (!strcmp(source, "generated/decls/entitydef/test/unavailable.decl")) return "{ class = \"unresolved\"; }";
     if (!strcmp(source, "generated/decls/entitydef/test/malformed.decl")) return "{ class = idEntity; }";
+    if (!strcmp(source, "generated/decls/entitydef/test/prop_mine.decl"))
+        return "{\n\tclass = \"idArcadeScoreBonus\";\n\tedit = {\n\t\thideRenderModel = true;\n"
+               "\t\trenderModelInfo = { model = \"models/proxy.lwo\"; }\n"
+               "\t\tattachments = { num = 1; item[0] = { renderModel = \"zion/props/arcademine.md6\"; "
+               "renderModelScale = { x = 1.5; y = 1.5; z = 1.5; } } }\n\t}\n}\n";
     return NULL;
 }
 static int cs_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
@@ -6456,9 +6469,11 @@ static void test_direct_actor_prefab(void)
 
 static int direct_test_derives(const char *cls, const char *base)
 {
-    CHECK(!strcmp(cls, "idAI2"));
     if (!strcmp(base, "unresolved")) return -1;
-    return !strcmp(base, "idActor");
+    if (!strcmp(cls, "idAI2")) return !strcmp(base, "idActor") || !strcmp(base, "idEntity");
+    if (!strcmp(cls, "idProp2")) return !strcmp(base, "idEntity") || !strcmp(base, "idAnimatedEntity");
+    if (!strcmp(cls, "idArcadeScoreBonus")) return !strcmp(base, "idEntity") || !strcmp(base, "idProp2");
+    return 0;
 }
 
 static void test_direct_actor_class_override(void)
@@ -6472,7 +6487,11 @@ static void test_direct_actor_class_override(void)
         {"idAI2", "test/unavailable", 0, 0},
         {"idAI2", "test/malformed", 0, 0},
         {"idAI2", "test/missing", 0, 0},
-        {"idEntity", "test/generic", 0, 0}
+        {"idEntity", "test/generic", 1, 0},
+        {"idProp2", "test/generic", 1, 0},
+        {"idProp2", "test/unrelated", 0, 0},
+        {"idWorldspawn", "test/generic", 0, 0},
+        {"idSnapEntity", "test/generic", 0, 0}
     };
     sh_mb_stock_ops stock = {0};
     stock.identify = cs_identify;
@@ -6490,6 +6509,25 @@ static void test_direct_actor_class_override(void)
         if (cases[i].row) CHECK(!strcmp(g_direct_test_actor, cases[i].parent));
         if (!strcmp(cases[i].cls, "idAI2"))
             CHECK(sh_modserve_iterator_uses(cases[i].parent) == cases[i].iterator);
+        sh_modserve_direct_actor_rows(NULL, 0, direct_test_exists, direct_test_admit);
+    }
+    /* Non-AI campaign entityDef with hideRenderModel=true resolves attachments[0].renderModel + scale on the derived row,
+     * suppresses unknown/unknown's permanent bounds/label gizmo, and never enters For Each AI. */
+    {
+        char path[256];
+        unsigned char *body = NULL;
+        size_t len = 0;
+        CHECK(sh_modserve_ensure_actor_row("idArcadeScoreBonus", "test/prop_mine", direct_test_exists, direct_test_admit) == 1);
+        CHECK(!sh_modserve_iterator_uses("test/prop_mine"));
+        snprintf(path, sizeof path, "generated/decls/snapeditorentitydef/%s.decl", g_direct_test_row);
+        CHECK(sh_modserve_open(path, &body, &len) == 1 && body != NULL);
+        if (body) {
+            CHECK(strstr((const char *)body, "renderModelName = \"zion/props/arcademine.md6\";") != NULL);
+            CHECK(strstr((const char *)body, "x = 1.5;") != NULL);
+            CHECK(strstr((const char *)body, "alwaysDrawBounds = false;") != NULL);
+            CHECK(strstr((const char *)body, "alwaysDrawLabel = false;") != NULL);
+            HeapFree(GetProcessHeap(), 0, body);
+        }
         sh_modserve_direct_actor_rows(NULL, 0, direct_test_exists, direct_test_admit);
     }
     sh_modserve_set_actor_derives(NULL);
@@ -8073,6 +8111,179 @@ static void test_stock_restore_not_root_attributed(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static int cm_container(void *c, const char *source, const char *sha256, char *out, size_t cap)
+{
+    (void)c; (void)sha256;
+    if (!source || !out || !cap) return SH_MB_STOCK_ABSENT;
+    if (strstr(source, "snap_only")) strcpy_s(out, cap, "snap_gameresources");
+    else strcpy_s(out, cap, "gameresources");
+    return SH_MB_STOCK_OK;
+}
+
+static int cm_stock_read(void *c, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    static const char web_body[] =
+        "{ props { modelInfos { \"zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6\" \"\" } } }";
+    const char *body = "{ }";
+    (void)c; (void)sha;
+    if (!source || !bytes || !len) return SH_MB_STOCK_ABSENT;
+    if (!_stricmp(source, "generated/decls/animweb/zion/syncmelee/cyberdemon.decl")) body = web_body;
+    *len = strlen(body);
+    *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, body, *len);
+    return SH_MB_STOCK_OK;
+}
+
+static int cm_model_found(void *ctx, const char *type, const char *name)
+{
+    web_model_state *state = (web_model_state *)ctx;
+    CHECK(!strcmp(type, "md6Def") &&
+          !strcmp(name, "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6"));
+    return state->published && state->available;
+}
+
+static int cm_model_register(void *ctx, const char *type, const char *name, const char *path)
+{
+    if (!strcmp(type, "md6Def")) {
+        CHECK(!strcmp(name, "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") &&
+              !strcmp(path, "md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl"));
+        ((web_model_state *)ctx)->published++;
+    }
+    return fake_register(ctx, type, name, path);
+}
+
+static void test_campaign_map_entitydef_and_animweb_planned(void)
+{
+    static const char *const restores[] = {
+        "generated/decls/entitydef/ai/demon/cyberdemon.decl",
+        "generated/decls/entitydef/zion/syncmelee/cyberdemon.decl",
+        "generated/decls/entitydef/ai/demon/cyberdemon/attachments/head_gore_horn.decl",
+        "generated/decls/animweb/zion/syncmelee/cyberdemon.decl",
+        "generated/decls/md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl",
+        "generated/decls/renderparm/doublehelixcolor.decl",
+        "generated/decls/renderprog/doublehelix.decl",
+        "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
+        "generated/decls/entitydef/snap_only/imp.decl",
+        "generated/decls/renderparm/snap_only_parm.decl",
+        "generated/decls/entitydef/ai/unrelated_copy.decl",
+        NULL
+    };
+    static const char *const closures[] = {
+        "generated/decls/entitydef/ai/demon/cyberdemon.decl",
+        "generated/decls/entitydef/zion/syncmelee/cyberdemon.decl",
+        "generated/decls/entitydef/ai/demon/cyberdemon/attachments/head_gore_horn.decl",
+        "generated/decls/animweb/zion/syncmelee/cyberdemon.decl",
+        "generated/decls/md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl",
+        "generated/decls/renderparm/doublehelixcolor.decl",
+        "generated/decls/renderprog/doublehelix.decl",
+        "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
+        NULL
+    };
+    static const fx_file f_cyber[] = {
+        { "generated/decls/snapeditorentitydef/mods/cybboss0/cyberdemon_boss_enc.decl",
+          "{ edit = { entityDef = \"mods/cybboss0/ai/demon/cyberdemon_boss\"; } }", -1,
+          "snapEditorEntityDef", "mods/cybboss0/cyberdemon_boss_enc",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/cybboss0/ai/demon/cyberdemon_boss\"}]", '1' },
+        { "generated/decls/entitydef/mods/cybboss0/ai/demon/cyberdemon_boss.decl",
+          "{\n\tinherit = \"ai/demon/cyberdemon\";\n}\n", -1,
+          "entityDef", "mods/cybboss0/ai/demon/cyberdemon_boss",
+          "[{\"type\":\"entityDef\",\"name\":\"ai/demon/cyberdemon\"},"
+          "{\"type\":\"entityDef\",\"name\":\"snap_only/imp\"}]", '2' },
+        { "generated/decls/entitydef/ai/demon/cyberdemon.decl",
+          "{ edit = { } }", -1, "entityDef", "ai/demon/cyberdemon",
+          "[{\"type\":\"entityDef\",\"name\":\"zion/syncmelee/cyberdemon\"},"
+          "{\"type\":\"material\",\"name\":\"models/monsters/cyberdemon/cyberdemon_body\"}]", '3' },
+        { "generated/decls/entitydef/zion/syncmelee/cyberdemon.decl",
+          "{ class = \"idSyncEntity\"; }", -1, "entityDef", "zion/syncmelee/cyberdemon",
+          "[{\"type\":\"entityDef\",\"name\":\"ai/demon/cyberdemon/attachments/head_gore_horn\"},"
+          "{\"type\":\"animWeb\",\"name\":\"zion/syncmelee/cyberdemon\"}]", '4' },
+        { "generated/decls/entitydef/ai/demon/cyberdemon/attachments/head_gore_horn.decl",
+          "{ class = \"idAnimatedEntity\"; }", -1, "entityDef",
+          "ai/demon/cyberdemon/attachments/head_gore_horn", "[]", '5' },
+        { "generated/decls/animweb/zion/syncmelee/cyberdemon.decl",
+          "{ props { modelInfos { \"zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6\" \"\" } } }",
+          -1, "animWeb", "zion/syncmelee/cyberdemon",
+          "[{\"type\":\"md6Def\",\"name\":\"zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6\"}]", '6' },
+        { "generated/decls/md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl",
+          "{ }", -1, "md6Def",
+          "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6", "[]", '7' },
+        { "generated/decls/renderparm/doublehelixcolor.decl",
+          "{ Vec4 }", -1, "renderParm", "doublehelixcolor", "[]", 'a' },
+        { "generated/decls/renderprog/doublehelix.decl",
+          "{ }", -1, "renderProg", "doublehelix", "[]", 'b' },
+        { "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
+          "{ }", -1, "material", "models/monsters/cyberdemon/cyberdemon_body", "[]", '8' },
+        { "generated/decls/entitydef/snap_only/imp.decl",
+          "{ }", -1, "entityDef", "snap_only/imp", "[]", '9' },
+        { "generated/decls/renderparm/snap_only_parm.decl",
+          "{ Vec4 }", -1, "renderParm", "snap_only_parm", "[]", 'c' },
+        { "generated/decls/entitydef/ai/unrelated_copy.decl",
+          "{ class = \"idProp2\"; }", -1, "entityDef", "ai/unrelated_copy", "[]", 'e' }
+    };
+    char root[MAX_PATH], h[65];
+    const char *hashes[1];
+    sh_mb_stock_ops sops;
+    sh_modserve_plan ed, map;
+    web_model_state state = {0, 1};
+    sh_modserve_engine_ops ops = {&state, fake_source, cm_model_register, fake_load, rf_stock, NULL, cm_model_found};
+
+    printf("-- campaign map decls: entityDef/animWeb/md6Def/renderParm/renderProg planned on activation, material and snap_gameresources skipped\n");
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s_campmap", g_root);
+    mkdirs(root);
+    hashes[0] = hash64('d', h);
+
+    memset(&sops, 0, sizeof sops);
+    sops.container = cm_container;
+    sops.read = cm_stock_read;
+    sh_mb_set_stock_ops(&sops);
+
+    g_fx_restores = restores;
+    g_fx_closures = closures;
+    make_bundle(root, "cybboss0", "cybboss0", 'd', NULL, f_cyber, _countof(f_cyber), NULL);
+    g_fx_restores = NULL;
+    g_fx_closures = NULL;
+
+    CHECK(sh_modserve_index_build(root) == 1);
+
+    /* Editor plan registers the row, its custom entityDef, and its direct campaign parent only. */
+    CHECK(sh_modserve_plan_editor(&ed) == 3);
+    CHECK(step_index(&ed, "entityDef", "zion/syncmelee/cyberdemon") < 0);
+    CHECK(step_index(&ed, "animWeb", "zion/syncmelee/cyberdemon") < 0);
+    CHECK(step_index(&ed, "md6Def", "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") < 0);
+    sh_modserve_plan_free(&ed);
+
+    /* Map plan includes campaign-only entityDefs, animWebs, md6Defs, renderParms and renderProgs,
+     * while excluding material surfaces and snap_gameresources decls. */
+    CHECK(sh_modserve_plan_bundles(hashes, 1, &map, NULL) == 8);
+    CHECK(step_index(&map, "renderParm", "doublehelixcolor") >= 0);
+    CHECK(step_index(&map, "renderProg", "doublehelix") >= 0);
+    CHECK(step_index(&map, "md6Def", "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") >= 0);
+    CHECK(step_index(&map, "animWeb", "zion/syncmelee/cyberdemon") >= 0);
+    CHECK(step_index(&map, "entityDef", "ai/demon/cyberdemon/attachments/head_gore_horn") >= 0);
+    CHECK(step_index(&map, "entityDef", "zion/syncmelee/cyberdemon") >= 0);
+    CHECK(step_index(&map, "material", "models/monsters/cyberdemon/cyberdemon_body") < 0);
+    CHECK(step_index(&map, "entityDef", "snap_only/imp") < 0);
+    CHECK(step_index(&map, "renderParm", "snap_only_parm") < 0);
+    CHECK(step_index(&map, "entityDef", "ai/unrelated_copy") < 0);
+    CHECK(step_index(&map, "renderParm", "doublehelixcolor") < step_index(&map, "renderProg", "doublehelix"));
+    CHECK(step_index(&map, "md6Def", "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") <
+          step_index(&map, "animWeb", "zion/syncmelee/cyberdemon"));
+    CHECK(step_index(&map, "animWeb", "zion/syncmelee/cyberdemon") <
+          step_index(&map, "entityDef", "zion/syncmelee/cyberdemon"));
+
+    /* Running the map plan registers the campaign md6Def surface before parsing the animWeb. */
+    g_calls[0] = 0;
+    CHECK(sh_modserve_plan_run(&map, &ops, "map") == 8 && state.published == 1);
+    CHECK(strstr(g_calls, "R:md6Def:zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6;") <
+          strstr(g_calls, "R:animWeb:zion/syncmelee/cyberdemon;"));
+    sh_modserve_plan_free(&map);
+
+    sh_mb_set_stock_ops(NULL);
+    remove_tree(root);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -8161,6 +8372,7 @@ int main(void)
     test_hands_subweb_modserve();
     test_audit_107_serving();
     test_stock_restore_not_root_attributed();
+    test_campaign_map_entitydef_and_animweb_planned();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

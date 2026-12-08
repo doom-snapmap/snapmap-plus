@@ -2995,6 +2995,88 @@ static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
     CHECK(b.registries && strstr(b.registries, "\"banks\":[\"amb_arcade_sp\",\"props_arcade_sp\"]") != NULL);
     sh_mb_free(&b);
 
+    /* 4) Cross-archive bridge: a campaign entityDef ("gameresources") referencing a shared md6Def
+     *    ("snap_gameresources") that still names a stripped campaign-only clip ("gameresources") closes
+     *    over the campaign clip without adding the shared snap_gameresources md6Def to the manifest. */
+    {
+        static const char camp_demon[] =
+            "{\n\tedit = { renderModelInfo = { model = \"zion/monsters/shared_boss.md6\"; } }\n}\n";
+        static const char snap_md6[] =
+            "{\n"
+            "\tinit { mesh \"md6/monsters/shared_boss.md6mesh\" }\n"
+            "\taliases {\n"
+            "\t\talias {\n"
+            "\t\t\tname \"pain/twitch/gut\"\n"
+            "\t\t\tanim \"md6/monsters/pain/twitch/additive/gut.md6anim\"\n"
+            "\t\t}\n"
+            "\t}\n"
+            "}\n";
+        wm_add_entry("generated/decls/entitydef/ai/demon/shared_boss.decl",
+                     camp_demon, sizeof camp_demon - 1, "gameresources");
+        wm_add_entry("generated/decls/md6def/zion/monsters/shared_boss.md6.decl",
+                     snap_md6, sizeof snap_md6 - 1, "snap_gameresources");
+        wm_add_entry("generated/basemodel/md6/monsters/shared_boss.bmd6model",
+                     stub_bin, sizeof stub_bin - 1, "snap_gameresources");
+        wm_add_entry("cooked/anim/md6/monsters/pain/twitch/additive/gut.bmd6anim",
+                     stub_bin, sizeof stub_bin - 1, "gameresources");
+
+        CHECK(sh_mb_stock_closure("ai/demon/shared_boss", &ptrs, &pcount, &why));
+        CHECK(pcount == 2 &&
+              stock_ptrs_have(ptrs, pcount, "generated/decls/entitydef/ai/demon/shared_boss.decl") &&
+              stock_ptrs_have(ptrs, pcount, "cooked/anim/md6/monsters/pain/twitch/additive/gut.bmd6anim") &&
+              !stock_ptrs_have(ptrs, pcount, "generated/decls/md6def/zion/monsters/shared_boss.md6.decl"));
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+        free(why);
+        why = NULL;
+    }
+
+    /* 5) Campaign material register-expression curve tables (c4flickertable[time * 2]) and campaign
+     *    renderProg ($doublehelixcolor) close over gameresources-only tables and renderParms while
+     *    skipping snap_gameresources ones. */
+    {
+        static const char c4_mat[] =
+            "{\n"
+            "\tprogram doublehelix\n"
+            "\tred c4flickertable[ time * 2.0 ] * snaptable[ time ]\n"
+            "}\n";
+        static const char dh_prog[] =
+            "{\n"
+            "\tparms { $doublehelixcolor $snapparm }\n"
+            "}\n";
+        static const char c4_tab[] = "{ { 0, 1, 0, 1 } }\n";
+        static const char dh_parm[] = "{ Vec4 }\n";
+        wm_add_entry("generated/decls/material/models/weapons/c4/c4_armed.decl",
+                     c4_mat, sizeof c4_mat - 1, "gameresources");
+        wm_add_entry("generated/decls/table/c4flickertable.decl",
+                     c4_tab, sizeof c4_tab - 1, "gameresources");
+        wm_add_entry("generated/decls/table/snaptable.decl",
+                     c4_tab, sizeof c4_tab - 1, "snap_gameresources");
+        wm_add_entry("generated/decls/renderprog/doublehelix.decl",
+                     dh_prog, sizeof dh_prog - 1, "gameresources");
+        wm_add_entry("generated/renderprogs/doublehelix_pc_vulkan.bin",
+                     stub_bin, sizeof stub_bin - 1, "gameresources");
+        wm_add_entry("generated/renderprogs/permutations/doublehelix_0000000000000001.decl",
+                     "{}\n", 3, "gameresources");
+        wm_add_entry("generated/renderprogs/permutations/doublehelix_0000000000000001_pc_vulkan.bin",
+                     stub_bin, sizeof stub_bin - 1, "gameresources");
+        wm_add_entry("generated/decls/renderparm/doublehelixcolor.decl",
+                     dh_parm, sizeof dh_parm - 1, "gameresources");
+        wm_add_entry("generated/decls/renderparm/snapparm.decl",
+                     dh_parm, sizeof dh_parm - 1, "snap_gameresources");
+
+        CHECK(sh_mb_stock_closure("models/weapons/c4/c4_armed", &ptrs, &pcount, &why));
+        if (why) fprintf(stderr, "  c4_armed closure failed: %s\n", why);
+        CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/material/models/weapons/c4/c4_armed.decl") &&
+              stock_ptrs_have(ptrs, pcount, "generated/decls/table/c4flickertable.decl") &&
+              !stock_ptrs_have(ptrs, pcount, "generated/decls/table/snaptable.decl") &&
+              stock_ptrs_have(ptrs, pcount, "generated/decls/renderprog/doublehelix.decl") &&
+              stock_ptrs_have(ptrs, pcount, "generated/decls/renderparm/doublehelixcolor.decl") &&
+              !stock_ptrs_have(ptrs, pcount, "generated/decls/renderparm/snapparm.decl"));
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+        free(why);
+        why = NULL;
+    }
+
     sh_mb_set_bank_need(NULL);
     sh_mb_set_stock_ops(NULL);
     g_wm_count = 0;

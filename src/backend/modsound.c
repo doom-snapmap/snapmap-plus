@@ -240,15 +240,27 @@ int sh_modsound_needs_add(sh_modsound_needs *t, const char *hash, const char *ke
     return 1;
 }
 
+static const char *ms_skip_ws(const char *p)
+{
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    return p;
+}
+
 int sh_modsound_needs_add_registries(sh_modsound_needs *t, const char *hash, const char *key, const char *registries)
 {
-    const char *p;
+    const char *q, *p = NULL;
     int added = 0;
     if (!registries) return 0;
-    /* The canonical text the builder writes: "banks":["a","b"]. */
-    p = strstr(registries, "\"banks\":[");
+    /* Accept both canonical ("banks":["a","b"]) and pretty-printed manifest JSON. */
+    for (q = registries; (q = strstr(q, "\"banks\"")) != NULL; q += 7) {
+        const char *s = ms_skip_ws(q + 7);
+        if (*s != ':') continue;
+        s = ms_skip_ws(s + 1);
+        if (*s != '[') continue;
+        p = ms_skip_ws(s + 1);
+        break;
+    }
     if (!p) return 0;
-    p += 9;
     while (*p == '"') {
         char bank[SH_MODSOUND_LEAF_MAX];
         const char *e = strchr(p + 1, '"');
@@ -260,9 +272,9 @@ int sh_modsound_needs_add_registries(sh_modsound_needs *t, const char *hash, con
             bank[n] = 0;
             if (sh_modsound_needs_add(t, hash, key, bank) == 1) added++;
         }
-        p = e + 1;
+        p = ms_skip_ws(e + 1);
         if (*p != ',') break;
-        p++;
+        p = ms_skip_ws(p + 1);
     }
     return added;
 }
@@ -1125,7 +1137,7 @@ static void ms_collect_file(void *context, const char *request, uint64_t size, c
 static void ms_need_registries(void *context, const char *id, const char *hash, const char *registries)
 {
     sh_modsound_needs *t = (sh_modsound_needs *)context;
-    if (registries && strstr(registries, "\"banks\":[")) (void)sh_modsound_needs_add_registries(t, hash, id, registries);
+    if (registries && strstr(registries, "\"banks\"")) (void)sh_modsound_needs_add_registries(t, hash, id, registries);
 }
 
 static void ms_rebuild_needs(void)

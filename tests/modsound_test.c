@@ -416,11 +416,17 @@ static void test_needs(void)
     CHECK(sh_modsound_needs_add_registries(t, H_OTHER, "local.other",
                                            "{\"banks\":[\"doom_weapon_sp.bnk\",\"evil_sp.bnk\",\"doom_vo_sp.bnk\"],\"conductor\":[\"x\"]}") == 2);
     CHECK(sh_modsound_needs_add_registries(t, H_OTHER, "local.other", "{\"conductor\":[\"x\"]}") == 0);
+    /* Pretty-printed .build/manifest.json registries slice (2-space indent and newlines). */
+    CHECK(sh_modsound_needs_add_registries(t, H_SERVED, "zzstock0",
+                                           "{\n    \"note\": \"banks\",\n    \"banks\": [\n      \"doom_weapon_sp.bnk\",\n      \"doom_vo_sp.bnk\"\n    ]\n  }") == 2);
+    n = sh_modsound_needs_find(t, H_SERVED);
+    CHECK(n && n->count == 2 && !strcmp(n->banks[0], "doom_weapon_sp.bnk") &&
+          !strcmp(n->banks[1], "doom_vo_sp.bnk") && !strcmp(n->key, "zzstock0"));
     n = sh_modsound_needs_find(t, H_SPIDER);
     CHECK(n && n->count == 1 && !strcmp(n->banks[0], "doom_weapon_sp.bnk") && !strcmp(n->key, "local.spider-mastermind"));
     n = sh_modsound_needs_find(t, H_OTHER);
     CHECK(n && n->count == 2 && !strcmp(n->banks[1], "doom_vo_sp.bnk"));
-    CHECK(t->count == 2 && !sh_modsound_needs_find(t, H_SERVED) && !sh_modsound_needs_find(t, "dd"));
+    CHECK(t->count == 3 && !sh_modsound_needs_find(t, "dd"));
     /* Any number of builds may need stock banks: the list grows. */
     {
         int i;
@@ -429,7 +435,7 @@ static void test_needs(void)
             _snprintf_s(h, sizeof h, _TRUNCATE, "%064d", i + 1);
             CHECK(sh_modsound_needs_add(t, h, "many", "doom_vo_sp.bnk") == 1);
         }
-        CHECK(t->count == 502 && sh_modsound_needs_find(t, "0000000000000000000000000000000000000000000000000000000000000500"));
+        CHECK(t->count == 503 && sh_modsound_needs_find(t, "0000000000000000000000000000000000000000000000000000000000000500"));
     }
     free(t->bundles);
     free(t);

@@ -196,6 +196,11 @@ static const fixture g_snap[] = {
     { "snapEditorEntityDef", "snap/door", SNAP, 0 },
     { "snapEditorEntityDef", "snap/door_base", SNAP_BASE, 0 },
     { "entityDef", "ent/door", ENTITY, 0 },
+    { "entityDef", "ent/mine",
+      "{\n\tclass = \"idArcadeScoreBonus\";\n\tedit = {\n\t\thideRenderModel = true;\n"
+      "\t\trenderModelInfo = { model = \"models/fx/plane.lwo\"; }\n"
+      "\t\tattachments = { num = 1; item[0] = { renderModel = \"models/weapons/shotgun.md6\"; } }\n\t}\n}\n", 0 },
+    { "entityDef", "ent/world", "{\n\tclass = \"idWorldspawn\";\n}\n", 0 },
     { "snapAIEncounter", "enc/imps", ENCOUNTER, 0 },
     { "aiFSMManager", "states/test", FSM, 0 },
     { "weapon", "weapon/test/binary", BINARY, sizeof BINARY - 1 },
@@ -246,7 +251,22 @@ static void check_stages_list(void)
 {
     int ok = 0;
     char *out = slot(SH_ASSETS_STAGES, 0, NULL, NULL, NULL, NULL, &ok);
-    CHECK(ok && out && strstr(out, "{\"id\":\"gameplay\",\"actions\":[\"analyze\"]}"));
+    CHECK(ok && out && strstr(out, "{\"id\":\"gameplay\",\"actions\":[\"analyze\",\"placement\"]}"));
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSETS_INSPECT, SH_ASSET_ENTITYDEF, "ent/mine", "gameplay", "placement", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"className\":\"idArcadeScoreBonus\"") &&
+          strstr(out, "\"model\":\"models/weapons/shotgun.md6\"") &&
+          strstr(out, "\"placeable\":true"));
+    sh_iface_text_free(out);
+
+    out = analyze(SH_ASSET_ENTITYDEF, "ent/mine", &ok);
+    CHECK(ok && out && strstr(out, "\"entityPlacement\":{\"className\":\"idArcadeScoreBonus\","
+                                   "\"model\":\"models/weapons/shotgun.md6\",\"placeable\":true}"));
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSETS_INSPECT, SH_ASSET_ENTITYDEF, "ent/world", "gameplay", "placement", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"className\":\"idWorldspawn\"") && strstr(out, "\"placeable\":false"));
     sh_iface_text_free(out);
 }
 

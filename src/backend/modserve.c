@@ -452,9 +452,9 @@ int ms_open(const char *request, unsigned char **bytes, size_t *length)
 
 /* Only the current map retains derived source bytes. Native declaration names are reused across maps and pins. */
 typedef struct ms_actor_row {
-    char *actor, *text;
+    char *actor, *cls, *text;
     char row[96];
-    int active, ready, preview;
+    int active, ready, preview, has_ai;
     char preview_build[SH_MODSERVE_HASH_HEX + 1];
     struct ms_actor_row *next;
 } ms_actor_row;
@@ -475,7 +475,7 @@ static ms_actor_row *ms_actor_find(ms_actor_row *rows, const char *name)
 }
 
 static int (*g_actor_derives)(const char *cls, const char *base);
-static int ms_actor_parent_compatible(const char *name, const char *preview_build);
+static int ms_actor_parent_compatible(const char *name, const char *cls, const char *preview_build);
 
 void sh_modserve_set_actor_derives(int (*derives)(const char *, const char *))
 {
@@ -488,12 +488,13 @@ int sh_modserve_iterator_uses(const char *actor)
     if (!actor || !*actor) return 0;
     AcquireSRWLockShared(&g_actor_lock);
     const ms_actor_row *row = ms_actor_find(g_actor_rows, actor);
-    int resolve_parent = !row || (!row->preview && !row->active);
-    int uses = row && !row->preview && row->active && row->ready;
+    int is_preview = row && row->preview;
+    int resolve_parent = !row || (!row->preview && (!row->active || !row->has_ai));
+    int uses = row && !row->preview && row->active && row->has_ai && row->ready;
     ReleaseSRWLockShared(&g_actor_lock);
-    if (resolve_parent) {
+    if (resolve_parent && !is_preview) {
         InterlockedIncrement(&g_readers);
-        uses = ms_actor_parent_compatible(actor, NULL);
+        uses = ms_actor_parent_compatible(actor, "idAI2", NULL);
         InterlockedDecrement(&g_readers);
     }
     return uses;
@@ -567,10 +568,77 @@ static unsigned char *ms_actor_source(const char *name, const char *owner, const
     return bytes;
 }
 
-static int ms_actor_parent_compatible(const char *name, const char *preview_build)
+typedef struct ms_actor_visual {
+    char *model;
+    char *fx;
+    float scale[3];
+    int has_scale;
+} ms_actor_visual;
+
+static void ms_actor_visual_free(ms_actor_visual *v)
+{
+    if (!v) return;
+    free(v->model);
+    free(v->fx);
+    v->model = v->fx = NULL;
+    v->has_scale = 0;
+}
+
+static int ms_dt_quoted_str(const sh_dt_node *f, char **out)
+{
+    if (!f || !f->val || f->val_n <= 2 || f->val[0] != '"' || f->val[f->val_n - 1] != '"') return 0;
+    *out = sh_textn(f->val + 1, f->val_n - 2);
+    return *out != NULL;
+}
+
+static void ms_dt_parse_scale(sh_dt_node *sc, float out[3], unsigned *mask)
+{
+    static const char *const axes[3] = { "x", "y", "z" };
+    int a;
+    if (!sc) return;
+    for (a = 0; a < 3; a++) {
+        sh_dt_node *c;
+        char buf[64], *end = NULL;
+        double v;
+        if (*mask & (1u << a)) continue;
+        c = sh_dt_child(sc, axes[a]);
+        if (!c || !c->val || !c->val_n || c->val_n >= sizeof buf) continue;
+        memcpy(buf, c->val, c->val_n);
+        buf[c->val_n] = '\0';
+        v = strtod(buf, &end);
+        if (end && end != buf && v > 0.0 && v < 1e6) {
+            out[a] = (float)v;
+            *mask |= (1u << a);
+        }
+    }
+}
+
+static int ms_actor_class_compatible(const char *cls, const char *base)
+{
+    if (!base || !*base) return 0;
+    if (!cls || !*cls || !_stricmp(cls, "idAI2"))
+        return !strcmp(base, "idAI2") || !strcmp(base, "idEntity") ||
+               (g_actor_derives && g_actor_derives("idAI2", base) == 1);
+    if (!_stricmp(cls, "idWorldspawn") || !_stricmp(cls, "idPlayer") ||
+        !_stricmp(cls, "idSnapEntity") || !_stricmp(cls, "idDemonPlayer") ||
+        !_strnicmp(cls, "idDemonPlayer_", 14))
+        return 0;
+    if (!strcmp(cls, base))
+        return !strcmp(cls, "idEntity") || !g_actor_derives || g_actor_derives(cls, "idEntity") == 1;
+    return g_actor_derives && g_actor_derives(cls, base) == 1;
+}
+
+static int ms_actor_inspect(const char *name, const char *cls, const char *preview_build, ms_actor_visual *vis)
 {
     char owner[SH_MODSERVE_HASH_HEX + 1] = "", **seen = NULL, *next = sh_text(name);
-    int count = 0, cap = 0, compatible = 0;
+    char *base_cls = NULL, *rm_model = NULL, *att_model = NULL, *fx_decl = NULL;
+    float rm_scale[3] = { 1.0f, 1.0f, 1.0f }, att_scale[3] = { 1.0f, 1.0f, 1.0f };
+    unsigned rm_mask = 0, att_mask = 0;
+    int count = 0, cap = 0, compatible = 0, have_hide = 0, hide_rm = 0;
+    if (vis) {
+        memset(vis, 0, sizeof *vis);
+        vis->scale[0] = vis->scale[1] = vis->scale[2] = 1.0f;
+    }
     (void)ms_request_salt(name, owner);
     while (next && sh_mb_check_source(next, NULL)) {
         size_t len = 0;
@@ -585,29 +653,85 @@ static int ms_actor_parent_compatible(const char *name, const char *preview_buil
         if (!bytes) break;
         {
             sh_dt *t = sh_dt_parse((const char *)bytes, len, NULL, 0);
-            sh_dt_node *r = sh_dt_root(t), *f = sh_dt_child(r, "class");
-            if (f) {
-                if (f->val_n > 2 && f->val[0] == '"' && f->val[f->val_n - 1] == '"') {
-                    char *base = sh_textn(f->val + 1, f->val_n - 2);
-                    if (base)
-                        compatible = !strcmp(base, "idAI2") || !strcmp(base, "idEntity") ||
-                                     (g_actor_derives && g_actor_derives("idAI2", base) == 1);
-                    free(base);
+            sh_dt_node *r = sh_dt_root(t), *f;
+            if (!base_cls && (f = sh_dt_child(r, "class")) != NULL) {
+                if (!ms_dt_quoted_str(f, &base_cls)) {
+                    /* Malformed unquoted class: stop immediately as incompatible. */
+                    sh_dt_free(t);
+                    HeapFree(GetProcessHeap(), 0, bytes);
+                    break;
                 }
             }
-            else {
+            if (vis) {
+                sh_dt_node *edit = sh_dt_child(r, "edit"), *h, *rmi, *att, *it0;
+                char *tmp = NULL;
+                if (!have_hide && (h = sh_dt_child(edit, "hideRenderModel")) != NULL && h->val) {
+                    if (h->val_n == 4 && !_strnicmp(h->val, "true", 4)) { hide_rm = 1; have_hide = 1; }
+                    else if (h->val_n == 5 && !_strnicmp(h->val, "false", 5)) { hide_rm = 0; have_hide = 1; }
+                }
+                if ((rmi = sh_dt_child(edit, "renderModelInfo")) != NULL) {
+                    if (!rm_model && ms_dt_quoted_str(sh_dt_child(rmi, "model"), &tmp)) {
+                        if (_stricmp(tmp, "_empty") != 0) rm_model = tmp;
+                        else free(tmp);
+                        tmp = NULL;
+                    }
+                    ms_dt_parse_scale(sh_dt_child(rmi, "scale"), rm_scale, &rm_mask);
+                }
+                if ((att = sh_dt_child(edit, "attachments")) != NULL &&
+                    (it0 = sh_dt_child(att, "item[0]")) != NULL) {
+                    if (!att_model && ms_dt_quoted_str(sh_dt_child(it0, "renderModel"), &tmp)) {
+                        if (_stricmp(tmp, "_empty") != 0) att_model = tmp;
+                        else free(tmp);
+                        tmp = NULL;
+                    }
+                    ms_dt_parse_scale(sh_dt_child(it0, "renderModelScale"), att_scale, &att_mask);
+                }
+                if (!fx_decl && ms_dt_quoted_str(sh_dt_child(edit, "fxDecl"), &tmp)) {
+                    fx_decl = tmp;
+                    tmp = NULL;
+                }
+            }
+            if (!base_cls || vis) {
                 f = sh_dt_child(r, "inherit");
-                if (f && f->val_n > 2 && f->val[0] == '"' && f->val[f->val_n - 1] == '"')
-                    next = sh_textn(f->val + 1, f->val_n - 2);
+                (void)ms_dt_quoted_str(f, &next);
             }
             sh_dt_free(t);
         }
         HeapFree(GetProcessHeap(), 0, bytes);
     }
+    if (base_cls) compatible = ms_actor_class_compatible(cls, base_cls);
+    if (compatible && vis) {
+        if (hide_rm && att_model) {
+            vis->model = att_model; att_model = NULL;
+            memcpy(vis->scale, att_mask ? att_scale : rm_scale, sizeof vis->scale);
+            vis->has_scale = (att_mask || rm_mask) ? 1 : 0;
+        } else if (rm_model) {
+            vis->model = rm_model; rm_model = NULL;
+            memcpy(vis->scale, rm_scale, sizeof vis->scale);
+            vis->has_scale = rm_mask ? 1 : 0;
+        } else if (att_model) {
+            vis->model = att_model; att_model = NULL;
+            memcpy(vis->scale, att_scale, sizeof vis->scale);
+            vis->has_scale = att_mask ? 1 : 0;
+        }
+        if (!vis->model && fx_decl) {
+            vis->fx = fx_decl;
+            fx_decl = NULL;
+        }
+    }
+    free(base_cls);
+    free(rm_model);
+    free(att_model);
+    free(fx_decl);
     free(next);
     for (int i = 0; i < count; ++i) free(seen[i]);
     free(seen);
     return compatible;
+}
+
+static int ms_actor_parent_compatible(const char *name, const char *cls, const char *preview_build)
+{
+    return ms_actor_inspect(name, cls, preview_build, NULL);
 }
 
 /* The editor keeps its idAI2 declaration and editable state. Play gets a separate, inert entity with the same pose. */
@@ -658,20 +782,36 @@ static void ms_actor_free(ms_actor_row *list)
 {
     while (list) {
         ms_actor_row *next = list->next;
-        free(list->actor); free(list->text); free(list); list = next;
+        free(list->actor); free(list->cls); free(list->text); free(list); list = next;
     }
 }
 
-static ms_actor_row *ms_actor_add(ms_actor_row **list, const char *actor)
+static ms_actor_row *ms_actor_add(ms_actor_row **list, const char *actor, const char *cls)
 {
     char sha[SH_MB_HASH_HEX + 1];
     ms_actor_row *r;
+    const char *want_cls = (cls && *cls) ? cls : "idAI2";
     if (!actor || !sh_mb_check_source(actor, NULL)) return NULL;
+    if (!_stricmp(want_cls, "idSnapEntity") || !_stricmp(want_cls, "idWorldspawn") ||
+        !_stricmp(want_cls, "idPlayer") || !_stricmp(want_cls, "idDemonPlayer") ||
+        !_strnicmp(want_cls, "idDemonPlayer_", 14))
+        return NULL;
     r = ms_actor_find(*list, actor);
-    if (r) return r;
+    if (r) {
+        if (!_stricmp(want_cls, "idAI2")) {
+            r->has_ai = 1;
+            if (_stricmp(r->cls, "idAI2")) {
+                char *dup = sh_text("idAI2");
+                if (dup) { free(r->cls); r->cls = dup; }
+            }
+        }
+        return r;
+    }
     if (!(r = calloc(1, sizeof *r))) return 0;
     r->actor = sh_text(actor);
-    if (!r->actor) { free(r); return 0; }
+    r->cls = sh_text(want_cls);
+    if (!r->actor || !r->cls) { free(r->actor); free(r->cls); free(r); return 0; }
+    r->has_ai = !_stricmp(want_cls, "idAI2");
     ms_lower(r->actor);
     sh_mb_sha256_hex(r->actor, strlen(r->actor), sha);
     snprintf(r->row, sizeof r->row, SH_DIRECT_ACTOR_ID "%s", sha);
@@ -701,20 +841,47 @@ static ms_actor_row *ms_actor_placements(const char *json, size_t len)
     if (!ms_actor_member(top, "entities", &ents) || !mpj_enter(&ents, '[')) return NULL;
     while (mpj_next(&ents, ']')) {
         mpj_cursor ent = { ents.p, mpj_skip_value(ents.p, ents.e) }, def, cls, name;
-        char type[16], *actor;
+        char type[96], *actor;
         size_t size, n;
         if (ent.e <= ent.p) break;
         ents.p = ent.e;
         if (!ms_actor_member(ent, "entityDef", &def) || !ms_actor_member(def, "className", &cls) ||
-            !mpj_decode_str(cls.p, (size_t)(cls.e - cls.p), type, sizeof type, &n) || n != 5 || memcmp(type, "idAI2", 5) ||
+            !mpj_decode_str(cls.p, (size_t)(cls.e - cls.p), type, sizeof type, &n) || !n || strlen(type) != n ||
             !ms_actor_member(def, "inherit", &name)) continue;
         size = (size_t)(name.e - name.p) + 1;
         if (!(actor = malloc(size))) break;
-        if (mpj_decode_str(name.p, size - 1, actor, size, &n) && strlen(actor) == n)
-            (void)ms_actor_add(&list, actor);
+        if (mpj_decode_str(name.p, size - 1, actor, size, &n) && n > 0 && strlen(actor) == n)
+            (void)ms_actor_add(&list, actor, type);
         free(actor);
     }
     return list;
+}
+
+static char *ms_actor_format_row(const char *actor, const ms_actor_visual *vis)
+{
+    if (vis && vis->model && vis->model[0]) {
+        if (vis->has_scale && (vis->scale[0] != 1.0f || vis->scale[1] != 1.0f || vis->scale[2] != 1.0f)) {
+            char sc[160], *p;
+            snprintf(sc, sizeof sc, "\t\t\tmodelScale = {\n\t\t\t\tx = %.6g;\n\t\t\t\ty = %.6g;\n\t\t\t\tz = %.6g;\n\t\t\t}\n",
+                     vis->scale[0], vis->scale[1], vis->scale[2]);
+            for (p = sc; *p; ++p) if (*p == ',') *p = '.';
+            return sh_textf("{\n\tinherit = \"unknown/unknown\";\n\tedit = {\n\t\tentityDef = \"%s\";\n"
+                            "\t\trenderInfo = {\n\t\t\trenderModelName = \"%s\";\n%s"
+                            "\t\t\talwaysDrawBounds = false;\n\t\t\talwaysDrawLabel = false;\n\t\t}\n\t}\n}\n",
+                            actor, vis->model, sc);
+        }
+        return sh_textf("{\n\tinherit = \"unknown/unknown\";\n\tedit = {\n\t\tentityDef = \"%s\";\n"
+                        "\t\trenderInfo = {\n\t\t\trenderModelName = \"%s\";\n"
+                        "\t\t\talwaysDrawBounds = false;\n\t\t\talwaysDrawLabel = false;\n\t\t}\n\t}\n}\n",
+                        actor, vis->model);
+    }
+    if (vis && vis->fx && vis->fx[0]) {
+        return sh_textf("{\n\tinherit = \"unknown/unknown\";\n\tedit = {\n\t\tentityDef = \"%s\";\n"
+                        "\t\tfxInfo = {\n\t\t\tfxDecl = \"%s\";\n\t\t\tstartCondition = \"FX_NONE\";\n"
+                        "\t\t\tplayOnEntityModel = false;\n\t\t}\n\t}\n}\n",
+                        actor, vis->fx);
+    }
+    return sh_textf("{\n\tinherit = \"unknown/unknown\";\n\tedit = {\n\t\tentityDef = \"%s\";\n\t}\n}\n", actor);
 }
 
 /* Called on the main thread after the map's ordinary editor rows and actor definitions resolve. */
@@ -724,9 +891,15 @@ static int ms_actor_apply(ms_actor_row *list, int (*covered)(const char *), int 
     int changed = 0, active = 0, preview = 0;
     InterlockedIncrement(&g_readers);
     for (ms_actor_row *r = list; r; r = r->next) {
+        ms_actor_visual vis;
         preview |= r->preview;
-        if (covered(r->actor) || !ms_actor_parent_compatible(r->actor, r->preview_build)) continue;
-        r->text = sh_textf("{\n\tinherit = \"unknown/unknown\";\n\tedit = {\n\t\tentityDef = \"%s\";\n\t}\n}\n", r->actor);
+        if (covered(r->actor)) continue;
+        if (!ms_actor_inspect(r->actor, r->cls, r->preview_build, &vis)) {
+            ms_actor_visual_free(&vis);
+            continue;
+        }
+        r->text = ms_actor_format_row(r->actor, &vis);
+        ms_actor_visual_free(&vis);
         if (r->text) { r->active = 1; active++; }
     }
     InterlockedDecrement(&g_readers);
@@ -757,8 +930,29 @@ int sh_modserve_direct_actor_rows(const char *json, size_t len, int (*covered)(c
     g_previous_actors = NULL;
     if (json)
         for (ms_actor_row *r = g_actor_rows; r; r = r->next)
-            if (!r->preview) (void)ms_actor_add(&g_previous_actors, r->actor);
+            if (!r->preview) {
+                ms_actor_row *prev = ms_actor_add(&g_previous_actors, r->actor, r->cls);
+                if (prev) prev->has_ai |= r->has_ai;
+            }
     return ms_actor_apply(ms_actor_placements(json, len), covered, admit);
+}
+
+int sh_modserve_ensure_actor_row(const char *cls, const char *actor, int (*covered)(const char *),
+                                 int (*admit)(const char *, const char *))
+{
+    ms_actor_row *copy = NULL, *added;
+    if (!covered || !admit || !actor || !*actor) return 0;
+    for (ms_actor_row *r = g_actor_rows; r; r = r->next) {
+        ms_actor_row *item = ms_actor_add(&copy, r->actor, r->cls);
+        if (item) {
+            item->has_ai |= r->has_ai;
+            item->preview = r->preview;
+            strcpy_s(item->preview_build, sizeof item->preview_build, r->preview_build);
+        }
+    }
+    added = ms_actor_add(&copy, actor, cls);
+    if (!added) { ms_actor_free(copy); return 0; }
+    return ms_actor_apply(copy, covered, admit);
 }
 
 int sh_modserve_restore_actor_rows(int (*covered)(const char *), int (*admit)(const char *, const char *))
@@ -773,8 +967,12 @@ int sh_modserve_refresh_actor_rows(int (*covered)(const char *), int (*admit)(co
     ms_actor_row *copy = NULL;
     if (!g_actor_rows) return 0;
     for (ms_actor_row *r = g_actor_rows; r; r = r->next) {
-        ms_actor_row *item = ms_actor_add(&copy, r->actor);
-        if (item) { item->preview = r->preview; strcpy_s(item->preview_build, sizeof item->preview_build, r->preview_build); }
+        ms_actor_row *item = ms_actor_add(&copy, r->actor, r->cls);
+        if (item) {
+            item->has_ai |= r->has_ai;
+            item->preview = r->preview;
+            strcpy_s(item->preview_build, sizeof item->preview_build, r->preview_build);
+        }
     }
     return ms_actor_apply(copy, covered, admit);
 }
@@ -782,7 +980,23 @@ int sh_modserve_refresh_actor_rows(int (*covered)(const char *), int (*admit)(co
 int sh_modserve_prefab_has_direct_actors(const char *json, size_t len)
 {
     ms_actor_row *placed = ms_actor_placements(json, len);
-    int result = placed != NULL;
+    int result = 0;
+    InterlockedIncrement(&g_readers);
+    for (ms_actor_row *r = placed; !result && r; r = r->next) {
+        if (r->has_ai) {
+            result = 1;
+        } else {
+            if (!_strnicmp(r->actor, "mods/", 5)) {
+                const ms_index *x = NULL;
+                char *sedef = sh_textf("generated/decls/snapeditorentitydef/%s.decl", r->actor);
+                const ms_file *sf = sedef ? ms_lookup_file(&x, sedef) : NULL;
+                free(sedef);
+                if (sf && sf->path && !sf->withdrawn) continue;
+            }
+            result = ms_actor_parent_compatible(r->actor, r->cls, NULL);
+        }
+    }
+    InterlockedDecrement(&g_readers);
     ms_actor_free(placed);
     return result;
 }
@@ -806,8 +1020,8 @@ int sh_modserve_prefab_actor_rows(const char *json, size_t len, const sh_modmani
         }
     }
     for (ms_actor_row *r = g_actor_rows; r; r = r->next) if (!r->preview) {
-        ms_actor_row *item = ms_actor_add(&placed, r->actor);
-        if (item) { item->preview = 0; item->preview_build[0] = 0; }
+        ms_actor_row *item = ms_actor_add(&placed, r->actor, r->cls);
+        if (item) { item->has_ai |= r->has_ai; item->preview = 0; item->preview_build[0] = 0; }
     }
     return ms_actor_apply(placed, covered, admit);
 }
@@ -826,7 +1040,7 @@ int sh_modserve_uses_stock_actor(const char *json, size_t len, int (*covered)(co
     int uses = 0;
     for (ms_actor_row *r = list; !uses && r; r = r->next) {
         if (_strnicmp(r->actor, "mods/", 5) && !covered(r->actor))
-            uses = ms_actor_parent_compatible(r->actor, NULL);
+            uses = ms_actor_parent_compatible(r->actor, r->cls, NULL);
     }
     ms_actor_free(list);
     return uses;

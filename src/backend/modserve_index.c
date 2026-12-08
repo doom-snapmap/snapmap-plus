@@ -365,7 +365,7 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
     char *path = NULL, *blob = NULL, *request = NULL, *ptype = NULL, *pname = NULL;
     const char *stock = NULL;
     double size = -1;
-    int need_first = x->nneeds, need_count = 0;
+    int need_first = x->nneeds, need_count = 0, is_closure = 0;
     ms_file *f;
     if (!mpj_enter(c, '{')) { ms_fail(b, MS_DAMAGED, "its file list"); return; }
     while (mpj_next(c, '}')) {
@@ -373,6 +373,7 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
         if (!strcmp(key, "path")) path = ms_jstr(x, v, ve, MS_ANY_SIZE);
         else if (!strcmp(key, "sha256")) blob = ms_jstr(x, v, ve, 64);
         else if (pointer && !strcmp(key, "source")) stock = ms_jstr(x, v, ve, MS_ANY_SIZE);
+        else if (pointer && !strcmp(key, "closure")) is_closure = (ve - v == 4 && !memcmp(v, "true", 4));
         else if (!strcmp(key, "stock")) {
             /* A stock pointer (modbundle.h): installed content, no blob, no size. */
             mpj_cursor p = { v, ve };
@@ -382,6 +383,7 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
                 if (!mpj_member(&p, key, sizeof key, &pv, &pve)) break;
                 if (!strcmp(key, "source")) stock = ms_jstr(x, pv, pve, MS_ANY_SIZE);
                 else if (!strcmp(key, "sha256")) blob = ms_jstr(x, pv, pve, 64);
+                else if (!strcmp(key, "closure")) is_closure = (pve - pv == 4 && !memcmp(pv, "true", 4));
             }
         }
         else if (!strcmp(key, "request")) request = ms_jstr(x, v, ve, MS_ANY_SIZE);
@@ -458,6 +460,7 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
     /* shadows[] is sorted (ms_parse_bundle). */
     f->is_shadow = nshadows > 0 && bsearch(&request, shadows, (size_t)nshadows, sizeof(char *), ms_str_cmp) != NULL;
     f->is_restore = stock && stock[0] && sh_mb_stock_restore(request, stock);
+    f->is_closure = f->is_restore && is_closure != 0;
     if (!strncmp(request, "generated/decls/", 16)) {
         const char *rest = request + 16, *slash = strchr(rest, '/');
         size_t n = strlen(rest);

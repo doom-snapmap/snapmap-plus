@@ -280,9 +280,11 @@ an empty `edit` block and still inherit its model and interaction.
 For a boss bar, select the demon in a Miniboss Event and enable **Show On HUD** and **Show Health Bar**.
 Set Point of Interest wired to the placed encounter marks its living demon. Clear Point of Interest removes the marker.
 
-To place a demon directly, select an Unknown in **Entities → Entity State**. Set **Inherit** to the demon's full actor
-name, such as `ai/demon/baron_coop` for the stock Baron or `mods/zjpq12lo/ai/demon/tyrant` for the Eternal Demons
-Tyrant. Set **Classname** to `idAI2` and click **Save**. Position and orientation are enough. The actor definition
+To place a demon or other actor definition directly, select it under **Gameplay & Logic → Entity defs** in the Assets
+tab and click **Place in map**, or select an Unknown in **Entities → Entity State**, set **Inherit** to the full
+definition name (such as `ai/demon/baron_coop` for the stock Baron, a campaign definition, or
+`mods/zjpq12lo/ai/demon/tyrant` for the Eternal Demons Tyrant), set **Classname** to its class (`idAI2` for demons), and
+click **Save**. Position and orientation are enough. The actor definition
 supplies its health, model and behavior. Add an override only for a property you want to change on this placement.
 Once spawned, the same actor uses the same team relationships, movement and combat behavior through either placement.
 A Toybox encounter also controls when the demon spawns and which encounter events fire.

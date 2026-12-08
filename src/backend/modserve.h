@@ -64,8 +64,12 @@ int sh_modserve_uses_stock_actor(const char *json, size_t len, int (*covered)(co
 int sh_modserve_direct_actor_map_uses(const char *json, size_t len);
 int sh_modserve_direct_actor_rows(const char *json, size_t len, int (*exists)(const char *),
                                   int (*admit)(const char *, const char *));
+int sh_modserve_ensure_actor_row(const char *cls, const char *actor, int (*covered)(const char *),
+                                 int (*admit)(const char *, const char *));
 void sh_modserve_prepare_direct_actors(const char *json, size_t len);
 void sh_modserve_restore_direct_actors(void);
+void sh_modserve_ensure_direct_actor(const char *cls, const char *actor);
+const void *sh_modserve_find_actor_sedef(const char *actor);
 
 /* Where the backend learns what a map lists (the map scope's hook and
  * source, modmanifest.h and modui.c): a load, a save, the Play entry. */

@@ -562,7 +562,7 @@ assert.deepEqual(categories(modal),geometry);
 details = inspect(modal,'entityDef',base);
 assert.match(details,/Entity definition \(Inherit\)/);
 assert.match(details,/btn primary" data-ab-apply="1">Apply to entity/);
-assert(!details.includes('data-ab-new'));
+assert(details.includes('data-ab-new'));
 drain(); press(modal,'[data-ab-apply]');
 assert.deepEqual({...drain().find(m => m.cmd === 'save')},
   {cmd:'save',eid:11,decl:'edit = {}',classname:'idProp_Physics',inherit:base,displayname:'Storage crate'});
@@ -965,6 +965,40 @@ assert.equal(sandbox.assetModalOpen(), false);
   /* Particle emitter writes CLIPMODEL_NONE with 32x32x32 size. */
   const prtBody = JSON.parse('{' + sandbox.neEditBody('particle', 'p', 'particles/fire/embers', null, {x:0, y:0, z:0}, null) + '}');
   assert.deepEqual(prtBody.clipModelInfo, {type: 'CLIPMODEL_NONE', size: {x: 32, y: 32, z: 32}});
+
+  /* Direct entityDef placement: requests placement info when uncached, places with resolved C++ class,
+   * disables non-placeable world/player classes, and updates fClassname on Apply when cached. */
+  inspect(tab, 'entityDef', 'prop/pickup/arcade_score_bonus');
+  drain();
+  sandbox.abNewEntity(tab);
+  let epReq = drain().find(m => m.cmd === 'assetRequest' && m.stage === 'gameplay' && m.action === 'placement');
+  assert(epReq && epReq.id < 0 && epReq.name === 'prop/pickup/arcade_score_bonus', 'requests entityDef placement info');
+  tab.wb.dispatch({kind: 'assetResult', id: epReq.id, op: 'inspect', ok: true,
+    data: {name: 'prop/pickup/arcade_score_bonus', className: 'idProp2',
+           model: 'zion/objects/equipment/pickups/score_pickup.md6', placeable: true}});
+  ne = drain().find(m => m.cmd === 'newEntity');
+  assert(ne, 'entityDef placement resumed after placement result');
+  pf = JSON.parse(ne.json);
+  assert.equal(pf.entities[0].entityDef.className, 'idProp2');
+  assert.equal(pf.entities[0].entityDef.inherit, 'prop/pickup/arcade_score_bonus');
+  assert.deepEqual(pf.entities[0].entityDef.state.edit, {spawnPosition: {x: 0, y: 0, z: 0}});
+
+  /* Cached entityPlacement also aligns fClassname when applying a Campaign entityDef onto a prop. */
+  sandbox.onMessage({kind: 'inherits', items: ['base', 'prop/pickup/arcade_score_bonus']});
+  loadEntity(21, 'idProp_Coop', 'Target barrel');
+  inspect(tab, 'entityDef', 'prop/pickup/arcade_score_bonus');
+  drain();
+  sandbox.abApply(tab);
+  assert.deepEqual({...drain().find(m => m.cmd === 'save')},
+    {cmd: 'save', eid: 21, decl: 'edit = {}', classname: 'idProp2',
+     inherit: 'prop/pickup/arcade_score_bonus', displayname: 'Target barrel'});
+  sandbox.primaryEid = -1; sandbox.abRefreshSelection();
+
+  /* Non-placeable worldspawn/player entityDef disables Place in map. */
+  tab.wb.dispatch({kind: 'assetResult', id: 9999, op: 'inspect', ok: true,
+    data: {name: 'worldspawn', entityPlacement: {className: 'idWorldspawn', model: '', placeable: false}}});
+  details = inspect(tab, 'entityDef', 'worldspawn');
+  assert(/data-ab-new="1"[^>]*disabled/.test(details), 'worldspawn disables Place in map');
 }
 
 if (failures) process.exit(1);

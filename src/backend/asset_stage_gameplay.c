@@ -1277,6 +1277,72 @@ static void gp_json_binary(sh_text_buf *out, int self_kind, const char *self_nam
     free(strs);
 }
 
+static int gp_entity_placeable_class(const char *cls)
+{
+    return cls && cls[0] &&
+           strcmp(cls, "idWorldspawn") != 0 &&
+           strcmp(cls, "idPlayer") != 0 &&
+           strcmp(cls, "idDemonPlayer") != 0 &&
+           strncmp(cls, "idDemonPlayer_", 14) != 0;
+}
+
+static void gp_json_entity_placement_fields(sh_text_buf *out, const gp_chain *c, int first_comma)
+{
+    const char *cls = gp_get(c, "class", NULL);
+    const char *hide_rm = gp_get(c, "edit/hideRenderModel", NULL);
+    const char *rm_model = gp_get(c, "edit/renderModelInfo/model", NULL);
+    const char *att_model = gp_get(c, "edit/attachments/item[0]/renderModel", NULL);
+    const char *model = "";
+    int is_hide = hide_rm && _stricmp(hide_rm, "true") == 0;
+    if (is_hide && att_model && att_model[0] && _stricmp(att_model, "_empty") != 0) model = att_model;
+    else if (rm_model && rm_model[0] && _stricmp(rm_model, "_empty") != 0) model = rm_model;
+    else if (att_model && att_model[0] && _stricmp(att_model, "_empty") != 0) model = att_model;
+    sh_asset_json_key(out, "className", first_comma); sh_asset_json_string(out, cls ? cls : "");
+    sh_asset_json_key(out, "model", 1); sh_asset_json_string(out, model);
+    sh_asset_json_key(out, "placeable", 1); sh_text_append_str(out, gp_entity_placeable_class(cls) ? "true" : "false");
+}
+
+static void gp_json_entity_placement(sh_text_buf *out, const gp_chain *c)
+{
+    sh_asset_json_key(out, "entityPlacement", 1);
+    sh_text_append(out, "{", 1);
+    gp_json_entity_placement_fields(out, c, 0);
+    sh_text_append(out, "}", 1);
+}
+
+static int gameplay_placement(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    sh_imgpreview_record rec;
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    int base = req->kind & SH_ASSET_KIND_MASK, flag = req->kind & ~SH_ASSET_KIND_MASK;
+    if (base != SH_ASSET_ENTITYDEF)
+        return sh_asset_fail(why, why_cap, "Placement info is available for entity definitions only.");
+    if (!sh_asset_read(req, SH_ASSETS_DECL_MAX, &rec, &bytes, &len, why, why_cap)) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (bytes[i] == 0) {
+            free(bytes);
+            return sh_asset_fail(why, why_cap, "This declaration is binary and cannot be placed directly.");
+        }
+    }
+    const char *text = (const char *)bytes;
+    if (len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) { text += 3; len -= 3; }
+    char name[GP_NAME_MAX];
+    gp_copy_name(name, rec.name ? rec.name : req->name);
+    gp_chain *c = (gp_chain *)calloc(1, sizeof *c);
+    if (!c) { free(bytes); return sh_asset_fail(why, why_cap, "There was not enough memory to read this declaration."); }
+    gp_chain_load(c, base | flag, name, text, len);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_record(out, &rec);
+    gp_json_entity_placement_fields(out, c, 1);
+    sh_text_append(out, "}", 1);
+    gp_chain_free(c);
+    free(c);
+    free(bytes);
+    if (out->oom) return sh_asset_fail(why, why_cap, "There was not enough memory to read this declaration.");
+    return 1;
+}
+
 /* ---- the action ---- */
 
 static int gameplay_analyze(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
@@ -1372,6 +1438,7 @@ static int gameplay_analyze(const sh_asset_request *req, sh_text_buf *out, char 
     gp_json_derived(&g, decl_type, c);
     gp_json_lists(&g, c, fam ? fam->lists : l_none);
     gp_json_related(&g, c);
+    if (strcmp(decl_type, "entityDef") == 0) gp_json_entity_placement(out, c);
     if (base == SH_ASSET_SNAPDEF) gp_json_sheets(out, flag ? flag : (rec.box ? SH_ASSET_FLAG_CAMPAIGN : SH_ASSET_FLAG_SNAPMAP), name);
     sh_text_append(out, "}", 1);
     gp_chain_free(c);
@@ -1383,6 +1450,7 @@ static int gameplay_analyze(const sh_asset_request *req, sh_text_buf *out, char 
 
 static const sh_asset_action g_gameplay_actions[] = {
     { "analyze", gameplay_analyze },
+    { "placement", gameplay_placement },
     { NULL, NULL }
 };
 

@@ -67,6 +67,22 @@ static int ms_campaign_parent(const ms_file *child, const ms_file *candidate, ch
            !strcmp(container, "gameresources");
 }
 
+/* Map activation also registers campaign-only entityDefs, animWebs, md6Defs,
+ * renderParms and renderProgs before Editor preview or Play: below lifecycle
+ * state 2, DeclFind(..., makeDefault=0) queries DeclSourceFind rather than the
+ * existence probe, while material surfaces remain excluded (ADD-G6 / add-l11). */
+static int ms_campaign_map_decl(const ms_file *candidate)
+{
+    char container[32];
+    if (!candidate || !candidate->is_restore || !candidate->is_decl || candidate->is_shadow ||
+        candidate->edit || candidate->is_sedef || !candidate->ptype || !candidate->pname) return 0;
+    if (_stricmp(candidate->ptype, "entityDef") && _stricmp(candidate->ptype, "animWeb") &&
+        _stricmp(candidate->ptype, "md6Def") && _stricmp(candidate->ptype, "renderParm") &&
+        _stricmp(candidate->ptype, "renderProg")) return 0;
+    return sh_mb_stock_container(candidate->stock, NULL, container, sizeof container) &&
+           !strcmp(container, "gameresources");
+}
+
 /* A plan and its split parts can borrow this reason until the serving index retires. */
 static const char *ms_need_reason(ms_need *need)
 {
@@ -194,7 +210,8 @@ int ms_plan_from(const ms_index *x, const unsigned char *root_mark, int persist_
                 continue;
             }
             if (!nodes[p].state && (ms_plannable(x, &x->files[p]) ||
-                ms_campaign_parent(f, ms_serving_file(x, p), &parent, &read))) {
+                ms_campaign_parent(f, ms_serving_file(x, p), &parent, &read) ||
+                (!persist_sedefs && ms_campaign_map_decl(ms_serving_file(x, p))))) {
                 nodes[p].state = 1;
                 queue[nq++] = p;
             }
@@ -330,7 +347,13 @@ int sh_modserve_plan_bundles(const char *const *bundle_hashes, int n, sh_modserv
                 use = w;
             }
             f = &x->files[use];
-            if (f->served && ms_plannable(x, f) && !f->is_sedef) mark[use] = 1;
+            {
+                const ms_file *sf = ms_serving_file(x, use);
+                if (f->served && !f->is_sedef &&
+                    (ms_plannable(x, f) ||
+                     ((x->bundles[b].place != NULL || sf->is_closure) && ms_campaign_map_decl(sf))))
+                    mark[use] = 1;
+            }
         }
     }
     r = ms_plan_from(x, mark, 0, out);

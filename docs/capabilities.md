@@ -237,12 +237,11 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   asks for it. `sh_mods build` and `sh_mods install` say how many files are installed content; the
   Mods tab shows them as "from the installed game". A player whose game lacks that content, or holds a different revision
   of it, is told so and the mod is not installed.
-- A mod that borrows campaign content brings along everything that content needs. SnapMap loads
-  only its own archive, so when a mod's decls name a model, mesh, skeleton, clip, effect, screen
-  or image that only the campaign archive holds (an animWeb's models and clips, an md6Def's mesh,
-  skeleton and clips, a decl's model, an effect's particles and ribbons and their materials, an
-  entityDef's screen movie and its atlas, a material's image where SnapMap would not serve it),
-  the build adds it, and whatever it needs in turn, as a stock pointer from your install. Nothing
+- A mod that borrows campaign or multiplayer content brings along everything that content needs. SnapMap loads
+  only its own archive, so when a mod's decls name a declaration, model, mesh, skeleton, clip, effect, screen,
+  table, shader parameter or image that only the base-game archive holds (including dependencies reached back
+  through a SnapMap declaration), the build adds it, and whatever it needs in turn, as a stock pointer from
+  your install. Nothing
   is copied or uploaded; the build notes "N game files borrowed for completeness". The set is
   worked out again on every build, so what nothing needs any more is dropped, and a mod brings its
   own even when another installed mod already points at the same files.
@@ -862,7 +861,7 @@ is read.
 | Sounds | The **union** of `sound` decls and Wwise events, deduplicated case-insensitively. Neither set contains the other, and the event-only half is ~2,600 names including the generic SnapMap VO, so a decl-only list is missing thousands of sounds a mapper can hear in the editor. Base-game-only sounds are offered too, and they work. Filed by **soundbank** rather than by name &mdash; see below. |
 | **Lights** | The light **materials**: the projection a light shines through, written as `lightMaterial`. Point vs spot is not the asset &mdash; it is which entity carries it, so it is the Create-as choice. |
 | FX, Particles | The remaining placeable decl types. |
-| Entity defs | Apply an entity definition through the selected entity's Inherit field in Entity State. |
+| Entity defs | Place any placeable SnapMap, Campaign or Multiplayer entity definition directly in the map (drawing its inherited 3D model or effect in the editor instead of an Unknown box), or apply it to the selected entity's Inherit field in Entity State. |
 | Editor defs | Copy a Toybox tile's editor ID. Show property IDs lists the IDs you can copy from its property sheets. |
 | Images, Decal atlases, Projectiles, Weapons, Animations, Perks, SWF / Flash | Copy the path for a mod or map logic. Each category explains where the asset is used. |
 
@@ -886,7 +885,7 @@ for sounds with their soundbank when known, and identifies geometry with paired 
 creates a one-entity prefab and requests the editor's paste action. It becomes the primary
 button when Apply is unavailable. Materials offer an aspect-sized blocking volume or a projected
 decal, models and brush models offer no-collision or solid prop placement, sounds offer three
-speaker choices, and lights offer point or spot; placed assets size their editor selection
+speaker choices, lights offer point or spot, and entity definitions place their resolved class directly with an editor preview of their inherited model or effect; placed assets size their editor selection
 hitbox to the visual model or volume. A refused paste can leave the entity staged for Ctrl+V. **Copy & reference**
 is available for every asset, including those used only in mods.
 
@@ -901,7 +900,7 @@ classes that own the field it writes:
 | Light material | `lightMaterial` | lights (`idSnapMapGameEntity_Light`, `idLight`) |
 | Particle | `particleSystem` | emitters (`idSnapMapParticleEmitter`, `idParticleEmitter`) |
 | FX | `fxDecl` | FX entities (`idVolume_ToggleableDamageOverTime`, `idLaserHazard`, `idDynamicStampEntity*`) |
-| Entity definition | Entity State's `inherit` value | A single loaded entity with no unsaved edits. The definition must appear in the Inherit list once it arrives. The editor checks the class and definition together when saving. |
+| Entity definition | Entity State's `inherit` value (and `classname` when needed) | A single loaded entity with no unsaved edits. All installed SnapMap, Campaign and Multiplayer definitions appear in the Inherit list; Apply aligns `classname` to the definition's resolved class when needed, and the editor checks the pair together when saving. |
 | All assets | &mdash; | The player start (`idSnapMapGameEntity_ComboStart*`) refuses every Apply action. |
 
 Materials and models can both change the appearance of a mover or make a trigger volume

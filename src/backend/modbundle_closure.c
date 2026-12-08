@@ -1423,6 +1423,8 @@ typedef struct mb_closure {
     int vt_state;          /* 0 not read, 1 read */
     char **programs;       /* the render programs closed so far (mb_closure_program) */
     size_t nprograms;
+    sh_mb_file *bridges;   /* snap_gameresources decls crossed from campaign content, scanned once */
+    size_t nbridges, cap_bridges;
 } mb_closure;
 
 static size_t mb_closure_find(const mb_closure *c, const char *request, int *found)
@@ -2094,11 +2096,69 @@ static int mb_closure_add(mb_closure *c, size_t at, const char *request, const s
     return 1;
 }
 
-/* One need of file `file`, met by any of the `n` (at most 2) candidate requests. Returns 1 when it is
+static const sh_mb_file *mb_closure_src(const mb_closure *c, int is_bridge, size_t file)
+{
+    return is_bridge ? &c->bridges[file] : &c->b->files[file];
+}
+
+/* Queue a non-campaign stock decl (`snap_gameresources`) reached from campaign closure so any campaign-only
+ * assets it still names (such as additive twitch .bmd6anim clips stripped from snap_gameresources while
+ * their md6Def remained shared) are closed over without adding the shared decl itself to the manifest. */
+static void mb_closure_bridge_decl(mb_closure *c, const char *request)
+{
+    char sha[SH_MB_HASH_HEX + 1], type[SH_MB_TYPE_CAP], *name = NULL;
+    unsigned long long size = 0;
+    unsigned char *text = NULL;
+    size_t i, len = 0;
+    sh_mb_file *bf;
+    if (!mb_starts(request, "generated/decls/") && !sh_mb_is_map_material_decl(request)) return;
+    for (i = 0; i < c->nbridges; i++)
+        if (!strcmp(c->bridges[i].request, request)) return;
+    if (c->ops->identify(c->ops->context, request, sha, &size) != SH_MB_STOCK_OK || strlen(sha) != SH_MB_HASH_HEX ||
+        !sh_mb_logical_name(request, type, &name))
+        return;
+    if (c->nbridges == c->cap_bridges) {
+        size_t next = c->cap_bridges ? c->cap_bridges * 2 : 16;
+        sh_mb_file *grown = (sh_mb_file *)realloc(c->bridges, next * sizeof *grown);
+        if (!grown) { free(name); mb_error(c->b, "out of memory"); c->stopped = 1; return; }
+        c->bridges = grown;
+        c->cap_bridges = next;
+    }
+    bf = &c->bridges[c->nbridges];
+    memset(bf, 0, sizeof *bf);
+    bf->path = mb_strdup(request);
+    bf->request = mb_strdup(request);
+    bf->stock_source = mb_strdup(request);
+    bf->ptype = mb_strdup(type);
+    bf->pname = name;
+    if (!bf->path || !bf->request || !bf->stock_source || !bf->ptype || !bf->pname) {
+        free(bf->path); free(bf->request); free(bf->stock_source); free(bf->ptype); free(bf->pname);
+        mb_error(c->b, "out of memory");
+        c->stopped = 1;
+        return;
+    }
+    memcpy(bf->blob, sha, sizeof sha);
+    bf->size = size;
+    bf->stock = 1;
+    bf->closure = 1;
+    bf->is_decl = mb_starts(request, "generated/decls/");
+    c->nbridges++;
+    if (c->ops->read(c->ops->context, request, sha, &text, &len) == SH_MB_STOCK_OK) {
+        if (sh_decl_text_well_formed(text, len)) {
+            mb_need_ctx nc = { bf, 0, c->b };
+            mb_scan_refs(bf->ptype, text, len, mb_optional_need, mb_need_cb, &nc);
+            if (nc.oom) { HeapFree(GetProcessHeap(), 0, text); mb_error(c->b, "out of memory"); c->stopped = 1; return; }
+            if (bf->need_count > 1) qsort(bf->needs, bf->need_count, sizeof(sh_mb_need), mb_need_cmp);
+        }
+        HeapFree(GetProcessHeap(), 0, text);
+    }
+}
+
+/* One need of file `(is_bridge, file)`, met by any of the `n` (at most 2) candidate requests. Returns 1 when it is
  * settled (in the bundle, loaded by SnapMap on its own, or added), 0 when no archive holds any candidate.
  * Another installed mod pointing at the same campaign file does not settle it: that mod is served only where
  * a map declares it, so this bundle carries its own pointer. */
-static int mb_closure_offer(mb_closure *c, size_t file, const sh_mb_need *need, char *const cand[], int n)
+static int mb_closure_offer(mb_closure *c, int is_bridge, size_t file, const sh_mb_need *need, char *const cand[], int n)
 {
     sh_mb_bundle *b = c->b;
     char *by;
@@ -2113,13 +2173,17 @@ static int mb_closure_offer(mb_closure *c, size_t file, const sh_mb_need *need, 
         char where[32];
         if (c->ops->container(c->ops->context, cand[i], NULL, where, sizeof where) != SH_MB_STOCK_OK) continue;
         /* SnapMap loads it on its own, unless the campaign archive or the product's derived programs hold it */
-        if (strcmp(where, "gameresources") != 0 && strcmp(where, SH_MODPROG_CONTAINER) != 0) return 1;
+        if (strcmp(where, "gameresources") != 0 && strcmp(where, SH_MODPROG_CONTAINER) != 0) {
+            if (is_bridge || mb_closure_src(c, is_bridge, file)->closure) mb_closure_bridge_decl(c, cand[i]);
+            return 1;
+        }
         if (campaign < 0) { campaign = i; derived = !strcmp(where, SH_MODPROG_CONTAINER); }
     }
     if (campaign < 0) return 0;
-    if (strcmp(need->type, "image") == 0 && mb_closure_vt_served(c, &b->files[file], need->name)) return 1;
+    if (strcmp(need->type, "image") == 0 && mb_closure_vt_served(c, mb_closure_src(c, is_bridge, file), need->name))
+        return 1;
     /* A copy: the files array may move while the closure grows. */
-    if (!(by = mb_strdup(b->files[file].path))) { mb_error(b, "out of memory"); c->stopped = 1; return 1; }
+    if (!(by = mb_strdup(mb_closure_src(c, is_bridge, file)->path))) { mb_error(b, "out of memory"); c->stopped = 1; return 1; }
     {
         unsigned before = c->borrowed;
         if (!mb_closure_add(c, at[campaign], cand[campaign], need, by)) c->stopped = 1;
@@ -2133,7 +2197,7 @@ static int mb_closure_offer(mb_closure *c, size_t file, const sh_mb_need *need, 
 }
 
 /* One member of a program, by its request path. */
-static int mb_closure_member(mb_closure *c, size_t file, const char *request)
+static int mb_closure_member(mb_closure *c, int is_bridge, size_t file, const char *request)
 {
     char *cand[1];
     sh_mb_need need;
@@ -2141,39 +2205,39 @@ static int mb_closure_member(mb_closure *c, size_t file, const char *request)
     if (!(cand[0] = mb_strdup(request))) { mb_error(c->b, "out of memory"); c->stopped = 1; return 0; }
     need.type = "renderProg";
     need.name = cand[0];
-    r = mb_closure_offer(c, file, &need, cand, 1);
+    r = mb_closure_offer(c, is_bridge, file, &need, cand, 1);
     free(cand[0]);
     return r;
 }
 
-static void mb_closure_missing(mb_closure *c, size_t file, const char *program, const char *member)
+static void mb_closure_missing(mb_closure *c, int is_bridge, size_t file, const char *program, const char *member)
 {
     mb_error(c->b, "%s uses the campaign render program %s, but no archive holds its %s; a program is served whole or "
              "not at all, since the game stops when it binds a missing one (check the game's files in Steam)",
-             c->b->files[file].path, program, member);
+             mb_closure_src(c, is_bridge, file)->path, program, member);
     c->stopped = 1;
 }
 
 /* A program unit (the program or one permutation): its cooked Vulkan .bin (required), an OpenGL .bin and the
  * SPIR-V stages the archive holds. Which stages a unit needs is checked afterwards from the .bin itself
  * (mb_check_renderprogs). */
-static void mb_closure_unit(mb_closure *c, size_t file, const char *program, const char *stem, const char *spirv_name)
+static void mb_closure_unit(mb_closure *c, int is_bridge, size_t file, const char *program, const char *stem, const char *spirv_name)
 {
     static const char *const ext[3] = { ".vspv", ".fspv", ".cspv" };
     char *req;
     int k;
     if (!(req = sh_textf("%s_pc_vulkan.bin", stem))) { mb_error(c->b, "out of memory"); c->stopped = 1; return; }
-    if (!mb_closure_member(c, file, req)) {
-        if (!c->stopped) mb_closure_missing(c, file, program, req);
+    if (!mb_closure_member(c, is_bridge, file, req)) {
+        if (!c->stopped) mb_closure_missing(c, is_bridge, file, program, req);
         free(req);
         return;
     }
     free(req);
     if (c->stopped) return;
-    if ((req = sh_textf("%s_pc.bin", stem)) != NULL) (void)mb_closure_member(c, file, req);
+    if ((req = sh_textf("%s_pc.bin", stem)) != NULL) (void)mb_closure_member(c, is_bridge, file, req);
     free(req);
     for (k = 0; k < 3 && !c->stopped; k++)
-        if ((req = sh_mb_spirv_request(spirv_name, ext[k])) != NULL) { (void)mb_closure_member(c, file, req); free(req); }
+        if ((req = sh_mb_spirv_request(spirv_name, ext[k])) != NULL) { (void)mb_closure_member(c, is_bridge, file, req); free(req); }
 }
 
 typedef struct mb_perm_list {
@@ -2207,7 +2271,7 @@ static void mb_perm_cb(void *context, const char *path)
 
 /* The render parms a program's decl text names ($parm), each offered as its decl: a parm SnapMap holds settles
  * itself, one the product declares is added. */
-static void mb_closure_parms(mb_closure *c, size_t file, const char *decl)
+static void mb_closure_parms(mb_closure *c, int is_bridge, size_t file, const char *decl)
 {
     char sha[SH_MB_HASH_HEX + 1];
     unsigned long long size = 0;
@@ -2228,7 +2292,7 @@ static void mb_closure_parms(mb_closure *c, size_t file, const char *decl)
         cand[0] = sh_textf("generated/decls/renderparm/%s.decl", name);
         need.type = "renderParm";
         need.name = name;
-        if (cand[0]) (void)mb_closure_offer(c, file, &need, cand, 1);
+        if (cand[0]) (void)mb_closure_offer(c, is_bridge, file, &need, cand, 1);
         else { mb_error(c->b, "out of memory"); c->stopped = 1; }
         free(cand[0]);
         free(name);
@@ -2242,7 +2306,7 @@ static void mb_closure_parms(mb_closure *c, size_t file, const char *decl)
  * without its permutation files is fatal (0xE06D7363 when the permutation open fails), so a campaign-only
  * program comes whole or the build fails naming the first missing member. SnapMap's own programs add
  * nothing. */
-static void mb_closure_program(mb_closure *c, size_t file, const char *name)
+static void mb_closure_program(mb_closure *c, int is_bridge, size_t file, const char *name)
 {
     char *program, *decl, *stem, where[32];
     mb_perm_list perms;
@@ -2267,9 +2331,9 @@ static void mb_closure_program(mb_closure *c, size_t file, const char *name)
         free(program);
         return;
     }
-    /* A program the product derives reads render parms the product declares: each one its decl names ($parm)
-     * that the game does not hold comes along too. */
-    if (!strcmp(where, SH_MODPROG_CONTAINER)) mb_closure_parms(c, file, decl);
+    /* Any program absent from snap_gameresources -- whether derived by the product or closed from
+     * gameresources -- can read render parms ($parm) that snap_gameresources does not hold. */
+    mb_closure_parms(c, is_bridge, file, decl);
     free(decl);
     if (!(stem = sh_textf("generated/renderprogs/%s", program))) {
         mb_error(c->b, "out of memory");
@@ -2277,7 +2341,7 @@ static void mb_closure_program(mb_closure *c, size_t file, const char *name)
         free(program);
         return;
     }
-    mb_closure_unit(c, file, program, stem, program);
+    mb_closure_unit(c, is_bridge, file, program, stem, program);
     free(stem);
     if (c->stopped) { free(program); return; }
     memset(&perms, 0, sizeof perms);
@@ -2288,24 +2352,24 @@ static void mb_closure_program(mb_closure *c, size_t file, const char *name)
     free(stem);
     if (listed != SH_MB_STOCK_OK) {
         mb_error(c->b, "%s uses render program %s, and Snapmap+ could not read the game's files to find its parts; "
-                 "start DOOM normally and press Refresh", c->b->files[file].path, program);
+                 "start DOOM normally and press Refresh", mb_closure_src(c, is_bridge, file)->path, program);
         c->stopped = 1;
     } else if (perms.oom) {
         mb_error(c->b, "out of memory");
         c->stopped = 1;
     } else if (!perms.n) {
         char *member = sh_textf("permutation (generated/renderprogs/permutations/%s_<16 hex digits>.decl)", program);
-        mb_closure_missing(c, file, program, member ? member : "permutation");
+        mb_closure_missing(c, is_bridge, file, program, member ? member : "permutation");
         free(member);
     }
     for (i = 0; i < perms.n && !c->stopped; i++) {
-        if (!mb_closure_member(c, file, perms.req[i]) || c->stopped) continue;
+        if (!mb_closure_member(c, is_bridge, file, perms.req[i]) || c->stopped) continue;
         if (!(stem = sh_textn(perms.req[i], strlen(perms.req[i]) - 5))) {
             mb_error(c->b, "out of memory");
             c->stopped = 1;
             break;
         }
-        mb_closure_unit(c, file, program, stem, perms.req[i]);
+        mb_closure_unit(c, is_bridge, file, program, stem, perms.req[i]);
         free(stem);
     }
     for (i = 0; i < perms.n; i++) free(perms.req[i]);
@@ -2313,17 +2377,17 @@ static void mb_closure_program(mb_closure *c, size_t file, const char *name)
     free(program);
 }
 
-static void mb_closure_need(mb_closure *c, size_t file, size_t k)
+static void mb_closure_need(mb_closure *c, int is_bridge, size_t file, size_t k)
 {
     char *cand[SH_MB_NEED_REQUESTS];
-    sh_mb_need need = c->b->files[file].needs[k];
+    sh_mb_need need = mb_closure_src(c, is_bridge, file)->needs[k];
     int n = sh_mb_need_requests(need.type, need.name, cand, SH_MB_NEED_REQUESTS), held;
     if (n <= 0) return;
-    held = mb_closure_offer(c, file, &need, cand, n);
+    held = mb_closure_offer(c, is_bridge, file, &need, cand, n);
     if (c->stopped) { sh_mb_requests_free(cand, n); return; }
     if (_stricmp(need.type, "renderProg") == 0) {
         char *name = mb_strdup(need.name);   /* the files array may move while the closure grows */
-        if (name) mb_closure_program(c, file, name);
+        if (name) mb_closure_program(c, is_bridge, file, name);
         else { mb_error(c->b, "out of memory"); c->stopped = 1; }
         free(name);
     } else if (strcmp(need.type, "swf") == 0) {
@@ -2332,7 +2396,7 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
         if (m > 5 && !strcmp(cand[0] + m - 5, ".bswf")) {
             char *atlas[1];
             if ((atlas[0] = sh_textf("%.*s.bimage", (int)(m - 5), cand[0])) != NULL) {
-                mb_closure_offer(c, file, &need, atlas, 1);
+                mb_closure_offer(c, is_bridge, file, &need, atlas, 1);
                 free(atlas[0]);
             }
         }
@@ -2344,7 +2408,7 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
             sh_mb_need cm_need;
             cm_need.type = "cm";
             cm_need.name = need.name;
-            (void)mb_closure_offer(c, file, &cm_need, cm, cn);
+            (void)mb_closure_offer(c, is_bridge, file, &cm_need, cm, cn);
             sh_mb_requests_free(cm, cn);
         }
     } else if (!held && strcmp(need.type, "image") == 0) {
@@ -2352,7 +2416,7 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
         char *atlas[2];
         atlas[0] = mb_binary_name("generated", "transsortatlas", need.name, "bimage");
         atlas[1] = mb_binary_name("generated", "decalatlas", need.name, "bimage");
-        if (atlas[0] && atlas[1]) mb_closure_offer(c, file, &need, atlas, 2);
+        if (atlas[0] && atlas[1]) mb_closure_offer(c, is_bridge, file, &need, atlas, 2);
         free(atlas[0]);
         free(atlas[1]);
     }
@@ -2363,7 +2427,7 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
  * bound (nothing walked). `estimate` 1 counts the build's manifest toward its size bound. */
 static int mb_closure_walk(mb_closure *c, sh_mb_bundle *b, const sh_mb_resolver *r, const wchar_t *root, int estimate)
 {
-    size_t i, k, len = 0;
+    size_t i, bi, k, len = 0;
     char *text;
     memset(c, 0, sizeof *c);
     c->b = b;
@@ -2381,9 +2445,19 @@ static int mb_closure_walk(mb_closure *c, sh_mb_bundle *b, const sh_mb_resolver 
         c->manifest = len + SH_MB_HASH_HEX + 20;
         free(text);
     }
-    /* The bundle grows while it is walked: every file added is walked too. */
-    for (i = 0; i < b->file_count && !c->stopped; i++)
-        for (k = 0; k < b->files[i].need_count && !c->stopped; k++) mb_closure_need(c, i, k);
+    /* The bundle and any shared snap_gameresources bridge decls grow while walked: drain both queues. */
+    i = 0;
+    bi = 0;
+    while (!c->stopped && (i < b->file_count || bi < c->nbridges)) {
+        while (i < b->file_count && !c->stopped) {
+            for (k = 0; k < b->files[i].need_count && !c->stopped; k++) mb_closure_need(c, 0, i, k);
+            i++;
+        }
+        while (bi < c->nbridges && !c->stopped) {
+            for (k = 0; k < c->bridges[bi].need_count && !c->stopped; k++) mb_closure_need(c, 1, bi, k);
+            bi++;
+        }
+    }
     free(c->by_req);
     c->by_req = NULL;
     for (i = 0; i < c->vt_n; i++) free(c->vt_rows[i]);
@@ -2392,6 +2466,18 @@ static int mb_closure_walk(mb_closure *c, sh_mb_bundle *b, const sh_mb_resolver 
     for (i = 0; i < c->nprograms; i++) free(c->programs[i]);
     free(c->programs);
     c->programs = NULL;
+    for (bi = 0; bi < c->nbridges; bi++) {
+        sh_mb_file *bf = &c->bridges[bi];
+        for (k = 0; k < bf->need_count; k++) { free(bf->needs[k].type); free(bf->needs[k].name); }
+        free(bf->needs);
+        free(bf->path);
+        free(bf->request);
+        free(bf->stock_source);
+        free(bf->ptype);
+        free(bf->pname);
+    }
+    free(c->bridges);
+    c->bridges = NULL;
     return 1;
 }
 
@@ -2402,6 +2488,11 @@ static const char *const mb_stock_probe_types[] = {
     "particle", "fx", "sound", "image", "swf", "env", "animWeb", "breakable", "ribbon",
     "damage", "projectile", "weapon", "ammo", "lootDrop", "articulatedFigure", "statusEffect",
     "explosion", "ebolt", "flare", "table", "skins", "goreGraph", "gorewounds", "syncInteractions",
+    "renderParm", "renderProg", "actorModifier", "advancedScreenViewShake", "aiBehavior",
+    "aiMovementGraph", "AIPainGraph", "aiPositioningParms", "aiSensorySettings", "aiThreatManagement",
+    "aiTurnParms", "attackGraph", "boostPack", "entityDamage", "faction", "gameDifficulty",
+    "goreBehavior", "inventoryItem", "outlines", "perks", "projectileImpactEffect", "rumble",
+    "spawnInfluencer", "targeting", "throwable", "trackingParms", "twitchPain", "upgrade",
     "propArcadeMode", "propAttribs", "propBecomeDemon", "propBecomeDemonThink", "propBillboard",
     "propBreakable", "propCoopAmmo", "propCoopBackpack", "propCoopRotateBob", "propDamage",
     "propHealth", "propIncomingDemon", "propItem", "propMoveable", "propStatusEffect",

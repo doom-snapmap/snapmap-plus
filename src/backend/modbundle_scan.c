@@ -2085,19 +2085,28 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         if (i < vn && v[i] != '_') sc->fn(sc->ctx, "lightatlas", v + i, vn - i);
         return;
     }
-    /* A material's register program names a table the Graphics SDK derived (sdkvalues.c: `temp5
-     * snapmapplus_sdk_<hex>[temp2]`): the table is a need. Stock tables in expressions stay unscanned. */
-    if (!quoted && sc->is_material && val->kind == TK_WORD) {
-        const char *t = NULL;
-        size_t i, pn = strlen("snapmapplus_sdk_");
-        for (i = 0; i + pn <= vn; i++)
-            if (!_strnicmp(v + i, "snapmapplus_sdk_", pn) && (i == 0 || !isalnum((unsigned char)v[i - 1]))) { t = v + i; break; }
-        if (t) {
-            size_t tn = 0;
-            while (t + tn < v + vn && (isalnum((unsigned char)t[tn]) || t[tn] == '_')) tn++;
-            sc->fn(sc->ctx, "table", t, tn);
-            return;
+    /* A material's register expression can index a table (`temp5 snapmapplus_sdk_<hex>[temp2]` or a
+     * campaign curve such as `c4flickertable[time * 2]`): derived/mod tables are required needs and
+     * stock tables are optional probes so campaign-only tables enter the closure automatically. */
+    if (!quoted && sc->is_material && val->kind == TK_WORD && memchr(v, '[', vn)) {
+        size_t i = 0, any_table = 0;
+        while (i < vn) {
+            if ((isalpha((unsigned char)v[i]) || v[i] == '_') &&
+                (i == 0 || !(isalnum((unsigned char)v[i - 1]) || v[i - 1] == '_' || v[i - 1] == '/'))) {
+                size_t start = i;
+                while (i < vn && (isalnum((unsigned char)v[i]) || v[i] == '_' || v[i] == '/')) i++;
+                if (i < vn && v[i] == '[' && i > start) {
+                    const char *t = v + start;
+                    size_t tn = i - start;
+                    if (mb_sdk_or_mod(t, tn)) sc->fn(sc->ctx, "table", t, tn);
+                    else if (sc->optional) sc->optional(sc->ctx, "table", t, tn);
+                    any_table = 1;
+                }
+            } else {
+                i++;
+            }
         }
+        if (any_table) return;
     }
     /* A compiled look writes the layerparms image unquoted; the build must see it as it sees a quoted one */
     if (!quoted && sc->is_material && mb_ieq_n(k, kn, "layerparms")) { sc->fn(sc->ctx, "image", v, vn); return; }
