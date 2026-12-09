@@ -3336,6 +3336,80 @@ void sh_apply_engine_refresh_entity(int id)
 #endif
 }
 
+#define AE_UNDO_ENTRY_CAP 65536u   /* sanity cap on the undo list's count */
+
+int sh_apply_engine_entity_tables(sh_entity_table_fn each, void *context)
+{
+#ifdef SH_APPLY_ENGINE_TESTING
+    (void)each; (void)context;
+    return 0;
+#else
+    void *array = NULL, *list = NULL, *data = NULL;
+    uint32_t n = 0, entries = 0, i;
+    int tables = 0;
+    const uint8_t *ed;
+    if (!each || ae_on_main_thread() != 1) return 0;
+    ed = ae_editor_session();
+    if (!ed || !ae_entity_array(&array, &n)) return 0;
+    each((void *const *)array, n, 1, context);
+    tables++;
+    if (!sh_read_ptr(ed + SH_EDITOR_UNDO_LIST_OFF, &list) || !list || !sh_read_ptr(list, &data) || !data ||
+        !sh_read_u32((const uint8_t *)list + SH_EDITOR_UNDO_COUNT_OFF, &entries) || entries > AE_UNDO_ENTRY_CAP)
+        return tables;
+    for (i = 0; i < entries; i++) {
+        void *snapshot = NULL;
+        if (!sh_read_ptr((const uint8_t *)data + (size_t)i * 8, &snapshot) || !snapshot) continue;
+        array = NULL;
+        n = 0;
+        if (!sh_read_ptr((const uint8_t *)snapshot + ARR_ENT_ARRAY_OFF, &array) || !array ||
+            !sh_read_u32((const uint8_t *)snapshot + ARR_ENT_COUNT_OFF, &n) || n > ENT_COUNT_CAP)
+            continue;
+        each((void *const *)array, n, 0, context);
+        tables++;
+    }
+    return tables;
+#endif
+}
+
+void sh_apply_engine_relink_block(void *block, int custom_freed)
+{
+#ifdef SH_APPLY_ENGINE_TESTING
+    (void)block; (void)custom_freed;
+#else
+    void *array = NULL;
+    uint32_t count = 0, id;
+    uint8_t *se;
+    float saved_xform[12];
+    int pushed;
+    if (!block || !g_refresh_entity_from_def || ae_on_main_thread() != 1) return;
+    se = (uint8_t *)block + ENT_VALID_OFF;
+    if (custom_freed) {
+        __try { *(void **)(se + AE_SE_CUSTOM_MAT_OFF) = NULL; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    }
+    if (ae_entity_array(&array, &count)) {
+        for (id = 0; id < count; id++) {
+            void *held = NULL;
+            if (sh_read_ptr((const uint8_t *)array + (size_t)id * 8, &held) && held == block) {
+                sh_apply_engine_refresh_entity((int)id);
+                return;
+            }
+        }
+    }
+    /* Only history holds it: the same read as sh_apply_engine_refresh_entity, keeping the block's transform,
+     * with nothing of the open map's to mark. */
+    if (!sh_safe_read(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform)) return;
+    pushed = ae_push_heap_global();
+    __try {
+        g_refresh_entity_from_def(se, NULL);
+        memcpy(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        backend_log("APPLY refresh: an entity of the undo history could not read its definition again");
+    }
+    if (pushed) ae_pop_heap();
+#endif
+}
+
 static void * const *ae_decode_render_model_mgr(const uint8_t *bounds_fn)
 {
     unsigned char code[17];

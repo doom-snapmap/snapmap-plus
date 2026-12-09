@@ -98,6 +98,20 @@ void sh_apply_engine_nav_decl_rewritten(int id);
  * renderParms, bounds, light/FX) from its current defsub. Main thread only. */
 void sh_apply_engine_refresh_entity(int id);
 
+/* Every table of entity blocks the editor holds, for a read-only walk (entity_relink.h, which holds the block
+ * layout): the open map's, then one for each undo and redo snapshot (an idSnapMapEdit each, laid out as the
+ * map is). A table is an array of block pointers indexed by entity id; snapshots share a block until an edit
+ * copies it, so one block is usually in several tables. each() gets live 1 for the open map's table. Returns
+ * the tables visited: 0 off the main thread or with no map in the editor. Both renderers. */
+typedef void (*sh_entity_table_fn)(void *const *blocks, uint32_t count, int live, void *context);
+int sh_apply_engine_entity_tables(sh_entity_table_fn each, void *context);
+/* The entity block reads its definition again, in place, after a purge freed a resource it pointed at
+ * (entity_relink.h). A block the open map holds goes through sh_apply_engine_refresh_entity, so what is drawn
+ * follows; a block only history holds is read alone and is drawn when an undo or redo brings it back.
+ * custom_freed: the custom material it held is gone, so the stale pointer is dropped first; the engine reads
+ * only idVolume_Blocking's again, and the bounds hook writes any other class's only when the name resolves. */
+void sh_apply_engine_relink_block(void *block, int custom_freed);
+
 /* Bit 0: the view does not match the map. Bit 1: an update is owed.
  * Bit 2: the map refused every read attempt. */
 int sh_apply_engine_nav_view_state(void);

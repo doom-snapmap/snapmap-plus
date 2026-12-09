@@ -283,6 +283,13 @@ $tests += @{ name = "particlemotion_sigs_test"; src = 'particlemotion_sigs_test.
 $tests += @{ name = "cachewrites_test"; src = 'cachewrites_test.c ..\src\backend\cachewrites_rule.c ..\src\backend\cachewrites_wide.c'; arg = "" }
 # With images: the atomic write at its recorded RVAs and its detour window.
 $tests += @{ name = "cachewrites_sigs_test"; src = 'cachewrites_sigs_test.c ..\src\backend\cachewrites_sigs.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
+# The entity relink (entity_relink_rule.c) against a model of the engine: pooled resources with levels, a purge that
+# reuses the freed slots, and entity blocks that cache pointers; every kind of inline reference (customMaterial,
+# Virtual Mapping, a projected decal, a custom model) is bound again after each Play in the map and in every undo
+# step, and nothing is kept for a deleted entity, a dropped undo step or a closed map.
+$tests += @{ name = "entity_relink_test"; src = 'entity_relink_test.c ..\src\backend\entity_relink_rule.c'; arg = "" }
+# With images: the resource purge and the editor's activation at their recorded RVAs and their detour windows.
+$tests += @{ name = "entity_relink_sigs_test"; src = 'entity_relink_sigs_test.c ..\src\backend\entity_relink_sigs.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # Clip events (clip_events_rule.c): the namespace tests, the md6Def reader, the build's rows and every entry it
 # leaves out with its warning, the per-Play registry and the chain rule on fake models.
 $tests += @{ name = "clip_events_test"; src = 'clip_events_test.c ..\src\backend\clip_events_rule.c ..\src\backend\md6_registry.c ..\src\backend\mp_json.c'; arg = "" }
@@ -389,7 +396,7 @@ $tests += @{ name = "modvt_test"; src = 'modvt_test.c ..\src\backend\modvt_resid
 $tests += @{ name = "vanilla_fixes_test"; src = 'vanilla_fixes_test.c ..\src\backend\vanilla_fixes.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\sha256.c'; defs = '/DSH_VANILLA_FIXES_PURE /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 $tests += @{ name = "native_slots_test"; src = 'native_slots_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # Every fixed detour window against the images: boundary and relative operands.
-$tests += @{ name = "detour_windows_test"; src = 'detour_windows_test.c ..\src\backend\script\script_weapon_sigs.c ..\src\backend\x64_len.c ..\src\backend\companion_sigs.c ..\src\backend\modscene_sigs.c ..\src\backend\clip_events_sigs.c ..\src\backend\attach_tags_sigs.c ..\src\backend\sync_clock_sigs.c ..\src\backend\phase_sync_sigs.c ..\src\backend\pose_driver_sigs.c ..\src\backend\level_templates_sigs.c ..\src\backend\kill_score_sigs.c ..\src\backend\weapon_family_sigs.c ..\src\backend\particlemotion_sigs.c ..\src\backend\cachewrites_sigs.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = @(@((Join-Path $here '..')) + $identityImages) }
+$tests += @{ name = "detour_windows_test"; src = 'detour_windows_test.c ..\src\backend\script\script_weapon_sigs.c ..\src\backend\x64_len.c ..\src\backend\companion_sigs.c ..\src\backend\modscene_sigs.c ..\src\backend\clip_events_sigs.c ..\src\backend\attach_tags_sigs.c ..\src\backend\sync_clock_sigs.c ..\src\backend\phase_sync_sigs.c ..\src\backend\pose_driver_sigs.c ..\src\backend\level_templates_sigs.c ..\src\backend\kill_score_sigs.c ..\src\backend\weapon_family_sigs.c ..\src\backend\particlemotion_sigs.c ..\src\backend\cachewrites_sigs.c ..\src\backend\entity_relink_sigs.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = @(@((Join-Path $here '..')) + $identityImages) }
 # The editor navigation overlay's bind checks (nav_preview_sites.h, the code the install runs) on each image.
 $tests += @{ name = "nav_preview_sites_test"; src = 'nav_preview_sites_test.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # The co-op lobby's bind checks (the function the DLL runs) on each image, with and without its detours written.

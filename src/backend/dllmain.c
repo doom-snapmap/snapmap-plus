@@ -82,6 +82,7 @@
 #include "parmslots.h"
 #include "particlemotion.h"
 #include "cachewrites.h"
+#include "entity_relink.h"
 #include "clip_events.h"
 #include "attach_tags.h"
 #include "level_templates.h"
@@ -614,6 +615,9 @@ static void install_features(const sig_result *results, size_t db)
     /* Cache writes out of the game folder (cachewrites.h): the atomic write is handed the save path for the
      * engine's generated files and its flight file, which the engine's search path finds there. */
     if (overrides_installed) (void)sh_cachewrites_install(g_doom_base);
+    /* Placed entities follow a level purge (entity_relink.h): one that names a campaign material, decal or sound
+     * inline holds a level-1 resource, which Play frees; it reads its definition again when the editor is active. */
+    (void)sh_entity_relink_install(g_doom_base);
     /* Clip events (clip_events.h): the three event lookups, detoured at the first Play whose mods add rows to
      * their own clips. */
     if (overrides_installed) (void)sh_clip_events_install(g_doom_base);

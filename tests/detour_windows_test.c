@@ -14,6 +14,7 @@
 #include "modscene_decl.h"
 #include "particlemotion.h"
 #include "cachewrites.h"
+#include "entity_relink.h"
 #include "clip_events.h"
 #include "attach_tags.h"
 #include "sync_clock.h"
@@ -37,6 +38,7 @@ enum site_kind { SITE_SIG, SITE_CALL_IN_SIG, SITE_FRAME_RVA, SITE_SLOT, SITE_ISB
                  SITE_CLIP /* an event lookup of clip_events_sigs.c, resolved with its query check */,
                  SITE_PARTICLE /* a private signature of particlemotion_sigs.c */,
                  SITE_CACHE /* a private signature of cachewrites_sigs.c */,
+                 SITE_RELINK /* a private signature of entity_relink_sigs.c */,
                  SITE_ATTACH /* a private signature of attach_tags_sigs.c */,
                  SITE_SYNC /* a private signature of sync_clock_sigs.c */,
                  SITE_PHASE_SYNC /* a private signature of phase_sync_sigs.c */,
@@ -187,6 +189,8 @@ static const site SITES[] = {
     { "particlemotion.c",     "ParticleWriteVerts",         SITE_PARTICLE, 0, 19, REPLAYS, 0 },
     { "particlemotion.c",     "ParticleContext",            SITE_PARTICLE, 0, 15, REPLAYS, 0 },
     { "cachewrites.c",        "AtomicWrite",                SITE_CACHE, 0, 21, REPLAYS, 0 },
+    { "entity_relink.c",      "ResourcePurgeLevels",        SITE_RELINK, 0, SH_RELINK_PURGE_STOLEN, REPLAYS, 0 },
+    { "entity_relink.c",      "SnapEditorOnActivate",       SITE_RELINK, 0, SH_RELINK_ACTIVATE_STOLEN, REPLAYS, 0 },
     { "modpublish.c",         "BrowserCopyToMyMaps",        SITE_SIG, 0, 16, REPLAYS, 0 },
     { "wiring_cleandirect.c", "ConnectOutputCreator",       SITE_SIG, 0, 15, REPLAYS, 0 },
     { "wiring_cleandirect.c", "WireConnectCreator1",        SITE_SIG, 0, 15, REPLAYS, 0 },
@@ -403,6 +407,17 @@ static void check_image(const char *path)
             }
             code = (const uint8_t *)own.addr + s->offset;
         }
+        if (s->kind == SITE_RELINK) {
+            sig_result own;
+            size_t k;
+            for (k = 0; SH_ENTITY_RELINK_SIGNATURES[k].name && strcmp(SH_ENTITY_RELINK_SIGNATURES[k].name, s->name); k++) {}
+            if (!SH_ENTITY_RELINK_SIGNATURES[k].name ||
+                sig_resolve_one(base, &SH_ENTITY_RELINK_SIGNATURES[k], &own) != SIG_OK || !own.addr) {
+                report(label, s->owner, s->name, 0, s->stolen, 0, "", "SIGNATURE unresolved", 0);
+                continue;
+            }
+            code = (const uint8_t *)own.addr + s->offset;
+        }
         if (s->kind == SITE_ATTACH) {
             sig_result own;
             size_t k;
@@ -549,6 +564,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\parmslots.c", 1 }, { "backend\\clip_events.c", 1 },
     { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 }, { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 }, { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },
+    { "backend\\entity_relink.c", 1 },   /* one preparation, called for the purge and for the activation */
 };
 
 static int count_calls(const char *text)

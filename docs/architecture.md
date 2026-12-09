@@ -6444,6 +6444,47 @@ and `tests/apply_dispatch_test.c` drive both.
 A missing `EditorObjectPick` signature logs `PICK: origin handle SKIPPED` and leaves the engine's
 pick alone.
 
+## Editor entities across Play
+
+A placed entity's block (`idSnapEntityEdit` at +8 of a refcounted holder, 0x6f0 bytes) reads its
+definition once, when it is built or edited (`GridRefreshEntityFromDef`), and keeps raw pointers to
+what the definition names: the `customMaterial` (`se+0x1e0`), a decal's and a laser's materials, sound
+and property declarations, and a heap list of render parms (`se+0x608`, count `+0x610`, 0x28 each)
+that a Virtual Mapping fills. The block holds no reference on any of them. A model is kept by name
+and found again by the rebuilt render world.
+Leaving the editor for Play and coming back unloads the game's resources (`UnloadGameResources`),
+whose one purge (`ResourcePurgeLevels`, VK `0x141572100` / GL `0x141573290`, level mask in `ecx`)
+frees every resource of the map's level, and the editor then rebuilds its render world
+(`SnapEditorOnActivate`, VK `0x141185b40` / GL `0x141184ca0`) from the blocks as they are. Whatever
+the map's entities are the only users of in the editor (a campaign material named inline, which no
+palette row keeps loaded) is freed under them: the entity draws nothing, then draws
+whichever resource is next given the freed slot, and an edit or an undo can fault on it.
+
+`entity_relink.c` closes this for every entity and every kind of resource, without keeping anything
+loaded and without changing a level. Its purge detour runs before the engine's purge: it reads the
+set of resources the mask frees from the resource lists (under the lists' lock), and names every
+entity block that holds one of those addresses in its 0x6f0 bytes or in its parm list
+(`entity_relink_rule.c`, pure). Its activation detour runs before the engine rebuilds the render
+world: each named block reads its definition again in place (`sh_apply_engine_relink_block`: the
+live entity through the same refresh Apply uses, a block only the history holds through
+`GridRefreshEntityFromDef` with its transform kept), so every pointer is resolved by name against
+the resources as they are now. A freed `customMaterial` pointer is cleared first: the engine's
+refresh writes that field only for a Blocking Volume and the product's own write for other classes
+happens only when the name resolves, so a stale value would otherwise survive the re-read.
+
+The blocks are those of the open map and of every undo and redo step. A step is a whole
+`idSnapMapEdit` whose entity table shares the map's holders until an edit gives the step its own
+(see the undo list at `editor+0x10`), and undo or redo makes such a holder the live one;
+`sh_apply_engine_entity_tables` walks the map's table and each step's. A named block that is no
+longer in any table when the editor becomes active (a deleted entity, a dropped undo step, a closed
+or switched map) is dropped unread, and nothing is carried from one map to the next. Several purges
+before one activation name a block once.
+
+The re-read resolves names as a map load does, so its result is the load's: a material whose
+render program is not available to the session parses to the default material after Play exactly
+as it does when that map is loaded. If either signature or the resource-list head does not resolve,
+neither detour is installed, the engine behaves as it ships and one `RELINK:` line says so.
+
 ## Module prefabs
 
 `module_prefab.c` saves the selected Blueprint modules as an `idSnapMap` file,
