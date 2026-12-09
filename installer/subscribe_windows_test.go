@@ -83,7 +83,8 @@ func TestStoreLockIsExclusiveAndReleased(t *testing.T) {
 	again()
 }
 
-func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
+func scratchURLClasses(t *testing.T) string {
+	t.Helper()
 	scratch := fmt.Sprintf(`Software\snapmap-plus-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
 	t.Cleanup(func() {
 		p, _ := syscall.UTF16PtrFromString(scratch)
@@ -91,7 +92,11 @@ func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
 		procRegDeleteKeyW := syscall.NewLazyDLL("advapi32.dll").NewProc("RegDeleteKeyW")
 		procRegDeleteKeyW.Call(uintptr(syscall.HKEY_CURRENT_USER), uintptr(unsafe.Pointer(p)))
 	})
-	classes := scratch + `\Classes`
+	return scratch + `\Classes`
+}
+
+func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
+	classes := scratchURLClasses(t)
 	exe := filepath.Join(t.TempDir(), "snapmap-plus.exe")
 	for i := 0; i < 2; i++ { // registration is idempotent
 		if err := registerURLHandlerAt(classes, exe); err != nil {
@@ -123,6 +128,100 @@ func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
 	}
 	if err := unregisterURLHandlerAt(classes, ours); err != nil {
 		t.Fatalf("removing an absent registration: %v", err)
+	}
+}
+
+func TestRemoteInstallURLHandlerOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, stableBytes string
+		collision, change bool
+	}{
+		{name: "new copy"},
+		{name: "adopted copy", stableBytes: string(installerBytes("v1.0.0"))},
+		{name: "foreign copy", stableBytes: "personal executable", collision: true},
+		{name: "changed after install", change: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUpdateRig(t, "v1.0.0")
+			m := newMockGitHub(t)
+			m.publish(goodRelease(t, "v1.0.0", true))
+			stable := filepath.Join(r.data, selfExeAsset)
+			if tc.stableBytes != "" {
+				writeF(t, stable, tc.stableBytes)
+			}
+
+			classes := scratchURLClasses(t)
+			foreign := filepath.Join(r.data, "other.exe")
+			writeF(t, foreign, "another program")
+			if err := registerURLHandlerAt(classes, foreign); err != nil {
+				t.Fatal(err)
+			}
+			reg, unreg := registerURLHandler, unregisterURLHandler
+			registerURLHandler = func(exe string) error { return registerURLHandlerAt(classes, exe) }
+			unregisterURLHandler = func(ours func(string) bool) error { return unregisterURLHandlerAt(classes, ours) }
+			t.Cleanup(func() { registerURLHandler, unregisterURLHandler = reg, unreg })
+
+			if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+				t.Fatal(err)
+			}
+			want := urlCommandFor(stable)
+			if tc.collision {
+				want = urlCommandFor(foreign)
+				if got := readF(t, stable); got != tc.stableBytes {
+					t.Fatalf("collision changed the existing file to %q", got)
+				}
+			}
+			if got, err := urlHandlerCommandAt(classes); err != nil || got != want {
+				t.Fatalf("command after install = %q, %v; want %q", got, err, want)
+			}
+			if tc.change {
+				writeF(t, stable, "replacement")
+			}
+			if err := cmdUninstall(flags{yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.collision:
+				if got := readF(t, stable); got != tc.stableBytes {
+					t.Fatalf("uninstall changed the existing file to %q", got)
+				}
+			case tc.change:
+				if got := readF(t, stable); got != "replacement" {
+					t.Fatalf("uninstall changed the replacement to %q", got)
+				}
+			default:
+				want = ""
+				if exists(stable) {
+					t.Fatal("uninstall left the owned stable copy")
+				}
+			}
+			if got, err := urlHandlerCommandAt(classes); err != nil || got != want {
+				t.Fatalf("command after uninstall = %q, %v; want %q", got, err, want)
+			}
+			if readF(t, foreign) != "another program" {
+				t.Fatal("cleanup touched the unrelated executable")
+			}
+		})
+	}
+}
+
+func TestUnregisterRetainsHandlerChangedDuringVerification(t *testing.T) {
+	classes := scratchURLClasses(t)
+	dir := t.TempDir()
+	stable, other := filepath.Join(dir, selfExeAsset), filepath.Join(dir, "other.exe")
+	if err := registerURLHandlerAt(classes, stable); err != nil {
+		t.Fatal(err)
+	}
+	if err := unregisterURLHandlerAt(classes, func(cmd string) bool {
+		if err := registerURLHandlerAt(classes, other); err != nil {
+			t.Fatal(err)
+		}
+		return cmd == urlCommandFor(stable)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := urlHandlerCommandAt(classes); err != nil || got != urlCommandFor(other) {
+		t.Fatalf("command = %q, %v; want %q", got, err, urlCommandFor(other))
 	}
 }
 

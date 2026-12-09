@@ -319,6 +319,10 @@ func unregisterURLHandlerAt(classes string, ours func(string) bool) error {
 	if err != nil || cmd == "" || !ours(cmd) {
 		return err
 	}
+	// Ownership verification hashes the target. A registration changed during that read belongs to its writer.
+	if current, err := urlHandlerCommandAt(classes); err != nil || current != cmd {
+		return err
+	}
 	p, err := syscall.UTF16PtrFromString(classes + `\` + urlScheme)
 	if err != nil {
 		return err

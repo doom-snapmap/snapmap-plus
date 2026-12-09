@@ -20,38 +20,44 @@ func noteCopyVersion(path, ver string) {
 	}
 	name := filepath.Base(path)
 	updateStateAt(filepath.Dir(path), func(r *installRecord) {
-		if r.Executables == nil {
-			r.Executables = map[string]exeEntry{}
+		e, ok := r.Executables[name]
+		if ok && strings.EqualFold(e.SHA256, sum) {
+			e.Version = ver
+			r.Executables[name] = e
 		}
-		r.Executables[name] = exeEntry{SHA256: sum, Version: ver}
 	})
 }
 
 // copyVersionOf returns the recorded release of the executable at path, or "" when it is unrecorded
 // or its bytes changed since.
 func copyVersionOf(path string) string {
+	return verifiedCopyEntry(path).Version
+}
+
+// verifiedCopyEntry returns the installer's record only while the file still has its recorded bytes.
+func verifiedCopyEntry(path string) exeEntry {
 	rec, err := loadStateAt(filepath.Dir(path))
 	if err != nil {
-		return ""
+		return exeEntry{}
 	}
 	e, ok := rec.Executables[filepath.Base(path)]
 	if !ok {
-		// Verify an earlier installer's version only while choosing whether it may be replaced.
+		// Older installers kept the same version and digest in a separate file.
 		record := filepath.Join(filepath.Dir(path), retiredVersionsRecord)
 		if !plainPath(record) {
-			return ""
+			return exeEntry{}
 		}
 		bytes, err := os.ReadFile(record)
 		var versions map[string]exeEntry
 		if err != nil || json.Unmarshal(bytes, &versions) != nil {
-			return ""
+			return exeEntry{}
 		}
 		e = versions[filepath.Base(path)]
 	}
 	if !ownsExecutable(path, e.SHA256) {
-		return ""
+		return exeEntry{}
 	}
-	return e.Version
+	return e
 }
 
 var releaseVersionRE = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$`)

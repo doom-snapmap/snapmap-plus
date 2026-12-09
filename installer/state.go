@@ -32,7 +32,14 @@ type installRecord struct {
 	Backups     []backup `json:"backups"` // files that were not ours and were replaced, kept in backups\installer
 	// Executables: the executables this installer placed in the data folder, by file name.
 	Executables map[string]exeEntry `json:"executables,omitempty"`
+	URLHandler  *urlHandlerTarget   `json:"url_handler,omitempty"`
 	SelfUpdate  *selfUpdateState    `json:"self_update,omitempty"`
+}
+
+// A --local install can register its running image without making a copy the installer may delete.
+type urlHandlerTarget struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
 }
 
 type backup struct {

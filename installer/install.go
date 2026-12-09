@@ -108,8 +108,10 @@ func cmdInstall(f flags) error {
 		ui.Skip("Cancelled -- nothing was changed.")
 		return errInstallDeclined
 	}
+	var stableExe string
 	if f.local == "" {
-		if err := selfInstall(f.force); err != nil {
+		stableExe, err = selfInstall(f.force)
+		if err != nil {
 			ui.Warn("%v", err)
 		}
 	}
@@ -180,7 +182,7 @@ func cmdInstall(f flags) error {
 		migrationErr = migration.commit()
 	}
 	if f.local == "" {
-		registerInstalledURLHandler() // the website's Subscribe button opens snapmapplus:// links
+		registerInstalledURLHandler(stableExe)
 	} else {
 		registerLocalURLHandler()
 	}

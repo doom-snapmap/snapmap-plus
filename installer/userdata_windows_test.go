@@ -11,10 +11,8 @@ import (
 )
 
 // Directory junctions do not require the symlink privilege on Windows.
-func TestCopyMissingFileRefusesDirectoryJunction(t *testing.T) {
-	src, dst, outside := t.TempDir(), t.TempDir(), t.TempDir()
-	writeF(t, filepath.Join(src, "linked", "file"), "source")
-	link := filepath.Join(dst, "linked")
+func makeDirectoryJunction(t *testing.T, link, outside string) {
+	t.Helper()
 	mkdirAll(t, link)
 	substitute, err := syscall.UTF16FromString(`\??\` + outside)
 	if err != nil {
@@ -44,7 +42,14 @@ func TestCopyMissingFileRefusesDirectoryJunction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(link)
+	t.Cleanup(func() { os.Remove(link) })
+}
+
+func TestCopyMissingFileRefusesDirectoryJunction(t *testing.T) {
+	src, dst, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	writeF(t, filepath.Join(src, "linked", "file"), "source")
+	link := filepath.Join(dst, "linked")
+	makeDirectoryJunction(t, link, outside)
 	plan := migrationPlan{work: t.TempDir(), data: dst}
 	if _, err := plan.companion(filepath.Join(link, "map.json"), []byte("{}"), "Maps"); err == nil {
 		t.Fatal("migration accepted a linked companion directory")

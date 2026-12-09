@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // The stable client GUID of the Microsoft Edge WebView2 *Runtime* (Evergreen). When the runtime is installed
@@ -20,40 +19,18 @@ const webview2ClientGUID = `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
 // See https://developer.microsoft.com/microsoft-edge/webview2/ .
 const webview2BootstrapURL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 
-// webview2Version returns the installed WebView2 runtime version, or "" if it is not installed. It reads the
-// EdgeUpdate Clients registry via `reg query` (the same no-x/sys-dependency approach as steamPath), checking the
-// machine-wide (HKLM WOW6432Node), per-user (HKCU), and native-HKLM locations.
-func webview2Version() string {
-	keys := []string{
-		`HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + webview2ClientGUID,
-		`HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\` + webview2ClientGUID,
-		`HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\` + webview2ClientGUID,
-	}
-	for _, k := range keys {
-		out, err := exec.Command("reg", "query", k, "/v", "pv").Output()
-		if err != nil {
-			continue
-		}
-		// a value line looks like:  "    pv    REG_SZ    150.0.4078.65"
-		for _, line := range strings.Split(string(out), "\n") {
-			if !strings.Contains(line, "pv") {
-				continue
-			}
-			if i := strings.Index(line, "REG_SZ"); i >= 0 {
-				v := strings.TrimSpace(line[i+len("REG_SZ"):])
-				if v != "" && v != "0.0.0.0" {
-					return v
-				}
-			}
-		}
-	}
-	return ""
-}
+// The Evergreen bootstrapper is normally about 2 MiB.
+const maxWebView2Download = 64 << 20
+
+var (
+	detectWebView2 = webview2Version
+	setupWebView2  = installWebView2Runtime
+)
 
 // ensureWebView2Runtime offers setup only when the runtime is missing.
 // The mod is already installed, so setup failure does not undo the bundle install.
 func ensureWebView2Runtime(f flags) {
-	if v := webview2Version(); v != "" {
+	if v := detectWebView2(); v != "" {
 		ui.OK("WebView2 runtime: present (%s).", v)
 		return
 	}
@@ -65,13 +42,13 @@ func ensureWebView2Runtime(f flags) {
 		return
 	}
 	ui.Note("Installing it now (a ~2 MB download from Microsoft)...")
-	if err := installWebView2Runtime(); err != nil {
+	if err := setupWebView2(); err != nil {
 		ui.Warn("couldn't install the WebView2 runtime automatically (%v).\n"+
 			"Snapmap+ is installed. Get the runtime from https://developer.microsoft.com/microsoft-edge/webview2/\n"+
 			"(the \"Evergreen Standalone Installer\") and the UI will work on the next launch.", err)
 		return
 	}
-	if v := webview2Version(); v != "" {
+	if v := detectWebView2(); v != "" {
 		ui.OK("WebView2 runtime installed (%s).", v)
 	} else {
 		ui.OK("WebView2 runtime installer finished.")
@@ -81,12 +58,26 @@ func ensureWebView2Runtime(f flags) {
 // installWebView2Runtime downloads Microsoft's evergreen bootstrapper and runs it with the documented
 // unattended flags (/silent /install).
 func installWebView2Runtime() error {
-	tmp := filepath.Join(os.TempDir(), fmt.Sprintf("MicrosoftEdgeWebview2Setup-%d.exe", time.Now().UnixNano()))
-	if err := downloadTo(webview2BootstrapURL, tmp); err != nil {
+	return stageWebView2("", func(path string) error {
+		return downloadWebView2(downloadClient, webview2BootstrapURL, path, maxWebView2Download)
+	}, runWebView2)
+}
+
+func stageWebView2(tempRoot string, download, run func(string) error) error {
+	dir, err := os.MkdirTemp(tempRoot, "snapmap-plus-webview2-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "MicrosoftEdgeWebview2Setup.exe")
+	if err := download(path); err != nil {
 		return fmt.Errorf("download failed: %w", err)
 	}
-	defer os.Remove(tmp)
-	if out, err := exec.Command(tmp, "/silent", "/install").CombinedOutput(); err != nil {
+	return runVerifiedWebView2(path, run)
+}
+
+func runWebView2(path string) error {
+	if out, err := exec.Command(path, "/silent", "/install").CombinedOutput(); err != nil {
 		if s := strings.TrimSpace(string(out)); s != "" {
 			return fmt.Errorf("%v: %s", err, s)
 		}
@@ -95,14 +86,28 @@ func installWebView2Runtime() error {
 	return nil
 }
 
-// downloadTo fetches url into path (net/http follows the fwlink's redirect to the real installer).
-func downloadTo(url, path string) error {
+// The fwlink redirects to a rotating download. Require TLS at every hop.
+func downloadWebView2(base *http.Client, url, path string, limit int64) error {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err
 	}
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("WebView2 download requires HTTPS")
+	}
+	client := http.Client{Transport: base.Transport, Timeout: base.Timeout,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if next.URL.Scheme != "https" {
+				return fmt.Errorf("WebView2 redirect requires HTTPS")
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("too many WebView2 download redirects")
+			}
+			return nil
+		},
+	}
 	req.Header.Set("User-Agent", "snapmap-plus-installer")
-	resp, err := downloadClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -110,11 +115,24 @@ func downloadTo(url, path string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	out, err := os.Create(path)
+	if resp.ContentLength > limit {
+		return fmt.Errorf("WebView2 download exceeds %d bytes", limit)
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	_, cerr := io.Copy(out, resp.Body)
+	n, cerr := io.Copy(out, io.LimitReader(resp.Body, limit))
+	if n == limit && cerr == nil {
+		_, err := io.CopyN(io.Discard, resp.Body, 1)
+		switch err {
+		case nil:
+			cerr = fmt.Errorf("WebView2 download exceeds %d bytes", limit)
+		case io.EOF:
+		default:
+			cerr = err
+		}
+	}
 	if closeErr := out.Close(); cerr == nil {
 		cerr = closeErr
 	}

@@ -57,7 +57,7 @@ func installLegacyRelease(f flags, doom string) error {
 		return errInstallDeclined
 	}
 	if f.local == "" {
-		if err := selfInstall(f.force); err != nil {
+		if _, err := selfInstall(f.force); err != nil {
 			return err
 		}
 	}
@@ -89,6 +89,9 @@ func installLegacyRelease(f flags, doom string) error {
 			}
 			if r.SelfUpdate == nil {
 				r.SelfUpdate = saved.SelfUpdate
+			}
+			if r.URLHandler == nil {
+				r.URLHandler = saved.URLHandler
 			}
 			if r.DoomPath != "" {
 				r.DoomBuild = build2018

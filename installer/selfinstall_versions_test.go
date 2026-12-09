@@ -47,7 +47,7 @@ func TestOlderInstallerKeepsANewerStableCopy(t *testing.T) {
 
 	writeF(t, r.exe, string(installerBytes("v1.0.0-beta.1")))
 	version = "v1.0.0-beta.1"
-	if err := selfInstall(false); err == nil || !strings.Contains(err.Error(), "v1.0.0-beta.1, older than the v1.0.0-beta.2") || !strings.Contains(err.Error(), "--force") {
+	if got, err := selfInstall(false); !samePath(got, stable) || err == nil || !strings.Contains(err.Error(), "v1.0.0-beta.1, older than the v1.0.0-beta.2") || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("older selfInstall: %v", err)
 	}
 	if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
@@ -91,7 +91,7 @@ func TestUnrecordedStableCopyIsReplaced(t *testing.T) {
 	if err := installSelfCopy(filepath.Join(r.tmp, "earlier.exe"), stable); err != nil {
 		t.Fatal(err)
 	}
-	if err := selfInstall(false); err != nil {
+	if got, err := selfInstall(false); !samePath(got, stable) || err != nil {
 		t.Fatalf("selfInstall: %v", err)
 	}
 	if readF(t, stable) != string(installerBytes("v1.0.0-beta.1")) {

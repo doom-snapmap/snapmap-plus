@@ -28,42 +28,40 @@ func sameFile(a, b string) bool {
 	return ea == nil && eb == nil && os.SameFile(sa, sb)
 }
 
-// selfInstall keeps a stable executable copy in app data. Unless force is set it refuses when that
-// copy is a newer release than this one; copy failures are ignored so the launch can continue.
-func selfInstall(force bool) error {
+// selfInstall returns the stable copy it installed or verified. Copy failures leave the
+// caller free to continue the install without registering a link handler.
+func selfInstall(force bool) (string, error) {
 	dir := appDataDir()
 	if dir == "" {
-		return nil
+		return "", nil
 	}
 	exe, err := executablePath()
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	// Preserve the running executable's name.
-	target := filepath.Join(dir, filepath.Base(exe))
-	if sameFile(exe, target) {
-		if installSelfCopy(exe, target) == nil {
-			noteCopyVersion(target, version)
-		}
-		return nil // already running from the installed location
+	target, err := filepath.Abs(filepath.Join(dir, filepath.Base(exe)))
+	if err != nil {
+		return "", nil
 	}
-	if installed := copyVersionOf(target); installed != "" && !force {
+	if !force && !sameFile(exe, target) {
+		installed := copyVersionOf(target)
 		if c, ok := compareVersions(version, installed); ok && c < 0 {
-			return fmt.Errorf("this snapmap-plus.exe is %s, older than the %s installed at %s -- keeping the newer copy (pass --force to replace it)", version, installed, target)
+			return target, fmt.Errorf("this snapmap-plus.exe is %s, older than the %s installed at %s -- keeping the newer copy (pass --force to replace it)", version, installed, target)
 		}
 	}
 	_, existed := os.Stat(target)
 	if os.MkdirAll(dir, 0o755) != nil {
-		return nil
+		return "", nil
 	}
 	if installSelfCopy(exe, target) != nil {
-		return nil
+		return "", nil
 	}
 	noteCopyVersion(target, version)
 	if existed != nil { // first copy: tell the user where it went
 		ui.OK("snapmap-plus is now installed at %s -- run it from there in future, or add that folder to your PATH.", target)
 	}
-	return nil
+	return target, nil
 }
 
 // cleanupAppData removes the installer's bookkeeping and the unchanged executables it placed, except

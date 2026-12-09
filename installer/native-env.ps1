@@ -23,14 +23,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $tools "$package\.verified"))) {
 }
 if (($env:Path -split ';')[0] -ne $bin) { $env:Path = "$bin;$env:Path" }
 $env:CGO_ENABLED = "1"
-$env:CC = $compiler
 
 Push-Location $repo
 try {
     $depDir = "build/obj/installer"
     New-Item -ItemType Directory -Force $depDir | Out-Null
-    & (Join-Path $bin "mingw32-make.exe") -s -j ([Environment]::ProcessorCount) -f installer/internal/slicer/native.mk
+    $cgoCompiler = & (Join-Path $bin "mingw32-make.exe") -s -j ([Environment]::ProcessorCount) -f installer/internal/slicer/native.mk "CC=$compiler" "toolchain_package=$package" cgo-compiler
     if ($LASTEXITCODE -ne 0) { throw "native mod unit slicer build failed" }
+    $env:CC = $cgoCompiler
 
     # Go picks up all .syso files, including any left by a removed source.
     $expected = @(Get-Content -LiteralPath "src/migrator/sources.txt" | ForEach-Object {
