@@ -1,0 +1,4 @@
+#define DLL_DESCRIPTION       "Snapmap+ Studio UI for DOOM (2016) SnapMap"
+#define DLL_INTERNAL_NAME     "snapmap-plus-ui.dll"
+#define DLL_ORIGINAL_FILENAME "snapmap-plus-ui-13954591.dll"
+#include "../common/dll_versioninfo.rcinc"

@@ -104,7 +104,9 @@ in `tools/cbuild.ps1`. Staleness is decided by content, not file times: each obj
 it (`<obj>.key`, a SHA-256 over the flags, the MSVC toolset, and the path and text of the source and
 of every project file it includes, quoted `#include` followed recursively). A later build recompiles
 only a source whose object or key is missing or whose key changed, and relinks only when the link
-command or an object's key changed, so a fresh checkout over a kept or restored `build/obj/`
+command or an input's key changed. The Windows SDK resource compiler (`rc.exe`) builds each
+DLL's version resource in its object directory. Its key includes the `.rc` file, shared
+template and version tag, so a fresh checkout over a kept or restored `build/obj/`
 recompiles nothing that did not change. Clean and incremental builds write byte-identical DLLs (`/Brepro`, and the previous
 PDB is removed before each link). To force a clean build, delete `build/obj/`.
 
@@ -120,7 +122,9 @@ as they drop into a DOOM install; the frontend renders in the system-installed W
 data are bundled. `tools/bundle_guard.ps1` checks that layout; CI and the release run it.
 
 A release build stamps its tag into the DLLs: `build.ps1 -Version v1.2.3` passes it to every compile as
-`SNAPMAP_PLUS_VERSION` (a local build is `dev`), the version the DLLs put on reports.
+`SNAPMAP_PLUS_VERSION` (a local build is `dev`). Both DLLs use that string in reports and
+in the file and product version fields shown in Windows Properties. Their numeric versions
+use the tag's major, minor and patch numbers with a zero fourth component, or `0.0.0.0` for `dev`.
 
 ## 6. Deploy and test in DOOM
 

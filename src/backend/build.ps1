@@ -145,6 +145,7 @@ $objDir = Join-Path $outDir "obj\backend"
 $buildLog = Join-Path $outDir "build.log"
 $objs = Invoke-CbCompile -WorkDir $here -Sources $Sources -Flags "/nologo /LD /O2 /W3 /we4013 /MT /Z7 /Brepro $defs /I..\common" `
     -ObjDir $objDir -ObjDirArg "..\..\build\obj\backend\" -IncludeDirs @((Join-Path $here "..\common")) -Log $buildLog
+$objs += Invoke-CbVersionResource -Source (Join-Path $here "snapmap_plus_backend.rc") -ObjDir $objDir
 $objArgs = ($objs | ForEach-Object { '"..\..\build\obj\backend\' + (Split-Path -Leaf $_) + '"' }) -join " "
 $cl = "cl /nologo /LD /O2 /W3 /MT /Z7 /Brepro $objArgs /Fe:..\..\build\$Out " +
       "/link /DEF:$def /IMPLIB:..\..\build\obj\backend\$implib shell32.lib ole32.lib " +

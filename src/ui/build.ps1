@@ -106,6 +106,7 @@ $buildLog = Join-Path $build "build-ui.log"
 $diagDef = if ($Diag) { "/DSH_DIAG" } else { "" }
 $objs = Invoke-CbCompile -WorkDir $here -Sources $Sources -Flags "/nologo /LD /O2 /W3 /EHsc /std:c++17 /MD /Z7 /Brepro /DWIN32 /D_WINDOWS $diagDef $incArgs" `
     -ObjDir $objDir -ObjDirArg "..\..\build\obj\uiwv\" -IncludeDirs @($objDir, $common, $backend) -Log $buildLog
+$objs += Invoke-CbVersionResource -Source (Join-Path $here "snapmap_plus_ui.rc") -ObjDir $objDir
 $objArgs = ($objs | ForEach-Object { '"..\..\build\obj\uiwv\' + (Split-Path -Leaf $_) + '"' }) -join " "
 $cl  = "cl /nologo /LD /O2 /W3 /EHsc /std:c++17 /MD /Z7 /Brepro $objArgs /Fe:..\..\build\webview\$Out " +
        "/link /DEF:snapmap-plus-ui.def /IMPLIB:..\..\build\obj\uiwv\$implib $libArgs " +

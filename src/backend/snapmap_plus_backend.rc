@@ -1,0 +1,4 @@
+#define DLL_DESCRIPTION       "Snapmap+ Backend for DOOM (2016) SnapMap"
+#define DLL_INTERNAL_NAME     "XINPUT1_4.dll"
+#define DLL_ORIGINAL_FILENAME "XINPUT1_4.dll"
+#include "../common/dll_versioninfo.rcinc"

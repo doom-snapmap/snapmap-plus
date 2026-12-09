@@ -28,6 +28,8 @@ runtime on most Windows 10), so there is no UI-toolkit runtime to bundle. Both D
 **The version.** `build.ps1 -Version <tag>` (release.yml passes the tag) defines `SNAPMAP_PLUS_VERSION`
 for every compile through `tools/cbuild.ps1`; a local build is `dev`. The DLLs report that string as their
 version, so a report names the build that is running rather than what `install.json` last recorded.
+Windows Properties shows the same file and product version on both packaged DLLs. The bundle
+guard checks each DLL's company (`doom-snapmap`), product (`Snapmap+`), description and file version.
 
 Persistent settings do not add a payload file. The backend creates
 `%LOCALAPPDATA%\snapmap-plus\config.json` at runtime when Snapmap+ first starts, so the deployable

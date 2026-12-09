@@ -146,7 +146,33 @@ function Invoke-CbCompile {
     return ,$objs
 }
 
-# Link when the output is missing or the link command or an object's key changed (the record
+# Compile a DLL's version resource with the same content keys used for objects and linking.
+function Invoke-CbVersionResource([string]$Source, [string]$ObjDir) {
+    $version = $env:SNAPMAP_PLUS_VERSION
+    if (-not $version) { $version = "dev" }
+    $numbers = "0,0,0,0"
+    if ($version -ne "dev") {
+        if ($version -notmatch '^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.[0-9]+)?$') {
+            throw "Invalid DLL version '$version': expected dev, v1.2.3 or v1.2.3-beta.4"
+        }
+        # Fixed versions have four 16-bit fields. Decimal conversion also removes leading zeros for rc.
+        $numbers = "{0},{1},{2},0" -f [uint16]$Matches[1], [uint16]$Matches[2], [uint16]$Matches[3]
+    }
+    $res = Join-Path $ObjDir ([IO.Path]::GetFileNameWithoutExtension($Source) + ".res")
+    $rc = (Get-Command rc.exe -CommandType Application).Source
+    $flags = @("/nologo", "/D", "DLL_VERSION_NUMBERS=$numbers", "/D", "SNAPMAP_PLUS_VERSION=$version")
+    $key = Get-CbInputKey $Source @() "$rc $($flags -join ' ')"
+    if ((Get-CbObjectKey $res) -ne $key) {
+        Remove-Item -LiteralPath "$res.key" -Force -ErrorAction SilentlyContinue
+        & $rc @flags /fo $res $Source | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "rc failed for $Source (exit $LASTEXITCODE)" }
+        [IO.File]::WriteAllText("$res.key", $key)
+        Write-Host "[build] compiled $res ($version)"
+    }
+    return $res
+}
+
+# Link when the output is missing or the link command or an input's key changed (the record
 # beside the output holds both). The previous PDB is removed first so a rebuild writes the same
 # bytes as a clean build.
 function Get-CbLinkRecord([string]$Command, [string[]]$Objects) {

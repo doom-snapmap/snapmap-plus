@@ -1,0 +1,34 @@
+#include <winver.h>
+
+#define VERSION_STRING_INNER(x) #x
+#define VERSION_STRING(x) VERSION_STRING_INNER(x)
+
+LANGUAGE 0x09, 0x01
+1 VERSIONINFO
+ FILEVERSION DLL_VERSION_NUMBERS
+ PRODUCTVERSION DLL_VERSION_NUMBERS
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "doom-snapmap"
+            VALUE "FileDescription",  DLL_DESCRIPTION
+            VALUE "FileVersion",      VERSION_STRING(SNAPMAP_PLUS_VERSION)
+            VALUE "InternalName",     DLL_INTERNAL_NAME
+            VALUE "LegalCopyright",   "snapmap-plus contributors. MIT License."
+            VALUE "OriginalFilename", DLL_ORIGINAL_FILENAME
+            VALUE "ProductName",      "Snapmap+"
+            VALUE "ProductVersion",   VERSION_STRING(SNAPMAP_PLUS_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
