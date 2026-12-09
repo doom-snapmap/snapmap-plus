@@ -123,7 +123,7 @@ static void make_install(const char *d)
 }
 
 static int stock_exists(void *ctx, const char *request) { (void)ctx; return sh_modstock_exists(request); }
-static const sh_mb_resolver RESOLVER = { NULL, NULL, stock_exists, NULL };
+static const sh_mb_resolver RESOLVER = { stock_exists, NULL };
 
 static const sh_mb_file *find(const sh_mb_bundle *b, const char *request)
 {

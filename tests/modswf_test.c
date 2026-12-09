@@ -203,7 +203,7 @@ static int stock(void *ctx, const char *request)
 
 static void test_builder(void)
 {
-    static const sh_mb_resolver resolver = { NULL, NULL, stock, NULL };
+    static const sh_mb_resolver resolver = { stock, NULL };
     static const char *const movies[] = {
         "movies/panel.bswf",
         "native/generated/swf/screens_tech/vega_flat.bswf", "native/generated/swf/screens_tech/vega_flat.bimage", NULL };

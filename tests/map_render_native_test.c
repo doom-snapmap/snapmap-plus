@@ -3,7 +3,6 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 #include "image_sites.h"
 #include "map_carrier.h"
 
@@ -18,7 +17,7 @@ static int no_metadata_logs,unlocked_logs,stored_logs,off_logs;
 void backend_log(const char *s)
 {
     if(strstr(s,"no valid map rendering metadata"))no_metadata_logs++;
-    if(strstr(s,"unlocked view distance; far clip 200000, environment fog stretched to match"))unlocked_logs++;
+    if(strstr(s,"unlocked view distance; far clip 200000, environment fog unchanged"))unlocked_logs++;
     if(strstr(s,"Unlock View Distance on for this map"))stored_logs++;
     if(strstr(s,"Unlock View Distance off for this map"))off_logs++;
 }
@@ -36,25 +35,21 @@ static unsigned char set_cvar(void *cvar,const char *text,unsigned char force)
     strcpy_s(zfar_text,sizeof zfar_text,text);*(float*)(zfar+0x34)=(float)atof(text);zfar_sets++;return 1;
 }
 static float zfar_value(void){return *(float*)(zfar+0x34);}
-static unsigned char resources[9][16];
+static unsigned char resources[10][16];
 static void *lookup(void *op){return resources[*(unsigned short*)((unsigned char*)op+2)];}
 static float get_float(void *b,void *d,uintptr_t c)
 {(void)d;(void)c;return (*(float**)((unsigned char*)b+24))[4];}
-static void fresh_block(float *values){int i;for(i=0;i<36;i++)values[i]=(float)(i+42);}
-static void unchanged(const float *values){int i;for(i=0;i<36;i++)assert(values[i]==(float)(i+42));}
-static void fresh_native(float *values,float native){fresh_block(values);values[4]=native;}
-/* Unlocked: the distance literal (op 1) is 200000; fogend (op 4) and fogstart (op 5) are stretched by r = 200000 /
- * native, fogscale (op 3) and fogdensity (op 6) divided by it; every other parm keeps its value. */
-static void unlocked_block(const float *values,float native)
+#define FOG_OPS 10
+#define FOG_VALUES (FOG_OPS*4)
+static void fresh_block(float *values){int i;for(i=0;i<FOG_VALUES;i++)values[i]=(float)(i+42);}
+static void unchanged(const float *values){int i;for(i=0;i<FOG_VALUES;i++)assert(values[i]==(float)(i+42));}
+/* Unlocked: the distance literal (op 1) is 200000 and every other parm keeps the value the engine blended, the fog
+ * parms (fogcolor, fogscale, fogend, fogstart, fogstartdistance, fogdensity, fogmaxopacity, heightfogscale) among
+ * them. */
+static void unlocked_block(const float *values)
 {
-    int i;float r=sh_map_render_fog_stretch(native);
-    for(i=0;i<36;i++) {
-        int op=i/4;float orig=i==4?native:(float)(i+42);
-        if(op==1)assert(values[i]==SH_RENDER_MAX_DISTANCE);
-        else if(op==3||op==6)assert(values[i]==sh_map_render_fog_strength(orig,r));
-        else if(op==4||op==5)assert(values[i]==sh_map_render_fog_distance(orig,r));
-        else assert(values[i]==orig);
-    }
+    int i;
+    for(i=0;i<FOG_VALUES;i++)assert(values[i]==(i/4==1?SH_RENDER_MAX_DISTANCE:(float)(i+42)));
 }
 /* Parse a map whose string variables are an author's and, when value is not NULL, whose member's settings part carries
  * it as "render" (an unreadable array part when broken is set): the open map's settings are then that map's. */
@@ -72,10 +67,10 @@ static void parse_map(const char *value,int broken)
 }
 static int synthetic_main(void)
 {
-    unsigned char saved[0x770]={0},edit[0x800]={0},block[48]={0},ops[72]={0};
-    const char *names[]={"unrelated","maxviewdistance","fogcolor","fogscale","fogend","fogstart",
-        "fogdensity","fogmaxopacity","heightfogscale"};
-    float values[36];sh_map_render settings;int game=1,i;
+    unsigned char saved[0x770]={0},edit[0x800]={0},block[48]={0},ops[FOG_OPS*8]={0};
+    const char *names[FOG_OPS]={"unrelated","maxviewdistance","fogcolor","fogscale","fogend","fogstart",
+        "fogdensity","fogmaxopacity","heightfogscale","fogstartdistance"};
+    float values[FOG_VALUES];sh_map_render settings;int game=1,i;
     sh_map_render_default(&settings);
     /* Before install nothing is written to r_zfar, but selection works. */
     parse_map("4;0",0);
@@ -93,23 +88,17 @@ static int synthetic_main(void)
      * environment resolves; an r_zfar already at the maximum is left alone. */
     assert(zfar_sets==1&&!strcmp(zfar_text,"200000")&&zfar_value()==SH_RENDER_MAX_DISTANCE);
     sh_map_render_loaded(saved);assert(zfar_sets==1);
-    *(void**)block=ops;*(int*)(block+8)=9;*(void**)(block+24)=values;*(int*)(block+32)=9;
-    for(i=0;i<9;i++){
+    *(void**)block=ops;*(int*)(block+8)=FOG_OPS;*(void**)(block+24)=values;*(int*)(block+32)=FOG_OPS;
+    for(i=0;i<FOG_OPS;i++){
         *(const char**)(resources[i]+8)=names[i];
         *(unsigned short*)(ops+i*8)=15360;*(unsigned short*)(ops+i*8+2)=(unsigned short)i;
     }
-    /* An unlocked map uses the maximum, fog stretched by
-     * 200000 / 60000 (snapmap/base's own distance). */
-    fresh_native(values,60000);
-    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values,60000);
-    assert(fabsf(values[16]-58*200000.0f/60000)<0.01f&&fabsf(values[12]-54*60000.0f/200000)<1e-4f);
-    /* Every frame starts from a freshly blended block; the next one is
-     * stretched again, once. A non-literal fog op is left alone. */
-    fresh_native(values,60000);*(unsigned short*)(ops+6*8)=15361;
-    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);
-    assert(values[24]==(float)(24+42)&&values[20]==sh_map_render_fog_distance(62,200000.0f/60000));
-    assert(values[28]==(float)(28+42)&&values[35]==(float)(35+42));
-    *(unsigned short*)(ops+6*8)=15360;
+    /* An unlocked map uses the maximum and leaves the environment's fog as the engine blended it, whatever the
+     * environment's own distance was (snapmap/base's 60000, the Play default 8192). */
+    fresh_block(values);values[4]=60000;
+    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
+    fresh_block(values);values[4]=8192;
+    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
     /* Outside SnapMap nothing changes, fog included. */
     fresh_block(values);game=0;assert(render_clip(block,NULL,0)==46);game=1;unchanged(values);
     /* A fresh map (no variable) is off: the blend's own value and fog. */
@@ -128,11 +117,11 @@ static int synthetic_main(void)
     /* The current unlock selects the maximum distance. */
     parse_map("4;0",0);
     unlocked_logs=0;sh_map_render_loaded(saved);assert(unlocked_logs==1&&zfar_sets==1);
-    fresh_native(values,15000);assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values,15000);
-    /* An environment already beyond the maximum is never shrunk or thickened:
-     * r stays 1, only the distance literal changes. */
-    fresh_native(values,256000);assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values,256000);
-    for(i=0;i<36;i++)if(i/4!=1)assert(values[i]==(float)(i+42));
+    fresh_block(values);values[4]=15000;
+    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
+    /* An environment already beyond the maximum is brought to it; nothing else changes. */
+    fresh_block(values);values[4]=256000;
+    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
     parse_map("4;60000",0);sh_map_render_loaded(saved);
     fresh_block(values);values[4]=100000;assert(render_clip(block,NULL,0)==100000);
     parse_map("4;0",0);sh_map_render_loaded(saved);
@@ -157,8 +146,9 @@ static int synthetic_main(void)
     no_metadata_logs=0;sh_map_render_loaded(NULL);assert(!g_ready&&no_metadata_logs==0);
     /* An incomplete parameter block is not written, but the maximum is still returned. */
     parse_map("4;0",0);sh_map_render_loaded(saved);
-    *(int*)(block+32)=8;fresh_block(values);assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE&&values[4]==46);
-    *(int*)(block+32)=9;
+    *(int*)(block+32)=FOG_OPS-1;fresh_block(values);
+    assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE&&values[4]==46);unchanged(values);
+    *(int*)(block+32)=FOG_OPS;
     /* Apply writes the open map's setting, never the engine's variable list,
      * and Play publishes it from the build copy. */
     parse_map(NULL,0);

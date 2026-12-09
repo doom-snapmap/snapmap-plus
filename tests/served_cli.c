@@ -89,7 +89,7 @@ static int stock_exists(void *ctx, const char *request)
     if (g_doom_registered) return sh_modstock_exists(request);
     return sh_modprog_owns(request);
 }
-static sh_mb_resolver g_resolver = { NULL, NULL, stock_exists, NULL };
+static sh_mb_resolver g_resolver = { stock_exists, NULL };
 
 static void report_owner(void *context, const char *salt, const char *hash, unsigned long long size, const char *object)
 {

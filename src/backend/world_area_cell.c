@@ -29,7 +29,7 @@ int sh_world_area_cell_disp(uintptr_t site,uintptr_t dest,int32_t *disp)
 #include "grid_room_native.h"
 #include "patch.h"
 #include "near_page.h"
-#include "ui_bridge.h"
+#include "editor_toast.h"
 #include <windows.h>
 #include <stdio.h>
 
@@ -108,15 +108,13 @@ static long long needed(const sh_render_cell_choice *c)
  * size: an edit that changes the count tells again. */
 static void warn_if_over(const sh_render_cell_choice *c)
 {
-    sh_iface *iface;char text[200];long long n=needed(c);
+    char text[200];long long n=needed(c);
     if(sh_render_areas_fit(&c->count)){g_warned=0;return;}
     if(n==g_warned)return;
     g_warned=n;
     snprintf(text,sizeof text,"This map needs %lld world areas and Play loads at most %d, so it would "
         "stop on the loading screen. Make the map smaller before choosing Play.",n,SH_RENDER_AREA_MAX);
-    backend_log(text);
-    iface=sh_ui_get_iface();
-    if(iface&&iface->vtbl&&iface->vtbl->toast)iface->vtbl->toast(iface,"Map Too Large",text);
+    sh_editor_toast("Map Too Large",text);
 }
 void sh_world_area_cell_build(void *map)
 {

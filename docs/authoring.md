@@ -21,7 +21,6 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `audio/` | plain sound files (`.wav`) a script plays, and lines of speech (`.decl` beginning `type speech`), which Snapmap+ records as `audio/<name>.wav` when it builds the mod | |
 | `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
 | `movies/` | Flash movies (`.bswf`) and their atlases | swf |
-| `programs/` | render programs, for the rare mod that carries its own (`permutations/` and `spirv/` below it) | renderProg |
 | `map-modules/` | SnapMap modules and the files the game opens beside them | snapModule |
 | `virtual-textures/` | a private virtual-texture family (`vt-baker.md`) | |
 | `atlases/decals/`, `atlases/lights/`, `atlases/transparency/` | atlas images a converter writes | |
@@ -29,6 +28,15 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `decls/<kind>/` | other declarations in a folder named for their type, such as `decls/damage/` or `decls/breakable/` | |
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
 | `rules/<rule>/` | a [map rule](#map-rules): the mod's folders again (`native/`, `scripts/`, `decls/` and the rest) and a `rule.json`, for changes a mapper turns on | |
+
+### Shaders
+
+Snapmap+ serves all DOOM campaign and SnapMap shaders automatically and ignores leftover shader/renderprog files in
+mod folders. A material names a shader by DOOM's name for it (`stageprogram "newwater"`); if only the campaign
+holds that shader, the build brings its program along from the player's install. Shader files a folder still holds
+(a `programs/` folder, `decls/renderprog/`, or anything under `native/` at `decls/renderprogs/`,
+`generated/decls/renderprog/`, `generated/renderprogs/` or `generated/spirv/`) are left out of the build without a
+message: they never stop a build and are never served in place of DOOM's.
 
 An articulated figure can name a custom collision shape with `model custom( "collision/<path>.lwo", ... )`.
 Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.

@@ -62,15 +62,14 @@ DOOM's native Settings > Properties panel includes a per-map Unlock View
 Distance toggle on the Snapmap+ tab. Off is the unmodified game: each
 environment keeps its own far clip and fog, so modules, Set Environment and
 Player Set Environment nodes and campaign environments decide them. On sets
-the far clip to 200000, the largest the game accepts (not an infinite one),
-and stretches every environment's fog by the same factor, in the editor
-(every camera, Blueprint included) and in Play: with r = 200000 / the blended
-native distance (at least 1), the view's fogStart, fogEnd and fogStartDistance
-literals are multiplied by r and its fogScale and fogDensity divided by r each
-frame, so each Environment FX keeps its look while its fog saturates r times
-farther out; colour, maximum opacity and lighting parms are kept. A module on the Default Environment FX (snapmap/base) draws to
-60000 units in the editor, with dark fog from 32000, but only 8192 in Play;
-On gives the same whole-room view in both. The editor's own camera cvars are
+the far clip to 200000, the largest the game accepts (not an infinite one), in
+the editor (every camera, Blueprint included) and in Play, and changes nothing
+else: the far clip is the one value it writes each frame, so every Environment
+FX keeps its own fog, colour, maximum opacity and lighting exactly as DOOM
+blends them. What used to end at a black wall is drawn, and the environment's
+fog covers it as it covers everything nearer. A module on the Default
+Environment FX (snapmap/base) draws to 60000 units in the editor, with dark fog
+from 32000, but only 8192 in Play; On gives the same far clip in both. The editor's own camera cvars are
 not touched. Apply commits the draft to the map and marks it modified: On
 is saved in the map's own Snapmap+ data (one extra section of the map file that
 the game ignores, never a map variable); Off saves nothing, so a map with
@@ -164,9 +163,9 @@ body both apply. A copy that differs from the game's only in line endings (CRLF 
 is the game's own file and is borrowed, not edited. A copy that does not read as a decl is refused with
 the line it stops at. A binary at a game name with other bytes (a model, an image) replaces the game's file,
 in the maps that use the mod only; a binary identical to the game's is not needed, and the build says so. A file
-in `native/` at a path the game does not hold is the mod's own and is refused with the folder it belongs in. A render program's permutation decl is text, but an
-edited one is refused too, since the game file cannot be generated per map: delete the copy, or ship
-your program whole under `programs/`. A material that names a shader only the campaign ships
+in `native/` at a path the game does not hold is the mod's own and is refused with the folder it belongs in. Shader files are the exception to all of this: Snapmap+ serves all DOOM campaign and SnapMap shaders
+automatically and ignores leftover shader/renderprog files in mod folders (a `programs/` folder, `decls/renderprog/`,
+and the shader paths under `native/`), so they never stop a build and are never served in place of DOOM's. A material that names a shader only the campaign ships
 brings the shader's whole program along from the player's install (its decl, compiled files and
 permutations), so a mod of just that material works. Mods you download or import are never refused
 on their files. A map whose mods need Snapmap+ features records the version it needs.
@@ -557,7 +556,7 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   out of the Use order and `"bind": false` leaves it unbound, so it neither follows nor is removed
   with the tile. A mod may only list its own tiles (`entities/...`), any number of companions each.
   Each companion entityDef is recorded as a need of its tile, so a map that places the tile also
-  registers the companions (they may live in another installed bundle) and the bundle validator
+  registers the companions (they are the mod's own or DOOM's) and the bundle validator
   checks that they resolve. A companion can inherit a campaign declaration such as `func/gui`. Snapmap+ registers the
   supplied parent before the child when the map uses that companion. Numbers in a mod.json are plain integers or fixed decimals such as
   `-0.7071` (no exponent), kept as written in the bundle's canonical text. Nothing is spawned on a co-op client. A mod with

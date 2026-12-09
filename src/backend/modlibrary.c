@@ -460,6 +460,7 @@ static int ms_retire(const wchar_t *path, const wchar_t *root, char **why)
 
 
 static int  ms_store_mod_folder(const wchar_t *path, const wchar_t *root);
+static int  ms_store_listed_folder(const wchar_t *path, const wchar_t *root);
 
 static void ms_log_discard(const char *folder, int r, const char *why)
 {
@@ -496,7 +497,7 @@ int sh_ms_delete_mod_folder(const char *folder, char **cause)
     w = sh_mb_wpath(folder);
     if (!root || !w) ms_cause(cause, "the store folder cannot be resolved");
     else if (!ms_is_dir(w)) ms_cause(cause, "%s is no longer in the store", ms_rel(folder));
-    else if (!ms_store_mod_folder(w, root)) ms_cause(cause, "%s is not a mod folder of the store", ms_rel(folder));
+    else if (!ms_store_listed_folder(w, root)) ms_cause(cause, "%s is not a mod folder of the store", ms_rel(folder));
     else if ((r = ms_retire(w, root, &why)) == 0)
         ms_cause(cause, "%s could not be deleted completely: %s", ms_rel(folder), ms_why(GetLastError(), ms_rel(folder), 1, 0));
     else if (r == SH_MS_DELETED) ms_cause(cause, "%s", why ? why : "");
@@ -733,7 +734,42 @@ static int ms_found_push(ms_found_list *l, wchar_t *folder, wchar_t *rel)
     return 1;
 }
 
-static void ms_find_mods(ms_found_list *l, const wchar_t *top, const wchar_t *top_rel, int at_root)
+/* 1 when a file lies in `dir` at any depth (a link is not followed and counts as content), 0 when the folder
+ * holds folders alone or nothing, -1 when it cannot be read or memory runs out. Stops at the first file. */
+static int ms_tree_has_file(const wchar_t *dir)
+{
+    ms_found_list todo = { NULL, 0, 0 };
+    wchar_t *at = _wcsdup(dir);
+    int has = at ? 0 : -1;
+    while (at) {
+        WIN32_FIND_DATAW fd;
+        wchar_t *pattern = ms_wjoin(at, L"*");
+        HANDLE h = pattern ? FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0)
+                           : INVALID_HANDLE_VALUE;
+        free(pattern);
+        if (h == INVALID_HANDLE_VALUE) has = -1;
+        while (h != INVALID_HANDLE_VALUE) {
+            if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    has = 1;
+                } else {
+                    wchar_t *child = ms_wjoin(at, fd.cFileName);
+                    if (!child || !ms_found_push(&todo, child, NULL)) { free(child); has = -1; }
+                }
+            }
+            if (has || !FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
+        }
+        free(at);
+        at = NULL;
+        if (!has && todo.count) at = todo.items[--todo.count].folder;
+    }
+    ms_found_free(&todo);
+    return has;
+}
+
+/* `empty`, when given, receives the folders that are no mod and hold no file at any depth (the topmost such folder
+ * of each empty tree): the listing shows them, so a leftover folder can be opened or removed. */
+static void ms_find_mods(ms_found_list *l, const wchar_t *top, const wchar_t *top_rel, int at_root, ms_found_list *empty)
 {
     ms_found_list pending = { NULL, 0, 0 };   /* organizing folders still to enter */
     wchar_t *dir = _wcsdup(top), *rel = _wcsdup(top_rel ? top_rel : L"");
@@ -755,6 +791,8 @@ static void ms_find_mods(ms_found_list *l, const wchar_t *top, const wchar_t *to
                     free(crel);
                 } else if (ms_has_descriptor(child)) {
                     if (!ms_found_push(l, child, crel)) { free(child); free(crel); }
+                } else if (empty && ms_tree_has_file(child) == 0) {
+                    if (!ms_found_push(empty, child, crel)) { free(child); free(crel); }
                 } else if (!ms_found_push(&pending, child, crel)) {
                     free(child);
                     free(crel);
@@ -778,7 +816,7 @@ static void ms_find_mods(ms_found_list *l, const wchar_t *top, const wchar_t *to
 static void ms_find_store(ms_found_list *l, const wchar_t *root)
 {
     memset(l, 0, sizeof *l);
-    ms_find_mods(l, root, L"", 1);
+    ms_find_mods(l, root, L"", 1, NULL);
 }
 
 /* Whether `path` is mods\maps\ or lies in it (SH_MS_RETIRED_PLACES). */
@@ -789,14 +827,13 @@ static int ms_in_retired_area(const wchar_t *path, const wchar_t *root)
            (path[n + 1 + pl] == L'\\' || path[n + 1 + pl] == 0);
 }
 
-/* `path` is a mod folder of the store: strictly inside the root, holding a
- * descriptor, with no mod folder between it and the root (a folder inside a
- * mod is that mod's content, not a mod), and not in mods\maps\. */
-static int ms_store_mod_folder(const wchar_t *path, const wchar_t *root)
+/* `path` is a place of the store a mod folder can be: strictly inside the root, with no mod folder between it and
+ * the root (a folder inside a mod is that mod's content, not a mod), and not in mods\maps\. */
+static int ms_store_place(const wchar_t *path, const wchar_t *root)
 {
     wchar_t *copy, *p;
     size_t n = wcslen(root);
-    if (!ms_inside(path, root) || !ms_has_descriptor(path) || ms_in_retired_area(path, root)) return 0;
+    if (!ms_inside(path, root) || ms_in_retired_area(path, root)) return 0;
     copy = _wcsdup(path);
     if (!copy) return 0;
     for (p = copy + n + 1; (p = wcschr(p, L'\\')) != NULL; p++) {
@@ -808,6 +845,20 @@ static int ms_store_mod_folder(const wchar_t *path, const wchar_t *root)
     }
     free(copy);
     return 1;
+}
+
+/* `path` is a mod folder of the store: such a place, holding a descriptor. */
+static int ms_store_mod_folder(const wchar_t *path, const wchar_t *root)
+{
+    return ms_has_descriptor(path) && ms_store_place(path, root);
+}
+
+/* `path` is a folder the store lists (sh_ms_enumerate): a mod folder, or a folder that is no mod and holds no file
+ * at any depth (SH_MS_EMPTY_FOLDER). Uninstall removes exactly these. */
+static int ms_store_listed_folder(const wchar_t *path, const wchar_t *root)
+{
+    if (!ms_store_place(path, root)) return 0;
+    return ms_has_descriptor(path) || ms_tree_has_file(path) == 0;
 }
 
 /* ------------------------------------------------------- enumeration ---- */
@@ -865,6 +916,25 @@ static void ms_entry_cause(sh_ms_entry *e, const char *text)
     if (!copy) return;
     free(e->cause);
     e->cause = copy;
+}
+
+/* A folder of the store that is no mod and holds no file: listed refused with SH_MS_EMPTY_FOLDER, so the Mods tab
+ * can say so and open or remove it. It serves nothing and no scan builds it. */
+static void ms_load_empty(sh_ms_list *l, const wchar_t *folder, const wchar_t *rel)
+{
+    sh_ms_entry *e = ms_add_entry(l);
+    if (!e) return;
+    e->folder = sh_mb_utf8(folder);
+    e->name = sh_mb_utf8(rel);
+    e->key = e->name ? _strdup(e->name) : NULL;
+    e->cause = _strdup(SH_MS_EMPTY_FOLDER);
+    if (!e->folder || !e->name || !e->key || !e->cause) {
+        free(e->folder); free(e->name); free(e->key); free(e->cause);
+        l->count--;
+        return;
+    }
+    e->state = SH_MB_DESC_UNREADABLE;
+    e->refused = 1;
 }
 
 static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *rel)
@@ -1044,7 +1114,7 @@ int sh_ms_find_mods(const char *dir, char ***out, size_t *count)
     if (!w || !ms_is_dir(w)) { free(w); return 0; }
     root = ms_wroot();
     memset(&found, 0, sizeof found);
-    ms_find_mods(&found, w, L"", root && !_wcsicmp(root, w));
+    ms_find_mods(&found, w, L"", root && !_wcsicmp(root, w), NULL);
     free(root);
     free(w);
     if (found.count) {
@@ -1098,16 +1168,20 @@ int sh_ms_enumerate(sh_ms_list *out)
     InterlockedIncrement(&g_test_enumerations);
 #endif
     wchar_t *root;
-    ms_found_list found;
+    ms_found_list found, empty;
     size_t i;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     root = ms_wroot();
     if (!root) return 0;
     if (!ms_exists(root)) { free(root); return 1; }
-    ms_find_store(&found, root);
+    memset(&found, 0, sizeof found);
+    memset(&empty, 0, sizeof empty);
+    ms_find_mods(&found, root, L"", 1, &empty);
     for (i = 0; i < found.count; i++) ms_load_entry(out, found.items[i].folder, found.items[i].rel);
+    for (i = 0; i < empty.count; i++) ms_load_empty(out, empty.items[i].folder, empty.items[i].rel);
     ms_found_free(&found);
+    ms_found_free(&empty);
     free(root);
     ms_mark_duplicates(out);
     if (out->count > 1) qsort(out->items, out->count, sizeof(sh_ms_entry), ms_entry_cmp);
@@ -2503,20 +2577,6 @@ int sh_ms_resolve_need(const sh_ms_list *l, const char *type, const char *name, 
     return h.status;
 }
 
-int sh_ms_request_exists(void *ctx, const char *request)
-{
-    const sh_ms_list *l = (const sh_ms_list *)ctx;
-    size_t i, k;
-    if (!l || !request) return 0;
-    for (i = 0; i < l->count; i++) {
-        const sh_ms_entry *e = &l->items[i];
-        if (!sh_ms_entry_usable(e)) continue;
-        for (k = 0; k < e->bundle.file_count; k++)
-            if (strcmp(e->bundle.files[k].request, request) == 0) return 1;
-    }
-    return 0;
-}
-
 /* ----------------------------------------------------------- verify ---- */
 
 /* Rehash every carried file of one folder; resolve every pointer. */
@@ -2603,38 +2663,12 @@ int sh_ms_verify(const char *spec, sh_ms_verify_stats *st, char **cause)
 
 /* ---------------------------------------------------------- install ---- */
 
-typedef struct ms_chain {
-    const sh_mb_resolver *user;
-    sh_ms_list *list;
-} ms_chain;
-
-static int ms_chain_installed(void *ctx, const char *request)
-{
-    ms_chain *c = (ms_chain *)ctx;
-    if (sh_ms_request_exists(c->list, request) == 1) return 1;
-    if (c->user && c->user->installed) return c->user->installed(c->user->installed_context, request);
-    return 0;
-}
-
-static void ms_chain_init(sh_mb_resolver *out, ms_chain *chain, const sh_mb_resolver *user, sh_ms_list *list)
-{
-    chain->user = user;
-    chain->list = list;
-    out->installed = ms_chain_installed;
-    out->installed_context = chain;
-    out->stock = user ? user->stock : NULL;
-    out->stock_context = user ? user->stock_context : NULL;
-}
-
 /* Build a root folder of the store in place and write its block. A new mod gets its salt first (`from`: the name
  * its own references use; NULL: its folder name). A failed build writes its cause into the block and the folder
  * serves nothing until fixed; a folder in mods\maps\ is never built here. */
 static int ms_build_in_place(const char *folder, const char *from, const sh_mb_resolver *resolver, sh_mb_bundle *b,
                              char **cause)
 {
-    sh_ms_list list;
-    sh_mb_resolver chain_resolver;
-    ms_chain chain;
     char *one = NULL, *why = NULL, salt[SH_SALT_LEN + 1];
     int state, ok = 0;
     memset(b, 0, sizeof *b);
@@ -2663,11 +2697,8 @@ static int ms_build_in_place(const char *folder, const char *from, const sh_mb_r
             goto refused;
         }
     }
-    if (!sh_ms_enumerate(&list)) memset(&list, 0, sizeof list);
-    ms_chain_init(&chain_resolver, &chain, resolver, &list);
-    (void)sh_mb_build(folder, NULL, &chain_resolver, b);
+    (void)sh_mb_build(folder, NULL, resolver, b);
     if (b->errors) {
-        sh_ms_list_free(&list);
         /* The cause goes into the block: the Mods tab shows it, and the folder
          * serves nothing until it builds again. */
         if (sh_salt_valid(b->id, strlen(b->id)) && !sh_mb_write_failed(b, folder, &one))
@@ -2676,7 +2707,6 @@ static int ms_build_in_place(const char *folder, const char *from, const sh_mb_r
         ms_cause(cause, "%s", sh_mb_first_cause(b));
         goto out;
     }
-    sh_ms_list_free(&list);
     if (!sh_mb_write(b, folder, &one)) {
         ms_note_cause(folder, one ? one : "the build could not be saved");
         ms_cause(cause, "%s", one ? one : "the build could not be saved");
@@ -2839,8 +2869,6 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
                              sh_ms_install_stats *st, sh_mb_bundle *bundle_out, char **cause)
 {
     sh_mb_bundle b;
-    sh_mb_resolver chain_resolver;
-    ms_chain chain;
     sh_ms_list list;
     wchar_t *root = NULL, *src = NULL, *final = NULL, *staging = NULL, *old = NULL;
     const char *rootu;
@@ -2926,8 +2954,7 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
 
     /* A built mod from elsewhere: built in memory, the source is not written. */
     if (!sh_ms_enumerate(&list)) memset(&list, 0, sizeof list);
-    ms_chain_init(&chain_resolver, &chain, resolver, &list);
-    if (!sh_mb_build(folder, NULL, &chain_resolver, &b)) { ms_cause(cause, "%s", sh_mb_first_cause(&b)); goto done; }
+    if (!sh_mb_build(folder, NULL, resolver, &b)) { ms_cause(cause, "%s", sh_mb_first_cause(&b)); goto done; }
     {
         const sh_ms_entry *here = sh_ms_find_salt(&list, b.id, NULL);
         if (!to_root) {

@@ -149,9 +149,8 @@ static const char *mc_name(const sh_mb_bundle *b, const char *folder)
 
 static void mc_needs_line(const char *verb, const char *folder, const sh_mb_bundle *b)
 {
-    mc_line("MODS: %s %s: needs %u (in the mod %u, installed mods %u, game %u, unresolved %u)",
-            verb, mc_name(b, folder), b->needs.total, b->needs.local, b->needs.installed,
-            b->needs.stock, b->needs.unresolved);
+    mc_line("MODS: %s %s: needs %u (in the mod %u, game %u, unresolved %u)",
+            verb, mc_name(b, folder), b->needs.total, b->needs.local, b->needs.stock, b->needs.unresolved);
     if (b->warnings)
         mc_line("MODS: %s %s: %u warning(s), first: %s", verb, mc_name(b, folder), b->warnings, sh_mb_first_warning(b));
 }
@@ -207,19 +206,13 @@ static int mc_assign_salt(const char *verb, const char *folder)
 
 static void mc_build(const char *folder_in)
 {
-    sh_ms_list list;
     sh_mb_resolver r;
     sh_mb_bundle b;
     mc_stock stock = { 0, 0 };
     char *cause = NULL;
     const char *folder = folder_in;
-    int listed;
     if (!mc_assign_salt("build", folder)) return;
-    listed = sh_ms_enumerate(&list);
-    if (!listed) memset(&list, 0, sizeof list);
-    mc_line("MODS: build %s: reading the mod folder (%zu installed bundle(s) consulted)", folder, list.count);
-    r.installed = sh_ms_request_exists;
-    r.installed_context = &list;
+    mc_line("MODS: build %s: reading the mod folder", folder);
     r.stock = mc_stock_exists;
     r.stock_context = &stock;
     if (!sh_mb_build(folder, NULL, &r, &b)) {
@@ -241,7 +234,6 @@ static void mc_build(const char *folder_in)
             mc_rescan("build");
         }
         sh_mb_free(&b);
-        sh_ms_list_free(&list);
         return;
     }
     mc_line("MODS: build %s: %s, %zu file(s), %llu byte(s) hashed", folder, mc_name(&b, folder), b.file_count,
@@ -260,7 +252,6 @@ static void mc_build(const char *folder_in)
     }
     free(cause);
     sh_mb_free(&b);
-    sh_ms_list_free(&list);
 }
 
 static void mc_install_one(const char *folder, int rescan)
@@ -272,8 +263,6 @@ static void mc_install_one(const char *folder, int rescan)
     char *name = NULL, *cause = NULL;
     int ok;
     mc_line("MODS: install %s: building", folder);
-    r.installed = NULL;
-    r.installed_context = NULL;
     r.stock = mc_stock_exists;
     r.stock_context = &stock;
     ok = sh_ms_install_from_folder(folder, &r, &name, &st, &b, &cause);
@@ -322,8 +311,6 @@ static void mc_sync(void)
     sh_ms_sync_stats st;
     sh_mb_resolver r;
     mc_stock stock = { 0, 0 };
-    r.installed = NULL;
-    r.installed_context = NULL;
     r.stock = mc_stock_exists;
     r.stock_context = &stock;
     if (!sh_ms_sync(&r, &st)) { mc_line("MODS: rescan: the store cannot be read"); return; }

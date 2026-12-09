@@ -57,7 +57,7 @@ static int stock_exists(void *ctx, const char *request)
     (void)ctx;
     return !strstr(request, "mods/") && !strstr(request, "sound/soundbanks/pc/banktest_");
 }
-static sh_mb_resolver g_resolver = { NULL, NULL, stock_exists, NULL };
+static sh_mb_resolver g_resolver = { stock_exists, NULL };
 static int fixture_game(void *ctx, const char *request, char sha[SH_MB_HASH_HEX + 1], char *source, size_t cap)
 {
     (void)ctx;

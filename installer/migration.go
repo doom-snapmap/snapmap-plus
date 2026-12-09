@@ -423,6 +423,10 @@ func (p *migrationPlan) consent(yes bool) bool {
 		ui.field("Skipped (untouched)", strings.Join(names, "\n"), ansiYellow)
 		ui.Note("These items could not be migrated and were left untouched; the rest will still migrate.")
 	}
+	if len(p.Deferred) > 0 {
+		ui.field("Kept as they are", fmt.Sprint(len(p.Deferred)), ansiYellow)
+		ui.Note("These earlier items were not updated; each is named above with its reason. The rest will still migrate.")
+	}
 	if p.BackupDir != "" {
 		ui.PathField("Pre-1.0 backup", p.BackupDir)
 	}

@@ -2745,6 +2745,8 @@ static void mp_sweep_if_live(void) {}
 #include "engine_globals.h"
 #include "engine_dialog.h"
 #include "modpublished.h"   /* sh_modpublished_notice: the one notice queue */
+#include "editor_toast.h"
+#include "commands.h"
 #include "rawmap.h"
 #include "modscope.h"
 #include "editor_frame.h"   /* the slot read the cloud save makes */
@@ -3288,6 +3290,14 @@ static int eng_published_query(void *c, const char *cloud_id, const char *cursor
 
 /* The mod system's one notice queue (modpublished.c). */
 static void eng_notice(void *c, const char *text) { (void)c; sh_modpublished_notice(text); }
+/* The version rule's notices (modmanifest.h): a clean move to the installed version is the editor's toast; a version
+ * the map had to keep is the blocking notice. Both are a console line too. */
+static void eng_version_moved(const char *text) { sh_editor_toast(SH_EDITOR_TOAST_TITLE, text); }
+static void eng_version_kept(const char *text)
+{
+    sh_printf("%s: %s\n", SH_EDITOR_TOAST_TITLE, text);
+    sh_modpublished_notice(text);
+}
 
 /* GetProfileUsername(idStr *out) (signatures.c): the name the main menu's "Signed in as" shows. Main thread. */
 typedef char (*eng_profile_name_fn)(void *idstr);
@@ -3954,7 +3964,7 @@ int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t
     for (size_t i = 0; i < ENG_HOOKS; i++) if (hook_commit(g_eng.original[i]) != B2_PATCH_OK) goto failed;
     sh_rawmap_set_save_observer(eng_save_observer);
     sh_modmanifest_set_pin(sh_modpublish_pin_save);
-    sh_modmanifest_set_notice(sh_modpublished_notice);   /* the version rule's notice */
+    sh_modmanifest_set_version_notices(eng_version_moved, eng_version_kept);
     sh_modmanifest_set_carries(sh_modserve_root_carries);
     sh_cache_set_held(modclaim_held);   /* the sweep keeps what this computer's published maps claim */
     sh_modscope_set_key(modclaim_key_action, modclaim_key_status_json);   /* Settings: the key's backup and restore */

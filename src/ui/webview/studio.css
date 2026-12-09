@@ -248,6 +248,9 @@
   .combo.ab-combo.combo-up .combo-list { top: auto; bottom: calc(100% + 2px); }
   .combo.ab-combo .combo-opt { overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .combo.ab-combo .combo-opt.disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+  /* A captioned option: title in the option's own colour, one muted helper line under it. */
+  .combo.ab-combo .combo-opt .combo-opt-title { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .combo.ab-combo .combo-opt .why { display: block; margin-top: 1px; color: var(--muted); white-space: normal; line-height: 1.35; }
   .ab-place-row { display: flex; align-items: center; gap: 8px; }
   .ab-place-label { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
   .ab-place-row .ab-combo { flex: 1 1 0; min-width: 0; }
@@ -1766,6 +1769,9 @@
   .mods-hero-actions { gap: 6px; margin-top: 4px; }
   .mods-hero-actions .btn { max-width: 100%; }
   .mods-hero-actions .btn.ghost.danger.mods-uninstall { color: var(--dangerText); }
+  .mods-hero-actions .btn.ghost.mods-remove-folder { color: var(--muted); }
+  .mods-hero-actions .btn.ghost.mods-remove-folder:hover:not(:disabled),
+  .mods-hero-actions .btn.ghost.mods-remove-folder:focus-visible { color: var(--text); }
   .mods-btn-label { min-width: 0; }
   /* Hoisted warnings: calm tinted callout with zero outer double-border. */
   .mods-insp .mods-warncard { margin: 10px 0 4px; padding: 9px 12px; border: 0; border-radius: 6px; background: var(--warnBg); color: var(--warnText); gap: 4px; }

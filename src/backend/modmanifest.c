@@ -2774,8 +2774,8 @@ static int mm_save_keep_unserved(mm_save_ctx *ctx, char **names, size_t count)
     return ok;
 }
 
-/* The version rule's notice, raised by the bound sink (modpublished.c's notice queue). */
-static void (*g_notice)(const char *text);
+/* The version rule's two notices, raised by the bound sinks (modmanifest.h sh_modmanifest_set_version_notices). */
+static sh_modmanifest_say_fn g_version_moved, g_version_kept;
 
 /* An object's name for a sentence from its placed name ("mods/<salt>/demons/marauder_boss" -> "Marauder boss"). */
 static char *mm_object_title(const char *name)
@@ -2787,7 +2787,11 @@ static char *mm_object_title(const char *name)
     if (out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 'a' + 'A');
     return out;
 }
-void sh_modmanifest_set_notice(void (*fn)(const char *text)) { g_notice = fn; }
+void sh_modmanifest_set_version_notices(sh_modmanifest_say_fn moved, sh_modmanifest_say_fn kept)
+{
+    g_version_moved = moved;
+    g_version_kept = kept;
+}
 
 /* Whether the installed version of a salt carries a placed name (modserve.h sh_modserve_root_carries), bound by the
  * product; without it the version rule never moves a mod (tests that do not bind it). */
@@ -2796,23 +2800,26 @@ void sh_modmanifest_set_carries(int (*fn)(const char *salt, const char *name)) {
 
 /* The version rule: a map holds one version of each mod. When a mod is in both a pinned row (names its units serve)
  * and a local row (names only the installed version serves), every placed object of it moves to the installed version
- * and the two rows become one local row, with a notice. When the installed version lacks an object the pinned row
- * places, nothing moves and the notice says why; with `say` 0 nothing is said. Returns 0 when memory ran out. */
+ * and the two rows become one local row; the `moved` notice says so without stopping the author. When the installed
+ * version lacks an object the pinned row places, nothing moves and the `kept` notice says why, as a notice the author
+ * answers; with `say` 0 nothing is said. Returns 0 when memory ran out. */
 static int mm_save_version(mm_save_ctx *ctx, int say)
 {
     size_t i, j, k;
     if (!g_carries) return 1;   /* unbound (a test): no version rule */
     for (i = 0; i < ctx->list.count; i++) {
         sh_modmanifest_row *p = &ctx->list.rows[i], *l = NULL;
-        size_t lat = 0, missing = 0;
+        size_t missing = 0;
         const char *gone = NULL;
         char *line = NULL;
+        sh_modmanifest_say_fn tell;
         if (!p->pinned) continue;
         for (j = 0; j < ctx->list.count && !l; j++)
-            if (j != i && !ctx->list.rows[j].pinned && !strcmp(ctx->list.rows[j].salt, p->salt)) { l = &ctx->list.rows[j]; lat = j; }
+            if (j != i && !ctx->list.rows[j].pinned && !strcmp(ctx->list.rows[j].salt, p->salt)) l = &ctx->list.rows[j];
         if (!l) continue;
         for (k = 0; k < p->name_count; k++)
             if (!g_carries || g_carries(p->salt, p->names[k]) != 1) { missing++; if (!gone) gone = p->names[k]; }
+        tell = missing ? g_version_kept : g_version_moved;
         if (missing) {
             if (say) {
                 char *object = gone ? mm_object_title(gone) : NULL;
@@ -2838,14 +2845,13 @@ static int mm_save_version(mm_save_ctx *ctx, int say)
             sh_modmanifest_row_free(p);
             memmove(p, p + 1, (ctx->list.count - i - 1) * sizeof *p);
             ctx->list.count--;
-            (void)lat;
             i--;
         }
         if (line) {
             char *log = sh_textf("MODS: version: %s", line);
             backend_log(log ? log : line);
             free(log);
-            if (g_notice) g_notice(line);
+            if (tell) tell(line);
             free(line);
         }
     }
@@ -3056,7 +3062,7 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
         return;
     }
-    if (count) modserve_roots_for_names_visit((const char *const *)names, count, mm_save_visit, &ctx);
+    if (count) modserve_bundles_for_names_visit((const char *const *)names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
     if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_keep_unserved(&ctx, names, count)) ctx.failed = 1;
@@ -3219,7 +3225,7 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
     memset(out, 0, sizeof *out);
     memset(&ctx, 0, sizeof ctx);
     (void)sh_modmanifest_current_map_rows(&map_rows);
-    if (count) modserve_roots_for_names_visit(names, count, mm_save_visit, &ctx);
+    if (count) modserve_bundles_for_names_visit(names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
     if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_keep_unserved(&ctx, (char **)names, count)) ctx.failed = 1;
@@ -3275,7 +3281,7 @@ int sh_modmanifest_version_rule(const char *const *names, size_t count)
     for (i = 0, k = 0; i < cur.count && !k; i++) k = cur.rows[i].pinned;
     if (!k) { sh_modmanifest_list_free(&cur); return 0; }   /* nothing pinned: nothing to move */
     (void)sh_modmanifest_current_map_rows(&map_rows);
-    modserve_roots_for_names_visit(names, count, mm_save_visit, &ctx);
+    modserve_bundles_for_names_visit(names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
     if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_keep_unserved(&ctx, (char **)names, count)) ctx.failed = 1;

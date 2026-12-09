@@ -228,7 +228,7 @@ static int stock_exists(void *ctx, const char *request) { (void)ctx; return strs
 
 static int build_folder(const char *folder, char *hash_out)
 {
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     sh_mb_bundle b;
     char cause[HO_TEXT];
     int ok = sh_mb_build(folder, NULL, &r, &b) == 1 && b.errors == 0 && HO(cause, sh_mb_write(&b, folder, HO_P(0))) == 1;
@@ -240,7 +240,7 @@ static int build_folder(const char *folder, char *hash_out)
 
 static const char *build_cause(const char *folder, char *cause, size_t cap)
 {
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     sh_mb_bundle b;
     sh_mb_build(folder, NULL, &r, &b);
     strcpy_s(cause, cap, b.errors ? sh_mb_first_cause(&b) : "");

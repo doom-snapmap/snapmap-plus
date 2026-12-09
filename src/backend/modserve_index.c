@@ -447,6 +447,13 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
         }
         request = derived;
     }
+    /* A mod carries no shader files (modauthor.h sh_ma_shader_request): the render programs served are DOOM's own
+     * and the ones Snapmap+ derives from them, which a bundle holds as pointers. A row with a mod's own bytes at a
+     * render program's request (a build made before the build ignored them) is never served over DOOM's. */
+    if (!stock && sh_ma_shader_request(request)) {
+        x->nneeds = need_first;
+        return;
+    }
     if (blob && !ms_valid_hash(blob)) blob = NULL;
     if (!ms_grow((void **)&x->files, &x->cfiles, x->nfiles + 1, sizeof(ms_file))) { ms_fail(b, "out of memory"); return; }
     f = &x->files[x->nfiles];

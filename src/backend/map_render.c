@@ -1,6 +1,5 @@
-/* The saved map's render toggle and its fog adjustments. */
+/* The saved map's render toggle. */
 #include "map_render.h"
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,27 +18,6 @@ int sh_map_render_unlocked(const sh_map_render *s)
 float sh_map_render_distance(const sh_map_render *s)
 {
     return sh_map_render_unlocked(s)?SH_RENDER_MAX_DISTANCE:SH_RENDER_NATIVE_DISTANCE;
-}
-const char *const sh_map_render_fog_distance_parms[SH_RENDER_FOG_DISTANCE_COUNT]={
-    "fogstart","fogend","fogstartdistance"
-};
-const char *const sh_map_render_fog_strength_parms[SH_RENDER_FOG_STRENGTH_COUNT]={
-    "fogscale","fogdensity"
-};
-float sh_map_render_fog_stretch(float native)
-{
-    float r;
-    if(!isfinite(native)||native<SH_RENDER_MIN_DISTANCE)native=SH_RENDER_MIN_DISTANCE;
-    r=SH_RENDER_MAX_DISTANCE/native;
-    return r>1?r:1;
-}
-float sh_map_render_fog_distance(float value,float r)
-{
-    return isfinite(r)&&r>1?value*r:value;
-}
-float sh_map_render_fog_strength(float value,float r)
-{
-    return isfinite(r)&&r>1?value/r:value;
 }
 int sh_map_render_valid(const sh_map_render *s)
 {

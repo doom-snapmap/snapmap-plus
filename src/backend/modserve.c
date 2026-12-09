@@ -1575,22 +1575,21 @@ static int ms_scoped_or(const ms_index *x, int f)
     return g >= 0 ? g : f;
 }
 
-/* Identical stock pointers can share a serving path. Follow this build's own copy when recording its dependencies. */
+/* A mod is whole in itself: what a file needs is in its own build or is DOOM's. The file `bundle` itself holds
+ * for a need whose provider is `provider` (several builds may hold a file at one serving path: the same stock
+ * pointer, or two mods' copies), -1 when the build holds none. Another build's file is never a build's need,
+ * whichever of them the open map serves at that path. */
 static int ms_placed_need(const ms_index *x, int provider, int bundle)
 {
-    int selected = ms_scoped_or(x, provider), k;
-    const ms_file *active, *winner;
-    if (selected < 0) return selected;
-    active = &x->files[selected];
-    if (active->bundle == bundle || !ms_surface(active) || !active->blob) return selected;
+    const ms_file *winner;
+    int k;
+    if (provider < 0) return -1;
     winner = &x->files[provider];
     for (k = -1; k < winner->alt_count; ++k) {
         int at = k < 0 ? provider : x->alts[winner->alt_first + k];
-        const ms_file *own = &x->files[at];
-        if (own->bundle == bundle && ms_surface(own) && own->blob &&
-            !strcmp(own->blob, active->blob) && !_stricmp(own->stock, active->stock)) return at;
+        if (x->files[at].bundle == bundle) return at;
     }
-    return selected;
+    return -1;
 }
 
 int sh_modserve_root_carries(const char *salt, const char *name)
@@ -1613,11 +1612,11 @@ int sh_modserve_root_carries(const char *salt, const char *name)
 }
 
 static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context,
-                             char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap, int needed_roots)
+                             char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap)
 {
     const ms_index *x;
     unsigned char *seen_file, *seen_bundle;
-    int *queue, nq = 0, qh = 0, roots, k, found = 0;
+    int *queue, nq = 0, qh = 0, k, found = 0;
     size_t i;
     if (!names || !count) return 0;
     sh_modserve_read_begin();
@@ -1641,26 +1640,20 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
         if (visit) visit(context, b->id, b->hash, (unsigned long long)b->total, names[i]);
         if (!seen_file[f]) { seen_file[f] = 1; queue[nq++] = f; }
     }
-    /* Bundles the closure of their needs reaches. With `needed_roots`, a need that leaves its file's mod is
-     * reported as a root of the mod it reaches: that mod's row names the needed file as the row of the first names
-     * what the map places, so each row asks its mod for exactly what the map uses of it. */
-    roots = nq;
+    /* The builds those names belong to, each counted once. The walk follows a file's needs inside its own build
+     * only (ms_placed_need), so every build found here provides a name the map places: no build is in a map
+     * because another mod's file, or one of DOOM's, names something it holds. */
     while (qh < nq) {
         const ms_file *f = &x->files[queue[qh++]];
         if (!seen_bundle[f->bundle]) {
             const ms_bundle *b = &x->bundles[f->bundle];
             seen_bundle[f->bundle] = 1;
             if (hashes && found < cap) strcpy_s(hashes[found], SH_MODSERVE_HASH_HEX + 1, b->hash);
-            if (visit && qh > roots) visit(context, b->id, b->hash, (unsigned long long)b->total, NULL);
             found++;
         }
         for (k = 0; k < f->need_count; ++k) {
             int p = ms_placed_need(x, x->needs[f->need_first + k].file, f->bundle);
             if (p < 0 || ms_doom_shadow(&x->files[p])) continue;
-            if (visit && needed_roots && x->files[p].bundle != f->bundle && x->files[p].pname && x->files[p].pname[0]) {
-                const ms_bundle *b = &x->bundles[x->files[p].bundle];
-                visit(context, b->id, b->hash, (unsigned long long)b->total, x->files[p].pname);
-            }
             if (!seen_file[p]) { seen_file[p] = 1; queue[nq++] = p; }
         }
     }
@@ -1672,20 +1665,13 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
 int modserve_bundles_for_names(const char *const *names, int count,
                               char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap)
 {
-    return count > 0 ? ms_placed_bundles(names, (size_t)count, NULL, NULL, hashes, cap, 0) : 0;
+    return count > 0 ? ms_placed_bundles(names, (size_t)count, NULL, NULL, hashes, cap) : 0;
 }
 
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                        sh_modserve_closure_fn visit, void *context)
 {
-    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0, 0) : 0;
-    return n > 0 ? (size_t)n : 0;
-}
-
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count,
-                                      sh_modserve_closure_fn visit, void *context)
-{
-    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0, 1) : 0;
+    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0) : 0;
     return n > 0 ? (size_t)n : 0;
 }
 

@@ -75,11 +75,18 @@ var modsTab = (function () {
   var MAP_CAUSES = {missing: NOT_INSTALLED, incomplete: 'installed, but it lacks files this map uses',
                     skipped: 'installed, but it cannot be used right now'};
   /* Under the Uninstall confirmation's scope line: what Ctrl+Z and the Recycle Bin can still do. */
+  /* The uninstall of a mod that needs attention is said as what it does to the folder: it serves nothing, so
+     there is nothing installed to speak of. */
+  var REMOVE_FOLDER = {button: 'Remove from computer', head: function (name) { return 'Remove ' + name + ' from this computer?'; },
+                       title: 'Move this folder to the Windows Recycle Bin; you see everything it changes before you decide'};
   var UNINSTALL_HEAD = {
-    undo: 'Undo history is cleared. The folder can be restored from the Recycle Bin by hand. Uninstalling:',
-    plain: 'The folder can be restored from the Recycle Bin by hand. Uninstalling:'
+    undo: 'Undo history is cleared. The folder can be restored from the Recycle Bin by hand.',
+    plain: 'The folder can be restored from the Recycle Bin by hand.'
   };
-  function uninstallHead(pv) { return pv && pv.install && pv.install.undoCleared ? UNINSTALL_HEAD.undo : UNINSTALL_HEAD.plain; }
+  function uninstallHead(pv, folderOnly) {
+    return (pv && pv.install && pv.install.undoCleared ? UNINSTALL_HEAD.undo : UNINSTALL_HEAD.plain) +
+           (folderOnly ? ' Removing it:' : ' Uninstalling:');
+  }
   /* The saved maps that use the mod (the dry run's savedMaps), and the undo history. */
   function savedMapsText(n) {
     return n === 1 ? '1 of your saved maps uses it; it will open without its objects until you restore it from the Recycle Bin.'
@@ -89,9 +96,15 @@ var modsTab = (function () {
   var SCOPE = {
     mapRemoveMod: 'Only this map changes. The mod stays installed on this computer and keeps its Toybox rows.',
     uninstallUsed: 'Removes the mod from this computer. The open map is cleaned of it first.',
-    uninstallUnused: 'Removes the mod from this computer. The open map does not use it.'
+    uninstallUnused: 'Removes the mod from this computer. The open map does not use it.',
+    folderUsed: 'Removes the folder from this computer. The open map is cleaned of it first.',
+    folderUnused: 'Removes the folder from this computer. The open map does not use it.'
   };
-  function confirmScope(pv) { return pv.action === 'uninstall' ? (pv.map ? SCOPE.uninstallUsed : SCOPE.uninstallUnused) : SCOPE.mapRemoveMod; }
+  function confirmScope(pv, folderOnly) {
+    if (pv.action !== 'uninstall') return SCOPE.mapRemoveMod;
+    if (folderOnly) return pv.map ? SCOPE.folderUsed : SCOPE.folderUnused;
+    return pv.map ? SCOPE.uninstallUsed : SCOPE.uninstallUnused;
+  }
   var BORROWS_NOTE = "Game files are never stored or uploaded with the mod; Snapmap+ reads them from your install.";
   var NEEDS_NOTE = 'Every player needs Snapmap+ to play a map that uses this mod.';
   var CLOSURE_MISS_NOTE = 'Play read these files from your folder, but nothing the map places reaches them, so a published copy of the map would not have them. Name each from what uses it, or declare it in a script.';
@@ -396,7 +409,7 @@ var modsTab = (function () {
             nothingPlaced: bool(m.nothingPlaced), update: str(m.update),
             /* the objects of it the map places, as the Toybox names them; placed modules; written with units */
             objects: normNames(m.objects), placedModules: num(m.placedModules), pinned: bool(m.pinned),
-            viaNeeds: bool(m.viaNeeds), rules: normRules(m.rules)};
+            rules: normRules(m.rules)};
   }
   /* What two mods of a map cannot both have, by kind: its badge, what the row names, and the badge's hover. */
   var CLASH_KINDS = {
@@ -450,7 +463,7 @@ var modsTab = (function () {
     if (!m) return null;
     var open = m.entities !== -1 || !!m.name;
     var pub = obj(m.published), up = obj(m.uploaded);
-    return {open: open, name: str(m.name), saved: num(m.saved), entities: num(m.entities),
+    return {open: open, name: str(m.name), saved: num(m.saved), entities: num(m.entities), session: num(m.session),
             published: pub ? {state: str(pub.state), at: num(pub.at)} : null,
             uploaded: up ? {claimed: bool(up.claimed), at: num(up.at)} : null,
             mods: Array.isArray(m.mods) ? m.mods.map(normMapMod) : null,
@@ -499,7 +512,7 @@ var modsTab = (function () {
     editorOnly: "It changes only this computer's editor; a map never carries it.",
     carriesObjects: "The map carries these objects' pieces.",
     carriesMap: 'The map carries what the mod changes in the whole map.',
-    carriesNeeded: 'The map carries the pieces those objects need; it goes when they go.',
+    listed: 'An earlier save listed it. The next save drops it, or remove it now.',
     published: 'The map holds its own published copy of this mod.'
   };
   var USE_TEXT = 'Use in this map', REMOVE_TEXT = 'Remove from map';
@@ -533,10 +546,12 @@ var modsTab = (function () {
       return placedObjects(e) ? objectsText(e) + ', and ' + rtext : rtext;
     }
     if (placedObjects(e)) return objectsText(e);
-    return 'needed by other objects in the map';
+    return 'listed, with nothing of it placed';
   }
   function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
-  /* The one state of a mod and the open map: {state, head, line, action ('use', 'remove' or ''), entry, glyph}. */
+  /* The one state of a mod and the open map: {state, head, line, action ('use', 'remove' or ''), entry, glyph}.
+     A mod is in a map for what the map places of it, for Use in this map or for a map rule, never for another
+     mod: every mod in the map can be removed from it. 'listed' is a row an earlier save left with none of those. */
   function mapState(map, b) {
     var e, out, hasRules;
     if (b && b.facts && b.facts.editorOnly)
@@ -552,11 +567,11 @@ var modsTab = (function () {
       return out;
     }
     hasRules = e.usesMap || activeRules(e).length > 0;
-    return {state: hasRules ? 'map' : placedObjects(e) ? 'objects' : 'needed', head: MAP_STATE.inPrefix + usesText(e),
-            line: hasRules ? MAP_LINES.carriesMap : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.carriesNeeded,
-            action: hasRules || placedObjects(e) ? 'remove' : '', entry: e};
+    return {state: hasRules ? 'map' : placedObjects(e) ? 'objects' : 'listed', head: MAP_STATE.inPrefix + usesText(e),
+            line: hasRules ? MAP_LINES.carriesMap : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.listed,
+            action: 'remove', entry: e};
   }
-  function inMapState(s) { return s.state === 'map' || s.state === 'objects' || s.state === 'needed'; }
+  function inMapState(s) { return s.state === 'map' || s.state === 'objects' || s.state === 'listed'; }
   function refText(r) { return REF_KINDS[r.kind] + ': ' + r.name; }
   /* The content answer: the storage line and one row per kept or played map's mod ({text, token}). */
   function normContent(d) {
@@ -610,8 +625,15 @@ var modsTab = (function () {
     var d = new Date(s * 1000);
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
+  /* A folder Snapmap+ refused before it built anything: it carries no built file, so a count or a size of zero
+     would say the folder is empty when it is only not built. */
+  var UNBUILT_TEXT = 'Not built';
+  function unbuilt(b) { return b.state === 'attention' && b.files === 0 && b.size === 0; }
+  /* The files and bytes a mod carries, as the details pane says them. */
+  function carriedText(b) { return unbuilt(b) ? UNBUILT_TEXT : plural(b.files, 'file') + ' (' + formatSize(b.size) + ')'; }
   /* The row's second line: the size, and whether the mod runs scripts. */
   function subText(b) {
+    if (unbuilt(b)) return UNBUILT_TEXT;
     return formatSize(b.size) + (b.scripts ? ', runs scripts' : '');
   }
 
@@ -946,6 +968,8 @@ var modsTab = (function () {
       return el('div', '', l.list[i]);
     }
 
+    /* Which opening of which map a document describes (the host's session number, and whether a map is open). */
+    function mapTurn(m) { return m ? (m.open ? 'open' : 'closed') + ':' + m.session : 'none'; }
     function setStatus(text, tone) {
       var s = byId('modsStatus');
       if (!s) return;
@@ -961,6 +985,12 @@ var modsTab = (function () {
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
                      mapUpdate: 'Updating the map to your version...', mapRule: 'Changing the map rule...',
                      content: 'Clearing cached map content...'};
+    /* The same two steps on a mod that needs attention, said as what happens to its folder (REMOVE_FOLDER). */
+    var FOLDER_BUSY_TEXT = {uninstallPreview: 'Reading what removing it changes...', uninstall: 'Removing the folder...'};
+    function busyText(action, arg) {
+      var folderOnly = has(FOLDER_BUSY_TEXT, action) && model.mods.some(function (b) { return b.key === arg && needsAttention(b); });
+      return (folderOnly ? FOLDER_BUSY_TEXT[action] : BUSY_TEXT[action]) || 'Working...';
+    }
 
     function selectedMod() {
       for (var i = 0; i < model.mods.length; i++) if (model.mods[i].key === selectedKey) return model.mods[i];
@@ -1055,7 +1085,7 @@ var modsTab = (function () {
         return placedObjects(e) ? objPhrase + ', and ' + rtext : capital(rtext);
       }
       if (placedObjects(e)) return objPhrase;
-      return 'Needed by other objects in this map';
+      return 'Listed, with nothing of it placed';
     }
     function renderInMap() {
       var box = byId('modsInMap'), b = selectedMod(), s, head, acts, btn, e;
@@ -1097,7 +1127,7 @@ var modsTab = (function () {
       box.appendChild(head);
       var stLine = el('div', 'mods-inmap-status' + (inMapState(s) ? '' : ' muted'), inMapStatusText(s));
       box.appendChild(stLine);
-      if (!inMapState(s) && s.line) box.appendChild(el('div', 'mods-line muted', s.line));
+      if ((!inMapState(s) || s.state === 'listed') && s.line) box.appendChild(el('div', 'mods-line muted', s.line));
       if (e && e.pinned) box.appendChild(el('div', 'mods-line muted', MAP_LINES.published));
       if (e && e.update) {
         var ub = el('div', 'mods-inmap-update');
@@ -1144,11 +1174,11 @@ var modsTab = (function () {
       sub.appendChild(list);
       box.appendChild(sub);
     }
-    function setBusy(action) {
+    function setBusy(action, arg) {
       busy = action || '';
       renderButtons();
       renderContent();
-      if (busy) setStatus(BUSY_TEXT[busy] || 'Working...', 'busy');
+      if (busy) setStatus(busyText(busy, arg), 'busy');
     }
 
     /* ---- Map content cache state for Settings -> Mods */
@@ -1595,7 +1625,7 @@ var modsTab = (function () {
       if (b.editorRows > 0) meta.appendChild(el('span', '', plural(b.editorRows, 'Toybox row')));
       if (b.scripts) meta.appendChild(el('span', '', 'Runs scripts'));
       if (release) meta.appendChild(el('span', '', 'Workshop release ' + release));
-      meta.appendChild(el('span', '', plural(b.files, 'file') + ' (' + formatSize(b.size) + ')'));
+      meta.appendChild(el('span', '', carriedText(b)));
       hero.appendChild(meta);
       if (b.description) hero.appendChild(el('p', 'mods-detail-desc', b.description));
       var path = el('div', 'st-mono mods-hero-path', b.key);
@@ -1623,8 +1653,11 @@ var modsTab = (function () {
       ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
       bar.appendChild(ob);
       bar.appendChild(el('span', 'st-grow'));
-      var ub = textButton('btn st-btn ghost danger mods-uninstall', 'Uninstall',
-        'Uninstall the selected mod; you see everything it changes before you decide');
+      /* A mod that needs attention keeps both folder actions, said plainly and without the danger hue. */
+      var ub = needsAttention(b)
+        ? textButton('btn st-btn ghost mods-remove-folder', REMOVE_FOLDER.button, REMOVE_FOLDER.title)
+        : textButton('btn st-btn ghost danger mods-uninstall', 'Uninstall',
+                     'Uninstall the selected mod; you see everything it changes before you decide');
       ub.id = 'modsUninstallBtn';
       ub.disabled = !!busy;
       ub.addEventListener('click', onUninstallClick);
@@ -1913,13 +1946,15 @@ var modsTab = (function () {
     function renderConfirm(host, pv) {
       var name = pv.name || modName(pv.key, '');
       var uninstall = pv.action === 'uninstall';
-      var verb = 'Uninstall';
-      modalHead(host, uninstall ? verb + ' ' + name + '?' : 'Remove ' + name + ' from ' + (pv.map && pv.map.name ? pv.map.name : 'this map') + '?');
+      var folderOnly = uninstall && model.mods.some(function (b) { return b.key === pv.key && needsAttention(b); });
+      var verb = folderOnly ? REMOVE_FOLDER.button : 'Uninstall';
+      modalHead(host, uninstall ? (folderOnly ? REMOVE_FOLDER.head(name) : verb + ' ' + name + '?')
+                                : 'Remove ' + name + ' from ' + (pv.map && pv.map.name ? pv.map.name : 'this map') + '?');
       var body = el('div', 'mods-map-body');
       host.appendChild(body);
-      body.appendChild(el('div', 'mods-note mods-scope', confirmScope(pv)));
+      body.appendChild(el('div', 'mods-note mods-scope', confirmScope(pv, folderOnly)));
       body.appendChild(el('div', 'mods-note', uninstall
-        ? uninstallHead(pv)
+        ? uninstallHead(pv, folderOnly)
         : 'Ctrl+Z in the editor brings the entities back, also after a Play round. Removing it:'));
       var ul = el('ul', 'mods-consequences');
       consequenceLines(pv).forEach(function (c) {
@@ -2374,7 +2409,7 @@ var modsTab = (function () {
       var m = actionMessage(action, arg);
       if (!m) return false;
       quiet = false;
-      if (action !== 'openFolder' && action !== 'openFile') setBusy(action);
+      if (action !== 'openFolder' && action !== 'openFile') setBusy(action, arg);
       env.post(m);
       return true;
     }
@@ -2405,6 +2440,7 @@ var modsTab = (function () {
 
     /* ---- messages */
     function onMods(d) {
+      var before = loaded && model.ok ? mapTurn(model.map) : null;
       waiting = false;
       loaded = true;
       if (!d || d.data === null || d.data === undefined) {
@@ -2414,6 +2450,9 @@ var modsTab = (function () {
         model = normalize(d.data);
         lastError = model.ok ? model.error : 'The mods list is unavailable.';
       }
+      /* A notice is about the map it was raised on: once another map is open, or that one has closed, it goes. A
+         running action's own line stays. */
+      if (before !== null && model.ok && mapTurn(model.map) !== before && !busy) setStatus('', '');
       needsPaint = !windowVisible || !(sl.visible || modal.open || fm.open);
       if (!needsPaint) renderAll();
       else syncMapMenuItem();
@@ -2565,6 +2604,7 @@ var modsTab = (function () {
       setAttentionOnly: setAttnOnly,
       openMap: function () { openMap(); },
       closeMap: closeMap,
+      busyText: busyText,
       openFiles: function (key, want, hint) { openFiles(key, undefined, want, hint); },
       closeFiles: closeFiles,
       selectFile: selectFile,
@@ -2597,7 +2637,7 @@ var modsTab = (function () {
           EMPTY_TEXT: EMPTY_TEXT, BORROWS_NOTE: BORROWS_NOTE, NEEDS_NOTE: NEEDS_NOTE, EDITOR_ONLY_NOTE: EDITOR_ONLY_NOTE,
           IN_MAP_TEXT: IN_MAP_TEXT, IN_MAP_GLYPH: IN_MAP_GLYPH, compareMods: compareMods,
           sameFilesText: sameFilesText, bareName: bareName, folderRuleText: folderRuleText,
-          normalize: normalize, formatSize: formatSize, formatDate: formatDate, statusInfo: statusInfo, subText: subText,
+          normalize: normalize, unbuilt: unbuilt, carriedText: carriedText, REMOVE_FOLDER: REMOVE_FOLDER, formatSize: formatSize, formatDate: formatDate, statusInfo: statusInfo, subText: subText,
           filterMods: filterMods, actionMessage: actionMessage, consequenceLines: consequenceLines, normPreview: normPreview,
           mapModStatus: mapModStatus, UNINSTALL_HEAD: UNINSTALL_HEAD, uninstallHead: uninstallHead, savedMapsText: savedMapsText,
           SCOPE: SCOPE, create: create, normContent: normContent, MAP_STATE: MAP_STATE, MAP_LINES: MAP_LINES, mapState: mapState, mapEntry: mapEntry,

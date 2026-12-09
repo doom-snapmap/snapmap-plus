@@ -241,7 +241,7 @@ int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *ou
     count = sh_modmanifest_placed_names(engine, elen, &names, &failed);
     free(engine);
     if (failed) return -1;
-    if (count) modserve_roots_for_names_visit((const char *const *)names, count, pm_visit, &c);
+    if (count) modserve_bundles_for_names_visit((const char *const *)names, count, pm_visit, &c);
     sh_modmanifest_names_free(names, count);
     if (c.failed || !pm_preserve_pins(&c.list)) { sh_modmanifest_list_free(&c.list); return -1; }
     pm_names(&c.list);

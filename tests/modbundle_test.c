@@ -387,6 +387,20 @@ static void test_scan(void)
               !strcmp(cand[0], "generated/swf/switches/switch2_up.bswf"));
         CHECK(sh_mb_need_requests("swf", "swf/mods/a-b/gui.swf", cand, 2) == 1 &&
               !strcmp(cand[0], "generated/swf/mods/a-b/gui.bswf"));
+        /* what travels with a need: a movie's atlas, and nothing for any other kind */
+        {
+            char *with[SH_MB_NEED_REQUESTS] = {0};
+            CHECK(sh_mb_need_companions("swf", "swf/props/Marquee_BFG.swf", with, SH_MB_NEED_REQUESTS) == 1 &&
+                  !strcmp(with[0], "generated/swf/props/marquee_bfg.bimage"));
+            sh_mb_requests_free(with, 1);
+            CHECK(sh_mb_need_companions("swf", "swf/mods/a-b/gui.swf", with, 1) == 1 &&
+                  !strcmp(with[0], "generated/swf/mods/a-b/gui.bimage"));
+            sh_mb_requests_free(with, 1);
+            CHECK(sh_mb_need_companions("material", "mods/a-b/skin", with, SH_MB_NEED_REQUESTS) == 0 &&
+                  sh_mb_need_companions("image", "mods/a-b/skin.tga", with, SH_MB_NEED_REQUESTS) == 0 &&
+                  sh_mb_need_companions("swf", "swf/props/x.swf", with, 0) == 0 &&
+                  sh_mb_need_companions(NULL, "x", with, 1) == 0 && sh_mb_need_companions("swf", NULL, with, 1) == 0);
+        }
     }
 }
 
@@ -417,7 +431,7 @@ static int stock_exists(void *ctx, const char *request)
     g_stock_misses++;
     return 0;
 }
-static const sh_mb_resolver RESOLVER = { NULL, NULL, stock_exists, NULL };
+static const sh_mb_resolver RESOLVER = { stock_exists, NULL };
 
 static void test_fixture(const char *fixture, const char *tmp, int write_golden)
 {
@@ -1089,6 +1103,16 @@ static void m_missing_need(const char *f)
     mt_write(f, "entities\\needy.decl",
              "{\r\n\tinherit = \"mods/alexrimp/nothing_here\";\r\n}");
 }
+/* A mod is whole in itself: a name in another mod's namespace is refused, whatever kind of need it is (an image
+ * that resolves to nothing is otherwise only a warning) and whether or not that mod is installed. */
+static void m_foreign_need(const char *f)
+{
+    mt_write(f, "entities\\borrower.decl", "{\r\n\tinherit = \"mods/othermodx/thing\";\r\n}");
+}
+static void m_foreign_image(const char *f)
+{
+    mt_write(f, "materials\\borrowed.decl", "{\r\ndiffusemap\t\"mods/othermodx/skin.tga\"\r\n}\r\n");
+}
 static void m_shadow_ok(const char *f)
 {
     mt_write(f, "mod.json", DESC(""));
@@ -1232,7 +1256,7 @@ static void m_chain_broken(const char *f)
 static void test_refusals(const char *fixture, const char *tmp)
 {
     sh_mb_bundle b;
-    sh_mb_resolver no_stock = { NULL, NULL, NULL, NULL };
+    sh_mb_resolver no_stock = { NULL, NULL };
     /* Earlier shapes and intent keys: refused with the plain reason. */
     refused(fixture, tmp, m_bad_id, &RESOLVER, SH_MB_EARLIER);
     refused(fixture, tmp, m_key, &RESOLVER, SH_MB_EARLIER);
@@ -1268,27 +1292,27 @@ static void test_refusals(const char *fixture, const char *tmp)
     /* The game's table holds every prefix it ships, from every language (strkeys_game.h): a key of any of them is
      * an edit, whole, with or without its '#'; the same name is never read as both #str_<name> and #<name>. */
     {
-        static const struct { const char *key; int cls; const char *name; } forms[] = {
-            { "#swf_guis_bfgmarq3", SH_STRKEY_RAW, "swf_guis_bfgmarq3" }, { "swf_guis_bfgmarq6", SH_STRKEY_RAW, "swf_guis_bfgmarq6" },
-            { "SWF_GUIS_BFGMARQ4", SH_STRKEY_RAW, "SWF_GUIS_BFGMARQ4" },
-            { "#dlc_str_ammo_hellRazerGun", SH_STRKEY_RAW, "dlc_str_ammo_hellRazerGun" },
-            { "dlc_weapon_boomerang", SH_STRKEY_RAW, "dlc_weapon_boomerang" },   /* in no English table: another language's */
-            { "#str_snapentity_demon_baron", SH_STRKEY_STR, "snapentity_demon_baron" },
-            { "snapentity_demon_baron", SH_STRKEY_STR, "snapentity_demon_baron" },
-            { "#str_sh_bv_navigation", SH_STRKEY_STR, "sh_bv_navigation" },
-            { "#str_my_line", SH_STRKEY_OWN, "my_line" }, { "my_line", SH_STRKEY_OWN, "my_line" },
-            { "swf_guis_not_a_row", SH_STRKEY_OWN, "swf_guis_not_a_row" },
-            { "#swf_guis_not_a_row", SH_STRKEY_RAW, "swf_guis_not_a_row" },
+        static const struct { const char *written; const char *name; int cls; } forms[] = {
+            { "#swf_guis_bfgmarq3", "swf_guis_bfgmarq3", SH_STRKEY_RAW }, { "swf_guis_bfgmarq6", "swf_guis_bfgmarq6", SH_STRKEY_RAW },
+            { "SWF_GUIS_BFGMARQ4", "SWF_GUIS_BFGMARQ4", SH_STRKEY_RAW },
+            { "#dlc_str_ammo_hellRazerGun", "dlc_str_ammo_hellRazerGun", SH_STRKEY_RAW },
+            { "dlc_weapon_boomerang", "dlc_weapon_boomerang", SH_STRKEY_RAW },   /* in no English table: another language's */
+            { "#str_snapentity_demon_baron", "snapentity_demon_baron", SH_STRKEY_STR },
+            { "snapentity_demon_baron", "snapentity_demon_baron", SH_STRKEY_STR },
+            { "#str_sh_bv_navigation", "sh_bv_navigation", SH_STRKEY_STR },
+            { "#str_my_line", "my_line", SH_STRKEY_OWN }, { "my_line", "my_line", SH_STRKEY_OWN },
+            { "swf_guis_not_a_row", "swf_guis_not_a_row", SH_STRKEY_OWN },
+            { "#swf_guis_not_a_row", "swf_guis_not_a_row", SH_STRKEY_RAW },
             /* rows Snapmap+ itself adds to a running game's table are not the game's */
-            { "box", SH_STRKEY_OWN, "box" }, { "str_snapentity_prop_tyrant_statue", SH_STRKEY_OWN, "str_snapentity_prop_tyrant_statue" },
+            { "box", "box", SH_STRKEY_OWN }, { "str_snapentity_prop_tyrant_statue", "str_snapentity_prop_tyrant_statue", SH_STRKEY_OWN },
         };
         size_t fi;
         for (fi = 0; fi < sizeof forms / sizeof forms[0]; fi++) {
             const char *name = NULL;
             size_t nn = 0;
-            int cls = sh_strkey_author(forms[fi].key, strlen(forms[fi].key), &name, &nn);
+            int cls = sh_strkey_author(forms[fi].written, strlen(forms[fi].written), &name, &nn);
             CHECK(cls == forms[fi].cls && name && nn == strlen(forms[fi].name) && !strncmp(name, forms[fi].name, nn));
-            if (cls != forms[fi].cls) fprintf(stderr, "  key %s: class %d, want %d\n", forms[fi].key, cls, forms[fi].cls);
+            if (cls != forms[fi].cls) fprintf(stderr, "  key %s: class %d, want %d\n", forms[fi].written, cls, forms[fi].cls);
         }
         CHECK(sh_strkey_is_edit("#swf_guis_bfgmarq3", 18) && sh_strkey_is_edit("#dlc_weapon_boomerang", 21) &&
               !sh_strkey_is_edit("swf_guis_bfgmarq3", 17) && !sh_strkey_is_edit("#", 1));
@@ -1358,6 +1382,9 @@ static void test_refusals(const char *fixture, const char *tmp)
     refused(fixture, tmp, m_bad_type, &RESOLVER, "names no decl type");
     refused(fixture, tmp, m_ill_formed, &RESOLVER, "not a well-formed decl");
     refused(fixture, tmp, m_missing_need, &RESOLVER, "resolves to nothing");
+    refused(fixture, tmp, m_foreign_need, &RESOLVER, "names entityDef mods/othermodx/thing, which this mod does not hold: "
+                                                     "mods/othermodx/ is not this mod's namespace");
+    refused(fixture, tmp, m_foreign_image, &RESOLVER, "mods/othermodx/ is not this mod's namespace");
     /* Additive mods: a native/ file must be at a DOOM path. */
     refused(fixture, tmp, m_shadow_not_stock, &RESOLVER, "native/generated/decls/entitydef/monster/not_stock.decl is not "
             "one of DOOM's files, so it is the mod's own; move it to entities/monster/not_stock.decl.");
@@ -1718,8 +1745,10 @@ static void rp_case(const char *tmp, int which, const char *needle)
     if (which == RP_GLSLBIN) rp_put(folder, "native/generated/glslbinaries/tint.bin", "x", 1);
     if (which == RP_GLSL) rp_put(folder, "native/generated/glsl/tint.fspv", "x", 1);
 
+    /* An author's folder holds no render program (test_shader_files_ignored): these are the checks a unit's
+     * composition still makes of the program files an earlier build carried. */
     if (!needle) {
-        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
+        CHECK(sh_mb_build_composition(folder, NULL, &RESOLVER, &b));
         if (b.errors) fprintf(stderr, "  render-program case %d refused: %s\n", g_case, sh_mb_first_cause(&b));
         CHECK(b.errors == 0);
         if (which == RP_ORPHAN_SPV) CHECK(b.warnings == 1 && strstr(b.first_warning, "no render program of this mod uses it"));
@@ -1732,10 +1761,55 @@ static void rp_case(const char *tmp, int which, const char *needle)
             CHECK(b.file_count == 9);
         }
     } else {
-        CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b));
+        CHECK(!sh_mb_build_composition(folder, NULL, &RESOLVER, &b));
         CHECK_CAUSE(b, needle);
     }
     sh_mb_free(&b);
+}
+
+/* A mod carries no shader files: every one an author's folder holds, right or wrong, in programs/, decls/renderprog/,
+ * under native/ at DOOM's shader paths or inside a map rule, is left out of the build without a word, and the rest
+ * of the folder builds as if they were not there. */
+static void test_shader_files_ignored(const char *tmp)
+{
+    static const char *const baggage[] = {
+        "programs/tint.decl", "programs/tint_pc_vulkan.bin", "programs/tint_pc.bin", "programs/spirv/tint.fspv",
+        "programs/permutations/tint_0000000000000001.decl", "programs/spirv/permutations/tint_0000000000000001.vspv",
+        "programs/notes.txt", "decls/renderprog/glow.decl",
+        "native/decls/renderprogs/water.inc", "native/generated/decls/renderprog/newwater.decl",
+        "native/generated/renderprogs/newwater_pc_vulkan.bin",
+        "native/generated/renderprogs/permutations/newwater_0000000000000001.decl",
+        "native/generated/spirv/newwater.fspv",
+        "native/generated/spirv/generated/renderprogs/permutations/newwater_0000000000000001.vspv",
+        "rules/hard-mode/native/generated/renderprogs/newwater_pc_vulkan.bin", "rules/hard-mode/programs/tint.decl",
+    };
+    char folder[MAX_PATH];
+    sh_mb_bundle b;
+    size_t i;
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\shaders-ignored", tmp);
+    CreateDirectoryA(folder, NULL);
+    mt_write(folder, "mod.json", "{\"name\":\"shader baggage\",\"snapmap-plus\":{\"format\":2,\"salt\":\"tshaders\"}}");
+    /* not one of them is a valid program file: a build that read them would refuse the folder */
+    for (i = 0; i < sizeof baggage / sizeof baggage[0]; i++) rp_put(folder, baggage[i], "not a shader", 12);
+    mt_write(folder, "materials\\plain.decl", "{\r\ntransmap\t_white\r\n}\r\n");
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
+    if (b.errors) fprintf(stderr, "  shader baggage refused: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.errors == 0 && b.warnings == 0 && b.validated);
+    CHECK(b.file_count == 1 && find_file(&b, "generated/decls/material/mods/tshaders/plain.decl"));
+    for (i = 0; i < b.file_count; i++) CHECK(!sh_ma_shader_request(b.files[i].request));
+    sh_mb_free(&b);
+    /* the same files in a unit's composition are the unit's: read and checked as before */
+    CHECK(!sh_mb_build_composition(folder, NULL, &RESOLVER, &b) && b.errors);
+    sh_mb_free(&b);
+    for (i = 0; i < sizeof baggage / sizeof baggage[0]; i++) CHECK(sh_ma_shader_file(baggage[i]));
+    CHECK(sh_ma_shader_file("Programs\\Tint.DECL") && sh_ma_shader_file("generated/spirv/x.fspv") &&
+          sh_ma_shader_file("decls/renderprogs/water.inc"));
+    CHECK(!sh_ma_shader_file("materials/plain.decl") && !sh_ma_shader_file("native/generated/decls/material/x.decl") &&
+          !sh_ma_shader_file("programs") && !sh_ma_shader_file("programs/") && !sh_ma_shader_file("decls/renderparm/x.decl") &&
+          !sh_ma_shader_file("native/generated/image/spirv/x.bimage") && !sh_ma_shader_file("rules/hard-mode/rule.json"));
+    CHECK(sh_ma_shader_request("generated/renderprogs/newwater_pc_vulkan.bin") && sh_ma_shader_request("decls/renderprogs/a.inc") &&
+          sh_ma_shader_request("GENERATED/DECLS/RENDERPROG/x.decl") && !sh_ma_shader_request("generated/decls/renderparm/x.decl") &&
+          !sh_ma_shader_request("generated/renderprogs/") && !sh_ma_shader_request(NULL));
 }
 
 static void test_renderprogs(const char *tmp)
@@ -1751,6 +1825,7 @@ static void test_renderprogs(const char *tmp)
         CHECK(sh_mb_rp_stages(buf, len - 1, off, n) == 0);
         CHECK(sh_mb_rp_stages(buf, 20, off, n) == 0);
     }
+    test_shader_files_ignored(tmp);
     rp_case(tmp, RP_OK, NULL);
     rp_case(tmp, RP_GL_BIN_OK, NULL);
     rp_case(tmp, RP_ORPHAN_SPV, NULL);
@@ -1852,7 +1927,7 @@ static int fake_stock_exists(void *ctx, const char *request)
     if (!strncmp(request, "generated/decls/aifsmmanager/states/", 36) && !fake_find(request)) return 0;
     return fake_find(request) ? 1 : stock_exists(ctx, request);
 }
-static const sh_mb_resolver FAKE_RESOLVER = { NULL, NULL, fake_stock_exists, NULL };
+static const sh_mb_resolver FAKE_RESOLVER = { fake_stock_exists, NULL };
 
 static int fake_container_snap(void *ctx, const char *source, const char *sha, char *out, size_t cap)
 {
@@ -2437,7 +2512,7 @@ static int hs_stock_exists(void *ctx, const char *req)
  *    normal local authoring sh_mb_build stays strict. */
 static void test_respelled_models_and_hs_recovery(const char *tmp)
 {
-    static const sh_mb_resolver hs_resolver = { NULL, NULL, hs_stock_exists, NULL };
+    static const sh_mb_resolver hs_resolver = { hs_stock_exists, NULL };
     sh_mb_bundle b, cached;
     const sh_mb_file *bmodel, *bmd6, *md6def, *weap;
     char folder[MAX_PATH], comp[MAX_PATH], cause[512];
@@ -2678,7 +2753,7 @@ static int stock_ptrs_have(const sh_mb_stock_ptr *ptrs, size_t count, const char
 static void test_world_bmodel_and_map_mega_materials(const char *tmp)
 {
     static const sh_mb_stock_ops wm_ops = { NULL, wm_match, wm_identify, wm_verify, wm_read, wm_container, wm_list };
-    static const sh_mb_resolver wm_resolver = { NULL, NULL, wm_stock_exists, NULL };
+    static const sh_mb_resolver wm_resolver = { wm_stock_exists, NULL };
     static const char mega_decl[] = "{\r\n\tdiffusemap\t_white\r\n}\r\n";
     static const char mega_decl_lf[] = "{\n\tdiffusemap\t_white\n}\n";
     static const char megatrans_decl[] = "{\r\n\ttransmap\t_white\r\n}\r\n";
@@ -2889,7 +2964,7 @@ static int rc_bank_need(const char *decl_name, char *bank, size_t cap)
 static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
 {
     static const sh_mb_stock_ops rc_ops = { NULL, wm_match, wm_identify, wm_verify, wm_read, wm_container, wm_list };
-    static const sh_mb_resolver rc_resolver = { NULL, NULL, wm_stock_exists, NULL };
+    static const sh_mb_resolver rc_resolver = { wm_stock_exists, NULL };
     static const char mine_def[] =
         "{\n"
         "\tclass = \"idProp2\";\n"

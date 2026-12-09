@@ -297,6 +297,17 @@ static int fake_remove_tag(const char *tag)
 
 static char g_toast[600], g_print[600];
 static int g_toasts;
+/* The game's string table, as the test has it: one template name, in the game's language. */
+static int g_labels_on;
+static char *fake_label(const char *tag)
+{
+    if (!g_labels_on || !tag) return NULL;
+    if (!strcmp(tag, "#str_snapmap_template_basic")) return _strdup("^fTemplate: ^7Basic");
+    if (!strcmp(tag, "#str_only_colours")) return _strdup("^7 ^1");
+    if (!strcmp(tag, "#str_names_itself")) return _strdup("#str_names_itself");
+    return NULL;
+}
+
 static void fake_toast(const char *title, const char *text) { g_toasts++; _snprintf_s(g_toast, sizeof g_toast, _TRUNCATE, "%s: %s", title, text); }
 static void fake_print(const char *line) { strncpy_s(g_print, sizeof g_print, line, _TRUNCATE); }
 
@@ -460,6 +471,7 @@ static void bind_fakes(void)
     e.mark_modified = fake_mark_modified;
     e.undo_pending = fake_undo_pending;
     e.launch_preload = fake_preload;
+    e.label = fake_label;
     sh_modui_bind(&e);
 }
 
@@ -994,7 +1006,7 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"storeReadable\":true"));
     CHECK(has(doc, "\"mods\":[]"));
     CHECK(!has(doc, "\"migrate\""));
-    CHECK(has(doc, "\"map\":{\"entities\":-1,\"names\":0,\"rows\":[],\"placed\":[]}"));
+    CHECK(has(doc, "\"map\":{\"entities\":-1,\"session\":") && has(doc, ",\"names\":0,\"rows\":[],\"placed\":[]}"));
     CHECK(has(doc, "\"root\":\"") && has(doc, "store\\\\mods\""));
     free(doc);
     dr = doctor(0);
@@ -1313,6 +1325,43 @@ int main(int argc, char **argv)
         if (cause[0]) printf("    old_shape: %s\n", cause);
         CHECK(row_str(doc, "packaged", "cause", cause, sizeof cause) &&
               !strcmp(cause, "Run the Snapmap+ installer to update this mod from an earlier version."));
+        /* A folder refused before anything was built carries no built file, which the page says as "Not built";
+         * it can still be opened and removed (the dry run and the Recycle Bin), though nothing of it serves. */
+        CHECK(row_has(doc, "old_shape", "\"size\":0,\"files\":0") && bundle_has(doc, "old_shape", "\"state\":\"attention\""));
+        CHECK(row_has(doc, "packaged", "\"size\":0,\"files\":0") && row_has(doc, "broken", "\"size\":0,\"files\":0"));
+        {
+            char empty[MAX_PATH * 2], deep[MAX_PATH * 2], *pv;
+            /* A folder with no mod.json and no file at any depth is listed as what it is. */
+            _snprintf_s(empty, sizeof empty, _TRUNCATE, "%s\\leftover", g_root);
+            _snprintf_s(deep, sizeof deep, _TRUNCATE, "%s\\inner", empty);
+            CreateDirectoryA(empty, NULL);
+            CreateDirectoryA(deep, NULL);
+            free(doc);
+            doc = list_doc();
+            CHECK(row_str(doc, "leftover", "cause", cause, sizeof cause) && !strcmp(cause, "This folder is empty."));
+            CHECK(bundle_has(doc, "leftover", "\"state\":\"attention\"") && row_has(doc, "leftover", "\"size\":0,\"files\":0") &&
+                  row_has(doc, "leftover", "\"salt\":\"\""));
+            pv = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "leftover");
+            CHECK(has(pv, "\"ok\":true") && has(pv, "\"folder\":\"leftover\",\"disposition\":\"recycle\"") && doc_prose_ok(pv));
+            free(pv);
+            pv = run_doc(SH_MODS_ACT_UNINSTALL, "leftover");
+            CHECK(has(pv, "\"ok\":true") && GetFileAttributesA(empty) == INVALID_FILE_ATTRIBUTES && doc_prose_ok(pv));
+            /* a folder that served nothing is removed, never "uninstalled" */
+            CHECK(has(pv, "\"message\":\"Removed leftover from this computer. Its folder was moved to the Recycle Bin") &&
+                  !has(pv, "ninstalled"));
+            free(pv);
+            pv = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged");
+            CHECK(has(pv, "\"ok\":true") && has(pv, "\"folder\":\"packaged\",\"disposition\":\"recycle\""));
+            free(pv);
+            pv = run_doc(SH_MODS_ACT_UNINSTALL, "packaged");
+            CHECK(has(pv, "\"ok\":true") && GetFileAttributesA(pkg) == INVALID_FILE_ATTRIBUTES);
+            CHECK(has(pv, " from this computer. Its folder was moved to the Recycle Bin") && has(pv, "\"message\":\"Removed ") &&
+                  !has(pv, "ninstalled"));
+            free(pv);
+            free(doc);
+            doc = list_doc();
+            CHECK(!has(doc, "\"key\":\"leftover\"") && !has(doc, "\"key\":\"packaged\"") && has(doc, "\"key\":\"old_shape\""));
+        }
         {
             /* An older builder part gets the same sentence. */
             char older[MAX_PATH * 2];
@@ -1419,7 +1468,7 @@ int main(int argc, char **argv)
     g_placed[1] = "snapmaps/visblockers/industrial/cap_01";
     g_placed_count = 2;
     doc = list_doc();
-    CHECK(has(doc, "\"map\":{\"entities\":2,\"names\":2,"));
+    CHECK(has(doc, "\"map\":{\"entities\":2,\"session\":") && has(doc, ",\"names\":2,\"rows\":["));
     CHECK(has(doc, "\"rows\":[{\"salt\":\"alexrimp\",\"name\":\"R2 Imp copy\""));
     CHECK(has(doc, "\"state\":\"active\",\"cause\":\"\",\"key\":\"alex.r2-imp\""));
     CHECK(has(doc, "\"placed\":[{\"salt\":\"alexrimp\""));
@@ -1615,6 +1664,43 @@ int main(int argc, char **argv)
     doc = run_doc(SH_MODS_ACT_MAP_ADD, "twin_a");
     CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A is already used by the whole of Imp Arena.\""));
     free(doc);
+    {
+        /* A map DOOM names by a string tag (a template) is named by the game's own text for it; a tag the string
+         * table does not hold, or whose text is a tag, is no name: "this map", and no tag in any sentence. A name
+         * is said as DOOM draws it: the game's text for the Basic template is "^fTemplate: ^7Basic" (read live), and
+         * a typed name's colour escapes go the same way; a caret that is no escape stays. */
+        static const struct { const char *saved; int labels; const char *name_key, *where; } T[] = {
+            { "#str_snapmap_template_basic", 1, "\"name\":\"Template: Basic\",\"saved\":", "Template: Basic" },
+            { "^1Red ^7Keep^", 0, "\"name\":\"Red Keep^\",\"saved\":", "Red Keep^" },
+            { " ^3 Up ^ Down ", 0, "\"name\":\"Up ^ Down\",\"saved\":", "Up ^ Down" },
+            { "#str_only_colours", 1, NULL, "this map" },
+            { "^4", 0, NULL, "this map" },
+            { "#str_snapmap_template_basic", 0, NULL, "this map" },
+            { "#str_names_itself", 1, NULL, "this map" },
+            { "#str_not_in_the_table", 1, NULL, "this map" },
+        };
+        size_t t;
+        for (t = 0; t < sizeof T / sizeof T[0]; t++) {
+            char details[600], want[200];
+            _snprintf_s(details, sizeof details, _TRUNCATE,
+                        "checksum=1\r\nitemId=6ae40b378bf5037d3d63bd23\r\nmetadata={\"localId\":\"ABCDEF0123456789ABCD\","
+                        "\"name\":\"%s\",\"lastModified\":1793364363900,\"tags\":[\"mods\"]}\r\nmodified=1793364363900\r\n", T[t].saved);
+            mt_write(path, "game.details", details);
+            g_labels_on = T[t].labels;
+            doc = run_doc(SH_MODS_ACT_MAP_ADD, "twin_a");
+            _snprintf_s(want, sizeof want, _TRUNCATE, "\"message\":\"Twin A is already used by the whole of %s.\"", T[t].where);
+            CHECK(has(doc, want) && !has(doc, "#str_") && doc_prose_ok(doc));
+            free(doc);
+            doc = list_doc();
+            CHECK(!has(doc, "#str_") && has(doc, T[t].name_key ? T[t].name_key : "\"name\":\"\",\"saved\":"));
+            if (!T[t].name_key) CHECK(!has(doc, "Template: Basic"));
+            CHECK(!has(doc, "^f") && !has(doc, "^7") && !has(doc, "^1") && !has(doc, "^3") && !has(doc, "^4"));
+            free(doc);
+        }
+        g_labels_on = 0;
+        mt_write(path, "game.details", "checksum=1\r\nitemId=6ae40b378bf5037d3d63bd23\r\nmetadata={\"localId\":\"ABCDEF0123456789ABCD\","
+                                       "\"name\":\"Imp Arena\",\"lastModified\":1793364363900,\"tags\":[\"mods\"]}\r\nmodified=1793364363900\r\n");
+    }
     doc = list_doc();
     CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"usesMap\":true,\"nothingPlaced\":true"));
     union_add(doc);

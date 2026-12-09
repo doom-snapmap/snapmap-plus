@@ -32,6 +32,17 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
  * of DOOM's own is native/<request>. NULL only when out of memory. */
 char *sh_ma_path(const char *salt, const char *request);
 
+/* A mod carries no shader files: Snapmap+ serves every render program of DOOM's campaign and of SnapMap itself, and
+ * the build of a mod folder ignores any the folder holds (docs/authoring.md, "Shaders").
+ * sh_ma_shader_request: 1 when the engine request (any case) is a render program's file: its decl
+ * (generated/decls/renderprog/), its cooked stages and permutations (generated/renderprogs/), their SPIR-V
+ * (generated/spirv/) or an include (decls/renderprogs/).
+ * sh_ma_shader_file: 1 when the file at `path` below a mod folder (any case, '/' or '\', inside rules/<rule>/ or
+ * not) is one: anything in programs/ or decls/renderprog/, and a file at one of those requests under native/ or
+ * at the folder's top. */
+int sh_ma_shader_request(const char *request);
+int sh_ma_shader_file(const char *path);
+
 /* 1 when the top-level folder `name` (no '/', any case) is one of the mod folder's own folders. */
 int sh_ma_folder(const char *name, size_t n);
 

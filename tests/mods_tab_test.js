@@ -238,7 +238,7 @@ function standIn(initial, folders, kept) {
         if (r) r.usesMap = true;
         else docu.map.mods.push({key: key, salt: str(b.salt), name: str(b.name), state: 'installed',
                                  placedEntities: [], placedCount: 0, placedModules: 0, references: [], size: num(b.size),
-                                 inManifest: true, viaNeeds: false, usesMap: true, nothingPlaced: true, pinned: false, objects: [], build: ''});
+                                 inManifest: true, usesMap: true, nothingPlaced: true, pinned: false, objects: [], build: ''});
         msg = nameOf(key) + ' is now used by the whole of ' + docu.map.name + '; save the map to keep it.';
       }
     } else if (a === 'chooseRegistry') {
@@ -358,11 +358,11 @@ function answer(h, data) {
 }
 function shown(h, data) { h.ui.show(); if (!h.ui.state().loaded) answer(h, data || v4); }
 function live(data, kept) { const h = harness({store: standIn(data || v4, null, kept)}); h.ui.show(); return h; }
-/* One entry of the open map's mods as the backend writes it: by default a mod the map needs for other objects only
-   (nothing placed, not used by the whole map). */
+/* One entry of the open map's mods as the backend writes it: by default a row an earlier save left (nothing placed,
+   not used by the whole map, no map rule on). */
 function mapRow(o) {
   return Object.assign({key: '', salt: '', name: '', state: 'installed', placedEntities: [], placedCount: 0, placedModules: 0,
-                        references: [], size: 1000, inManifest: true, viaNeeds: true, usesMap: false, nothingPlaced: false,
+                        references: [], size: 1000, inManifest: true, usesMap: false, nothingPlaced: false,
                         pinned: false, objects: [], build: '', update: ''}, o);
 }
 /* The fixture with the open map's mods replaced. */
@@ -487,7 +487,7 @@ test('the vocabulary: no salt, hash, bundle, key, pointer, surface, legacy, migr
 });
 test('the vocabulary holds in every state of a mod and the open map, in the list, the details and the Settings menu', () => {
   const states = {}, texts = [];
-  /* the fixture's map plus a mod only other objects need: out, objects, whole, needed and editorOnly all show */
+  /* the fixture's map plus a row an earlier save left: out, objects, whole, listed and editorOnly all show */
   const data = clone(v4);
   data.map.mods.push(mapRow({key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates', size: 412000}));
   const closed = clone(v4);
@@ -501,7 +501,7 @@ test('the vocabulary holds in every state of a mod and the open map, in the list
     }
     texts.push(h.nodes.modsList.textContent, h.nodes.menuScriptedMapsLabel.textContent, h.nodes.menuScriptedMapsNote.textContent);
   }
-  assert.deepEqual(Object.keys(states).sort(), ['editorOnly', 'map', 'needed', 'noMap', 'objects', 'out']);
+  assert.deepEqual(Object.keys(states).sort(), ['editorOnly', 'listed', 'map', 'noMap', 'objects', 'out']);
   texts.forEach(t => assert.ok(!BANNED.test(t), (t.match(BANNED) || [''])[0]));
   v4.mods.forEach(b => texts.forEach(t => assert.ok(t.indexOf(b.salt) < 0, 'the salt ' + b.salt)));
 });
@@ -712,6 +712,109 @@ test('details: a mod that cannot be used says what is wrong and what to do, plai
   assert.deepEqual(im.buttons, [], 'broken mod shows a calm line instead of a disabled button card');
   assert.match(im.box.textContent, /Fix the issue above before using this mod in a map\./);
 });
+test('a folder refused before anything was built says Not built, never a count or size of zero, and can be opened or removed', () => {
+  const h = live();
+  const broken = v4.mods.filter(b => b.key === 'Broken Barrels')[0];
+  assert.deepEqual([broken.state, broken.files, broken.size], ['attention', 0, 0], 'the fixture mod was refused before a build');
+  assert.equal(rowOf(h, 'Broken Barrels').all('mods-row-sub')[0].textContent, 'Not built');
+  h.ui.select('Broken Barrels');
+  const d = h.nodes.modsDetail;
+  const meta = d.all('mods-hero-meta')[0].textContent;
+  assert.ok(meta.indexOf('Not built') >= 0, 'the details say Not built');
+  assert.ok(!/0 files|0 B/.test(d.textContent + h.nodes.modsList.textContent), 'no "0 files (0 B)" and no "0 B" for a folder that is only not built');
+  const btns = d.all('mods-hero-actions')[0].tags('button');
+  assert.deepEqual(btns.map(b => b.textContent), ['Browse files', 'Open folder', 'Remove from computer']);
+  assert.ok(btns.every(b => b.tags('svg').length === 0), 'plain text, no icons');
+  assert.equal(btns[2].id, 'modsUninstallBtn');
+  assert.match(btns[2].className, /\bghost\b/);
+  assert.ok(!/\bdanger\b|\bprimary\b/.test(btns[2].className), 'calm and muted: no danger hue on a folder that serves nothing');
+  btns[1].click();
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'Broken Barrels'});
+  /* its progress lines speak of the folder too; a built mod's keep the uninstall wording */
+  assert.equal(h.ui.busyText('uninstallPreview', 'Broken Barrels'), 'Reading what removing it changes...');
+  assert.equal(h.ui.busyText('uninstall', 'Broken Barrels'), 'Removing the folder...');
+  assert.equal(h.ui.busyText('uninstall', 'bare-hands'), 'Uninstalling...');
+  assert.equal(h.ui.busyText('rescan', 'Broken Barrels'), 'Reading your mods and building what changed...');
+  btns[2].click();
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'uninstallPreview', arg: 'Broken Barrels'});
+  assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Remove Broken Barrels from this computer?');
+  /* the confirmation speaks of a folder throughout: nothing is installed, so nothing is uninstalled */
+  const notes = h.nodes.modsMapHost.all('mods-note').map(n => n.textContent);
+  assert.ok([modsTab.SCOPE.folderUsed, modsTab.SCOPE.folderUnused].includes(notes[0]), notes[0]);
+  assert.match(notes[1], /Recycle Bin by hand\. Removing it:$/);
+  assert.ok(!notes.some(t => /[Uu]ninstall|the mod\b/.test(t)), notes.join(' / '));
+  assert.match(modsTab.uninstallHead({install: {undoCleared: true}}, false), /^Undo history is cleared\. .* Uninstalling:$/);
+  assert.match(modsTab.uninstallHead({}, true), /^The folder can be restored .* Removing it:$/);
+  const items = h.nodes.modsMapHost.tags('li').map(n => n.textContent);
+  assert.equal(items[items.length - 1], 'Moves its folder, Broken Barrels, to the Windows Recycle Bin.');
+  assert.equal(modalButtons(h)[1].textContent, 'Remove from computer');
+  modalButtons(h)[1].click();
+  assert.equal(rowOf(h, 'Broken Barrels'), undefined, 'the folder is gone from the list');
+  /* the rule is the state and the two zeroes together, whatever the cause */
+  const N = b => modsTab.normalize({mods: [b]}).mods[0];
+  assert.equal(modsTab.unbuilt(N({key: 'a', state: 'attention', files: 0, size: 0})), true);
+  assert.equal(modsTab.unbuilt(N({key: 'a', state: 'attention', files: 3, size: 900})), false, 'a built mod that needs attention keeps its count');
+  assert.equal(modsTab.unbuilt(N({key: 'a', state: 'ready', files: 0, size: 0})), false);
+  assert.equal(modsTab.carriedText(N({key: 'a', state: 'attention', files: 3, size: 900})), '3 files (900 B)');
+  assert.equal(modsTab.subText(N({key: 'a', state: 'attention', files: 3, size: 900})), '900 B');
+  assert.equal(modsTab.carriedText(N({key: 'a', state: 'ready', files: 1, size: 2100})), '1 file (2.1 KB)');
+  /* a ready mod keeps Uninstall */
+  h.ui.select('Arena Gates');
+  assert.deepEqual(h.nodes.modsDetail.all('mods-hero-actions')[0].tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Uninstall']);
+});
+test('a folder with no mod in it and no file says it is empty, and offers the same two folder actions', () => {
+  const doc = clone(v4);
+  doc.mods.push({key: 'leftover', salt: '', name: '', folder: 'leftover', group: '', state: 'attention', cause: 'This folder is empty.',
+                 size: 0, files: 0});
+  const h = harness();
+  shown(h);
+  h.ui.onMessage({kind: 'mods', data: doc});
+  h.ui.select('leftover');
+  const d = h.nodes.modsDetail;
+  assert.equal(d.all('mods-detail-sentence')[0].textContent, 'This folder is empty.');
+  assert.ok(d.textContent.indexOf('Run the Snapmap+ installer') < 0);
+  assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('Not built') >= 0);
+  assert.deepEqual(d.all('mods-hero-actions')[0].tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Remove from computer']);
+});
+test('a notice is about the map it was raised on: another map, or the map closing, clears the status line', () => {
+  const h = harness();
+  shown(h);
+  h.ui.onMessage({kind: 'mods', data: v4});
+  const notice = 'Arena Gates is now used by the whole of Hell Guard Arena; save the map to keep it.';
+  const say = () => h.ui.onMessage({kind: 'modsActionResult', action: 'mapAddMod', ok: true, message: notice, data: {}});
+  say();
+  h.ui.onMessage({kind: 'mods', data: v4});
+  assert.equal(h.nodes.modsStatus.textContent, notice, 'the same map: the notice stays');
+  const edited = clone(v4);
+  edited.gen++;
+  edited.map.entities++;
+  h.ui.onMessage({kind: 'mods', data: edited});
+  assert.equal(h.nodes.modsStatus.textContent, notice, 'an edit of the same map keeps it');
+  const other = clone(v4);
+  other.map.session++;
+  other.map.name = 'Another Map';
+  h.ui.onMessage({kind: 'mods', data: other});
+  assert.equal(h.nodes.modsStatus.textContent, '', 'another map is open: the notice is gone');
+  assert.equal(h.nodes.modsStatus.className, 'mods-status');
+  /* the same file opened again is another opening */
+  say();
+  const again = clone(other);
+  again.map.session++;
+  h.ui.onMessage({kind: 'mods', data: again});
+  assert.equal(h.nodes.modsStatus.textContent, '', 'the map opened again: the notice is gone');
+  /* the map closes */
+  say();
+  const closed = clone(again);
+  closed.map = {entities: -1, session: again.map.session, names: 0, rows: [], placed: []};
+  h.ui.onMessage({kind: 'mods', data: closed});
+  assert.equal(h.nodes.modsStatus.textContent, '', 'the map closed: the notice is gone');
+  /* a running action's own line is not a notice about a map */
+  h.nodes.modsRefreshBtn.click();
+  const busyLine = h.nodes.modsStatus.textContent;
+  assert.equal(busyLine, 'Reading your mods and building what changed...');
+  h.ui.onMessage({kind: 'mods', data: v4});
+  assert.equal(h.nodes.modsStatus.textContent, busyLine, 'a document while an action runs leaves its progress line');
+});
 /* ---- the In this map block: a mod and the open map, in one state, with the one action it allows ------ */
 const IN_MAP = modsTab.MAP_STATE.inPrefix;
 test('In this map: no map open says so for every mod, and offers nothing', () => {
@@ -825,19 +928,28 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   assert.equal(inMap(g).state, 'map');
   assert.equal(inMap(g).head, 'The whole map uses it, and 2 objects placed: Blast door, Lift door');
 });
-test('In this map: a mod only other objects need has no action, and goes when they go', () => {
+test('In this map: every mod in the map can be removed, also a row an earlier save left with nothing placed', () => {
   const d = clone(v4);
   d.map.mods.push(mapRow({key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates', size: 412000}));
   const h = live(d);
   h.ui.select('Arena Gates');
   const im = inMap(h);
-  assert.equal(im.state, 'needed');
-  assert.equal(im.head, 'Needed by other objects in this map');
-  assert.deepEqual(im.buttons, [], 'neither Use in this map nor Remove from map');
+  assert.equal(im.state, 'listed');
+  assert.equal(im.head, 'Listed, with nothing of it placed');
+  assert.deepEqual(im.buttons.map(b => b.textContent), ['Remove from map'], 'a mod in the map is never without Remove from map');
+  assert.ok(im.box.textContent.indexOf('An earlier save listed it. The next save drops it, or remove it now.') >= 0);
   assert.equal(iconOf(rowOf(h, 'Arena Gates')), 'map', 'the row shows the map glyph for it too');
-  assert.equal(rowOf(h, 'Arena Gates').title, 'Ready to use. In this map: needed by other objects in the map.');
+  assert.equal(rowOf(h, 'Arena Gates').title, 'Ready to use. In this map: listed, with nothing of it placed.');
+  /* no state of a mod in the open map is without the action, and no text says another mod needs it */
+  for (const row of [mapRow({}), mapRow({placedCount: 2, objects: ['Gate', 'Lift']}), mapRow({usesMap: true, nothingPlaced: true}),
+                     mapRow({placedModules: 1}), mapRow({rules: [{id: 'hard', name: 'Hard', root: 'rules/hard', on: true}]})]) {
+    const x = live(withMapMods([Object.assign(row, {key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates'})]));
+    x.ui.select('Arena Gates');
+    assert.deepEqual(inMap(x).buttons.map(b => b.textContent), ['Remove from map'], JSON.stringify(row));
+    assert.ok(!/needed by|viaNeeds/i.test(x.nodes.modsDetail.textContent + x.nodes.modsList.textContent));
+  }
   /* the placed pieces only: modules count as objects */
-  const mods = withMapMods([mapRow({key: 'Arena Gates', salt: 'gatesk2m', placedModules: 2, viaNeeds: false})]);
+  const mods = withMapMods([mapRow({key: 'Arena Gates', salt: 'gatesk2m', placedModules: 2})]);
   const m = live(mods);
   m.ui.select('Arena Gates');
   assert.equal(inMap(m).state, 'objects');
@@ -1154,13 +1266,13 @@ test('the map modal: what a map uses of a mod, the published copy, and the Mods 
   /* a row only other objects need has no Remove from map; a mod used as a whole and with objects says both */
   const d = withMapMods([
     mapRow({key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates', size: 412000}),
-    mapRow({key: 'bare-hands', salt: 'barehand', name: 'Bare Hands', size: 4210, usesMap: true, objects: ['Gloves'], placedCount: 1, viaNeeds: false}),
-    mapRow({key: 'alex.r2-imp', salt: 'alexrimp', name: 'R2 Imp copy', size: 1843230, placedModules: 3, viaNeeds: false, pinned: true})]);
+    mapRow({key: 'bare-hands', salt: 'barehand', name: 'Bare Hands', size: 4210, usesMap: true, objects: ['Gloves'], placedCount: 1}),
+    mapRow({key: 'alex.r2-imp', salt: 'alexrimp', name: 'R2 Imp copy', size: 1843230, placedModules: 3, pinned: true})]);
   const h = live(d);
   h.nodes.modsMapBtn.click();
   const mr = h.nodes.modsMapHost.all('mods-map-row');
   assert.equal(mr.length, 3);
-  assert.match(mr[0].textContent, /^Arena Gates 402 KB Needed by other objects in the map$/);
+  assert.match(mr[0].textContent, /^Arena Gates 402 KB Listed, with nothing of it placed$/);
   assert.equal(mr[0].tags('button').length, 0, 'nothing of it to remove from the map by itself');
   assert.match(mr[1].textContent, /^Bare Hands 4\.1 KB The whole map uses it, and 1 object placed \(Gloves\) Remove from map$/);
   assert.match(mr[2].textContent, /^R2 Imp copy 1\.8 MB 3 objects placed The map holds its own published copy of this mod\. Remove from map$/);

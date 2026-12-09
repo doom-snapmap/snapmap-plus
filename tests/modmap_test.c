@@ -39,9 +39,6 @@ int sh_modserve_root_lacks(const char *salt, const char *name) { (void)salt; (vo
 int sh_modserve_row_build(const struct sh_modmanifest_row *row, sh_modserve_bundle_ref *out)
 { (void)row; if (out) memset(out, 0, sizeof *out); return 0; }
 int sh_modserve_active(void) { return 0; }
-size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
-{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
 {
     (void)names; (void)count; (void)visit; (void)context;

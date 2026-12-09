@@ -151,7 +151,7 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   (the map validator refuses a mismatch with result 4).
 - `modlibrary_test.c` installs the fixture into a temporary store: blobs, hard
   links and the copy fallback, verification and corruption, in-place builds,
-  need resolution across installed bundles, and the store lock (an installer
+  need lookup among installed bundles, and the store lock (an installer
   waits for a holder instead of failing, two installers at once both succeed,
   the lock is recursive).
 - `modserve_test.c` checks the serving index: admission and failure isolation,

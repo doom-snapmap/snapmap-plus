@@ -1895,6 +1895,14 @@
         open[i].setAttribute('aria-expanded', 'false');
       }
     }
+    /* An open list is shown whole: the inspector scrolls just far enough when the list would end below its edge.
+       The pane's last control (Create as) opens past that edge otherwise, and its options would be cut off. */
+    function abOpenCombo(combo, list) {
+      abCloseCombos(combo);
+      list.style.display = 'block';
+      combo.setAttribute('aria-expanded', 'true');
+      if (list.scrollIntoView) list.scrollIntoView({block: 'nearest'});
+    }
     function abCommitCombo(combo, value, label) {
       var input = combo.querySelector('.ab-combo-input');
       if (input) input.value = label;
@@ -1925,7 +1933,7 @@
         if (!combo || abIsOwnedCombo(combo)) return;
         e.preventDefault();
         if (opt.classList.contains('disabled') || opt.getAttribute('aria-disabled') === 'true') return;
-        abCommitCombo(combo, opt.getAttribute('data-value'), opt.textContent);
+        abCommitCombo(combo, opt.getAttribute('data-value'), abComboOptLabel(opt));
         return;
       }
       var hit = e.target && e.target.closest ? e.target.closest('.ab-combo .ab-combo-input, .ab-combo .combo-arrow') : null;
@@ -1934,9 +1942,8 @@
         if (!c || !list || abIsOwnedCombo(c)) return;
         e.preventDefault();
         var open = list.style.display === 'block';
-        abCloseCombos(c);
-        list.style.display = open ? 'none' : 'block';
-        c.setAttribute('aria-expanded', open ? 'false' : 'true');
+        if (open) { abCloseCombos(c); list.style.display = 'none'; c.setAttribute('aria-expanded', 'false'); }
+        else abOpenCombo(c, list);
         if (!open) { var inp = c.querySelector('.ab-combo-input'); if (inp && inp.focus) inp.focus(); }
       }
     });
@@ -1949,13 +1956,13 @@
       for (var i = 0; i < opts.length; i++) if (opts[i].classList.contains('active')) { cur = i; break; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        if (!open) { abCloseCombos(combo); list.style.display = 'block'; combo.setAttribute('aria-expanded', 'true'); return; }
+        if (!open) { abOpenCombo(combo, list); return; }
         var next = (cur + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
         for (var j = 0; j < opts.length; j++) opts[j].classList.toggle('active', j === next);
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        if (!open) { abCloseCombos(combo); list.style.display = 'block'; combo.setAttribute('aria-expanded', 'true'); }
-        else abCommitCombo(combo, opts[cur].getAttribute('data-value'), opts[cur].textContent);
+        if (!open) abOpenCombo(combo, list);
+        else abCommitCombo(combo, opts[cur].getAttribute('data-value'), abComboOptLabel(opts[cur]));
       } else if (e.key === 'Escape' && open) {
         e.preventDefault();
         abCloseCombos(null);
@@ -2688,6 +2695,9 @@
     }
     return h + '</section>';
   }
+  /* An option may carry `why`, one line saying what choosing it does: the list then shows it under the
+   * option's title, as Apply to selection shows it under each carrier. data-label keeps the title alone
+   * for the closed field. */
   function abComboHtml(attr, options, current, ariaLabel) {
     var cur = String(current), shown = options.length ? options[0].label : '';
     for (var i = 0; i < options.length; i++) if (String(options[i].value) === cur) { shown = options[i].label; break; }
@@ -2700,9 +2710,15 @@
       h += '<div class="combo-opt' + (active ? ' active' : '') + (dis ? ' disabled' : '')
         + '" role="option" aria-selected="' + (active ? 'true' : 'false') + '"'
         + (dis ? ' aria-disabled="true"' : '')
-        + ' data-value="' + abEsc(o.value) + '">' + abEsc(o.label) + '</div>';
+        + ' data-value="' + abEsc(o.value) + '" data-label="' + abEsc(o.label) + '">'
+        + (o.why ? '<span class="combo-opt-title">' + abEsc(o.label) + '</span><span class="why">' + abEsc(o.why) + '</span>'
+                 : abEsc(o.label)) + '</div>';
     }
     return h + '</div></div>';
+  }
+  function abComboOptLabel(opt) {
+    var label = opt.getAttribute('data-label');
+    return label !== null && label !== undefined ? label : opt.textContent;
   }
   function abReferenceCard(m, t) {
     var path = m.sel, type = m.type;
@@ -2792,9 +2808,12 @@
     if (newOpts.length > 1) {
       var fallbackOpt = newOpts.find(function(o){ return !o.disabled; }) || newOpts[0];
       var cur = newOpts.some(function(o){ return !o.disabled && o.id === m.variant; }) ? m.variant : fallbackOpt.id;
-      var items = newOpts.map(function(o){ return {value: o.id, label: o.label, disabled: !!o.disabled}; });
+      var items = newOpts.map(function(o){ return {value: o.id, label: o.label, why: o.why, disabled: !!o.disabled}; });
+      var active = newOpts.find(function(o){ return o.id === cur; });
       h += '<div class="ab-place-row"><span class="ab-place-label">Create as</span>'
         + abComboHtml('newvariant', items, cur, 'Create as') + '</div>';
+      /* The closed field shows a title only, so the chosen option's line stays readable under it. */
+      if (active && active.why && (inline || !placeReason)) h += '<p class="ab-description">' + abEsc(active.why) + '</p>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
     if (placeReason && !inline) h += '<p class="ab-description ab-mode-warn">' + abEsc(placeReason) + '</p>';
     if (!inline) return h + '</section>';
@@ -3110,12 +3129,15 @@
    * to preserve decimal points in engine float fields; indexed lists use item[N] keys. */
 
   /* Which inherit + class each asset type is created as. `variants` gives a type more than one
-   * option; sounds have three speaker flavours that differ only in a flag the def already carries,
-   * so New Entity picks the def and writes no flag of its own. */
+   * option, and `why` is the one line the Create as list shows under an option's title; sounds have
+   * three speaker flavours that differ only in a flag the def already carries, so New Entity picks the
+   * def and writes no flag of its own. */
   var AB_NEW = {
     material: [{id:'blocking', label:'Blocking volume',
+                why:'Solid resizable box textured with this material.',
                 inherit:'snapmaps/volume/blocking',        cls:'idVolume_Blocking'},
                {id:'decal',    label:'Projected decal',
+                why:'Stamps this material onto walls, floors, and props inside its box (like SnapMap\'s Decal object).',
                 inherit:'snapmaps/fx/decal_coop',          cls:'idDynamicStampEntity_Coop'}],
     model:    [{id:'prop',        label:'Prop',
                 inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'},
@@ -3154,8 +3176,11 @@
               || (type === 'model' && abQualified(AB_KIND_PARTMESH, path)))) return null;
     if (type === 'material') {
       var vtOnly = !!(path && abIsVtOnly(path));
+      /* A decal names its material, and only a material with a decl can be named. */
       return AB_NEW.material.map(function(o){
-        return o.id === 'decal' ? Object.assign({}, o, {disabled: vtOnly}) : o;
+        return o.id === 'decal' && vtOnly
+          ? Object.assign({}, o, {disabled: true, why: 'A decal names its material. SnapMap cannot load this texture by name.'})
+          : o;
       });
     }
     return AB_NEW[type] || null;

@@ -215,14 +215,12 @@ selection and selects the parsed map's settings; editor-to-play conversion
 selects the open map's. A locked value copy crosses to rendering at
 the blended environment's single maxViewDistance read: off returns the native
 read, on returns 200000 (the engine raises the read to at least 256 before
-writing r_zfar) and rewrites the view's literal. Before that it reads the
-block's native distance and stretches its fog by r = 200000 / native (floored
-at 256, never below 1): the `fogstart`, `fogend` and `fogstartdistance`
-literals are multiplied by r and `fogscale` and `fogdensity` divided by r,
-whatever the blend target and in the editor and Play alike; the renderer packs
-them into `fogParms`/`fogParms2` from that block after the blend, and the block
-is the view's own per-frame copy, so no declaration changes and nothing needs
-restoring. The blend writes r_zfar only when an environment resolves, so
+writing r_zfar) and rewrites the view's `maxviewdistance` literal. That literal
+is the only parm written: the fog parms (`fogstart`, `fogend`,
+`fogstartdistance`, `fogscale`, `fogdensity` and the rest) reach the renderer as
+the engine blended them, so an unlocked map keeps every environment's own fog.
+The block is the view's own per-frame copy, so no declaration changes and nothing
+needs restoring. The blend writes r_zfar only when an environment resolves, so
 selecting an unlocked map also sets r_zfar to 200000 once through the engine's
 forced cvar setter, and the editor's Blueprint far-plane writer (`editor_zoom.c`)
 is raised to 200000 for that map, so every r_zfar writer agrees. This applies only to
@@ -602,7 +600,7 @@ engine root:
 | `images/` (`.bimage`); `atlases/decals|lights|transparency/` | `generated/image/`; `generated/decalatlas|lightatlas|transsortatlas/` + `mods/<salt>/<rest>` |
 | `movies/` (`.bswf`, `.bimage`) | `generated/swf/mods/<salt>/<rest>` |
 | `scripts/`, `scripts/lib/` (`.lua`) | `mods/<salt>/scripts/<rest>` |
-| `programs/` (`.decl`, `.bin`), `programs/permutations/`, `programs/spirv/`, `programs/spirv/permutations/` (`.vspv`, `.fspv`, `.cspv`) | `generated/decls/renderprog/`, `generated/renderprogs/`, `generated/renderprogs/permutations/`, `generated/spirv/`, `generated/spirv/generated/renderprogs/permutations/` + `mods/<salt>/<rest>` |
+| `programs/`, `decls/renderprog/`, and under `native/` DOOM's shader paths (`decls/renderprogs/`, `generated/decls/renderprog/`, `generated/renderprogs/`, `generated/spirv/`) | nothing: a folder's shader files are not read (`sh_ma_shader_file`, see [Render programs](#render-programs)); the rows of `MA_ROWS` name the program files of builds made before |
 | `map-modules/` (any), `map-modules/palettes/<p>/`, a `.baas_*` | `maps/modules/mods/<salt>/<rest>`, `maps/modules/palettes/<p>/mods/<salt>/<rest>`, `generated/maps/modules/mods/<salt>/<rest>` |
 | `virtual-textures/` (`.mega2`, `.pages`) | `virtualtextures/mods/<salt>/<rest>` |
 | `decls/<type>/` (`.decl`; not a type with a folder of its own) | `generated/decls/<type>/mods/<salt>/<rest>` |
@@ -694,10 +692,13 @@ These backend files share the work:
   permutation decl is decl text, never a binary, but it fails the build with
   what to do instead: the product generates edited game files under
   `generated/decls/` only (`ms_registry_files`), and a permutation is opened
-  with its program's cooked `.bin` and SPIR-V, so the author either deletes
-  the copy (the mod borrows the game's) or ships a whole program under
-  `mods/<salt>/` (in the folder, under `programs/`). Of the 494 permutation decls the installed archives hold,
-  324 parse as decl trees; the rest carry HLSL with `=` at statement level. Rules 15 (`SH_MB_RULES`):
+  with its program's cooked `.bin` and SPIR-V. That refusal is a composition's
+  (`sh_mb_build_composition`): an author's folder never reaches it, since the build
+  does not read a folder's shader files at all (see [Render programs](#render-programs)).
+  Of the 494 permutation decls the installed archives hold,
+  324 parse as decl trees; the rest carry HLSL with `=` at statement level. Rules 30 (`SH_MB_RULES`,
+  equal to the installer's `modBuildRules`): a folder's shader files are left out, a movie's atlas
+  travels with the movie, and before those
   files beside `mod.json` are ignored, campaign content derives its requirements, `native/` holds DOOM's changed files, a
   sound decl's leaf takes the namespace and the block may carry `spelled` (the namespace the carried binaries spell),
   and an SDK effect's emitter names its fx as `idEntityFx` plays it (`fxEffect`), so every own folder is built again once.
@@ -794,11 +795,15 @@ These backend files share the work:
   reported. There is no file or manifest cap; the build notes "N game files
   borrowed for completeness". Another installed mod pointing at the same
   campaign file does not settle a need: that mod is served only where a map
-  declares it, so each bundle carries its own pointers. (Until rules 5 the
-  store's build, whose resolver includes every installed bundle, let one
-  stand in, so the SP doors folder rebuilt in the game derived no pointers
-  while a bare build of the same folder derived 29; snaphak-re triage V2,
-  F7.) The closure follows models, effects, movies
+  declares it, so each bundle carries its own pointers. Mods are isolated: a
+  build resolves each need in its own files, then in DOOM's (`mb_resolve_one`;
+  the resolver holds the game alone and no build consults another installed
+  mod), and a name neither holds that lies under another `mods/<salt>/` is
+  refused with "mods/<salt>/ is not this mod's namespace" (`mb_foreign_name`),
+  whatever kind of need it is. The serving layer keeps the same rule: the
+  walk from what a map places follows a file's needs inside its own build
+  only (`ms_placed_need`), so no mod is in a map because another mod's file,
+  or a DOOM file two mods point at, names something it holds. The closure follows models, effects, movies
   and images: an animWeb's `modelInfos` pairs and `models` list name
   md6Defs and its nodes' `.md6anim` names are anims; an effect (`fx`) names
   particles (`declPrt`), ribbons (`declRibbon`) and materials (`lightMtr`,
@@ -956,7 +961,7 @@ These backend files share the work:
 - `modmanifest.c` owns the manifest rows, carried in the member's `mods` part
   (The map carrier). A row names what the map asks of one mod as roots (see
   [Units](#units)): a name the map spells (an object it places, an asset an
-  entity's `edit` names, a file another mod's object needs), or `map`, the
+  entity's `edit` names), or `map`, the
   mod's map unit. A pinned row is `{"mod":"<salt>","name","size",
   "units":{"<root>":"<unit>",...},"unavailable"?,"roots":["map"]?,"modules"?,
   "choices"?,"labels"?}`: the salt names the mod, the units name the content by
@@ -1111,7 +1116,13 @@ by its salt. Every reader walks the same way (`sh_ms_walk`: the listing
 `sh_ms_enumerate`, the scan `sh_ms_sync`, the serving scan): dot folders,
 reparse points and `<name>.staging-<pid>` / `<name>.old-<pid>` work folders are
 skipped, and so is the top folder `maps`, which is retired (below). The root is
-everything else, and one salt has one folder there.
+everything else, and one salt has one folder there. The listing alone adds one
+kind of entry the other readers never see: a folder that is no mod and holds no
+file at any depth (the topmost folder of each such empty tree) is listed refused
+with the cause "This folder is empty." (`SH_MS_EMPTY_FOLDER`), so the Mods tab
+can open it or send it to the Recycle Bin; `sh_ms_delete_mod_folder` removes
+exactly the folders the listing shows. An organizing folder with a mod or any
+file below it is not listed.
 
 The scan (`sh_ms_sync`), at boot, on Refresh, and after an install, a download
 or `sh_mods new`; there is no folder watcher. Under the store lock it:
@@ -1644,10 +1655,30 @@ tab's facts show each needed bank and whether it loaded.
 
 ### Render programs
 
-A mod can ship a new render program `programs/<name>` in its folder (the engine's
-`mods/<salt>/<name>`; no `.` in the last
-component) and a material that names it in quotes; the engine opens every file
-of it through the provider and needs no restart. The builder checks what the
+A mod carries no shader files. The render programs a map is drawn with are DOOM's
+own, served from the player's install (a material naming a campaign-only program
+brings the program's files along as pointers, the closure under [Mods](#mods)),
+and the ones Snapmap+ derives from them ([Layered render programs](#layered-render-programs)
+and the sections after it), which a build holds as pointers into the product's
+container. One rule says which files are shader files (`sh_ma_shader_request`,
+`sh_ma_shader_file` in `modauthor.c`): a request under `decls/renderprogs/`,
+`generated/decls/renderprog/`, `generated/renderprogs/` or `generated/spirv/`, and in
+a folder that request under `native/`, the `programs/` folder and `decls/renderprog/`,
+also inside a map rule. It is applied in two places and nowhere else:
+
+- The build of an author's folder (`sh_mb_build`, `mb_walk.authored`) does not read
+  them: `mb_walk_file` returns before the file is opened, so a leftover or broken
+  shader file, an edited include or a whole custom program never stops the build,
+  writes no warning and is in no manifest. Everything else in the folder builds as if
+  the files were not there.
+- The serving index (`ms_parse_file`) leaves out a row that holds a bundle's own bytes
+  at a shader request, so a build made before this rule cannot put its bytes in
+  front of DOOM's. Pointer rows are indexed as before.
+
+A unit's composition (`sh_mb_build_composition`) is not an author's folder: it holds
+the pointer rows of its unit, and the campaign content's composition (`zzstock0`)
+holds DOOM's programs and includes this way, so the composition build reads them
+and checks them as follows. The check is what the
 engine checks (`mb_check_renderprogs`): each `_pc_vulkan.bin` (and an OpenGL
 `_pc.bin`, if shipped) starts with 0xB68800AD and carries MD5fold of its decl
 text, trailing spaces and line ends removed (otherwise the engine silently
@@ -1663,10 +1694,9 @@ with them; a missing stage file is fatal at bind). A permutation decl is named
 by its request path, the string the engine looks it up by; it is served, not
 registered. A material naming a campaign-only program brings the program's
 files along as pointers (the closure under [Mods](#mods)), checked the same
-way from the installed bytes. A bare program name in a material, and a mod's own file under
-`decls/renderprogs/` (a shared include: only the game's unchanged file is ever served, as a closure pointer),
-`vulkan_pipelines.bin`, `generated/glslBinaries/` and
-`generated/glsl/` are refused. MD5fold is MD5 with its four words XORed
+way from the installed bytes. A bare program name in a material, `vulkan_pipelines.bin`, `generated/glslBinaries/` and
+`generated/glsl/` are refused in every build, and in a composition so is a changed file under
+`decls/renderprogs/` (a shared include: only the game's unchanged file is ever served, as a closure pointer). MD5fold is MD5 with its four words XORed
 together. OpenGL compiles the decl text by default (`r_useGeneratedRenderprogs`
 0) and may write the permutation decl into the player's `base\generated\`.
 The first open of each served render-program file logs
@@ -4363,12 +4393,11 @@ before the first palette build it does nothing, because that build registers
 every row. A map without manifest rows never reaches it. On
 save it writes, into the member's `mods` part, one row per bundle that provides a placed name (a placed
 entity's def, module or a model its edit state names; never a shadow of
-editor-time content, see the asset rule) and each bundle their needs reach,
+editor-time content, see the asset rule),
 and one per row of the current manifest that uses its mod map-wide. A row's
-roots are the placed names its bundle provides and, for a bundle reached from
-another mod's file, the names of its files so needed
-(`modserve_roots_for_names_visit`), so each row asks its mod for exactly what
-the map uses of it;
+roots are the placed names its bundle provides
+(`modserve_bundles_for_names_visit`), so each row asks its mod for exactly what
+the map places of it and no row exists for a mod the map places nothing of;
 with an empty table, no rows in the map and no row using a mod map-wide
 it returns at once and the save is the engine's own bytes. A row that uses its
 mod map-wide is written for the build that serves its mod (the row resolver modui.c binds,
@@ -5155,8 +5184,8 @@ last mod, the search tag `mods` is removed from the editor's tag list
 (`sh_modpublish_edit_tag`, the engine's own idStr assignment, run on the process
 heap because the console command's own heap does not survive Play); the published
 copy is unchanged until the map is published again. A mod placed as
-Blueprint modules, or reached only through another mod's needs, is refused
-with the cause.
+Blueprint modules is refused with the cause. Every other mod in the map can be
+removed: none is there on another mod's account.
 
 Uninstall, in order: the dry run and confirmation (as Remove from map's,
 headed "Undo history is cleared. The folder can be restored from the Recycle
@@ -5676,8 +5705,8 @@ earlier builds have them; the engine's deserializer reads comment-free text
 Recording. Saving a prefab finds its mods exactly as a map's save does: the
 placed names of the prefab text (`sh_modmanifest_placed_names`: every
 `inherit`, `moduleName` and string inside an `edit` object) go through
-`modserve_roots_for_names_visit`, which names every admitted build that
-provides one and the builds its needs reach, with the files so needed. Each
+`modserve_bundles_for_names_visit`, which names every admitted build that
+provides one. Each
 mod is one local row in the manifest's form (`<salt>`, its name from the
 build, its roots).
 Create writes the file the engine
@@ -6149,7 +6178,7 @@ author, and there are three kinds:
   so it does not change when the mod changes something the object does not
   reach.
 - An asset: a file of the mod a map names that is no object (a material an
-  entity's `edit` sets, a file another mod's object needs). Its root is
+  entity's `edit` sets). Its root is
   `asset/` and the file's author name (`asset/materials/rust`), and the unit
   is the closure from that file.
 - The map root, `map`: one unit per mod of what it gives every map that uses
@@ -6238,17 +6267,35 @@ placed from the installed version, which the editor's overlay offers),
 every placed object of that mod moves to the installed version: the two rows
 become one local row, the open map's rows follow, and the save says "This map
 now uses the version of Eternal Demons you have installed for all 3 of its
-objects." (through `sh_modmanifest_set_notice`). When the installed version
+objects." When the installed version
 lacks an object the pinned row places, nothing moves yet and the notice
 names the object; the objects placed from the installed version then show in
-the editor only. The Mods tab's This map view offers the same move without a
+the editor only. The two outcomes are said two ways
+(`sh_modmanifest_set_version_notices`, bound in `modpublish.c`): a move that
+lost nothing needs no answer, so it is the editor's own top-right toast titled
+"Snapmap+" and the same line in the in-game console (`editor_toast.h`
+`sh_editor_toast`), with nothing in the Snapmap+ window; a version the map had
+to keep, because an object would go missing, is the blocking notice
+(`sh_modpublished_notice`) and a console line. `sh_editor_toast(title, text)` is
+the one call for any product notice of the first kind: it prints
+"<title>: <text>" and shows the toast through the interface's toast slot, which
+also writes the backend log's TOAST line. The Mods tab's This map view offers the same move without a
 placement: a pinned row of a mod whose installed version would change a unit the row pins (`sh_modpin_row_differs`: the unit of one of its roots, computed from the installed build, differs from the pinned one, the installed build lacks the root, or it now has a map unit the row does not name) says "This
 map uses another version of Eternal Demons than the one you have." with
 **Update** (`mapUpdate`, `sh_modmanifest_current_make_local`), which refuses
 when the installed version lacks a placed object. The engine reports no
 placement, so the rule runs wherever the open map's placed names are read live
 (`sh_modmanifest_version_rule` from `mu_listing_live`: a Mods tab change, the
-editor's Play) and at every save.
+editor's Play) and at every save. The rule finds the pair by reading each
+placed name through the builds the map lists, so the listing has to be the
+map's own when it runs. The window's Place in map lists its paste's builds in
+place of the map's before the paste is staged (`ae_prepare_paste_content`), from
+rows in which the two have already become one; it keeps the map's listing
+(`sh_modserve_scope_prefab_keep`), and the end of the paste
+(`sh_modscope_prefab_finished`) sets it again before the live listing is
+computed (`sh_modserve_scope_prefab_restore`). An object placed that way then
+moves the mod with the same toast as one placed from the Toybox, and a cancelled
+paste leaves the map on the version it had.
 
 `modcache.c` keeps one cache per machine at `cache\content\`: each file once
 in `files\<sha[0:2]>\<sha>` (read-only, checked when it arrives), manifests in

@@ -70,7 +70,7 @@ static void publish(const sh_map_render *settings,int valid,int quiet)
     if(unlocked)force_far_clip();
     if(quiet)return;
     backend_log(valid?(unlocked?
-        "RENDER: selected this map's unlocked view distance; far clip 200000, environment fog stretched to match":
+        "RENDER: selected this map's unlocked view distance; far clip 200000, environment fog unchanged":
         "RENDER: selected this map's original module environments"):
         "RENDER: no valid map rendering metadata; native environment retained");
 }
@@ -114,50 +114,20 @@ static int write_literals(void *block,const char *parm,float value)
     return written;
 }
 
-/* Scale every literal op of the named parm in the same block: a distance
- * is multiplied by r, a strength divided by it. Callers guard with __try. */
-static int scale_literals(void *block,const char *parm,float r,int strength)
-{
-    unsigned char *b=(unsigned char*)block,*ops=*(unsigned char**)b;
-    float *values=*(float**)(b+24);int i,j,n=*(int*)(b+8),written=0;
-    if(r<=1||n<0||n>4096||n>*(int*)(b+32)||!ops||!values)return 0;
-    for(i=0;i<n;i++) {
-        void *resource;const char *name;
-        if((*(unsigned short*)(ops+(size_t)i*8)&31)!=0)continue;
-        resource=g_decl(ops+(size_t)i*8);if(!resource)continue;
-        name=*(const char**)((unsigned char*)resource+8);
-        if(name&&!strcmp(name,parm)) {
-            for(j=0;j<4;j++) {
-                float *v=values+(size_t)i*4+j;
-                *v=strength?sh_map_render_fog_strength(*v,r):sh_map_render_fog_distance(*v,r);
-            }
-            written++;
-        }
-    }
-    return written;
-}
-
 /* Reads the blended environment's maxViewDistance after every environment source has been merged; the engine raises
  * the result to at least 256 and writes it to r_zfar. With Unlock View Distance on it returns the maximum and
- * stretches the block's fog by the same factor as the clip; off, it returns the engine's own read. */
+ * overwrites that one parm in the block; off, it returns the engine's own read. No other parm of the block is
+ * written, so the environment's fog reaches the renderer exactly as the engine blended it. */
 static float render_clip_value(void *block,void *decl,uintptr_t context)
 {
-    sh_map_render settings;int ready;float native,r;
+    sh_map_render settings;int ready;float native;
     if(!g_game_type||*g_game_type!=1||InterlockedCompareExchange(&g_faulted,0,0))
         return g_float(block,decl,context);
     AcquireSRWLockShared(&g_lock);ready=g_ready;settings=g_runtime;ReleaseSRWLockShared(&g_lock);
     if(!ready||!sh_map_render_unlocked(&settings))return g_float(block,decl,context);
     native=g_float(block,decl,context);
-    r=sh_map_render_fog_stretch(native);
     __try {
-        int i;
-        /* The renderer packs these parms into fogParms/fogParms2 from the parm state this block is applied to right
-         * after the blend (VK FUN_1417b3d70 / GL FUN_1417b5000), so the change lasts for this view's frame only. */
-        for(i=0;i<SH_RENDER_FOG_DISTANCE_COUNT;i++)
-            scale_literals(block,sh_map_render_fog_distance_parms[i],r,0);
-        for(i=0;i<SH_RENDER_FOG_STRENGTH_COUNT;i++)
-            scale_literals(block,sh_map_render_fog_strength_parms[i],r,1);
-        write_literals(block,"maxviewdistance",sh_map_render_distance(&settings));
+        write_literals(block,SH_RENDER_DISTANCE_PARM,sh_map_render_distance(&settings));
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         if(!InterlockedExchange(&g_faulted,1))backend_log("RENDER: environment override disabled after an engine exception");
         return native;

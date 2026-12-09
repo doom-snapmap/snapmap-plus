@@ -157,7 +157,7 @@ static void test_bridge(const char *d1)
 }
 
 static int stock_exists(void *ctx, const char *request) { (void)ctx; return sh_modstock_exists(request); }
-static const sh_mb_resolver RESOLVER = { NULL, NULL, stock_exists, NULL };
+static const sh_mb_resolver RESOLVER = { stock_exists, NULL };
 
 static const sh_mb_file *find(const sh_mb_bundle *b, const char *request)
 {
@@ -1383,7 +1383,8 @@ static void test_text_identity(const char *tmp)
 
     /* The water case: the whole program, its two text decls exported as LF
      * (the program decl without its final newline), its binaries byte for
-     * byte. Every file is the game's: eight surfaces, nothing carried. */
+     * byte. An author's folder holds no shader file (modauthor.h sh_ma_shader_file): the build leaves all eight
+     * out without a word. In a unit's composition every file is the game's: eight surfaces, nothing carried. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\text1", tmp);
     mt_write(dir, "mod.json", "{\"name\":\"Text identity\"}");
     r7_write_lf(dir, R7_TW_DECL, "{\r\n\tparms {\r\n\t\tstageSort sortTransSort\r\n\t}\r\n\thlsl_fp {\r\n\t\t#include \"water.inc\"\r\n\t}\r\n}", "");
@@ -1394,7 +1395,11 @@ static void test_text_identity(const char *tmp)
     r7_write_bytes(dir, R7_TW_PBIN, pbin);
     r7_write_bytes(dir, R7_TW_PVS, vs);
     r7_write_bytes(dir, R7_TW_PFS, fs);
-    CHECK(sh_mb_build(dir, "tident07", &RESOLVER, &b) && b.errors == 0);
+    CHECK(sh_mb_build(dir, "tident07", &RESOLVER, &b) && b.errors == 0 && b.warnings == 0);
+    if (b.errors) fprintf(stderr, "  shader files left out: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.file_count == 0 && b.stock_count == 0 && !b.edits);
+    sh_mb_free(&b);
+    CHECK(sh_mb_build_composition(dir, "tident07", &RESOLVER, &b) && b.errors == 0);
     if (b.errors) fprintf(stderr, "  text identity: %s\n", sh_mb_first_cause(&b));
     CHECK(b.file_count == 8 && b.stock_count == 8 && b.total_size == 0 && b.classes.surfaces == 8 && !b.edits);
     f = find(&b, R7_TW_PERM);
@@ -1427,13 +1432,15 @@ static void test_text_identity(const char *tmp)
     CHECK(f && !f->stock && f->edited && f->edit && strstr(f->edit, "\"set\"") != NULL);
     sh_mb_free(&b);
 
-    /* An edited permutation decl is decl text, not a binary: the refusal says
-     * what to do instead. */
+    /* An edited permutation decl is decl text, not a binary: a composition's refusal says
+     * what to do instead. In an author's folder it is a shader file like any other, left out. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\text4", tmp);
     mt_write(dir, "mod.json", "{\"name\":\"Text identity\"}");
     r7_write_lf(dir, R7_TW_PERM, "{\n\tpermutations {\n\t\tdefault AMD_VK_EXTENSIONS\n\t}\n\tstate {\n"
                                  "\t\tblend GL_ONE GL_SRC_ALPHA\n\t}\n}\n", "");
-    CHECK(!sh_mb_build(dir, "tident07", &RESOLVER, &b) && b.errors == 1);
+    CHECK(sh_mb_build(dir, "tident07", &RESOLVER, &b) && b.errors == 0 && b.file_count == 0);
+    sh_mb_free(&b);
+    CHECK(!sh_mb_build_composition(dir, "tident07", &RESOLVER, &b) && b.errors == 1);
     CHECK_CAUSE(b, "edits the game's render-program permutation " R7_TW_PERM);
     CHECK(!strstr(sh_mb_first_cause(&b), "a binary"));
     sh_mb_free(&b);
@@ -1690,22 +1697,34 @@ static void test_closure_texture_parms(const char *tmp)
     CHECK(!find(&b, "generated/image/k8/missing.bimage") && !find(&b, "decls/renderprogs/commented8.inc"));
     sh_mb_free(&b);
 
-    /* The game's include is never a mod's file to ship, changed or not. */
+    /* The game's include is never a mod's file to ship, changed or not: an author's folder that holds a changed
+     * copy builds as if it were not there (the closure still points at DOOM's), a composition that holds one is
+     * refused. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\parm2", tmp);
     mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tfx00000\"},\"name\":\"Texture parm test\"}");
     mt_write(dir, "decls\\ribbon\\a.decl", "{\r\n\tedit = {\r\n\t\tmaterial = \"k8/liquid\";\r\n\t}\r\n}\r\n");
     put_rel(dir, "native\\decls\\renderprogs\\slime8.inc", "float slime8( float x ) { return 0.0; }\r\n", 41);
-    CHECK(!sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors >= 1);
+    CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0 && b.warnings == 0);
+    if (b.errors) fprintf(stderr, "  changed include: %s\n", sh_mb_first_cause(&b));
+    f = find(&b, K8_INC);
+    CHECK(f && f->stock && f->absent && f->closure && f->stock_source && !strcmp(f->stock_source, K8_INC));
+    CHECK(b.stock_count == sizeof added / sizeof added[0] && b.file_count == b.stock_count + 1);
+    sh_mb_free(&b);
+    CHECK(!sh_mb_build_composition(dir, NULL, &RESOLVER, &b) && b.errors >= 1);
     CHECK_CAUSE(b, "may not ship: a shared render-program include");
     sh_mb_free(&b);
 
     /* The game's include unchanged is the game's own file: a pointer, as the campaign content's composition
-     * holds it once the closure above has brought it. */
+     * holds it once the closure above has brought it. An author's copy of it is left out like the changed one. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\parm3", tmp);
     mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tfx00000\"},\"name\":\"Texture parm test\"}");
     mt_write(dir, "decls\\ribbon\\a.decl", "{\r\n\tedit = {\r\n\t\tmaterial = \"k8/liquid\";\r\n\t}\r\n}\r\n");
     put_rel(dir, "native\\decls\\renderprogs\\slime8.inc", K8_INC_TEXT, sizeof K8_INC_TEXT - 1);
     CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0);
+    f = find(&b, K8_INC);
+    CHECK(f && f->stock && f->absent && f->closure);
+    sh_mb_free(&b);
+    CHECK(sh_mb_build_composition(dir, NULL, &RESOLVER, &b) && b.errors == 0);
     if (b.errors) fprintf(stderr, "  unchanged include: %s\n", sh_mb_first_cause(&b));
     f = find(&b, K8_INC);
     CHECK(f && f->stock && !f->absent && !f->closure && f->cls == SH_MB_CLASS_SURFACE && f->stock_source &&

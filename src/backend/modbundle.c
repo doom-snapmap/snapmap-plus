@@ -995,6 +995,9 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
      * only after it is found not to be a copy of installed content. */
     int defer = w->stock;
     int deferred = 0;
+    /* A mod carries no shader files (modauthor.h sh_ma_shader_file): the ones in an author's folder are not the
+     * mod's, whatever they hold, and DOOM's own are served. A unit's composition keeps the files it was made with. */
+    if (w->authored && sh_ma_shader_file(child)) { free(path_lower); return; }
     if (!path_lower) { mb_error(w->b, "out of memory"); return; }
     mb_lower(path_lower);
     if (w->outside) {
@@ -1265,6 +1268,27 @@ int mb_is_shadow(const sh_mb_bundle *b, const char *request)
            bsearch(&request, b->shadows, b->shadow_count, sizeof(char *), mb_str_cmp) != NULL;
 }
 
+/* The namespace `name` lies in when it is not this build's: its first "mods/<segment>/" component, when the
+ * segment is not the build's salt (`*len` its length); NULL for a name in the build's namespace or in none. Asked
+ * only of a name neither the build nor the game holds (a name the folder spells under an earlier salt is found in
+ * the build first, mb_resolve_one), so a game name is never judged by its spelling. */
+static const char *mb_foreign_name(const sh_mb_bundle *b, const char *name, size_t *len)
+{
+    const char *p, *seg, *end;
+    size_t n;
+    if (!b || !name) return NULL;
+    for (p = name; *p; p++)
+        if ((p == name || p[-1] == '/') && !_strnicmp(p, "mods/", 5)) break;
+    if (!*p) return NULL;
+    seg = p + 5;
+    end = strchr(seg, '/');
+    if (!end || end == seg) return NULL;
+    n = (size_t)(end - seg);
+    if (b->id[0] && strlen(b->id) == n && !_strnicmp(seg, b->id, n)) return NULL;
+    *len = n;
+    return seg;
+}
+
 /* 1 resolved, 0 absent, -1 cannot tell. */
 static int mb_resolve_one(sh_mb_bundle *b, const mb_req_index *own, const sh_mb_resolver *r,
                           const sh_mb_need *need)
@@ -1283,9 +1307,6 @@ static int mb_resolve_one(sh_mb_bundle *b, const mb_req_index *own, const sh_mb_
             }
         }
     }
-    if (!found && r && r->installed)
-        for (i = 0; i < n && !found; i++)
-            if (r->installed(r->installed_context, cand[i]) == 1) { b->needs.installed++; found = 1; }
     if (!found && (!r || !r->stock)) unknown = 1;
     else
         for (i = 0; i < n && !found; i++) {
@@ -2070,14 +2091,16 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         qsort(own.req, own.n, sizeof(char *), mb_req_cmp);
     }
 
-    /* Needs: own files, then installed bundles, then the game. */
+    /* Needs: the mod's own files, then the game's. A mod is whole in itself: nothing another mod holds settles a
+     * need, and a name in another mod's namespace is refused (mb_foreign_name). */
     for (i = 0; i < b->file_count; i++) {
         sh_mb_file *f = &b->files[i];
         mb_twin twin;
         memset(&twin, 0, sizeof twin);
         for (k = 0; k < f->need_count; k++) {
             int got = mb_resolve_one(b, &own, r, &f->needs[k]);
-            const char *also;
+            const char *also, *foreign;
+            size_t foreign_len = 0;
             b->needs.total++;
             if (got == 1) continue;
             b->needs.unresolved++;
@@ -2087,6 +2110,12 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
             /* Game text brought along for completeness: what it names and no
              * archive holds, the game already plays without. */
             if (f->closure) continue;
+            if (got == 0 && (foreign = mb_foreign_name(b, f->needs[k].name, &foreign_len)) != NULL) {
+                mb_error(b, "%s names %s %s, which this mod does not hold: mods/%.*s/ is not this mod's namespace, and "
+                         "a mod uses only its own files and DOOM's. Copy what it names into this mod and name the copy "
+                         "by its folder.", f->path, f->needs[k].type, f->needs[k].name, (int)foreign_len, foreign);
+                continue;
+            }
             /* Stock materials name virtual-texture source images that have no
              * standalone image resource, so an unresolved image is reported,
              * not refused. */
@@ -2474,6 +2503,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     w.r = resolver;
     w.outside = 0;
     w.editor_native = 0;
+    w.authored = !from_unit;
     mb_walk_top(&w);
     if (!out->errors) mb_map_rules(&w);
     if (!from_unit && effective && !out->errors) {

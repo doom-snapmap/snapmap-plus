@@ -95,9 +95,6 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     return 1;
 }
 
-size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
-{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context)
 {
@@ -1407,11 +1404,19 @@ static void choices(void)
 static int g_carry_answer;
 static int vr_carries(const char *salt, const char *name) { (void)salt; (void)name; return g_carry_answer; }
 
-static int g_notes;
+/* The rule's two sinks: g_notes counts both, g_moved and g_kept say which one heard the last line. */
+static int g_notes, g_moved, g_kept;
 static char g_note[1024];
-static void vr_notice(const char *text)
+static void vr_moved(const char *text)
 {
     g_notes++;
+    g_moved++;
+    strncpy_s(g_note, sizeof g_note, text, _TRUNCATE);
+}
+static void vr_kept(const char *text)
+{
+    g_notes++;
+    g_kept++;
     strncpy_s(g_note, sizeof g_note, text, _TRUNCATE);
 }
 
@@ -1446,7 +1451,7 @@ static void vr_open(const char *map, size_t map_len, int root_has_imp, int carri
     g_installed = g_vr;
     g_installed_count = 2;
     g_carry_answer = carries;
-    g_notes = 0;
+    g_notes = g_moved = g_kept = 0;
     g_note[0] = 0;
 }
 
@@ -1487,7 +1492,7 @@ static void version_rule(void)
     size_t sn = 0;
     char *saved;
     printf("-- the version rule: a pinned row and a local row of one salt merge when the installed version carries every placed name\n");
-    sh_modmanifest_set_notice(vr_notice);
+    sh_modmanifest_set_version_notices(vr_moved, vr_kept);
     sh_modmanifest_set_carries(vr_carries);
 
     /* The merge at a save: one local row naming every object, and S9. */
@@ -1496,6 +1501,7 @@ static void version_rule(void)
     CHECK(saved != NULL);
     CHECK(g_notes == 1 && !strcmp(g_note, "This map now uses the version of Eternal Demons you have installed for all 2 "
                                           "of its objects."));
+    CHECK(g_moved == 1 && g_kept == 0);   /* every object moved: the toast's sink, never the blocking notice's */
     if (saved) {
         CHECK(sh_modmanifest_read(saved, sn, &back, NULL) == 1 && !back.rows[0].pinned && back.rows[0].name_count == 2 &&
               !strcmp(back.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD));
@@ -1511,6 +1517,7 @@ static void version_rule(void)
     saved = sh_modmanifest_on_save(VR_MAP1, sizeof VR_MAP1 - 1, &sn);
     CHECK(saved != NULL);
     CHECK(g_notes == 1 && !strcmp(g_note, "This map now uses the version of Eternal Demons you have installed for its object."));
+    CHECK(g_moved == 1 && g_kept == 0);
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
 
     /* D23a: the installed version lacks an object the pinned row places: nothing merges; the notice says which. */
@@ -1520,6 +1527,7 @@ static void version_rule(void)
     CHECK(g_notes == 1 && !strcmp(g_note, "Eternal Demons was not moved to the version you have installed: the Imp is not "
                                           "in it. Objects placed from your version show in the editor only, until your "
                                           "version has the Imp again or you remove it from the map."));
+    CHECK(g_moved == 0 && g_kept == 1);   /* an object is missing: the blocking notice's sink, never the toast's */
     if (saved) {
         CHECK(sh_modmanifest_read(saved, sn, &back, NULL) == 2);
         CHECK(back.count == 2 && (back.rows[0].pinned != back.rows[1].pinned));   /* a pinned row and a local row */
@@ -1543,6 +1551,7 @@ static void version_rule(void)
     CHECK(sh_modmanifest_version_rule(NAMES2, 2) == 1);
     CHECK(g_notes == 1 && !strcmp(g_note, "This map now uses the version of Eternal Demons you have installed for all 2 "
                                           "of its objects."));
+    CHECK(g_moved == 1 && g_kept == 0);
     memset(&cur, 0, sizeof cur);
     CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].pinned && !strcmp(cur.rows[0].build, HASH_A) &&
           cur.rows[0].name_count == 2);
@@ -1551,6 +1560,7 @@ static void version_rule(void)
     vr_open(VR_MAP2, sizeof VR_MAP2 - 1, 0, 0);
     CHECK(sh_modmanifest_version_rule(NAMES2, 2) == 0 && g_notes == 1 &&
           !strncmp(g_note, "Eternal Demons was not moved to the version you have installed", 62));
+    CHECK(g_moved == 0 && g_kept == 1);
     memset(&cur, 0, sizeof cur);
     CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned);
     sh_modmanifest_list_free(&cur);
@@ -1565,7 +1575,7 @@ static void version_rule(void)
         sh_modmanifest_list_free(&back);
         HeapFree(GetProcessHeap(), 0, saved);
     }
-    sh_modmanifest_set_notice(NULL);
+    sh_modmanifest_set_version_notices(NULL, NULL);
     sh_modmanifest_reset();
     g_installed = NULL;
     g_installed_count = 0;

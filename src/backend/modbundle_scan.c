@@ -1762,6 +1762,21 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
     return 0;
 }
 
+int sh_mb_need_companions(const char *type, const char *name, char **out, int max)
+{
+    int k = 0;
+    if (!type || !name || !out || max <= 0) return 0;
+    if (!_stricmp(type, "swf")) {
+        /* generated/swf/<stem>.bswf and its atlas generated/swf/<stem>.bimage */
+        char *movie[SH_MB_NEED_REQUESTS];
+        int n = sh_mb_need_requests(type, name, movie, SH_MB_NEED_REQUESTS);
+        size_t m = n > 0 ? strlen(movie[0]) : 0;
+        if (m > 5 && !strcmp(movie[0] + m - 5, ".bswf") && (out[k] = sh_textf("%.*s.bimage", (int)(m - 5), movie[0])) != NULL) k++;
+        sh_mb_requests_free(movie, n);
+    }
+    return k;
+}
+
 void sh_mb_row_strings(const char *extra, sh_json_object *english)
 {
     sh_json_object root = {0}, strings = {0};

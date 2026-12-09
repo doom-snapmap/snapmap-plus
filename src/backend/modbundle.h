@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           29
+#define SH_MB_RULES           30
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -104,7 +104,7 @@ typedef struct sh_mb_classes {
 
 /* Where each need of a build was found. */
 typedef struct sh_mb_need_stats {
-    unsigned total, local, installed, stock, unresolved;
+    unsigned total, local, stock, unresolved;
 } sh_mb_need_stats;
 
 typedef struct sh_mb_bundle {
@@ -206,8 +206,6 @@ int sh_mb_text_same(const unsigned char *a, size_t an, const unsigned char *b, s
 typedef int (*sh_mb_exists_fn)(void *context, const char *request);
 
 typedef struct sh_mb_resolver {
-    sh_mb_exists_fn installed;   /* other installed bundles; may be NULL */
-    void *installed_context;
     sh_mb_exists_fn stock;       /* the player's installed game archives; may be NULL */
     void *stock_context;
 } sh_mb_resolver;
@@ -670,6 +668,10 @@ const char *sh_mb_decl_type(const char *folder, size_t folder_len);
 #define SH_MB_RENDER_INCLUDE "renderInclude"
 int  sh_mb_need_requests(const char *type, const char *name, char *out[], int max);
 void sh_mb_requests_free(char *out[], int count);
+/* The requests of the files that travel with what the need `type`/`name` reaches, whichever file meets the need:
+ * a movie (swf/<stem>.swf, generated/swf/<stem>.bswf) is drawn from its atlas generated/swf/<stem>.bimage, so the
+ * two are carried, reached and published together. Same output as sh_mb_need_requests; 0 for a need with none. */
+int  sh_mb_need_companions(const char *type, const char *name, char *out[], int max);
 
 /* The path or name with its first "mods/<salt>/" segment removed (any non-empty segment, so '-' in decl names
  * and '_' in md6 paths are both cut): the installed name a renamed copy most likely came from. Returns it

@@ -60,7 +60,11 @@ int  sh_ms_entry_usable(const sh_ms_entry *entry);
  * a nested folder's own name, or its salt, case-insensitively. */
 int  sh_ms_entry_matches(const sh_ms_entry *entry, const char *spec);
 
-/* List every mod folder of the store, sorted by name. A folder not built yet, refused, or a copy of a root salt
+/* The cause of a listed folder that is no mod and holds no file at any depth. */
+#define SH_MS_EMPTY_FOLDER "This folder is empty."
+
+/* List every mod folder of the store, sorted by name. A folder that is no mod and holds no file is listed too,
+ * refused with SH_MS_EMPTY_FOLDER (an organizing folder with a mod or any file in it is not). A folder not built yet, refused, or a copy of a root salt
  * is listed unloaded or refused with its cause. Returns 1 when the root could be read (an absent root is an
  * empty list). */
 int  sh_ms_enumerate(sh_ms_list *out);
@@ -268,8 +272,6 @@ typedef struct sh_ms_hit {
  * DEDUPE for raw files with equal hashes. Returns the status. */
 int  sh_ms_resolve_need(const sh_ms_list *list, const char *type, const char *name, sh_ms_hit *hit);
 
-/* sh_mb_exists_fn over a list: 1 when a usable bundle ships `request`. */
-int  sh_ms_request_exists(void *list, const char *request);
 
 /* Copy one file (wide long paths) through a temporary and a rename, never a
  * link; the copy is writable. Returns 1. */

@@ -173,7 +173,10 @@ off. The changelog renderer stays colourless.
 Before confirmation, the migration summary lists each mod it will update once.
 Settings and shared mod data appear separately. Cyan marks planned changes and
 grey marks zero counts. **Make vanilla** names each earlier map that will lose its
-mod content. A missing prefab dependency is reported separately.
+mod content. A missing prefab dependency is reported separately. An earlier
+item the migration cannot update is never dropped silently: **Kept as they
+are** counts them, and each is named with its folder and the reason it was
+kept, however many there are.
 
 ## Layout contract
 
@@ -338,6 +341,16 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    `.build/manifest.json` and moves generated serving and content caches
    outside `mods/`. If an earlier build removed a stock file that the author
    included, the installer restores it from DOOM when its recorded hash matches.
+   A file an earlier build recorded as DOOM's own bytes under another path (a
+   model, an animation or a skeleton the author kept at a path of their own) is
+   not carried: the mod's text names DOOM's file instead. A file the mod added
+   at one of DOOM's global paths moves to the folder for its kind (a decl of any
+   type, an image, a model, a skinned mesh, a skeleton, an animation, a movie
+   and its atlas, a mesh's collision models). A file of a kind with no mod
+   folder, and a file at a path DOOM never reads, is kept beside the mod under
+   `.unused/`, which a build never enters, and the summary says so: the mod
+   builds as it worked, and nothing the author had is lost. Shader files stay where they are; a build ignores
+   them.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.

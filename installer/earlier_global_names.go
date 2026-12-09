@@ -17,7 +17,14 @@ type earlierGlobalNames struct {
 	files map[string]earlierGlobalName
 	names map[string]map[string]earlierGlobalName
 	kinds map[string]string
+	// Requests the earlier build filled with DOOM's own bytes under another name: the migrated mod carries no file.
+	dropped map[string]bool
+	// Requests DOOM does not hold and no mod folder serves: the file is kept beside the mod, outside it.
+	unused map[string]bool
 }
+
+// A folder whose name starts with a dot is not part of a mod (modbundle.c mb_walk_top).
+const earlierUnusedFolder = ".unused/"
 
 // An opaque file can keep its bytes only when it embeds none of the original names that need moving.
 func (g earlierGlobalNames) opaqueFile(data []byte) error {
@@ -78,6 +85,82 @@ type earlierProvided struct {
 	Stock    json.RawMessage
 }
 
+// DOOM's own request a build row points at, or "" for a file of the mod's own.
+func (f earlierProvided) stockSource() string {
+	var stock struct{ Source string }
+	if len(f.Stock) == 0 || json.Unmarshal(f.Stock, &stock) != nil {
+		return ""
+	}
+	return strings.ToLower(stock.Source)
+}
+
+// A render program's files. The build ignores them wherever a mod keeps them: DOOM's own shaders are always served.
+func earlierShaderRequest(request string) bool {
+	for _, root := range []string{"decls/renderprogs/", "generated/decls/renderprog/", "generated/renderprogs/", "generated/spirv/"} {
+		if strings.HasPrefix(request, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// How a file at one of DOOM's global requests is named, and where a mod of today keeps a file of that kind.
+// class tells two requests of one kind apart from requests of different kinds; kind is "" for a file found by
+// its path alone (a mesh's collision models, a movie's atlas).
+type earlierAddedShape struct{ class, kind, name, file, reference, engine string }
+
+func earlierAddedShapeOf(salt, request string) (earlierAddedShape, bool) {
+	if rest, ok := strings.CutPrefix(request, "generated/decls/"); ok && strings.HasSuffix(rest, ".decl") {
+		kind, name, ok := strings.Cut(strings.TrimSuffix(rest, ".decl"), "/")
+		if !ok || name == "" {
+			return earlierAddedShape{}, false
+		}
+		folder := earlierDecls[kind]
+		if folder == "" {
+			folder = "decls/" + kind
+		}
+		return earlierAddedShape{"decl/" + kind, kind, name, folder + "/" + name + ".decl", folder + "/" + name, "mods/" + salt + "/" + name}, true
+	}
+	for _, row := range earlierAssetTypes {
+		rest, ok := strings.CutPrefix(request, row.root)
+		if !ok || rest == "" || path.Ext(request) != row.extension {
+			continue
+		}
+		stem := strings.TrimSuffix(rest, row.extension)
+		s := earlierAddedShape{class: row.root + "*" + row.extension, file: row.folder + "/" + rest}
+		own := "mods/" + salt + "/" + stem
+		switch {
+		case row.folder == "images":
+			s.kind, s.name, s.reference, s.engine = "image", stem, "images/"+stem, own
+		case row.extension == ".bmd6model":
+			s.kind, s.name, s.reference, s.engine = "basemodel", "md6/"+stem+".md6mesh", "meshes/"+stem+".md6mesh", "md6/"+own+".md6mesh"
+		case row.extension == ".bmd6skl":
+			s.kind, s.name, s.reference, s.engine = "skeleton", "md6/"+stem+".md6skl", "meshes/"+stem+".md6skl", "md6/"+own+".md6skl"
+		case row.folder == "animations":
+			s.kind, s.name, s.reference, s.engine = "anim", "md6/"+stem+".md6anim", "animations/"+stem+".md6anim", "md6/"+own+".md6anim"
+		case row.root == "cooked/model/":
+			s.kind, s.name, s.reference, s.engine = "model", stem, "meshes/"+stem, own
+		case row.extension == ".bswf":
+			s.kind, s.name, s.reference, s.engine = "swf", "swf/"+stem+".swf", "movies/"+stem+".swf", "swf/"+own+".swf"
+		case row.folder == "collision" || row.folder == "movies":
+		default:
+			// An atlas, a discrete or particle model, a virtual texture and a render program are named by rules
+			// this translation does not hold.
+			return earlierAddedShape{}, false
+		}
+		return s, true
+	}
+	return earlierAddedShape{}, false
+}
+
+// One of DOOM's names as a mod of today writes it.
+func earlierStockSpelling(name string) string {
+	if earlierAuthorPrefix.MatchString(name) {
+		return "native:" + name
+	}
+	return name
+}
+
 func (p *earlierPins) globalNames(b *earlierBundle, work string) (earlierGlobalNames, error) {
 	var g earlierGlobalNames
 	var doc struct {
@@ -115,8 +198,6 @@ func (p *earlierPins) sourceGlobalNames(id, work string, requests []string) (ear
 		case strings.HasPrefix(req, "generated/basemodel/md6/") && strings.HasSuffix(req, ".bmd6model"):
 			f.Provides.Type = "baseModel"
 			f.Provides.Name = strings.TrimSuffix(strings.TrimPrefix(req, "generated/basemodel/"), ".bmd6model") + ".md6mesh"
-		default:
-			continue
 		}
 		files = append(files, f)
 	}
@@ -187,49 +268,59 @@ func (p *earlierPins) classifiedNames(id, build, work string, files []earlierPro
 	for _, f := range files {
 		request := strings.ToLower(f.Request)
 		known, checked := found[request]
-		if !checked || known {
+		if !checked || known || earlierShaderRequest(request) {
 			continue
 		}
 		kind, name := strings.ToLower(f.Provides.Type), strings.ToLower(f.Provides.Name)
-		if !earlierKey.MatchString(kind) || !pinRelative(name) || strings.HasPrefix(name, "mods/") || strings.Contains(name, "/mods/") {
+		recorded := f.Provides.Type != ""
+		if recorded && (!earlierKey.MatchString(kind) || !pinRelative(name) || strings.HasPrefix(name, "mods/") || strings.Contains(name, "/mods/")) {
 			return g, fmt.Errorf("unowned earlier addition %s", f.Request)
 		}
-		var expected, folder, ext string
-		stem := name
-		engine := "mods/" + salt + "/" + name
-		switch {
-		case strings.HasPrefix(request, "generated/decls/") && (kind == "sound" || kind == "renderprog"):
-			ui.Warn("Keeping added global %s %s under native/%s.", kind, name, request)
-			continue
-		case strings.HasPrefix(request, "generated/decls/"):
-			expected = "generated/decls/" + kind + "/" + name + ".decl"
-			folder = earlierDecls[kind]
-			if folder == "" {
-				folder = "decls/" + kind
+		shape, shaped := earlierAddedShapeOf(salt, request)
+		if source := f.stockSource(); source != "" {
+			// The earlier build found DOOM's own bytes here: DOOM's file under another name. The migrated mod names
+			// DOOM's file and carries nothing.
+			if g.dropped == nil {
+				g.dropped = map[string]bool{}
 			}
-			ext = ".decl"
-		case kind == "image":
-			expected = "generated/image/" + name + ".bimage"
-			folder = "images"
-			ext = ".bimage"
-		case kind == "basemodel" && strings.HasPrefix(name, "md6/") && strings.HasSuffix(name, ".md6mesh"):
-			stem = strings.TrimSuffix(strings.TrimPrefix(name, "md6/"), ".md6mesh")
-			expected = "generated/basemodel/md6/" + stem + ".bmd6model"
-			folder, ext = "meshes", ".bmd6model"
-			engine = "md6/mods/" + salt + "/" + stem + ".md6mesh"
-		default:
-			return g, fmt.Errorf("%w (%s from %s)", errUntranslatableEarlierAsset, f.Provides.Type, f.Request)
+			g.dropped[request] = true
+			stock, ok := earlierAddedShapeOf(salt, source)
+			if !shaped || !ok || shape.kind == "" || stock.class != shape.class {
+				continue
+			}
+			alias := earlierGlobalName{shape.kind, shape.name, "", earlierStockSpelling(stock.name), stock.name, build}
+			if err := g.add(alias); err != nil {
+				return g, err
+			}
+			g.files[request] = alias
+			continue
 		}
-		if request != expected || !pinRelative(stem) {
+		if shaped && strings.HasPrefix(shape.class, "decl/") && (shape.kind == "sound" || shape.kind == "renderprog") {
+			ui.Warn("Keeping added global %s %s under native/%s.", shape.kind, shape.name, request)
+			continue
+		}
+		if !shaped {
+			if g.unused == nil {
+				g.unused = map[string]bool{}
+			}
+			g.unused[request] = true
+			continue
+		}
+		// A build record names what it found; the request alone names it the same way.
+		if recorded && kind == shape.kind && name != shape.name && (kind == "image" || kind == "basemodel" || strings.HasPrefix(shape.class, "decl/")) {
 			return g, fmt.Errorf("the request and typed provider disagree for %s", f.Request)
 		}
-		ref := folder + "/" + stem
-		add := earlierGlobalName{kind, name, ref + ext, ref, engine, build}
-		if kind == "basemodel" {
-			add.reference += ".md6mesh"
+		if recorded && strings.HasPrefix(shape.class, "decl/") && kind != shape.kind {
+			return g, fmt.Errorf("the request and typed provider disagree for %s", f.Request)
 		}
-		if err := g.add(add); err != nil {
-			return g, err
+		add := earlierGlobalName{shape.kind, shape.name, shape.file, shape.reference, shape.engine, build}
+		if shape.kind != "" {
+			if err := g.add(add); err != nil {
+				return g, err
+			}
+		} else if g.files == nil {
+			g.files = map[string]earlierGlobalName{}
+			g.names = map[string]map[string]earlierGlobalName{}
 		}
 		g.files[request] = add
 	}
@@ -256,6 +347,10 @@ func (g earlierGlobalNames) at(name, kind string) (earlierGlobalName, string, bo
 			n = strings.TrimSuffix(n, suffix)
 		}
 	}
+	if kind == "model" && isEarlierModelExt(path.Ext(n)) {
+		suffix = path.Ext(n)
+		n = strings.TrimSuffix(n, suffix)
+	}
 	f, ok := g.names[n][kind]
 	return f, suffix, ok
 }
@@ -274,6 +369,11 @@ func (g earlierGlobalNames) singleMatch(name string) (earlierGlobalName, string,
 			if f, ok := kinds["image"]; ok {
 				return f, ext, true
 			}
+		}
+	case ".lwo", ".ase", ".obj", ".bmodel":
+		// Only a model is written with a model's extension.
+		if f, ok := g.names[strings.TrimSuffix(n, ext)]["model"]; ok {
+			return f, ext, true
 		}
 	}
 	return earlierGlobalName{}, "", false

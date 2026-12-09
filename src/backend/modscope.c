@@ -20,6 +20,7 @@
 #include "config.h"
 #include "modsound.h"
 #include "modlobby.h"
+#include "strids.h"
 #include "script/script_runtime.h"
 #endif
 
@@ -31,6 +32,7 @@
 /* ------------------------------------------------------------------ state */
 
 static volatile LONG g_gen = 1;
+static volatile LONG g_map_session = 1;
 static sh_modscope_engine g_engine;
 static int g_engine_bound;
 
@@ -230,6 +232,7 @@ static void ms_defaults(sh_modscope_engine *e)
     e->undo_pending = sh_editor_delete_native_pending;
     e->launch_preload = sh_modserve_launch_preload;
     e->lobby_state = sh_modlobby_scope_state;
+    e->label = sh_strids_label;
 #endif
 }
 
@@ -272,6 +275,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
         if (engine->script_mods) g_engine.script_mods = engine->script_mods;
         if (engine->restart_banks) g_engine.restart_banks = engine->restart_banks;
         if (engine->lobby_state) g_engine.lobby_state = engine->lobby_state;
+        if (engine->label) g_engine.label = engine->label;
     }
     g_engine_bound = 1;
     /* The map scope: what the open map lists, and the build a row using its mod map-wide names. */
@@ -311,6 +315,13 @@ void sh_modscope_mark_modified(const char *label)
 }
 
 unsigned sh_modscope_generation(void) { return (unsigned)g_gen; }
+unsigned sh_modscope_map_session(void) { return (unsigned)g_map_session; }
+/* The scope lets go of the map it held (the editor left it, a launched Play ended, a launch was refused). */
+static void ms_map_closed(void)
+{
+    InterlockedIncrement(&g_map_session);
+    sh_modmanifest_current_close();
+}
 void sh_modscope_note_changed(void) { InterlockedIncrement(&g_gen); }
 
 void sh_modscope_set_key(char *(*action)(const char *arg), char *(*status)(void))
@@ -811,6 +822,14 @@ void sh_modscope_prefab_finished(void)
     const sh_modscope_engine *e = sh_modscope_engine_get();
     int actors = sh_modserve_actor_prefab_pending();
     if (!actors && !sh_modserve_prefab_pending()) return;
+    {
+        /* Place in map listed its paste's builds in place of the map's (modserve.h sh_modserve_scope_prefab_keep).
+         * The map's listing is set again before the live one is computed, so a mod the map pins is read from its
+         * pinned units and the version rule says when the placed object moved it; a cancelled paste leaves the map
+         * on the version it had. During a Play or a load the listing is that one's and stays. */
+        char cause[200];
+        (void)sh_modserve_scope_prefab_restore(sh_modscope_on_main() && !sh_modscope_busy(cause, sizeof cause));
+    }
     (void)sh_modscope_refresh("prefab placement");
     (void)sh_modserve_prefab_files(NULL, 0);
     if (actors && e->finish_prefab_actors) {
@@ -841,7 +860,9 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     if (when == SH_MODSERVE_AT_LOAD) {
         InterlockedExchange(&g_scope_rescan_owed, 0);
         (void)sh_modserve_prefab_files(NULL, 0);
+        (void)sh_modserve_scope_prefab_restore(0);      /* another map: the listing a paste replaced was the last one's */
         InterlockedIncrement(&g_gen);
+        InterlockedIncrement(&g_map_session);
         InterlockedExchange(&g_placed_reset, 1);
     }
     if (!sh_modserve_scope_enabled()) return;
@@ -1002,7 +1023,7 @@ int sh_modscope_launch_refused(const char *why)
         changed = ms_listing_live();
         ms_scope_log("scope: %s was refused; nothing was launched, so the editor map's rows are declared again", at);
     } else {
-        sh_modmanifest_current_close();
+        ms_map_closed();
         ms_settings_close();
         InterlockedExchange(&g_scope_editor, 0);
         changed = ms_listing_set(NULL, NULL, 0, 0);
@@ -1053,7 +1074,7 @@ static void ms_scope_tick(int editor_map)
             InterlockedExchange(&g_scope_editor, 0);
             InterlockedExchange(&g_placed_reset, 1);
             InterlockedIncrement(&g_gen);
-            sh_modmanifest_current_close();
+            ms_map_closed();
             ms_settings_close();
             if (ms_listing_set(NULL, NULL, 0, 0) > 0) {
                 ms_scope_log("scope: the editor left the map; its mods' rows, shadows and requirements are withdrawn");
@@ -1067,7 +1088,7 @@ static void ms_scope_tick(int editor_map)
                 int cleared, moved, was_play;
                 InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
                 InterlockedExchange(&g_launch_lobby, 0);
-                sh_modmanifest_current_close();
+                ms_map_closed();
                 ms_settings_close();
                 cleared = ms_listing_set(NULL, NULL, 0, 0) > 0;
                 was_play = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR;

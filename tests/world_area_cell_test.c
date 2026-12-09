@@ -1,6 +1,7 @@
 /* The world-area cell size redirect on scratch code, never game bytes. */
 #include "../src/backend/world_area_cell.c"
 #include <assert.h>
+#include <stdarg.h>
 #include "image_sites.h"
 
 static char last_log[512];
@@ -8,6 +9,9 @@ static int adaptive=-1,count_ok=1,map_n;
 static sh_render_cell_choice next_choice;
 static void *editor_map;
 void backend_log(const char *message){strncpy_s(last_log,sizeof last_log,message,_TRUNCATE);}
+static char console_line[512];static int console_lines;
+void sh_printf(const char *fmt,...)
+{va_list ap;va_start(ap,fmt);vsnprintf(console_line,sizeof console_line,fmt,ap);va_end(ap);console_lines++;}
 void sh_grid_native_set_adaptive_cells(int live){adaptive=live;}
 int sh_grid_native_render_cell(void *map,sh_render_cell_choice *out)
 {(void)map;if(!count_ok)return 0;*out=next_choice;return 1;}
@@ -111,6 +115,8 @@ static int synthetic(void)
     {int i;for(i=0;i<61;++i)sh_world_area_cell_editor_tick();}
     assert(toasts==1&&strstr(toast_text,"This map needs 9100 world areas and Play loads at most 8192"));
     assert(strstr(toast_text,"Make the map smaller before choosing Play."));
+    /* The same sentence is a console line under the toast's title. */
+    assert(console_lines==1&&!strncmp(console_line,"Map Too Large: This map needs 9100 world areas",46));
     {int i;for(i=0;i<200;++i)sh_world_area_cell_editor_tick();}
     assert(toasts==1);
     *(int*)(map+0x758)=4;

@@ -795,7 +795,7 @@ static int has_need(const sh_mb_file *f, const char *type, const char *name)
 
 static void build_expect(int ok, const char *cause_part)
 {
-    static const sh_mb_resolver resolver = { NULL, NULL, NULL, NULL };
+    static const sh_mb_resolver resolver = { NULL, NULL };
     sh_mb_bundle b;
     int r = sh_mb_build(g_dir, SALT, &resolver, &b);
     CHECK(r == ok);
@@ -808,7 +808,7 @@ static void build_expect(int ok, const char *cause_part)
 
 static void test_builder(void)
 {
-    static const sh_mb_resolver resolver = { NULL, NULL, NULL, NULL };
+    static const sh_mb_resolver resolver = { NULL, NULL };
     char tmp[MAX_PATH], cause[HO_TEXT], t[64], n[512];
     const sh_mb_file *f;
     sh_mb_bundle b;
@@ -947,7 +947,7 @@ static void test_builder(void)
 static int any_stock(void *ctx, const char *request) { (void)ctx; return strstr(request, "/mods/") == NULL; }
 static void test_fixture(const char *folder)
 {
-    static const sh_mb_resolver resolver = { NULL, NULL, any_stock, NULL };
+    static const sh_mb_resolver resolver = { any_stock, NULL };
     sh_mb_bundle b;
     size_t i, k, banks = 0, sounds = 0;
     int ok = sh_mb_build(folder, NULL, &resolver, &b);

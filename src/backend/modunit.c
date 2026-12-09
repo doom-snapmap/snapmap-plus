@@ -438,6 +438,13 @@ static void uw_needs(uw *w, const sh_mb_file *f)
         char *req[SH_MB_NEED_REQUESTS];
         int n = sh_mb_need_requests(f->needs[k].type, f->needs[k].name, req, SH_MB_NEED_REQUESTS), r, inside = 0;
         for (r = 0; r < n; r++) inside |= uw_reach_request(w, req[r]);
+        {
+            /* what travels with it, wherever the need itself is met: a movie's atlas (sh_mb_need_companions) */
+            char *with[SH_MB_NEED_REQUESTS];
+            int wn = sh_mb_need_companions(f->needs[k].type, f->needs[k].name, with, SH_MB_NEED_REQUESTS);
+            for (r = 0; r < wn; r++) (void)uw_reach_request(w, with[r]);
+            sh_mb_requests_free(with, wn);
+        }
         if (!w->registry || _stricmp(f->needs[k].type, "entityDef"))
             uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
         if (!inside) {
@@ -1575,6 +1582,10 @@ static void uw_visit(uw *w, size_t i)
         char *req[SH_MB_NEED_REQUESTS];
         int n = sh_mb_need_requests(need->type, need->name, req, SH_MB_NEED_REQUESTS);
         uw_need_outside(w, need, req, n);
+        sh_mb_requests_free(req, n);
+        /* a need met by one of DOOM's files takes that file's companions from DOOM too */
+        n = sh_mb_need_companions(need->type, need->name, req, SH_MB_NEED_REQUESTS);
+        for (int r = 0; r < n && !w->fail; r++) uw_need_outside(w, need, &req[r], 1);
         sh_mb_requests_free(req, n);
     }
     if (f->stock || f->absent || w->fail) return;

@@ -54,7 +54,7 @@ cases.forEach(c => {
 
 /* The listed steps are in the cases. */
 ['a mod\'s object placed, before any save', 'the last object of a saved mod deleted, before the next save',
- 'that delete undone', 'a mod reached only through another mod\'s object', 'a mod used by the whole map (Use in this map)',
+ 'that delete undone', 'another mod\'s object placed and the first mod\'s deleted: each mod is in the map for its own objects alone', 'a mod used by the whole map (Use in this map)',
  'a published map\'s content, the installed folder of the mod alongside', 'Update to the installed version',
  'a stock object placed that a mod of editor tweaks changes', 'Remove from map of the mod used by the whole map',
  'a downloaded map\'s content of a mod the player has installed too',

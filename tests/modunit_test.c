@@ -30,7 +30,7 @@ static int game_exists(void *ctx, const char *request)
     return strstr(request, "mods/") ? 0 : 1;
 }
 
-static const sh_mb_resolver g_game = { NULL, NULL, game_exists, NULL };
+static const sh_mb_resolver g_game = { game_exists, NULL };
 
 /* The unit environment's game: the same answer with a fixed hash. */
 static int game_where(void *ctx, const char *request, char sha[SH_MB_HASH_HEX + 1], char *source, size_t cap)
@@ -293,6 +293,38 @@ static void test_closure(const char *top)
         char *why = NULL;
         CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/nothing", &(sh_unit_env){ game_where, NULL }, &u, &why) && why && u.absent_root);
         free(why);
+    }
+    sh_mb_free(&b);
+}
+
+/* A movie and its atlas are one thing: the unit of an object whose decl names swf/<stem>.swf keeps
+ * generated/swf/<stem>.bswf and generated/swf/<stem>.bimage together, and no other movie's. */
+static void test_movie_pair(const char *top)
+{
+    char folder[MAX_PATH];
+    sh_mb_bundle b;
+    sh_unit u;
+    printf("-- a movie's atlas travels with the movie: both are in the unit of the object that names the movie\n");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\movie-pair", top);
+    write_modjson(folder);
+    mt_write(folder, "entities\\sign.decl",
+             "{\n\tinherit = \"snapmaps/props/crate\";\n\tedit = {\n\t\tguiFile = \"swf/mods/" SALT "/sign.swf\";\n\t}\n}\n");
+    mt_write(folder, "entities\\plain.decl", "{\n\tinherit = \"snapmaps/props/crate\";\n}\n");
+    put_binary(folder, "movies\\sign.bswf", NULL, 300, 5);
+    put_binary(folder, "movies\\sign.bimage", NULL, 900, 6);
+    put_binary(folder, "movies\\other.bswf", NULL, 310, 7);
+    put_binary(folder, "movies\\other.bimage", NULL, 910, 8);
+    if (!build(folder, &b)) return;
+    if (unit(&b, folder, "mods/" SALT "/sign", &u)) {
+        CHECK(kept(&b, &u, "entities/sign.decl") == 1);
+        CHECK(kept(&b, &u, "movies/sign.bswf") == 1 && kept(&b, &u, "movies/sign.bimage") == 1);
+        CHECK(kept(&b, &u, "movies/other.bswf") == 0 && kept(&b, &u, "movies/other.bimage") == 0);
+        CHECK(u.files == 3);
+        sh_unit_free(&u);
+    }
+    if (unit(&b, folder, "mods/" SALT "/plain", &u)) {
+        CHECK(kept(&b, &u, "movies/sign.bswf") == 0 && kept(&b, &u, "movies/sign.bimage") == 0 && u.files == 1);
+        sh_unit_free(&u);
     }
     sh_mb_free(&b);
 }
@@ -1898,6 +1930,7 @@ int main(void)
     test_keys();
     test_editor_source(top);
     test_closure(top);
+    test_movie_pair(top);
     test_identity(top);
     test_proof(top);
     test_registry_edits(top);

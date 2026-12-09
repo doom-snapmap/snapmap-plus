@@ -110,7 +110,8 @@ $tests = @(
     @{ name = "modscene_place_test"; src = 'modscene_place_test.c ..\src\backend\modscene_place.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING /DSH_MODSCENE_PLACE_PURE'; arg = "" }
     @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\backend\prefab_grab.c ..\src\backend\entity_bounds.c ..\src\backend\mp_json.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_placed_names_test"; src = 'editor_placed_names_test.c ..\src\backend\editor_placed_names.c ..\src\backend\editor_undo.c'; defs = '/DSH_EDITOR_UNDO_TESTING'; arg = "" }
-    @{ name = "snapstack_pair_test"; src = 'snapstack_pair_test.c'; defs = '/Gy'; arg = "" }
+    @{ name = "snapstack_pair_test"; src = 'snapstack_pair_test.c ..\src\backend\editor_toast.c'; defs = '/Gy'; arg = "" }
+    @{ name = "editor_toast_test"; src = 'editor_toast_test.c ..\src\backend\editor_toast.c'; arg = "" }
     @{ name = "crash_report_test"; src = 'crash_report_test.c ..\src\fault_shield\shield_module.c ..\src\fault_shield\crash_record_format.c ..\src\backend\config_json.c'; arg = "" }
     @{ name = "recovery_dialog_test"; src = 'recovery_dialog_test.c'; defs = '/Gy'; arg = "" }
     @{ name = "shield_format_test"; src = 'shield_format_test.c ..\src\fault_shield\fault_record.c ..\src\common\log_rotate.c'; arg = "" }
@@ -404,7 +405,7 @@ $tests += @{ name = "modlobby_sites_test"; src = 'modlobby_sites_test.c ..\src\b
 # The published-map gates' and the publish hooks' bind checks (modpub_sites.c, the functions the DLL runs) on each image.
 $tests += @{ name = "modpub_sites_test"; src = 'modpub_sites_test.c ..\src\backend\modpub_sites.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # The bind sites of the boot pacing, object entry, world-area cell, placement and map payload repairs, checked by the product's own functions on each image.
-$tests += @{ name = "world_area_cell_test"; src = 'world_area_cell_test.c ..\src\backend\grid_room_areas.c ..\src\backend\patch.c ..\src\backend\hook.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_PATCH_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
+$tests += @{ name = "world_area_cell_test"; src = 'world_area_cell_test.c ..\src\backend\editor_toast.c ..\src\backend\grid_room_areas.c ..\src\backend\patch.c ..\src\backend\hook.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_PATCH_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 $tests += @{ name = "object_entry_test"; src = 'object_entry_test.c ..\src\backend\patch.c ..\src\backend\hook.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_PATCH_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 $tests += @{ name = "place_anywhere_test"; src = 'place_anywhere_test.c ..\src\backend\patch.c ..\src\backend\hook.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_PATCH_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 $tests += @{ name = "boot_pacing_test"; serial = $true; src = 'boot_pacing_test.c ..\src\backend\patch.c ..\src\backend\hook.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_PATCH_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }

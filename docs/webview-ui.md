@@ -157,7 +157,11 @@ The tree keeps the real asset type and path on each visible leaf, including soun
 Favorites. The inspector uses that pair for the image preview and dimensions, sound
 audition and bank, or geometry and collision details. **Apply to selection** names
 the target and explains any class restriction. **Place in map** lists the available
-entity variants and becomes the primary action when Apply is unavailable.
+entity variants and becomes the primary action when Apply is unavailable. A variant
+that needs saying what it makes carries one muted line under its title in the
+**Create as** list (`AB_NEW` `why`: a material's Blocking volume and Projected decal).
+An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
+so the last control's options are never cut off at the pane's edge.
 Material placement shares the inspector's Custom Material or Virtual Mapping
 choice, tiling and bloom settings. Entity defs set the Entity State **Inherit**
 field through its ordinary save path. **Copy & reference** holds the path and
@@ -542,7 +546,10 @@ the session, holding the organizing folders of `mods\` first (their own caret ro
 at the top. Inside a group the rows are sorted by display name without case, then by folder. A closed group
 with a mod that needs attention shows the triangle on its row; a filter, the attention filter and
 selecting a mod inside open it. Each row is one status glyph, the mod's name and its size (a mod has no
-version). The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
+version). A folder refused before anything was built (`state` `attention` with `files` and `size` both 0:
+an earlier format, an unreadable `mod.json`, a first build that failed) carries no built file, so its row
+and its details say "Not built" (`mods_tab.js` `unbuilt`), never "0 B" or "0 files (0 B)", which would
+call a folder with files in it empty. The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
 the cause), else the map glyph when the open map uses it (its state is In this map, below; the hover
 adds the state's words), else a green check (`ready`; hover "Ready to use."). Arrows, Home and End move
 the selection over the rows shown.
@@ -556,7 +563,7 @@ row's glyph, the This map window and the Prefabs tab (`mods_tab.js` `mapState`, 
 
 **What it reads.** The document's `map.mods` are exactly the rows the open map's save would write now
 (`modui.c` `mu_map_build` over `sh_modmanifest_rows_for` with the live placed names): each mod whose
-objects are placed, a mod reached only through another mod's objects' needs, a row that uses its mod
+objects are placed, a row that uses its mod
 map-wide (Use in this map: its roots hold `map`), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
 mod alongside in the editor overlay, and a row kept for placed objects whose mod is not installed. A mod
 of editor tweaks only is never a row, and the Snapmap+ entry of a map that uses Snapmap+'s own features
@@ -579,7 +586,11 @@ a downloaded map's content beside the installed folder of its mod, Remove from m
 | "Not in this map" | the save writes no row of it | "Place its objects from the Toybox; the map then carries their pieces." for a mod with Toybox rows, modules or demons it lists for encounters; else "It has nothing to place, so a map uses it as a whole." | Use in this map (`mapAddMod`) only for a mod with nothing to place; disabled, with the cause as its hover, while the mod needs attention |
 | "In this map: 2 objects placed (Tyrant and Arachnotron)" | its row names placed objects (`objects`, as the Toybox names them) | "The map carries these objects' pieces." | Remove from map |
 | "In this map: the whole map uses it" (", and 2 objects placed (...)" when some are placed too) | its row names the map root (`usesMap`) | "The map carries what the mod changes in the whole map." | Remove from map |
-| "In this map: needed by other objects in the map" | only another mod's objects reach it | "The map carries the pieces those objects need; it goes when they go." | none |
+| "In this map: listed, with nothing of it placed" | a row an earlier save left: the map places nothing of it, does not use it as a whole and has none of its map rules on | "An earlier save listed it. The next save drops it, or remove it now." | Remove from map |
+
+A mod is in a map for what the map places of it, for **Use in this map** or for a map rule, and for nothing else:
+a mod's files need only its own files and DOOM's, so no mod is in a map because of another mod, and every mod in
+the map has **Remove from map**.
 
 A pinned row adds "The map holds its own published copy of this mod."; a row whose installed version is
 another adds the backend's "This map uses another version of X than the one you have." with **Update**
@@ -607,7 +618,16 @@ merged and it is never attention. Then a meta line (Author, Toybox rows, Runs sc
 the description, and the folder (`data-section="files"`: "In its folder N files, SIZE" and the folder path
 in Consolas). The hero's foot holds the mod's actions: Publish to the Workshop or Publish update
 (`modsPublishBtn`, a ready mod), Browse files (`modsFilesBtn`, `folder-tree`), Open folder (`openFolder`
-with the row's `key`) and, apart on the right, Uninstall (`modsUninstallBtn`, a quiet danger button). Then the
+with the row's `key`) and, apart on the right, Uninstall (`modsUninstallBtn`, a quiet danger button). A mod
+that needs attention keeps Browse files and Open folder, and its third action reads **Remove from computer**
+(the same button and the same dry run, muted with no danger hue, `mods-remove-folder`); its confirmation is
+headed "Remove <name> from this computer?", its two notes say "Removes the folder from this computer." and
+end "Removing it:" (never "the mod" or "Uninstalling:": nothing is installed), and its button says Remove from
+computer; its progress line reads "Removing the folder..." and its result "Removed <name> from this computer.
+Its folder was moved to the Recycle Bin..." (the backend's rule is the entry's `loaded`). So a folder Snapmap+
+cannot build can always be opened or sent to the Recycle Bin from the tab. A folder under `mods\` that is
+no mod and holds no file at any depth is listed the same way with the cause "This folder is empty."
+(`modlibrary.h` `SH_MS_EMPTY_FOLDER`). Then the
 This map card (above), and the cards, each an `st-card` with an icon and its `data-section`:
 
 - **What it adds**: its Toybox rows by name (`editorRowNames`), or "Adds no Toybox rows.".
@@ -628,7 +648,8 @@ This map card (above), and the cards, each an `st-card` with an icon and its `da
   makes a mod need attention. **Not carried by a published map** lists what a published map's content lacks.
 - **Sharing**: how many of the player's published maps use it.
 
-The hero's actions are Publish, Browse files, Open folder and Uninstall. Use in this map, Remove from map
+The hero's actions are Publish, Browse files, Open folder and Uninstall (Remove from computer on a mod that
+needs attention). Use in this map, Remove from map
 and Update are the This map card's. Refresh is the one action that builds: there is no Rebuild. Use in this map
 sends `mapAddMod` (no dry run: it deletes nothing). With nothing selected the pane explains how mods
 work.
@@ -640,7 +661,7 @@ published copy, last save; for a published map whose content the store has not t
 sends its mod content to the mod store the next time DOOM starts."; the search tag is kept in step by
 the product and not shown) and one row per mod the map uses, in the words of the This map card: the
 map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R2))", "The whole map uses it",
-"Needed by other objects in the map"), the wires and Timelines pointing at its entities, the published
+"Listed, with nothing of it placed"), the wires and Timelines pointing at its entities, the published
 copy's line, the update line with Update, and Remove from map where the block offers it. A mod the map
 needs that is not installed shows the triangle and reads "...; not installed on this computer" (a map
 never published, and the editor's own Play, download nothing). When several of the map's mods want one
@@ -673,6 +694,21 @@ The reads and Open in editor never set the page's busy state.
 **Creating a mod.** Authors create mod folders directly under `%LOCALAPPDATA%\snapmap-plus\mods\` (or run
 `sh_mods new "<name>"` in the console to generate a working example crate) and press **Refresh** in the
 Mods tab. An author never needs the salt: there is no Copy mod id, and Refresh builds what is in the folder.
+
+**The status line is about the map it was raised on.** The document's `map.session` is the host's number
+for the current opening of the current map (`modscope.h` `sh_modscope_map_session`: it moves when a map is
+loaded and when the scope lets go of the map it held). When a document arrives whose `session`, or whose
+open state, differs from the last one's, the page empties `#modsStatus`, so a notice such as "<mod> is now
+used by the whole of <map>; save the map to keep it." never stays under another map. A running action's
+progress line is left alone.
+
+**The map's name.** A map DOOM names by a string tag (a template: `#str_snapmap_template_basic`) is named
+by the game's own text for that tag in the game's language (`modui.c` `mu_map_name_plain`, through the
+engine op `label`, which is `strids.h` `sh_strids_label`). A tag the string table does not hold is no name:
+the document's `name` is empty and every sentence says "this map" (`mu_where`), as it does for a map not
+saved yet. No `#str_` tag reaches a sentence. Every name, typed or the game's, is said as DOOM draws it
+(`mu_drawn_text`): a colour escape (a `^` and the character after it, `0` to `p`) is dropped, so the Basic
+template's text "^fTemplate: ^7Basic" reads "Template: Basic", and a name that is only escapes is no name.
 
 **Uninstall goes to the Windows Recycle Bin.** Its confirmation reads "Undo history is cleared. The
 folder can be restored from the Recycle Bin by hand. Uninstalling:" (with a map open; without one,
@@ -722,7 +758,7 @@ Per entry of `mods`:
 | `"key"` | string | The folder's path under `mods\` (`campaign-interactables\doors`): what every action names. |
 | `"salt"` | string | The mod's identity (its `snapmap-plus.salt`); "" before its first build. The Files view shows paths in the mod folder and does not need it. |
 | `"name"`, `"author"`, `"description"` | string | The author's part of `mod.json` (a folder that is not built is named by its `mod.json` when that parses). |
-| `"size"`, `"files"` | number | The carried bytes and files (game files read from the install not counted). |
+| `"size"`, `"files"` | number | The carried bytes and files (game files read from the install not counted). Both 0 for a folder that is not built; with `state` `attention` the page says "Not built". |
 | `"state"` | string | `ready` or `attention`. |
 | `"cause"` | string | For `attention`: one plain sentence saying what is wrong and what to do. |
 | `"editorRows"`, `"editorRowNames"` | number, string[] | The Toybox rows it adds and their display names (strings resolved, else the decl name without the mod's namespace). |
@@ -739,12 +775,13 @@ Per entry of `mods`:
 | `"closureMisses"` | object[] | `{file, request, fix}` per file of the mod the game read in the current or last Play that nothing the map places reaches (a published copy of the map would not carry it): the file in the mod's folder, the path the game asked for, and the fix, `uses("<name>")` in one of its scripts. Shown under "Not carried by a published map". |
 | `"restartBanks"` | string[] | Its sound banks whose new bytes the game plays only after a restart. |
 
-`map` keeps `entities` (-1 when no map is open), `names`, `rows` (`{salt, name, build, size,
+`map` keeps `entities` (-1 when no map is open), `session` (the number of the current opening of the current
+map; the status line's reset reads it), `names`, `rows` (`{salt, name, build, size,
 state, cause, key, nameCount, names, usesMap}`: `state` active, incomplete, skipped or missing,
-`cause` the plain refusal) and `placed` (`{salt, build, size, key, viaNeeds, inManifest,
+`cause` the plain refusal) and `placed` (`{salt, build, size, key, inManifest,
 nameCount, names}`), and while a map is open in the editor adds `name`, `saved`, `published`
 (`{state, at}`), `uploaded` (`{claimed, at}`), `mods` (one `{key, salt, name, state, "placedEntities",
-placedCount, placedModules, "references", size, inManifest, viaNeeds, "usesMap", nothingPlaced, pinned,
+placedCount, placedModules, "references", size, inManifest, "usesMap", nothingPlaced, pinned,
 "objects", build, update}` per row the open map's save would write now; `key` the installed folder of
 the mod, also for a pinned row its composition serves; `objects` the placed objects as the Toybox names
 them; `pinned` a row the save writes with units; the map's stock content is no row), `"vanilla"` (no mod and no
@@ -782,7 +819,7 @@ offer answered.
 | `mapRule` | `"<key>\t<root>\t<1|0>"`: turn the mod's map rule `root` (`map` or `rule/<id>`) on or off in the open map. On adds the mod's row with that rule when the map has none; off drops the rule, and the row goes when it then places nothing and turns no rule on. Applies at once; the next save writes it and a publish pins each rule that is on as its own unit. A malformed `arg` is answered "Select a mod's rule first.". |
 | `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of the mod that decides that slot, of any kind (a field, `binary/<path>`, `cvar/<name>`, `hook/<name>`). |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
-| `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. |
+| `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. Any folder the list shows can be named: a mod that is not built, and an empty folder that is no mod (the tab words both as Remove from computer). |
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
 | `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |

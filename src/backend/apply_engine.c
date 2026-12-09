@@ -1293,6 +1293,10 @@ static void ae_prepare_paste_content(const char *prefab_text)
                     if (hptrs) {
                         int hi, changed;
                         for (hi = 0; hi < nh; hi++) hptrs[hi] = hashes[hi];
+                        /* The map's own listing comes back when the paste lands or is cancelled
+                         * (sh_modscope_prefab_finished): these rows are the ones a save would write, in which a
+                         * mod the map pins has already moved to the installed version without its notice. */
+                        (void)sh_modserve_scope_prefab_keep();
                         changed = sh_modserve_scope_set(hptrs, nh, 1);
                         sh_modserve_prefab_files((const char (*)[65])hashes, nh);
                         /* Before the paste is staged: the cursor-held preview parses its definition and

@@ -159,9 +159,6 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     }
     return 1;
 }
-size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
-{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context)
 {

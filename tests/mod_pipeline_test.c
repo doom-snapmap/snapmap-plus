@@ -54,7 +54,7 @@ static int stock_exists(void *ctx, const char *request)
 
 static int build_folder(const char *folder, char **first_cause)
 {
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     sh_mb_bundle b;
     char *cause = NULL;
     int ok = 0;
@@ -388,7 +388,7 @@ static void skins_namespace(const char *root)
 {
     char folder[MAX_PATH], mods[MAX_PATH];
     sh_mb_bundle b;
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     printf("-- a skins decl passes by its mesh path's namespace, the salt\n");
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\skinmods", root);
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\alex.skin-test", mods);
@@ -419,7 +419,7 @@ static void cut_content(const char *root)
 {
     char mods[MAX_PATH], folder[MAX_PATH], cause[HO_TEXT];
     sh_mb_bundle b;
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     const char *hashes[1];
     printf("-- a bundle requiring both blacklist gates: collected at index time, applied before its registration\n");
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\cutmods", root);

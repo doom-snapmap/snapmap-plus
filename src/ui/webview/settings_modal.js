@@ -60,7 +60,7 @@
     {
       key: '__map.render_unlocked',
       label: 'Unlock View Distance',
-      description: 'Raises far clip to maximum and stretches environment fog in the editor and Play. Saved with this map.',
+      description: 'Raises the far clip to its maximum in the editor and Play. Environment fog is unchanged. Saved with this map.',
       group: 'World & Rendering',
       type: 'bool',
       defaultValue: false

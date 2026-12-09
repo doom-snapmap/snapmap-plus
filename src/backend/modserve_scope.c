@@ -2034,6 +2034,60 @@ int sh_modserve_prefab_files(const char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int
     return 1;
 }
 
+/* The listing Place in map replaced with the paste's (apply_engine.c ae_prepare_paste_content), kept until the
+ * placement lands or is cancelled; a count of -1 says none is kept. Guarded by g_scope_lock. */
+static char (*g_prefab_kept)[SH_MODSERVE_HASH_HEX + 1];
+static int g_prefab_kept_n = -1;
+
+/* Caller holds g_scope_lock exclusively. */
+static void ms_prefab_kept_drop(void)
+{
+    free(g_prefab_kept);
+    g_prefab_kept = NULL;
+    g_prefab_kept_n = -1;
+}
+
+int sh_modserve_scope_prefab_keep(void)
+{
+    char (*copy)[SH_MODSERVE_HASH_HEX + 1] = NULL;
+    int kept = 0;
+    AcquireSRWLockExclusive(&g_scope_lock);
+    if (g_prefab_kept_n < 0) {                  /* a second paste before the first ends: the first one's is the map's */
+        if (g_scope_n && !(copy = malloc((size_t)g_scope_n * sizeof *copy))) kept = -1;
+        else {
+            if (g_scope_n) memcpy(copy, g_scope_hashes, (size_t)g_scope_n * sizeof *copy);
+            g_prefab_kept = copy;
+            g_prefab_kept_n = g_scope_n;
+            kept = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_scope_lock);
+    return kept;
+}
+
+int sh_modserve_scope_prefab_restore(int apply)
+{
+    char (*kept)[SH_MODSERVE_HASH_HEX + 1];
+    const char **list = NULL;
+    int i, n, open;
+    AcquireSRWLockExclusive(&g_scope_lock);
+    kept = g_prefab_kept;
+    n = g_prefab_kept_n;
+    g_prefab_kept = NULL;
+    g_prefab_kept_n = -1;
+    ReleaseSRWLockExclusive(&g_scope_lock);
+    if (n < 0) return 0;
+    open = sh_modserve_scope_map_open();
+    if (apply && open && n && !(list = (const char **)malloc((size_t)n * sizeof *list))) { free(kept); return -1; }
+    if (apply && open) {
+        for (i = 0; i < n; ++i) list[i] = kept[i];
+        (void)sh_modserve_scope_set(list, n, 1);
+    }
+    free((void *)list);
+    free(kept);
+    return 1;
+}
+
 int sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open)
 {
     ms_index *x;
@@ -2041,6 +2095,7 @@ int sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open)
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockExclusive(&g_scope_lock);
+    if (!map_open) ms_prefab_kept_drop();       /* the map it was the listing of is closed */
     g_scope_n = 0;
     for (i = 0; hashes && i < nhashes; ++i) ms_scope_add_hash(hashes[i]);
     InterlockedExchange(&g_scope_open, map_open ? 1 : 0);

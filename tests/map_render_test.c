@@ -1,6 +1,5 @@
 #include "../src/backend/map_render.h"
 #include <assert.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 static int reads_on(const char *text)
@@ -16,7 +15,7 @@ static int refused(const char *text)
 }
 int main(void)
 {
-    sh_map_render a;char text[193];int i,j;
+    sh_map_render a;char text[193];
     /* Off is native: no override, no text (the variable's absence). */
     sh_map_render_default(&a);assert(!a.unlocked&&sh_map_render_valid(&a)&&!sh_map_render_unlocked(&a));
     assert(sh_map_render_distance(&a)==SH_RENDER_NATIVE_DISTANCE);
@@ -39,43 +38,7 @@ int main(void)
     assert(refused("3;16000;60;500;1500;.1;.2;.3"));
     assert(refused("") && refused("4;0junk") && refused("4;0 "));
     assert(!sh_map_render_decode(NULL,&a) && !sh_map_render_decode("4;0",NULL));
-    /* The fog stretch: r = 200000 / native, floored like the engine's read
-     * (256) and never below 1. */
-    assert(fabsf(sh_map_render_fog_stretch(60000)-3.3333333f)<1e-5f);
-    assert(fabsf(sh_map_render_fog_stretch(8192)-24.414062f)<1e-4f);
-    assert(sh_map_render_fog_stretch(200000)==1&&sh_map_render_fog_stretch(256000)==1);
-    assert(sh_map_render_fog_stretch(100)==781.25f&&sh_map_render_fog_stretch(0)==781.25f);
-    assert(sh_map_render_fog_stretch(NAN)==781.25f&&sh_map_render_fog_stretch(INFINITY)==781.25f);
-    /* snapmap/base at its native 60000: fogStart 32000 -> about 106667,
-     * fogScale 0.005 -> 0.0015. */
-    {
-        float r=sh_map_render_fog_stretch(60000);
-        assert(fabsf(sh_map_render_fog_distance(32000,r)-106666.67f)<0.1f);
-        assert(fabsf(sh_map_render_fog_strength(0.005f,r)-0.0015f)<1e-7f);
-        assert(sh_map_render_fog_distance(0,r)==0&&sh_map_render_fog_strength(0,r)==0);
-    }
-    /* r of 1 (or anything not above it) changes nothing: no shrinking, no
-     * thicker fog for an environment that already reaches the maximum. */
-    assert(sh_map_render_fog_distance(500,1)==500&&sh_map_render_fog_strength(0.002f,1)==0.002f);
-    assert(sh_map_render_fog_distance(500,0.5f)==500&&sh_map_render_fog_strength(0.002f,0.5f)==0.002f);
-    assert(sh_map_render_fog_distance(500,NAN)==500&&sh_map_render_fog_strength(0.002f,NAN)==0.002f);
-    /* The stretched parms are the engine's lowercase names, distinct, and
-     * none of them is the far clip, a colour or the maximum opacity. */
-    {
-        const char *all[SH_RENDER_FOG_DISTANCE_COUNT+SH_RENDER_FOG_STRENGTH_COUNT];int n=0;
-        assert(SH_RENDER_FOG_DISTANCE_COUNT==3&&SH_RENDER_FOG_STRENGTH_COUNT==2);
-        assert(!strcmp(sh_map_render_fog_distance_parms[0],"fogstart"));
-        assert(!strcmp(sh_map_render_fog_distance_parms[1],"fogend"));
-        assert(!strcmp(sh_map_render_fog_distance_parms[2],"fogstartdistance"));
-        assert(!strcmp(sh_map_render_fog_strength_parms[0],"fogscale"));
-        assert(!strcmp(sh_map_render_fog_strength_parms[1],"fogdensity"));
-        for(i=0;i<SH_RENDER_FOG_DISTANCE_COUNT;i++)all[n++]=sh_map_render_fog_distance_parms[i];
-        for(i=0;i<SH_RENDER_FOG_STRENGTH_COUNT;i++)all[n++]=sh_map_render_fog_strength_parms[i];
-        for(i=0;i<n;i++) {
-            for(j=0;all[i][j];j++)assert(!(all[i][j]>='A'&&all[i][j]<='Z'));
-            for(j=i+1;j<n;j++)assert(strcmp(all[i],all[j]));
-            assert(strcmp(all[i],"maxviewdistance")&&strcmp(all[i],"fogcolor")&&strcmp(all[i],"fogmaxopacity"));
-        }
-    }
+    /* The far clip is the one parm an unlocked map overwrites; it is the engine's lowercase name and no fog parm. */
+    assert(!strcmp(SH_RENDER_DISTANCE_PARM,"maxviewdistance")&&!strstr(SH_RENDER_DISTANCE_PARM,"fog"));
     puts("map_render_test: passed");return 0;
 }

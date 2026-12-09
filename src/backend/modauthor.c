@@ -37,7 +37,8 @@ static const ma_row MA_ROWS[] = {
     { "virtual-textures",        ".mega2",     "virtualtextures/" },
     { "virtual-textures",        ".pages",     "virtualtextures/" },
     { "movies",                  ".bimage",    "generated/swf/" },
-    /* a render program: its decl, its cooked stages, its permutations and their SPIR-V, each where the engine opens it */
+    /* a render program: its decl, its cooked stages, its permutations and their SPIR-V, each where the engine opens
+     * it. No author folder holds one (sh_ma_shader_file); the rows name the files of a build made before that. */
     { "programs/spirv/permutations", ".vspv",  "generated/spirv/generated/renderprogs/permutations/" },
     { "programs/spirv/permutations", ".fspv",  "generated/spirv/generated/renderprogs/permutations/" },
     { "programs/spirv/permutations", ".cspv",  "generated/spirv/generated/renderprogs/permutations/" },
@@ -60,7 +61,7 @@ static const struct { const char *type; const char *folder; } MA_NAMED[] = {
 
 static const char MA_FOLDERS_SENTENCE[] =
     "materials, images, meshes, collision, animations, effects, environments, particles, entities, sounds, audio, movies, "
-    "scripts, map-modules, virtual-textures, atlases, programs, decls and native, and rules/<rule>/ for a map rule";
+    "scripts, map-modules, virtual-textures, atlases, decls and native, and rules/<rule>/ for a map rule";
 
 static int ma_starts(const char *s, const char *p) { return _strnicmp(s, p, strlen(p)) == 0; }
 
@@ -87,6 +88,34 @@ static int ma_fail(char **cause, const char *fmt, const char *a, const char *b)
     return 0;
 }
 
+int sh_ma_shader_request(const char *request)
+{
+    static const char *const roots[] = { "decls/renderprogs/", "generated/decls/renderprog/", "generated/renderprogs/",
+                                         "generated/spirv/" };
+    size_t i;
+    if (!request) return 0;
+    for (i = 0; i < sizeof roots / sizeof roots[0]; ++i)
+        if (ma_starts(request, roots[i]) && request[strlen(roots[i])]) return 1;
+    return 0;
+}
+
+int sh_ma_shader_file(const char *path)
+{
+    char *p = ma_lower(path), *q;
+    int shader;
+    if (!p) return 0;
+    q = p;
+    if (ma_starts(q, SH_MA_RULES_DIR "/")) {
+        /* a map rule holds the mod's folders: the same file below rules/<rule>/ */
+        char *s = strchr(q + sizeof SH_MA_RULES_DIR, '/');
+        if (s) q = s + 1;
+    }
+    shader = (ma_starts(q, "programs/") && q[9]) || (ma_starts(q, "decls/renderprog/") && q[17]) ||
+             sh_ma_shader_request(ma_starts(q, SH_MA_NATIVE) ? q + 7 : q);
+    free(p);
+    return shader;
+}
+
 int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
@@ -108,7 +137,7 @@ int sh_ma_folder(const char *name, size_t n)
     "(effects/imp_sparks.decl), particles/ for particle systems (particles/imp_smoke.decl), sounds/ for sounds and "   \
     "their banks (sounds/imp.bnk), audio/ for plain sound files and speech (audio/imp_line.wav), scripts/ for Lua "    \
     "scripts (scripts/imp.lua), movies/ for Flash movies "                                                             \
-    "(movies/imp_hud.bswf), programs/ for render programs (programs/imp_glow.decl), map-modules/ for SnapMap modules " \
+    "(movies/imp_hud.bswf), map-modules/ for SnapMap modules "                                                         \
     "(map-modules/imp_arena.decl), virtual-textures/ for a texture board (virtual-textures/imp.pages), environments/ " \
     "for environments (environments/imp_fog.decl), atlases/decals/ for decal atlases a converter writes "              \
     "(atlases/decals/imp.bimage), and decls/ with the kind's name for any other decl (decls/damage/imp_claw.decl)."
@@ -381,7 +410,7 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
     }
     ma_fail(cause, "%s: '%s' is not one of a mod's folders; a mod's files go in materials, images, meshes, collision, "
             "animations, effects, environments, particles, entities, sounds, audio, movies, scripts, map-modules, "
-            "virtual-textures, atlases, programs, decls or native, or a map rule's rules/<rule>/", path, p);
+            "virtual-textures, atlases, decls or native, or a map rule's rules/<rule>/", path, p);
     free(p);
     return 0;
 }

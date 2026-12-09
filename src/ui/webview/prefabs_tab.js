@@ -202,7 +202,7 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
   function pfModState(m, mapState) {
     if (m.installed !== true) return {text: m.state === 'incomplete' ? 'Content incomplete' : 'Missing content', missing: true, inMap: false};
     var s = mapState && m.salt ? mapState(m.salt) : null;
-    if (s && (s.state === 'map' || s.state === 'objects' || s.state === 'needed')) return {text: 'In this map', missing: false, inMap: true};
+    if (s && (s.state === 'map' || s.state === 'objects' || s.state === 'listed')) return {text: 'In this map', missing: false, inMap: true};
     if (s && s.state === 'out') return {text: 'Not in this map', missing: false, inMap: false};
     return {text: 'Content ready', missing: false, inMap: false};
   }

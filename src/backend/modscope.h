@@ -126,6 +126,9 @@ typedef struct sh_modscope_engine {
     /* The game lobby's state (SH_MODSCOPE_LOBBY_*; sh_modlobby_scope_state in the product). Unbound: UNKNOWN.
      * Main thread. */
     int (*lobby_state)(void);
+    /* DOOM's own text for a "#str_..." tag in the game's language (sh_strids_label): an owned copy the caller
+     * frees, or NULL when the game's string table has no such tag. Unbound: NULL. Any thread. */
+    char *(*label)(const char *tag);
 } sh_modscope_engine;
 
 /* Case-insensitive deduplicated name set shared by modscope and modui. */
@@ -151,6 +154,9 @@ void sh_modscope_mark_modified(const char *label);
 /* Bumped by every scope transition, store change, or UI action that changes the Mods tab document. Any thread. */
 unsigned sh_modscope_generation(void);
 void     sh_modscope_note_changed(void);
+/* The open map's turn: bumped when a map is loaded and when the scope closes the map it held, so two documents with
+ * one value describe the same opening of the same map (the Mods tab drops a notice about the map before). Any thread. */
+unsigned sh_modscope_map_session(void);
 
 /* The main-thread tick after each native frame: sh_modscope_poll_due is cheap (0 when nothing is owed or under
  * 250 ms since the last map-scope tick; every frame while an urgent UI tick is owed). When it returns 1 the

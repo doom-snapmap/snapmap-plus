@@ -61,7 +61,7 @@ static const char *g_placed[4];
 static int g_placed_n;
 
 static int game_exists(void *ctx, const char *request) { (void)ctx; return strstr(request, "mods/") ? 0 : 1; }
-static sh_mb_resolver g_game = { NULL, NULL, game_exists, NULL };
+static sh_mb_resolver g_game = { game_exists, NULL };
 static int game_where(void *ctx, const char *request, char sha[SH_MB_HASH_HEX + 1], char *source, size_t cap)
 {
     (void)ctx;

@@ -19,7 +19,7 @@
  *           "choices"?,"labels"?}
  *   local  {"mod":"<salt>","name","size","local":true,"roots":["<root>",...],"choices"?,"labels"?}
  * A root is what the map asks of the mod (modunit.h): a name the map spells (an object it places, an asset an
- * entity's edit names, a file another mod's object needs), or "map", the mod's map unit. A local row lists its
+ * entity's edit names), or "map", the mod's map unit. A local row lists its
  * roots; a pinned row names each root's unit, and "roots":["map"] beside them only when the map chose the mod
  * map-wide and also places something of it (uses_map). This is the only row shape read. A row with an "id" or
  * "bundle" member, or a "<salt>@<build>" mod, is an earlier shape and is refused; so is a row with one of the
@@ -216,7 +216,7 @@ int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_lis
 size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods, sh_modmanifest_list *out,
                                   unsigned *rejected);
 
-/* The SerializeToJson step: compute the placed names, ask modserve_roots_for_names_visit for their bundles and each
+/* The SerializeToJson step: compute the placed names, ask modserve_bundles_for_names_visit for their bundles and each
  * one's roots, keep the current manifest's rows that use their mod map-wide, and return the text with one row per
  * bundle. NULL when no change is needed or on
  * failure (logged); the engine's bytes are then saved unchanged. */
@@ -346,8 +346,13 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
 typedef int (*sh_modmanifest_pin_fn)(sh_modmanifest_list *rows, const char *json, size_t length);
 void sh_modmanifest_set_pin(sh_modmanifest_pin_fn pin);
 
-/* Where the version rule's one-line notices go (modpublished.h sh_modpublished_notice). NULL: the log only. */
-void sh_modmanifest_set_notice(void (*fn)(const char *text));
+/* Where the version rule's one-line notices go, by what the author has to do about them. `moved` hears that a map
+ * moved to the installed version of a mod with every object intact: nothing to decide, so it is the editor's toast
+ * and a console line (editor_toast.h), never a dialog. `kept` hears that the map kept its own version because the
+ * installed one lacks an object the map places: the author must act, so it is the blocking notice
+ * (modpublished.h sh_modpublished_notice) and a console line. NULL: the log only. */
+typedef void (*sh_modmanifest_say_fn)(const char *text);
+void sh_modmanifest_set_version_notices(sh_modmanifest_say_fn moved, sh_modmanifest_say_fn kept);
 /* Whether the installed version of `salt` carries the placed name `name` (modserve.h sh_modserve_root_carries): 1 yes.
  * NULL (unbound): the version rule never moves a mod. */
 void sh_modmanifest_set_carries(int (*fn)(const char *salt, const char *name));

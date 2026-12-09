@@ -66,9 +66,9 @@ static int stock_exists(void *ctx, const char *request)
     for (i = 0; STOCK[i]; i++) if (!strcmp(STOCK[i], request)) return 1;
     return 0;
 }
-static const sh_mb_resolver RESOLVER = { NULL, NULL, stock_exists, NULL };
+static const sh_mb_resolver RESOLVER = { stock_exists, NULL };
 static int game_has(void *ctx, const char *request) { (void)ctx; (void)request; return 1; }
-static const sh_mb_resolver GAME = { NULL, NULL, game_has, NULL };
+static const sh_mb_resolver GAME = { game_has, NULL };
 
 static DWORD links_of(const char *path)
 {
@@ -212,8 +212,6 @@ static void test_install(const char *fixture, const char *tmp)
     CHECK(sh_ms_resolve_need(&list, "md6Def", "mods/alexrimp/imp_copy.md6", &hit) == SH_MS_HIT && hit.providers == 1);
     CHECK(sh_ms_resolve_need(&list, "MD6DEF", "Mods/AlexRimp/Imp_Copy.md6", &hit) == SH_MS_HIT);
     CHECK(sh_ms_resolve_need(&list, "md6Def", "mods/nobody/x.md6", &hit) == SH_MS_MISS);
-    CHECK(sh_ms_request_exists(&list, "generated/decls/entitydef/mods/alexrimp/imp_copy.decl") == 1);
-    CHECK(sh_ms_request_exists(&list, "generated/decls/entitydef/mods/alexrimp/none.decl") == 0);
     sh_ms_list_free(&list);
 
     CHECK(HO(cause, sh_ms_verify("alexrimp", &vs, HO_P(0))) && vs.entries == 1 && vs.files == 13);
@@ -1143,7 +1141,7 @@ static void test_boot_sync(const char *fixture, const char *tmp)
     CHECK(mt_copy_tree(fixture, a));
     _snprintf_s(c, sizeof c, _TRUNCATE, "%s\\campaign\\alexboot", root);
     mt_write(c, "mod.json", "{\"version\":\"0.1.0\",\"name\":\"Boot\"}");
-    mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"mods/alexrimp/imp_copy\";\r\n}");
+    mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"prop/prop_base\";\r\n}");
     CHECK(sh_ms_enumerate(&list));
     e = find_entry(&list, "alex.r2-imp");
     CHECK(e && !e->loaded && strstr(e->cause, "not built"));
@@ -1161,7 +1159,7 @@ static void test_boot_sync(const char *fixture, const char *tmp)
     CHECK(sh_ms_sync_pending() == 0 && sh_ms_boot_sync(&RESOLVER, boot_rescan, 0) == 0 && g_boot_rescans == 1);
     /* An edit made while the game was closed is built in the background, then indexed. */
     {
-        mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"mods/alexrimp/imp_copy\";\r\n\t// edited\r\n}");
+        mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"prop/prop_base\";\r\n\t// edited\r\n}");
     }
     CHECK(sh_ms_sync_pending() == 1);
     CHECK(sh_ms_boot_sync(&RESOLVER, boot_rescan, 1) == 1);
@@ -1194,7 +1192,7 @@ static void test_boot_release(const char *tmp)
     _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\boot\\mods\\alex.r2-imp", tmp);
     _snprintf_s(c, sizeof c, _TRUNCATE, "%s\\boot\\mods\\campaign\\alexboot", tmp);
     mt_append(a, "entities\\imp_copy.decl", "\r\n// edited at boot\r\n");
-    mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"mods/alexrimp/imp_copy\";\r\n\t// edited twice\r\n}");
+    mt_write(c, "entities\\thing.decl", "{\r\n\tinherit = \"prop/prop_base\";\r\n\t// edited twice\r\n}");
     CHECK(sh_ms_sync_pending() == 2);
     sh_ms_test_boot_rearm();
     rescans = InterlockedCompareExchange(&g_boot_rescans, 0, 0);
@@ -1542,7 +1540,16 @@ static void test_nested(const char *tmp)
         _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\nowhere", root);
         CHECK(!sh_ms_find_mods(dir, &mods, &count));
     }
-    CHECK(sh_ms_enumerate(&list) && list.count == 3);
+    /* A folder that is no mod and holds no file at any depth is listed once, at its top, so it can be opened or
+     * removed: refused with its own sentence, never built, serving nothing. One with a file in it is not. */
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\notes-only\\sub", root);
+    mt_write(dir, "readme.txt", "a file, so not empty");
+    CHECK(sh_ms_enumerate(&list) && list.count == 4);
+    e = find_entry(&list, "empty-group");
+    CHECK(e && e->refused && !e->loaded && !sh_ms_entry_usable(e) && !strcmp(e->cause, SH_MS_EMPTY_FOLDER) &&
+          !strcmp(e->cause, "This folder is empty.") && e->state == SH_MB_DESC_UNREADABLE && !e->salt[0]);
+    CHECK(!find_entry(&list, "empty-group\\deeper") && !find_entry(&list, "notes-only") && !find_entry(&list, "notes-only\\sub") &&
+          !find_entry(&list, "demon-mods") && !find_entry(&list, "maps"));
     e = find_entry(&list, "demon-mods\\cyber");
     CHECK(e != NULL && find_entry(&list, "demon-mods\\bosses\\spider") && !find_entry(&list, "top\\inner"));
     CHECK(e && sh_ms_entry_matches(e, "demon-mods\\cyber") && sh_ms_entry_matches(e, "demon-mods/cyber") &&

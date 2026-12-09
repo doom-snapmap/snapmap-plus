@@ -56,7 +56,7 @@ static int stock_exists(void *ctx, const char *request)
     (void)ctx;
     return sh_modstock_exists(request) == 1 || sh_modprog_owns(request) ? 1 : sh_modstock_exists(request);
 }
-static sh_mb_resolver g_resolver = { NULL, NULL, stock_exists, NULL };
+static sh_mb_resolver g_resolver = { stock_exists, NULL };
 
 static int game(void *ctx, const char *request, char sha256[SH_MB_HASH_HEX + 1], char *source, size_t cap)
 {

@@ -503,7 +503,7 @@ static char *mu_plain_cause(const sh_ms_entry *e, const char *cause)
     (void)e;
     if (!c[0]) return NULL;
     if (mu_starts(c, "not built: ")) c += 11;
-    if (!strcmp(c, SH_MB_EARLIER))   /* already a plain sentence */
+    if (!strcmp(c, SH_MB_EARLIER) || !strcmp(c, SH_MS_EMPTY_FOLDER))   /* already a plain sentence */
         return sh_text(c);
     if (mu_starts(c, "scripts\\"))
         /* A script's own message names its file and line, what is wrong and what to do. */
@@ -1249,7 +1249,6 @@ typedef struct mu_closure_bundle {
     unsigned long long size;
     char **names;             /* every placed name it provides (malloc'd) */
     int name_count, name_cap;
-    int via_needs;            /* reached only through another bundle's needs */
 } mu_closure_bundle;
 
 typedef struct mu_closure {
@@ -1280,10 +1279,8 @@ static void mu_closure_visit(void *context, const char *bundle_id, const char *b
         strncpy_s(cb->hash, sizeof cb->hash, bundle_hash, _TRUNCATE);
         strncpy_s(cb->id, sizeof cb->id, bundle_id ? bundle_id : "", _TRUNCATE);
         cb->size = size;
-        cb->via_needs = name == NULL;
     }
     if (!name) return;
-    cb->via_needs = 0;
     if (cb->name_count == cb->name_cap) {
         int nc = cb->name_cap ? cb->name_cap * 2 : 8;
         char **nn = (char **)realloc(cb->names, (size_t)nc * sizeof *nn);
@@ -1321,7 +1318,6 @@ typedef struct mu_mapmod {
     int in_rows;              /* the current manifest has a row for it */
     int uses_map;             /* that row names the map root: the map uses the mod map-wide */
     int in_closure;           /* the placed names resolve to it now */
-    int named;                /* reached by a placed name (not only through another mod's needs) */
     int *uids;                /* the entities that use it */
     size_t uid_count, uid_cap;
     int modules;              /* placed modules (Blueprint instances) that use it */
@@ -1399,9 +1395,9 @@ static void mu_mapmod_uid(mu_map *mp, int mod, int uid)
 
 typedef struct mu_visit { mu_closure *closure; mu_map *mp; } mu_visit;
 
-/* Whether row root `name` of the map's mod `mod` is an object the map places. A row also names what another mod's
- * objects need of its mod (modserve_roots_for_names_visit), which the map carries and does not place. A mod the
- * placed names did not reach (it is not installed) cannot be asked: its row's roots all count. */
+/* Whether row root `name` of the map's mod `mod` is an object the map places. A row an earlier save wrote may name
+ * more than the map places now. A mod the placed names did not reach (it is not installed) cannot be asked: its
+ * row's roots all count. */
 static int mu_map_places(const mu_map *mp, int mod, const char *name)
 {
     size_t h;
@@ -1423,7 +1419,6 @@ static void mu_map_visit(void *context, const char *bundle_id, const char *bundl
     if (mod < 0) return;
     mp->mods[mod].in_closure = 1;
     if (!name) return;
-    mp->mods[mod].named = 1;
     if (mp->hit_count == mp->hit_cap) {
         size_t nc = mp->hit_cap ? mp->hit_cap * 2 : 64;
         mu_hit *nh = (mu_hit *)realloc(mp->hits, nc * sizeof *nh);
@@ -1510,6 +1505,40 @@ static int mu_saved_details(const char *local_id, char **name, long long *saved)
     for (i = 0; *name && (*name)[i]; i++) if ((unsigned char)(*name)[i] < 0x20) (*name)[i] = ' ';
     free(text);
     return 1;
+}
+
+/* A name as DOOM draws it, in place: its colour escapes are gone (a '^' and the character after it, '0' to 'p':
+ * the engine's own rule, which draws neither), a control character is a space, and no space leads or trails. */
+static void mu_drawn_text(char *text)
+{
+    size_t i, n = 0;
+    for (i = 0; text[i]; i++) {
+        unsigned char c = (unsigned char)text[i], next = (unsigned char)text[i + 1];
+        if (c == '^' && next >= '0' && next <= 'p') { i++; continue; }
+        if (c < 0x20) c = ' ';
+        if (c == ' ' && !n) continue;
+        text[n++] = (char)c;
+    }
+    while (n && text[n - 1] == ' ') n--;
+    text[n] = 0;
+}
+
+/* A map's name as a person reads it. A name DOOM keeps as a string tag (a template's, "#str_snapmap_template_basic")
+ * becomes the game's own text for it in the game's language; one the string table does not hold, or whose text is
+ * itself a tag, is no name, so every sentence says "this map" (mu_where) and no tag reaches the window. Every name,
+ * typed or the game's, is said as DOOM draws it (mu_drawn_text): "^fTemplate: ^7Basic" reads "Template: Basic". */
+static void mu_map_name_plain(char **name)
+{
+    const sh_modui_engine *e = mu_engine();
+    if (!*name) return;
+    if ((*name)[0] == '#') {
+        char *text = e->label ? e->label(*name) : NULL;
+        free(*name);
+        *name = text;
+        if (!text) return;
+    }
+    mu_drawn_text(*name);
+    if (!(*name)[0] || (*name)[0] == '#') { free(*name); *name = NULL; }
 }
 
 typedef int (*mu_capture_fn)(sh_main_call_fn fn, void *context);
@@ -1644,7 +1673,6 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
                 if (j == i || !y->in_rows || _stricmp(y->id, x->id)) continue;
                 for (w = 0; w < x->uid_count; w++) mu_mapmod_uid(mp, (int)j, x->uids[w]);
                 y->modules += x->modules;
-                if (x->named) y->named = 1;
                 break;
             }
             free(x->uids);
@@ -1656,6 +1684,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
              * map's until the first save names it. */
             if (mp->info.opened_from[0]) mp->info.local_id[0] = mp->info.cloud_id[0] = 0;
             (void)mu_saved_details(mp->info.local_id, &mp->name, &mp->saved);
+            mu_map_name_plain(&mp->name);
             for (i = 0; rec && i < rec->link_count && !mp->link; i++) {
                 const mu_link *l = &rec->links[i];
                 if ((mp->info.local_id[0] && !strcmp(l->local, mp->info.local_id)) ||
@@ -2199,6 +2228,7 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
     size_t i, k;
     mu_puts(b, ",\"map\":{");
     mu_kint(b, "entities", mp->entities, 1);
+    mu_knum(b, "session", sh_modscope_map_session(), 0);
     mu_knum(b, "names", (unsigned long long)mp->names, 0);
     mu_key(b, "rows", 0);
     mu_putn(b, "[", 1);
@@ -2241,7 +2271,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
         mu_kstr(b, "build", cb->hash, 0);
         mu_knum(b, "size", cb->size, 0);
         mu_kstr(b, "key", at >= 0 ? m->list.items[at].name : "", 0);
-        mu_kbool(b, "viaNeeds", cb->via_needs, 0);
         mu_kbool(b, "inManifest", in_manifest, 0);
         mu_knum(b, "nameCount", (unsigned long long)cb->name_count, 0);
         mu_key(b, "names", 0);
@@ -2295,7 +2324,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             (void)mu_put_refs(b, m, mp, x);
             mu_knum(b, "size", x->size, 0);
             mu_kbool(b, "inManifest", x->in_rows, 0);
-            mu_kbool(b, "viaNeeds", x->in_closure && !x->named, 0);
             mu_kbool(b, "usesMap", x->uses_map, 0);
             /* The map uses the mod map-wide and places nothing of it: "declared, nothing placed". */
             mu_kbool(b, "nothingPlaced", x->uses_map && !x->uid_count && !x->modules, 0);
@@ -2537,8 +2565,6 @@ static void mu_sync(void)
     mu_stock stock = { 0 };
     sh_ms_list l;
     size_t i;
-    r.installed = NULL;
-    r.installed_context = NULL;
     r.stock = mu_stock_exists;
     r.stock_context = &stock;
     if (sh_ms_sync(&r, &sync) && (sync.rebuilt || sync.failed || sync.salted || sync.resalted))
@@ -2859,8 +2885,6 @@ static int mu_install_one(const char *folder)
     mu_log("install %s: building", folder);
     memset(&st, 0, sizeof st);
     memset(&bd, 0, sizeof bd);
-    r.installed = NULL;
-    r.installed_context = NULL;
     r.stock = mu_stock_exists;
     r.stock_context = &stock;
     sh_mb_record_why_clear();
@@ -3200,8 +3224,6 @@ static int mu_install(const char *arg)
         memset(&bd, 0, sizeof bd);
         memset(&st, 0, sizeof st);
         if (items[i].found) {
-            r.installed = NULL;
-            r.installed_context = NULL;
             r.stock = mu_stock_exists;
             r.stock_context = &stock;
             mu_log("install %s: building", items[i].folder);
@@ -3584,12 +3606,6 @@ typedef struct mu_plan {
     int uses_map;             /* its row names the map root */
 } mu_plan;
 
-/* A map entry that only another mod's needs reach: it goes with that mod. */
-static int mu_mapmod_follows(const mu_mapmod *x)
-{
-    return x->in_closure && !x->named && !x->uid_count && !x->modules;
-}
-
 static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, mu_plan *p)
 {
     const mu_mapmod *x;
@@ -3604,8 +3620,6 @@ static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, 
     else if (x->modules)
         _snprintf_s(p->refusal, sizeof p->refusal, _TRUNCATE, "the map places %d of its modules; delete them in Blueprint mode first",
                     x->modules);
-    else if (mu_mapmod_follows(x))
-        strncpy_s(p->refusal, sizeof p->refusal, "another mod this map uses needs it; remove that mod from the map first", _TRUNCATE);
     else if (x->uid_count > SH_EDITOR_DELETE_MAX)
         _snprintf_s(p->refusal, sizeof p->refusal, _TRUNCATE, "it has %zu placed objects; delete some of them in the editor "
                     "first (at most %d go in one step)", x->uid_count, SH_EDITOR_DELETE_MAX);
@@ -3613,7 +3627,7 @@ static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, 
         p->ref_count = sh_mm_references(&mp->mm, x->uids, x->uid_count, &p->refs);
         if (p->ref_count == (size_t)-1) { p->ref_count = 0; p->refs = NULL; }
     }
-    for (i = 0; i < mp->mod_count; i++) if ((int)i != p->mod && !mu_mapmod_follows(&mp->mods[i])) others++;
+    for (i = 0; i < mp->mod_count; i++) if ((int)i != p->mod) others++;
     p->manifest_row = x->in_rows;
     p->uses_map = x->uses_map;
     p->vanilla_after = others == 0 && !(mp->uses | (mp->stock ? SH_MODMANIFEST_USES_STOCK_CONTENT : 0));
@@ -3729,7 +3743,7 @@ static int mu_map_apply(const mu_model *m, mu_map *mp, const mu_plan *p, const c
         /* By salt: a row another build serves is the mod's row too. */
         for (k = 0; k < mp->mod_count && !drop; k++)
             if (mu_row_is_mod(m, row, &mp->mods[k]))
-                drop = (int)k == p->mod || (p->vanilla_after && mu_mapmod_follows(&mp->mods[k]));
+                drop = (int)k == p->mod;
         if (drop) strcpy_s(builds[n++], SH_MODMANIFEST_HASH_CAP, row->build);
     }
     if (!x->uid_count) {
@@ -3791,12 +3805,16 @@ static void mu_put_plan(mu_buf *b, const mu_model *m, const mu_map *mp, const mu
     mu_putn(b, "}", 1);
 }
 
+/* The open map in a sentence: its name, or "this map" while it has none a person reads (not saved yet, or a
+ * template whose name the game's string table does not hold). */
+static const char *mu_where(const mu_map *mp) { return mp->name && mp->name[0] ? mp->name : "this map"; }
+
 /* The dry run's lines for the console. */
 static void mu_say_plan(const mu_out *o, const char *verb, const mu_model *m, const mu_map *mp, const mu_plan *p)
 {
     const mu_mapmod *x = &mp->mods[p->mod];
     size_t i;
-    const char *where = mp->name && mp->name[0] ? mp->name : "the open map";
+    const char *where = mu_where(mp);
     if (x->uid_count) mu_line(o, "%s: deletes %zu placed entit%s from %s (one undo step)", verb, x->uid_count,
                               x->uid_count == 1 ? "y" : "ies", where);
     for (i = 0; i < x->uid_count; i++) {
@@ -3897,7 +3915,7 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
             if (!_stricmp(mp.rows.rows[i].salt, mp.mods[p.mod].id)) row_name = sh_modmanifest_row_name(&mp.rows.rows[i]);
         title = row_name[0] ? row_name : p.mod >= 0 ? "this mod" : key;
     }
-    mapname = mp.name && mp.name[0] ? mp.name : "the open map";
+    mapname = mu_where(&mp);
     if (uninstall && entry < 0) {
         ok = 0;
         mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
@@ -4022,6 +4040,9 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
             unsigned char *removing = (unsigned char *)calloc(m.list.count ? m.list.count : 1, 1);
             mu_removal rm;
             int deleted_entities = removed_from_map && mp.mods[p.mod].uid_count > 0, undo = 0;
+            /* A folder that serves nothing (a mod that is not built, an empty folder) is removed, not uninstalled:
+             * nothing of it was installed. */
+            int folder_only = entry >= 0 && !m.list.items[entry].loaded;
             memset(&rm, 0, sizeof rm);
             /* The undo history: no snapshot older than the delete may stay. After an entity delete the native commit
              * lands on a later editor frame and the tick clears once it has; otherwise the clear is immediate. */
@@ -4038,20 +4059,22 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
             mu_log("uninstall %s: %s%s", key, !ok ? "the folder could not be removed" : rm.outright ? "the folder was deleted outright"
                    : "the folder was moved to the Recycle Bin", removed_from_map ? " after the open map was cleaned of it" : "");
             if (ok && rm.outright)
-                mu_msg(&msg, "Uninstalled %s%s. %s deleted because the Recycle Bin could not "
-                            "take it (%s)%s", title, removed_from_map ? " and removed it from the open map" : "",
+                mu_msg(&msg, "%s %s%s%s. %s deleted because the Recycle Bin could not "
+                            "take it (%s)%s", folder_only ? "Removed" : "Uninstalled", title,
+                            folder_only ? " from this computer" : "", removed_from_map ? " and removed it from the open map" : "",
                             rm.removed > 1 ? "Their folders were" : "Its folder was", rm.outright_why ? rm.outright_why : "",
                             mp.entities < 0 ? "." : undo > 0 ? ", and the undo history was cleared."
                                                              : "; the undo history could not be cleared.");
             else if (ok)
-                mu_msg(&msg, "Uninstalled %s%s. %s moved to the Recycle Bin%s", title,
-                            removed_from_map ? " and removed it from the open map" : "",
+                mu_msg(&msg, "%s %s%s%s. %s moved to the Recycle Bin%s", folder_only ? "Removed" : "Uninstalled", title,
+                            folder_only ? " from this computer" : "", removed_from_map ? " and removed it from the open map" : "",
                             rm.removed > 1 ? "Their folders were" : "Its folder was",
                             mp.entities < 0 ? "." : undo > 0 ? " and the undo history was cleared."
                                                              : "; the undo history could not be cleared.");
             else
-                mu_msg(&msg, "%s could not be uninstalled: %s. Close any program using its folder and "
-                            "try again.%s", title, rm.first_fail && rm.first_fail[0] ? rm.first_fail : "nothing was deleted",
+                mu_msg(&msg, "%s could not be %s: %s. Close any program using its folder and "
+                            "try again.%s", title, folder_only ? "removed" : "uninstalled",
+                            rm.first_fail && rm.first_fail[0] ? rm.first_fail : "nothing was deleted",
                             removed_from_map ? " It was removed from the open map." : "");
             free(removing);
             mu_removal_free(&rm);
@@ -4106,7 +4129,7 @@ static int mu_map_add(const char *key, const mu_out *o)
     for (i = 0; i < m.list.count && entry < 0; i++)
         if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
     title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
-    where = mp.name && mp.name[0] ? mp.name : "the open map";
+    where = mu_where(&mp);
     st = entry >= 0 ? sh_modserve_bundle_state(m.list.items[entry].bundle.hash, &why) : 0;
     free(why);
     if (mp.entities < 0)
@@ -4205,7 +4228,7 @@ static int mu_map_rule(const char *key, const char *root, int on, const mu_out *
     for (i = 0; i < m.list.count && entry < 0; i++)
         if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
     title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
-    where = mp.name && mp.name[0] ? mp.name : "the open map";
+    where = mu_where(&mp);
     if (entry >= 0) rule = mu_rule_title(&m.list.items[entry], root);
     if (mp.entities < 0)
         mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
@@ -5023,13 +5046,13 @@ static void mu_say_map(const mu_out *o)
             const char *row_name = "", *state = mu_mapmod_state(&m, &mp, x);
             for (k = 0; at < 0 && k < mp.rows.count && !row_name[0]; k++)
                 if (!_stricmp(mp.rows.rows[k].salt, x->id)) row_name = sh_modmanifest_row_name(&mp.rows.rows[k]);
-            mu_line(o, "map: mod %s (%s%s, %s): %s%zu placed entit%s%s, %zu wire or timeline reference(s)%s%s",
+            mu_line(o, "map: mod %s (%s%s, %s): %s%zu placed entit%s%s, %zu wire or timeline reference(s)%s",
                     at >= 0 ? mu_entry_title(&m.list.items[at]) : row_name[0] ? row_name : "a mod",
                     at >= 0 ? "mods\\" : "", at >= 0 ? m.list.items[at].name : "not installed",
                     !strcmp(state, "installed") ? "ready" : state,
                     x->uses_map ? "used by the whole map, " : "", x->uid_count,
                     x->uid_count == 1 ? "y" : "ies", x->modules ? ", placed modules" : "", n,
-                    x->in_rows ? "" : ", not listed yet (the next save lists it)", mu_mapmod_follows(x) ? ", needed by another mod" : "");
+                    x->in_rows ? "" : ", not listed yet (the next save lists it)");
             if (x->declared[0]) mu_say_substituted(o, &m, "map:   ", x->id, x->declared, x->hash);
             for (k = 0; k < x->uid_count; k++) {
                 char *name = mu_entity_label(&m, sh_mm_find(&mp.mm, x->uids[k]), x->uids[k]);

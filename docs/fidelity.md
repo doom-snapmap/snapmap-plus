@@ -28,8 +28,8 @@ Restoring the original dimensions restores the stock module declaration.
 Map rendering defaults to the game's original module environments, and with
 Unlock View Distance off the map carries no Snapmap+ rendering data: turning
 the setting off removes its key, so the saved map is byte for byte what
-the unmodified game writes. On draws to 200000 with every environment's
-fog kept and stretched by the same factor, in the editor and in Play; it is the
+the unmodified game writes. On moves the far clip to 200000 in the editor and in
+Play and changes nothing else: every environment's fog stays as DOOM blends it; it is the
 `render` setting (`4;0`) of the map's `snapmap-plus` member, which a vanilla client
 ignores, keeping native distance and fog. The decoder accepts only `4;0`; a map saved
 by an earlier release with a `smp.render.v1` variable is refused as an earlier shape

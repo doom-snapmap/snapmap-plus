@@ -609,6 +609,16 @@ char *sh_modserve_root_dir(const char *hash);
 /* Temporary named files of a pending prefab in this editor; its requirements still follow committed placement. */
 int  sh_modserve_prefab_pending(void);
 int  sh_modserve_prefab_files(const char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int count);
+/* Place in map lists what its paste names in place of the open map's listing before the paste is staged
+ * (apply_engine.c ae_prepare_paste_content), so the object held at the cursor is drawn from the build the map would
+ * save. sh_modserve_scope_prefab_keep remembers the listing in force first: 1 kept, 0 one is kept already (a second
+ * paste before the first ended), -1 out of memory. sh_modserve_scope_prefab_restore forgets it and, with `apply` and
+ * a map open, sets it again, so the live listing computed next reads each placed name through the builds the map
+ * declared: a mod the map pins is then found in its pinned units and in the installed version, and the version rule
+ * (modmanifest.h sh_modmanifest_version_rule) moves it with its notice; after a cancelled paste nothing moved.
+ * 1 forgotten, 0 none was kept, -1 out of memory (forgotten, not set). A listing set for no map forgets it too. */
+int  sh_modserve_scope_prefab_keep(void);
+int  sh_modserve_scope_prefab_restore(int apply);
 
 /* The row resolver. A pinned row resolves only to the content cache's composition of its units, never a local mod.
  * A local row (the player's own map) names no build: it resolves to the root folder of the salt, else with no folder
@@ -777,7 +787,8 @@ int sh_modserve_standin_name(const char *name);
 void sh_modserve_bundle_ref_free(sh_modserve_bundle_ref *ref);
 
 /* Map placed logical names (entityDef inherit names, or any decl name a bundle provides) to the installed bundles
- * that provide them or their needs. Writes up to `cap` distinct NUL-terminated 64-hex hashes in first-seen order and
+ * that provide them: a mod is in a map for what the map places of it, never for what another mod's file or one of
+ * DOOM's names (a mod's needs are its own files and DOOM's). Writes up to `cap` distinct NUL-terminated 64-hex hashes in first-seen order and
  * returns how many were found (which may exceed cap); stock names map to nothing. */
 int modserve_bundles_for_names(const char *const *names, int n_names,
                                   char (*out_hashes)[SH_MODSERVE_HASH_HEX + 1], int cap);
@@ -789,18 +800,13 @@ int sh_modserve_root_carries(const char *salt, const char *name);
 /* Copy the published index's English captions for placed entities. Missing rows keep the map's saved label. */
 void sh_modserve_placed_labels(const char *const *names, size_t count, char **titles);
 
-/* The closure of what a map places: `names` are the logical names a map places, matched case-insensitively. `visit`
- * is called once per (bundle, placed name) match, then once with name NULL for each further bundle the needs
- * closure reaches. Returns the distinct bundles reported; stock names match nothing. */
+/* The builds of what a map places: `names` are the logical names a map places, matched case-insensitively. `visit`
+ * is called once per (bundle, placed name) match, always with the name: these are the roots a save writes into
+ * each mod's row (modmanifest.h). Returns the distinct bundles reported; stock names match nothing. */
 typedef void (*sh_modserve_closure_fn)(void *context, const char *bundle_id, const char *bundle_hash,
                                        unsigned long long size, const char *name);
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context);
-/* The same closure as the roots a save writes into each mod's row (modmanifest.h): a bundle the needs closure
- * reaches from another mod's file is also visited with the name of each of its files so needed, which that mod's
- * row names as its roots beside what the map places of it. */
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count,
-                                      sh_modserve_closure_fn visit, void *context);
 
 /* A path several admitted bundles of different salts provide with different bytes. With map scope on, the map scope
  * rules above pick the provider per map; the static winner, which serves with map scope off, has the fewest needs no

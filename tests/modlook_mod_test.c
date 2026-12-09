@@ -114,7 +114,7 @@ static int example_stock(void *ctx, const char *request)
         if (!strcmp(request,stock[i])) return 1;
     return stock_exists(ctx,request);
 }
-static sh_mb_resolver g_resolver = { NULL, NULL, stock_exists, NULL };
+static sh_mb_resolver g_resolver = { stock_exists, NULL };
 
 static const char *fixture_path(const char *name, char *out, size_t cap)
 {
@@ -871,7 +871,7 @@ int main(int argc, char **argv)
         sh_mb_set_script_check(sh_script_compile_check);
         sh_mb_set_sdk_compiler(sh_sdk_build_compile);
         sh_mb_set_look_compiler(sh_look_compile_notes);
-        sh_mb_resolver r = { NULL, NULL, example_stock, NULL };
+        sh_mb_resolver r = { example_stock, NULL };
         int ok = sh_mb_build(argv[2], "spark123", &r, &b);
         if (!ok) fprintf(stderr, "author example: %s\n", sh_mb_first_cause(&b));
         sh_mb_free(&b);

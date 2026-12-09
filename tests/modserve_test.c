@@ -721,12 +721,13 @@ static void test_precedence(void)
     /* A bundle shadow of a built-in name wins over the built-in default (the player's expanded Lift tile). */
     CHECK(sh_overrides_repair_defaults(repair_loaded_unknown, &unknown, &reads) == 0 && unknown == 0 && reads == 0);
     CHECK(provider_text(LIFT, 0, text, sizeof text) && !strcmp(text, "MODLIFT"));
-    /* A render program parsed through its registered source names its include files from decltree/renderprog:
-     * each is opened as the file it means (decls/renderprogs), in either spelling; a program's own source and
-     * mode 2 are left alone. */
-    CHECK(provider_text(PINK_INC, 0, text, sizeof text) && !strcmp(text, "PINKINC"));
-    CHECK(provider_text("decltree/renderprog/pink/tint.inc", 0, text, sizeof text) && !strcmp(text, "PINKINC"));
-    CHECK(provider_text("declTree\\renderProg\\pink\\tint.inc", 1, text, sizeof text) && !strcmp(text, "PINKINC"));
+    /* A mod carries no shader files (modauthor.h sh_ma_shader_request): a build that holds its own bytes at a
+     * render program's request, declared a shadow or not, is not served there under any spelling, so DOOM's file
+     * is what the engine reads. test_shader_pointers_served has the pointers that are served. */
+    CHECK(!sh_modserve_lookup(PINK_INC, NULL) && !sh_modserve_probe_claims(PINK_INC));
+    CHECK(!provider_text(PINK_INC, 0, text, sizeof text));
+    CHECK(!provider_text("decltree/renderprog/pink/tint.inc", 0, text, sizeof text));
+    CHECK(!provider_text("declTree\\renderProg\\pink\\tint.inc", 1, text, sizeof text));
     CHECK(!provider_text("decltree/renderprog/pink/tint.inc", 2, text, sizeof text));
     CHECK(!provider_text("decltree/renderprog/pink/tint.decl", 0, text, sizeof text));
     CHECK(!provider_text("decltree/renderprog/pink/absent.inc", 0, text, sizeof text));
@@ -3477,6 +3478,66 @@ static void test_product_hashed_served(void)
     sh_modserve_set_product_owner(NULL);
 }
 
+/* Shader files: a bundle's pointers at render-program requests are served (DOOM's own file, read from the
+ * game), a bundle's own bytes there are not, whatever the bundle. */
+#define SP_INC  "decls/renderprogs/sp/shared.inc"
+#define SP_OWN  "decls/renderprogs/sp/own.inc"
+#define SP_BIN  "generated/renderprogs/sp/own_pc_vulkan.bin"
+#define SP_SPV  "generated/spirv/sp/own.fspv"
+#define SP_DECL "generated/decls/renderprog/sp/own.decl"
+#define SP_MAT  "generated/decls/material/mods/spmod000/skin.decl"
+static int sp_read(void *c, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    (void)c; (void)sha;
+    if (_stricmp(source, SP_INC)) return SH_MB_STOCK_ABSENT;
+    *len = 8;
+    *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len);
+    memcpy(*bytes, "DOOM-INC", *len);
+    return SH_MB_STOCK_OK;
+}
+static void test_shader_pointers_served(void)
+{
+    static const fx_file sp[] = {
+        { SP_MAT, "{ transmap _white }", -1, "material", "mods/spmod000/skin", NULL, '1' },
+        { SP_INC, NULL, -1, "file", SP_INC, NULL, '2' },
+        { SP_OWN, "MOD-INC", -1, "file", SP_OWN, NULL, '3' },
+        { SP_BIN, "MOD-BIN", -1, "raw", SP_BIN, NULL, '4' },
+        { SP_SPV, "MOD-SPV", -1, "raw", SP_SPV, NULL, '5' },
+        { SP_DECL, "MOD-PROG", -1, "renderProg", "sp/own", NULL, '6' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], text[64], *slash;
+    sh_mb_stock_ops ops;
+    printf("-- shader files: a bundle's pointer at a render program's request is served, its own bytes there never\n");
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\shader-pointers\\mods", top);
+    mkdirs(root);
+    memset(&ops, 0, sizeof ops);
+    ops.read = sp_read;
+    sh_mb_set_stock_ops(&ops);
+    g_fx_restore = SP_INC;
+    make_bundle(root, "spmod000", "spmod000", 'e', "\"" SP_OWN "\", \"" SP_BIN "\", \"" SP_SPV "\", \"" SP_DECL "\"", sp,
+                (int)(sizeof sp / sizeof sp[0]), NULL);
+    g_fx_restore = NULL;
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_lookup(SP_MAT, NULL) == 1);
+    CHECK(sh_modserve_lookup(SP_INC, NULL) == 1);
+    CHECK(provider_text(SP_INC, 0, text, sizeof text) && !strcmp(text, "DOOM-INC"));
+    /* named from a program parsed through its registered source, in either spelling */
+    CHECK(provider_text("decltree/renderprog/sp/shared.inc", 0, text, sizeof text) && !strcmp(text, "DOOM-INC"));
+    CHECK(provider_text("declTree\\renderProg\\sp\\shared.inc", 1, text, sizeof text) && !strcmp(text, "DOOM-INC"));
+    CHECK(!sh_modserve_lookup(SP_OWN, NULL) && !sh_modserve_lookup(SP_BIN, NULL) && !sh_modserve_lookup(SP_SPV, NULL) &&
+          !sh_modserve_lookup(SP_DECL, NULL));
+    CHECK(!sh_modserve_probe_claims(SP_OWN) && !sh_modserve_probe_claims(SP_BIN) && !sh_modserve_probe_claims(SP_DECL));
+    CHECK(!provider_text(SP_OWN, 0, text, sizeof text) && !provider_text("decltree/renderprog/sp/own.inc", 0, text, sizeof text));
+    CHECK(!provider_text(SP_DECL, 0, text, sizeof text));
+    sh_mb_set_stock_ops(NULL);
+    sh_modserve_test_reset_registration();
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\plain\\mods", top);
+    (void)sh_modserve_index_build(root);
+}
+
 static void test_product_decls_planned(void)
 {
     static const char *const restores[] = { PD_EMIT, PD_PRT, PD_TAB, PD_PROG, PD_BIN, PD_SURF, NULL };
@@ -5113,6 +5174,37 @@ static void test_additive_same_key(void)
         sh_modserve_scope_set(NULL, 0, 0);
     }
 
+    /* Place in map lists its paste's builds in place of the map's and keeps the map's listing: it is set again when
+     * the paste ends, once, and is forgotten without being set for another map or a closed one. */
+    {
+        char now[2][SH_MODSERVE_HASH_HEX + 1];
+        const char *mine = h1, *paste = h2;
+        CHECK(sh_modserve_scope_prefab_restore(1) == 0);                    /* nothing kept */
+        sh_modserve_scope_set(&mine, 1, 1);
+        CHECK(sh_modserve_scope_prefab_keep() == 1);
+        sh_modserve_scope_set(&paste, 1, 1);
+        CHECK(sh_modserve_scope_prefab_keep() == 0);                        /* a second paste: the first listing stays */
+        CHECK(sh_modserve_scope_hashes(now, 2) == 1 && !strcmp(now[0], h2));
+        CHECK(sh_modserve_scope_prefab_restore(1) == 1);
+        CHECK(sh_modserve_scope_hashes(now, 2) == 1 && !strcmp(now[0], h1));
+        CHECK(sh_modserve_scope_prefab_restore(1) == 0);
+        /* forgotten without being set: a load of another map, or a paste that ends during a Play */
+        CHECK(sh_modserve_scope_prefab_keep() == 1);
+        sh_modserve_scope_set(&paste, 1, 1);
+        CHECK(sh_modserve_scope_prefab_restore(0) == 1);
+        CHECK(sh_modserve_scope_hashes(now, 2) == 1 && !strcmp(now[0], h2));
+        /* a map that listed nothing is put back to nothing */
+        sh_modserve_scope_set(NULL, 0, 1);
+        CHECK(sh_modserve_scope_prefab_keep() == 1);
+        sh_modserve_scope_set(&paste, 1, 1);
+        CHECK(sh_modserve_scope_prefab_restore(1) == 1 && sh_modserve_scope_hashes(NULL, 0) == 0);
+        /* the map closed: its listing goes with it */
+        sh_modserve_scope_set(&mine, 1, 1);
+        CHECK(sh_modserve_scope_prefab_keep() == 1);
+        sh_modserve_scope_set(NULL, 0, 0);
+        CHECK(sh_modserve_scope_prefab_restore(1) == 0);
+    }
+
     /* Map A pins the composition's build: its bytes, its own names; the other build is inert. */
     list[0] = h1;
     CHECK(sh_modserve_scope_set(list, 1, 1) == 2);
@@ -6656,11 +6748,11 @@ static void test_shared_stock_dependencies(void)
                                   "mods/aliasmod/stock", NULL, '4'};
     static const fx_file changed = {SHARED_MESH, "CHANGED", -1, "model", SHARED_MESH, NULL, '7'};
     const char *object[] = {"mods/keypack1/key"}, *linked[] = {"mods/keypack1/linked"};
-    char owner[65], sibling[65], other_alias[65], replacement[65], bytes[40];
+    char owner[65], replacement[65], bytes[40];
     char out[3][SH_MODSERVE_HASH_HEX + 1], root[MAX_PATH];
     const char *pins[] = {replacement, owner};
     int local_winners = 0;
-    hash64('a', owner); hash64('b', sibling); hash64('c', other_alias); hash64('d', replacement);
+    hash64('a', owner); hash64('d', replacement);
     for (int round = 0; round < 2; ++round) {
         const char *other = round ? "aaacopy1" : "zzzcopy1";
         dep_seen seen = {0};
@@ -6684,18 +6776,22 @@ static void test_shared_stock_dependencies(void)
         CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
         CHECK(modserve_bundles_for_names_visit(object, 1, dep_visit, &seen) == 1);
         CHECK(strstr(seen.names, object[0]) && seen.bundles == 0);
-        CHECK(modserve_bundles_for_names(linked, 1, out, 3) == 2 &&
-              !strcmp(out[0], owner) && !strcmp(out[1], other_alias));
+        /* A mod is whole in itself: a file that names another mod's name brings that mod into no map, and
+         * neither does a DOOM file two mods point at (the object's own build holds its own pointer). */
+        CHECK(modserve_bundles_for_names(linked, 1, out, 3) == 1 && !strcmp(out[0], owner));
+        memset(&seen, 0, sizeof seen);
+        CHECK(modserve_bundles_for_names_visit(linked, 1, dep_visit, &seen) == 1 && strstr(seen.names, linked[0]) &&
+              seen.bundles == 0);
 
-        /* Different fingerprints for the same stock path keep the selected provider. */
+        /* Another mod's pointer at the same DOOM path with another fingerprint changes nothing either, whichever
+         * of the two the index serves at that path. */
         different.blob = '8';
         g_fx_restore = SHARED_MESH;
         make_bundle(root, other, other, 'b', NULL, &different, 1, NULL);
         g_fx_restore = NULL;
         CHECK(sh_modserve_index_rescan() == 3);
-        if (!local)
-            CHECK(modserve_bundles_for_names(object, 1, out, 3) == 2 &&
-                  !strcmp(out[0], owner) && !strcmp(out[1], sibling));
+        CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
+        CHECK(modserve_bundles_for_names(linked, 1, out, 3) == 1 && !strcmp(out[0], owner));
 
         /* A map's explicitly attached edit still supplies its replacement bytes. */
         make_bundle(root, "replace1", "replace1", 'd', "\"" SHARED_MESH "\"", &changed, 1, NULL);
@@ -7204,6 +7300,13 @@ static void test_editor_tweak_composition(void)
         sh_modserve_scope_set(list, order ? 2 : 0, order != 0);
         CHECK(open_text(TWEAK_ROW, text, sizeof text) == 1 && strstr(text, "#str_amber000_tab") &&
               strstr(text, "#str_blue0000_caption") && strstr(text, "placeable = true") && !strstr(text, "#str_blue0000_tab"));
+        /* Stacking is composition at one of DOOM's paths, not a dependency: the tile two mods tweak, placed in a
+         * map, puts neither mod in the map (mods are isolated; modserve.c ms_placed_need). */
+        {
+            const char *placed[] = { "interactives/use_panel" };
+            char out[2][SH_MODSERVE_HASH_HEX + 1];
+            CHECK(modserve_bundles_for_names(placed, 1, out, 2) == 0);
+        }
     }
     sh_modserve_scope_set(NULL, 0, 0);
     snprintf(alpha, sizeof alpha, "%s\\z-folder", root);
@@ -8127,8 +8230,6 @@ static void test_stock_restore_not_root_attributed(void)
     CHECK(modserve_bundles_for_names(vanilla, _countof(vanilla), out, 4) == 0);
     memset(&seen, 0, sizeof seen);
     CHECK(modserve_bundles_for_names_visit(vanilla, _countof(vanilla), dep_visit, &seen) == 0 && seen.bundles == 0);
-    memset(&seen, 0, sizeof seen);
-    CHECK(modserve_roots_for_names_visit(vanilla, _countof(vanilla), dep_visit, &seen) == 0 && seen.bundles == 0);
 
     /* Placing an actual custom mod entity still attributes its owning mod cleanly. */
     CHECK(modserve_bundles_for_names(custom, 1, out, 4) == 1 && !strcmp(out[0], h_props));
@@ -8511,6 +8612,7 @@ int main(void)
     test_renderparm_first();
     test_surfaces_never_parsed();
     test_product_decls_planned();
+    test_shader_pointers_served();
     test_launch_preload();
     test_refusals();
     test_animweb_supplied_stock_model();

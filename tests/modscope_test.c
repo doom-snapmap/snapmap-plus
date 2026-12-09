@@ -686,6 +686,63 @@ static void an_edit_during_a_play_waits_for_the_editor(void)
     g_placed_count = 0;
 }
 
+/* Place in map lists its paste's builds in place of the map's and keeps the map's listing (modserve.h
+ * sh_modserve_scope_prefab_keep). The end of the paste sets it again before the live listing is computed, so the names
+ * are read through the builds the map declared; during a Play it is forgotten and the Play's listing stays. */
+static void a_finished_paste_puts_the_maps_listing_back(void)
+{
+    char other[SH_MODMANIFEST_HASH_CAP], now[4][SH_MODMANIFEST_HASH_CAP], pending[1][SH_MODMANIFEST_HASH_CAP];
+    const char *list[1];
+    sh_modscope_engine e;
+    printf("-- a finished paste puts the map's listing back before the live one is computed\n");
+    reset_state(1);
+    memset(&e, 0, sizeof e);
+    e.on_main_thread = fake_on_main;
+    e.busy = fake_busy;
+    e.map_info = fake_map_info;
+    e.scope_apply = fake_scope_apply;
+    e.scope_activate = fake_scope_activate;
+    e.placed_names = fake_placed_names;
+    e.lobby_state = fake_lobby_state;
+    sh_modscope_bind(&e);
+    sh_modserve_scope_enable(1);
+    memset(other, 'f', sizeof other - 1);
+    other[sizeof other - 1] = 0;
+    strcpy_s(pending[0], sizeof pending[0], g_bundle_hash);
+    g_editor = 1;
+    g_placed_count = 0;
+
+    /* The paste ends while a Play is entered: the listing is the Play's and is not touched. */
+    list[0] = g_bundle_hash;
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_scope_prefab_keep() == 1);
+    list[0] = other;
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_prefab_files((const char (*)[SH_MODMANIFEST_HASH_CAP])pending, 1) == 1);
+    g_busy = 1;
+    sh_modscope_prefab_finished();
+    CHECK(sh_modserve_scope_hashes(now, 4) == 1 && !strcmp(now[0], other));
+    CHECK(sh_modserve_scope_prefab_restore(1) == 0 && !sh_modserve_prefab_pending());
+    g_busy = 0;
+
+    /* In the editor: the map's listing is set again and used up, then the live listing replaces it (this map
+     * places nothing and has no row, so nothing is listed). */
+    list[0] = g_bundle_hash;
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_scope_prefab_keep() == 1);
+    list[0] = other;
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_prefab_files((const char (*)[SH_MODMANIFEST_HASH_CAP])pending, 1) == 1);
+    g_activate_count = 0;
+    sh_modscope_prefab_finished();
+    CHECK(sh_modserve_scope_prefab_restore(1) == 0 && !sh_modserve_prefab_pending());
+    CHECK(sh_modserve_scope_hashes(NULL, 0) == 0);
+    CHECK(g_activate_count == 1 && !strcmp(g_last_activate, "prefab placement"));
+
+    g_editor = 0;
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+}
+
 int main(void)
 {
     CHECK(setup_fixture_mod());
@@ -699,6 +756,7 @@ int main(void)
         editor_placement_poll_activates_an_owed_listing();
         editor_undo_history_keeps_its_content_declared();
         an_edit_during_a_play_waits_for_the_editor();
+        a_finished_paste_puts_the_maps_listing_back();
     }
     if (g_tmp[0]) mt_remove_tree(g_tmp);
     printf("modscope_test: %d checks, %d failed\n", g_checks, g_failed);

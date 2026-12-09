@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -424,7 +425,7 @@ func (s *contentStage) promote() error {
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
-const modBuildRules = 29
+const modBuildRules = 30
 
 func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {
@@ -1113,6 +1114,7 @@ func cloneGlobalNames(g *earlierGlobalNames) earlierGlobalNames {
 			out.kinds[k] = v
 		}
 	}
+	out.dropped, out.unused = maps.Clone(g.dropped), maps.Clone(g.unused)
 	return out
 }
 

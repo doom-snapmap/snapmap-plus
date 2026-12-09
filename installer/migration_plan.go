@@ -575,26 +575,20 @@ func (p *migrationPlan) notePrefab(src string, result migratedDocument) {
 }
 
 func (p *migrationPlan) reportDeferred() {
-	switch len(p.Deferred) {
-	case 0:
-	case 1:
-		if p.skippedName != "" && len(p.skippedMods) > 0 {
-			ui.Warn("Skipped %s. Its saved mod versions are unavailable.\nMissing versions: %s\nYou can continue. The original stays in place.", p.skippedName, strings.Join(p.skippedMods, ", "))
-		} else if p.skippedName != "" {
-			ui.Warn("Skipped %s. Its earlier mod record could not be identified.", p.skippedName)
-		} else {
-			ui.Warn("Kept one earlier item whose original files could not be verified.")
-		}
+	switch {
+	case len(p.Deferred) == 0:
+	case len(p.Deferred) == 1 && p.skippedName != "" && len(p.skippedMods) > 0:
+		ui.Warn("Skipped %s. Its saved mod versions are unavailable.\nMissing versions: %s\nYou can continue. The original stays in place.", p.skippedName, strings.Join(p.skippedMods, ", "))
+	case len(p.Deferred) == 1 && p.skippedName != "":
+		ui.Warn("Skipped %s. Its earlier mod record could not be identified.", p.skippedName)
 	default:
-		ui.Warn("Kept %d earlier items whose original files or mod records could not be verified.", len(p.Deferred))
-		const shown = 20
-		for i, note := range p.Deferred {
-			if i == shown {
-				ui.Note("... and %d more.", len(p.Deferred)-shown)
-				break
-			}
-			ui.Note("%s", note)
+		// Every kept item is named with its reason, in the one message, so none is left behind unexplained.
+		lines := p.Deferred
+		headline := "Kept one earlier item as it is; it was not updated:"
+		if len(p.Deferred) > 1 {
+			headline = fmt.Sprintf("Kept %d earlier items as they are; they were not updated:", len(p.Deferred))
 		}
+		ui.Warn("%s\n  %s", headline, strings.Join(lines, "\n  "))
 	}
 	for _, s := range p.Skipped {
 		ui.Warn("Skipped %s (%s). The original was left untouched.\n  Reason: %s", s.Name, s.Path, s.Reason)

@@ -108,6 +108,7 @@ typedef struct mb_walk {
     int stock;              /* a stock reader is registered: defer type and size refusals */
     const sh_mb_resolver *r;/* whether DOOM holds a path; may be NULL */
     int outside;            /* walking a folder that is none of the mod's: every file is refused */
+    int authored;           /* an author's folder, not a unit's composition: its shader files are ignored */
 } mb_walk;
 
 typedef struct mb_req_index { const char **req; size_t n; } mb_req_index;

@@ -55,9 +55,6 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     if (out) { memset(out, 0, sizeof *out); if (g_refused_placed || g_refuse_on_parse) out->place = ""; }
     return g_refused_placed != NULL || g_refuse_on_parse != NULL;
 }
-size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
-size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
-{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
 { (void)names; (void)count; (void)visit; (void)context; return 0; }
 int sh_modserve_scope_set_choices(const char *const *slots, const char *const *keys, int n, int recompute)
@@ -66,7 +63,7 @@ int sh_modserve_spawn_pins(void (*fn)(void *context, const char *salt, const cha
 { (void)fn; (void)context; return 0; }
 
 static int game_exists(void *ctx, const char *request) { (void)ctx; return strstr(request, "mods/") ? 0 : 1; }
-static const sh_mb_resolver g_game = { NULL, NULL, game_exists, NULL };
+static const sh_mb_resolver g_game = { game_exists, NULL };
 
 typedef struct publish_probe {
     char folder[MAX_PATH * 2], child[MAX_PATH * 3];

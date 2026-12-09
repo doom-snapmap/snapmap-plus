@@ -2221,15 +2221,15 @@ int mb_cooked_material_needs(sh_mb_bundle *b, size_t i, const wchar_t *root)
     return !c.oom;
 }
 
-/* 1 when a need of (type, name) names something: a file of the bundle,
- * another installed bundle's, or an installed archive's. */
+/* 1 when a need of (type, name) names something: a file of the bundle
+ * or an installed archive's. */
 static int mb_need_held(const sh_mb_bundle *b, const sh_mb_resolver *r, const char *type, const char *name)
 {
     const sh_mb_stock_ops *ops = mb_stock();
     char *cand[SH_MB_NEED_REQUESTS], where[32];
     int n = sh_mb_need_requests(type, name, cand, SH_MB_NEED_REQUESTS), i, held = 0;
     for (i = 0; i < n && !held; i++)
-        held = mb_file_at(b, cand[i]) || (r && r->installed && r->installed(r->installed_context, cand[i]) == 1) ||
+        held = mb_file_at(b, cand[i]) ||
                (ops && ops->container && ops->container(ops->context, cand[i], NULL, where, sizeof where) == SH_MB_STOCK_OK);
     sh_mb_requests_free(cand, n);
     return held;
@@ -2731,15 +2731,11 @@ static void mb_closure_need(mb_closure *c, int is_bridge, size_t file, size_t k)
         else { mb_error(c->b, "out of memory"); c->stopped = 1; }
         free(name);
     } else if (strcmp(need.type, "swf") == 0) {
-        /* The movie's atlas is its sibling: generated/swf/<stem>.bimage. */
-        size_t m = strlen(cand[0]);
-        if (m > 5 && !strcmp(cand[0] + m - 5, ".bswf")) {
-            char *atlas[1];
-            if ((atlas[0] = sh_textf("%.*s.bimage", (int)(m - 5), cand[0])) != NULL) {
-                mb_closure_offer(c, is_bridge, file, &need, atlas, 1);
-                free(atlas[0]);
-            }
-        }
+        /* The movie's atlas travels with it (sh_mb_need_companions). */
+        char *with[SH_MB_NEED_REQUESTS];
+        int wn = sh_mb_need_companions(need.type, need.name, with, SH_MB_NEED_REQUESTS), wi;
+        for (wi = 0; wi < wn && !c->stopped; wi++) (void)mb_closure_offer(c, is_bridge, file, &need, &with[wi], 1);
+        sh_mb_requests_free(with, wn);
     } else if (strcmp(need.type, "model") == 0) {
         /* A static or brush model placed directly without an entityDef still needs its cooked clip mesh. */
         char *cm[SH_MB_NEED_REQUESTS];

@@ -46,7 +46,7 @@ static char g_top[MAX_PATH * 2], g_mods[MAX_PATH * 2], g_ws[MAX_PATH * 2], g_aut
 /* ------------------------------------------------------------------ the game and the key */
 
 static int game_exists(void *ctx, const char *request) { (void)ctx; return strstr(request, "mods/") ? 0 : 1; }
-static const sh_mb_resolver g_game = { NULL, NULL, game_exists, NULL };
+static const sh_mb_resolver g_game = { game_exists, NULL };
 
 static int game_where(void *ctx, const char *request, char sha[SH_MB_HASH_HEX + 1], char *source, size_t cap)
 {

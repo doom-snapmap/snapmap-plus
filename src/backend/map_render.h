@@ -7,31 +7,23 @@
 #define SH_RENDER_NATIVE_DISTANCE 8192.0f
 #define SH_RENDER_MIN_DISTANCE 256.0f
 #define SH_RENDER_MAX_DISTANCE 200000.0f
-/* The only text written: version 4 with distance 0, the maximum distance without fog. */
+/* The only text written: version 4 with distance 0, the maximum distance. */
 #define SH_RENDER_UNLOCKED_TEXT "4;0"
 /* Where the controls appear in native Settings / Properties. Kept here so
  * moving them to another category only changes these two definitions. */
 #define SH_RENDER_SETTINGS_TITLE "Map Rendering"
 /* "Unlock View Distance", one on/off map setting. Off is fully native and the map carries no render setting;
- * on sets the far clip to SH_RENDER_MAX_DISTANCE (r_zfar's maximum) and stretches every environment's fog by
- * the same factor, in the editor and in Play. */
+ * on sets the far clip to SH_RENDER_MAX_DISTANCE (r_zfar's maximum) in the editor and in Play. The far clip is
+ * all it changes: every environment's fog, colour and lighting parms keep the values the engine blended. */
 typedef struct sh_map_render { int unlocked; } sh_map_render;
 void sh_map_render_default(sh_map_render *settings);
 void sh_map_render_from_toggle(int on, sh_map_render *settings);
 int sh_map_render_unlocked(const sh_map_render *settings);
 /* The far clip the setting asks for: the maximum when unlocked, else the native default. */
 float sh_map_render_distance(const sh_map_render *settings);
-/* While unlocked, fog stretches by r = SH_RENDER_MAX_DISTANCE / the blended native maxViewDistance (floored
- * at 256, never below 1): the fog distance parms are multiplied by r and the strength parms divided by r;
- * every other parm keeps its blended value. Names are the engine's lowercase resource names. */
-#define SH_RENDER_FOG_DISTANCE_COUNT 3
-#define SH_RENDER_FOG_STRENGTH_COUNT 2
-extern const char *const sh_map_render_fog_distance_parms[SH_RENDER_FOG_DISTANCE_COUNT];
-extern const char *const sh_map_render_fog_strength_parms[SH_RENDER_FOG_STRENGTH_COUNT];
-float sh_map_render_fog_stretch(float native_distance);
-/* A fog literal scaled by r: distances times r, strengths divided by r. */
-float sh_map_render_fog_distance(float value, float r);
-float sh_map_render_fog_strength(float value, float r);
+/* The one render parm an unlocked map overwrites in a view's blended environment, by the engine's lowercase
+ * resource name. */
+#define SH_RENDER_DISTANCE_PARM "maxviewdistance"
 int sh_map_render_valid(const sh_map_render *settings);
 /* An unlocked map stores SH_RENDER_UNLOCKED_TEXT. */
 int sh_map_render_decode(const char *text, sh_map_render *settings);

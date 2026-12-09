@@ -67,7 +67,7 @@ static int stock_exists(void *ctx, const char *request) { (void)ctx; return strs
 static void fixture(const char *src)
 {
     char root[MAX_PATH], mods[MAX_PATH], folder[MAX_PATH], cause[HO_TEXT];
-    sh_mb_resolver r = { NULL, NULL, stock_exists, NULL };
+    sh_mb_resolver r = { stock_exists, NULL };
     sh_mb_bundle b;
     sh_modserve_hit hit;
     sh_modserve_plan plan;

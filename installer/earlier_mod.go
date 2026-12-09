@@ -440,7 +440,7 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	}
 	type asset struct {
 		src, request, author, kind string
-		extra                      bool
+		extra, dropped             bool
 	}
 	var items []asset
 	used := map[string]bool{}
@@ -450,9 +450,11 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 			extra := false
 			if err != nil {
 				if errors.Is(err, errUntranslatableEarlierAsset) {
-					author = "extra/" + strings.ToLower(rel)
+					// No path DOOM reads: the earlier mod carried it without the game ever asking for it. It is kept
+					// beside the mod, where a build does not look, so the mod builds as it worked.
+					author = earlierUnusedFolder + strings.ToLower(rel)
 					extra = true
-					ui.Warn("Preserving unrecognized asset %s under %s.", rel, author)
+					ui.Warn("Kept %s in %s, outside the migrated mod: DOOM reads no file at that path.", rel, author)
 				} else {
 					return "", err
 				}
@@ -475,6 +477,18 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	for i := range items {
 		item := &items[i]
 		request := strings.ToLower(item.request)
+		if !item.extra && additions.dropped[request] {
+			// DOOM's own file under another name: the mod names DOOM's file (earlier_global_names.go).
+			item.dropped = true
+			if consumed != nil {
+				consumed[item.src] = true
+			}
+			continue
+		}
+		if !item.extra && additions.unused[request] {
+			item.author, item.extra = earlierUnusedFolder+request, true
+			ui.Warn("Kept %s in %s, outside the migrated mod: it is not one of DOOM's files and no mod folder serves that path.", item.request, item.author)
+		}
 		if !item.extra {
 			item.kind = additions.kinds[request]
 			if add, ok := additions.files[request]; ok {
@@ -497,6 +511,9 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	}
 	cookedID := strings.ReplaceAll(id, "-", "_")
 	for _, item := range items {
+		if item.dropped {
+			continue
+		}
 		b, err := os.ReadFile(item.src)
 		if err != nil {
 			return "", err

@@ -135,6 +135,8 @@ int main(void)
 int sh_iface_lookup_cmd(sh_iface *self, const char *name, sh_cmd_handler *handler, void **ctx)
 { (void)self; (void)name; (void)handler; (void)ctx; assert(0); return 0; }
 void sh_printf(const char *fmt, ...) { (void)fmt; }
+/* editor_toast.c: every handler here names its interface, so the shared one is never asked for. */
+sh_iface *sh_ui_get_iface(void) { return NULL; }
 void backend_log(const char *text) { (void)text; }
 unsigned long sh_rawmap_load_generation(void) { return generation; }
 int sh_json_patch_set_leaf(const char *json, const char *path, const char *token, char *out, int cap)

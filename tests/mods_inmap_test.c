@@ -207,7 +207,7 @@ static int fixture_game(void *ctx, const char *request, char sha[SH_MB_HASH_HEX 
     return 1;
 }
 static int stock_cb(void *ctx, const char *request) { (void)ctx; return fake_stock(request); }
-static sh_mb_resolver g_resolver = { NULL, NULL, stock_cb, NULL };
+static sh_mb_resolver g_resolver = { stock_cb, NULL };
 
 static void bind_fakes(void)
 {
@@ -351,7 +351,7 @@ static void step(const char *name)
             const mpj *x = mm->items[i];
             mpj *o = mpj_new(MPJ_OBJ);
             static const char *const keys[] = { "key", "salt", "name", "state", "placedCount", "placedModules", "usesMap",
-                                                "nothingPlaced", "viaNeeds", "pinned", "objects", "update", NULL };
+                                                "nothingPlaced", "pinned", "objects", "update", NULL };
             int q;
             for (q = 0; keys[q]; q++) put(o, keys[q], copy_of(x, keys[q]));
             mpj_push(arr, o);
@@ -578,14 +578,24 @@ int main(int argc, char **argv)
     CHECK(sh_modserve_index_build(g_root) == 0);
     g_cases = mpj_new(MPJ_ARR);
 
-    /* The mods: an imp pack with two Toybox rows; an escort whose object needs the imp; a mod with nothing to place
+    /* The mods: an imp pack with two Toybox rows; an escort of its own (a mod is whole in itself: one whose object
+     * names the imp pack's is refused and never installed); a mod with nothing to place
      * (a player-side change, as Bare Hands); a mod of editor tweaks only; a crate mod a downloaded map also brought. */
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\alex.r2-imp", tmp);
     CHECK(mt_copy_tree(fixture, src));
     CHECK(install(src));
+    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\imp-borrower", tmp);
+    put_mod(src, "{\"name\":\"Imp Borrower\",\"snapmap-plus\":{\"format\":2,\"salt\":\"impborrw\"}}", "entities\\escort.decl",
+            "{\r\n\tinherit = \"mods/alexrimp/imp_copy\";\r\n}\r\n");
+    {
+        char *refused = run_doc(SH_MODS_ACT_INSTALL, src);
+        CHECK(!has(refused, "\"ok\":true") && has(refused, "mods/alexrimp/ is not this mod's namespace"));
+        if (!has(refused, "is not this mod's namespace")) printf("    borrower: %s\n", refused ? refused : "(null)");
+        free(refused);
+    }
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\imp-escort", tmp);
     put_mod(src, "{\"name\":\"Imp Escort\",\"snapmap-plus\":{\"format\":2,\"salt\":\"impescrt\"}}", "entities\\escort.decl",
-            "{\r\n\tinherit = \"mods/alexrimp/imp_copy\";\r\n}\r\n");
+            "{\r\n\tinherit = \"prop/prop_base\";\r\n}\r\n");
     CHECK(install(src));
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\bare-hands", tmp);
     put_mod(src, "{\"name\":\"Bare Hands\",\"requirements\":{\"cvars\":{\"g_weaponDoomMPUseDoomHands\":\"1\"}},"
@@ -605,7 +615,7 @@ int main(int argc, char **argv)
     free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     doc = list_doc();
     CHECK(has(doc, "\"key\":\"alex.r2-imp\"") && has(doc, "\"key\":\"imp-escort\"") && has(doc, "\"key\":\"bare-hands\"") &&
-          has(doc, "\"key\":\"editor-grid\"") && has(doc, "\"key\":\"crates\""));
+          has(doc, "\"key\":\"editor-grid\"") && has(doc, "\"key\":\"crates\"") && !has(doc, "impborrw"));
     CHECK(has(doc, "\"editorRows\":2,") || has(doc, "\"editorRows\":2}"));
     CHECK(has(doc, "\"modules\":0"));
     if (failures) printf("%s\n", doc ? doc : "(null)");
@@ -697,7 +707,7 @@ int main(int argc, char **argv)
     g_ent_n = 4;
     g_ents[1].alive = g_ents[2].alive = 0;
     CHECK(poll_moved());
-    step("a mod reached only through another mod's object");
+    step("another mod's object placed and the first mod's deleted: each mod is in the map for its own objects alone");
 
     free(run_doc(SH_MODS_ACT_MAP_ADD, "bare-hands"));
     step("a mod used by the whole map (Use in this map)");

@@ -16,6 +16,7 @@
 #include "json_patch.h"
 #include "commands.h"
 #include "backend_log.h"
+#include "editor_toast.h"
 #include "rawmap.h"        /* sh_rawmap_load_generation: the map the ids belong to */
 #include "mkcmd_template.inc"
 
@@ -269,8 +270,7 @@ static int ic_is_valid_id(sh_iface *iface, int id)
 }
 static void ic_toast(sh_iface *iface, const char *title, const char *text)
 {
-    if (text && text[0]) sh_printf("%s: %s\n", title ? title : "SnapStack", text);
-    if (iface && iface->vtbl && iface->vtbl->toast) iface->vtbl->toast(iface, title, text);
+    sh_editor_toast_on(iface, title ? title : "SnapStack", text);
 }
 /* The interface's owned text (snapmap_plus_iface.h), whole; release with ic_free. */
 static void ic_free(char *text) { sh_iface_text_free(text); }

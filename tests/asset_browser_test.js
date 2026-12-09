@@ -911,6 +911,48 @@ assert.equal(sandbox.assetModalOpen(), false);
   /* VT-only material disables Projected decal and falls back to Blocking volume. */
   const vtOpts = sandbox.abNewOptions('material', 'textures/vt_only/panel');
   assert.equal(vtOpts.find(o => o.id === 'decal').disabled, true);
+  assert.equal(vtOpts.find(o => o.id === 'decal').why, 'A decal names its material. SnapMap cannot load this texture by name.');
+  assert.equal(vtOpts.find(o => o.id === 'blocking').why, 'Solid resizable box textured with this material.');
+
+  /* Create as lists each material option as a title with one helper line, and shows the chosen option's
+   * line under the closed field; the field itself keeps the title alone. */
+  {
+    const byName = sandbox.abNewOptions('material', 'textures/banners/wide_2x1');
+    assert.deepEqual(Array.from(byName, o => [o.label, o.why, !!o.disabled]), [
+      ['Blocking volume', 'Solid resizable box textured with this material.', false],
+      ['Projected decal', "Stamps this material onto walls, floors, and props inside its box (like SnapMap's Decal object).", false]]);
+    tab.variant = 'decal';
+    const card = inspect(tab, 'material', 'textures/banners/wide_2x1');
+    assert.match(card, /data-value="blocking" data-label="Blocking volume"><span class="combo-opt-title">Blocking volume<\/span><span class="why">Solid resizable box textured with this material\.<\/span><\/div>/);
+    assert.match(card, /data-value="decal" data-label="Projected decal"><span class="combo-opt-title">Projected decal<\/span><span class="why">Stamps this material onto walls, floors, and props inside its box \(like SnapMap's Decal object\)\.<\/span>/);
+    assert.match(card, /class="ab-combo-input" readonly aria-label="Create as" value="Projected decal"/);
+    assert.match(card, /<\/div><\/div><\/div><p class="ab-description">Stamps this material onto walls, floors, and props inside its box/);
+    assert.doesNotMatch(card, /combo-opt[^>]*>[^<]*<svg/, 'a captioned option carries no icon');
+    tab.variant = null;
+  }
+  {
+    /* An opened list is brought whole into the inspector's view (Create as is the pane's last control, and its
+       captioned options are taller than the room under it); closing it scrolls nothing. By mouse and by keyboard. */
+    const scrolls = [];
+    const list = element(); list.scrollIntoView = o => scrolls.push(o);
+    const combo = element(); combo.querySelector = sel => sel === '.combo-list' ? list : element();
+    combo.querySelectorAll = () => [element(), element()];
+    const hit = element(); hit.closest = sel => sel === '.ab-combo' ? combo : null;
+    const click = {preventDefault(){}, target:{matches:() => false,
+      closest:sel => sel === '.ab-combo .ab-combo-input, .ab-combo .combo-arrow' ? hit : null}};
+    tab.el('insp').events.mousedown(click);
+    assert.equal(list.style.display, 'block');
+    assert.equal(combo.attrs['aria-expanded'], 'true');
+    assert.deepEqual(JSON.parse(JSON.stringify(scrolls)), [{block:'nearest'}]);
+    tab.el('insp').events.mousedown(click);
+    assert.equal(list.style.display, 'none');
+    assert.equal(combo.attrs['aria-expanded'], 'false');
+    assert.equal(scrolls.length, 1, 'closing scrolls nothing');
+    tab.el('insp').events.keydown({key:'ArrowDown', preventDefault(){}, target:{closest:sel => sel === '.ab-combo' ? combo : null}});
+    assert.equal(list.style.display, 'block');
+    assert.equal(scrolls.length, 2, 'the keyboard opens it the same way');
+    list.style.display = 'none';
+  }
 
   /* Model: paired .bcm with different name writes clipModelName; sameNameClip omits it; nocollision writes CLIPMODEL_NONE. */
   drain();

@@ -297,8 +297,10 @@ func TestEarlierModTranslationResilience(t *testing.T) {
 	if exists(filepath.Join(dst, "assets")) {
 		t.Fatal("assets/ should not exist in converted mod")
 	}
-	if readF(t, filepath.Join(dst, "extra", "mods", "other-mod", "note.bin")) != "keep extra" {
-		t.Fatal("unrecognized asset was not preserved under extra/")
+	// A path DOOM never reads is kept beside the mod in a folder a build does not enter, never in one that would
+	// make the build refuse the whole mod.
+	if readF(t, filepath.Join(dst, ".unused", "mods", "other-mod", "note.bin")) != "keep extra" || exists(filepath.Join(dst, "extra")) {
+		t.Fatal("unrecognized asset was not preserved under .unused/")
 	}
 	if readF(t, filepath.Join(dst, "entities", "a.decl")) != "{}\n" {
 		t.Fatal("translated asset did not take precedence over colliding extra file")
