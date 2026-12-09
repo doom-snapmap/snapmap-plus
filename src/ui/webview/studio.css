@@ -1007,7 +1007,10 @@
              font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
   .pf-mods.pf-mods-missing { color: var(--warnText); background: var(--warnBg); border-color: transparent; }
   .pf-item.selected .pf-mods { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
-  .pf-drag-ghost { position: fixed; top: -1000px; left: -1000px; display: none; padding: 3px 10px; border-radius: 4px; background: var(--sel); color: var(--selText); font-size: 12px; white-space: nowrap; }
+  /* What a tree drag carries (tree_drag.js): it follows the pointer and never takes a hit test. */
+  .pf-drag-ghost { position: fixed; top: -1000px; left: -1000px; z-index: 1900; display: none; max-width: 280px; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: 4px; background: var(--sel); color: var(--selText); font-size: 12px; white-space: nowrap; pointer-events: none; }
+  body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; }
+  body.tree-dragging.tree-drag-nowhere, body.tree-dragging.tree-drag-nowhere * { cursor: no-drop !important; }
   .pf-folder.drop-target > .pf-folder-head { background: var(--sel); color: var(--selText); }
   .pf-folder.drop-target > .pf-folder-head .pf-caret, .pf-folder.drop-target > .pf-folder-head .pf-fcount,
   .pf-folder.drop-target > .pf-folder-head .tree-icon { color: var(--selText); }
@@ -1151,8 +1154,8 @@
   .crash-attach { display: flex; align-items: flex-start; gap: 7px; margin-top: 6px; color: var(--muted); font-size: 11px; }
   .crash-attach input { width: auto; margin-top: 2px; flex-shrink: 0; }
 
-  .ctxmenu { position: absolute; z-index: 1000; background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 2px 4px 12px rgba(0,0,0,0.22); min-width: 140px; padding: 4px; display: none; }
-  .ctxmenu [role="menuitem"] { display: block; width: 100%; padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
+  .ctxmenu { position: absolute; z-index: 1000; background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 2px 4px 12px rgba(0,0,0,0.22); min-width: 140px; max-width: 320px; max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 4px; display: none; }
+  .ctxmenu [role="menuitem"] { display: block; width: 100%; padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctxmenu [role="menuitem"]:hover, .ctxmenu [role="menuitem"]:focus-visible { background: var(--sel); color: var(--selText); outline: 0; }
   .ctxmenu [role="menuitem"].danger { color: var(--dangerText); }
   .ctxmenu [role="menuitem"].danger:hover, .ctxmenu [role="menuitem"].danger:focus-visible { background: var(--danger); color: #ffffff; }

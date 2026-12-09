@@ -191,7 +191,9 @@ static std::string ui_prefab_view(const char *path, const std::string *text, int
     return r <= 0 ? std::string() : out;
 }
 
-static bool ui_prefab_can_move(const std::string &path, const wchar_t **reason)
+/* True when the prefab's details are in its own file (or it has none), so renaming or recycling that one
+ * file leaves nothing behind. A prefab an earlier release saved waits for the installer to convert it. */
+static bool ui_prefab_details_in_file(const std::string &path, const wchar_t **reason)
 {
     int source = 0;
     ui_prefab_view(path.c_str(), nullptr, &source);
@@ -199,6 +201,26 @@ static bool ui_prefab_can_move(const std::string &path, const wchar_t **reason)
     *reason = source == 2 ? L"This prefab was saved by an earlier Snapmap+. Run the Snapmap+ installer to update it."
                           : L"The prefab could not be checked.";
     return false;
+}
+
+/* Move a prefab to another folder of the library. This is file organization and needs no check of the
+ * prefab: a prefab an earlier release saved moves too, with the details file beside it. Both paths come from
+ * ui_prefab_file_path, which keeps them inside prefabs/. */
+static int ui_move_prefab_file(const std::string &from, const std::string &to, const wchar_t **reason)
+{
+    DWORD failed = ERROR_SUCCESS;
+    int r = sh_prefab_host::move_with_sidecar(from, to,
+        [](const std::string &p) { return ui_exists(p.c_str()); },
+        [&failed](const std::string &a, const std::string &b) {
+            if (ui_move(a.c_str(), b.c_str())) return true;
+            if (failed == ERROR_SUCCESS) failed = GetLastError();
+            return false;
+        });
+    if (r == sh_prefab_host::MOVE_OK) return 1;
+    if (r == sh_prefab_host::MOVE_SIDECAR_TAKEN) { *reason = L"exists"; return 0; }
+    SetLastError(failed);
+    *reason = ui_fs_reason();
+    return 0;
 }
 
 /* ---- Create / Delete / Rename / Move / Folder operations --------------------------------------- */
@@ -366,7 +388,7 @@ static int ui_delete_one_prefab(const std::string &folder, const std::string &na
     if (name.empty()) return -1;
     std::string path;
     if (!ui_prefab_file_path(folder, name, path)) return -1;
-    if (!ui_prefab_can_move(path, reason)) return 0;
+    if (!ui_prefab_details_in_file(path, reason)) return 0;
     int result = ui_recycle_file(path.c_str());
     if (result != 1) *reason = ui_fs_reason();
     return result;
@@ -421,7 +443,7 @@ void ui_exec_rename_prefab(const std::string &old_name, const std::string &new_n
     if (!old_name.empty() && !new_name.empty()) {
         std::string oldp, newp;
         if (ui_prefab_file_path(folder, old_name, oldp) && ui_prefab_file_path(folder, new_name, newp)) {
-            if (!ui_prefab_can_move(oldp, &reason)) {
+            if (!ui_prefab_details_in_file(oldp, &reason)) {
                 result = 0;
             } else {
                 result = ui_move(oldp.c_str(), newp.c_str()) ? 1 : 0;
@@ -445,10 +467,7 @@ static int ui_move_one_prefab(const std::string &from, const std::string &name, 
     std::string oldp, newp;
     if (!ui_prefab_file_path(from, name, oldp)) return -1;
     if (!ui_prefab_file_path(to, name, newp)) return -1;
-    if (!ui_prefab_can_move(oldp, reason)) return 0;
-    int result = ui_move(oldp.c_str(), newp.c_str()) ? 1 : 0;
-    if (result != 1) *reason = ui_fs_reason();
-    return result;
+    return ui_move_prefab_file(oldp, newp, reason);
 }
 
 void ui_exec_move_prefab(const std::string &name, const std::string &from, const std::string &to)
@@ -534,12 +553,12 @@ static int ui_apply_delete_folder(const std::string &name)
     std::vector<std::string> items;
     ui_list_json_dir(dir, items);
     for (const auto &item : items) {
-        const wchar_t *reason;
-        if (!ui_prefab_can_move(dir + item + ".json", &reason)) return 2;
-        if (ui_exists((rootDir + item + ".json").c_str())) return 0;
+        if (ui_exists((rootDir + item + ".json").c_str()) ||
+            ui_exists(sh_prefab_host::sidecar_path(rootDir + item + ".json").c_str())) return 0;
     }
     for (const auto &item : items) {
-        if (!ui_move((dir + item + ".json").c_str(), (rootDir + item + ".json").c_str())) return -1;
+        const wchar_t *reason = L"";
+        if (ui_move_prefab_file(dir + item + ".json", rootDir + item + ".json", &reason) != 1) return -1;
     }
     ui_strip_trailing_sep(dir);
     return RemoveDirectoryW(ui_wpath(dir.c_str()).c_str()) ? 1 : 0;

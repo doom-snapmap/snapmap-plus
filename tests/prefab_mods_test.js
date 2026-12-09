@@ -183,12 +183,23 @@ check(save !== -1 && host.slice(save, saveEnd).indexOf('fopen_s') === -1 && host
 check(host.indexOf('call.meta_path = meta;\n    call.out = out;') === -1, 'host: the module prefab save writes no sidecar');
 
 const folder = host.slice(host.indexOf('static int ui_apply_delete_folder('), host.indexOf('void ui_exec_delete_folder('));
-check(folder.includes('ui_prefab_can_move(dir + item + ".json"') &&
-      folder.indexOf('ui_prefab_can_move(') < folder.indexOf('ui_move(') &&
-      host.includes('if (!ui_prefab_can_move(path, reason)) return 0;') &&
-      host.includes('if (!ui_prefab_can_move(oldp, &reason))') &&
-      host.includes('if (!ui_prefab_can_move(oldp, reason)) return 0;'),
-      'moves, renames and recycling check the prefab before detaching its details');
+check(host.includes('if (!ui_prefab_details_in_file(path, reason)) return 0;') &&
+      host.includes('if (!ui_prefab_details_in_file(oldp, &reason))'),
+      'renames and recycling check the prefab before detaching its details');
+/* A move between folders is file organization: any prefab moves, with the details file an earlier release left
+   beside it, and never onto another prefab's details. */
+const moveOne = host.slice(host.indexOf('static int ui_move_one_prefab('), host.indexOf('void ui_exec_move_prefab('));
+check(moveOne.includes('if (!ui_prefab_file_path(from, name, oldp)) return -1;') &&
+      moveOne.includes('if (!ui_prefab_file_path(to, name, newp)) return -1;') &&
+      moveOne.includes('return ui_move_prefab_file(oldp, newp, reason);') && !moveOne.includes('ui_prefab_details_in_file'),
+      'host: a move resolves both paths inside prefabs/ and does not refuse a prefab an earlier release saved');
+check(host.includes('sh_prefab_host::move_with_sidecar(from, to,') &&
+      host.includes('if (r == sh_prefab_host::MOVE_SIDECAR_TAKEN) { *reason = L"exists"; return 0; }'),
+      'host: the move carries the details file and reports a taken one as exists');
+check(folder.includes('ui_exists(sh_prefab_host::sidecar_path(rootDir + item + ".json").c_str())') &&
+      folder.includes('ui_move_prefab_file(dir + item + ".json", rootDir + item + ".json", &reason)') &&
+      folder.indexOf('ui_exists(') < folder.indexOf('ui_move_prefab_file(') && !folder.includes('return 2;'),
+      'host: deleting a folder checks every name first, then moves its prefabs out with their details files');
 
 /* The look. */
 check(/\.pf-mods\s*\{/.test(css) && /\.pf-mods\.pf-mods-missing\s*\{/.test(css) && /\.pc-mods\s*\{/.test(css) &&

@@ -1,11 +1,11 @@
 /* timelines_editor.js -- Timelines tab: folder tree, serialized timeline parser and
  * patcher, typed eventCall argument widgets, entity combo, inspector, canvas host and
- * tree drag/drop/rename handlers. Loaded into the WebView page and Node sandboxes. Pure ASCII. */
+ * tree drag (tree_drag.js), move and rename handlers. Loaded into the WebView page and Node sandboxes. Pure ASCII. */
 
   // Timelines tree. A timeline's folder is the part of its display name before the first "/", so folders
   // travel with the map; an empty folder exists only in this window, and moves, renames and deletions are
-  // display-name writes through setDisplayNames. Row, range and drop planning reuse the Prefabs tab's
-  // pfVisibleRows / pfRangeRows / pfPlanMove with eids as item names.
+  // display-name writes through setDisplayNames. Row, range, drop and destination planning reuse the Prefabs
+  // tab's pfVisibleRows / pfRangeRows / pfPlanMove / pfSelItemCount / pfMoveTargets with eids as item names.
   var tlFolders = [];          // empty folders kept for this window (names)
   var tlOpenFolders = {};      // folder name -> true, kept in the timelines.open_folders setting
   var tlListSeen = false;      // prune that set against the map only once a list has arrived
@@ -114,7 +114,7 @@
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -129,7 +129,7 @@
         ? (esc(lab.id) + (hasLeafName ? (': <span class="name">' + esc(lab.leaf) + '</span>') : ''))
         : esc(lab.leaf);
       var tlTitle = lab.id ? (lab.id + (hasLeafName ? ': ' + lab.leaf : '')) : lab.leaf;
-      h += '<div class="pf-item tl-item' + (tlRowDirty ? ' tl-dirty' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(tlTitle) + '"><span class="tree-icon"' + (tlRowDirty ? ' title="Unsaved changes"' : '') + '>' + iconSvg('clock') + '</span><span class="pf-label">' + tlLabel + '</span></div>';
+      h += '<div class="pf-item tl-item' + (tlRowDirty ? ' tl-dirty' : '') + '" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(tlTitle) + '"><span class="tree-icon"' + (tlRowDirty ? ' title="Unsaved changes"' : '') + '>' + iconSvg('clock') + '</span><span class="pf-label">' + tlLabel + '</span></div>';
     }
     if (openBody) h += '</div></div>';
     listEl.innerHTML = rows.length ? h : '<div class="list-empty">No matches.</div>';
@@ -203,6 +203,16 @@
     if (toFolder) tlSetFolderOpen(toFolder, true);
     post({cmd:'setDisplayNames', eids: eids, names: names});
     toast('Moving ' + eids.length + ' timeline' + (eids.length === 1 ? '' : 's') + (toFolder ? ' to "' + toFolder + '"' : ' to the root'), 'ok');
+  }
+  // A press that travels drags the selection when its row is part of it, else that row alone; a folder row
+  // drags its timelines. The text is the ghost's; '' when there is nothing to move.
+  function tlDragBegin(el) {
+    var row = tlRowOf(el); if (!row) return '';
+    if (!tlSelHas(row)) { tlSel = [row]; tlAnchor = row; tlPaintSelection(); }
+    var n = pfSelItemCount(tlSel, tlTreeData());
+    if (!n) return '';
+    var lab = tlSel.length === 1 && tlSel[0].name ? tlLabels[tlSel[0].name] : null;
+    return lab ? lab.leaf : n + (n === 1 ? ' timeline' : ' timelines');
   }
   function tlRenameFolderTo(oldName, newName) {
     var eids = [], names = [];
@@ -1115,14 +1125,13 @@
   function tlRenameItemInline(item) {
     var eid = parseInt(item.getAttribute('data-eid'), 10), lab = tlLabels[String(eid)]; if (!lab) return;
     var old = lab.leaf, prevHtml = item.innerHTML;
-    item.setAttribute('draggable', 'false');
     item.innerHTML = '<input class="pf-item-name" value="">';
     var inp = item.querySelector('.pf-item-name'); inp.value = old;
     var done = false;
     function finish(commit){
       if (done) return; done = true;
       var txt = (inp.value || '').trim().replace(/\//g, '-');
-      item.innerHTML = prevHtml; item.setAttribute('draggable', 'true');
+      item.innerHTML = prevHtml;
       if (!commit || !txt || txt === old) return;
       post({cmd:'setDisplayNames', eids: [eid], names: [tlJoinName(lab.folder, txt)]});
     }
@@ -1175,7 +1184,6 @@
   (function(){
     var el = document.getElementById('timelineList');
     if (!el) return;
-    var tlDragging = null;
     el.addEventListener('click', function(e){
       if (e.target.closest('input')) return;
       var head = e.target.closest('.pf-folder-head');
@@ -1194,52 +1202,8 @@
       var tlFilterEl = document.getElementById('timelineFilter');
       if (tlFilterEl && !e.shiftKey && !e.ctrlKey && !e.metaKey) tlFilterEl.focus();   // keep ArrowUp/ArrowDown live after a mouse pick, same as the Entities list
     });
-    el.addEventListener('dragstart', function(e){
-      var row = e.target.closest('.tl-item, .pf-folder-head'); if (!row) return;
-      var r = tlRowOf(row);
-      if (!tlSelHas(r)) { tlSel = [r]; tlAnchor = r; tlPaintSelection(); }
-      tlDragging = row;
-      el.querySelectorAll('.tl-item.selected, .pf-folder-head.selected').forEach(function(s2){ s2.classList.add('dragging'); });
-      e.dataTransfer.effectAllowed = 'move';
-      var seenDrag = {}, n = 0;
-      for (var di = 0; di < tlSel.length; di++) {
-        if (tlSel[di].name) { if (!seenDrag[tlSel[di].name]) { seenDrag[tlSel[di].name] = true; n++; } }
-        else for (var tk in tlLabels) if (tlLabels.hasOwnProperty(tk) && tlLabels[tk].folder === tlSel[di].folder && !seenDrag[tk]) { seenDrag[tk] = true; n++; }
-      }
-      if (n > 1 && e.dataTransfer.setDragImage) {
-        var ghost = document.getElementById('tlDragGhost');
-        if (ghost) { ghost.textContent = n + ' timelines'; ghost.style.display = 'block'; e.dataTransfer.setDragImage(ghost, 12, 12); }
-      }
-    });
-    el.addEventListener('dragend', function(){
-      tlDragging = null;
-      el.querySelectorAll('.dragging').forEach(function(s2){ s2.classList.remove('dragging'); });
-      el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      el.classList.remove('drop-target-root');
-      var ghost = document.getElementById('tlDragGhost'); if (ghost) ghost.style.display = 'none';
-    });
-    el.addEventListener('dragleave', function(e){
-      if (!tlDragging) return;
-      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
-      el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      el.classList.remove('drop-target-root');
-    });
-    el.addEventListener('dragover', function(e){
-      if (!tlDragging) return;
-      e.preventDefault();
-      el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      var folder = e.target.closest('.pf-folder');
-      if (folder) { folder.classList.add('drop-target'); el.classList.remove('drop-target-root'); }
-      else el.classList.add('drop-target-root');
-    });
-    el.addEventListener('drop', function(e){
-      if (!tlDragging) return;
-      e.preventDefault();
-      var folder = e.target.closest('.pf-folder');
-      el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      el.classList.remove('drop-target-root');
-      tlMoveSelection(folder ? (folder.getAttribute('data-folder-name') || '') : '');
-    });
+    treeDrag.attach(el, {rows: '.tl-item, .pf-folder-head', ghost: document.getElementById('tlDragGhost'),
+                         begin: tlDragBegin, drop: tlMoveSelection});
     el.addEventListener('contextmenu', function(e){
       var head = e.target.closest('.pf-folder-head');
       if (head) {
@@ -1279,13 +1243,7 @@
       var n = eids.length;
       ctx.innerHTML = '';
       if (n === 1 && row.name) addCtx('Rename', function(){ tlRenameItemInline(item); });
-      var anyInFolder = tlSel.some(function(r){ return !!r.folder; });
-      if (anyInFolder) addCtx('Move to root' + (n > 1 ? ' (' + n + ')' : ''), function(){ tlMoveSelection(''); });
-      var data = tlTreeData();
-      for (var f = 0; f < data.folders.length; f++) (function(fname2){
-        if (tlSel.every(function(r){ return r.folder === fname2; })) return;
-        addCtx('Move to "' + fname2 + '"' + (n > 1 ? ' (' + n + ')' : ''), function(){ tlMoveSelection(fname2); });
-      })(data.folders[f].name);
+      addCtxMoveTo(pfMoveTargets(tlSel, tlTreeData()), e.pageX, e.pageY, tlMoveSelection);
       if (n > 0) {
         addCtx('Delete' + (n > 1 ? ' (' + n + ')' : ''), function(){
           var label = (n === 1 && tlLabels[String(eids[0])]) ? tlLabels[String(eids[0])].leaf : '';

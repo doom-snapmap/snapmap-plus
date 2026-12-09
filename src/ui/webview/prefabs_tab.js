@@ -1,5 +1,5 @@
 /* prefabs_tab.js -- Prefabs tab: folder tree, prefab mods status, details and live
- * Limits view, 3D preview chrome and legend, drag/move/delete/rename, export/import,
+ * Limits view, 3D preview chrome and legend, drag (tree_drag.js), move, delete, rename, export/import,
  * metadata editing, create gate, placement toasts and create modal.
  * Loaded into the WebView page and Node test sandboxes. Pure ASCII. */
 if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
@@ -159,6 +159,29 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     }
     return {moves: moves, skipped: skipped};
   }
+  // How many items a selection stands for: a selected folder counts its items, and an item selected both
+  // by itself and through its folder counts once.
+  function pfSelItemCount(sel, data) {
+    var seen = {}, n = 0;
+    var add = function(folder, name){ var k = folder + '/' + name; if (!seen[k]) { seen[k] = true; n++; } };
+    for (var i = 0; i < sel.length; i++) {
+      if (sel[i].name) { add(sel[i].folder, sel[i].name); continue; }
+      for (var f = 0; f < data.folders.length; f++)
+        if (data.folders[f].name === sel[i].folder) for (var j = 0; j < (data.folders[f].items || []).length; j++) add(sel[i].folder, data.folders[f].items[j]);
+    }
+    return n;
+  }
+  // Where the selection can go, the root list ('') first: every folder and the root except a place that
+  // already holds all of it.
+  function pfMoveTargets(sel, data) {
+    var names = [''], out = [];
+    for (var f = 0; f < data.folders.length; f++) names.push(data.folders[f].name);
+    for (var i = 0; i < names.length; i++) {
+      var plan = pfPlanMove(sel, data, names[i]);
+      if (plan.moves.length || plan.skipped.length) out.push(names[i]);
+    }
+    return out;
+  }
   // --- prefab tree (pure) end ---
   // --- prefab mods (pure) ---
   // The mods a prefab records (backend/prefab_mods.c, MODS_STATUS), as the host sends them:
@@ -247,14 +270,14 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
       }
       if (!row.folder && openBody) { h += '</div></div>'; openBody = false; }
       var isModule = pfKindOf(row.folder, row.name) === 'modules';
-      h += '<div class="pf-item' + (isModule ? ' pf-module' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '"><span class="tree-icon">' + iconSvg(pfRowIcon(isModule)) + '</span><span class="pf-label">' + esc(row.name) + '</span>'
+      h += '<div class="pf-item' + (isModule ? ' pf-module' : '') + '" data-folder="' + esc(row.folder) + '"><span class="tree-icon">' + iconSvg(pfRowIcon(isModule)) + '</span><span class="pf-label">' + esc(row.name) + '</span>'
          + (isModule ? '<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>' : '');
       var mbadge = pfModsBadge(prefabMods[(row.folder ? row.folder + '/' : '') + row.name], modsUi.mapStateOf);
       if (mbadge) h += '<span class="' + mbadge.cls + '" title="' + esc(mbadge.title) + '">' + esc(mbadge.text) + '</span>';
@@ -301,7 +324,7 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
         : n + ' prefabs selected';
       empty.style.display = 'flex';
       empty.innerHTML = emptyStateHtml(foldersOnly ? 'folder' : 'package', heading,
-        'Drag them into a folder, or onto the blank list space to move them to the root.');
+        'Drag them into a folder or onto the root list, or right-click for Move to folder.');
     }
     ['pcName', 'pcDesc', 'pcTags'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
     var count = document.getElementById('pcEntityCount'); if (count) count.textContent = '';
@@ -609,7 +632,6 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
 
   // Prefab folders live on disk. File operations refresh provisional DOM state from the host.
   var prefabTree = null;
-  var draggingItem = null;
   // Delete / Load-Place act on the selected prefab, so they're enabled only while one is actually
   // selected (setPrefabButtons); clearPrefabSelection is the single teardown for every way a selection
   // ends -- blank-space click, the selected file disappearing from disk, or a successful Delete.
@@ -640,6 +662,28 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     selectedPrefabKind = ''; metaExtra = null; pfPreviewChrome(false);
     pfBudgetSel = null; pfRenderLimits();
     setPrefabButtons(false);
+  }
+  // Move the selection into toFolder ('' = the root list): a drop and the menu's Move to folder both end here.
+  function pfMoveSelection(toFolder) {
+    var plan = pfPlanMove(pfSel, prefabData, toFolder);
+    if (!plan.moves.length) {
+      if (plan.skipped.length) toast((plan.skipped.length === 1 ? 'A prefab named "' + plan.skipped[0] + '" already exists there' : plan.skipped.length + ' prefabs already exist there'), 'warn');
+      return;   // it already lives there
+    }
+    if (plan.skipped.length) toast(plan.skipped.length + ' prefab' + (plan.skipped.length === 1 ? '' : 's') + ' left in place: the same name already exists there', 'warn');
+    if (plan.moves.length === 1) { post({cmd:'movePrefabToFolder', name: plan.moves[0].name, fromFolder: plan.moves[0].fromFolder, toFolder: toFolder}); return; }
+    var names = [], froms = [];
+    for (var i = 0; i < plan.moves.length; i++) { names.push(plan.moves[i].name); froms.push(plan.moves[i].fromFolder); }
+    post({cmd:'movePrefabs', names: names, fromFolders: froms, toFolder: toFolder});
+  }
+  // A press that travels drags the selection when its row is part of it, else that row alone (selected
+  // first); a folder row drags its prefabs. The text is the ghost's; '' when there is nothing to move.
+  function pfDragBegin(el) {
+    var row = pfRowOf(el); if (!row) return '';
+    if (!pfSelHas(row)) { pfSel = [row]; pfAnchor = row; pfApplySelection(); }
+    var n = pfSelItemCount(pfSel, prefabData);
+    if (!n) return '';
+    return pfSel.length === 1 && pfSel[0].name ? pfSel[0].name : n + (n === 1 ? ' prefab' : ' prefabs');
   }
   // After a move the moved rows stay selected in their new folder, which is opened so they show.
   function pfAfterMove(toFolder, names) {
@@ -713,14 +757,13 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
   function renamePrefabItem(item){
     var old = pfItemName(item), row = item.innerHTML;
     var folder = item.getAttribute('data-folder') || '';
-    item.setAttribute('draggable','false');
     item.innerHTML = '<input class="pf-item-name" value="">';
     var inp = item.querySelector('.pf-item-name'); inp.value = old;
     var done = false;
     function finish(commit){
       if (done) return; done = true;
       var txt = (inp.value || '').trim();
-      item.innerHTML = row; item.setAttribute('draggable','true');   // revert DOM; disk is the source of truth
+      item.innerHTML = row;   // revert DOM; disk is the source of truth
       if (!commit || !txt || txt === old) return;
       if (allPrefabNamesInFolder(folder).indexOf(txt) !== -1) { toast('A prefab named "' + txt + '" already exists', 'warn'); return; }
       post({cmd:'renamePrefab', oldName: old, newName: txt, folder: folder});
@@ -945,60 +988,8 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
       var item = e.target.closest('.pf-item');
       if (item) pfSelectRow(pfRowOf(item), e);
     });
-    // Dragging a row that is part of the selection drags the whole selection; dragging any
-    // other row selects it first. A folder row drags its prefabs.
-    prefabTree.addEventListener('dragstart', function(e){
-      var el = e.target.closest('.pf-item, .pf-folder-head'); if (!el) return;
-      var row = pfRowOf(el);
-      if (!pfSelHas(row)) { pfSel = [row]; pfAnchor = row; pfApplySelection(); }
-      draggingItem = el;
-      prefabTree.querySelectorAll('.pf-item.selected, .pf-folder-head.selected').forEach(function(s){ s.classList.add('dragging'); });
-      e.dataTransfer.effectAllowed = 'move';
-      var n = 0; for (var i = 0; i < pfSel.length; i++) n += pfSel[i].name ? 1 : allPrefabNamesInFolder(pfSel[i].folder).length;
-      if (n > 1 && e.dataTransfer.setDragImage) {
-        var ghost = document.getElementById('pfDragGhost');
-        if (ghost) { ghost.textContent = n + ' prefabs'; ghost.style.display = 'block'; e.dataTransfer.setDragImage(ghost, 12, 12); }
-      }
-    });
-    prefabTree.addEventListener('dragend', function(){
-      draggingItem = null;
-      prefabTree.querySelectorAll('.dragging').forEach(function(s){ s.classList.remove('dragging'); });
-      prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      prefabTree.classList.remove('drop-target-root');
-      var ghost = document.getElementById('pfDragGhost'); if (ghost) ghost.style.display = 'none';
-    });
-    prefabTree.addEventListener('dragleave', function(e){
-      if (!draggingItem) return;
-      if (e.relatedTarget && prefabTree.contains(e.relatedTarget)) return;
-      prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      prefabTree.classList.remove('drop-target-root');
-    });
-    prefabTree.addEventListener('dragover', function(e){
-      if (!draggingItem) return;
-      e.preventDefault();
-      prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      var folder = e.target.closest('.pf-folder');
-      if (folder) { folder.classList.add('drop-target'); prefabTree.classList.remove('drop-target-root'); }
-      else prefabTree.classList.add('drop-target-root');
-    });
-    prefabTree.addEventListener('drop', function(e){
-      if (!draggingItem) return;
-      e.preventDefault();
-      var folder = e.target.closest('.pf-folder');
-      var toFolder = folder ? (folder.getAttribute('data-folder-name') || '') : '';
-      prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
-      prefabTree.classList.remove('drop-target-root');
-      var plan = pfPlanMove(pfSel, prefabData, toFolder);
-      if (!plan.moves.length) {
-        if (plan.skipped.length) toast((plan.skipped.length === 1 ? 'A prefab named "' + plan.skipped[0] + '" already exists there' : plan.skipped.length + ' prefabs already exist there'), 'warn');
-        return;   // dropped where it already lives
-      }
-      if (plan.skipped.length) toast(plan.skipped.length + ' prefab' + (plan.skipped.length === 1 ? '' : 's') + ' left in place: the same name already exists there', 'warn');
-      if (plan.moves.length === 1) { post({cmd:'movePrefabToFolder', name: plan.moves[0].name, fromFolder: plan.moves[0].fromFolder, toFolder: toFolder}); return; }
-      var names = [], froms = [];
-      for (var i = 0; i < plan.moves.length; i++) { names.push(plan.moves[i].name); froms.push(plan.moves[i].fromFolder); }
-      post({cmd:'movePrefabs', names: names, fromFolders: froms, toFolder: toFolder});
-    });
+    treeDrag.attach(prefabTree, {rows: '.pf-item, .pf-folder-head', ghost: document.getElementById('pfDragGhost'),
+                                 begin: pfDragBegin, drop: pfMoveSelection});
   }
   var prefabLoadBtn = document.getElementById('prefabLoadBtn');
   if (prefabLoadBtn) prefabLoadBtn.addEventListener('click', function(){
@@ -1045,9 +1036,9 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     e.preventDefault();
     var crow = pfRowOf(item);
     if (prefabTree.classList.contains('pf-multi') && pfSelHas(crow)) {
-      var cn = 0; for (var ci = 0; ci < pfSel.length; ci++) cn += pfSel[ci].name ? 1 : allPrefabNamesInFolder(pfSel[ci].folder).length;
       ctx.innerHTML = '';
-      addCtx('Delete ' + cn + ' prefabs', pfDeleteSelection);
+      addCtxMoveTo(pfMoveTargets(pfSel, prefabData), e.pageX, e.pageY, pfMoveSelection);
+      addCtx('Delete ' + pfSelItemCount(pfSel, prefabData) + ' prefabs', pfDeleteSelection);
       openCtx(e.pageX, e.pageY);
       return;
     }
@@ -1057,6 +1048,7 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     ctx.innerHTML = '';
     addCtx('Load / Place', function(){ pfLoadPlace(nm, folder, pfKindOf(folder, nm)); });
     addCtx('Rename', function(){ renamePrefabItem(item); });
+    addCtxMoveTo(pfMoveTargets(pfSel, prefabData), e.pageX, e.pageY, pfMoveSelection);
     addCtx('Delete', function(){ showConfirm('Delete "' + nm + '"? Its file goes to the Windows Recycle Bin.', function(){ post({cmd:'deletePrefab', name: nm, folder: folder}); }, 'Delete prefab', 'Delete'); });
     openCtx(e.pageX, e.pageY);
   });
@@ -1105,6 +1097,8 @@ if (typeof module !== 'undefined' && module.exports) {
     pfVisibleRows: pfVisibleRows,
     pfRangeRows: pfRangeRows,
     pfPlanMove: pfPlanMove,
+    pfSelItemCount: pfSelItemCount,
+    pfMoveTargets: pfMoveTargets,
     pfModsParse: pfModsParse,
     pfModLabel: pfModLabel,
     pfModState: pfModState,

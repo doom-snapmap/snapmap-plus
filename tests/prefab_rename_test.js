@@ -15,7 +15,7 @@ const lift = name => page.lift(html, name);
    every text in it, the pills included, as in a browser. */
 function decode(s) { return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'); }
 function makeRow(markup, folder) {
-  const attrs = {'data-folder': folder, draggable: 'true'};
+  const attrs = {'data-folder': folder};
   let inner = markup, input = null;
   const row = {
     getAttribute: k => (k in attrs ? attrs[k] : null),

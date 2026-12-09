@@ -16,6 +16,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/assets_workbench.js` | The Asset Workbench stage registry and controller: `registerStage`, stage choice by type and priority, mount and unmount, `assetRequest` replies and messages routed to the mounted stage, and the built-in declaration stage. Node-testable; `tests/asset_browser_test.js`. |
 | `src/ui/webview/asset_stage_*.js` | One file per Workbench stage (material, model, audio, fx, env, media, gameplay), each registering its own stage with `assetsWorkbench`. |
 | `src/ui/webview/page_keys.js` | Keyboard ownership, the dialog stack (Escape, Tab kept inside, focus restored), menu and tab-strip arrow keys. No page state; `tests/page_keys_test.js`. |
+| `src/ui/webview/tree_drag.js` | Dragging rows of the Prefabs and Timelines trees with pointer events: travel threshold, ghost, drop target (a folder, the root list, or nowhere), edge scrolling and cancel. No page state; `tests/tree_drag_test.js`. |
 | `src/ui/webview/preview_standin.js` | The browser preview's stand-in host: a fake `window.chrome.webview` answering the page with sample data. Loaded only by a page opened from disk; `embed-page.ps1` leaves it out of the DLL. |
 | `src/ui/webview/studio.css` | Shared layout, controls and light/dark themes. |
 | `src/ui/webview/decl_language.js` | Declaration tokens, parsing, schema checks, highlighting and completion; each instance owns its schema cache. |
@@ -168,7 +169,7 @@ copy buttons, guidance for reference assets, and the Editor defs property ID loo
 |---|---|---|
 | host to page | `editorMode {entityMode, blueprint, modules}` | The editor state, posted on change: module prefabs place only in Blueprint, object prefabs and new timelines in Object mode. `modules` is the number of modules selected in Blueprint (0 outside it, -1 when the backend cannot say); with `selCount {count}`, the selected entities, it gates Create (below). |
 | host to page | `createPrefabResult {result, name}` | 1 saved; 0 nothing selected; 2 nothing hovered; 3 no usable grab frame; 4 the hovered entity is not selected ("The cursor is over an entity that is not selected -- hover one of the selected entities in the 3D view, then try again"); 5 the copy check refused the selection; 6 not written whole; 7 the game did not answer; -1 the name was refused. A corrected grab frame is logged, not shown. |
-| page to host | `movePrefabs {names, fromFolders, toFolder}` / `deletePrefabs {names, folders}` | A multi-selection drop or delete, one tick, one `movePrefabsResult` / `deletePrefabsResult`, one list refresh. |
+| page to host | `movePrefabs {names, fromFolders, toFolder}` / `deletePrefabs {names, folders}` | A multi-selection move (a drop or **Move to folder...**) or delete, one tick, one `movePrefabsResult` / `deletePrefabsResult`, one list refresh. A move takes any prefab, including one an earlier release saved, and carries the `<name>.meta.json` beside it (`sh_prefab_host::move_with_sidecar`); a destination that already holds a prefab or a details file of that name answers `exists`. |
 | page to host | `flyTo {eid}` | Apply kind 4: the EditorFrame detour switches to Object mode and aims the camera at the entity; `flyToResult` confirms the queue only. |
 | page to host | `createModulePrefab {name}` | Save the modules selected in Blueprint, with their entities, as a module prefab (`~type` `idSnapMap`); `createModulePrefabResult` carries the view of the summary the backend wrote into the file's block. `loadPrefab` routes by the file's `~type` and answers with `prefabKind`. A refused save carries the backend's `message`, and so does a module placement's `loadPrefabResult`; the page shows that message when it is a whole sentence (it tells apart, for example, a prefab over the editor's limits that was put back from one left as an undo step to undo with Ctrl+Z) and otherwise its own sentence for the result (`pfModulePlaceToast`, `pfModuleCreateToast`). |
 | page to host | `budgetTable` | Ask once for the budget table; the host answers `budgetTable {data}` (null until an editor has been entered) and re-sends it from its 330 ms poll whenever the table generation changes, that is after a palette rebuild. |
@@ -376,7 +377,9 @@ in an earlier shape, is refused for placement and export with "This prefab was
 saved by an earlier Snapmap+; run the Snapmap+ installer to update it."; its details show nothing and an edit writes nothing. The list
 reads from the last 1 MB, extending the window if necessary to find the block
 with its tags, module kind and mods. A list message carries no scene,
-and a `.meta.json` is never listed as a prefab.
+and a `.meta.json` is never listed as a prefab. Such a prefab still moves
+between folders, with its `.meta.json`, so a library can be organized before
+the installer has run; renaming and deleting it wait for the installer.
 
 The list shows "Mods" when all recorded content is ready and "Needs mods" when
 some is missing. The pill names the first relevant mod, counts any others, and
@@ -877,6 +880,34 @@ lifts these functions from the page and checks the saved shape, the reopen, the 
 that every named bool argument is labelled by its catalogue name. `tests/timeline_canvas_test.js`
 covers the grid, the layout, wiring, shifts, undo, the list icon, and that canvas edits save as the
 stock component with no extra fields.
+
+## Moving rows in the Prefabs and Timelines trees
+
+The window takes no native drag. The host refuses external drops
+(`put_AllowExternalDrop(FALSE)`), and WebView2 then delivers no `dragover` or
+`drop` to the page for a drag the page starts itself either, so an HTML5 drag
+of a row can never land. The page's capture handlers refuse every `dragstart`,
+`dragover` and `drop` as well: nothing in the page starts a drag and a file
+dragged in from another program never navigates the window.
+
+Rows move with pointer events instead (`tree_drag.js`, one module for both
+trees). A primary-button press on a row that travels 4 px becomes a drag: the
+tree takes pointer capture, the pressed row is dragged with the selection it
+belongs to (a row outside the selection replaces it; a folder row stands for
+its items), a ghost names it, and the folder under the pointer or the root
+list is marked. A release on a folder or on the root list moves the
+selection; a release outside the tree, Escape, a cancelled pointer or the
+window losing focus moves nothing. Held near the top or bottom edge, the list
+scrolls. The release is not also a click. A touch scrolls the list and does
+not drag.
+
+**Move to folder...** in a row's right-click menu (a single row or a
+multi-selection, both trees) does the same from the keyboard: it opens the
+destinations as a second menu, **Root list** first, leaving out a place that
+already holds everything selected, and is absent when there is nowhere to go.
+Both paths end in the tree's one move function (`pfMoveSelection`,
+`tlMoveSelection`). A menu opened near the window's edge is moved inside it,
+and a long one scrolls.
 
 ## Keyboard, dialogs and messages
 

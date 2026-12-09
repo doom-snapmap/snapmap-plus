@@ -1062,20 +1062,35 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     addCtx('Delete' + (n>1?' ('+n+')':''), function(){ requestDelete(ids); });
     openCtx(x, y);
   }
-  function addCtx(label, fn) {
+  function ctxItem(label, fn, danger) {
     var d = document.createElement('button');
     d.type = 'button';
     d.setAttribute('role', 'menuitem');
-    if (/^(delete|remove|uninstall)\b/i.test(label || '')) d.className = 'danger';
+    if (danger) d.className = 'danger';
     d.textContent = label;
     d.addEventListener('click', function(){ hideCtx(); fn(); });
     ctx.appendChild(d);
   }
-  // Show the menu built into #ctxmenu at (x, y) and put the keyboard on its first item.
+  function addCtx(label, fn) { ctxItem(label, fn, /^(delete|remove|uninstall)\b/i.test(label || '')); }
+  // "Move to folder...": the places a tree's selection can go ('' is the root list) open as a second menu
+  // where the first one stood; pick(folder) moves it. No entry when there is nowhere to move to.
+  function addCtxMoveTo(targets, x, y, pick) {
+    if (!targets.length) return;
+    addCtx('Move to folder...', function(){
+      ctx.innerHTML = '';
+      targets.forEach(function(name){ ctxItem(name || 'Root list', function(){ pick(name); }, false); });
+      openCtx(x, y);
+    });
+  }
+  // Show the menu built into #ctxmenu at (x, y), moved up or left when it would leave the window, and put
+  // the keyboard on its first item.
   var ctxReturn = null;
   function openCtx(x, y) {
     ctxReturn = document.activeElement;
     ctx.style.left = x + 'px'; ctx.style.top = y + 'px'; ctx.style.display = 'block';
+    var box = ctx.getBoundingClientRect(), view = document.documentElement;
+    if (box.right > view.clientWidth - 4) ctx.style.left = Math.max(4, view.clientWidth - 4 - box.width) + 'px';
+    if (box.bottom > view.clientHeight - 4) ctx.style.top = Math.max(4, view.clientHeight - 4 - box.height) + 'px';
     var first = ctx.querySelector('[role="menuitem"]');
     if (first) first.focus();
   }
@@ -1657,7 +1672,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                                                           : fsFailText(d, '"' + d.oldName + '"'), 'err');
     } else if (d.kind === 'deleteFolderResult') {
       if (d.result === 1) toast('Folder deleted', 'ok');
-      else if (d.result === 2) toast('Run the Snapmap+ installer to check the prefabs in this folder, then try again.', 'err');
       else if (d.result === 0) toast('The folder "' + d.name + '" was not deleted: a prefab in it has the same name as one in the root list. Rename one of them and try again.', 'err');
       else toast('The folder "' + d.name + '" could not be deleted. Try again; if it keeps failing, use Send feedback.', 'err');
     } else if (d.kind === 'movePrefabResult') {
@@ -1831,14 +1845,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   declFocusOverlay.addEventListener('mousedown', function(e){
     if (e.target === declFocusOverlay) setDeclFocus(false);
   });
-  // Prevent native text drag/drop and OS file drops from triggering navigation or moving declaration text.
-  // The capture-phase handlers let only Prefabs and Timelines tree drags start, while always preventing
-  // default Chromium dragover/drop navigation.
-  function inPrefabTree(t) { return !!(t && t.closest && t.closest('#prefabTree, #timelineList')); }
-  document.addEventListener('dragstart', function(e){ if (!inPrefabTree(e.target)) e.preventDefault(); }, true);
+  // The window takes no native drag. Nothing in the page starts one (no moved declaration text, no dragged
+  // image), and a file or text dragged in from another program is refused and never navigates; the host
+  // refuses external drops as well. The Prefabs and Timelines trees move rows with pointer events (tree_drag.js).
+  document.addEventListener('dragstart', function(e){ e.preventDefault(); }, true);
   document.addEventListener('dragover',  function(e){
     e.preventDefault();
-    if (!inPrefabTree(e.target) && e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
   }, true);
   document.addEventListener('drop',      function(e){ e.preventDefault(); }, true);
 
@@ -2646,6 +2659,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 </script>
 <script src="entities_editor.js"></script>
 <script src="settings_modal.js"></script>
+<script src="tree_drag.js"></script>
 <script src="timelines_editor.js"></script>
 <script src="prefabs_tab.js"></script>
 <script src="assets_browser.js"></script>

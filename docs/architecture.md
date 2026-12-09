@@ -5656,9 +5656,11 @@ gone is left out when DOOM's own files provide every name it listed, and is
 otherwise written as a pinned row with no units and its names in
 `unavailable`, which the status reads as missing content and Load / Place
 refuses with the mod's name.
-A sidecar is never listed as a prefab, and it follows its prefab when that is
-moved, renamed or deleted. Prefab paths and names are UTF-8 and every file is
-opened with the wide calls.
+A sidecar is never listed as a prefab. It follows its prefab when that is
+moved between folders (both files arrive or neither moves, and a destination
+that already holds a sidecar of that name is refused); renaming and deleting
+such a prefab are refused until the installer has updated it. Prefab paths and
+names are UTF-8 and every file is opened with the wide calls.
 
 The page and the slot see a prefab's details as one flat object, the view:
 `{"desc","tags",...summary members...,"mods"}`. A block reads as a view and a

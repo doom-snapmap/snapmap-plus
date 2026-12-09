@@ -1,6 +1,7 @@
 /* prefab_host.h -- decisions the WebView host makes for the Prefabs tab, free of window and engine state
  * (tests/prefab_host_test.cpp): Create's precheck (PrefabPopulate refuses a hovered entity outside the selection
- * like an empty selection, so the host tells them apart) and the live Limits gate. A prefab's kind is its top-level
+ * like an empty selection, so the host tells them apart), a move that keeps a prefab with its details file, and
+ * the live Limits gate. A prefab's kind is its top-level
  * "~type" (idSnapMap = module, idSnapEntityPrefab = object); the list reads a file's tail, where the engine writes
  * "~type" second to last, so the last one before the snapmap-plus block is the top-level one. */
 #ifndef SNAPMAP_PLUS_PREFAB_HOST_H
@@ -67,6 +68,40 @@ inline const char *kind_of_type(const std::string &type)
 inline bool valid_name(const std::string &n)
 {
     return n.find('\0') == std::string::npos && sh_prefab_block_valid_name(n.c_str()) == 1;
+}
+
+/* The details file older releases kept beside a prefab (<name>.meta.json; only the installer reads it): its
+ * path for a prefab's, "" when the path is not a .json file. */
+inline std::string sidecar_path(const std::string &prefab_path)
+{
+    const size_t n = prefab_path.size();
+    if (n <= 5 || prefab_path.compare(n - 5, 5, ".json") != 0) return std::string();
+    return prefab_path.substr(0, n - 5) + ".meta.json";
+}
+
+enum {
+    MOVE_OK = 1,
+    MOVE_FAILED = 0,          /* the file system refused; nothing moved */
+    MOVE_SIDECAR_TAKEN = -1   /* a details file of that name is already at the destination; nothing moved */
+};
+
+/* Move or rename a prefab file together with the details file beside it, so a prefab an earlier release saved
+ * keeps what the installer will convert: both arrive or neither moves. A destination that already holds a
+ * details file of that name is refused, because the prefab would take another prefab's details. exists(path)
+ * and move(from, to) are the file system. */
+template <class Exists, class Move>
+inline int move_with_sidecar(const std::string &from, const std::string &to, Exists exists, Move move)
+{
+    const std::string side_from = sidecar_path(from), side_to = sidecar_path(to);
+    if (side_from.empty() || side_to.empty()) return MOVE_FAILED;
+    if (exists(side_to)) return MOVE_SIDECAR_TAKEN;
+    const bool carried = exists(side_from);
+    if (!move(from, to)) return MOVE_FAILED;
+    if (carried && !move(side_from, side_to)) {
+        move(to, from);
+        return MOVE_FAILED;
+    }
+    return MOVE_OK;
 }
 
 /* The live usage gate. */

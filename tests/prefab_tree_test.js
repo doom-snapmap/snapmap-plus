@@ -87,7 +87,7 @@ check(plan.moves.length === 1 && plan.skipped.join() === 'Alpha', 'two same-name
 check(src.indexOf("var PREFAB_OPEN_FOLDERS_KEY = 'prefabs.open_folders';") !== -1, 'the open-folder list has a settings key');
 check(src.indexOf('configGet(PREFAB_OPEN_FOLDERS_KEY);') !== -1, 'the open-folder list is requested at startup');
 check(src.indexOf("'<div class=\"pf-folder pf-open\"") === -1, 'rendered folders no longer default to open');
-check(src.indexOf("post({cmd:'movePrefabs', names: names, fromFolders: froms, toFolder: toFolder})") !== -1, 'a multi-row drop posts one batch move');
+check(src.indexOf("post({cmd:'movePrefabs', names: names, fromFolders: froms, toFolder: toFolder})") !== -1, 'a multi-row move posts one batch move');
 check(src.indexOf("d.kind === 'movePrefabsResult'") !== -1 && src.indexOf("d.kind === 'deletePrefabsResult'") !== -1, 'batch results are handled');
 const hostFixture = require('./host_fixture.js');
 const host = hostFixture.readHostSources();
@@ -103,7 +103,7 @@ check(css.indexOf('.pf-folder-body::before') !== -1 && css.indexOf('.pf-folder-h
   new Function('api', tree + '\napi.icon = pfRowIcon;')(iconApi);
   check(iconApi.icon(true) === 'layers' && iconApi.icon(false) === 'package', 'module rows use the layers icon, object rows the package');
   check(src.indexOf('<symbol id="icon-layers"') !== -1 && src.indexOf('<symbol id="icon-package"') !== -1, 'both icons are in the sprite');
-  check(src.indexOf("h += '<div class=\"pf-item' + (isModule ? ' pf-module' : '') + '\" draggable=\"true\"") !== -1 &&
+  check(src.indexOf("h += '<div class=\"pf-item' + (isModule ? ' pf-module' : '') + '\" data-folder=\"") !== -1 &&
         src.indexOf("iconSvg(pfRowIcon(isModule))") !== -1, 'a module row carries pf-module and its icon');
   check(/:root \{ --pfModule:#[0-9a-f]{6}; --pfModuleSel:#[0-9a-f]{6}; --pfModuleLine:#[0-9a-f]{6}; \}/.test(css) &&
         /:root\.dark \{ --pfModule:#[0-9a-f]{6}; --pfModuleSel:#[0-9a-f]{6}; --pfModuleLine:#[0-9a-f]{6}; \}/.test(css),

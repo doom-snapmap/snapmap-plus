@@ -106,7 +106,7 @@ check(src.indexOf("var TIMELINE_OPEN_FOLDERS_KEY = 'timelines.open_folders';") !
 check(tlSrc.indexOf('startNewTimelineFolder') !== -1 && src.indexOf('id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first"') !== -1, 'New folder is available via context menu and Create is only gated by a map');
 check(src.indexOf("d.kind === 'setDisplayNamesResult'") !== -1, 'the rename result is handled');
 check(tlSrc.indexOf('doc = prefabTransform.parseScene(entityJson);') !== -1 && tlSrc.indexOf('doc = prefabTransform.parseScene(freshEntityJson);') !== -1, 'the timeline open and save paths strip the build 13954591 block comments before parsing');
-check(src.indexOf("t.closest('#prefabTree, #timelineList')") !== -1, 'the document drag guard lets the timelines tree drag');
+check(tlSrc.indexOf('begin: tlDragBegin, drop: tlMoveSelection});') !== -1, 'the timelines tree drags through the shared tree drag');
 check(tlSrc.indexOf("tlSetFolderOpen(fname, !fel.classList.contains('pf-open'));\n        renderTimelineList();") !== -1, 'a folder click re-renders the list (its rows exist only while open)');
 check(tlSrc.indexOf("if (tlListSeen) for (var on in tlOpenFolders)") !== -1 && src.indexOf("tlListSeen = true;") !== -1, 'open folders are pruned only once a list has arrived');
 const cfg = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'config.c'), 'utf8');
