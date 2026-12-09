@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,23 +19,276 @@ type earlierOwner struct {
 	Salt     string            `json:"mod"`
 	Folder   string            `json:"folder"`
 	Entities map[string]string `json:"entities"`
+	// The strings the earlier folder gave every map, each as a document's text names it, lower case:
+	// "#str_<name>", or a whole key of another prefix ("#swf_guis_bfgmarq3").
+	Strings []string `json:"strings,omitempty"`
+	// Read from the installed folder on this run, and read again on the next: not part of the inventory.
+	installed bool
 }
 
 type earlierPlacements struct {
-	plan    *migrationPlan
-	owners  map[string]*earlierOwner
-	byName  map[string][]string
-	staged  map[string]string
-	preview func([]string) error
-	width   int
+	plan     *migrationPlan
+	owners   map[string]*earlierOwner
+	byName   map[string][]string
+	byString map[string][]string
+	staged   map[string]string
+	preview  func([]string) error
+	width    int
+}
+
+// An earlier release applied every installed string to every map, under the name its author wrote. A map's own
+// text (a subtitle, an objective, a HUD message typed into a logic node) names such a string, and nothing but the
+// map's text says so: the map gets a row for the mod, and the game then answers that name in that map.
+var earlierStringName = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// The name a document's text gives a strings key, or "" when the key is no name a text can spell.
+func earlierStringToken(key string) string {
+	key = strings.ToLower(key)
+	if len(key) > 5 && strings.HasPrefix(key, "#str_") {
+		key = key[5:]
+	}
+	if len(key) > 1 && key[0] == '#' {
+		if earlierStringName.MatchString(key[1:]) {
+			return key
+		}
+		return ""
+	}
+	if earlierStringName.MatchString(key) {
+		return "#str_" + key
+	}
+	return ""
+}
+
+// Whether a row's units carry every one of these strings names. Units that cannot be read are left alone.
+func (a *earlierPlacements) unitsCarry(units map[string]string, tokens map[string]bool) bool {
+	if a.plan == nil {
+		return true
+	}
+	carried := map[string]bool{}
+	for _, hash := range units {
+		raw, ok := a.plan.readCachedUnitManifest(hash, a.plan.pins)
+		if !ok {
+			return true
+		}
+		var u struct {
+			Mod struct {
+				Strings map[string]map[string]json.RawMessage `json:"strings"`
+			} `json:"mod"`
+		}
+		if json.Unmarshal(raw, &u) != nil {
+			return true
+		}
+		for _, table := range u.Mod.Strings {
+			for key := range table {
+				carried[earlierStringToken(key)] = true
+			}
+		}
+	}
+	for token := range tokens {
+		if !carried[token] {
+			return false
+		}
+	}
+	return true
+}
+
+// Every strings name a document's text spells, lower case: a '#' and the letters, digits and '_' after it.
+// visit returns false to stop.
+func earlierStringNames(body []byte, visit func(token string) bool) {
+	for i := 0; i < len(body); i++ {
+		if body[i] != '#' {
+			continue
+		}
+		j := i + 1
+		for j < len(body) && (body[j] == '_' || body[j] >= 'a' && body[j] <= 'z' || body[j] >= 'A' && body[j] <= 'Z' || body[j] >= '0' && body[j] <= '9') {
+			j++
+		}
+		if j > i+1 && !visit(strings.ToLower(string(body[i:j]))) {
+			return
+		}
+		i = j - 1
+	}
+}
+
+// Whether a document's text names one of these strings keys.
+func documentNamesString(body []byte, keys map[string]bool) bool {
+	if len(keys) == 0 || bytes.IndexByte(body, '#') < 0 {
+		return false
+	}
+	tokens := map[string]bool{}
+	for key := range keys {
+		if token := earlierStringToken(key); token != "" {
+			tokens[token] = true
+		}
+	}
+	named := false
+	earlierStringNames(body, func(token string) bool {
+		named = tokens[token]
+		return !named
+	})
+	return named
+}
+
+func (a *earlierPlacements) addStrings(salt, folder string, keys []string) {
+	if !modSalt.MatchString(salt) || folder == "" {
+		return
+	}
+	var tokens []string
+	for _, key := range keys {
+		if token := earlierStringToken(key); token != "" {
+			tokens = append(tokens, token)
+		}
+	}
+	if len(tokens) == 0 {
+		return
+	}
+	o := a.owners[salt]
+	if o == nil {
+		o = &earlierOwner{Salt: salt, Folder: folder, Entities: map[string]string{}}
+		a.owners[salt] = o
+	}
+	if o.Folder != folder {
+		return
+	}
+	for _, token := range tokens {
+		if slices.Contains(o.Strings, token) {
+			continue
+		}
+		o.Strings = append(o.Strings, token)
+		a.byString[token] = append(a.byString[token], salt)
+		a.width = max(a.width, len(token))
+	}
+	sort.Strings(o.Strings)
+}
+
+// The strings keys of a converted or installed mod folder: mod.json's "strings" and editor/strings/<locale>.json.
+func modFolderStringKeys(folder string) []string {
+	seen := map[string]bool{}
+	if raw, err := os.ReadFile(filepath.Join(folder, "mod.json")); err == nil {
+		var doc struct {
+			Strings map[string]map[string]json.RawMessage `json:"strings"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &doc) == nil {
+			for _, table := range doc.Strings {
+				for key := range table {
+					seen[key] = true
+				}
+			}
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(folder, "editor", "strings")); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".json") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(folder, "editor", "strings", e.Name()))
+			if err != nil {
+				continue
+			}
+			if words, err := editorWords(raw); err == nil {
+				for key := range words {
+					seen[key] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// The mod folders an earlier run of this installer converted ("My overrides" among them) hold strings that applied
+// to every map before it; a run that converted them before strings were recorded left its maps without the row.
+// Such a folder is known by its identifier: the one the installer derives from the folder's name.
+func (a *earlierPlacements) installedStrings() {
+	mods := filepath.Join(a.plan.data, "mods")
+	entries, err := os.ReadDir(mods)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		folder := filepath.Join(mods, name)
+		if !e.IsDir() || strings.HasPrefix(name, ".") || !plainPath(folder) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(folder, "mod.json"))
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Block struct{ Salt string } `json:"snapmap-plus"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &doc) != nil {
+			continue
+		}
+		salt := doc.Block.Salt
+		if salt != earlierSalt(name) && salt != earlierSalt(sanitizeEarlierModID(name)) {
+			continue
+		}
+		known := a.owners[salt] != nil
+		a.addStrings(salt, name, modFolderStringKeys(folder))
+		if o := a.owners[salt]; o != nil && !known {
+			o.installed = true
+		}
+	}
+}
+
+// The owners whose strings the document's text names and whose strings it does not have yet, sorted. A row that
+// follows the installed mod has them, and so does a row that uses the mod for the whole map; a row pinned for
+// placed objects alone has only the strings those objects show.
+func (a *earlierPlacements) unlinkedStringOwners(body []byte) []string {
+	if len(a.byString) == 0 || bytes.IndexByte(body, '#') < 0 {
+		return nil
+	}
+	found := map[string]map[string]bool{}
+	earlierStringNames(body, func(token string) bool {
+		for _, salt := range a.byString[token] {
+			if found[salt] == nil {
+				found[salt] = map[string]bool{}
+			}
+			found[salt][token] = true
+		}
+		return true
+	})
+	if len(found) == 0 {
+		return nil
+	}
+	var root earlierObject
+	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})), &root) != nil {
+		return nil
+	}
+	if kind := pinString(root, "~type"); kind != "idSnapMap" && kind != "idSnapEntityPrefab" {
+		return nil
+	}
+	member := root[carrierKey]
+	if member == nil {
+		member = root[carrierKeyEarlier]
+	}
+	var block struct {
+		Mods []earlierObject `json:"mods"`
+	}
+	if member != nil && json.Unmarshal(member, &block) == nil {
+		for _, row := range block.Mods {
+			salt, _, _ := strings.Cut(pinString(row, "mod"), "@")
+			if found[salt] == nil {
+				continue
+			}
+			_, usesMap, _ := rowRoots(row)
+			units, _ := rowUnits(row)
+			if string(row["local"]) == "true" || usesMap || units[mapRoot] != "" || a.unitsCarry(units, found[salt]) {
+				delete(found, salt)
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
 }
 
 func (p *migrationPlan) readPlacements() (*earlierPlacements, error) {
-	a := &earlierPlacements{plan: p, owners: map[string]*earlierOwner{}, byName: map[string][]string{}, staged: map[string]string{}}
+	a := &earlierPlacements{plan: p, owners: map[string]*earlierOwner{}, byName: map[string][]string{}, byString: map[string][]string{}, staged: map[string]string{}}
 	file := filepath.Join(p.data, "cache", "legacy-placements.json")
 	if !plainPath(file) {
 		return nil, fmt.Errorf("linked earlier placement inventory")
 	}
+	defer a.installedStrings()
 	body, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return a, nil
@@ -61,6 +315,7 @@ func (p *migrationPlan) readPlacements() (*earlierPlacements, error) {
 			}
 			_ = a.add(o.Salt, o.Folder, name, ref)
 		}
+		a.addStrings(o.Salt, o.Folder, o.Strings)
 	}
 	return a, nil
 }
@@ -68,7 +323,7 @@ func (p *migrationPlan) readPlacements() (*earlierPlacements, error) {
 func (a *earlierPlacements) add(salt, folder, name, ref string) error {
 	o := a.owners[salt]
 	if o == nil {
-		o = &earlierOwner{salt, folder, map[string]string{}}
+		o = &earlierOwner{Salt: salt, Folder: folder, Entities: map[string]string{}}
 		a.owners[salt] = o
 	}
 	if o.Folder != folder || (o.Entities[name] != "" && o.Entities[name] != ref) {
@@ -88,7 +343,13 @@ func (a *earlierPlacements) save() error {
 	}
 	var owners []*earlierOwner
 	for _, o := range a.owners {
+		if o.installed && len(o.Entities) == 0 {
+			continue
+		}
 		owners = append(owners, o)
+	}
+	if len(owners) == 0 {
+		return nil
 	}
 	sort.Slice(owners, func(i, j int) bool { return owners[i].Salt < owners[j].Salt })
 	return a.plan.putBytes(filepath.Join(a.plan.data, "cache", "legacy-placements.json"), pinJSON(map[string]any{"format": 1, "owners": owners}), "Mods", true)
@@ -136,7 +397,11 @@ func (p *migrationPlan) translateLocalAuthor(src, dst, folder string, b *earlier
 		}
 		return g, nil
 	}
-	return translateEarlierFiles(src, dst, earlierGlobalNames{}, consumed, recovered, discover, p.pins.doom)
+	salt, err := translateEarlierFiles(src, dst, earlierGlobalNames{}, consumed, recovered, discover, p.pins.doom)
+	if err == nil {
+		p.pins.placements.addStrings(salt, filepath.ToSlash(rel), modFolderStringKeys(dst))
+	}
+	return salt, err
 }
 
 func (a *earlierPlacements) couldMention(raw []byte) bool {
@@ -146,6 +411,11 @@ func (a *earlierPlacements) couldMention(raw []byte) bool {
 	folded := bytes.ToLower(raw)
 	for name := range a.byName {
 		if bytes.Contains(folded, []byte(name)) {
+			return true
+		}
+	}
+	for token := range a.byString {
+		if bytes.Contains(folded, []byte(token)) {
 			return true
 		}
 	}
@@ -193,7 +463,7 @@ func hasHistoricalEvidence(body, side []byte, pins *earlierPins) bool {
 	}
 	if pins != nil && pins.placements != nil {
 		_, names := pins.placements.matches(body)
-		return len(names) > 0
+		return len(names) > 0 || len(pins.placements.unlinkedStringOwners(body)) > 0
 	}
 	return false
 }
@@ -309,6 +579,11 @@ func mergePlacementRow(prior, row earlierObject) earlierObject {
 		return prior
 	}
 	added := false
+	// A row that starts using the mod for the whole map takes the support unit sliced with it: that one carries
+	// the strings the map's own text names.
+	if newUnits[mapRoot] != "" && priorUnits[mapRoot] == "" && newUnits[supportRoot] != "" {
+		priorUnits[supportRoot] = newUnits[supportRoot]
+	}
 	for k, h := range newUnits {
 		if priorUnits[k] == "" {
 			priorUnits[k] = h
@@ -355,7 +630,10 @@ func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable 
 	} else {
 		kind, names = a.matches(original)
 	}
-	if len(names) == 0 {
+	// The mods whose strings the document's own text names, and that it has no row for: each gets a row that uses
+	// the mod for the whole map, with or without anything of it placed.
+	named := a.unlinkedStringOwners(out)
+	if len(names) == 0 && len(named) == 0 {
 		return out, 0, nil
 	}
 	if !bytes.Equal(original, out) {
@@ -370,21 +648,34 @@ func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable 
 		}
 		names = slices.DeleteFunc(names, func(name string) bool { return len(a.byName[name]) == 0 })
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && len(named) == 0 {
 		return out, 0, nil
 	}
 	var requests []string
 	for _, name := range names {
 		requests = append(requests, "generated/decls/entitydef/"+name+".decl")
 	}
-	stock, err := p.classifyRequests(a.plan.work, requests)
-	if err != nil {
-		if recoverable {
-			return out, 0, nil
+	stock := map[string]bool{}
+	if len(requests) > 0 {
+		var err error
+		stock, err = p.classifyRequests(a.plan.work, requests)
+		if err != nil {
+			if recoverable {
+				return out, 0, nil
+			}
+			return nil, 0, err
 		}
-		return nil, 0, err
+	} else if err := p.ready(); err != nil {
+		return out, 0, nil
 	}
 	byOwner := map[string][]string{}
+	usesMap := map[string]bool{}
+	for _, salt := range named {
+		if a.owners[salt] != nil {
+			byOwner[salt] = nil
+			usesMap[salt] = true
+		}
+	}
 	ownerGlobals := map[string][]earlierGlobalName{}
 	for _, name := range names {
 		if stock["generated/decls/entitydef/"+name+".decl"] {
@@ -429,6 +720,8 @@ func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable 
 				attempt.discard()
 			}
 		}
+		// A row added only for the strings a document names never costs the document its conversion.
+		recoverable := recoverable || usesMap[salt] && len(byOwner[salt]) == 0
 		w, err := a.source(o)
 		if err != nil {
 			discardAttempt()
@@ -465,11 +758,11 @@ func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable 
 			validRefs = append(validRefs, ref)
 			validRefSet[strings.ToLower(ref)] = true
 		}
-		if len(validRefs) == 0 {
+		if len(validRefs) == 0 && !usesMap[salt] {
 			discardAttempt()
 			continue
 		}
-		row, err := p.slice(w, salt, doc.Name, validRefs, false, "")
+		row, err := p.slice(w, salt, doc.Name, validRefs, usesMap[salt], "")
 		if err != nil {
 			discardAttempt()
 			if recoverable {
@@ -494,7 +787,7 @@ func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable 
 					resolvedObj++
 				}
 			}
-			if resolvedObj == 0 {
+			if resolvedObj == 0 && !usesMap[salt] {
 				discardAttempt()
 				continue
 			}

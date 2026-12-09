@@ -8,7 +8,9 @@
  *               files it holds unchanged (surfaces), its edited copies of DOOM decls that add the mod's own names
  *               (decl_tree.h sh_dt_classify), the enumerated decls naming none of its defs, the md6Defs mod.json
  *               lists for the player, the files mod.json's hud, scenes and companions name that no object's unit
- *               carries, the console settings its campaign content needs and its map setting defaults
+ *               carries, the console settings its campaign content needs, its map setting defaults, and the
+ *               strings no text of the mod writes (every string edit, every own string that is no editor label):
+ *               the ones a map's own text names
  *   the map     the mod's default map rule, which a mapper turns on per map ("Use in this map"): the DOOM files
  *               it replaces, its edited copies that change DOOM's values only, the entry scripts that own no
  *               object, and its other requirements

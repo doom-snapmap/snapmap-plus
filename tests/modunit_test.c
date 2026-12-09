@@ -574,7 +574,13 @@ static void test_map_root(const char *top)
              "  \"requirements\": { \"cvars\": { \"g_infiniteAmmo\": \"1\" } },\n"
              "  \"hud\": { \"materials/overlay\": { \"layer\": 1 }, \"entities/crate\": { \"layer\": 2 },\n"
              "           \"materials/crate_skin\": { \"layer\": 3 } }\n}\n");
-    mt_write(folder, "editor\\strings\\en.json", "{\"crate_name\":\"Crate\",\"barrel_name\":\"Barrel\",\"rules_name\":\"House rules\"}");
+    /* Beside the strings its texts write: a label an editor document names (night_title), a line nothing of the mod
+     * shows, there for a map's own text (subtitle_line), and edits of the game's strings of three prefixes, each
+     * key written one of the ways an author may write it. */
+    mt_write(folder, "editor\\strings\\en.json", "{\"crate_name\":\"Crate\",\"barrel_name\":\"Barrel\",\"rules_name\":\"House rules\","
+             "\"night_title\":\"Night\",\"#str_subtitle_line\":\"Hold the line\",\"#swf_guis_bfgmarq3\":\"Sign\","
+             "\"dlc_weapon_boomerang\":\"Mine\",\"#str_snapentity_demon_baron\":\"Big\"}");
+    mt_write(folder, "editor\\strings\\fr.json", "{\"#str_subtitle_line\":\"Tenez la ligne\",\"swf_guis_bfgmarq3\":\"Signe\"}");
     mt_write(folder, "editor\\settings.json", "{\"settings\":{\"night\":{\"scope\":\"map\",\"title\":\"night_title\",\"default\":true}}}");
     write_conductor(folder, defs);
     mt_write(folder, "native\\generated\\decls\\material\\models\\mapobjects\\rock_kit.decl", g_surface_text);
@@ -617,6 +623,13 @@ static void test_map_root(const char *top)
         CHECK(strstr(u.manifest, "\"materials/overlay\":{\"layer\":1}") && !strstr(u.manifest, "\"layer\":2") &&
               !strstr(u.manifest, "\"layer\":3"));
         CHECK(strstr(u.manifest, "rules_name") && !strstr(u.manifest, "crate_name") && !strstr(u.manifest, "barrel_name"));
+        /* and the strings nothing of the mod shows: the line a map's own text names and every edit of a game
+         * string, in each language that gives it; an editor label stays with the author's folder */
+        CHECK(strstr(u.manifest, "\"#str_subtitle_line\":\"Hold the line\"") && strstr(u.manifest, "Tenez la ligne") &&
+              strstr(u.manifest, "\"#swf_guis_bfgmarq3\":\"Sign\"") && strstr(u.manifest, "\"swf_guis_bfgmarq3\":\"Signe\"") &&
+              strstr(u.manifest, "\"dlc_weapon_boomerang\":\"Mine\"") &&
+              strstr(u.manifest, "\"#str_snapentity_demon_baron\":\"Big\"") && !strstr(u.manifest, "night_title"));
+        if (!strstr(u.manifest, "subtitle_line")) fprintf(stderr, "  support manifest %s\n", u.manifest);
         CHECK(!strstr(u.manifest, "Props.") && !strstr(u.manifest, "Crates and barrels"));
         /* one per mod: asked again, it is the same unit */
         CHECK(unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &again) && !strcmp(again.hash, u.hash));
@@ -636,6 +649,7 @@ static void test_map_root(const char *top)
         CHECK(kept(&b, &u, "entities/crate.decl") == 0);
         CHECK(strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"1\"}}") != NULL);
         CHECK(!strstr(u.manifest, "mapSettingDefaults") && !strstr(u.manifest, "g_useResourceBlackList"));
+        CHECK(!strstr(u.manifest, "subtitle_line") && !strstr(u.manifest, "bfgmarq3") && !strstr(u.manifest, "demon_baron"));
         sh_unit_free(&u);
     }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
@@ -652,6 +666,7 @@ static void test_map_root(const char *top)
         CHECK(strstr(u.manifest, "\"entities/crate\":{\"layer\":2}") && strstr(u.manifest, "\"materials/crate_skin\":{\"layer\":3}") &&
               !strstr(u.manifest, "\"layer\":1"));
         CHECK(!strstr(u.manifest, "requirements") && !strstr(u.manifest, "mapSettingDefaults") && !strstr(u.manifest, "native/"));
+        CHECK(strstr(u.manifest, "crate_name") && !strstr(u.manifest, "subtitle_line") && !strstr(u.manifest, "bfgmarq3"));
         sh_unit_free(&u);
     }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {

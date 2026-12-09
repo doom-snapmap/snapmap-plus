@@ -1043,8 +1043,8 @@ void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     strings = extra ? mpj_get(extra, "strings") : NULL;
     en = strings && strings->type == MPJ_OBJ ? mpj_get(strings, "en") : NULL;
     if (en && en->type == MPJ_OBJ && en->n) {
-        /* A key the game or the product defines is an edit of that string ("stringEdits"); every other key
-         * is the mod's own, named under its salt ("strings"). */
+        /* A key the game or the product defines, of any prefix ("#swf_..." whole, "#str_<name>" as <name>), is an
+         * edit of that string ("stringEdits"); every other key is the mod's own, named under its salt ("strings"). */
         char **keys = (char **)calloc((size_t)en->n, sizeof(char *)), **edits = (char **)calloc((size_t)en->n, sizeof(char *));
         size_t n = 0, ne = 0;
         int ei;
@@ -1072,9 +1072,17 @@ void mb_registries(sh_mb_bundle *b, const wchar_t *root)
             for (i = 0; i < n; i++) {
                 if (i) mb_put(&o, ",", 1);
                 mb_put_jcstr(&o, keys[i]);
-                if (!mb_string_key_ok(keys[i], b->id))
-                    mb_error(b, "mod.json strings key %s does not start with %s_; press Refresh and Snapmap+ names it "
-                             "so (a key the game already defines changes that game string instead)", keys[i], b->id);
+                if (!mb_string_key_ok(keys[i], b->id)) {
+                    size_t sl = strlen(b->id);
+                    if (!_strnicmp(keys[i], b->id, sl) && keys[i][sl] == '_' && keys[i][sl + 1])
+                        mb_error(b, "the strings key %s is not one of the game's, so it is this mod's own, and a mod's "
+                                 "own key holds only letters, digits and '_'; rename it (to change one of the game's "
+                                 "strings, write its key exactly: #str_..., #swf_...)", keys[i] + sl + 1);
+                    else
+                        mb_error(b, "mod.json strings key %s does not start with %s_; press Refresh and Snapmap+ "
+                                 "names it so (a key the game already defines changes that game string instead)",
+                                 keys[i], b->id);
+                }
             }
             mb_put(&o, "]", 1);
         }

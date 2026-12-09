@@ -2417,16 +2417,27 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                  * its strings keys <salt>_<key>. The file itself keeps the author's text. */
                 const char *author = effective ? effective : (const char *)text;
                 size_t author_len = effective ? effective_len : len;
-                if (!sh_ma_string_keys(author, author_len, sh_strkey_is_edit, &out->own_keys, &out->own_key_count))
+                if (!sh_ma_string_keys(author, author_len, sh_strkey_author, &out->own_keys, &out->own_key_count))
                     mb_error(out, "out of memory");
-                engine = sh_ma_json(out->id, author, author_len, sh_strkey_is_edit, &en);
+                engine = sh_ma_json(out->id, author, author_len, sh_strkey_author, &en);
                 if (engine) {
-                    mpj *again = mb_json_parse(engine, en, NULL);
+                    /* The author's text parsed; the engine's does not only when two strings keys are one string
+                     * ("#str_<name>" beside "<name>", "#swf_x" beside "swf_x"). */
+                    char *why = NULL;
+                    mpj *again = mb_json_parse(engine, en, &why);
                     if (again) {
                         mpj_free(rootj);
                         rootj = again;
                         block = mpj_get(rootj, SH_MB_BLOCK_KEY);
+                    } else if (why) {
+                        char *twice = sh_ma_string_twice(author, author_len, sh_strkey_author);
+                        if (twice)
+                            mb_error(out, "the strings give %s twice in one language (a key may be written with or "
+                                     "without its #str_ or #, not both); keep one", twice);
+                        else mb_error(out, "mod.json: %s", why);
+                        free(twice);
                     } else mb_error(out, "out of memory");
+                    free(why);
                     free(engine);
                 } else if (en == (size_t)-1) mb_error(out, "out of memory");
                 int rooted = mb_descriptor_root(out, rootj, block, 1) && block;
@@ -2507,7 +2518,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     if (!out->errors && out->updated_source) {
         const char *completed = out->updated_source;
         size_t size = strlen(completed), en = 0;
-        char *engine = sh_ma_json(out->id, completed, size, sh_strkey_is_edit, &en);
+        char *engine = sh_ma_json(out->id, completed, size, sh_strkey_author, &en);
         if (!engine && en == (size_t)-1) mb_error(out, "out of memory");
         else if (mb_read_completed_requirements(out, engine ? engine : completed, engine ? en : size)) {
             char projected[SH_MB_HASH_HEX + 1], current[SH_MB_HASH_HEX + 1];

@@ -121,6 +121,14 @@ its kind>.`
 - Put English labels in `editor/strings/en.json` and translate individual keys in the corresponding language file.
   An engine declaration refers to a key as `#str_<key>`. Reusing an existing game or Snapmap+ string key edits its caption.
   A translation missing in the active language falls back to the English entry.
+- A strings key is read the same with or without its prefix: `crate_name` and `#str_crate_name` are one key (give it
+  once per language). A key of the game's is any key of its language table, whatever it begins with: `#str_...`,
+  `#swf_...` (text a screen or a sign shows, such as `#swf_guis_bfgmarq3`), `#dlc_...`. Write it whole, or without
+  the `#`; a key that begins with `#` and is not `#str_` always names that row of the game's table. A string edit
+  applies in the maps that use the mod and nowhere else, in the editor and in Play.
+- Text typed into a map (a subtitle, an objective, a HUD message) can name one of the mod's strings as
+  `#str_<key>`, exactly as the key is written here. The map must use the mod: place one of its objects, or turn on
+  **Use in this map** for it in the Mods tab. A map carries the strings its text can name with the mod.
 - In a script a call that takes one of your mod's things takes its name without the folder (`play_effect("sparks",
   pos)` plays `effects/sparks.decl`, `spawn("crate", pos)` places `entities/crate.decl`); `native("...")` names
   DOOM's.

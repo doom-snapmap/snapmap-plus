@@ -278,11 +278,11 @@ static const char *strids_owner_name(int owner)
  * the live table; a pass that cannot be planned leaves the table unchanged. */
 
 typedef struct strids_want {
-    char *id;                 /* the key without "#str_" (or full key when raw_key != 0) */
+    char *id;                 /* the key without "#str_", or the whole key when it begins with '#' (raw_key) */
     char *text;               /* the text (process heap, handed to the owned row) */
     size_t text_len;
     int owner, layer;
-    int raw_key;              /* 1: id is the exact dictionary key (no "#str_" prefix) */
+    int raw_key;              /* 1: id is the exact dictionary key ("#swf_...", any prefix but "#str_") */
     int fallback_only;        /* 1: append only when absent from native dictionary; never adopt */
 } strids_want;
 static strids_want *g_want;
@@ -298,21 +298,30 @@ static void wants_free(void)
     g_want_n = 0;
 }
 
-/* Add one #str_<id> row to the pass unless a prior layer or bundle supplied the key (first writer wins). */
+/* 1 while the rows being added are the authored names of mods' own strings (inject_bundle): two mods naming a
+ * string alike is no conflict of theirs, so the first stands without a line. */
+static int g_want_quiet;
+
+/* Add one row to the pass unless a prior layer or bundle supplied the key (first writer wins). `id` is the key
+ * without "#str_" (the row #str_<id>), or a whole key of another prefix, which begins with '#' ("#swf_guis_x",
+ * "#dlc_x"); "#str_<name>" is read as <name>, so one row has one id. */
 static void want_row(const char *id, const char *text, size_t text_len, int owner, int layer)
 {
-    strids_row *seen = find_injected(id);
+    strids_row *seen;
     strids_want *w;
-    size_t id_length = strlen(id);
+    size_t id_length;
+    if (!_strnicmp(id, "#str_", 5) && id[5]) id += 5;
+    seen = find_injected(id);
+    id_length = strlen(id);
     if (seen != NULL) {
         /* Two bundles with different text: the first stands and one line names both; equal text composes silently. */
-        if (owner != STRIDS_OWNER_NONE && seen->owner != STRIDS_OWNER_NONE && owner != seen->owner &&
+        if (owner != STRIDS_OWNER_NONE && seen->owner != STRIDS_OWNER_NONE && owner != seen->owner && !g_want_quiet &&
             seen->text_hash != strids_text_hash(text)) {
             char line[400];
             _snprintf_s(line, sizeof line, _TRUNCATE,
-                        "STRINGS: REFUSED '#str_%s' from bundle %s -- bundle %s already defines it with "
+                        "STRINGS: REFUSED '%s%s' from bundle %s -- bundle %s already defines it with "
                         "different text; the first definition stands",
-                        id, strids_owner_name(owner), strids_owner_name(seen->owner));
+                        id[0] == '#' ? "" : "#str_", id, strids_owner_name(owner), strids_owner_name(seen->owner));
             backend_log(line);
         }
         return;
@@ -338,6 +347,7 @@ static void want_row(const char *id, const char *text, size_t text_len, int owne
     w->text_len = text_len;
     w->owner = owner;
     w->layer = layer;
+    w->raw_key = id[0] == '#';
     g_want_n++;
     g_injected_ids[g_injected_n].id = w->id;
     g_injected_ids[g_injected_n].text_hash = strids_text_hash(text);
@@ -639,9 +649,9 @@ static int strids_pair_cmp(const void *left, const void *right)
     return _stricmp(((const sh_json_member *)left)->key, ((const sh_json_member *)right)->key);
 }
 
-/* The bundles with strings, and whether the last pass applied their own keys and their string edits
- * (sh_strids_scope_check). */
-typedef struct strids_scoped { char hash[65]; int own_live, edits_live; } strids_scoped;
+/* The bundles with strings, and whether the last pass applied their own keys, their string edits and the authored
+ * names of their own keys (sh_strids_scope_check). */
+typedef struct strids_scoped { char hash[65]; int own_live, edits_live, named_live; } strids_scoped;
 static strids_scoped *g_scoped;   /* grows with the bundles; under g_scoped_lock */
 static size_t g_scoped_count, g_scoped_capacity;
 static SRWLOCK g_scoped_lock = SRWLOCK_INIT;
@@ -653,6 +663,17 @@ static int strids_own_live(const char *hash)
     sh_modserve_scope_info si;
     if (!sh_modserve_scope_enabled()) return 1;
     return hash && sh_modserve_bundle_scope(hash, &si) && si.names_live;
+}
+
+/* A mod's own string also answers by the name its author gave it, #str_<name>, in a map that declares the build:
+ * a map's own text (a subtitle, an objective, a HUD message typed into a logic node) names a string of a mod the map
+ * uses the way the mod's decls do, and no rewrite reaches a map's text. Nowhere else (and never with map scope
+ * off, when no map declares anything): the name is not the mod's alone, so outside the maps that use the mod it
+ * stays undefined, as the game has it. */
+static int strids_named_live(const char *hash)
+{
+    sh_modserve_scope_info si;
+    return sh_modserve_scope_enabled() && hash && sh_modserve_bundle_scope(hash, &si) && si.listed;
 }
 
 static void strids_tab_labels(const char *salt, const sh_json_object *root, const sh_json_object *english,
@@ -692,10 +713,11 @@ static void inject_bundle(void *context, const char *id, const char *hash, int p
     strids_bundle_pass *pass = (strids_bundle_pass *)context;
     sh_json_object root = {0}, languages = {0}, pairs = {0}, translated = {0};
     const char *strings, *english, *selected;
-    size_t before, name_cap, i;
+    size_t before, name_cap, salt_len, i;
     char *name;
-    int owner, edits = 0, live = 1, own;
+    int owner, edits = 0, live = 1, own, named;
     if (!id) id = "";
+    salt_len = strlen(id);
     if (!extra || !sh_json_parse_object(extra, strlen(extra), STRIDS_BUNDLE_JSON_DEPTH, &root)) goto done;
     strings = sh_json_object_get(&root, "strings");
     if (!strings) goto done;
@@ -721,18 +743,20 @@ static void inject_bundle(void *context, const char *id, const char *hash, int p
     g_bundle_names[g_bundle_names_n++] = name;
     before = g_layer_rows[STRIDS_LAYER_BUNDLE];
     if (!place) strids_tab_labels(id, &root, &pairs, &translated, owner);
-    /* A key the game or the product defines is an edit of that string and applies where the mod's other edits
-     * do (an editor-tweak mod's in every map, any other mod's in maps that declare it). */
+    /* A key the game or the product defines, of any prefix, is an edit of that string and applies where the mod's
+     * other edits do (an editor-tweak mod's in every map, any other mod's in maps that declare it). */
     for (i = 0; i < pairs.count; i++) edits |= sh_strkey_is_edit(pairs.members[i].key, pairs.members[i].key_length);
     for (i = 0; i < translated.count; i++) edits |= sh_strkey_is_edit(translated.members[i].key, translated.members[i].key_length);
     live = edits ? sh_modserve_bundle_edits_live(hash) : 0;
     own = strids_own_live(hash);
+    named = own && strids_named_live(hash);
     AcquireSRWLockExclusive(&g_scoped_lock);
     if (strids_reserve((void **)&g_scoped, &g_scoped_capacity, g_scoped_count + 1, sizeof *g_scoped)) {
         strids_scoped *s = &g_scoped[g_scoped_count++];
         strncpy_s(s->hash, sizeof s->hash, hash ? hash : "", _TRUNCATE);   /* a build hash: 64 hex digits */
         s->own_live = own;
         s->edits_live = edits ? live : -1;
+        s->named_live = strids_named_live(hash);
     } else {
         g_pass_failed = 1;
     }
@@ -749,6 +773,13 @@ static void inject_bundle(void *context, const char *id, const char *hash, int p
         if (edit ? !live : !own) continue;
         want_row(member->key, member->value_json, strlen(member->value_json), owner,
                  STRIDS_LAYER_BUNDLE);
+        if (!edit && named && salt_len && member->key_length > salt_len + 1 &&
+            !_strnicmp(member->key, id, salt_len) && member->key[salt_len] == '_') {
+            g_want_quiet = 1;
+            want_row(member->key + salt_len + 1, member->value_json, strlen(member->value_json), owner,
+                     STRIDS_LAYER_BUNDLE);
+            g_want_quiet = 0;
+        }
     }
     if (pass && pass->debug) {
         char line[256];
@@ -785,10 +816,10 @@ static void inject_bundles(void)
     }
 }
 
-/* "N #str_ entries (bundles B, baked D)": the keys each layer won in the last pass. */
+/* "N string entries (bundles B, baked D)": the keys each layer won in the last pass. */
 static void layer_summary(char *out, size_t cap)
 {
-    _snprintf_s(out, cap, _TRUNCATE, "%zu #str_ entries (bundles %zu, baked %zu)",
+    _snprintf_s(out, cap, _TRUNCATE, "%zu string entries (bundles %zu, baked %zu)",
                 g_layer_rows[STRIDS_LAYER_BUNDLE] + g_layer_rows[STRIDS_LAYER_BAKED],
                 g_layer_rows[STRIDS_LAYER_BUNDLE], g_layer_rows[STRIDS_LAYER_BAKED]);
 }
@@ -805,11 +836,9 @@ static void inject_vanilla_cb(const char *id, const char *text, int raw_key, voi
     size_t before = g_want_n;
     (void)ctx;
     if (!id || !*id || !text) return;
+    (void)raw_key;   /* a whole key begins with '#': want_row reads it */
     want_row(id, text, strlen(text), STRIDS_OWNER_NONE, STRIDS_LAYER_BAKED);
-    if (g_want_n > before) {
-        g_want[g_want_n - 1].raw_key = raw_key ? 1 : 0;
-        g_want[g_want_n - 1].fallback_only = 1;
-    }
+    if (g_want_n > before) g_want[g_want_n - 1].fallback_only = 1;
 }
 
 /* Inject the bundle and baked layers. Return the appended row count. */
@@ -1080,6 +1109,7 @@ int sh_strids_scope_check(void)
     AcquireSRWLockShared(&g_scoped_lock);
     for (i = 0; i < g_scoped_count && !changed; i++)
         changed = strids_own_live(g_scoped[i].hash) != g_scoped[i].own_live ||
+                  strids_named_live(g_scoped[i].hash) != g_scoped[i].named_live ||
                   (g_scoped[i].edits_live >= 0 &&
                    sh_modserve_bundle_edits_live(g_scoped[i].hash) != g_scoped[i].edits_live);
     ReleaseSRWLockShared(&g_scoped_lock);

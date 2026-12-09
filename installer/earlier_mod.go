@@ -137,14 +137,26 @@ func earlierModIdentity(doc map[string]any) (string, string, error) {
 
 func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 	langs, _ := doc["strings"].(map[string]any)
+	// A key written "#str_<name>" is the string <name>: the builder reads both spellings as one key. A key that
+	// begins with '#' and another prefix ("#swf_guis_bfgmarq3") is a whole key of the game's table and stays as
+	// written: the builder edits that row and never renames it.
 	shortName := func(key string) string {
+		if len(key) > 5 && strings.EqualFold(key[:5], "#str_") {
+			key = key[5:]
+		}
 		return strings.TrimPrefix(strings.TrimPrefix(key, "mods/"+n.id+"/"), n.id+"_")
+	}
+	wholeKey := func(key string) bool {
+		return len(key) > 1 && key[0] == '#' && !(len(key) >= 5 && strings.EqualFold(key[:5], "#str_")) &&
+			strings.TrimSpace(key) == key
 	}
 	defined := map[string]bool{}
 	for _, raw := range langs {
 		table, _ := raw.(map[string]any)
 		for key := range table {
-			defined[shortName(key)] = true
+			if !wholeKey(key) {
+				defined[shortName(key)] = true
+			}
 		}
 	}
 	for _, lang := range slices.Sorted(maps.Keys(langs)) {
@@ -161,6 +173,9 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 			if strings.TrimSpace(key) == "" {
 				ui.Warn("Dropped empty string key in %s catalog.", lang)
 				delete(table, key)
+				continue
+			}
+			if wholeKey(key) {
 				continue
 			}
 			next := shortName(key)

@@ -817,7 +817,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         size_t en = 0;
         ms_text_put(&extra, "}", 1);
         if (!extra.oom) {
-            char *engine = sh_ma_json(salt, extra.p, extra.n, sh_strkey_is_edit, &en);
+            char *engine = sh_ma_json(salt, extra.p, extra.n, sh_strkey_author, &en);
             if (engine) { free(extra.p); extra.p = engine; extra.n = en; extra.cap = en + 1; }
             else if (en == (size_t)-1) extra.oom = 1;
             extra.n--;

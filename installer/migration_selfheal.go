@@ -298,6 +298,20 @@ func (p *migrationPlan) isSpuriousMigratedModRow(mapWithoutCarrier []byte, row e
 		if json.Unmarshal(raw, &u) != nil || len(u.Files) > 0 {
 			return false
 		}
+		// A unit with no file still gives the map the strings its own text names (a subtitle, an objective).
+		if tables, _ := u.Mod["strings"].(map[string]any); len(tables) > 0 {
+			keys := map[string]bool{}
+			for _, table := range tables {
+				if rows, ok := table.(map[string]any); ok {
+					for key := range rows {
+						keys[key] = true
+					}
+				}
+			}
+			if documentNamesString(mapWithoutCarrier, keys) {
+				return false
+			}
+		}
 		if root == mapRoot && len(u.Game) == 0 && len(u.Mod) > 0 {
 			return false
 		}

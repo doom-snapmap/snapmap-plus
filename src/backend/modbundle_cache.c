@@ -1018,12 +1018,12 @@ static int mb_load_modjson(const char *text, size_t len, sh_mb_bundle *out, cons
             mpj *again;
             memcpy(id, salt->text, SH_SALT_LEN);
             id[SH_SALT_LEN] = 0;
-            if (!sh_ma_string_keys(text, len, sh_strkey_is_edit, &out->own_keys, &out->own_key_count)) {
+            if (!sh_ma_string_keys(text, len, sh_strkey_author, &out->own_keys, &out->own_key_count)) {
                 mpj_free(root);
                 mb_error(out, "out of memory");
                 return 0;
             }
-            engine = sh_ma_json(id, text, len, sh_strkey_is_edit, &en);
+            engine = sh_ma_json(id, text, len, sh_strkey_author, &en);
             if (engine && (again = mb_json_parse(engine, en, NULL)) != NULL) { mpj_free(root); root = again; }
             free(engine);
         }
@@ -1592,7 +1592,7 @@ static int mb_sk_key(void *vctx, const char *key, size_t key_len, const char *va
     (void)value_end;
     if (memchr(k, '\\', kn)) return 1;   /* an escaped key is left as written (the build names it) */
     if (kn > sl && !_strnicmp(k, c->salt, sl) && k[sl] == '_') return 1;   /* already prefixed */
-    if (sh_strkey_is_edit(k, kn)) return 1;   /* a string edit stays as the game names it */
+    if (sh_strkey_author(k, kn, NULL, NULL) != SH_STRKEY_OWN) return 1;   /* a string edit stays as the game names it */
     for (i = 0; i < c->nkeys && !(strlen(c->keys[i].from) == kn && !memcmp(c->keys[i].from, k, kn)); i++) {}
     if (i == c->nkeys) {
         if (c->nkeys == c->kcap) {

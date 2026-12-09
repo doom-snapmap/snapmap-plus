@@ -145,7 +145,8 @@ write it: a name in the mod's texts that begins with one of its folders is the m
 when it begins like one of your folders, and a strings key of yours is written plain (`imp_blue_name`,
 referenced `#str_imp_blue_name`). When the engine is handed the mod, its names are under `mods/<salt>/` and
 its keys are `<salt>_<name>`; nothing in the folder carries the salt. A key the game
-or Snapmap+ already defines (`snapentity_demon_baron`, referenced `#str_snapentity_demon_baron`) is
+or Snapmap+ already defines (`snapentity_demon_baron`, referenced `#str_snapentity_demon_baron`; or a key of
+another prefix written whole, `#swf_guis_bfgmarq3`) is
 a string edit instead: it keeps its name in any mod, the Mods tab lists it as "Changes the text of N
 game strings", and it applies where the mod's other edits apply (an editor-tweaks mod's in your
 editor, any other mod's in the maps that use it). The folder's

@@ -4,9 +4,10 @@
 #include "strkeys_game.h"
 #include "strids_baked.h"
 
-static unsigned long long sk_hash(const char *key, size_t n)
+#define SK_BASIS 0xcbf29ce484222325ull
+
+static unsigned long long sk_hash(unsigned long long h, const char *key, size_t n)
 {
-    unsigned long long h = 0xcbf29ce484222325ull;
     size_t i;
     for (i = 0; i < n; i++) {
         unsigned char c = (unsigned char)key[i];
@@ -17,14 +18,11 @@ static unsigned long long sk_hash(const char *key, size_t n)
     return h;
 }
 
-int sh_strkey_is_edit(const char *key, size_t n)
+/* Whether the game's table holds the key `prefix` followed by `name`. */
+static int sk_game(const char *prefix, const char *name, size_t n)
 {
-    unsigned long long h;
-    size_t lo = 0, hi = SH_STRKEYS_GAME_COUNT, i;
-    if (!key || !n) return 0;
-    for (i = 0; i < B1_STRIDS_BAKED_COUNT; i++)
-        if (strlen(g_strids_baked[i].id) == n && !_strnicmp(g_strids_baked[i].id, key, n)) return 1;
-    h = sk_hash(key, n);
+    unsigned long long h = sk_hash(sk_hash(SK_BASIS, prefix, strlen(prefix)), name, n);
+    size_t lo = 0, hi = SH_STRKEYS_GAME_COUNT;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if (g_strkeys_game[mid] == h) return 1;
@@ -32,4 +30,41 @@ int sh_strkey_is_edit(const char *key, size_t n)
         else hi = mid;
     }
     return 0;
+}
+
+/* Whether the row #str_<name> is one the product or the game defines. */
+static int sk_str(const char *name, size_t n)
+{
+    size_t i;
+    for (i = 0; i < B1_STRIDS_BAKED_COUNT; i++)
+        if (strlen(g_strids_baked[i].id) == n && !_strnicmp(g_strids_baked[i].id, name, n)) return 1;
+    return sk_game("#str_", name, n);
+}
+
+int sh_strkey_author(const char *key, size_t n, const char **name, size_t *name_len)
+{
+    const char *at = key;
+    size_t len = key ? n : 0;
+    int cls = SH_STRKEY_OWN;
+    if (len > 5 && !_strnicmp(key, "#str_", 5)) {
+        at = key + 5;
+        len = n - 5;
+        cls = sk_str(at, len) ? SH_STRKEY_STR : SH_STRKEY_OWN;
+    } else if (len > 1 && key[0] == '#') {
+        at = key + 1;
+        len = n - 1;
+        cls = SH_STRKEY_RAW;
+    } else if (len) {
+        cls = sk_str(key, len) ? SH_STRKEY_STR : sk_game("#", key, len) ? SH_STRKEY_RAW : SH_STRKEY_OWN;
+    }
+    if (name) *name = at;
+    if (name_len) *name_len = len;
+    return cls;
+}
+
+int sh_strkey_is_edit(const char *key, size_t n)
+{
+    if (!key || !n) return 0;
+    if (key[0] == '#') return n > 1;
+    return sk_str(key, n);
 }

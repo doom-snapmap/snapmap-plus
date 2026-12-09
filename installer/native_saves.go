@@ -113,7 +113,7 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 	}
 	defer z.Close()
 	var scan nativeMapMarker
-	if pins != nil && pins.placements != nil && len(pins.placements.byName) > 0 {
+	if pins != nil && pins.placements != nil && len(pins.placements.byName)+len(pins.placements.byString) > 0 {
 		scan.placed = pins.placements
 	}
 	size, err := io.Copy(&scan, io.LimitReader(z, math.MaxInt32+1))

@@ -1000,6 +1000,17 @@ static void m_string_edits(const char *f)
     mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"t\":\"x\",\"SnapEntity_Demon_Baron\":\"Big\","
                                  "\"sh_bv_navigation_desc\":\"Mine\"}}"));
 }
+/* The game's rows of every prefix, each written with and without its '#', and an own key written "#str_<name>". */
+static void m_string_prefixes(const char *f)
+{
+    mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"#swf_guis_bfgmarq3\":\"Sign\",\"swf_guis_bfgmarq4\":\"Sign 4\","
+                                 "\"#dlc_str_ammo_hellRazerGun\":\"Cells\",\"dlc_weapon_boomerang\":\"Mine\","
+                                 "\"#str_snapentity_demon_baron\":\"Big\",\"#str_my_line\":\"Mine\",\"t\":\"x\"}}"));
+}
+static void m_string_twice(const char *f)
+{
+    mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"#swf_guis_bfgmarq3\":\"A\",\"swf_guis_bfgmarq3\":\"B\"}}"));
+}
 static void m_strings_slash(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"mods/alexrimp/t\":\"x\"}}")); }
 static void m_strings_bare(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"has space\":\"x\"}}")); }
 static void m_strings_locale_traversal(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"../pwn\":{\"t\":\"x\"}}")); }
@@ -1241,9 +1252,9 @@ static void test_refusals(const char *fixture, const char *tmp)
     CHECK(b.errors == 0 && !strcmp(b.id, SALT));
     sh_mb_free(&b);
     /* Every strings key the author writes is a name of letters, digits and _ (the product puts <salt>_ in front), never a '/'. */
-    refused(fixture, tmp, m_strings_outside, &RESOLVER, "mod.json strings key alexrimp_mods/other/t ");
-    refused(fixture, tmp, m_strings_slash, &RESOLVER, "mod.json strings key alexrimp_mods/alexrimp/t ");
-    refused(fixture, tmp, m_strings_bare, &RESOLVER, "mod.json strings key alexrimp_has space ");
+    refused(fixture, tmp, m_strings_outside, &RESOLVER, "the strings key mods/other/t is not one of the game's");
+    refused(fixture, tmp, m_strings_slash, &RESOLVER, "the strings key mods/alexrimp/t is not one of the game's");
+    refused(fixture, tmp, m_strings_bare, &RESOLVER, "the strings key has space is not one of the game's");
     refused(fixture, tmp, m_strings_locale_traversal, &RESOLVER, "mod.json strings locale key must be");
     /* Keys the game or Snapmap+ defines are string edits, unprefixed. */
     accepted(fixture, tmp, m_string_edits, &b);
@@ -1254,6 +1265,43 @@ static void test_refusals(const char *fixture, const char *tmp)
     sh_mb_free(&b);
     CHECK(sh_strkey_is_edit("snapentity_demon_baron", 22) && sh_strkey_is_edit("SH_BV_NAVIGATION_DESC", 21) &&
           !sh_strkey_is_edit("sh_snapentity_dynamic", 21) && !sh_strkey_is_edit("alexrimp_t", 10) && !sh_strkey_is_edit("", 0));
+    /* The game's table holds every prefix it ships, from every language (strkeys_game.h): a key of any of them is
+     * an edit, whole, with or without its '#'; the same name is never read as both #str_<name> and #<name>. */
+    {
+        static const struct { const char *key; int cls; const char *name; } forms[] = {
+            { "#swf_guis_bfgmarq3", SH_STRKEY_RAW, "swf_guis_bfgmarq3" }, { "swf_guis_bfgmarq6", SH_STRKEY_RAW, "swf_guis_bfgmarq6" },
+            { "SWF_GUIS_BFGMARQ4", SH_STRKEY_RAW, "SWF_GUIS_BFGMARQ4" },
+            { "#dlc_str_ammo_hellRazerGun", SH_STRKEY_RAW, "dlc_str_ammo_hellRazerGun" },
+            { "dlc_weapon_boomerang", SH_STRKEY_RAW, "dlc_weapon_boomerang" },   /* in no English table: another language's */
+            { "#str_snapentity_demon_baron", SH_STRKEY_STR, "snapentity_demon_baron" },
+            { "snapentity_demon_baron", SH_STRKEY_STR, "snapentity_demon_baron" },
+            { "#str_sh_bv_navigation", SH_STRKEY_STR, "sh_bv_navigation" },
+            { "#str_my_line", SH_STRKEY_OWN, "my_line" }, { "my_line", SH_STRKEY_OWN, "my_line" },
+            { "swf_guis_not_a_row", SH_STRKEY_OWN, "swf_guis_not_a_row" },
+            { "#swf_guis_not_a_row", SH_STRKEY_RAW, "swf_guis_not_a_row" },
+            /* rows Snapmap+ itself adds to a running game's table are not the game's */
+            { "box", SH_STRKEY_OWN, "box" }, { "str_snapentity_prop_tyrant_statue", SH_STRKEY_OWN, "str_snapentity_prop_tyrant_statue" },
+        };
+        size_t fi;
+        for (fi = 0; fi < sizeof forms / sizeof forms[0]; fi++) {
+            const char *name = NULL;
+            size_t nn = 0;
+            int cls = sh_strkey_author(forms[fi].key, strlen(forms[fi].key), &name, &nn);
+            CHECK(cls == forms[fi].cls && name && nn == strlen(forms[fi].name) && !strncmp(name, forms[fi].name, nn));
+            if (cls != forms[fi].cls) fprintf(stderr, "  key %s: class %d, want %d\n", forms[fi].key, cls, forms[fi].cls);
+        }
+        CHECK(sh_strkey_is_edit("#swf_guis_bfgmarq3", 18) && sh_strkey_is_edit("#dlc_weapon_boomerang", 21) &&
+              !sh_strkey_is_edit("swf_guis_bfgmarq3", 17) && !sh_strkey_is_edit("#", 1));
+    }
+    accepted(fixture, tmp, m_string_prefixes, &b);
+    CHECK(b.errors == 0 && b.registries &&
+          strstr(b.registries, "\"stringEdits\":[\"#dlc_str_ammo_hellRazerGun\",\"#dlc_weapon_boomerang\",\"#swf_guis_bfgmarq3\","
+                               "\"#swf_guis_bfgmarq4\",\"snapentity_demon_baron\"],\"strings\":[\"alexrimp_my_line\",\"alexrimp_t\"]") &&
+          has_note(&b, "changes the text of 5 strings the game or Snapmap+ defines"));
+    if (b.registries && !strstr(b.registries, "#swf_guis_bfgmarq4")) fprintf(stderr, "  registries %s\n", b.registries);
+    CHECK(b.own_key_count == 2 && !strcmp(b.own_keys[0], "my_line") && !strcmp(b.own_keys[1], "t"));
+    sh_mb_free(&b);
+    refused(fixture, tmp, m_string_twice, &RESOLVER, "swf_guis_bfgmarq3");
     accepted(fixture, tmp, m_strings_inside, &b);
     CHECK(b.errors == 0 && b.registries && strstr(b.registries, "\"strings\":[\"alexrimp_t\"]"));
     sh_mb_free(&b);

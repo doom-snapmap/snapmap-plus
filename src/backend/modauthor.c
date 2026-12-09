@@ -650,9 +650,12 @@ typedef struct ma_json_ctx {
     int oom;
 } ma_json_ctx;
 
-static int ma_game_key(sh_ma_game_key_fn fn, const char *s, size_t n)
+/* A strings key's class (strkeys.h) and the name it holds; with no reader every key is the mod's own, as written. */
+static int ma_key_class(sh_ma_game_key_fn fn, const char *s, size_t n, const char **name, size_t *name_len)
 {
-    return fn ? fn(s, n) : 0;
+    *name = s;
+    *name_len = n;
+    return fn ? fn(s, n, name, name_len) : SH_STRKEY_OWN;
 }
 
 static void ma_json_rewrite_cb(void *vctx, const char *s, size_t n, int is_key, int is_strings_key)
@@ -661,11 +664,20 @@ static void ma_json_rewrite_cb(void *vctx, const char *s, size_t n, int is_key, 
     size_t at = (size_t)(s - c->text);
     (void)is_key;
     if (is_strings_key) {
-        if (ma_game_key(c->is_game_key, s, n)) return;
+        const char *name;
+        size_t name_len;
+        int cls = ma_key_class(c->is_game_key, s, n, &name, &name_len);
+        /* An edit already spelled as the engine is handed it ("<name>", "#<name>") stays as written. */
+        if (cls == SH_STRKEY_STR ? name == s : cls == SH_STRKEY_RAW && name == s + 1) return;
         ma_put(c->b, c->text + c->copied, at - c->copied);
-        ma_put(c->b, c->salt, strlen(c->salt));
-        ma_put(c->b, "_", 1);
-        c->copied = at;                                   /* the key itself is copied with the next stretch */
+        if (cls == SH_STRKEY_OWN) {
+            ma_put(c->b, c->salt, strlen(c->salt));
+            ma_put(c->b, "_", 1);
+        } else if (cls == SH_STRKEY_RAW) {
+            ma_put(c->b, "#", 1);
+        }
+        ma_put(c->b, name, name_len);
+        c->copied = at + n;
         c->changed = 1;
         return;
     }
@@ -741,7 +753,9 @@ static void ma_keys_cb(void *vctx, const char *s, size_t n, int is_key, int is_s
 {
     ma_json_ctx *c = (ma_json_ctx *)vctx;
     (void)is_key;
-    if (!is_strings_key || c->oom || ma_game_key(c->is_game_key, s, n)) return;
+    const char *name;
+    size_t name_len;
+    if (!is_strings_key || c->oom || ma_key_class(c->is_game_key, s, n, &name, &name_len) != SH_STRKEY_OWN) return;
     if (c->nkeys == c->capkeys) {
         size_t cap = c->capkeys ? c->capkeys * 2 : 16;
         char **g = (char **)realloc(c->keys, cap * sizeof *g);
@@ -749,7 +763,7 @@ static void ma_keys_cb(void *vctx, const char *s, size_t n, int is_key, int is_s
         c->keys = g;
         c->capkeys = cap;
     }
-    if (!(c->keys[c->nkeys] = sh_textn(s, n))) { c->oom = 1; return; }
+    if (!(c->keys[c->nkeys] = sh_textn(name, name_len))) { c->oom = 1; return; }
     c->nkeys++;
 }
 
@@ -775,6 +789,49 @@ int sh_ma_string_keys(const char *text, size_t len, sh_ma_game_key_fn is_game_ke
     *keys = c.keys;
     *count = w;
     return 1;
+}
+
+/* ma_json_ctx for sh_ma_string_twice: keys holds the rows of the language object being walked. */
+static void ma_twice_cb(void *vctx, const char *s, size_t n, int is_key, int is_strings_key)
+{
+    ma_json_ctx *c = (ma_json_ctx *)vctx;
+    const char *name;
+    size_t name_len, i;
+    char *row;
+    int cls;
+    if (c->oom || c->changed || !is_key) return;
+    if (!is_strings_key) {   /* another object begins: a language's keys are its own */
+        for (i = 0; i < c->nkeys; ++i) free(c->keys[i]);
+        c->nkeys = 0;
+        return;
+    }
+    cls = ma_key_class(c->is_game_key, s, n, &name, &name_len);
+    row = sh_textf("%s%.*s", cls == SH_STRKEY_RAW ? "#" : "#str_", (int)name_len, name);
+    if (!row) { c->oom = 1; return; }
+    for (i = 0; i < c->nkeys; ++i)
+        if (!_stricmp(c->keys[i], row)) { c->changed = 1; free(c->keys[0]); c->keys[0] = row; return; }
+    if (c->nkeys == c->capkeys) {
+        size_t cap = c->capkeys ? c->capkeys * 2 : 16;
+        char **g = (char **)realloc(c->keys, cap * sizeof *g);
+        if (!g) { free(row); c->oom = 1; return; }
+        c->keys = g;
+        c->capkeys = cap;
+    }
+    c->keys[c->nkeys++] = row;
+}
+
+char *sh_ma_string_twice(const char *text, size_t len, sh_ma_game_key_fn is_game_key)
+{
+    ma_json_ctx c;
+    char *row = NULL;
+    if (!text) return NULL;
+    memset(&c, 0, sizeof c);
+    c.text = text;
+    c.is_game_key = is_game_key;
+    ma_json_walk(text, len, ma_twice_cb, &c);
+    if (c.changed && !c.oom && c.nkeys) { row = c.keys[0]; c.keys[0] = NULL; }
+    sh_ma_keys_free(c.keys, c.nkeys);
+    return row;
 }
 
 void sh_ma_keys_free(char **keys, size_t count)

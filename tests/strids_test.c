@@ -78,6 +78,7 @@ typedef struct fake_bundle {
     const char *extra;
     int edits_off;      /* its edits do not apply (another map, not declared) */
     int names_off;      /* its own names do not serve (inert: the map declares another build) */
+    int listed;         /* the open map declares it */
 } fake_bundle;
 static fake_bundle g_bundles[640];
 static int g_nbundles, g_bundle_visits, g_bundle_refuse;
@@ -98,7 +99,11 @@ int sh_modserve_bundle_scope(const char *bundle_hash, sh_modserve_scope_info *ou
     int i;
     memset(out, 0, sizeof *out);
     for (i = 0; i < g_nbundles; i++)
-        if (bundle_hash && !strcmp(g_bundles[i].id, bundle_hash)) { out->names_live = !g_bundles[i].names_off; return 1; }
+        if (bundle_hash && !strcmp(g_bundles[i].id, bundle_hash)) {
+            out->names_live = !g_bundles[i].names_off;
+            out->listed = g_bundles[i].listed;
+            return 1;
+        }
     return 0;
 }
 
@@ -456,7 +461,7 @@ static void test_bundle_layer(void)
     /* Only en; only admitted bundles. */
     CHECK(count_key("fr_only") == 0 && count_key("gamma_name") == 0);
     CHECK(strstr(g_log, "STRINGS: runtime refresh complete: ") != NULL);
-    CHECK(strstr(g_log, " #str_ entries (bundles 7, baked ") != NULL);
+    CHECK(strstr(g_log, " string entries (bundles 7, baked ") != NULL);
     CHECK(strstr(g_log, "supplied") == NULL);   /* quiet without the debug flag */
     CHECK(g_dictionary.count == before + 6);    /* six new bundle keys */
 
@@ -527,6 +532,107 @@ static void test_string_edits(void)
     CHECK(sh_strids_scope_check() == 0);
     set_bundles(NULL, 0);
     CHECK(rearm_strings() == 1);
+}
+
+static const char *test_language;
+static char *read_language(void);
+
+/* A whole table row by its key, of any prefix. */
+static unsigned char *raw_row(const char *key)
+{
+    unsigned char *found = NULL;
+    for (unsigned int i = 0; i < g_dictionary.count; i++)
+        if (*(char **)(g_records[i] + 8) && !_stricmp(*(char **)(g_records[i] + 8), key)) {
+            CHECK(!found);   /* one row a key */
+            found = g_records[i];
+        }
+    return found;
+}
+static const char *raw_value(const char *key) { unsigned char *row = raw_row(key); return row ? *(char **)(row + 16) : ""; }
+static void stock_row(const char *key, const char *text, unsigned char *record)
+{
+    memset(record, 0, 32);
+    *(unsigned int *)record = fake_hash(key);
+    *(unsigned int *)(record + 4) = 0x0badf00d;
+    fake_idstr_ctor(record + 8, key);
+    fake_idstr_ctor(record + 16, text);
+    *(unsigned int *)(record + 24) = *(unsigned int *)(record + 28) = (unsigned int)strlen(text);
+    fake_insert(&g_dictionary, record);
+}
+
+/* The game's table keys are whole names of several prefixes ("#str_...", "#swf_...", "#dlc_..."): a mod's edit of
+ * any of them takes the game's row in the maps that use the mod and gives it back, record for record, in a map that
+ * does not. There a mod's own string also answers by the name its author gave it, for the map's own text (a
+ * subtitle a logic node names #str_<name>), and nowhere else. */
+static void test_prefixed_and_named_strings(void)
+{
+    static fake_bundle mods[] = {
+        { "mapmod00", "", 0, 1, "{\"strings\":{\"en\":{\"#swf_guis_bfgmarq3\":\"MY SIGN\","
+          "\"#dlc_str_ammo_hellRazerGun\":\"MY AMMO\",\"snapentity_demon_baron\":\"MY BARON\","
+          "\"#swf_added_by_the_mod\":\"NEW ROW\",\"mapmod00_line\":\"Custom line\"},"
+          "\"fr\":{\"#swf_guis_bfgmarq3\":\"MON SIGNE\",\"mapmod00_line\":\"Ligne\"}}}", 1, 0, 0 },
+        { "othermod", "", 0, 1, "{\"strings\":{\"en\":{\"othermod_line\":\"Another line\","
+          "\"#STR_SnapEntity_Demon_Baron\":\"MY BARON\"}}}", 1, 0, 0 },
+    };
+    unsigned char sign[32], ammo[32], baron[32];
+    unsigned int baseline, was_scope = g_scope_on;
+    stock_row("#swf_guis_bfgmarq3", "STOCK SIGN", sign);
+    stock_row("#dlc_str_ammo_hellRazerGun", "STOCK AMMO", ammo);
+    stock_row("#str_snapentity_demon_baron", "STOCK BARON", baron);
+    g_scope_on = 1;
+    set_bundles(mods, 2);
+    /* a map that uses neither mod: the game's rows are the game's, and only the mods' own salted rows are added */
+    CHECK(rearm_strings() == 1);
+    baseline = g_dictionary.count;
+    CHECK(raw_row("#swf_guis_bfgmarq3") && !memcmp(raw_row("#swf_guis_bfgmarq3"), sign, 32));
+    CHECK(raw_row("#dlc_str_ammo_hellRazerGun") && !memcmp(raw_row("#dlc_str_ammo_hellRazerGun"), ammo, 32));
+    CHECK(raw_row("#str_snapentity_demon_baron") && !memcmp(raw_row("#str_snapentity_demon_baron"), baron, 32));
+    CHECK(!strcmp(raw_value("#str_mapmod00_line"), "Custom line") && !strcmp(raw_value("#str_othermod_line"), "Another line"));
+    CHECK(!raw_row("#str_line") && !raw_row("#swf_added_by_the_mod") && !raw_row("#str_#swf_guis_bfgmarq3"));
+    CHECK(sh_strids_scope_check() == 0);
+    /* a map that declares both opens */
+    g_bundles[0].edits_off = g_bundles[1].edits_off = 0;
+    g_bundles[0].listed = g_bundles[1].listed = 1;
+    CHECK(sh_strids_scope_check() == 1);
+    g_log[0] = 0;
+    CHECK(rearm_strings() == 1);
+    CHECK(!strcmp(raw_value("#swf_guis_bfgmarq3"), "MY SIGN") && !strcmp(raw_value("#dlc_str_ammo_hellRazerGun"), "MY AMMO"));
+    CHECK(!strcmp(raw_value("#str_snapentity_demon_baron"), "MY BARON") && !strcmp(raw_value("#swf_added_by_the_mod"), "NEW ROW"));
+    /* the first mod's name stands for a name two mods share, and that is no conflict to report */
+    CHECK(!strcmp(raw_value("#str_line"), "Custom line") && !strstr(g_log, "REFUSED"));
+    CHECK(g_dictionary.count == baseline + 2);   /* the added whole key and the one authored name */
+    CHECK(sh_strids_scope_check() == 0);
+    /* the selected language's text of a whole key, English filling the rest */
+    test_language = "french";
+    sh_strids_set_language_reader(read_language);
+    CHECK(rearm_strings() == 1);
+    CHECK(!strcmp(raw_value("#swf_guis_bfgmarq3"), "MON SIGNE") && !strcmp(raw_value("#dlc_str_ammo_hellRazerGun"), "MY AMMO") &&
+          !strcmp(raw_value("#str_line"), "Ligne") && !strcmp(raw_value("#str_mapmod00_line"), "Ligne"));
+    test_language = "english";
+    CHECK(rearm_strings() == 1 && !strcmp(raw_value("#swf_guis_bfgmarq3"), "MY SIGN"));
+    /* only the first mod stays declared: the second's name goes, the shared edit stays */
+    g_bundles[1].edits_off = 1;
+    g_bundles[1].listed = 0;
+    CHECK(sh_strids_scope_check() == 1 && rearm_strings() == 1);
+    CHECK(!strcmp(raw_value("#str_line"), "Custom line") && !strcmp(raw_value("#str_snapentity_demon_baron"), "MY BARON"));
+    /* an unmodded map opens: every game row is the game's own record again */
+    g_bundles[0].edits_off = 1;
+    g_bundles[0].listed = 0;
+    CHECK(sh_strids_scope_check() == 1 && rearm_strings() == 1);
+    CHECK(g_dictionary.count == baseline);
+    CHECK(raw_row("#swf_guis_bfgmarq3") && !memcmp(raw_row("#swf_guis_bfgmarq3"), sign, 32));
+    CHECK(raw_row("#dlc_str_ammo_hellRazerGun") && !memcmp(raw_row("#dlc_str_ammo_hellRazerGun"), ammo, 32));
+    CHECK(raw_row("#str_snapentity_demon_baron") && !memcmp(raw_row("#str_snapentity_demon_baron"), baron, 32));
+    CHECK(!raw_row("#str_line") && !raw_row("#swf_added_by_the_mod"));
+    CHECK(!strcmp(raw_value("#str_mapmod00_line"), "Custom line"));
+    /* with map scope off no map declares anything: edits apply, authored names do not */
+    g_scope_on = 0;
+    g_bundles[0].edits_off = 0;
+    CHECK(rearm_strings() == 1 && !strcmp(raw_value("#swf_guis_bfgmarq3"), "MY SIGN") && !raw_row("#str_line"));
+    g_scope_on = was_scope;
+    set_bundles(NULL, 0);
+    CHECK(rearm_strings() == 1);
+    CHECK(raw_row("#swf_guis_bfgmarq3") && !memcmp(raw_row("#swf_guis_bfgmarq3"), sign, 32));
 }
 
 /* The scope check covers every bundle with strings, however many: with 600
@@ -1012,6 +1118,7 @@ static int synthetic_main(void)
     test_namespaced_keys();
     test_string_edits();
     test_localized_strings();
+    test_prefixed_and_named_strings();
     test_shared_tab_labels();
     test_scope_check_many_bundles();
     test_own_strings_follow_the_build();

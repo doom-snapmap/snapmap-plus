@@ -556,6 +556,15 @@ the map names mods. Prefab Export always writes a ZIP, including for a stock-onl
 See [Rawmaps that name mods](#rawmaps-that-name-mods) and
 [Prefabs that name mods](#prefabs-that-name-mods). Plain saves never upload. The game reads active local mods under `mods/`.
 The installer can migrate recognized loose files from the retired `overrides/` folder. The game stores prepared files under `cache/`.
+Earlier releases gave every map every installed string, under the name its author wrote; a string now belongs to a
+mod and applies in the maps that use it. So the installer turns the retired `strings/` folder into the "My overrides"
+mod's catalog (a key written `#str_<name>` is `<name>`; a key of another prefix, `#swf_...`, stays whole), records
+each converted mod's strings beside its placed entities (`cache/legacy-placements.json`, `strings`), and gives every
+map, prefab and saved slot whose own text names one of them (`#str_<name>` or the whole key, at a name boundary, any
+case) a row that uses that mod for the whole map (`unlinkedStringOwners`, `translatePlacementsMode`): the map and
+support units, the second carrying the strings. A document an earlier build of this version already updated is
+repaired the same way from the converted folders in place (`installedStrings`), and the pass that removes rows that
+give a map nothing keeps a row whose units carry a string the map names (`isSpuriousMigratedModRow`).
 
 ### The mod folder
 
@@ -603,9 +612,14 @@ installed archives hold 452 names under `effects/` and one under `particles/`, a
 and so is the quoted name of `native("...")`, the Graphics SDK's other spelling of a DOOM name (`ma_in_native_call`).
 `#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. The builder loads
 `editor/strings/<locale>.json` into its internal descriptor. A key of a `strings`
-language object that is not one of the game's (`sh_strkey_is_edit`) becomes `<salt>_<key>` (`sh_ma_json`; the
+language object is read in every form an author writes it (`sh_strkey_author`, `strkeys.h`): `#str_<name>` and
+`<name>` are one key; `#<name>` with any other prefix is a whole key of the game's table. The engine form
+(`sh_ma_json`, the one place a key is normalized: the build, the cache load and the serving index all go through
+it) is `<name>` for an edit of the row `#str_<name>`, `#<name>` for an edit of a whole key (`#swf_guis_bfgmarq3`),
+and `<salt>_<name>` for a key that is the mod's own. One language giving a row twice (`x` and `#str_x`) fails the
+build with a message naming the row (`sh_ma_string_twice`). The
 builder's own part is never rewritten, and `sh_ma_json_author_keys` turns a manifest's keys back for a received
-build's `mod.json`). Scripts are not rewritten: a script's names are resolved by its calls (`sh_script_check_name`).
+build's `mod.json`. Scripts are not rewritten: a script's names are resolved by its calls (`sh_script_check_name`).
 A text may still spell an engine name (`mods/<salt>/x`): it is served as written.
 
 The builder reads every decl through the rewrite (`mb_engine_text`: the needs scan, the look compile, the closure,
@@ -634,7 +648,9 @@ These backend files share the work:
   its own files by folder and a string as `#str_<key>`, and the name rule above
   rewrites both at build and serve. A strings key the game's language
   table or the product's built-in table already defines (`strkeys.c`: the
-  game's keys compiled in as hashes from the supported build's English table,
+  game's keys compiled in as hashes of each whole key, `#` and prefix included
+  (`#str_`, `#swf_`, `#dlc_`, `#s_`, `#font_`, `#snap_`, `#strf_`; 30,167 keys,
+  the union of the supported build's eleven language tables),
   `strkeys_game.h`, and the baked set) is a string edit: it keeps that name, any
   mod may carry it, the build lists it under the block's `registries`
   `stringEdits` (the mod's own keys under `strings`), and it applies where the
@@ -1433,7 +1449,18 @@ current language object in every admitted bundle's `strings`, with its `en` valu
 before the content cache's compositions, then by salt, then folder, through
 `sh_modserve_each_bundle_extra`), then the baked defaults. Keys omit the
 `#str_` prefix decls use (a mod's own keys reach the table as `<salt>_<name>`,
-the name rule's rewrite). A mod's own keys come only from a
+the name rule's rewrite); a key that begins with `#` is a whole key of the
+table and its row is that key as written (`#swf_guis_bfgmarq3`), so a string
+of any prefix is edited the same way. The engine resolves a SWF text field's
+key when the timeline places the field (EditText instance init, VK
+`FUN_141753450`, GL `FUN_1417545b0`), through the same lookup as `#str_`, so
+the row has to hold the edit before the screen or sign is created, and it
+does: the pass runs at map activation. In a map that declares the build, each
+of the mod's own keys also answers under the name its author wrote
+(`#str_<name>` beside `#str_<salt>_<name>`), because a map's own text (a
+subtitle, an objective typed into a logic node) is not rewritten by the name
+rule; the alias is retired with the map (`strids_named_live`), and when two
+mods of one map write one name the first stands. A mod's own keys come only from a
 build that serves its names for the open map (`sh_modserve_bundle_scope`
 `names_live`), so the root's build and a map's composition of one salt
 never compete: the map shows its own build's text. A string edit (a key the game or the
@@ -1444,7 +1471,7 @@ apply in this machine's editor and a map-declared mod's in the maps that use it;
 `sh_strids_scope_check` marks a refresh when either changes for a bundle with
 strings (each editor pass and map activation). When two bundles give one key
 different text the first stands and one `STRINGS: REFUSED` line names both;
-identical text is not a conflict. The pass summary reads `N #str_ entries
+identical text is not a conflict. The pass summary reads `N string entries
 (bundles B, baked D)`. A runtime pass (a rescan, an install, an editor or
 map pass) runs on the main thread inside the game's process heap: an append
 that grows the table allocates its new array from the current heap (the
@@ -6118,6 +6145,13 @@ author, and there are three kinds:
   that no object's unit carries, and from `mod.json` the mod's `requirements`
   and its map setting defaults. The unit always exists; one of a mod that
   gives a map nothing is empty.
+
+The support unit (`support`, composed whenever a map uses anything of the
+mod) also carries the strings no text of the mod writes: every string edit,
+and every own string that no decl, module or script of the mod names and
+that is no editor label (`uw_support_strings`). Those are the strings a map's
+own text names, and the support unit is where a received map finds them; a
+local row serves them from the installed build under the same rule.
 
 No author folder is named `asset` or `map`, so the three never collide.
 Nothing enumerates a mod's roots ahead of time: `sh_unit_of` computes the unit

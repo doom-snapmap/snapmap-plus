@@ -10,6 +10,7 @@
 #include "modunit.h"
 #include "modauthor.h"
 #include "modsalt.h"
+#include "strkeys.h"
 #include "mp_json.h"
 #include "decl_tree.h"
 #include "../common/text.h"
@@ -2028,12 +2029,77 @@ static mpj *uw_requirements_part(const mpj *v, int support, int *oom)
     return part;
 }
 
+/* Every string an editor document of the mod holds (mod.json's "editor": its tiles, tabs and panels name a label by
+ * its strings key), each without a leading "#str_". */
+static void uw_editor_words(uw *w, const mpj *v, uw_list *out)
+{
+    int k;
+    if (!v || w->oom) return;
+    if (v->type == MPJ_STR && v->text) {
+        const char *t = v->text;
+        size_t n = strlen(t);
+        if (n > 5 && !_strnicmp(t, "#str_", 5)) { t += 5; n -= 5; }
+        (void)uw_list_add(w, out, t, n);
+    } else if (v->type == MPJ_OBJ || v->type == MPJ_ARR) {
+        for (k = 0; k < v->n; k++) uw_editor_words(w, v->items[k], out);
+    }
+}
+
+/* The strings that travel with whatever a map uses of the mod, in the support unit, though no kept text writes
+ * them (`out`, each key as the string layer reads it without the salt: "<name>", "#<name>"):
+ *   every string edit   a key the game or the product defines (strkeys.h). A text of the game shows it, not one of
+ *                       the mod, so no object's closure reaches it; it applies in every map that uses the mod.
+ *   an own string that no text of the mod writes and no editor document names
+ *                       nothing of the mod shows it, so it is there for a map's own text: a subtitle, an
+ *                       objective or a HUD message that names it #str_<name> (strids.c).
+ * An own string a decl or a script of the mod writes travels with the units that keep that text, and an editor
+ * label serves from the author's folder. */
+static void uw_support_strings(uw *w, const mpj *root, uw_list *out)
+{
+    const sh_mb_bundle *b = w->b;
+    const mpj *strings = root ? mpj_get(root, "strings") : NULL;
+    uw_list written = {0}, labels = {0};
+    size_t i, s;
+    int k, j, scanned = 0;
+    for (k = 0; strings && strings->type == MPJ_OBJ && k < strings->n && !w->fail && !w->oom; k++) {
+        const mpj *lang = strings->items[k];
+        for (j = 0; lang && lang->type == MPJ_OBJ && j < lang->n && !w->fail && !w->oom; j++) {
+            const char *name;
+            size_t rn = 0, nn = 0;
+            char *raw = ub_unescape(lang->keys[j], &rn), *id;
+            int cls;
+            if (!raw) { w->oom = 1; break; }
+            cls = sh_strkey_author(raw, rn, &name, &nn);
+            id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
+            free(raw);
+            if (!id) { w->oom = 1; break; }
+            if (cls == SH_STRKEY_OWN && !scanned) {
+                scanned = 1;
+                for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
+                    const sh_mb_file *f = &b->files[i];
+                    const ur_file *r;
+                    if (f->absent || f->stock) continue;
+                    if (!f->is_decl && !f->is_module && sh_mb_script_request(f->request, NULL, NULL) <= 0) continue;
+                    if (!(r = ug_refs(w, i))) continue;
+                    for (s = 0; s < r->nstrings; s++) (void)uw_list_add(w, &written, r->strings[s].s, r->strings[s].n);
+                }
+                uw_editor_words(w, mpj_get(root, "editor"), &labels);
+            }
+            if (cls != SH_STRKEY_OWN || (!uw_list_has(&written, id) && !uw_list_has(&labels, id)))
+                (void)uw_list_add(w, out, id, strlen(id));
+            free(id);
+        }
+    }
+    uw_list_free(&written);
+    uw_list_free(&labels);
+}
+
 /* The unit's share of the author's mod.json (modunit.h): only the keys the player's build and serving read. Every
  * unit takes the strings its kept texts write and the hud, companions, scenes, animation_events and
- * attachment_tags entries that name a kept file. The support unit also takes the requirements the mod's campaign
- * content needs and its map setting defaults; the map unit (the default rule) the mod's other requirements. Any
- * other key changes nothing served, so it is left out and never moves the unit's hash. *empty is 1 when the share
- * holds nothing. */
+ * attachment_tags entries that name a kept file. The support unit also takes the strings nothing of the mod shows
+ * (uw_support_strings), the requirements the mod's campaign content needs and its map setting defaults; the map
+ * unit (the default rule) the mod's other requirements. Any other key changes nothing served, so it is left out
+ * and never moves the unit's hash. *empty is 1 when the share holds nothing. */
 static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
 {
     static const char *const presentation[] = { "name", "description", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
@@ -2041,6 +2107,7 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     size_t len = 0;
     mpj *parsed = NULL, *share;
     const mpj *root = w->mod_root;
+    uw_list travel = {0};
     int i, k, j;
     if (!root) {
         text = sh_mb_read_unit_source(w->b, w->folder, &len);
@@ -2050,6 +2117,7 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
         if (!parsed || parsed->type != MPJ_OBJ) { mpj_free(parsed); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
         root = parsed;
     }
+    if (kind == SH_UNIT_SUPPORT) uw_support_strings(w, root, &travel);
     share = mpj_new(MPJ_OBJ);
     if (share && kind == SH_UNIT_SUPPORT) uw_setting_defaults(w, share, root);
     /* A release carries the whole mod.json but the block Snapmap+ writes: its name, description, an author's
@@ -2077,9 +2145,16 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
                 if (!lang || lang->type != MPJ_OBJ) continue;
                 keep = mpj_new(MPJ_OBJ);
                 for (j = 0; keep && j < lang->n; j++) {
-                    size_t rn = 0;
-                    char *raw = ub_unescape(lang->keys[j], &rn);
-                    int want = raw && uw_list_has(&w->strings, raw);
+                    /* a kept text writes #str_<name>, whichever way mod.json spells the key ("#str_<name>",
+                     * "<name>"); the support unit also takes what nothing of the mod shows */
+                    const char *name = NULL;
+                    size_t rn = 0, nn = 0;
+                    char *raw = ub_unescape(lang->keys[j], &rn), *id = NULL;
+                    int cls = raw ? sh_strkey_author(raw, rn, &name, &nn) : SH_STRKEY_OWN, want;
+                    if (raw) id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
+                    if (raw && !id) w->oom = 1;
+                    want = id && (uw_list_has(&w->strings, id) || uw_list_has(&travel, id));
+                    free(id);
                     free(raw);
                     if (want && !mpj_set(keep, lang->keys[j], mpj_clone(lang->items[j]))) w->oom = 1;
                 }
@@ -2119,6 +2194,7 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     *empty = share && !share->n;
     mpj_free(share);
     mpj_free(parsed);
+    uw_list_free(&travel);
 }
 
 static int uw_ptr_cmp(const void *a, const void *b)

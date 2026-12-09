@@ -49,7 +49,26 @@ static void name(const char *in, const char *want)
     free(e);
 }
 
-static int is_game(const char *k, size_t n) { return n == 16 && !strncmp(k, "snapentity_crate", 16); }
+/* The test's game defines three rows: #str_snapentity_crate, #swf_guis_bfgmarq3 and #dlc_str_ammo. The reading of
+ * a key is strkeys.h's (sh_strkey_author), kept here so the test links modauthor.c alone. */
+static int game_row(const char *prefix, const char *k, size_t n)
+{
+    static const char *const rows[] = { "#str_snapentity_crate", "#swf_guis_bfgmarq3", "#dlc_str_ammo" };
+    size_t i, pl = strlen(prefix);
+    for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+        if (strlen(rows[i]) == pl + n && !_strnicmp(rows[i], prefix, pl) && !_strnicmp(rows[i] + pl, k, n)) return 1;
+    return 0;
+}
+static int is_game(const char *k, size_t n, const char **name, size_t *name_len)
+{
+    if (n > 5 && !_strnicmp(k, "#str_", 5)) {
+        *name = k + 5; *name_len = n - 5;
+        return game_row("#str_", k + 5, n - 5) ? SH_STRKEY_STR : SH_STRKEY_OWN;
+    }
+    if (n > 1 && k[0] == '#') { *name = k + 1; *name_len = n - 1; return SH_STRKEY_RAW; }
+    *name = k; *name_len = n;
+    return game_row("#str_", k, n) ? SH_STRKEY_STR : game_row("#", k, n) ? SH_STRKEY_RAW : SH_STRKEY_OWN;
+}
 
 static void text(const char *in, const char *want, sh_ma_keys *keys)
 {
@@ -184,6 +203,32 @@ int main(void)
     CHECK(j && strstr(j, "\"path\": \"materials/body.decl\""));   /* the builder's own part is never rewritten */
     CHECK(j && n == strlen(j));
     free(j);
+
+    /* A strings key in any spelling reaches the engine in one: an edit of a game row of any prefix keeps the
+     * game's name ("#str_<name>" as <name>, any other whole), written with or without its '#'; "#str_<name>" of
+     * no game row is the mod's own <name>, and every reference to it in the mod's texts takes the salt. */
+    {
+        const char *forms =
+            "{ \"strings\": { \"en\": { \"#swf_guis_bfgmarq3\": \"A\", \"dlc_str_ammo\": \"B\","
+            " \"#STR_SnapEntity_Crate\": \"C\", \"#str_line_one\": \"D\", \"line_two\": \"E\","
+            " \"#swf_not_the_games\": \"F\" } },\n"
+            "  \"hud\": { \"title\": \"#str_line_one\", \"other\": \"#str_line_two\" } }";
+        CHECK(sh_ma_string_keys(forms, strlen(forms), is_game, &keys, &count) && count == 2 &&
+              !strcmp(keys[0], "line_one") && !strcmp(keys[1], "line_two"));
+        sh_ma_keys_free(keys, count);
+        j = sh_ma_json(S, forms, strlen(forms), is_game, &n);
+        CHECK(j && strstr(j, "\"#swf_guis_bfgmarq3\": \"A\"") && strstr(j, "\"#dlc_str_ammo\": \"B\"") &&
+              strstr(j, "\"SnapEntity_Crate\": \"C\"") && strstr(j, "\"abcdefgh_line_one\": \"D\"") &&
+              strstr(j, "\"abcdefgh_line_two\": \"E\"") && strstr(j, "\"#swf_not_the_games\": \"F\""));
+        CHECK(j && !strstr(j, "#STR_") && strstr(j, "\"#str_abcdefgh_line_one\"") && strstr(j, "\"#str_abcdefgh_line_two\""));
+        CHECK(j && n == strlen(j));
+        free(j);
+        /* the keys of a served build read back as the author's names */
+        forms = "{\"strings\":{\"en\":{\"abcdefgh_line_one\":\"D\",\"#swf_guis_bfgmarq3\":\"A\"}}}";
+        j = sh_ma_json_author_keys(S, forms, strlen(forms), &n);
+        CHECK(j && strstr(j, "\"line_one\":\"D\"") && strstr(j, "\"#swf_guis_bfgmarq3\":\"A\""));
+        free(j);
+    }
 
     printf("modauthor_test\n%s -- %d checks, %d failed\n", g_fail ? "FAILED" : "PASSED", g_checks, g_fail);
     return g_fail ? 1 : 0;
