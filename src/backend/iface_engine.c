@@ -1608,6 +1608,11 @@ static int ie_mods_placed_names(sh_modscope_name_fn emit, void *context)
     return sh_editor_placed_names(editor_session(), emit, context);
 }
 
+static int ie_mods_history_names(sh_modscope_name_fn emit, void *context)
+{
+    return sh_editor_history_names(editor_session(), emit, context);
+}
+
 /* The Mods tab's map operations (modui.h). The open edit is editor+0x204c8 (idSnapMapEdit); its saved-map
  * model at +0x7F8 starts with the local id idStr, with the cloud item id at +0x9B0 and tags list at +0x998. */
 #define IE_EDIT_LOCAL_ID 0x7F8
@@ -1714,6 +1719,12 @@ static void ie_mods_toast(const char *title, const char *text) { slot_toast(NULL
 static void ie_mods_print(const char *line) { if (line) sh_printf("%s\n", line); }
 
 /* Play, or a map between load states: the tab's changes wait. */
+/* EditorSaveAndPlay sets the Play reason and copies the map at once; the session clears the active byte some frames
+ * later, and the reason is cleared only when the editor activates again. An edit in those frames is not in the map
+ * being played, so the request already counts as a Play. A request the session never acts on would leave the reason
+ * set with the editor active: it counts for IE_PLAY_ASKED_MS from when it is first seen, no longer. */
+#define IE_PLAY_ASKED_MS 5000
+static ULONGLONG g_play_asked_at;
 static int ie_mods_busy(char *cause, size_t cap)
 {
     uint8_t active = 1;
@@ -1724,6 +1735,14 @@ static int ie_mods_busy(char *cause, size_t cap)
             reason = *(const int *)(g_editor + ED_DEACT_REASON_OFF);
         } __except (EXCEPTION_EXECUTE_HANDLER) { active = 1; reason = 0; }
         if (!active && reason == 3) { strncpy_s(cause, cap, "Play is running; return to the editor first", _TRUNCATE); return 1; }
+        if (reason == 3) {
+            ULONGLONG now = GetTickCount64();
+            if (!g_play_asked_at) g_play_asked_at = now ? now : 1;
+            if (now - g_play_asked_at < IE_PLAY_ASKED_MS) {
+                strncpy_s(cause, cap, "Play is starting; return to the editor first", _TRUNCATE);
+                return 1;
+            }
+        } else g_play_asked_at = 0;
     }
     if (g_mods_load_state_at && sh_read_i32(g_mods_load_state_at, &state) && state != 0 && state != IE_LOAD_STATE_RUNNING) {
         strncpy_s(cause, cap, "a map is loading; try again when it has loaded", _TRUNCATE);
@@ -1835,6 +1854,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
         if (module_base) g_mods_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
         mods.on_main_thread = g_mods_main_thread_at ? ie_mods_on_main : NULL;
         mods.placed_names   = ie_mods_placed_names;
+        mods.history_names  = ie_mods_history_names;
         mods.placement_revision = ie_mods_placement_revision;
         if (module_base) g_mods_load_state_at = (const uint8_t *)glb_resolve(module_base, "load_state", NULL);
         if (module_base) g_mods_load_screen_at = (const uint8_t *)glb_resolve(module_base, "load_screen", NULL);

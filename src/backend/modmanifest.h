@@ -113,6 +113,8 @@ typedef int (*sh_modmanifest_stock_fn)(const char *name, char unit[SH_MODMANIFES
 /* After a stock row is made outside a load (the editor's listing, a publish): the content cache composes it. */
 typedef void (*sh_modmanifest_stock_ready_fn)(const struct sh_modmanifest_list *rows);
 void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready);
+/* 1 while a stock unit step is bound: a placed DOOM name can list content with no mod installed. */
+int sh_modmanifest_stock_bound(void);
 /* What a map text uses of Snapmap+ itself, as its save would record it (SH_MODMANIFEST_USES_*): the bound uses step,
  * the direct actors and its stock content. With a mod row or any of these the map needs Snapmap+ (its audience). */
 unsigned sh_modmanifest_uses_of(const char *json, size_t length);

@@ -59,6 +59,10 @@ typedef struct sh_modscope_engine {
     /* Emit every committed name of the open editor map (module names, entity inherits and their decl text's string values).
      * Returns the entities read, or -1 when no editor map is open. Main thread only. */
     int (*placed_names)(sh_modscope_name_fn emit, void *context);
+    /* Emit the names only the open map's undo and redo history holds (editor_placed_names.h
+     * sh_editor_history_names). The live listing declares the DOOM names among them with the placed names; a
+     * save, a publish and the Mods tab read the placed names alone. Main thread only. */
+    int (*history_names)(sh_modscope_name_fn emit, void *context);
     /* Current committed snapshot and edit revision, or NULL when native edit notifications are unavailable. */
     const void *(*placement_revision)(unsigned long *revision);
     int (*rescan)(void);                /* sh_modserve_index_rescan */
@@ -91,6 +95,8 @@ typedef struct sh_modscope_engine {
     /* The same for a declared set the author changed (map add, upgrade): the declared builds' decls are registered
      * first, as a map load does (sh_modserve_scope_activate). Unbound: scope_apply. */
     int (*scope_activate)(const char *phase);
+    /* 1 when a listed build has had no activation (sh_modserve_scope_activation_owed). Unbound: never. */
+    int (*activation_owed)(void);
     /* Asked when the editor screen is down (map_info 0): 1 the editor has left the map (no editor state runs),
      * 0 a menu screen is over the open map (the Start menu's Settings), -1 unknown. The map scope's exit waits for
      * 1 (or -1, or no op bound). Main thread. */
@@ -156,6 +162,9 @@ void sh_modscope_poll_now(void);
 /* The names the open editor map places now (live, not its last save): *names malloc'd, each freed with free(), as
  * sh_modmanifest_names_free does. The count, -1 outside the editor or on failure. Main thread. */
 int  sh_modscope_placed_names(char ***names, size_t *count);
+/* The names the open map's live listing is made from: the placed names, then the DOOM names its undo and redo
+ * history holds. Same contract as sh_modscope_placed_names. */
+int  sh_modscope_live_names(char ***names, size_t *count);
 
 /* A hub launch (a My Maps play, a published launch) passed its gate: the map scope declares exactly the launched
  * map's rows and the serving mode is Play, kept until the tick clears it once that Play has run and ended.

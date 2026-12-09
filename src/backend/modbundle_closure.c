@@ -1484,14 +1484,17 @@ static void mb_closure_vt_load(mb_closure *c)
 
 /* 1 when material `f` sets usevirtualmapping, names `image` in a
  * virtual-texture source field and has an installed virtual-texture row: the
- * engine samples the baked pages, not a standalone image. */
+ * engine samples the baked pages, not a standalone image. A material that also
+ * gives the same name to a texture parm as a bare word (cooked text: `transmap
+ * textures/common/glow` beside `diffusemap "textures/common/glow"`) samples the
+ * standalone image too, so that one is not served by its pages alone. */
 static int mb_closure_vt_served(mb_closure *c, const sh_mb_file *f, const char *image)
 {
     static const char *const fields[] = { "diffusemap", "bumpmap", "powermap", "specularmap", "bloommask", "sssmap",
                                           "colormaskmap", NULL };
     unsigned char *text = NULL;
     size_t len = 0, pos = 0, in = strlen(image);
-    int heap = 0, virt = 0, named = 0, after = 0, hit = 0;
+    int heap = 0, virt = 0, named = 0, sampled = 0, after = 0, hit = 0;
     mb_tok t;
     if (!f->ptype || (strcmp(f->ptype, "material") && strcmp(f->ptype, "material2")) || !f->pname) return 0;
     if (f->stock) {
@@ -1536,6 +1539,7 @@ static int mb_closure_vt_served(mb_closure *c, const sh_mb_file *f, const char *
             continue;
         }
         if (t.kind == TK_WORD && mb_ieq_n(t.p, t.n, "usevirtualmapping")) { after = 1; continue; }
+        if (t.kind == TK_WORD && t.n == in && mb_ieq_n(t.p, t.n, image)) { sampled = 1; continue; }
         if (t.kind == TK_WORD) {
             int k;
             for (k = 0; fields[k]; k++)
@@ -1543,7 +1547,7 @@ static int mb_closure_vt_served(mb_closure *c, const sh_mb_file *f, const char *
         }
     }
     if (heap) HeapFree(GetProcessHeap(), 0, text); else free(text);
-    if (!virt || !named) return 0;
+    if (!virt || !named || sampled) return 0;
     if (!c->vt_state) mb_closure_vt_load(c);
     if (c->vt_n) {
         char *name = mb_strdup(f->pname);
@@ -2357,6 +2361,17 @@ static int mb_closure_add(mb_closure *c, size_t at, const char *request, const s
         }
         if (!mb_model_needs(b, idx, c->r, c->root)) { mb_error(b, "out of memory"); return 0; }
         f = &b->files[idx];
+    } else if (mb_starts(request, "decls/renderprogs/")) {
+        /* A campaign include reads the includes its own text names. */
+        unsigned char *text = NULL;
+        size_t len = 0;
+        if (sh_mb_stock_read(request, sha, &text, &len, f->path, NULL) == SH_MB_STOCK_OK) {
+            mb_need_ctx nc = { f, 0, b };
+            mb_scan_refs(SH_MB_RENDER_INCLUDE, text, len, mb_optional_need, mb_need_cb, &nc);
+            HeapFree(GetProcessHeap(), 0, text);
+            if (nc.oom) { mb_error(b, "out of memory"); return 0; }
+            qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
+        }
     }
     if (!mb_cooked_material_needs(b, idx, c->root)) { mb_error(b, "out of memory"); return 0; }
     mb_emit_file(&one, f);
@@ -2469,7 +2484,7 @@ static void mb_closure_bridge(mb_closure *c, const char *request)
     }
 }
 
-/* One need of file `(is_bridge, file)`, met by any of the `n` (at most 2) candidate requests. Returns 1 when it is
+/* One need of file `(is_bridge, file)`, met by any of the `n` (at most SH_MB_NEED_REQUESTS) candidate requests. Returns 1 when it is
  * settled (in the bundle, loaded by SnapMap on its own, or added), 0 when no archive holds any candidate.
  * Another installed mod pointing at the same campaign file does not settle it: that mod is served only where
  * a map declares it, so this bundle carries its own pointer. */
@@ -2477,8 +2492,9 @@ static int mb_closure_offer(mb_closure *c, int is_bridge, size_t file, const sh_
 {
     sh_mb_bundle *b = c->b;
     char *by;
-    size_t at[2] = { 0, 0 };
+    size_t at[SH_MB_NEED_REQUESTS] = { 0 };
     int i, found, campaign = -1, derived = 0;
+    if (n > SH_MB_NEED_REQUESTS) n = SH_MB_NEED_REQUESTS;
     for (i = 0; i < n; i++) {
         size_t pos = mb_closure_find(c, cand[i], &found);
         if (found) return 1;
@@ -2616,8 +2632,9 @@ static void mb_closure_parms(mb_closure *c, int is_bridge, size_t file, const ch
 }
 
 /* A material's program is one unit with its files: the decl, the cooked .bin and SPIR-V, and every
- * permutation's decl, .bin and SPIR-V, at the paths the archive stores (split SPIR-V names included; the
- * shared includes under decls/renderprogs/ never), for all 923 programs of 13954591. Shipping a program
+ * permutation's decl, .bin and SPIR-V, at the paths the archive stores (split SPIR-V names included), for all
+ * 923 programs of 13954591. The includes under decls/renderprogs/ are no members: SnapMap holds the shared ones,
+ * and one only the campaign holds is a need of the decl that names it (mb_scan_includes). Shipping a program
  * without its permutation files is fatal (0xE06D7363 when the permutation open fails), so a campaign-only
  * program comes whole or the build fails naming the first missing member. SnapMap's own programs add
  * nothing. */

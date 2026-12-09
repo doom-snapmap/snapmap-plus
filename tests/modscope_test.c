@@ -479,6 +479,213 @@ static void editor_campaign_stock_placement_activates_scope(void)
     sh_modmanifest_set_stock(NULL, NULL);
 }
 
+static int g_owed;
+static int fake_activation_owed(void) { return g_owed; }
+
+/* A save can list what was just placed before the poll reads the map, and a save only applies: the poll then finds
+ * the listing unchanged, and activates when a listed build is still owed its activation. */
+static void editor_placement_poll_activates_an_owed_listing(void)
+{
+    sh_modscope_engine e;
+    printf("-- live editor placement poll activates a listing another path set without activating\n");
+    reset_state(1);
+    g_placed_count = 0;
+    g_activate_count = 0;
+    g_owed = 0;
+
+    memset(&e, 0, sizeof e);
+    e.on_main_thread = fake_on_main;
+    e.busy = fake_busy;
+    e.map_info = fake_map_info;
+    e.scope_apply = fake_scope_apply;
+    e.scope_activate = fake_scope_activate;
+    e.activation_owed = fake_activation_owed;
+    e.placed_names = fake_placed_names;
+    e.lobby_state = fake_lobby_state;
+    sh_modscope_bind(&e);
+    sh_modserve_scope_enable(1);
+
+    g_editor = 1;
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_activate_count == 0);
+
+    /* The placed set changes and the listing does not (a stock prop): nothing owed, nothing activated. */
+    g_placed_items[0] = "snapmaps/props/barrel";
+    g_placed_count = 1;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_activate_count == 0);
+
+    /* The same, with a listed build owed its activation. */
+    g_placed_items[1] = "snapmaps/props/crate";
+    g_placed_count = 2;
+    g_owed = 1;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_activate_count == 1 && !strcmp(g_last_activate, "editor placement"));
+
+    /* An unchanged placed set is not read again, owed or not. */
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_activate_count == 1);
+
+    g_owed = 0;
+    g_editor = 0;
+    (void)sh_modscope_poll_main(NULL);
+}
+
+static const char *g_history_items[4];
+static size_t g_history_count;
+static int fake_history_names(sh_modscope_name_fn emit, void *context)
+{
+    size_t i;
+    for (i = 0; i < g_history_count; i++) emit(context, g_history_items[i]);
+    return (int)g_history_count;
+}
+
+/* Undoing a placement takes its entity out of the map and leaves it in the history, where one redo brings it back
+ * and a purge has it read its definition again: its stock content stays declared until the history lets go. */
+static void editor_undo_history_keeps_its_content_declared(void)
+{
+    sh_modscope_engine e;
+    char **names = NULL;
+    size_t count = 0;
+    char placed_hash[SH_MODMANIFEST_HASH_CAP];
+    printf("-- content only the undo history holds stays in the live listing\n");
+    reset_state(1);
+    g_placed_count = 0;
+    g_history_count = 0;
+    g_activate_count = 0;
+    g_stock_unit_calls = 0;
+    g_stock_ready_calls = 0;
+    g_last_stock_chash[0] = 0;
+
+    memset(&e, 0, sizeof e);
+    e.on_main_thread = fake_on_main;
+    e.busy = fake_busy;
+    e.map_info = fake_map_info;
+    e.scope_apply = fake_scope_apply;
+    e.scope_activate = fake_scope_activate;
+    e.placed_names = fake_placed_names;
+    e.history_names = fake_history_names;
+    e.lobby_state = fake_lobby_state;
+    sh_modscope_bind(&e);
+    sh_modserve_scope_enable(1);
+    sh_modmanifest_set_stock(fake_stock_unit, fake_stock_ready);
+
+    g_editor = 1;
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+
+    /* placed */
+    g_placed_items[0] = "snapmaps/props/barrel";
+    g_placed_items[1] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+    g_placed_count = 2;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_last_stock_chash[0] != 0 && scope_has_hash(g_last_stock_chash));
+    CHECK(g_activate_count == 1);
+    strcpy_s(placed_hash, sizeof placed_hash, g_last_stock_chash);
+
+    /* undone: the map no longer places it, the history holds it; the listing and its activation stand */
+    g_placed_count = 1;
+    g_history_items[0] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+    g_history_items[1] = "mods/abcdefgh/undone_prop";   /* a mod is declared by what the map places */
+    g_history_count = 2;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(scope_has_hash(placed_hash));
+    CHECK(g_activate_count == 1);
+
+    /* Play entry and every other live reading declare it too; what a save or a publish reads stays the map's. */
+    CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) >= 0);
+    CHECK(sh_modscope_now("test") == 0 && scope_has_hash(placed_hash));
+    CHECK(sh_modscope_live_names(&names, &count) == 2 && count == 2);
+    sh_modmanifest_names_free(names, count);
+    CHECK(sh_modscope_placed_names(&names, &count) == 1 && count == 1 && !strcmp(names[0], "snapmaps/props/barrel"));
+    sh_modmanifest_names_free(names, count);
+
+    /* the history lets go of it (a new edit drops the redo tail): withdrawn */
+    g_history_count = 0;
+    g_placed_items[1] = "snapmaps/props/crate";
+    g_placed_count = 2;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(!scope_has_hash(placed_hash));
+    CHECK(g_activate_count == 2);
+
+    g_editor = 0;
+    (void)sh_modscope_poll_main(NULL);
+    sh_modmanifest_set_stock(NULL, NULL);
+    g_history_count = 0;
+}
+
+/* The game copies the editor's map when a Play is asked for and loads the copy some frames later. An edit that
+ * lands in between or while the Play runs (a console command, an operation queued that frame) is in the editor's
+ * map and not in the Play's: the Play keeps the listing it was asked with, and the edit is listed when the editor
+ * is back. */
+static void an_edit_during_a_play_waits_for_the_editor(void)
+{
+    sh_modscope_engine e;
+    char placed_hash[SH_MODMANIFEST_HASH_CAP];
+    printf("-- an edit of the editor's map during a Play waits; the Play keeps the listing it was asked with\n");
+    reset_state(1);
+    g_placed_count = 0;
+    g_activate_count = 0;
+    g_last_stock_chash[0] = 0;
+
+    memset(&e, 0, sizeof e);
+    e.on_main_thread = fake_on_main;
+    e.busy = fake_busy;
+    e.map_info = fake_map_info;
+    e.scope_apply = fake_scope_apply;
+    e.scope_activate = fake_scope_activate;
+    e.placed_names = fake_placed_names;
+    e.lobby_state = fake_lobby_state;
+    sh_modscope_bind(&e);
+    sh_modserve_scope_enable(1);
+    sh_modmanifest_set_stock(fake_stock_unit, fake_stock_ready);
+
+    g_editor = 1;
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    g_placed_items[0] = "snapmaps/props/barrel";
+    g_placed_items[1] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+    g_placed_count = 2;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_last_stock_chash[0] != 0 && scope_has_hash(g_last_stock_chash) && g_activate_count == 1);
+    strcpy_s(placed_hash, sizeof placed_hash, g_last_stock_chash);
+
+    /* Play is asked for with both in the map. The edit lands in the editor's map before the level loads. */
+    g_busy = 1;
+    g_placed_items[1] = "snapmaps/props/crate";
+    CHECK(sh_modscope_refresh("entity edit") == 0);
+    CHECK(scope_has_hash(placed_hash) && g_activate_count == 1);
+
+    /* The Play entry does not read the edited map: what the Play's map places stays listed. */
+    (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+    CHECK(scope_has_hash(placed_hash));
+
+    /* Back in the editor the poll reads its map at once (no second passes first): the edit is listed now. */
+    g_busy = 0;
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(!scope_has_hash(placed_hash));
+
+    /* With no edit refused, the Play entry reads the editor's map as it is: a change the poll has not seen yet. */
+    g_placed_items[1] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(scope_has_hash(placed_hash));
+    g_placed_items[1] = "snapmaps/props/crate";
+    (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+    CHECK(!scope_has_hash(placed_hash));
+
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    g_editor = 0;
+    (void)sh_modscope_poll_main(NULL);
+    sh_modmanifest_set_stock(NULL, NULL);
+    g_placed_count = 0;
+}
+
 int main(void)
 {
     CHECK(setup_fixture_mod());
@@ -489,6 +696,9 @@ int main(void)
         normal_play_lifecycle();
         unbound_lobby_state_holds();
         editor_campaign_stock_placement_activates_scope();
+        editor_placement_poll_activates_an_owed_listing();
+        editor_undo_history_keeps_its_content_declared();
+        an_edit_during_a_play_waits_for_the_editor();
     }
     if (g_tmp[0]) mt_remove_tree(g_tmp);
     printf("modscope_test: %d checks, %d failed\n", g_checks, g_failed);

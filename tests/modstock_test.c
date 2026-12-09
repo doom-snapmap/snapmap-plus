@@ -1593,6 +1593,129 @@ static void test_shader_closure(const char *tmp)
     sh_mb_free(&b);
 }
 
+/* An eighth install (D8): what a campaign material samples and what its program includes.
+ *
+ * The game's cooked material text writes every texture parm's image as a bare path, whatever the key is called,
+ * and quotes only the strings its virtual texture is built from. A name with options is one file, the whole name
+ * with its source extension ("k8/smoke.tga$bc7" is generated/image/k8/smoke.tga$bc7.bimage, never
+ * k8/smoke$bc7.bimage). A virtual-textured material that also gives one of its source images to a texture parm
+ * samples the standalone image too. A program's "#include" of a campaign-only file below decls/renderprogs/ is a
+ * file the OpenGL build compiles the program from: the closure brings it and what it includes in turn, as the
+ * game's own file, and an include SnapMap's archive holds adds nothing. */
+#define K8_MAT    "generated/decls/material/k8/liquid.decl"
+#define K8_VT     "generated/image/k8/vt_color.bimage"
+#define K8_SMOKE  "generated/image/k8/smoke.tga$bc7.bimage"
+#define K8_WRONG  "generated/image/k8/smoke$bc7.bimage"
+#define K8_FLOW   "generated/image/k8/flow$bc7.bimage"
+#define K8_PLAIN  "generated/image/k8/plain.bimage"
+#define K8_ONLYVT "generated/image/k8/vt_only.bimage"
+#define S8_IMG    "generated/image/s8/snapimg.bimage"
+#define K8_INC    "decls/renderprogs/slime8.inc"
+#define K8_INC2   "decls/renderprogs/noise8/cells.inc"
+#define S8_INC    "decls/renderprogs/global8.inc"
+#define K8_DECL   "generated/decls/renderprog/ip8.decl"
+#define K8_BIN    "generated/renderprogs/ip8_pc_vulkan.bin"
+#define K8_VS     "generated/spirv/ip8.vspv"
+#define K8_FS     "generated/spirv/ip8.fspv"
+#define K8_PERM   "generated/renderprogs/permutations/ip8_0000000000000001.decl"
+#define K8_PBIN   "generated/renderprogs/permutations/ip8_0000000000000001_pc_vulkan.bin"
+#define K8_PVS    "generated/spirv/generated/renderprogs/permutations/ip8_0000000000000001.vspv"
+#define K8_PFS    "generated/spirv/generated/renderprogs/permutations/ip8_0000000000000001.fspv"
+static const char K8_MAT_TEXT[] =
+    "{\r\nstageprogram\tip8\r\ndiffusemap\t\"k8/vt_color\"\r\nbumpmap\t\"k8/vt_only\"\r\n"
+    "usevirtualmapping\t1.000000\r\ntransmap\tk8/vt_color\r\nsparediffusemap\tk8/smoke.tga$bc7\r\n"
+    "flowmap\tk8/flow$bc7\r\ntilingpatternmap\tk8/plain\r\nenvmap\ts8/snapimg\r\nmaskmap\tk8/missing\r\n}\r\n";
+static const char K8_DECL_TEXT[] =
+    "{\r\n\tparms {\r\n\t\tstageSort sortTransSort\r\n\t}\r\n\thlsl_fp {\r\n\t\t#include \"slime8.inc\"\r\n"
+    "\t\t#include \"global8.inc\"\r\n\t\t// #include \"commented8.inc\"\r\n\t}\r\n}\r\n";
+static const char K8_INC_TEXT[] = "#include \"noise8/cells.inc\"\r\nfloat slime8( float x ) { return cells8( x ); }\r\n";
+static const char K8_INC2_TEXT[] = "float cells8( float x ) { return x; }\r\n";
+static const char S8_INC_TEXT[] = "float global8;\r\n";
+static const char K8_VMTR[] = "26\t// file format version\r\n1\t// num vmtrs\r\n"
+                              "     0      0  1920  1920     0          0   -46041280 \"k8/liquid\"\r\n";
+
+static void make_install8(const char *d8)
+{
+    static const unsigned char img[] = "cooked image";
+    const r7_blob *bin, *pbin, *vs, *fs;
+    R7N = 0;
+    bin = r7_bin(K8_DECL_TEXT);
+    pbin = r7_bin(R7_PERM);
+    vs = r7_spv(R7_VS_TEXT);
+    fs = r7_spv(R7_FS_TEXT);
+    {
+        entry g[] = {
+            R7_T(K8_MAT, K8_MAT_TEXT),
+            { K8_VT, img, sizeof img - 1, 0, 0 }, { K8_SMOKE, img, sizeof img - 1, 0, 0 },
+            { K8_FLOW, img, sizeof img - 1, 0, 0 }, { K8_PLAIN, img, sizeof img - 1, 0, 0 },
+            { K8_ONLYVT, img, sizeof img - 1, 0, 0 },
+            R7_T(K8_DECL, K8_DECL_TEXT), R7_B(K8_BIN, bin), R7_B(K8_VS, vs), R7_B(K8_FS, fs),
+            R7_T(K8_PERM, R7_PERM), R7_B(K8_PBIN, pbin), R7_B(K8_PVS, vs), R7_B(K8_PFS, fs),
+            R7_T(K8_INC, K8_INC_TEXT), R7_T(K8_INC2, K8_INC2_TEXT),
+        };
+        entry s[] = { { S8_IMG, img, sizeof img - 1, 0, 0 }, R7_T(S8_INC, S8_INC_TEXT) };
+        write_container(d8, "gameresources", g, (int)(sizeof g / sizeof g[0]));
+        write_container(d8, "snap_gameresources", s, (int)(sizeof s / sizeof s[0]));
+    }
+    put_rel(d8, "virtualtextures\\_vmtr.vmtr", K8_VMTR, sizeof K8_VMTR - 1);
+}
+
+static void test_closure_texture_parms(const char *tmp)
+{
+    static const char *const added[] = { K8_MAT, K8_VT, K8_SMOKE, K8_FLOW, K8_PLAIN, K8_DECL, K8_BIN, K8_VS, K8_FS,
+                                         K8_PERM, K8_PBIN, K8_PVS, K8_PFS, K8_INC, K8_INC2 };
+    char d8[MAX_PATH * 2], dir[MAX_PATH * 2];
+    sh_mb_bundle b;
+    const sh_mb_file *f;
+    size_t i;
+
+    _snprintf_s(d8, sizeof d8, _TRUNCATE, "%s\\d8", tmp);
+    make_install8(d8);
+    sh_modstock_set_install(d8);
+
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\parm1", tmp);
+    mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tfx00000\"},\"name\":\"Texture parm test\"}");
+    mt_write(dir, "decls\\ribbon\\a.decl", "{\r\n\tedit = {\r\n\t\tmaterial = \"k8/liquid\";\r\n\t}\r\n}\r\n");
+    CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0);
+    if (b.errors) fprintf(stderr, "  texture parms: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.stock_count == sizeof added / sizeof added[0] && b.file_count == b.stock_count + 1);
+    for (i = 0; i < sizeof added / sizeof added[0]; i++) {
+        f = find(&b, added[i]);
+        CHECK(f && f->stock && f->absent && f->closure && f->stock_source && !strcmp(f->stock_source, added[i]));
+        if (!f) fprintf(stderr, "  texture parms: the closure lacks %s\n", added[i]);
+    }
+    /* Not the name without its extension, not an image only the virtual texture's pages hold, not SnapMap's own
+     * image or include, and nothing for a parm whose image no archive holds. */
+    CHECK(!find(&b, K8_WRONG) && !find(&b, K8_ONLYVT) && !find(&b, S8_IMG) && !find(&b, S8_INC));
+    CHECK(!find(&b, "generated/image/k8/missing.bimage") && !find(&b, "decls/renderprogs/commented8.inc"));
+    sh_mb_free(&b);
+
+    /* The game's include is never a mod's file to ship, changed or not. */
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\parm2", tmp);
+    mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tfx00000\"},\"name\":\"Texture parm test\"}");
+    mt_write(dir, "decls\\ribbon\\a.decl", "{\r\n\tedit = {\r\n\t\tmaterial = \"k8/liquid\";\r\n\t}\r\n}\r\n");
+    put_rel(dir, "native\\decls\\renderprogs\\slime8.inc", "float slime8( float x ) { return 0.0; }\r\n", 41);
+    CHECK(!sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors >= 1);
+    CHECK_CAUSE(b, "may not ship: a shared render-program include");
+    sh_mb_free(&b);
+
+    /* The game's include unchanged is the game's own file: a pointer, as the campaign content's composition
+     * holds it once the closure above has brought it. */
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\parm3", tmp);
+    mt_write(dir, "mod.json", "{\"snapmap-plus\":{\"format\":2,\"salt\":\"tfx00000\"},\"name\":\"Texture parm test\"}");
+    mt_write(dir, "decls\\ribbon\\a.decl", "{\r\n\tedit = {\r\n\t\tmaterial = \"k8/liquid\";\r\n\t}\r\n}\r\n");
+    put_rel(dir, "native\\decls\\renderprogs\\slime8.inc", K8_INC_TEXT, sizeof K8_INC_TEXT - 1);
+    CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0);
+    if (b.errors) fprintf(stderr, "  unchanged include: %s\n", sh_mb_first_cause(&b));
+    f = find(&b, K8_INC);
+    CHECK(f && f->stock && !f->absent && !f->closure && f->cls == SH_MB_CLASS_SURFACE && f->stock_source &&
+          !strcmp(f->stock_source, K8_INC));
+    f = find(&b, K8_INC2);
+    CHECK(f && f->stock && f->absent && f->closure);
+    CHECK(b.stock_count == sizeof added / sizeof added[0] && b.file_count == b.stock_count + 1);
+    sh_mb_free(&b);
+}
+
 /* Change only a composed shader's permutation vertex, with both mod trees left intact. */
 static void test_program_sync(const char *tmp)
 {
@@ -1873,6 +1996,7 @@ int main(void)
     test_closure_store_path(tmp);
     test_text_identity(tmp);
     test_shader_closure(tmp);
+    test_closure_texture_parms(tmp);
     test_program_sync(tmp);
     test_campaign_actor_unit(tmp);
     test_snapmap_blacklist_closure_and_stock_rewrite(tmp);

@@ -1023,7 +1023,11 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
         mb_error(w->b, "editor/%s must be an editor declaration outside a mod namespace", child);
     } else if (!sh_mb_check_request(req_lower, &cause)) {
         mb_error(w->b, "%s: %s", child, cause);
-    } else if (mb_rp_forbidden(req_lower)) {
+    } else if (mb_rp_forbidden(req_lower) &&
+               !(defer && mb_starts(req_lower, "decls/renderprogs/") && (deferred = 3))) {
+        /* A render-program include is the one of these a folder may hold, and only as the game's own file
+         * unchanged (a pointer): the campaign content's composition carries the campaign's includes that way
+         * (SH_MB_RENDER_INCLUDE). Whether it is unchanged is settled below, where the game's files are read. */
         mb_error(w->b, "%s may not ship: %s", child, mb_rp_forbidden(req_lower));
     } else if (sh_mb_script_request(req_lower, NULL, NULL) == SH_MB_SCRIPT_MISPLACED) {
         char *where = sh_mb_script_where(child, w->b->id, w->folder);
@@ -1031,7 +1035,7 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
         free(where);
     } else if (sh_script_node_reserved(w->b->id, req_lower)) {
         mb_error(w->b, "%s: " SH_MB_SCRIPT_NODE_RESERVED, child);
-    } else if (!sh_mb_extension_allowed(req_lower) && !(defer && (deferred = 1))) {
+    } else if (!deferred && !sh_mb_extension_allowed(req_lower) && !(defer && (deferred = 1))) {
         if (sh_mb_pointer_only_kind(req_lower))
             mb_error(w->b, "%s can only be an unchanged copy of the game's own file, and Snapmap+ could not "
                      "read the game's files to check it; start DOOM normally and press Refresh", child);
@@ -1680,7 +1684,7 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         one.own = b->id;
         if (timed) known = mb_cache_find(cache, f->path, f->size, mtime);
 
-        if (forbidden) {
+        if (forbidden && f->deferred != 3) {
             mb_error(b, "%s may not ship: %s", f->path, forbidden);
             continue;
         }
@@ -1926,11 +1930,25 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         /* Identity of decl text is textual: line ends are not content. */
         if (!f->stock && stock && mb_decl_text(f)) mb_text_pointer(b, f, root);
         if (!f->stock && f->deferred) {
-            if (f->deferred == 1 && sh_mb_pointer_only_kind(f->request))
+            if (f->deferred == 3) mb_error(b, "%s may not ship: %s", f->path, forbidden ? forbidden : "it is not the game's own file");
+            else if (f->deferred == 1 && sh_mb_pointer_only_kind(f->request))
                 mb_error(b, "%s is not the game's own file: a .sbsp, .ambientsh, .tome or .pages file can only be an "
                          "unchanged copy of the game's; delete it", f->path);
             else mb_error(b, "file type not allowed: %s", f->path);
             continue;
+        }
+        if (f->stock && f->deferred == 3) {
+            /* The game's include: what its text includes in turn is needed with it (mb_closure_add reads a
+             * borrowed one the same way). */
+            unsigned char *inc = NULL;
+            size_t inc_len = 0;
+            if (sh_mb_stock_read(f->stock_source, f->blob, &inc, &inc_len, f->path, NULL) == SH_MB_STOCK_OK) {
+                mb_need_ctx nc = { f, 0, b };
+                mb_scan_refs(SH_MB_RENDER_INCLUDE, inc, inc_len, mb_optional_need, mb_need_cb, &nc);
+                HeapFree(GetProcessHeap(), 0, inc);
+                if (nc.oom) mb_error(b, "out of memory");
+                qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
+            }
         }
 
         {

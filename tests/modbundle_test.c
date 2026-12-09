@@ -364,10 +364,23 @@ static void test_scan(void)
         {
             char *images[SH_MB_NEED_REQUESTS];
             int count = sh_mb_need_requests("image", "mods/sample/map.tga$bc7", images, SH_MB_NEED_REQUESTS);
-            CHECK(count == 4 && !strcmp(images[0], "generated/image/mods/sample/map$bc7.bimage") &&
-                  !strcmp(images[1], "generated/decalatlas/mods/sample/map$bc7.bimage") &&
+            /* A name with options is one file: the whole name, its source extension included. */
+            CHECK(count == 4 && !strcmp(images[0], "generated/image/mods/sample/map.tga$bc7.bimage") &&
+                  !strcmp(images[1], "generated/decalatlas/mods/sample/map.tga$bc7.bimage") &&
                   !strcmp(images[2], "generated/image/mods/sample/map.bimage") &&
                   !strcmp(images[3], "generated/decalatlas/mods/sample/map.bimage"));
+            sh_mb_requests_free(images, count);
+            count = sh_mb_need_requests("image", "art/Liquids/Smoke 01.tga$bc7$alpha", images, SH_MB_NEED_REQUESTS);
+            CHECK(count == 1 && !strcmp(images[0], "generated/image/art/liquids/smoke_01.tga$bc7$alpha.bimage"));
+            sh_mb_requests_free(images, count);
+            count = sh_mb_need_requests("image", "textures/fixture_mask$bc7", images, SH_MB_NEED_REQUESTS);
+            CHECK(count == 1 && !strcmp(images[0], "generated/image/textures/fixture_mask$bc7.bimage"));
+            sh_mb_requests_free(images, count);
+            count = sh_mb_need_requests("image", "art/liquids/smoke_01.tga", images, SH_MB_NEED_REQUESTS);
+            CHECK(count == 1 && !strcmp(images[0], "generated/image/art/liquids/smoke_01.bimage"));
+            sh_mb_requests_free(images, count);
+            count = sh_mb_need_requests(SH_MB_RENDER_INCLUDE, "Noise/Cells.inc", images, SH_MB_NEED_REQUESTS);
+            CHECK(count == 1 && !strcmp(images[0], "decls/renderprogs/noise/cells.inc"));
             sh_mb_requests_free(images, count);
         }
         CHECK(sh_mb_need_requests("swf", "swf/switches/Switch2_Up.swf", cand, 2) == 1 &&

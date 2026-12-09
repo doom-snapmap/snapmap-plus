@@ -257,6 +257,31 @@ static void test_builtin_defaults_without_user_files(void)
     if (stream) stream_close(stream);
     /* Mode 2 bypasses the shadow entirely. */
     CHECK(sh_overrides_test_open("generated/decls/snapeditorentitydef/func/lift.decl", 2) == NULL);
+    /* A render program's include named from its registered source's folder is the file under decls/renderprogs;
+     * a program's own source, the files' own spelling and every other name stay as asked. */
+    {
+        char out[64];
+        const char *own = "decltree/renderprog/slime.decl", *real = "decls/renderprogs/includes/vertex.inc";
+        CHECK(!strcmp(sh_overrides_include_request("decltree/renderprog/includes/vertex.inc", out, sizeof out), real));
+        CHECK(!strcmp(sh_overrides_include_request("DeclTree\\renderProg\\water.inc", out, sizeof out),
+                      "decls/renderprogs/water.inc"));
+        CHECK(sh_overrides_include_request(own, out, sizeof out) == own);
+        CHECK(sh_overrides_include_request(real, out, sizeof out) == real);
+        CHECK(sh_overrides_include_request("decltree/renderprog/", out, sizeof out) != out);
+        CHECK(sh_overrides_include_request("decltree/material/a.inc", out, sizeof out) != out);
+        CHECK(sh_overrides_include_request("decltree/renderprog/includes/vertex.inc", out, 8) != out);
+        CHECK(sh_overrides_include_request(NULL, out, sizeof out) == NULL);
+        /* A program in a folder names its includes from that folder; the files are where every program's are. */
+        own = "decltree/renderProg/snapmapplus\\particles/uberparticles.decl";
+        CHECK(sh_overrides_include_request(own, out, sizeof out) == own);
+        CHECK(!strcmp(sh_overrides_include_request("decltree/renderprog/snapmapplus/particles/includes/fog.inc", out,
+                                                   sizeof out), "decls/renderprogs/includes/fog.inc"));
+        CHECK(!strcmp(sh_overrides_include_request("decltree/renderprog/other/fog.inc", out, sizeof out),
+                      "decls/renderprogs/other/fog.inc"));
+        CHECK(sh_overrides_include_request("decltree/renderprog/slime.decl", out, sizeof out) != out);
+        CHECK(!strcmp(sh_overrides_include_request("decltree/renderprog/snapmapplus/particles/includes/fog.inc", out,
+                                                   sizeof out), "decls/renderprogs/snapmapplus/particles/includes/fog.inc"));
+    }
     /* The Timeline tile is a decl DOOM never shipped: its runtime registration
      * loads the loose source-tree name, which is served too, in either case. */
     stream = sh_overrides_test_open("generated/decls/snapeditorentitydef/custom/timeline.decl", 0);

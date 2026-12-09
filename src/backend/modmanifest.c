@@ -2412,6 +2412,8 @@ void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock
     g_stock_ready = ready;
 }
 
+int sh_modmanifest_stock_bound(void) { return g_stock_unit != NULL; }
+
 int sh_modmanifest_stock_row(const char *const *names, size_t count, sh_modmanifest_row *out)
 {
     sh_modmanifest_stock_fn unit = g_stock_unit;

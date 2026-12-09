@@ -259,7 +259,8 @@ static char *ms_pkey_heap(const char *type, const char *name)
 /* ------------------------------------------------------------------ files */
 
 /* The whole file, of any size, read in pieces (one ReadFile moves at most
- * 4 GB); NULL when it cannot be read or is larger than `max`. */
+ * 4 GB); NULL when it cannot be read or is larger than `max`. A zero byte follows the `len` bytes, so a caller
+ * may search the text of a file as a string: without it a search ran past a file that ended at the end of a page. */
 unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
 {
     HANDLE h;
@@ -275,7 +276,7 @@ unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
     if (GetFileSizeEx(h, &size) && size.QuadPart >= 0 && (uint64_t)size.QuadPart <= max &&
         (uint64_t)size.QuadPart < (uint64_t)SIZE_MAX) {
         size_t want = (size_t)size.QuadPart, have = 0;
-        buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, want ? want : 1u);
+        buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, want + 1);
         while (buf && have < want) {
             DWORD piece = want - have > (1u << 30) ? (1u << 30) : (DWORD)(want - have), got = 0;
             if (!ReadFile(h, buf + have, piece, &got, NULL) || !got) {
@@ -285,7 +286,7 @@ unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
             }
             have += got;
         }
-        if (buf) *len = want;
+        if (buf) { buf[want] = 0; *len = want; }
     }
     CloseHandle(h);
     return buf;

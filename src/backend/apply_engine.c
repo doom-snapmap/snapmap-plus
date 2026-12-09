@@ -1274,7 +1274,8 @@ static void ae_prepare_paste_content(const char *prefab_text)
         sh_modmanifest_names_free(pnames, pcount);
         return;
     }
-    if (sh_modscope_placed_names(&mnames, &mcount) < 0) {
+    /* with what the undo history holds, as the listing this one replaces (modscope.h) */
+    if (sh_modscope_live_names(&mnames, &mcount) < 0) {
         mnames = NULL;
         mcount = 0;
     }
@@ -1294,7 +1295,10 @@ static void ae_prepare_paste_content(const char *prefab_text)
                         for (hi = 0; hi < nh; hi++) hptrs[hi] = hashes[hi];
                         changed = sh_modserve_scope_set(hptrs, nh, 1);
                         sh_modserve_prefab_files((const char (*)[65])hashes, nh);
-                        if (changed > 0)
+                        /* Before the paste is staged: the cursor-held preview parses its definition and
+                         * loads its model and materials at once, so every listed build is registered
+                         * first, whichever path listed it (sh_modserve_scope_activation_owed). */
+                        if (changed > 0 || sh_modserve_scope_activation_owed())
                             (void)sh_modserve_scope_activate("place in map");
                         free((void *)hptrs);
                     }

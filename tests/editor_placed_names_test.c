@@ -81,16 +81,43 @@ int main(void)
         assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 4 && rooms == 4 && effects == 2 && worlds == 1);
         *(void **)(editor + ED_LIVE_MAP_OFF) = stock;
     }
+    /* The history: with the cursor on the snapshot that holds the entity nothing else is held; undone, the entity
+     * and its room are what only the history holds, and an entity both snapshots share is read once. */
+    {
+        uint8_t shared[ENT_DEFSUB_OFF + 8] = {0}, shared_def[DEFSUB_INHERIT_OFF + 8] = {0};
+        void *stock_entities[] = { shared, NULL }, *map_entities[] = { shared, ent };
+        int e0 = entities, r0 = rooms, f0 = effects, w0 = worlds;
+        *(void **)(shared + ENT_VALID_OFF) = shared;
+        *(void **)(shared + ENT_DEFSUB_OFF) = shared_def;
+        *(const char **)(shared_def + DEFSUB_INHERIT_OFF) = world_model;
+        *(void **)(stock + ARR_ENT_ARRAY_OFF) = stock_entities;
+        *(uint32_t *)(stock + ARR_ENT_COUNT_OFF) = 2;
+        *(void **)(map + ARR_ENT_ARRAY_OFF) = map_entities;
+        assert(sh_editor_history_names(editor, collect, NULL) == 0 && entities == e0 && rooms == r0 && worlds == w0);
+        *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[0];  /* Undo */
+        assert(sh_editor_placed_names(editor, collect, NULL) == 1 && worlds == w0 + 1 && entities == e0);
+        assert(sh_editor_history_names(editor, collect, NULL) == 1 && entities == e0 + 1 && rooms == r0 + 1 &&
+               effects == f0 + 1 && worlds == w0 + 1);
+        *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[1];  /* Redo */
+        *(void **)(stock + ARR_ENT_ARRAY_OFF) = NULL;
+        *(uint32_t *)(stock + ARR_ENT_COUNT_OFF) = 0;
+        *(void **)(map + ARR_ENT_ARRAY_OFF) = entities_by_id;
+        entities = e0; rooms = r0; effects = f0; worlds = w0;
+    }
     record[0x30] = 0;
     *(void **)(ent + ENT_VALID_OFF) = NULL;
     assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 4 && rooms == 4 && effects == 2 && worlds == 1);
     *(void **)(ent + ENT_VALID_OFF) = ent;
     *(const char **)(def + DEFSUB_INHERIT_OFF) = (const char *)1;
     assert(sh_editor_placed_names(editor, collect, NULL) == -1);
+    /* an unreadable entity the history alone holds fails that reading, and one the map holds is not its to read */
+    assert(sh_editor_history_names(editor, collect, NULL) == 0);
+    *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[0];
+    assert(sh_editor_history_names(editor, collect, NULL) == -1);
     *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[2];
     assert(sh_editor_placed_names(editor, collect, NULL) == -1);
     *(int *)(history + SH_EDITOR_UNDO_COUNT_OFF) = 0;
     assert(sh_editor_placed_names(editor, collect, NULL) == -1);
-    puts("editor_placed_names_test: native previews, commits, undo, redo, long decls and failed reads passed");
+    puts("editor_placed_names_test: native previews, commits, undo, redo, history names, long decls and failed reads passed");
     return 0;
 }

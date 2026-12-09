@@ -662,6 +662,101 @@ static void test_prefab_adds_a_row_to_the_open_palette(void)
     mt_remove_tree(root);
 }
 
+/* A listed build no activation was attempted for is owed one, whichever path listed it: a save lists what the
+ * map places and only applies it, and the Play entry's own reading of the map then finds the listing unchanged.
+ * The Play entry registers the build's decls all the same, before the level loads its entities, and does it once. */
+static int fe_play_source_calls;
+static int fe_play_source(int when) { if (when == SH_MODSERVE_AT_PLAY) fe_play_source_calls++; return 0; }
+
+static void test_play_entry_activates_an_unactivated_listing(void)
+{
+    char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
+    sh_mb_bundle bundle;
+    const char *hash;
+    fe_reset();
+    CHECK(mt_temp_dir("playowed", root, sizeof root));
+    g_source = fe_source;
+    snprintf(mod, sizeof mod, "%s\\pack", root);
+    mt_write(mod, "mod.json", "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"abcdefgh\"}}");
+    mt_write(mod, "entities\\placed.decl", "{ edit = { } }");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle));
+    CHECK(sh_mb_write(&bundle, mod, &why));
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_scope_enable(1);
+    sh_modserve_set_scope_source(fe_play_source);
+    hash = bundle.hash;
+
+    /* Nothing listed: nothing owed. */
+    sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(sh_modserve_scope_activation_owed() == 0);
+
+    /* A save lists the build and applies: its decls are not registered, and that is owed. */
+    CHECK(sh_modserve_scope_set(&hash, 1, 1) > 0);
+    (void)sh_modserve_scope_apply("save");
+    CHECK(sh_modserve_scope_activation_owed() == 1);
+    CHECK(!log_has("activated 1 bundles"));
+
+    /* Place in map lists what the paste names before staging it (ae_prepare_paste_content): the listing is the
+     * save's already, so its own setting changes nothing, and the build is registered before the cursor-held
+     * preview parses. */
+    log_clear();
+    CHECK(sh_modserve_scope_set(&hash, 1, 1) == 0 && sh_modserve_scope_activation_owed() == 1);
+    CHECK(sh_modserve_scope_activate("place in map") >= 0 && log_has("place in map: activated 1 bundles"));
+    CHECK(sh_modserve_scope_activation_owed() == 0);
+
+    /* A map load without rows forgets what was activated; a save lists the build again. */
+    me_activated_set(NULL, 0);
+    CHECK(sh_modserve_scope_activation_owed() == 1);
+
+    /* The Play entry reads the map (the listing does not change) and activates. */
+    log_clear();
+    fe_play_source_calls = 0;
+    sh_modserve_play_begin();
+    CHECK(fe_play_source_calls == 1 && log_has("play: activated 1 bundles"));
+    CHECK(sh_modserve_scope_activation_owed() == 0);
+
+    /* Once: the next Play entry of the same listing registers nothing again. */
+    log_clear();
+    sh_modserve_play_begin();
+    CHECK(fe_play_source_calls == 2 && !log_has("activated"));
+
+    /* The game's own order: EditorSaveAndPlay has set the deactivate reason and the session has cleared the
+     * active byte before the map is converted, so the editor reads as playing when the Play entry runs. The
+     * entry activates all the same; nothing else does until the editor is back. */
+    {
+        static unsigned char editor[ED_DEACT_REASON_OFF + 8];
+        const unsigned char *was = g_editor;
+        memset(editor, 0, sizeof editor);
+        *(int *)(editor + ED_DEACT_REASON_OFF) = 3;
+        g_editor = editor;
+        CHECK(me_in_play() == 1);
+        me_activated_set(NULL, 0);
+        log_clear();
+        CHECK(sh_modserve_scope_activation_owed() == 0);
+        CHECK(sh_modserve_scope_activate("entity edit") >= 0 && !log_has("activated"));
+        sh_modserve_play_begin();
+        CHECK(fe_play_source_calls == 3 && log_has("play: activated 1 bundles"));
+        CHECK(sh_modserve_scope_activation_owed() == 0);
+        editor[ED_ACTIVE_OFF] = 1;
+        *(int *)(editor + ED_DEACT_REASON_OFF) = 0;
+        CHECK(me_in_play() == 0 && sh_modserve_scope_activation_owed() == 0);
+        g_editor = was;
+    }
+
+    /* Outside an open map no activation can run, so none is owed. */
+    sh_modserve_scope_set(NULL, 0, 1);
+    sh_modserve_scope_set(&hash, 1, 0);
+    CHECK(sh_modserve_scope_activation_owed() == 0);
+
+    CHECK(!strstr(g_log, "FAULTED") && !strstr(g_log, "NOT READY"));
+    sh_modserve_set_scope_source(NULL);
+    sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    sh_mb_free(&bundle);
+    free(why);
+    mt_remove_tree(root);
+}
+
 static HANDLE fe_posted;
 static sh_main_call_fn fe_posted_call;
 static int fe_post_main(struct sh_iface *self, sh_main_call_fn fn, void *ctx, int timeout, int *result)
@@ -777,6 +872,7 @@ int main(void)
     test_placement_lifetimes();
     test_static_model_kind();
     test_prefab_adds_a_row_to_the_open_palette();
+    test_play_entry_activates_an_unactivated_listing();
     test_boot_refreshes_an_existing_palette();
     if (g_failed) {
         fprintf(stderr, "modserve_engine_test: %d check(s) failed\n--- log ---\n%s", g_failed, g_log);

@@ -355,7 +355,7 @@ int ms_sanitize(const char *in, char *out);
 int ms_valid_hash(char *h);
 char *ms_jstr(ms_index *x, const char *v, const char *ve, size_t max);
 char *ms_pkey(ms_index *x, const char *type, const char *name);
-unsigned char *ms_read_whole(const char *path, size_t max, size_t *len);
+unsigned char *ms_read_whole(const char *path, size_t max, size_t *len);   /* `len` bytes and a zero byte */
 int ms_grow(void **arr, int *cap, int need, size_t elem);
 void ms_set_cause(char **cause, const char *fmt, ...);
 int ms_req_needs(const ms_bundle *b);

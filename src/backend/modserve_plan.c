@@ -68,9 +68,13 @@ static int ms_campaign_parent(const ms_file *child, const ms_file *candidate, ch
 }
 
 /* Map activation also registers campaign-only entityDefs, animWebs, md6Defs,
- * renderParms and renderProgs before Editor preview or Play: below lifecycle
+ * renderParms, renderProgs and tables before Editor preview or Play: below lifecycle
  * state 2, DeclFind(..., makeDefault=0) queries DeclSourceFind rather than the
- * existence probe, while material surfaces remain excluded (ADD-G6 / add-l11). */
+ * existence probe, while material surfaces remain excluded (ADD-G6 / add-l11).
+ * A material's register expression finds its terms that way (the term parser, VK
+ * 0x141a046e0 / GL 0x141a20780: the renderParm manager, then the table manager, both
+ * with makeDefault 0), so a campaign table no source names reads as "Bad term" and
+ * the material that indexes it (`color2 c4flickertable[time * 2]`) parses to its default. */
 static int ms_campaign_map_decl(const ms_file *candidate)
 {
     char container[32];
@@ -78,7 +82,7 @@ static int ms_campaign_map_decl(const ms_file *candidate)
         candidate->edit || candidate->is_sedef || !candidate->ptype || !candidate->pname) return 0;
     if (_stricmp(candidate->ptype, "entityDef") && _stricmp(candidate->ptype, "animWeb") &&
         _stricmp(candidate->ptype, "md6Def") && _stricmp(candidate->ptype, "renderParm") &&
-        _stricmp(candidate->ptype, "renderProg")) return 0;
+        _stricmp(candidate->ptype, "renderProg") && _stricmp(candidate->ptype, "table")) return 0;
     return sh_mb_stock_container(candidate->stock, NULL, container, sizeof container) &&
            !strcmp(container, "gameresources");
 }

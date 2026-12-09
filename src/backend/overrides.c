@@ -470,6 +470,34 @@ static const ov_baked_decl_t *find_baked(const char *name)
     return NULL;
 }
 
+/* A render program parsed through its registered source (decltree/renderprog/<folder>/<name>.decl: a registration
+ * re-parses in place a program the engine already holds, as after a Play) names its relative #include files from
+ * the source's folder. The engine maps only a program's generated spellings to decls/renderprogs, where the files
+ * are, whatever folder the program is in, so a program compiled from its text (OpenGL, when it has no cooked
+ * binary) does not find them and its parse is an engine error. Such a name is opened as the file it means, whoever
+ * provides it: a bundle or the game. The folder is the one of the program source this thread read last, which the
+ * engine reads before it parses the program. */
+static __declspec(thread) char t_program_folder[MAX_PATH];      /* "" or "<folder>/", as the source was named */
+
+const char *sh_overrides_include_request(const char *name, char *out, size_t cap)
+{
+    const char *rel = sh_path_after_prefix(name, "decltree/renderprog/"), *in;
+    size_t n, folder = 0, i;
+    if (!rel || !*rel || !out || !cap) return name;
+    n = strlen(rel);
+    if (n >= 5 && sh_path_eq(rel + n - 5, ".decl")) {      /* a program's own source */
+        for (i = 0; i < n; ++i) if (rel[i] == '/' || rel[i] == '\\') folder = i + 1;
+        if (folder >= sizeof t_program_folder) folder = 0;
+        memcpy(t_program_folder, rel, folder);
+        t_program_folder[folder] = 0;
+        return name;
+    }
+    in = sh_path_after_prefix(rel, t_program_folder);
+    if (!in || !*in) in = rel;
+    if (_snprintf_s(out, cap, _TRUNCATE, "decls/renderprogs/%s", in) < 0) return name;
+    return out;
+}
+
 /* The provider object captured from the first hook call, so original-resource reads can reuse its self pointer. */
 static void *volatile g_provider_self = NULL;
 
@@ -662,7 +690,9 @@ static void *ov_open_body(void *self, const char *name, unsigned char b1, unsign
 #ifndef SH_OVERRIDES_TESTING
     if (g_orig_open == NULL) return NULL;   /* defensive: cannot happen once installed */
 #endif
+    char include[MAX_PATH];
     if (g_provider_self == NULL) g_provider_self = self;
+    if (mode < 2 && name) name = sh_overrides_include_request(name, include, sizeof include);
     int graph = mode < 2 ? scripted_graph_index(name) : -1;
     if (graph >= 0) {
         ov_stream *stream = scripted_graph_stream(name, graph);

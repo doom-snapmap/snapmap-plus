@@ -1185,6 +1185,12 @@ int sh_modserve_scope_apply(const char *phase);
  * result it returns. */
 int sh_modserve_scope_activate(const char *phase);
 
+/* 1 when the listing names a build the last activation (a map load's, or sh_modserve_scope_activate) was not
+ * attempted for: its decls are not registered, whichever path set the listing (a save, the placement
+ * poll, Place in map, the Play entry's own reading of the open map). The Play entry, Place in map and the placement
+ * poll activate on this, not on whether their own setting of the listing changed it. Main thread; 0 elsewhere. */
+int sh_modserve_scope_activation_owed(void);
+
 /* After a rescan published a table: apply its pending changes (main thread, not during Play) or leave them for the
  * next registration pass, which applies them between publishing its sources and running its loads. Fills *out (when
  * non-NULL) and returns its state: 0 nothing changed, 1 applied, 2 deferred. */

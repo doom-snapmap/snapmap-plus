@@ -224,6 +224,7 @@ static void ms_defaults(sh_modscope_engine *e)
     e->stock_exists = ms_default_stock;
     e->scope_apply = sh_modserve_scope_apply;
     e->scope_activate = sh_modserve_scope_activate;
+    e->activation_owed = sh_modserve_scope_activation_owed;
     e->clear_undo = sh_editor_undo_clear;
     e->mark_modified = sh_editor_mark_modified;
     e->undo_pending = sh_editor_delete_native_pending;
@@ -244,6 +245,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
     if (engine) {
         if (engine->on_main_thread) g_engine.on_main_thread = engine->on_main_thread;
         if (engine->placed_names) g_engine.placed_names = engine->placed_names;
+        if (engine->history_names) g_engine.history_names = engine->history_names;
         if (engine->placement_revision) g_engine.placement_revision = engine->placement_revision;
         if (engine->rescan) g_engine.rescan = engine->rescan;
         if (engine->refresh) g_engine.refresh = engine->refresh;
@@ -259,6 +261,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
         if (engine->print) g_engine.print = engine->print;
         if (engine->scope_apply) g_engine.scope_apply = engine->scope_apply;
         if (engine->scope_activate) g_engine.scope_activate = engine->scope_activate;
+        if (engine->activation_owed) g_engine.activation_owed = engine->activation_owed;
         if (engine->map_left) g_engine.map_left = engine->map_left;
         if (engine->clear_undo) g_engine.clear_undo = engine->clear_undo;
         if (engine->mark_modified) g_engine.mark_modified = engine->mark_modified;
@@ -390,6 +393,7 @@ static volatile LONG g_scope_editor;
 static volatile LONG g_scope_has_local;
 static volatile LONG g_scope_rescan_owed;
 static volatile LONG g_placed_reset = 1;
+static volatile LONG g_edit_waits;      /* an editor edit was refused its refresh while a Play was entered or ran */
 
 void sh_modscope_poll_now(void) { g_poll_next = 0; }
 
@@ -668,26 +672,58 @@ static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *na
     return changed;
 }
 
-/* The editor uses the same rows its next save would write. */
-static int ms_listing_placed(const sh_modscope_names *placed)
+/* The editor uses the same rows its next save would write, and declares what its undo history holds with them
+ * (ms_live_names): the first `own` names are the map's, which alone move a pinned row (a save's rule). */
+static int ms_listing_placed(const sh_modscope_names *placed, size_t own)
 {
     const char *const *names = (const char *const *)placed->items;
     sh_modmanifest_list rows;
     int changed;
-    if (sh_modmanifest_version_rule(names, placed->count) > 0) InterlockedIncrement(&g_gen);
+    if (sh_modmanifest_version_rule(names, own < placed->count ? own : placed->count) > 0)
+        InterlockedIncrement(&g_gen);
     if (sh_modmanifest_rows_for(names, placed->count, &rows) < 0) return -1;
     changed = ms_listing_set(&rows, NULL, 0, 1);
     sh_modmanifest_list_free(&rows);
     return changed;
 }
 
-static int ms_listing_live(void)
+/* The names the live listing is made from: what the map places, then the DOOM names its undo and redo history
+ * holds. An entity one undo or redo brings back reads its definition again after a purge (Play and back) while
+ * it is still only in the history, and is drawn the moment it returns, before any poll. Campaign content is
+ * registered and loaded for the map alone, so it has to stay declared through both, or the entity comes back
+ * with no model and the engine throws. A mod's resources are held for the session and its names stay out (the
+ * map declares a mod by what it places). A history that cannot be read leaves the placed names. */
+typedef struct ms_history_filter { sh_modscope_name_fn emit; void *context; } ms_history_filter;
+
+static void ms_history_stock(void *context, const char *name)
+{
+    const ms_history_filter *f = (const ms_history_filter *)context;
+    if (name && name[0] && _strnicmp(name, "mods/", 5)) f->emit(f->context, name);
+}
+
+static int ms_live_names(sh_modscope_name_fn placed, sh_modscope_name_fn history, void *context,
+                         const sh_modscope_names *names, size_t *own)
 {
     const sh_modscope_engine *e = sh_modscope_engine_get();
+    int r;
+    if (own) *own = 0;
+    if (!e->placed_names) return -1;
+    r = e->placed_names(placed, context);
+    if (own && names) *own = names->count;
+    if (r >= 0 && e->history_names) {
+        ms_history_filter f = { history, context };
+        (void)e->history_names(ms_history_stock, &f);
+    }
+    return r;
+}
+
+static int ms_listing_live(void)
+{
     sh_modscope_names placed = {0};
+    size_t own = 0;
     int changed = 0;
-    if (e->placed_names && e->placed_names(sh_modscope_names_add, &placed) >= 0 && !placed.oom)
-        changed = ms_listing_placed(&placed);
+    if (ms_live_names(sh_modscope_names_add, sh_modscope_names_add, &placed, &placed, &own) >= 0 && !placed.oom)
+        changed = ms_listing_placed(&placed, own);
     sh_modscope_names_free(&placed);
     return changed > 0 ? changed : 0;
 }
@@ -754,7 +790,21 @@ int sh_modscope_apply_current(const char *phase)
     return changed;
 }
 
-int sh_modscope_refresh(const char *why) { return sh_modscope_on_main() ? sh_modscope_now_declared(why) : -1; }
+/* An edit of the editor's map can land while a Play is entered or runs (a console command, or an operation queued
+ * the frame the Play was asked for). The game copied the map when the Play was asked for and the level loads the
+ * copy, which the edit is not in: the listing stays the Play's (ms_scope_source), and the placement poll reads
+ * the editor's map again when the editor is back. */
+int sh_modscope_refresh(const char *why)
+{
+    char cause[200];
+    if (!sh_modscope_on_main()) return -1;
+    if (sh_modscope_busy(cause, sizeof cause)) {
+        InterlockedExchange(&g_placed_reset, 1);
+        InterlockedExchange(&g_edit_waits, 1);
+        return 0;
+    }
+    return sh_modscope_now_declared(why);
+}
 
 void sh_modscope_prefab_finished(void)
 {
@@ -797,6 +847,15 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     if (!sh_modserve_scope_enabled()) return;
     if (when == SH_MODSERVE_AT_LOAD) InterlockedExchange(&g_scope_editor, 0);
     changed = ms_listing_set(rows, names, name_count, 1);
+    if (when == SH_MODSERVE_AT_SAVE && changed >= 0 && sh_modscope_engine_get()->history_names) {
+        /* A save's rows are what the map places. What its undo history holds stays declared in the editor
+         * (ms_live_names): listed again here before anything is applied, or by the next poll off the main
+         * thread. */
+        if (sh_modscope_on_main() && InterlockedCompareExchange(&g_scope_editor, 0, 0)) {
+            int live = ms_listing_live();
+            if (live > 0) changed = live;
+        } else InterlockedExchange(&g_placed_reset, 1);
+    }
     if (changed <= 0) return;
     if (when == SH_MODSERVE_AT_LOAD && sh_modscope_on_main()) (void)sh_modscope_apply("map load");
     else InterlockedExchange(&g_scope_owed, 1);
@@ -819,6 +878,9 @@ static int ms_scope_source(int when)
     }
     if (when == SH_MODSERVE_AT_PLAY) ms_launch_play_begin();
     if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
+    /* The editor's map was edited after this Play was asked for (sh_modscope_refresh): what is declared is what
+     * the map held then, which is the map being played. */
+    if (when == SH_MODSERVE_AT_PLAY && InterlockedExchange(&g_edit_waits, 0)) return 0;
     {
         /* the editor's Play: each local row narrows to what the map places of it */
         int changed;
@@ -846,6 +908,24 @@ int sh_modscope_placed_names(char ***names, size_t *count)
     *names = placed.items;
     *count = placed.count;
     return (int)placed.count;
+}
+
+int sh_modscope_live_names(char ***names, size_t *count)
+{
+    sh_modscope_names live;
+    if (!names || !count) return -1;
+    *names = NULL;
+    *count = 0;
+    if (!sh_modscope_on_main()) return -1;
+    memset(&live, 0, sizeof live);
+    if (ms_live_names(sh_modscope_names_add, sh_modscope_names_add, &live, NULL, NULL) < 0 || live.oom) {
+        sh_modscope_names_free(&live);
+        return -1;
+    }
+    free(live.slots);
+    *names = live.items;
+    *count = live.count;
+    return (int)live.count;
 }
 
 int sh_modscope_launch(const char *why)
@@ -1020,6 +1100,16 @@ typedef struct ms_placements {
     unsigned long long unique, references;
 } ms_placements;
 
+/* A name only the undo history holds: it changes the listing, not what the map references. */
+static void ms_history_name(void *context, const char *name)
+{
+    ms_placements *p = (ms_placements *)context;
+    size_t before = p->names.count;
+    sh_modscope_names_add(&p->names, name);
+    if (name && name[0] && p->names.count != before)
+        p->unique += (unsigned long long)sh_modscope_hash_ci(name) * 2654435761ull + 1;
+}
+
 static void ms_placement_name(void *context, const char *name)
 {
     ms_placements *p = (ms_placements *)context;
@@ -1076,7 +1166,10 @@ int sh_modscope_poll_main(void *context)
         static int known;
         ULONGLONG now = GetTickCount64();
         if (InterlockedExchange(&g_placed_reset, 0)) { known = 0; next = 0; }
-        if (e->placed_names && sh_modserve_active() && now >= next) {
+        InterlockedExchange(&g_edit_waits, 0);      /* the editor's map is read now: no edit waits */
+        /* With no mod installed nothing serves yet, and a placed DOOM name the campaign holds is still content
+         * to list (its stock unit), so the poll runs whenever that step is bound. */
+        if (e->placed_names && (sh_modserve_active() || sh_modmanifest_stock_bound()) && now >= next) {
             ms_placements placed = {0};
             sh_modscope_names *nm = &placed.names;
             int r;
@@ -1084,12 +1177,16 @@ int sh_modscope_poll_main(void *context)
             const void *snapshot = e->placement_revision ? e->placement_revision(&revision) : NULL;
             next = now + 1000;
             if (known && snapshot && snapshot == last_snapshot && revision == last_revision) return 1;
-            r = e->placed_names(ms_placement_name, &placed);
+            size_t own = 0;
+            r = ms_live_names(ms_placement_name, ms_history_name, &placed, nm, &own);
             if (r >= 0 && !nm->oom) {
                 if (placed.unique != (known ? last : 0)) {
-                    int changed = sh_modserve_scope_enabled() ? ms_listing_placed(nm) : 0;
+                    int changed = sh_modserve_scope_enabled() ? ms_listing_placed(nm, own) : 0;
                     if (changed < 0) { sh_modscope_names_free(nm); return 1; }
-                    if (changed > 0) ms_scope_activate("editor placement");
+                    /* A save can list the new set before this poll reads it, and a save only applies: a
+                     * listed build that was never activated is activated here all the same. */
+                    if (changed > 0 || (changed == 0 && e->activation_owed && e->activation_owed()))
+                        ms_scope_activate("editor placement");
                 }
                 if (placed.references != (known ? last_references : 0) || placed.unique != (known ? last : 0))
                     InterlockedIncrement(&g_gen);

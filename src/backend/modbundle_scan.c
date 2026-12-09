@@ -1499,16 +1499,24 @@ char *mb_binary_name(const char *root, const char *list, const char *name, const
     return out;
 }
 
-/* Some material stages explicitly request a compressed image. Keep its on-disk suffix. */
-static char *mb_image_variant(const char *list, const char *name, const char *suffix)
+/* An image name that carries options ("<path>.tga$bc7", "<path>$borderclamp$alpha") names one generated file: the
+ * whole name, its source extension included, through the generated-path sanitizer (letters, digits, '$', '/' and
+ * '.' stay; every other character becomes '_'). Only a name without options loses its extension (mb_binary_name).
+ * All 810 option-bearing image rows of 13954591's two archives follow it. */
+static char *mb_image_variant(const char *list, const char *name)
 {
-    char *base = mb_binary_name("generated", list, name, "bimage"), *variant = NULL;
-    if (base) {
-        variant = sh_textf("%.*s%s.bimage", (int)(strlen(base) - 7), base, suffix);
-        if (variant) mb_lower(variant);
-        free(base);
+    char *out = sh_textf("generated/%s/%s.bimage", list, name);
+    size_t i;
+    if (!out) return NULL;
+    for (i = 0; out[i]; i++) {
+        char c = out[i];
+        int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '$' || c == '.' || c == '/';
+        c = keep ? c : '_';
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        out[i] = c;
     }
-    return variant;
+    return out;
 }
 
 /* A particle stage's static mesh (systemProperties.staticData "<name>.lwo"): "generated/<stem>.pmodel", where a
@@ -1663,9 +1671,12 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
         if (mb_iends(name, nl, ".bimage")) { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
         const char *slash = strrchr(name, '/'), *suffix = strchr(slash ? slash : name, '$');
         int decal = nl > 5 && !_strnicmp(name, "mods/", 5);
-        if (suffix && suffix[1] && strspn(suffix + 1, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == strlen(suffix + 1)) {
-            mb_put_req(out, &k, max, mb_image_variant("image", name, suffix));
-            if (decal) mb_put_req(out, &k, max, mb_image_variant("decalatlas", name, suffix));
+        if (suffix && suffix[1]) {
+            /* The file the game opens for a name with options comes first; a mod's own name keeps the file
+             * without them as a second spelling, and a DOOM name has no other file. */
+            mb_put_req(out, &k, max, mb_image_variant("image", name));
+            if (decal) mb_put_req(out, &k, max, mb_image_variant("decalatlas", name));
+            if (!decal) return k;
         }
         mb_put_req(out, &k, max, mb_binary_name("generated", "image", name, "bimage"));
         if (decal) mb_put_req(out, &k, max, mb_binary_name("generated", "decalatlas", name, "bimage"));
@@ -1673,6 +1684,13 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
     }
     if (mb_ieq_n(type, tl, "lightatlas")) {
         mb_put_req(out, &k, max, mb_binary_name("generated", "lightatlas", name, "bimage"));
+        return k;
+    }
+    if (mb_ieq_n(type, tl, SH_MB_RENDER_INCLUDE)) {
+        /* A render program's include, by its path below decls/renderprogs/ (mb_scan_includes). */
+        char *req = sh_textf("decls/renderprogs/%s", name);
+        if (req) mb_lower(req);
+        mb_put_req(out, &k, max, req);
         return k;
     }
     if (mb_ieq_n(type, tl, "model")) {
@@ -2121,7 +2139,16 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         (mb_ieq_n(k, kn, "transmap") || (kn > 8 && mb_ieq_n(k, 8, "transmap") && k[8] >= '0' && k[8] <= '9'))) {
         size_t i = 8;
         while (i < kn && k[i] >= '0' && k[i] <= '9') i++;
-        if (i == kn) sc->optional(sc->ctx, "image", v, vn);
+        if (i == kn) { sc->optional(sc->ctx, "image", v, vn); if (!quoted) return; }
+    }
+    /* The game's cooked material text writes the image of every texture parm as a bare path (sparediffusemap,
+     * sparebumpmap2, tilingpatternmap, texturemap, envmap, flowvariation, woundbloodblend ...: 13954591 declares
+     * 157 texture render parms, and a key's spelling does not tell them apart) and quotes only the strings its
+     * virtual texture is built from. A bare path is probed as an image, as transmap is: a need only when a file
+     * of the mod, the campaign's archive or SnapMap's blacklist provides that image. */
+    if (!quoted && sc->is_material && sc->optional && val->kind == TK_WORD && memchr(v, '/', vn)) {
+        sc->optional(sc->ctx, "image", v, vn);
+        return;
     }
     if (!quoted) return;
     if (sc->depth == 1 && mb_ieq_n(k, kn, "inherit")) {
@@ -2215,6 +2242,50 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
     }
 }
 
+/* The include files a render program's text names: `#include "<path>"`, which the OpenGL renderer reads below
+ * decls/renderprogs/ when it compiles the program from its text (a leading '/' or that folder spelled out names
+ * the same file; Vulkan binds the cooked stages and opens none). Each is probed as a render include: a need only
+ * when the campaign's archive alone holds the file (13954591: slime.inc of slime, water.inc of newwater; SnapMap
+ * holds the other 33), so a campaign program a map borrows compiles on OpenGL too. */
+static void mb_scan_includes(const unsigned char *text, size_t len, sh_mb_need_fn optional, void *ctx)
+{
+    static const char folder[] = "decls/renderprogs/";
+    const size_t folder_n = sizeof folder - 1;
+    size_t i = 0;
+    while (i < len) {
+        size_t end = i, s = 0, n, k;
+        int ok = 0;
+        while (end < len && text[end] != '\n') end++;
+        /* the directive, unless a line comment precedes it */
+        for (; i < end && text[i] != '#'; i++)
+            if (text[i] == '/' && i + 1 < end && text[i + 1] == '/') { i = end; break; }
+        if (i < end) {
+            i++;
+            while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
+            if (end - i > 7 && !memcmp(text + i, "include", 7)) {
+                i += 7;
+                while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
+                if (i < end && text[i] == '"') {
+                    s = ++i;
+                    while (i < end && text[i] != '"') i++;
+                    ok = i < end;
+                }
+            }
+        }
+        if (ok) {
+            while (s < i && text[s] == '/') s++;
+            n = i - s;
+            if (n > folder_n && !_strnicmp((const char *)text + s, folder, folder_n)) { s += folder_n; n -= folder_n; }
+            /* a path that stays below the folder, in the game's own spelling */
+            ok = n > 0 && n < 200;
+            for (k = 0; ok && k < n; k++)
+                if (text[s + k] == '\\' || text[s + k] == ':' || (text[s + k] == '.' && k + 1 < n && text[s + k + 1] == '.')) ok = 0;
+            if (ok) optional(ctx, SH_MB_RENDER_INCLUDE, (const char *)text + s, n);
+        }
+        i = end + 1;
+    }
+}
+
 void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, sh_mb_need_fn optional,
                       sh_mb_need_fn fn, void *ctx)
 {
@@ -2223,6 +2294,9 @@ void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, 
     size_t pos = 0;
     enum { EXPECT_KEY, AFTER_KEY, AFTER_VALUE } state = EXPECT_KEY;
     if (!decl_type || !text || !fn) return;
+    if (optional && (!strcmp(decl_type, "renderProg") || !strcmp(decl_type, SH_MB_RENDER_INCLUDE)))
+        mb_scan_includes(text, len, optional, ctx);
+    if (!strcmp(decl_type, SH_MB_RENDER_INCLUDE)) return;   /* shader text: no key and value of a decl */
     memset(&sc, 0, sizeof sc);
     sc.decl_type = decl_type;
     sc.is_md6 = strcmp(decl_type, "md6Def") == 0;

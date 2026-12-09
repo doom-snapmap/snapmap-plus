@@ -32,12 +32,109 @@ static int placed_copy(placed_text *text, const char *source)
     return 1;
 }
 
+/* One entity's names: its inherit, then every string value of its declaration text. 1 read, 0 when it has no
+ * definition, -1 unreadable. */
+static int placed_entity(const void *ent, placed_text *text, sh_modscope_name_fn emit, void *context)
+{
+    void *def = NULL, *inherit = NULL, *blob = NULL;
+    char *p;
+    if (!sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &def)) return -1;
+    if (!def) return 0;
+    if (!sh_read_ptr((const uint8_t *)def + DEFSUB_INHERIT_OFF, &inherit)) return -1;
+    if (inherit) {
+        if (!placed_copy(text, (const char *)inherit)) return -1;
+        emit(context, text->p);
+    }
+    if (!sh_read_ptr((const uint8_t *)def + DECL_BLOB_B_OFF, &blob)) return -1;
+    if (!blob) return 1;
+    if (!placed_copy(text, (const char *)blob)) return -1;
+    for (p = text->p; (p = strchr(p, '"')) != NULL;) {
+        char *q = ++p;
+        while (*q && *q != '"') q += (q[0] == '\\' && q[1]) ? 2 : 1;
+        if (!*q) break;
+        *q = '\0';
+        if (*p) emit(context, p);
+        p = q + 1;
+    }
+    return 1;
+}
+
+/* The present modules of one map's table. 0 when a record cannot be read. */
+static int placed_modules(const uint8_t *map, placed_text *text, sh_modscope_name_fn emit, void *context)
+{
+    void *modules = NULL;
+    int mod_count = 0, i;
+    if (!sh_read_i32(map + LM_INSTANCES_CNT_OFF, &mod_count) || mod_count < 0 || mod_count > 8192 ||
+        (mod_count && (!sh_read_ptr(map + LM_MODTABLE_OFF, &modules) || !modules))) return 0;
+    for (i = 0; i < mod_count; i++) {
+        const uint8_t *record = (const uint8_t *)modules + (size_t)i * MOD_STRIDE;
+        const char *name;
+        uint8_t present;
+        if (!sh_read_u8(record + 0x30, &present)) return 0;
+        if (!present) continue;
+        name = sh_editor_module_name((const uint8_t *)modules, i);
+        if (!name || !placed_copy(text, name)) return 0;
+        emit(context, text->p);
+    }
+    return 1;
+}
+
+int sh_editor_history_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context)
+{
+    const uint8_t *committed = (const uint8_t *)sh_editor_committed_map(editor);
+    void *list = NULL, *data = NULL, *held = NULL, *prev = NULL;
+    uint32_t entries = 0, held_count = 0, prev_count = 0, i, id;
+    int read = 0;
+    placed_text text = {0};
+    if (!committed || !emit || !sh_read_ptr(editor + SH_EDITOR_UNDO_LIST_OFF, &list) || !list ||
+        !sh_read_ptr(list, &data) || !data ||
+        !sh_read_u32((const uint8_t *)list + SH_EDITOR_UNDO_COUNT_OFF, &entries) || entries > (1u << 20) ||
+        !sh_read_ptr(committed + ARR_ENT_ARRAY_OFF, &held) ||
+        !sh_read_u32(committed + ARR_ENT_COUNT_OFF, &held_count) || held_count > ENT_COUNT_CAP ||
+        (held_count && !held)) return -1;
+    for (i = 0; i < entries; i++) {
+        void *snapshot = NULL, *array = NULL;
+        uint32_t count = 0;
+        if (!sh_read_ptr((const uint8_t *)data + (size_t)i * sizeof snapshot, &snapshot)) goto failed;
+        if (!snapshot || snapshot == (const void *)committed) continue;
+        if (!sh_read_ptr((const uint8_t *)snapshot + ARR_ENT_ARRAY_OFF, &array) ||
+            !sh_read_u32((const uint8_t *)snapshot + ARR_ENT_COUNT_OFF, &count) || count > ENT_COUNT_CAP ||
+            (count && !array)) goto failed;
+        if (!placed_modules((const uint8_t *)snapshot, &text, emit, context)) goto failed;
+        for (id = 0; id < count; id++) {
+            void *ent = NULL, *same = NULL, *valid = NULL;
+            int r;
+            if (!sh_read_ptr((const uint8_t *)array + (size_t)id * sizeof ent, &ent)) goto failed;
+            if (!ent) continue;
+            /* Snapshots share an entity until an edit copies it: one the committed map or the snapshot before
+             * holds at this id has been read. */
+            if (id < held_count && sh_read_ptr((const uint8_t *)held + (size_t)id * sizeof same, &same) && same == ent)
+                continue;
+            if (id < prev_count && sh_read_ptr((const uint8_t *)prev + (size_t)id * sizeof same, &same) && same == ent)
+                continue;
+            if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &valid)) goto failed;
+            if (!valid) continue;
+            r = placed_entity(ent, &text, emit, context);
+            if (r < 0) goto failed;
+            read += r;
+        }
+        prev = array;
+        prev_count = count;
+    }
+    free(text.p);
+    return read;
+
+failed:
+    free(text.p);
+    return -1;
+}
+
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context)
 {
     const uint8_t *map = (const uint8_t *)sh_editor_committed_map(editor);
     void *array = NULL, *modules = NULL, *live_map = NULL, *live_array = NULL;
     uint32_t count = 0, live_count = 0, id;
-    int read = 0, mod_count = 0, i;
+    int read = 0, mod_count = 0;
     placed_text text = {0};
     if (!map || !emit || !sh_read_ptr(map + ARR_ENT_ARRAY_OFF, &array) ||
         !sh_read_u32(map + ARR_ENT_COUNT_OFF, &count) || count > ENT_COUNT_CAP || (count && !array) ||
@@ -50,19 +147,10 @@ int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void
         live_array = NULL;
         live_count = 0;
     }
-    for (i = 0; i < mod_count; i++) {
-        const uint8_t *record = (const uint8_t *)modules + (size_t)i * MOD_STRIDE;
-        const char *name;
-        uint8_t present;
-        if (!sh_read_u8(record + 0x30, &present)) goto failed;
-        if (!present) continue;
-        name = sh_editor_module_name((const uint8_t *)modules, i);
-        if (!name || !placed_copy(&text, name)) goto failed;
-        emit(context, text.p);
-    }
+    if (!placed_modules(map, &text, emit, context)) goto failed;
     for (id = 0; id < count; id++) {
-        void *ent = NULL, *valid = NULL, *def = NULL, *inherit = NULL, *blob = NULL;
-        char *p;
+        void *ent = NULL, *valid = NULL;
+        int r;
         if (!sh_read_ptr((const uint8_t *)array + (size_t)id * sizeof ent, &ent)) goto failed;
         if (!ent) continue;
         if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &valid)) goto failed;
@@ -76,25 +164,9 @@ int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void
                 sh_read_ptr((const uint8_t *)lent + ENT_VALID_OFF, &lvalid) && lvalid)
                 ent = lent;
         }
-        if (!sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &def)) goto failed;
-        if (!def) continue;
-        if (!sh_read_ptr((const uint8_t *)def + DEFSUB_INHERIT_OFF, &inherit)) goto failed;
-        if (inherit) {
-            if (!placed_copy(&text, (const char *)inherit)) goto failed;
-            emit(context, text.p);
-        }
-        read++;
-        if (!sh_read_ptr((const uint8_t *)def + DECL_BLOB_B_OFF, &blob)) goto failed;
-        if (!blob) continue;
-        if (!placed_copy(&text, (const char *)blob)) goto failed;
-        for (p = text.p; (p = strchr(p, '"')) != NULL;) {
-            char *q = ++p;
-            while (*q && *q != '"') q += (q[0] == '\\' && q[1]) ? 2 : 1;
-            if (!*q) break;
-            *q = '\0';
-            if (*p) emit(context, p);
-            p = q + 1;
-        }
+        r = placed_entity(ent, &text, emit, context);
+        if (r < 0) goto failed;
+        read += r;
     }
     free(text.p);
     return read;

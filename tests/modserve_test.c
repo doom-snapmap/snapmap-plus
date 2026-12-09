@@ -257,6 +257,7 @@ static void make_bundle(const char *parent, const char *folder, const char *id, 
 #define A_MAT    "generated/decls/material2/mods/alexpink/skin.decl"
 #define SHADOW   "generated/decls/entitydef/monster/imp.decl"
 #define LIFT     "generated/decls/snapeditorentitydef/func/lift.decl"
+#define PINK_INC "decls/renderprogs/pink/tint.inc"
 #define GRID     "generated/decls/snapmoduleinfo/smpgrid/v1/c/512_768_384.decl"
 #define B_THING  "generated/decls/entitydef/mods/bobskins/thing.decl"
 #define B_SEDEF  "generated/decls/snapeditorentitydef/mods/bobskins/thing.decl"
@@ -291,10 +292,11 @@ static void build_fixture(void)
             { LIFT, "MODLIFT", -1, "snapEditorEntityDef", "func/lift", NULL, '8' },
             { GRID, "MODGRID", -1, "snapModuleInfo", "smpgrid/v1/c/512_768_384", NULL, '9' },
             { "maps/game/snapmap/test/nav_owned.decl", "MODNAV", -1, "file", "maps/game/snapmap/test/nav_owned.decl", NULL, 'a' },
+            { PINK_INC, "PINKINC", -1, "file", PINK_INC, NULL, 'b' },
         };
-        /* The NAV shadow path is not namespaced; it is declared a shadow. */
+        /* The NAV shadow path and the render program include are not namespaced; they are declared shadows. */
         make_bundle(g_root, "alexpink", "alexpink", 'a',
-                    "\"" SHADOW "\", \"" LIFT "\", \"" GRID "\", \"maps/game/snapmap/test/nav_owned.decl\"",
+                    "\"" SHADOW "\", \"" LIFT "\", \"" GRID "\", \"maps/game/snapmap/test/nav_owned.decl\", \"" PINK_INC "\"",
                     a, (int)(sizeof a / sizeof a[0]), "{\"validated\": true, \"installedAt\": 100}");
         hash64('a', g_hash_a);
     }
@@ -641,6 +643,36 @@ static void test_unopened_after_rescan(void)
     CHECK(!strstr(u.order, "monster/imp") && !strstr(u.order, "func/lift"));
 }
 
+/* A file read whole is followed by a zero byte whatever its size, so its text can be searched as a string. */
+unsigned char *ms_read_whole(const char *path, size_t max, size_t *len);
+
+static void test_read_whole_is_text(void)
+{
+    static const size_t sizes[] = { 0, 1, 15, 16, 4095, 4096, 8192 };
+    char path[MAX_PATH];
+    char *body = (char *)malloc(8192);
+    size_t i;
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\whole.txt", g_root);
+    CHECK(body != NULL);
+    if (!body) return;
+    memset(body, 'x', 8192);
+    for (i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        size_t len = 99;
+        unsigned char *got;
+        write_file(path, body, sizes[i]);
+        got = ms_read_whole(path, (size_t)-2, &len);
+        CHECK(got != NULL && len == sizes[i]);
+        if (got) {
+            CHECK(HeapSize(GetProcessHeap(), 0, got) >= len + 1 && got[len] == 0 && strlen((const char *)got) == len);
+            CHECK(!strstr((const char *)got, "categoryNameTag"));
+            HeapFree(GetProcessHeap(), 0, got);
+        }
+    }
+    CHECK(!ms_read_whole(path, 100, &i) && i == 0);      /* larger than asked for */
+    DeleteFileA(path);
+    free(body);
+}
+
 static void test_lookup(void)
 {
     sh_modserve_hit hit;
@@ -689,6 +721,15 @@ static void test_precedence(void)
     /* A bundle shadow of a built-in name wins over the built-in default (the player's expanded Lift tile). */
     CHECK(sh_overrides_repair_defaults(repair_loaded_unknown, &unknown, &reads) == 0 && unknown == 0 && reads == 0);
     CHECK(provider_text(LIFT, 0, text, sizeof text) && !strcmp(text, "MODLIFT"));
+    /* A render program parsed through its registered source names its include files from decltree/renderprog:
+     * each is opened as the file it means (decls/renderprogs), in either spelling; a program's own source and
+     * mode 2 are left alone. */
+    CHECK(provider_text(PINK_INC, 0, text, sizeof text) && !strcmp(text, "PINKINC"));
+    CHECK(provider_text("decltree/renderprog/pink/tint.inc", 0, text, sizeof text) && !strcmp(text, "PINKINC"));
+    CHECK(provider_text("declTree\\renderProg\\pink\\tint.inc", 1, text, sizeof text) && !strcmp(text, "PINKINC"));
+    CHECK(!provider_text("decltree/renderprog/pink/tint.inc", 2, text, sizeof text));
+    CHECK(!provider_text("decltree/renderprog/pink/tint.decl", 0, text, sizeof text));
+    CHECK(!provider_text("decltree/renderprog/pink/absent.inc", 0, text, sizeof text));
     /* Map navigation wins. */
     CHECK(provider_text(NAV_NAME, 0, text, sizeof text) && !strcmp(text, "NAV"));
     /* A Grid Room name is claimed by the Grid Room even when it cannot be
@@ -8163,6 +8204,7 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
         "generated/decls/md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl",
         "generated/decls/renderparm/doublehelixcolor.decl",
         "generated/decls/renderprog/doublehelix.decl",
+        "generated/decls/table/c4flickertable.decl",
         "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
         "generated/decls/entitydef/snap_only/imp.decl",
         "generated/decls/renderparm/snap_only_parm.decl",
@@ -8177,6 +8219,7 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
         "generated/decls/md6def/zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6.decl",
         "generated/decls/renderparm/doublehelixcolor.decl",
         "generated/decls/renderprog/doublehelix.decl",
+        "generated/decls/table/c4flickertable.decl",
         "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
         NULL
     };
@@ -8212,6 +8255,8 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
           "{ Vec4 }", -1, "renderParm", "doublehelixcolor", "[]", 'a' },
         { "generated/decls/renderprog/doublehelix.decl",
           "{ }", -1, "renderProg", "doublehelix", "[]", 'b' },
+        { "generated/decls/table/c4flickertable.decl",
+          "{ { 1, 0.4, 1 } }", -1, "table", "c4flickertable", "[]", 'f' },
         { "generated/decls/material/models/monsters/cyberdemon/cyberdemon_body.decl",
           "{ }", -1, "material", "models/monsters/cyberdemon/cyberdemon_body", "[]", '8' },
         { "generated/decls/entitydef/snap_only/imp.decl",
@@ -8228,7 +8273,7 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
     web_model_state state = {0, 1};
     sh_modserve_engine_ops ops = {&state, fake_source, cm_model_register, fake_load, rf_stock, NULL, cm_model_found};
 
-    printf("-- campaign map decls: entityDef/animWeb/md6Def/renderParm/renderProg planned on activation, material and snap_gameresources skipped\n");
+    printf("-- campaign map decls: entityDef/animWeb/md6Def/renderParm/renderProg/table planned on activation, material and snap_gameresources skipped\n");
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s_campmap", g_root);
     mkdirs(root);
     hashes[0] = hash64('d', h);
@@ -8253,9 +8298,11 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
     CHECK(step_index(&ed, "md6Def", "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") < 0);
     sh_modserve_plan_free(&ed);
 
-    /* Map plan includes campaign-only entityDefs, animWebs, md6Defs, renderParms and renderProgs,
+    /* Map plan includes campaign-only entityDefs, animWebs, md6Defs, renderParms, renderProgs and tables (a
+     * material's register expression finds a table only when a source names it, below lifecycle state 2),
      * while excluding material surfaces and snap_gameresources decls. */
-    CHECK(sh_modserve_plan_bundles(hashes, 1, &map, NULL) == 8);
+    CHECK(sh_modserve_plan_bundles(hashes, 1, &map, NULL) == 9);
+    CHECK(step_index(&map, "table", "c4flickertable") >= 0);
     CHECK(step_index(&map, "renderParm", "doublehelixcolor") >= 0);
     CHECK(step_index(&map, "renderProg", "doublehelix") >= 0);
     CHECK(step_index(&map, "md6Def", "zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6") >= 0);
@@ -8274,7 +8321,7 @@ static void test_campaign_map_entitydef_and_animweb_planned(void)
 
     /* Running the map plan registers the campaign md6Def surface before parsing the animWeb. */
     g_calls[0] = 0;
-    CHECK(sh_modserve_plan_run(&map, &ops, "map") == 8 && state.published == 1);
+    CHECK(sh_modserve_plan_run(&map, &ops, "map") == 9 && state.published == 1);
     CHECK(strstr(g_calls, "R:md6Def:zion/characters/monsters/cyberdemon/base/cyberdemon_head_gore_horn.md6;") <
           strstr(g_calls, "R:animWeb:zion/syncmelee/cyberdemon;"));
     sh_modserve_plan_free(&map);
@@ -8432,6 +8479,7 @@ int main(void)
     test_index_and_isolation();
     test_unopened_shadows();
     test_unopened_after_rescan();
+    test_read_whole_is_text();
     test_lookup();
     test_precedence();
     test_probe();

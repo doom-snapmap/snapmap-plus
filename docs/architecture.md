@@ -780,7 +780,24 @@ These backend files share the work:
   (`usevirtualmapping` set) names in a source field (`diffusemap`,
   `bumpmap`, `powermap`, `specularmap`, `bloommask`, `sssmap`,
   `colormaskmap`) needs nothing when the material has a row in the installed
-  `virtualtextures/_vmtr*.vmtr`, whose baked pages the engine samples. A
+  `virtualtextures/_vmtr*.vmtr`, whose baked pages the engine samples, unless
+  the material also gives that name to a texture parm as a bare word
+  (`transmap textures/common/glow` beside `diffusemap "textures/common/glow"`),
+  which samples the standalone image. The game's cooked material text writes
+  the image of every texture parm as a bare path, whatever the key is called
+  (13954591 declares 157 texture render parms: `sparediffusemap`,
+  `tilingpatternmap`, `flowmap`, `envmap` ...), and quotes only the strings
+  its virtual texture is built from, so a bare path value in a material is
+  probed as an image (`mb_scan_value`): a need when the mod, the campaign's
+  archive or SnapMap's blacklist provides that image, nothing otherwise. An
+  image name that carries options is one file, the whole name with its source
+  extension through the generated-path sanitizer: `art/smoke_01.tga$bc7` is
+  `generated/image/art/smoke_01.tga$bc7.bimage`, and only a name without
+  options loses its extension (`mb_image_variant`; all 810 option-bearing
+  image rows of the two archives follow it). Before rules 28 the closure
+  looked for `smoke_01$bc7.bimage` and scanned only `transmap`, so 958 of
+  the 1,067 campaign-only images the 2,091 campaign-only static models
+  sample were missing and those models drew with default images. A
   name of these kinds no archive holds is reported, not refused, like an
   animWeb clip. A material's render program (`stageprogram` and the other
   `*Program` keys) is one unit too (`mb_closure_program`): when only
@@ -790,7 +807,24 @@ These backend files share the work:
   `sh_mb_spirv_request`'s names (split names included), and every
   permutation `generated/renderprogs/permutations/<name>_<mask>.decl` the
   installed indexes list (`sh_modstock_list`) with its own `.bin` and
-  SPIR-V; the shared includes under `decls/renderprogs/` never come along.
+  SPIR-V. The decl's text is scanned for `#include "<path>"` lines
+  (`mb_scan_includes`): an include only `gameresources` holds below
+  `decls/renderprogs/` (`slime.inc` of `slime`, `water.inc` of `newwater`)
+  comes along as a pointer, with what it includes in turn, because OpenGL
+  compiles the program from the decl's text and stops on an include it
+  cannot open; the 33 includes SnapMap's archive holds add nothing. The
+  engine names a relative include from the folder of the script it is
+  parsing and maps only a program's generated spellings
+  (`generated/decls/renderProg`, `generated/renderprogs`) to
+  `decls/renderprogs`. A registration re-parses in place a program the
+  engine already holds (after a Play the kept materials have recreated it),
+  under its registered source's name `decltree/renderprog/<folder>/<name>.decl`,
+  so OpenGL then asked for `decltree/renderprog/<folder>/includes/vertex.inc`
+  and raised a level 6 engine error for each such program, the product's own
+  `snapmapplus/particles/uberparticles` at every OpenGL boot included. The
+  provider opens such a name as the file it means
+  (`sh_overrides_include_request`: `decls/renderprogs/<file>`, the folder of
+  the program source the thread read last taken off), whoever provides it.
   This reproduces the full program closure across all 488
   `gameresources` and 435 `snap_gameresources` programs of 13954591 (59
   are campaign-only, `newwater` among them). A program served without its
@@ -1585,8 +1619,9 @@ with them; a missing stage file is fatal at bind). A permutation decl is named
 by its request path, the string the engine looks it up by; it is served, not
 registered. A material naming a campaign-only program brings the program's
 files along as pointers (the closure under [Mods](#mods)), checked the same
-way from the installed bytes. A bare program name in a material, shared includes under
-`decls/renderprogs/`, `vulkan_pipelines.bin`, `generated/glslBinaries/` and
+way from the installed bytes. A bare program name in a material, and a mod's own file under
+`decls/renderprogs/` (a shared include: only the game's unchanged file is ever served, as a closure pointer),
+`vulkan_pipelines.bin`, `generated/glslBinaries/` and
 `generated/glsl/` are refused. MD5fold is MD5 with its four words XORed
 together. OpenGL compiles the decl text by default (`r_useGeneratedRenderprogs`
 0) and may write the permutation decl into the player's `base\generated\`.
@@ -1814,7 +1849,12 @@ and the editor's, registered and loaded as the mod's own decls are, its needs fi
 `modserve.c`; `MS_PLAN_PRODUCT_PROGRAMS 0` leaves the programs and render parms to the engine's demand load). The
 other stock pointers at the game's own names stay surfaces, never planned. A derived decl exists in the product only
 once the file that derives it has been compiled in this process, and a plan loads it before that file: a read of such
-a pointer that finds nothing compiles the served files that need it first (`ms_derive`), then reads again. The
+a pointer that finds nothing compiles the served files that need it first (`ms_derive`), then reads again. The same
+lookup is why a map's activation also registers the campaign-only decls a placed name's closure borrows that the
+engine finds without creating (`ms_campaign_map_decl` in `modserve_plan.c`): entityDefs, animWebs, md6Defs,
+renderParms, renderProgs and tables. A material's register expression resolves each term through the renderParm
+manager and then the table manager, both with `makeDefault` 0 (VK `0x141a046e0`, GL `0x141a20780`), so an
+unregistered campaign table (`c4flickertable[time * 2]`) reads as a bad term and the material parses to its default. The
 Tyrant's map pass is its 586 own steps and 24 of the product's (3 programs, 21 render parms). `sdk_cli` (`tests/sdk_cli.c`) compiles SDK files outside the game and writes
 what they derive.
 
@@ -4667,9 +4707,36 @@ at:
   the change is applied on the next editor tick;
 - the Play entry: Play does not serialize the map, so `sh_modserve_play_begin`
   asks the scope source (`modui.c`) to read the current manifest and the live
-  placed names, then applies before the requirements check and the level load;
+  placed names, then activates before the requirements check and the level
+  load (`sh_modserve_scope_activate`: the listed builds' decls are registered
+  as a map load registers them, then the apply), whenever that reading changed
+  the listing or a listed build is still owed its activation
+  (`sh_modserve_scope_activation_owed`: the last activation was not attempted
+  for it, because a save listed it and a save only applies). Play converts the
+  map below lifecycle state 2, where a decl no source names is not found, so a
+  campaign animWeb placed since the load read "has no nodes" in an unsaved
+  Play until this registered it. At the SnapBuild detour the editor already
+  reads as playing (its active byte is clear and its deactivation reason is
+  3), which refuses every other activation, so the gate marks its own call
+  (`g_play_entry`, read by `me_can_activate`). The map a Play converts is a
+  copy taken when Play was asked for (`EditorSaveAndPlay` sets the reason and
+  copies the map; the active byte clears frames later; the reason stays set
+  until the editor's OnActivate clears it on return), so an edit that
+  arrives after the request is not in it: `sh_modscope_refresh` is refused
+  while a Play is asked for or runs (`ie_mods_busy` counts the reason with
+  the editor still active as a Play starting, for at most five seconds from
+  first sight, so a request the session never acts on does not hold edits
+  off for good), the refusal is remembered (`g_edit_waits`), and the Play
+  entry then keeps the listing it has in place of reading the edited
+  editor map; the first poll back in the editor reads the map and activates
+  what the edit added;
   only the editor's Play reads them: a hub launch keeps the listing its launch
   gate set, since the editor's entities are not the launched map's;
+- Place in map: before the paste is staged (`ae_prepare_paste_content`) the
+  listing is set from the open map's names and the paste's, and the listed
+  builds are activated when it changed or one is owed, so the cursor-held
+  preview parses its definition and loads its model and materials with the
+  campaign files already served and registered;
 - the map exit: the main-thread tick (`sh_modui_poll_main`, polled while scope
   can matter) clears the listing once the editor that showed the map loaded
   last has its screen down, neither Play nor a load runs (`load_state` reads
@@ -4688,8 +4755,14 @@ at:
 - the Mods tab's and the console's map add and Remove from map, at once.
 
 If placement, deletion or undo changes which builds the open map uses, the
-editor applies their requirements and refreshes affected live resources together
-on the main thread. Placing the first object from a mod can therefore change an
+editor activates them (or an unchanged listing a listed build of which is owed
+its activation), applies their requirements and refreshes affected live resources together
+on the main thread. The poll that reads the placed names runs while anything
+serves or the stock unit step is bound (`sh_modmanifest_stock_bound`), so an
+install with no mod still lists the campaign content a map places. The names read are the committed map's and
+those only its undo and redo history holds (`sh_editor_history_names`): one keystroke brings such an object back, and
+the purge of a Play and return has every history block read its definition again, so what it names stays declared
+and served with the map. Placing the first object from a mod can therefore change an
 asset another object already uses before the next save.
 
 With no map (at boot, and at the hub after the editor) no undeclared shadow

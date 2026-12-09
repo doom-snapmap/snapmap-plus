@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           27
+#define SH_MB_RULES           28
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -74,7 +74,7 @@ typedef struct sh_mb_file {
     int shadowed;          /* request path listed in shadows */
     int stock;             /* a stock pointer: blob is the installed bytes' SHA-256, nothing is carried */
     char *stock_source;    /* the installed resource path a stock pointer names */
-    int deferred;          /* builder: 1 type not allowed, 2 over 64 MiB, refused unless it is a pointer */
+    int deferred;          /* builder: 1 type not allowed, 2 over 64 MiB, 3 a render-program include; refused unless it is a pointer */
     int absent;            /* a stock pointer with no file in the folder (a closure pointer, or a received build's) */
     int cls;               /* SH_MB_CLASS_*: what the file is to the game */
     char *edit;            /* builder: a decl at a game name, its derived edits element (JSON), or NULL */
@@ -664,6 +664,10 @@ const char *sh_mb_decl_type(const char *folder, size_t folder_len);
  * malloc'd (sh_mb_requests_free); returns the number written. A model name (.lwo, .ase, .ma, .obj, .fbx) is
  * cooked/model/<stem>.bmodel, then generated/model/<stem>.bmodel (md6 collision models ship only there). */
 #define SH_MB_NEED_REQUESTS 4
+/* The need a render program's text has of an include file (`#include "<path>"`), named by its path below
+ * decls/renderprogs/. No decl type: the OpenGL renderer opens decls/renderprogs/<path> when it compiles the
+ * program. Only DOOM's own file answers it (a pointer); a mod may not ship one (mb_rp_forbidden). */
+#define SH_MB_RENDER_INCLUDE "renderInclude"
 int  sh_mb_need_requests(const char *type, const char *name, char *out[], int max);
 void sh_mb_requests_free(char *out[], int count);
 

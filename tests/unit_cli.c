@@ -2,6 +2,9 @@
  * own.
  *
  *   unit_cli mod=<mod folder> out=<folder> doom=<install root> names=<name>[,<name>...] [compose=1]
+ *   unit_cli closure=1 doom=<install root> names=<name>[,<name>...]   (names=@lines reads roots.txt, a name a line)
+ *   (with out=<folder>, each name's stock unit is also composed there as the game composes a map's campaign content,
+ *   one "compose <name>\t<files>" or "compose <name>\tFAILED\t<cause>" line each; the folder is left for served_cli)
  *   (names=@objects lists every object of the mod, one "object <name>\t<type>" line each before its unit line)
  *
  * A name is one a map places, an author path, or a root as a row names it ("map" for what the mod gives every map
@@ -99,6 +102,9 @@ static char *source_of(void *ctx, const char *path)
     const src_ctx *s = (const src_ctx *)ctx;
     return sh_mb_payload_path(s->folder, path);
 }
+
+/* A stock unit holds pointers only: no file of it is here to copy. */
+static char *no_source(void *ctx, const char *path) { (void)ctx; (void)path; return NULL; }
 
 static int make_directory(const char *path)
 {
@@ -226,6 +232,66 @@ static int run_cli(int argc, char **argv)
     if (doom && argc > 1 && !strcmp(argv[1], "stocks=1")) {
         sh_modstock_set_install(doom);
         return !extract_stock_list();
+    }
+    if (doom && names && argc > 1 && !strcmp(argv[1], "closure=1")) {
+        /* The stock closure of each name, as a placed DOOM name gets it (sh_mb_stock_closure): one line per pointer. */
+        sh_modstock_set_install(doom);
+        sh_modstock_register();
+        if (!strcmp(names, "@lines")) {
+            size_t length = 0;
+            unsigned char *data = sh_mb_read_file("roots.txt", (size_t)-1, &length);
+            list = data ? (char *)realloc(data, length + 1) : NULL;
+            if (!list) { free(data); return 1; }
+            list[length] = 0;
+            separator = "\r\n";
+        } else list = _strdup(names);
+        for (name = list ? strtok_s(list, separator, &ctxp) : NULL; name; name = strtok_s(NULL, separator, &ctxp)) {
+            sh_mb_stock_ptr *ptrs = NULL;
+            size_t count = 0, i;
+            char *why = NULL;
+            if (!sh_mb_stock_closure(name, &ptrs, &count, &why)) {
+                printf("closure %s\tFAILED\t%s\n", name, why ? why : "?");
+                free(why);
+                bad = 1;
+                continue;
+            }
+            printf("closure %s\t%zu\n", name, count);
+            for (i = 0; i < count; i++)
+                printf("pointer %s\t%s\t%llu\n", ptrs[i].path, ptrs[i].source, ptrs[i].size);
+            sh_mb_stock_ptrs_free(ptrs, count);
+            if (out && count) {
+                /* The unit and its composition (modcache.c sh_cache_stock_unit, mc_compose): a pointer the
+                 * composition's own build refuses is a file the game never serves. */
+                sh_unit u;
+                sh_mb_bundle c;
+                const char *m[1];
+                size_t len[1];
+                char *path = sh_textf("%s\\%d-stock", out, n++);
+                why = NULL;
+                if (!make_directory(out) || !path || !sh_unit_stock(name, &u, &why)) {
+                    printf("compose %s\tFAILED\t%s\n", name, why ? why : "no unit");
+                    bad = 1;
+                } else {
+                    m[0] = u.manifest;
+                    len[0] = u.manifest_len;
+                    free(why);
+                    why = NULL;
+                    if (!sh_unit_compose(m, len, 1, no_source, NULL, "zzstock0", "DOOM campaign content", &g_resolver, path, &c,
+                                         &why)) {
+                        printf("compose %s\tFAILED\t%s\n", name, why ? why : "?");
+                        bad = 1;
+                    } else {
+                        printf("compose %s\t%zu\n", name, c.file_count);
+                        sh_mb_free(&c);
+                    }
+                    sh_unit_free(&u);
+                }
+                free(why);
+                free(path);
+            }
+        }
+        free(list);
+        return bad;
     }
     if (doom && stock_sha && stock_source) {
         sh_modstock_set_install(doom);

@@ -1225,6 +1225,17 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
 
 static int me_in_play(void);
 
+/* Set while sh_modserve_play_begin runs. The editor already reads as playing there: EditorSaveAndPlay sets the
+ * deactivate reason and the session clears the active byte frames before the map is converted. No entity of the
+ * level has loaded yet, so a listed build is still registered then, as a map load registers it. */
+static int g_play_entry;
+
+/* Where an activation can run: the main thread, the registry bound, a map open, and no Play already running. */
+static int me_can_activate(void)
+{
+    return me_on_main() == 1 && g_bound && sh_modserve_scope_map_open() && (g_play_entry || me_in_play() != 1);
+}
+
 /* 1 during SnapMap Play, 0 otherwise, -1 unknown. */
 int sh_modserve_engine_in_play(void)
 {
@@ -1247,8 +1258,21 @@ void sh_modserve_play_begin(void)
      * misses a mod installed since the last map load. */
     if (on_main == 1) (void)sh_companions_ensure("play");
     /* Map scope: entities placed since the load or the last save may list a
-     * bundle; its shadows and requirements come in before the level loads. */
-    if (on_main == 1 && sh_modserve_scope_source(SH_MODSERVE_AT_PLAY) > 0) (void)sh_modserve_scope_apply("play");
+     * bundle (a mod's build, or the composition of the DOOM content the map
+     * places). Its decls are registered as a map load registers them, before
+     * the level loads its entities: Play enters lifecycle state 2 only after
+     * the map is converted, and a decl no source names is not found before
+     * that (an animWeb reads "has no nodes", a material parses to its
+     * default). The listing may have been set by a path that only applied it
+     * (a save), so what decides is whether a listed build was ever activated,
+     * not whether this reading changed the listing. */
+    if (on_main == 1) {
+        int changed;
+        g_play_entry = 1;
+        changed = sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+        if (changed > 0 || sh_modserve_scope_activation_owed()) (void)sh_modserve_scope_activate("play");
+        g_play_entry = 0;
+    }
     /* Mod scripts: the mods this Play declares (the listing just set) are
      * prepared before its spawns, and the companions' pass arms the spawn
      * chain for them when they need it. */
@@ -2445,14 +2469,47 @@ int sh_modserve_scope_apply(const char *phase)
 
 static int me_activate_bundles(const char *const *bundle_hashes, int n, const char *phase, int map_load);
 
+/* The builds the last activation was attempted for (main thread only). */
+static char (*g_activated)[SH_MODSERVE_HASH_HEX + 1];
+static int g_activated_n;
+
+static void me_activated_set(const char *const *hashes, int n)
+{
+    char (*list)[SH_MODSERVE_HASH_HEX + 1] = NULL;
+    int i, kept = 0;
+    if (n > 0 && hashes && (list = (char (*)[SH_MODSERVE_HASH_HEX + 1])calloc((size_t)n, sizeof *list)) != NULL)
+        for (i = 0; i < n; ++i)
+            if (hashes[i] && strlen(hashes[i]) == SH_MODSERVE_HASH_HEX) strcpy_s(list[kept++], sizeof *list, hashes[i]);
+    free(g_activated);
+    g_activated = list;
+    g_activated_n = list ? kept : 0;
+}
+
+int sh_modserve_scope_activation_owed(void)
+{
+    char (*h)[SH_MODSERVE_HASH_HEX + 1];
+    int n, i, k, owed = 0;
+    /* Only where an activation can run (sh_modserve_scope_activate): asked elsewhere, the answer would stay 1. */
+    if (!me_can_activate()) return 0;
+    n = sh_modserve_scope_hashes(NULL, 0);
+    if (n <= 0) return 0;
+    if (!(h = (char (*)[SH_MODSERVE_HASH_HEX + 1])calloc((size_t)n, sizeof *h))) return 0;
+    n = sh_modserve_scope_hashes(h, n);
+    for (i = 0; i < n && !owed; ++i) {
+        for (k = 0; k < g_activated_n; ++k) if (!_stricmp(h[i], g_activated[k])) break;
+        owed = k == g_activated_n;
+    }
+    free(h);
+    return owed;
+}
+
 int sh_modserve_scope_activate(const char *phase)
 {
     char (*h)[SH_MODSERVE_HASH_HEX + 1] = NULL;
     const char **list = NULL;
     int n, i, ready = 0;
     if (!phase) phase = "map";
-    if (me_on_main() != 1 || !g_bound || me_in_play() == 1 || !sh_modserve_scope_map_open())
-        return sh_modserve_scope_apply(phase);
+    if (!me_can_activate()) return sh_modserve_scope_apply(phase);
     n = sh_modserve_scope_hashes(NULL, 0);
     if (n > 0) {
         h = (char (*)[SH_MODSERVE_HASH_HEX + 1])calloc((size_t)n, sizeof *h);
@@ -3286,7 +3343,7 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     /* Request a VT sync even for vanilla maps so exited boards release VT records and resident locks. */
     if (main == 1) sh_modvt_request_sync();
     /* A map without manifest rows: nothing to do, nothing logged. */
-    if (n <= 0 || !bundle_hashes) return 0;
+    if (n <= 0 || !bundle_hashes) { if (main == 1) me_activated_set(NULL, 0); return 0; }
     if (main != 1) { me_log("activation refused: not on the main thread"); return -1; }
     if (!g_bound) { me_log("activation refused: decl registry unavailable"); return -1; }
     return me_activate_bundles(bundle_hashes, n, "map", 1);
@@ -3298,6 +3355,9 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     int unknown = 0, ready;
     double t0;
     const char *rig = me_rig_conflict(bundle_hashes, n, 0);
+    /* The attempt is what is recorded: a refused or failed activation is not owed again until the listing names
+     * another build, so the placement poll does not repeat it every second. */
+    me_activated_set(bundle_hashes, n);
     if (rig) {
         me_log("%s: loaded skeleton changed: %s. %s", phase, rig, SH_MODSERVE_RIG_RESTART);
         return SH_MODSERVE_RESTART_REQUIRED;

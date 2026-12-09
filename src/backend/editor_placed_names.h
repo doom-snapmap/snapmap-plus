@@ -19,3 +19,9 @@
 const char *sh_editor_module_name(const uint8_t *records, int index);
 /* Emit the placed entities and modules from the last committed edit. A failed read leaves the existing scope in force. */
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context);
+/* Emit the names of what only the undo and redo history holds: the modules and entities of every snapshot but the
+ * committed one, an entity the committed map still holds left out. One keystroke brings any of them back into the
+ * map, and a purge in between (Play and back) has them read their definitions again, so what they name stays
+ * declared with the map. Returns the entities read, or -1 when the history cannot be read (names emitted before
+ * the failure stand). */
+int sh_editor_history_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context);
