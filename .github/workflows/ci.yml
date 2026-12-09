@@ -38,7 +38,7 @@ jobs:
         run: |
           BASE='${{ steps.base.outputs.sha }}'
           ADDED=$(git diff --diff-filter=A --name-only "$BASE...HEAD")
-          BAD=$(printf '%s\n' "$ADDED" | grep -Ei '\.(dll|exe|obj|lib|exp|pdb|ilk|bin|so|dylib|a|zip|7z)$' || true)
+          BAD=$(printf '%s\n' "$ADDED" | grep -Ei '\.(dll|exe|obj|syso|lib|exp|pdb|ilk|bin|so|dylib|a|zip|7z)$' || true)
           if [ -n "$BAD" ]; then
             echo "::error::This PR adds binary file(s) -- forbidden; the source is the only deliverable, CI builds binaries:"
             printf '%s\n' "$BAD"
@@ -60,7 +60,6 @@ jobs:
             exit 1
           fi
           # Flag network, process-launch and registry-write APIs for review.
-          # Installer reg/tasklist calls are expected.
           WARN='WinHttp|URLDownloadToFile|InternetOpen|WSAStartup|\bsocket\s*\(|CreateProcess|ShellExecute|WinExec|\bsystem\s*\(|RegSetValue'
           HITS=$(printf '%s\n' "$ADDED" | grep -nEi "$WARN" || true)
           if [ -n "$HITS" ]; then
@@ -175,7 +174,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-          # The installer has no go.sum (stdlib only); the step below caches by go.mod and sources.
+          # The installer uses only the Go standard library and the in-tree native slicer.
           cache: false
       - name: Cache the Go build and module caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -193,16 +192,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $u = gofmt -l .
           if ($u) { throw "gofmt: these files need formatting: $u" }
+          .\native-env.ps1
           go vet ./...;   if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
           go test ./...;  if ($LASTEXITCODE -ne 0) { throw "go test failed" }
-          ..\tests\run-tests.ps1 -Only unit_cli
-          if ($LASTEXITCODE -ne 0) { throw "unit_cli build failed" }
-          Copy-Item -LiteralPath ..\tests\obj\unit_cli.exe -Destination .\earlier-units.exe -Force
-          try {
-            go vet -tags earlier_units ./...;  if ($LASTEXITCODE -ne 0) { throw "go vet (-tags earlier_units) failed" }
-            go test -tags earlier_units ./...; if ($LASTEXITCODE -ne 0) { throw "go test (-tags earlier_units) failed" }
-          } finally {
-            Remove-Item -LiteralPath .\earlier-units.exe -Force -ErrorAction SilentlyContinue
-          }
           .\build.ps1 -Out snapmap-plus.exe
           if ($LASTEXITCODE -ne 0) { throw "installer build.ps1 failed" }

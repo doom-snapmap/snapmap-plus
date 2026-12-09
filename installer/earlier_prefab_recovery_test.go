@@ -224,7 +224,7 @@ func TestPrefabRecoveryReadsFormat2RowsAndSidecarMetadata(t *testing.T) {
 }
 
 func TestPrefabRecoveryKeepsAnAvailableModAndLeavesOutAStockOne(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	doom := prefabTestStockDoom(t)
 	frozenTiny(t, data)

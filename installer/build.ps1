@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $here
 try {
+    & (Join-Path $here "native-env.ps1")
     # Numeric FixedFileInfo from a vMAJOR.MINOR.PATCH tag; a plain "dev" build stays 0.0.0.
     $maj = 0; $min = 0; $pat = 0
     $m = [regex]::Match($Version, '^v?(\d+)\.(\d+)\.(\d+)')
@@ -20,7 +21,9 @@ try {
     # Pin the resource generator (a build tool, not a dependency).
     go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.1
     if ($LASTEXITCODE -ne 0) { throw "goversioninfo install failed" }
-    $gvi = Join-Path (& go env GOPATH) "bin\goversioninfo.exe"
+    $goBin = & go env GOBIN
+    if (-not $goBin) { $goBin = Join-Path ((& go env GOPATH) -split ';')[0] "bin" }
+    $gvi = Join-Path $goBin "goversioninfo.exe"
     if (-not (Test-Path $gvi)) { throw "goversioninfo.exe not found at $gvi" }
 
     # Go embeds resource.syso from this directory. Generate it from the manifest,
@@ -33,17 +36,12 @@ try {
         versioninfo.json
     if ($LASTEXITCODE -ne 0) { throw "goversioninfo failed" }
 
-    # Keep the offline slicer and the runtime on the same build and closure rules.
-    & (Join-Path $here "..\tests\run-tests.ps1") -Only unit_cli
-    if ($LASTEXITCODE -ne 0) { throw "mod unit helper build failed" }
-    Copy-Item -LiteralPath (Join-Path $here "..\tests\obj\unit_cli.exe") -Destination (Join-Path $here "earlier-units.exe") -Force
-    go build -tags earlier_units -trimpath -ldflags "-s -w -X main.version=$Version" -o $Out .
+    go build -trimpath -ldflags "-X main.version=$Version" -o $Out .
     if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
     Write-Host "built: installer\$Out (version $Version)"
 }
 finally {
-    Remove-Item -LiteralPath (Join-Path $here "earlier-units.exe") -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $here "resource.syso") -Force -ErrorAction SilentlyContinue
     Pop-Location
 }

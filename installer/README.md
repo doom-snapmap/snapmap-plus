@@ -5,7 +5,7 @@
 Builds `snapmap-plus.exe`, the Windows CLI that installs, updates and removes
 the Snapmap+ DLL bundle. It detects DOOM, verifies downloads, keeps the DOOM
 folder and its data folder to one layout contract and preserves player data.
-The runtime uses only Go's standard library.
+The installer links the backend's C unit slicer and Lua compiler into its Windows executable.
 
 ## Contents
 
@@ -16,6 +16,7 @@ The runtime uses only Go's standard library.
 | `doomclean.go` | The DOOM folder contract: which files are ours, the other build's pair, backups. |
 | `state.go` | `install.json`, the installer's only record, and the retirement of earlier records. |
 | `legacy.go`, `legacyinstall.go`, `userdata.go` | The original SnapHak, the 2018 build's release, and player data. |
+| `internal/slicer/`, `../src/migrator/` | In-process access to the same offline builder and unit slicer used by the native CLI. |
 | `selfinstall*.go`, `selfupdate*.go`, `webview2.go` | Installer copies, self-updates and WebView2 runtime setup. |
 | `changelog*.go` | Release-note retrieval and terminal rendering. |
 | `subscribe*.go` | The `snapmapplus://` link handler: registration, the `url` command and the mods record write. |
@@ -32,6 +33,7 @@ From this directory:
 
 ```powershell
 gofmt -l .
+.\native-env.ps1
 go vet ./...
 go test ./...
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
@@ -43,10 +45,11 @@ resource and executable; CI passes the release tag. The script installs
 `resource.syso` is ignored. Do not bump the placeholder version in
 `versioninfo.json` for each release.
 
-A plain `go build -o snapmap-plus.exe .` is useful for local checks but does not
-embed the Windows resources or the `-tags earlier_units` offline unit slicer
-(`earlier-units.exe`). Use `build.ps1` for distributable executables; it builds
-and embeds both and cleans up `resource.syso` and `earlier-units.exe` afterward.
+`build.ps1` prepares the native compiler and packages the slicer, Windows version
+resource, application manifest and Go debug symbols in one executable. Run
+`native-env.ps1` as shown above before Go development commands and after changing
+native sources. On first use it downloads a SHA-256-pinned x64 LLVM-MinGW
+toolchain into `build/tools/`. Its subsequent builds use that local copy.
 
 ## Commands
 
@@ -86,7 +89,8 @@ that DOOM folder unless `--release` names it; they say so and change nothing.
 Every Releases API request has a 30-second limit and a download a 15-minute one.
 A stale installer
 refreshes itself before it touches the game: at start, every run except
-`version`, `help`, `set-token`, `url`, `uninstall`, an offline `--local` run and
+`version`, `help`, `status`, `set-token`, `url`, `uninstall`, `migrate`, `convert`,
+a dropped JSON or ZIP file, an offline `--local` run and
 `--no-self` resolves the release, replaces `snapmap-plus.exe` when the release
 is a newer version (never an older one, `--release` included), and starts the new image with the same arguments, so the mod
 work is always done by the current installer. `update` still refreshes the

@@ -48,7 +48,7 @@ func stringRow(t *testing.T, text string) (earlierObject, int) {
 // prefab and saved slot whose own text names one of those strings gets a row that uses "My overrides" for the
 // whole map; a document that names none is not touched.
 func TestLooseStringsFollowTheMapsThatNameThem(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	writeF(t, filepath.Join(r.data, "strings", "en.json"), `{"#str_custom_hello":"Hello","custom_bare":"Bare","#swf_guis_bfgmarq3":"Sign","snapentity_demon_baron":"Big","#STR_Shout":"Loud"}`)
 	writeF(t, filepath.Join(r.data, "strings", "fr.json"), `{"#str_custom_hello":"Bonjour"}`)
@@ -240,7 +240,7 @@ func TestEarlierStringTokens(t *testing.T) {
 // loose folder is gone, no inventory names them, and the maps were left without the row. The next update repairs
 // each map that names one of the strings, and leaves the mod folder as it is.
 func TestInstalledOverrideStringsRepairUpdatedMaps(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	mod := filepath.Join(r.data, "mods", "my-overrides")
 	descriptor := `{"name":"My overrides","snapmap-plus":{"format":2,"salt":"` + earlierSalt("my-overrides") + `"}}`

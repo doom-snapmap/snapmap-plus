@@ -251,8 +251,8 @@ func regSetString(h syscall.Handle, name, value string) error {
 	return nil
 }
 
-// regGetDefault reads HKCU\path's default string value; found is false when the key or value is absent.
-func regGetDefault(path string) (value string, found bool, err error) {
+// An empty name selects the key's default value.
+func regGetString(path, name string) (value string, found bool, err error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return "", false, err
@@ -265,8 +265,12 @@ func regGetDefault(path string) (value string, found bool, err error) {
 		return "", false, err
 	}
 	defer syscall.RegCloseKey(h)
+	n, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return "", false, err
+	}
 	var typ, size uint32
-	if err := syscall.RegQueryValueEx(h, nil, nil, &typ, nil, &size); err != nil {
+	if err := syscall.RegQueryValueEx(h, n, nil, &typ, nil, &size); err != nil {
 		if err == errorFileNotFound {
 			return "", false, nil
 		}
@@ -277,7 +281,7 @@ func regGetDefault(path string) (value string, found bool, err error) {
 	}
 	buf := make([]uint16, size/2+1)
 	size = uint32(len(buf) * 2)
-	if err := syscall.RegQueryValueEx(h, nil, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size); err != nil {
+	if err := syscall.RegQueryValueEx(h, n, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size); err != nil {
 		return "", false, err
 	}
 	return syscall.UTF16ToString(buf), true, nil
@@ -304,7 +308,7 @@ func registerURLHandlerAt(classes, exe string) error {
 
 // urlHandlerCommandAt is the registered open command, or "" when there is none.
 func urlHandlerCommandAt(classes string) (string, error) {
-	cmd, _, err := regGetDefault(classes + `\` + urlScheme + `\shell\open\command`)
+	cmd, _, err := regGetString(classes+`\`+urlScheme+`\shell\open\command`, "")
 	return cmd, err
 }
 

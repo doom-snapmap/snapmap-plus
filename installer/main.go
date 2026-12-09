@@ -1,5 +1,5 @@
 // Snapmap+ installer: discover DOOM, verify and deploy the bundle, and record
-// backups for uninstall. Runtime dependencies are limited to the Go standard library.
+// backups for uninstall.
 package main
 
 import (
@@ -157,7 +157,7 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		usage()
 		return nil
 	default:
-		if len(args) == 0 && (strings.EqualFold(filepath.Ext(cmd), ".json") || strings.EqualFold(filepath.Ext(cmd), ".zip")) {
+		if len(args) == 0 && isMigrationFile(cmd) {
 			if checkDoomRunning() {
 				return fmt.Errorf("DOOM is running -- close it and run this again")
 			}
@@ -169,6 +169,11 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		return nil
 	}
 	return err
+}
+
+func isMigrationFile(path string) bool {
+	ext := filepath.Ext(path)
+	return strings.EqualFold(ext, ".json") || strings.EqualFold(ext, ".zip")
 }
 
 // flags holds the parsed command-line options.

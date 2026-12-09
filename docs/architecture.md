@@ -180,6 +180,11 @@ The installer preflights recognized earlier mods, maps and prefabs and asks once
 the changes. A temporary transaction supports resuming an interrupted conversion. A native DOOM save
 gets a converted copy under `rawmaps/Updated saves/`. The installer verifies each earlier pin against
 its original build and packages the required units beside a fully recovered map.
+The Windows installer and the native `unit_cli` both link the offline entry point in
+`src/migrator/unit_slicer.c`. It calls the backend's mod builder, stock resolver,
+SDK compilers, Lua compiler and slicer directly. Each call names its working directory
+and captures its own output. Calls run serially and release the backend's cached state
+before another mod or game installation can use it.
 When any required earlier build is unavailable, it removes all map mods and repairs the surviving
 stock placements and their references. It lists those maps before consent. For a native save
 it also records the local account, slot ID, SHA-256 of the original inflated map, and SHA-256 of

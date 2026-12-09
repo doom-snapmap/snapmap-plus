@@ -42,26 +42,26 @@ type earlierBlobSource struct {
 	path   string
 }
 type earlierPins struct {
-	placements             *earlierPlacements
-	keepMissing            func(string, error) bool
-	blobs                  map[string][]earlierBlobSource
-	data, doom, temp, tool string
-	output                 string
-	libraries              []string
-	archive                *zip.Reader
-	entries                map[string]*zip.File
-	carried                map[string]*earlierBundle
-	badCarried             map[string]bool
-	candidates             map[string][]*earlierBundle
-	candidatesByID         map[string][]*earlierBundle
-	consumed               map[string]bool
-	content                map[string]string
-	observed               map[string]bool
-	indexed                bool
-	partialRecovery        bool
-	usedDiskFallback       bool
-	scanErr                error
-	doomNames              map[string]bool
+	placements       *earlierPlacements
+	keepMissing      func(string, error) bool
+	blobs            map[string][]earlierBlobSource
+	data, doom, temp string
+	output           string
+	libraries        []string
+	archive          *zip.Reader
+	entries          map[string]*zip.File
+	carried          map[string]*earlierBundle
+	badCarried       map[string]bool
+	candidates       map[string][]*earlierBundle
+	candidatesByID   map[string][]*earlierBundle
+	consumed         map[string]bool
+	content          map[string]string
+	observed         map[string]bool
+	indexed          bool
+	partialRecovery  bool
+	usedDiskFallback bool
+	scanErr          error
+	doomNames        map[string]bool
 }
 
 func newEarlierPins(data, doom string, z *zip.Reader) *earlierPins {

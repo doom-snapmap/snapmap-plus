@@ -135,9 +135,6 @@ static int get_name(ectx *c, const sdk_group *g, sdk_word_id w, char *out, size_
     return 1;
 }
 
-/* An item's colour: { r, g, b } or { r, g, b, opacity } (opacity 1 when left out). */
-static int get_colour(ectx *c, const sdk_group *g, struct ev *e);
-
 static int get_value(ectx *c, const sdk_group *g, sdk_word_id w, int dmin, int dmax, sdk_value *v, int *have)
 {
     const sdk_item *it = fld(g, w);

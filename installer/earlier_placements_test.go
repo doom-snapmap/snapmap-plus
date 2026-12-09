@@ -17,7 +17,7 @@ func placedBetaDoc(typ, actor string) string {
 }
 
 func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/stock/actor.decl")
 	// The beta.19 old-boss fixture supplied a global decls/entitydef/boss.decl.
@@ -205,7 +205,7 @@ func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
 }
 
 func TestAmbiguousUnembeddedPlacementRetainsBothOwners(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/stock/actor.decl")
 	writeF(t, filepath.Join(r.doom, "base/snap_gameresources.pindex"), readF(t, filepath.Join(r.doom, "base/gameresources.pindex")))
@@ -247,7 +247,7 @@ func TestAmbiguousUnembeddedPlacementRetainsBothOwners(t *testing.T) {
 }
 
 func TestReadPlacementsTolerantAndMergeExistingRow(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/stock/actor.decl")
 

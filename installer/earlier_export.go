@@ -130,7 +130,7 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 		return migratedDocument{}, err
 	}
 	defer os.RemoveAll(archiveOut)
-	pins.output, pins.libraries, pins.placements, pins.tool = archiveOut, parent.libraries, parent.placements, parent.tool
+	pins.output, pins.libraries, pins.placements = archiveOut, parent.libraries, parent.placements
 	result, err := pins.migrateDocument(body, metadata, stage)
 	carries := false
 	for _, f := range z.File {

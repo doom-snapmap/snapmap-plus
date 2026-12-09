@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -29,36 +30,42 @@ func tinyFixture(t *testing.T, data string) string {
 	}
 	return mod
 }
-func useEarlierUnitTool(t *testing.T) {
+func requireWindowsSlicer(t *testing.T) {
 	t.Helper()
-	if len(earlierUnitBinary) != 0 {
-		return
+	if runtime.GOOS != "windows" {
+		t.Skip("the native mod unit slicer uses Windows game archive APIs")
 	}
-	tool := tinyResolver(t, t.TempDir(), nil).tool
-	data, err := os.ReadFile(tool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	earlierUnitBinary = data
-	t.Cleanup(func() { earlierUnitBinary = nil })
 }
 
 func tinyResolver(t *testing.T, data string, z *zip.Reader) *earlierPins {
 	t.Helper()
+	requireWindowsSlicer(t)
 	p := newEarlierPins(data, os.Getenv("SNAPMAP_TEST_DOOM"), z)
 	t.Cleanup(p.close)
-	if len(earlierUnitBinary) == 0 {
-		tool, e := filepath.Abs("../tests/obj/unit_cli.exe")
-		if e != nil {
-			t.Fatal(e)
-		}
-		if !isRegular(tool) {
-			t.Skip("build the native unit helper with tests/run-tests.ps1 -Only unit_cli")
-		}
-		p.tool = tool
-	}
 	return p
 }
+
+func TestEarlierUnitCallsIsolateInstallAndWorkspace(t *testing.T) {
+	requireWindowsSlicer(t)
+	const first = "generated/decls/entitydef/test/first.decl"
+	const second = "generated/decls/entitydef/test/second.decl"
+	for _, tc := range []struct{ present, absent string }{{first, second}, {second, first}} {
+		t.Run(filepath.Base(tc.present), func(t *testing.T) {
+			t.Parallel()
+			doom, work := t.TempDir(), t.TempDir()
+			oneStockRequest(t, doom, tc.present)
+			p := newEarlierPins("", doom, nil)
+			writeF(t, filepath.Join(work, "requests.txt"), tc.present+"\n"+tc.absent+"\n")
+			for range 3 {
+				output, err := p.run(work, "classify=1")
+				if err != nil || output != "1\t"+tc.present+"\r\n0\t"+tc.absent+"\r\n" {
+					t.Fatalf("classify: %q, %v", output, err)
+				}
+			}
+		})
+	}
+}
+
 func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	data := t.TempDir()
 	src := tinyFixture(t, data)
@@ -70,7 +77,7 @@ func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	if err := convertEarlierFolders(data); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(data, strings.Repeat("long-path-", 12), strings.Repeat("profile-", 12), "新しいフォルダー")
+	out := filepath.Join(data, strings.Repeat("long-path-", 12), strings.Repeat("profile-", 12), "\u65b0\u3057\u3044\u30d5\u30a9\u30eb\u30c0\u30fc")
 	if err := os.MkdirAll(out, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +102,8 @@ func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = p.run(src, args...)
-	if err == nil || strings.Contains(result, "\t"+pin+"\t") || !strings.Contains(result, "cannot write unit") {
+	if err == nil || strings.Contains(result, "\t"+pin+"\t") ||
+		!strings.HasPrefix(result, "cannot write unit "+pin) || !strings.Contains(result, "\r\nbuild k03sc6ny\t") {
 		t.Fatalf("unwritable manifest: %v, %s", err, result)
 	}
 }

@@ -85,7 +85,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-          # The installer has no go.sum (stdlib only).
+          # The installer has no external Go module dependencies.
           cache: false
       - name: Build the DLLs (version-stamped)
         shell: pwsh
@@ -93,11 +93,13 @@ jobs:
           # Scripts throw on failure; cmdlet-only scripts may leave LASTEXITCODE unset.
           $ErrorActionPreference = 'Stop'
           .\build.ps1 -Version $env:TAG
-      - name: Build the installer (version-stamped, with version resource + manifest)
+      - name: Test and build the installer (version-stamped, with version resource + manifest)
         shell: pwsh
         working-directory: installer
         run: |
-          # Embed Windows metadata, strip symbols and local paths, and stamp the tag.
+          .\native-env.ps1
+          go vet ./...;  if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
+          go test ./...; if ($LASTEXITCODE -ne 0) { throw "go test failed" }
           .\build.ps1 -Version $env:TAG -Out ..\build\snapmap-plus.exe
           if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 

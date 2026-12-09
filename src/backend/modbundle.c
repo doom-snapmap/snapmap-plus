@@ -355,7 +355,7 @@ int sh_mb_descriptor_state_why(const char *folder, char **cause)
     if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
         const char *refusal = sh_mb_format_refusal(fmt ? fmt->text : NULL, fmt && fmt->type == MPJ_NUM);
         mb_cause(cause, refusal);
-        state = refusal == SH_MB_EARLIER ? SH_MB_DESC_EARLIER : SH_MB_DESC_NEWER;
+        state = strcmp(refusal, SH_MB_EARLIER) == 0 ? SH_MB_DESC_EARLIER : SH_MB_DESC_NEWER;
     } else if (retired) {
         (void)retired;
         mb_cause(cause, SH_MB_EARLIER);

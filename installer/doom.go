@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -44,21 +43,6 @@ func hasDoomExe(dir string) bool {
 	return false
 }
 
-// doomIsRunning checks both process names to avoid replacing loaded DLLs.
-// Detection is best-effort: tasklist failure does not block installation.
-func doomIsRunning() bool {
-	for _, exe := range doomExes {
-		out, err := exec.Command("tasklist", "/FI", "IMAGENAME eq "+exe, "/NH").Output()
-		if err != nil {
-			continue
-		}
-		if strings.Contains(string(out), exe) {
-			return true
-		}
-	}
-	return false
-}
-
 // detectDoomViaSteam: SteamPath (registry) -> every library in libraryfolders.vdf -> the one holding appid 379720.
 func detectDoomViaSteam() (string, error) {
 	steam, err := steamPath()
@@ -77,27 +61,6 @@ func detectDoomViaSteam() (string, error) {
 		}
 	}
 	return "", fmt.Errorf("DOOM (appid %s) not found in any Steam library", doomAppID)
-}
-
-// steamPath reads HKCU\Software\Valve\Steam\SteamPath via `reg query` (avoids an x/sys dependency).
-func steamPath() (string, error) {
-	out, err := exec.Command("reg", "query", `HKCU\Software\Valve\Steam`, "/v", "SteamPath").Output()
-	if err != nil {
-		return "", fmt.Errorf("Steam registry key not readable: %w", err)
-	}
-	// a value line looks like:  "    SteamPath    REG_SZ    c:/program files (x86)/steam"
-	for _, line := range strings.Split(string(out), "\n") {
-		if !strings.Contains(line, "SteamPath") {
-			continue
-		}
-		if i := strings.Index(line, "REG_SZ"); i >= 0 {
-			p := strings.TrimSpace(line[i+len("REG_SZ"):])
-			if p != "" {
-				return filepath.FromSlash(p), nil
-			}
-		}
-	}
-	return "", fmt.Errorf("SteamPath value not present")
 }
 
 // steamLibraries returns the Steam install root plus every extra library from libraryfolders.vdf.

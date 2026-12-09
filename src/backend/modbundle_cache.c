@@ -980,7 +980,7 @@ static int mb_load_root(sh_mb_bundle *out, const mpj *root, const mpj *block, in
 }
 
 #ifdef SH_MB_EARLIER_ASSETS
-/* Called only in the installer helper's single-threaded verification process. */
+/* The offline slicer holds its lock across verification and other builds. */
 int sh_mb_verify_earlier_assets_text(const char *text, size_t len, const char *hash)
 {
     mpj *root = mb_json_parse(text, len, NULL);

@@ -61,7 +61,8 @@ component — included in that workload. You do **not** need the full Visual Stu
 
 **Node.js** (22.13+) is required by `tests\run-tests.ps1` for the JavaScript test suites and the `tools/gen_*.js` generators.
 
-**Go** is only needed to build the installer (`snapmap-plus.exe`); you can skip it if you only touch the DLLs.
+**Go** builds the installer (`snapmap-plus.exe`). Its build script fetches a pinned x64 LLVM-MinGW
+toolchain into `build/tools/` on first use and links the offline mod slicer into the executable.
 
 **DOOM 2016** (Steam app `379720`) is required to deploy and test a build in the game.
 
@@ -153,6 +154,7 @@ loaded into, so `DOOMx64vk.exe` and `DOOMx64.exe` are both fine (see `-DoomAlt` 
 ```powershell
 cd installer
 gofmt -l .            # must print nothing (format with: gofmt -w .)
+.\native-env.ps1      # prepare the native slicer and select the C compiler for this shell
 go vet ./...
 go test ./...
 cd ..

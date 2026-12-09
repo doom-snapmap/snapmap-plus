@@ -9,11 +9,12 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"snapmap-plus/internal/slicer"
 )
 
 func (p *earlierPins) ready() error {
@@ -24,26 +25,13 @@ func (p *earlierPins) ready() error {
 			return err
 		}
 	}
-	if p.tool == "" {
-		if len(earlierUnitBinary) == 0 {
-			return fmt.Errorf("the installer must be built with its mod unit helper")
-		}
-		tool := filepath.Join(p.temp, "units.exe")
-		if err := os.WriteFile(tool, earlierUnitBinary, 0700); err != nil {
-			return err
-		}
-		p.tool = tool
-	}
 	if p.doom == "" {
 		p.doom, _ = resolveDoom("")
 	}
 	return nil
 }
 func (p *earlierPins) run(work string, args ...string) (string, error) {
-	cmd := exec.Command(p.tool, append(args, "doom="+p.doom)...)
-	cmd.Dir = work
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return slicer.Run(work, append(args, "doom="+p.doom)...)
 }
 
 // Read the installed archives once for all the original stock sources in this folder.

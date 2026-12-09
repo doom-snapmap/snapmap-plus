@@ -178,7 +178,7 @@ func makeStockPointerPreSaltBundle(t *testing.T, dir, id, version string, build 
 }
 
 func TestPre10MapMigrationDropsSpuriousStockSurfaceModsAndKeepsRealMods(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	data := t.TempDir()
@@ -413,7 +413,7 @@ func writeCustomZip(t *testing.T, zipPath string, entries map[string][]byte) str
 }
 
 func TestSelfHealWipedCacheAndSpuriousRowsOnInstallUpdateMigrate(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 
 	for _, mode := range []string{"migrate", "install", "update"} {
 		t.Run(mode, func(t *testing.T) {
@@ -670,7 +670,7 @@ func TestSelfHealWipedCacheAndSpuriousRowsOnInstallUpdateMigrate(t *testing.T) {
 }
 
 func TestKnownNativeCopyRecordReMigratesWhenUnitMissingFromBothCacheAndZip(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data, saveRoot := t.TempDir(), t.TempDir()
 	_, _ = frozenTiny(t, data)
 

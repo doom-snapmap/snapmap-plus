@@ -43,7 +43,7 @@ func archiveNames(t *testing.T, path string) map[string]bool {
 }
 
 func TestHistoryRetiresOnlyVerifiedSnapshotAndSelectedUnit(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	snap, _ := frozenTiny(t, data)
 	note := filepath.Join(snap, "author notes.txt")
@@ -108,7 +108,7 @@ func TestHistoryRetiresOnlyVerifiedSnapshotAndSelectedUnit(t *testing.T) {
 }
 
 func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	snap, _ := frozenTiny(t, data)
 	canon := strings.ReplaceAll(readF(t, "testdata/earlier-tiny/bundle.canonical.json"), "alex.tiny", "alex.peer")
@@ -166,7 +166,7 @@ func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
 }
 
 func TestPartialMapKeepsAvailablePinsAndRetiresHistory(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	snap, _ := frozenTiny(t, data)
 	missing := tinyPin("mods/alex.peer/b")
@@ -242,7 +242,7 @@ func TestHistoryArchiveVerifiesBlobBytesAgainstManifest(t *testing.T) {
 }
 
 func TestHistoryNativeCopyChecksBothDestinationsAndSlot(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	_, _ = frozenTiny(t, data)
 	slot := filepath.Join(t.TempDir(), "slotA", "game.details")
@@ -287,7 +287,7 @@ func TestHistoryNativeCopyChecksBothDestinationsAndSlot(t *testing.T) {
 }
 
 func TestRetireRecoveryKeepsArchiveWhenSkippedNonEmpty(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	snap, _ := frozenTiny(t, data)
 	_ = snap
@@ -328,7 +328,7 @@ func TestRetireRecoveryKeepsArchiveWhenSkippedNonEmpty(t *testing.T) {
 }
 
 func TestHistoryCacheMissesAndCompanionSkipsUnreadable(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	_, _ = frozenTiny(t, data)
 	p := &migrationPlan{Roots: []string{data}, data: data, work: t.TempDir(), destinations: map[string]int{}}

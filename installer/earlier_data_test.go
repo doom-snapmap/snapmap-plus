@@ -14,9 +14,7 @@ import (
 )
 
 func TestInstallEarlierContentAndRealPins(t *testing.T) {
-	if len(earlierUnitBinary) == 0 {
-		t.Skip("run the release installer checks with -tags earlier_units")
-	}
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	tinyFixture(t, r.data)
 	original := `{"entities":[{"entityDef":{"inherit":"mods/alex.tiny/a"}}],"snapmap-plus":{"format":1,"mods":[` + string(pinJSON(tinyPin("mods/alex.tiny/a"))) + `]}}`
@@ -69,7 +67,7 @@ func TestInstallEarlierContentAndRealPins(t *testing.T) {
 }
 
 func TestEarlierFolderOnLongProfilePath(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	rig := newUpdateRig(t, "dev")
 	oneStockRequest(t, rig.doom, "generated/image/stock/b.bimage")
 	base := t.TempDir()

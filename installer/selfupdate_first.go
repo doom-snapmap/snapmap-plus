@@ -27,14 +27,13 @@ var relaunchSelf = func(exe string, args []string) (int, error) {
 	return 0, nil
 }
 
-// selfUpdateSkipsCommand reports the commands that never need a current installer first: reading the
-// version, status or help, storing a token, following a website link, and removing the install (any installer removes what it placed).
+// Local data migration uses the running installer, including when a file is dropped onto it.
 func selfUpdateSkipsCommand(cmd string) bool {
 	switch cmd {
-	case "", "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall", "status":
-		return cmd != ""
+	case "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall", "status", "migrate", "convert":
+		return true
 	}
-	return false
+	return isMigrationFile(cmd)
 }
 
 // fetchReleaseWith resolves a release using the provided HTTP client so pre-flight checks can

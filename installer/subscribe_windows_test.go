@@ -101,7 +101,7 @@ func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
 	if got, err := urlHandlerCommandAt(classes); err != nil || got != `"`+exe+`" url "%1"` {
 		t.Fatalf("command = %q, %v", got, err)
 	}
-	if v, found, err := regGetDefault(classes + `\snapmapplus`); err != nil || !found || v != "URL:Snapmap+ Protocol" {
+	if v, found, err := regGetString(classes+`\snapmapplus`, ""); err != nil || !found || v != "URL:Snapmap+ Protocol" {
 		t.Fatalf("protocol name = %q, %v, %v", v, found, err)
 	}
 	if !regHasValue(t, classes+`\snapmapplus`, "URL Protocol") {
@@ -118,7 +118,7 @@ func TestURLHandlerRegistrationRoundTrip(t *testing.T) {
 	if err := unregisterURLHandlerAt(classes, ours); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := regGetDefault(classes + `\snapmapplus`); err != nil || found {
+	if _, found, err := regGetString(classes+`\snapmapplus`, ""); err != nil || found {
 		t.Fatalf("registration still present: found=%v err=%v", found, err)
 	}
 	if err := unregisterURLHandlerAt(classes, ours); err != nil {

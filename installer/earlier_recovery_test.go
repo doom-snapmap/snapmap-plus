@@ -543,7 +543,7 @@ func TestRejectedFallbackLeavesZeroStagedUnits(t *testing.T) {
 }
 
 func TestRewriteArchiveIsolationAndPartialRecovery(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	doom := vanillaTestPins(t,
 		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
@@ -1035,7 +1035,7 @@ func TestTolerantShardsAndPerNavKeyRecovery(t *testing.T) {
 }
 
 func TestRewriteArchiveDiskFallbackCorruptUnitsAndExtraJSON(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	doom := vanillaTestPins(t,
 		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},

@@ -29,7 +29,7 @@ func placedCarriers(t *testing.T, actor string, shipments ...map[string]string) 
 }
 
 func TestCarriedGlobalPlacements(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	stock := "ai/demon/baron_coop"
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/"+stock+".decl")
@@ -95,7 +95,7 @@ func TestCarriedGlobalPlacements(t *testing.T) {
 }
 
 func TestDamagedPackageDoesNotClaimRetailPlacement(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	const stock = "ai/demon/baron_coop"
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/"+stock+".decl")
@@ -151,7 +151,7 @@ func TestDamagedPackageDoesNotClaimRetailPlacement(t *testing.T) {
 }
 
 func TestCarriedDeliveryPerModIsolation(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	stock := "snapmaps/props/stock_crate"
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/"+stock+".decl")

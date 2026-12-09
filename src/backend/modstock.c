@@ -1018,6 +1018,10 @@ void sh_modstock_stats_free(sh_modstock_stats *s)
 void sh_modstock_reset(void)
 {
     sh_modstock_set_install(NULL);
+    AcquireSRWLockExclusive(&g_folder_lock);
+    for (size_t i = 0; i < MST_FOLDER_SLOTS; i++) free(g_folders[i].path);
+    memset(g_folders, 0, sizeof g_folders);
+    ReleaseSRWLockExclusive(&g_folder_lock);
     InterlockedExchange(&g_slices_hashed, 0);
     InterlockedExchange(&g_heads_read, 0);
     InterlockedExchange(&g_reads, 0);

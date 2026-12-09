@@ -232,7 +232,7 @@ func TestEarlierSettingShape(t *testing.T) {
 }
 
 func TestEarlyLoosePolicyAndMarkedPackage(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(disabled), func(t *testing.T) {
 			r := newUpdateRig(t, "dev")

@@ -234,7 +234,7 @@ func TestMigrationConsentAndRecovery(t *testing.T) {
 }
 
 func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	data := t.TempDir()
 	original := tinyFixture(t, data)
 	file := filepath.Join(data, "rawmap.json")
@@ -285,7 +285,7 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 }
 
 func TestMigrationDeclinesConflictingMyOverridesFolder(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	doom := t.TempDir()
 	oneStockRequest(t, doom, "generated/decls/material/stock/wall.decl")
 	writeF(t, filepath.Join(doom, "base", "snap_gameresources.pindex"), readF(t, filepath.Join(doom, "base", "gameresources.pindex")))

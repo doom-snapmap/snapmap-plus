@@ -29,7 +29,7 @@ func TestModBuildRulesMatchesBackendHeader(t *testing.T) {
 }
 
 func TestMigrateCommandSelectiveFlagsAndBackups(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	r := newUpdateRig(t, "dev")
 	if err := saveRecord(&installRecord{Version: "v1.0.0", DoomPath: r.doom, DoomBuild: build2024}); err != nil {
 		t.Fatal(err)

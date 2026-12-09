@@ -9,7 +9,7 @@ import (
 )
 
 func TestEarlierModFolder(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	rig := newUpdateRig(t, "dev")
 	oneStockRequest(t, rig.doom, "generated/decls/entitydef/stock/door.decl")
 	data := t.TempDir()
@@ -160,7 +160,7 @@ func TestEarlierCookedSpellingsAndBorrowedSound(t *testing.T) {
 }
 
 func TestModLibraryResilience(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	doom := t.TempDir()
 	oneStockRequest(t, doom, "generated/decls/entitydef/stock/actor.decl")
 	writeF(t, filepath.Join(doom, "base", "snap_gameresources.pindex"), readF(t, filepath.Join(doom, "base", "gameresources.pindex")))
@@ -319,7 +319,7 @@ func TestEarlierModTranslationResilience(t *testing.T) {
 }
 
 func TestLooseOverridesResilienceAndPrecedence(t *testing.T) {
-	useEarlierUnitTool(t)
+	requireWindowsSlicer(t)
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	doom := t.TempDir()
