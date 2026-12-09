@@ -15,6 +15,7 @@ release drafting makes a paid API call when its key is configured.
 | GitHub Actions | Builds, checks and releases | Per-run `GITHUB_TOKEN` | Automated checks and publishing stop. |
 | Feedback Worker and GitHub App | Files reports as issues | Worker secrets `APP_ID`, `APP_PRIVATE_KEY`; optional `GITHUB_TOKEN` fallback | In-app reports cannot reach GitHub. |
 | Gemini API | Drafts release notes for review | GitHub Environment `changelog`: `GEMINI_API_KEY` | The workflow proposes a commit-list skeleton. |
+| Microsoft Artifact Signing | Authenticode-signs the release DLLs and installer | GitHub Environment `release-signing`, Entra OIDC federation, one Azure certificate profile | An unconfigured fork can release unsigned. Required signing blocks publication. |
 
 ## Feedback relay
 
@@ -45,7 +46,7 @@ separate from the repository's write permissions. The intended deployment uses:
    that bounds the financial exposure, and it is deliberately outside GitHub.
 2. **The `changelog` environment's deployment branch policy, restricted to the release branch**
    (`main`). A GitHub Environment
-   defaults to "All branches", and `workflow_dispatch` lets the caller pick the ref — the workflow file that
+   defaults to "All branches", and `workflow_dispatch` lets the caller pick the ref &mdash; the workflow file that
    *runs* is the one on the chosen ref. Without this policy the key is scoped to a declared job, not to
    reviewed code.
 3. **Job splitting.** The job holding the key declares `permissions: {}`; the job with `contents: write`
@@ -59,11 +60,11 @@ separate from the repository's write permissions. The intended deployment uses:
 
 1. In Google AI Studio / Google Cloud, create a dedicated project for release drafting and set a **monthly budget or spend cap** on it.
 2. Create an API key scoped to that project.
-3. In GitHub: **Settings → Environments → New environment**, named `changelog`.
+3. In GitHub: **Settings &rarr; Environments &rarr; New environment**, named `changelog`.
 4. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`. This step is
-   load-bearing — see control 2 above.
+   load-bearing &mdash; see control 2 above.
 5. Add the environment secret `GEMINI_API_KEY`.
-6. **Settings → Actions → General → Workflow permissions**: enable **Allow GitHub Actions to create and
+6. **Settings &rarr; Actions &rarr; General &rarr; Workflow permissions**: enable **Allow GitHub Actions to create and
    approve pull requests**, or the workflow cannot open its pull request.
 
 ### Rotation
@@ -77,8 +78,77 @@ Delete the environment secret. `prepare-release.yml` then produces skeleton entr
 nothing else changes. Deleting the workflow removes the dependency entirely; `CHANGELOG.md` is then written
 by hand and every consumer still works.
 
-## Code signing (not set up)
+## Code signing (Microsoft Artifact Signing)
 
-Release binaries are unsigned, so Windows SmartScreen shows "Windows protected your PC" (unknown
-publisher) until a download has built reputation; the player guide and the README tell players how to
-check the file and run it.
+On a release tag, the signing job signs `XINPUT1_4.dll`, `snapmap-plus-ui.dll` and `snapmap-plus.exe`
+with SHA-256 and an RFC 3161 timestamp. It verifies all three signatures before packaging.
+`MANIFEST.sha256` covers the signed DLLs, including the frontend under its installed name
+`snapmap-plus-ui-13954591.dll`. GitHub attests the finished bundle ZIP and the standalone installer.
+[Release workflow](../.github/workflows/release.yml)
+
+### Blast radius
+
+1. **Protect the release tags.** Limit creation, updates and deletion of `v*` tags to release maintainers
+   with a GitHub tag ruleset. The workflow on the tag runs with that tag's code. The release also checks
+   tag syntax, ancestry on `main` and the reviewed changelog, then runs CI.
+2. **Limit environment deployments to `v*` tags.** The Entra credential trusts the repository and
+   environment. GitHub enforces which refs can enter that environment.
+3. **Grant the signing identity access to one certificate profile.** The runner exchanges a GitHub OIDC
+   token for a short-lived Azure CLI session. Microsoft holds the signing key.
+4. **Separate build, signing and publishing.** The build job has read-only repository access. Only the
+   signing job declares `release-signing`. The job that can publish the release runs on a separate
+   runner, with its own OIDC identity for GitHub attestations.
+
+### Setting it up
+
+1. Register the `Microsoft.CodeSigning` provider in the Azure subscription. Create an Artifact Signing
+   account, complete public identity validation for the publisher and create a **Public Trust**
+   certificate profile. Record the profile name, account name and regional signing endpoint.
+   [Microsoft setup guide](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
+2. Create a dedicated Microsoft Entra app registration and its service principal. Grant the principal
+   **Artifact Signing Certificate Profile Signer** at the certificate profile's resource ID. Use the
+   enterprise application's object ID for the role assignment. The scope ends in
+   `/providers/Microsoft.CodeSigning/codeSigningAccounts/<account>/certificateProfiles/<profile>`.
+   [Profile-level role assignment](https://learn.microsoft.com/en-us/azure/artifact-signing/tutorial-assign-roles)
+3. Under repository **Settings > Environments**, create `release-signing`. Under **Deployment branches
+   and tags**, choose **Selected branches and tags**. Add a **Tag** rule for `v*` and leave the list of
+   branch rules empty. Configure the release tag ruleset before enabling Azure access.
+4. In the app registration, open **Certificates & secrets > Federated credentials > Add credential**.
+   Choose **Other issuer** to enter the exact subject. Set issuer `https://token.actions.githubusercontent.com`,
+   audience `api://AzureADTokenExchange` and the exact environment subject. This repository uses
+   `repo:doom-snapmap@297930912/snapmap-plus@1284253406:environment:release-signing`.
+   For a fork using GitHub's default claims, look up `sub_claim_prefix` with
+   `gh api repos/OWNER/REPO/actions/oidc/customization/sub` and append `:environment:release-signing`.
+   A fork with customized claims must match its own environment subject.
+   [GitHub OIDC claims](https://docs.github.com/en/actions/reference/security/oidc)
+5. Set the following values **in the environment** and keep their names out of repository and
+   organization secrets and variables. With all six required inputs, signing runs
+   automatically. With one to five, the release fails. With zero, it warns and continues unsigned
+   unless `AZURE_SIGNING_REQUIRED=true`. Set that switch when provisioning is complete so losing
+   all six inputs also stops publication.
+
+   | Type | Name | Value |
+   |---|---|---|
+   | Secret | `AZURE_CLIENT_ID` | Application (client) ID of the signing app |
+   | Secret | `AZURE_TENANT_ID` | Entra directory (tenant) ID |
+   | Secret | `AZURE_SUBSCRIPTION_ID` | Subscription ID for the signing account |
+   | Variable | `AZURE_SIGNING_ENDPOINT` | Account's regional endpoint, e.g. `https://eus.codesigning.azure.net/` for East US |
+   | Variable | `AZURE_SIGNING_ACCOUNT` | Artifact Signing account name |
+   | Variable | `AZURE_SIGNING_PROFILE` | Public Trust certificate profile name |
+   | Optional variable | `AZURE_SIGNING_SUBJECT` | Expected text in the signer subject, e.g. the publisher's `CN=...` |
+   | Optional variable | `AZURE_SIGNING_REQUIRED` | `true` to require signing on every release |
+
+### Rotation
+
+Microsoft renews the short-lived signing certificates automatically. Keep the publisher identity
+validation current. To replace the app or profile, configure the replacement's federation and
+profile-scoped role, update the environment values and check the next signed release. Then remove
+the old role assignment and any superseded federated credential.
+[Certificate lifecycle](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management)
+
+### Removal
+
+To suspend signing and block releases, keep `release-signing` with `AZURE_SIGNING_REQUIRED=true`
+and remove the profile role assignment and federated credential. To resume unsigned releases
+deliberately, clear all six required inputs and the two optional variables. Retire the Azure account
+if it was dedicated to this repository and is no longer needed.
