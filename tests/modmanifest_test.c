@@ -477,6 +477,28 @@ static void placed_names(void)
     /* Malformed structure is a failure, not a partial list. */
     n = sh_modmanifest_placed_names("{\"inherit\":\"a\"", 14, &names, &failed);
     CHECK(failed && n == 0 && names == NULL);
+    /* Native prefab text may hold comments outside strings. Whatever one says (a quote, a brace, a comma, a
+     * name) is passed over, and a string that looks like one is still a string. */
+    {
+        static const char commented[] =
+            "{/*the \"entities\", { and [ */\"entities\":[{/*it's \"inherit\":\"not/this\"*/\"entityDef\":{"
+            "\"inherit\":/*a, b*/\"snapmaps/doors/wc_large_door\", // \"inherit\":\"nor/this\" }\n"
+            "\"state\":{\"edit\":{\"animWeb\":\"designsystems/bc_door_a\",\"note\":\"a /*kept*/ // name\"}}}}]}";
+        int has_door = 0, has_web = 0, has_note = 0, has_other = 0;
+        n = sh_modmanifest_placed_names(commented, sizeof commented - 1, &names, &failed);
+        CHECK(!failed && n == 3);
+        for (i = 0; i < n; i++) {
+            if (!strcmp(names[i], "snapmaps/doors/wc_large_door")) has_door = 1;
+            else if (!strcmp(names[i], "designsystems/bc_door_a")) has_web = 1;
+            else if (!strcmp(names[i], "a /*kept*/ // name")) has_note = 1;
+            else has_other = 1;
+        }
+        CHECK(has_door && has_web && has_note && !has_other);
+        sh_modmanifest_names_free(names, n);
+        /* An unterminated comment runs to the end: the object never closes. */
+        n = sh_modmanifest_placed_names("{\"inherit\":\"a\"/*}", 17, &names, &failed);
+        CHECK(failed && n == 0 && names == NULL);
+    }
 }
 
 /* The substitute op as modpublished binds it: alexgone is installed at HASH_A's build. */

@@ -1206,6 +1206,16 @@ size_t sh_modmanifest_placed_names(const char *json, size_t length, char ***out_
     while (p < end) {
         char c = *p;
         if (mm_space(c) || c == ':') { p++; continue; }
+        /* Native map and prefab text may hold comments outside strings; what one says is not the text's. */
+        if (c == '/' && p + 1 < end && p[1] == '*') {
+            for (p += 2; p + 1 < end && !(p[0] == '*' && p[1] == '/'); p++) {}
+            p = p + 1 < end ? p + 2 : end;
+            continue;
+        }
+        if (c == '/' && p + 1 < end && p[1] == '/') {
+            while (p < end && *p != '\n') p++;
+            continue;
+        }
         if (c == '{' || c == '[') {
             int edit = 0;
             if (depth >= MM_DEPTH_MAX) goto bad;

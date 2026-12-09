@@ -653,6 +653,9 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   metadata file beside its JSON. Make a manual copy before accepting the migration. The summary
   names earlier maps whose original mod files are missing. Accepting makes each of those maps
   vanilla. A converted local save opens from the same **My Maps** entry with its surviving stock content.
+  An earlier prefab is always converted and keeps everything it places: one whose missing mod only carried
+  DOOM's own files needs no mod afterwards, and one whose missing mod had content of its own is listed in the
+  Prefabs tab with that mod marked as missing content.
   [Installer upgrade details](../installer/README.md#updating-earlier-mods-maps-and-prefabs)
 - A mod folder you add by
   hand is built at the next Refresh (or start). Its first scan gives it its salt, eight random characters

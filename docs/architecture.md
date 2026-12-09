@@ -5608,7 +5608,13 @@ the block loaded clean and the engine's re-save dropped it), but nothing depends
 on that: every reader strips the block first. Load / Place strips it before the
 paste or the module merge, the module check and merge strip it again in the
 backend, the closure ignores it, and the Prefabs tab sends the page the scene
-without it (the page's scene parser also drops the key). The product writes a
+without it (the page's scene parser also drops the key). Native prefab text may
+also hold comments outside strings, which the engine's serializer writes and
+its reader takes. The copy the backend's readers parse
+(`sh_prefab_mods_strip_copy`) has neither the block nor the comments, the
+placed-name scan and the module-file check pass over a comment whatever it
+holds, and the page's scene parser drops block and line comments before
+`JSON.parse`. The product writes a
 prefab file at Create and then only rewrites its block; the engine never
 re-saves one, so the block persists.
 
@@ -5643,7 +5649,13 @@ details are not read (`META_READ` answers `SH_PREFAB_META_EARLIER` with an
 empty view), Load / Place, export and `sh_prefab mods` refuse it ("Prefab
 <name> was not placed: it was saved by an earlier Snapmap+; run the Snapmap+
 installer to update it."), and a description edit writes nothing. A prefab
-with neither names no mods and loads as before.
+with neither names no mods and loads as before. The installer brings every
+such prefab to format 3, whether or not the builds its rows pinned are still
+on the computer (`installer/earlier_prefab_recovery.go`): a row whose mod is
+gone is left out when DOOM's own files provide every name it listed, and is
+otherwise written as a pinned row with no units and its names in
+`unavailable`, which the status reads as missing content and Load / Place
+refuses with the mod's name.
 A sidecar is never listed as a prefab, and it follows its prefab when that is
 moved, renamed or deleted. Prefab paths and names are UTF-8 and every file is
 opened with the wide calls.

@@ -193,6 +193,15 @@ static void test_is_module_file(void)
     CHECK(sh_mp_is_module_file(b, strlen(b)) == 0);
     CHECK(sh_mp_is_module_file(c, strlen(c)) == 1);
     CHECK(sh_mp_is_module_file("[]", 2) == 0);
+    {
+        /* Native prefab text may hold comments outside strings; what one says is not the object's. */
+        const char *d = "{/*\"~type\":\"idSnapEntityPrefab\", { [ */ \"a\":1,/*the type*/ \"~type\":\"idSnapMap\"}";
+        const char *e = "{ // \"~type\" : \"idSnapEntityPrefab\" }\n \"~type\" : \"idSnapMap\" }";
+        const char *f = "{/*a map*/ \"~type\":\"idSnapEntityPrefab\"}";
+        CHECK(sh_mp_is_module_file(d, strlen(d)) == 1);
+        CHECK(sh_mp_is_module_file(e, strlen(e)) == 1);
+        CHECK(sh_mp_is_module_file(f, strlen(f)) == 0);
+    }
 }
 
 static void test_cut_and_merge(void)

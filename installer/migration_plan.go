@@ -43,6 +43,8 @@ type migrationCheckpoint struct {
 	maps          int
 	prefabs       int
 	vanillaMaps   int
+	prefabStock   int
+	prefabMissing int
 	deferred      int
 	editorAuthors int
 	authorEdits   int
@@ -53,17 +55,21 @@ type migrationCheckpoint struct {
 }
 
 type migrationPlan struct {
-	Roots                      []string
-	Doom                       string `json:",omitempty"`
-	Export                     string
-	Scope                      migrationScope  `json:",omitempty"`
-	BackupDir                  string          `json:",omitempty"`
-	Deferred                   []string        `json:",omitempty"`
-	Skipped                    []migrationSkip `json:",omitempty"`
-	Changes                    []migrationChange
-	Empty                      []string
-	Maps, Prefabs              int      `json:",omitempty"`
-	VanillaMaps                []string `json:",omitempty"`
+	Roots         []string
+	Doom          string `json:",omitempty"`
+	Export        string
+	Scope         migrationScope  `json:",omitempty"`
+	BackupDir     string          `json:",omitempty"`
+	Deferred      []string        `json:",omitempty"`
+	Skipped       []migrationSkip `json:",omitempty"`
+	Changes       []migrationChange
+	Empty         []string
+	Maps, Prefabs int      `json:",omitempty"`
+	VanillaMaps   []string `json:",omitempty"`
+	// Prefabs recovered without their original mod builds: the ones that now use DOOM's own files in place of
+	// an earlier mod, and the ones that keep a row for a mod whose content is not on this computer.
+	PrefabStock                []string `json:",omitempty"`
+	PrefabMissing              []string `json:",omitempty"`
 	alreadyUpdatedSaves        int
 	modFolders                 map[string]migrationMod
 	editorAuthors              []string
@@ -481,6 +487,8 @@ func (p *migrationPlan) checkpoint() migrationCheckpoint {
 		maps:          p.Maps,
 		prefabs:       p.Prefabs,
 		vanillaMaps:   len(p.VanillaMaps),
+		prefabStock:   len(p.PrefabStock),
+		prefabMissing: len(p.PrefabMissing),
 		deferred:      len(p.Deferred),
 		editorAuthors: len(p.editorAuthors),
 		authorEdits:   len(p.authorEdits),
@@ -507,6 +515,12 @@ func (p *migrationPlan) rollback(cp migrationCheckpoint) {
 	p.Prefabs = cp.prefabs
 	if len(p.VanillaMaps) > cp.vanillaMaps {
 		p.VanillaMaps = p.VanillaMaps[:cp.vanillaMaps]
+	}
+	if len(p.PrefabStock) > cp.prefabStock {
+		p.PrefabStock = p.PrefabStock[:cp.prefabStock]
+	}
+	if len(p.PrefabMissing) > cp.prefabMissing {
+		p.PrefabMissing = p.PrefabMissing[:cp.prefabMissing]
 	}
 	if len(p.Deferred) > cp.deferred {
 		p.Deferred = p.Deferred[:cp.deferred]
@@ -549,6 +563,17 @@ func (p *migrationPlan) skipItem(name, path string, err error) {
 	p.Skipped = append(p.Skipped, migrationSkip{Name: name, Path: path, Reason: err.Error()})
 }
 
+// What a prefab recovered without its original mod builds now needs, for the summary.
+func (p *migrationPlan) notePrefab(src string, result migratedDocument) {
+	name := filepath.Base(src)
+	if len(result.stockMods) > 0 {
+		p.PrefabStock = append(p.PrefabStock, fmt.Sprintf("%s (was %s)", name, strings.Join(result.stockMods, ", ")))
+	}
+	if len(result.missingMods) > 0 {
+		p.PrefabMissing = append(p.PrefabMissing, fmt.Sprintf("%s (needs %s)", name, strings.Join(result.missingMods, ", ")))
+	}
+}
+
 func (p *migrationPlan) reportDeferred() {
 	switch len(p.Deferred) {
 	case 0:
@@ -562,6 +587,14 @@ func (p *migrationPlan) reportDeferred() {
 		}
 	default:
 		ui.Warn("Kept %d earlier items whose original files or mod records could not be verified.", len(p.Deferred))
+		const shown = 20
+		for i, note := range p.Deferred {
+			if i == shown {
+				ui.Note("... and %d more.", len(p.Deferred)-shown)
+				break
+			}
+			ui.Note("%s", note)
+		}
 	}
 	for _, s := range p.Skipped {
 		ui.Warn("Skipped %s (%s). The original was left untouched.\n  Reason: %s", s.Name, s.Path, s.Reason)

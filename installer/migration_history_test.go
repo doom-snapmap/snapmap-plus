@@ -113,12 +113,14 @@ func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
 	snap, _ := frozenTiny(t, data)
 	canon := strings.ReplaceAll(readF(t, "testdata/earlier-tiny/bundle.canonical.json"), "alex.tiny", "alex.peer")
 	peerHash := fmt.Sprintf("%x", sha256.Sum256([]byte(canon)))
-	peer := tinyPin("mods/alex.peer/b")
+	// A plain name is checked against DOOM's catalogs, which this folder does not have: the prefab waits.
+	doom := t.TempDir()
+	peer := tinyPin("mods/alex.peer/b", "props/plain_peer")
 	peer["id"], peer["bundle"] = pinJSON("alex.peer"), pinJSON(peerHash)
 	mapFile := filepath.Join(data, "prefabs", "mixed.json")
 	first := string(pinJSON(map[string]any{"~type": "idSnapEntityPrefab", "snapmapPlus": map[string]any{"mods": []earlierObject{tinyPin("mods/alex.tiny/a"), peer}}}))
 	writeF(t, mapFile, first)
-	if err := convertEarlierData("", data); err != nil {
+	if err := convertEarlierData(doom, data); err != nil {
 		t.Fatal(err)
 	}
 	retryDir := filepath.Join(data, "cache", "migration-units")
@@ -148,7 +150,7 @@ func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
 		rel := "assets/generated/decls/entitydef/mods/"
 		writeF(t, filepath.Join(next, rel, "alex.peer", name), readF(t, filepath.Join("testdata/earlier-tiny", rel, "alex.tiny", name)))
 	}
-	if err := convertEarlierData("", data); err != nil {
+	if err := convertEarlierData(doom, data); err != nil {
 		t.Fatal(err)
 	}
 	if readF(t, mapFile) == first || earlierPathExists(next) || earlierPathExists(retryDir) {
@@ -291,12 +293,12 @@ func TestRetireRecoveryKeepsArchiveWhenSkippedNonEmpty(t *testing.T) {
 	_ = snap
 	canon := strings.ReplaceAll(readF(t, "testdata/earlier-tiny/bundle.canonical.json"), "alex.tiny", "alex.peer")
 	peerHash := fmt.Sprintf("%x", sha256.Sum256([]byte(canon)))
-	peer := tinyPin("mods/alex.peer/b")
+	peer := tinyPin("mods/alex.peer/b", "props/plain_peer")
 	peer["id"], peer["bundle"] = pinJSON("alex.peer"), pinJSON(peerHash)
 	mapFile := filepath.Join(data, "prefabs", "mixed.json")
 	first := string(pinJSON(map[string]any{"~type": "idSnapEntityPrefab", "snapmapPlus": map[string]any{"mods": []earlierObject{tinyPin("mods/alex.tiny/a"), peer}}}))
 	writeF(t, mapFile, first)
-	if err := convertEarlierData("", data); err != nil {
+	if err := convertEarlierData(t.TempDir(), data); err != nil {
 		t.Fatal(err)
 	}
 	retryDir := filepath.Join(data, "cache", "migration-units")

@@ -185,10 +185,9 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 	var absent *missingEarlierPins
 	var prototype unavailablePrototype
 	var conflict prefabMetadataConflict
+	var catalog prefabCatalogError
 	var reason error
-	switch {
-	case errors.As(err, &absent):
-		reason = absent
+	if errors.As(err, &absent) {
 		for _, pin := range absent.items {
 			p.skippedMods = append(p.skippedMods, pin.mod)
 		}
@@ -197,6 +196,12 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 		for _, source := range absent.sources {
 			p.needed[source] = true
 		}
+	}
+	switch {
+	case errors.As(err, &catalog):
+		reason = catalog
+	case absent != nil:
+		reason = absent
 	case errors.As(err, &prototype):
 		reason = prototype
 	case errors.As(err, &conflict):
@@ -278,6 +283,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		if result.vanilla {
 			p.VanillaMaps = append(p.VanillaMaps, filepath.Base(src))
 		}
+		p.notePrefab(src, result)
 	} else {
 		raw, err := os.ReadFile(src)
 		if err != nil {
@@ -328,6 +334,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		if result.vanilla {
 			p.VanillaMaps = append(p.VanillaMaps, filepath.Base(src))
 		}
+		p.notePrefab(src, result)
 		if retire {
 			if err = p.record(sideFile, fmt.Sprintf("%x", sha256.Sum256(side)), "", "", stage); err != nil {
 				return err

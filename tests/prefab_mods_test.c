@@ -1634,6 +1634,61 @@ static void resolve_through_slot(const char *lib, const sh_modmanifest_row *door
                                      "Snapmap+ installer to update it."));
     }
 
+    printf("-- a prefab the installer brought to format 3 is read, never sent back to the installer\n");
+    {
+        /* An earlier mod whose rows named only DOOM's own files leaves no row: the prefab is placed as it is. */
+        static const char STOCK[] =
+            "{/*camera yaw*/\"cameraYaw\":0,/*entities*/\"entities\":[{/*it's \"the\" door, { [ */\"entityDef\":{"
+            "\"inherit\":\"snapmaps/doors/wc_large_door\",\"state\":{\"edit\":{\"animWeb\":\"designsystems/bc_door_a\"}}}}],"
+            "\"~type\":\"idSnapEntityPrefab\"\n,\"snapmap-plus\":{\"description\":\"\",\"format\":3,\"mods\":[],\"tags\":[]}}";
+        /* An earlier mod whose own content is not on this computer keeps a row without units that names it. */
+        static const char MISSING[] =
+            "{\"cameraYaw\":0,\"entities\":[{\"entityDef\":{\"inherit\":\"mods/yu5tm0yx/gate\"}}],"
+            "\"~type\":\"idSnapEntityPrefab\","
+            "\"snapmap-plus\":{\"description\":\"\",\"format\":3,\"mods\":[{\"mod\":\"yu5tm0yx\",\"name\":\"gone.mod\","
+            "\"size\":0,\"units\":{},\"unavailable\":[\"mods/yu5tm0yx/gate\",\"props/custom_gate.md6\"]}],\"tags\":[]}}";
+        sh_modmanifest_list rows;
+        size_t plain_len = 0;
+        char *plain, *view;
+        int source = -1;
+        mpj *doc;
+        reset_fakes();
+        call.path = NULL;
+        call.text = STOCK;
+        call.text_len = sizeof STOCK - 1;
+        call.name = "Stock door";
+        CHECK(pm_slot(&call, out, sizeof out) == SH_PREFAB_MODS_PLACE && F.main_calls == 0 && out[0] == 0);
+        CHECK(sh_prefab_mods_rows_of(STOCK, sizeof STOCK - 1, NULL, &rows) == 0);
+        sh_modmanifest_list_free(&rows);
+        /* The copy its readers parse is plain JSON, whatever the comments held. */
+        plain = sh_prefab_mods_strip_copy(STOCK, sizeof STOCK - 1, &plain_len);
+        doc = plain ? mpj_parse(plain, plain_len) : NULL;
+        CHECK(doc && !strstr(plain, "/*") && !strstr(plain, "snapmap-plus") && strstr(plain, "designsystems/bc_door_a"));
+        mpj_free(doc);
+        free(plain);
+
+        call.text = MISSING;
+        call.text_len = sizeof MISSING - 1;
+        call.name = "Gate";
+        CHECK(sh_prefab_mods_rows_of(MISSING, sizeof MISSING - 1, NULL, &rows) == 1 && rows.rows[0].pinned &&
+              rows.rows[0].unit_count == 0 && rows.rows[0].unavailable && rows.rows[0].missing_count == 2 &&
+              !strcmp(rows.rows[0].salt, "yu5tm0yx"));
+        {
+            size_t missing = 0;
+            char *json = sh_prefab_mods_status_json(&rows, &missing);
+            CHECK(json && missing == 1 && strstr(json, "\"id\":\"gone.mod\"") && strstr(json, "\"installed\":false") &&
+                  strstr(json, "\"state\":\"missing\""));
+            free(json);
+        }
+        sh_modmanifest_list_free(&rows);
+        view = sh_prefab_mods_view_of(MISSING, sizeof MISSING - 1, 0, NULL, &source, NULL);
+        CHECK(view && source == SH_PREFAB_META_BLOCK && strstr(view, "\"unavailable\""));
+        free(view);
+        /* Placing says which mod it needs. It is never the earlier-version sentence. */
+        CHECK(pm_slot(&call, out, sizeof out) == SH_PREFAB_MODS_REFUSED && strstr(out, "needs content from gone.mod") &&
+              !strstr(out, "installer") && strcmp(out, SH_PREFAB_EARLIER_TEXT));
+    }
+
     printf("-- META_READ: the view from the block or from a tail of the file; an old sidecar is not read\n");
     memset(&call, 0, sizeof call);
     call.op = SH_MODULE_PREFAB_META_READ;

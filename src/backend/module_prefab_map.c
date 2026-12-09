@@ -867,6 +867,16 @@ int sh_mp_is_module_file(const char *text, size_t len)
     if (i >= len || text[i] != '{') return 0;
     for (; i < len; i++) {
         char c = text[i];
+        /* A comment outside a string (native prefab text may hold them) is not part of the object. */
+        if (c == '/' && i + 1 < len && text[i + 1] == '*') {
+            for (i += 2; i + 1 < len && !(text[i] == '*' && text[i + 1] == '/'); i++) {}
+            i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && text[i + 1] == '/') {
+            while (i + 1 < len && text[i + 1] != '\n') i++;
+            continue;
+        }
         if (c == '"') {
             size_t b = i + 1, e = b;
             while (e < len && text[e] != '"') { if (text[e] == '\\') e++; e++; }

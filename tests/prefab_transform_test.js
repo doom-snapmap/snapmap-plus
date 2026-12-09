@@ -109,6 +109,10 @@ check(!('snapmapPlus' in parsedEarlier) && parsedEarlier.entities.length===1 && 
       'the block an earlier version wrote under its own key is skipped the same way');
 let threw=false; try { tx.parseScene('{/* open'); } catch (e) { threw=true; }
 check(threw,'an unterminated comment is a parse error');
+const lineCommented='{// a hand note with "quotes", a { and a [\n"entities" : [ // one entity\n{"displayName" : "http://kept // here",'+
+  '"entityDef" : {"inherit" : "snapmaps/volume/blocking","state" : {"edit" : {"flags" : {"noFlood" : true}}}}}]} // done';
+check(tx.parseScene(lineCommented).entities[0].displayName==='http://kept // here' && tx.countNavigationBoxes(lineCommented)===1,
+      'line comments are dropped outside strings too, whatever they hold, and kept inside them');
 check(tx.navigationFlags('','snapmaps/volume/blocking',{blockDemons:true}).blockDemons===true &&
       !tx.navigationFlags('','snapmaps/volume/blocking',{blockDemons:true}).marked,
       'Block Demons alone is not the AI Navigation tick');

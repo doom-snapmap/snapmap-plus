@@ -27,6 +27,10 @@ type migratedDocument struct {
 	body    []byte
 	changed bool
 	vanilla bool
+	// A prefab recovered without its original builds: the earlier mods it no longer needs, DOOM's own files
+	// providing what their rows named, and the ones whose content is not on this computer.
+	stockMods   []string
+	missingMods []string
 }
 
 func extractDocumentRows(original, side []byte) []earlierObject {
@@ -119,6 +123,16 @@ func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (m
 		}
 		return migratedDocument{}, err
 	}
+	// A prefab the recovery also refuses is reported with the recovery's reason; what its available rows
+	// need stays preserved for a later run, as before.
+	report := err
+	if stage == "Prefabs" && pins != nil {
+		recovered, rerr := pins.migratePrefab(original, side, err)
+		if rerr == nil {
+			return recovered, nil
+		}
+		report = rerr
+	}
 	var missing *missingEarlierPins
 	if errors.As(err, &missing) {
 		if pins != nil {
@@ -135,7 +149,7 @@ func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (m
 			_ = pins.preserveAvailable(rows, &missingEarlierPins{})
 		}
 	}
-	return migratedDocument{}, err
+	return migratedDocument{}, report
 }
 
 func convertEarlierPinnedJSON(original, side []byte, pins *earlierPins) ([]byte, bool, error) {

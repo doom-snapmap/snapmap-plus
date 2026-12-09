@@ -191,7 +191,7 @@ char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest
                            size_t *out_length, char *err, size_t err_cap);
 
 /* The placed logical names: string values keyed "inherit" or "moduleName" and string values inside an object keyed
- * "edit", decoded, deduplicated case-insensitively, empties skipped. Free with sh_modmanifest_names_free. Returns the
+ * "edit", decoded, deduplicated case-insensitively, empties skipped. A comment outside a string is passed over. Free with sh_modmanifest_names_free. Returns the
  * count, or 0 on a structural failure (*failed set). */
 size_t sh_modmanifest_placed_names(const char *json, size_t length, char ***out_names,
                                    int *failed);

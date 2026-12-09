@@ -61,6 +61,7 @@ type earlierPins struct {
 	partialRecovery        bool
 	usedDiskFallback       bool
 	scanErr                error
+	doomNames              map[string]bool
 }
 
 func newEarlierPins(data, doom string, z *zip.Reader) *earlierPins {

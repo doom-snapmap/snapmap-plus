@@ -96,8 +96,9 @@ var prefabTransform = (function () {
             blockDemons: blocking && edit.blockDemons === true};
   }
 
-  // Parses prefab scene text after dropping the block comments the serializer writes outside strings (the engine's
-  // reader accepts them, JSON.parse does not); throws like JSON.parse on anything else.
+  // Parses prefab scene text after dropping the comments native text may hold outside strings: the block comments
+  // the serializer writes and the line comments a hand edit may add (the engine's reader accepts both, JSON.parse
+  // neither); throws like JSON.parse on anything else.
   function parseScene(sceneText) {
     var s = String(sceneText), out = '', i = 0, n = s.length, start = 0;
     while (i < n) {
@@ -109,6 +110,9 @@ var prefabTransform = (function () {
         var end = s.indexOf('*/', i + 2);
         if (end < 0) throw new SyntaxError('unterminated comment');
         out += s.slice(start, i) + ' '; i = start = end + 2;
+      } else if (c === '/' && s.charAt(i + 1) === '/') {
+        var eol = s.indexOf('\n', i + 2);
+        out += s.slice(start, i); i = start = eol < 0 ? n : eol;
       } else i++;
     }
     var doc = JSON.parse(out + s.slice(start));

@@ -83,7 +83,9 @@ int   sh_prefab_mods_rows_of(const char *text, size_t len, const char *path, sh_
 char *sh_prefab_mods_embed(const char *text, size_t len, const char *view, size_t view_len,
                            const sh_modmanifest_list *rows, size_t *out_len);
 
-/* A copy of the prefab text without its block. malloc'd. */
+/* A copy of the prefab text as plain JSON: without its block, and without the comments native prefab text may hold
+ * outside strings (the engine's serializer writes them and its reader takes them; a JSON parser does not). Every
+ * reader of a prefab's own members parses this copy. malloc'd. */
 char *sh_prefab_mods_strip_copy(const char *text, size_t len, size_t *out_len);
 
 /* Read a whole file (at most SH_PREFAB_MODS_FILE_MAX). malloc'd,

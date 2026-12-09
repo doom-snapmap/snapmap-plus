@@ -720,6 +720,7 @@ char *sh_prefab_mods_strip_copy(const char *text, size_t len, size_t *out_len)
     memcpy(copy, text, len);
     copy[len] = 0;
     len = sh_prefab_block_strip(copy, len);
+    len = sh_prefab_block_strip_comments(copy, len);
     if (out_len) *out_len = len;
     return copy;
 }
@@ -743,8 +744,7 @@ int sh_prefab_mods_record(const char *text, size_t len, const char *path, char *
     engine = sh_prefab_mods_strip_copy(text, len, &elen);
     if (!engine) return -1;
     /* The file Create writes is plain JSON (the host removes the serializer's
-     * comments before it writes; a text that still has them loses them here). */
-    elen = sh_prefab_block_strip_comments(engine, elen);
+     * comments before it writes; a text that still has them loses them in the copy). */
     n = sh_prefab_mods_closure(engine, elen, &rows);
     if (n < 0) {
         pm_logf("PREFABS: %s: the prefab's mods could not be read; the file is left as the engine wrote it", path);
@@ -1552,7 +1552,7 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
             pm_out(call, SH_PREFAB_EARLIER_TEXT);
             return SH_PREFAB_MODS_REFUSED;
         }
-        /* Native prefab JSON can contain comments. Check the same entities the editor will place. */
+        /* Native prefab JSON can contain comments; the copy has none. Check the same entities the editor will place. */
         size_t engine_len = 0;
         char *engine = sh_prefab_mods_strip_copy(call->text, call->text_len, &engine_len);
         if (call->text && !engine) {
@@ -1560,7 +1560,6 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
             pm_out(call, "Snapmap+ ran out of memory preparing the prefab.");
             return SH_PREFAB_MODS_REFUSED;
         }
-        engine_len = sh_prefab_block_strip_comments(engine, engine_len);
         if (n <= 0 && !resume && !sh_modserve_prefab_has_direct_actors(engine, engine_len)) {
             free(engine);
             sh_modmanifest_list_free(&rows);

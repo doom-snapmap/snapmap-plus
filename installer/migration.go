@@ -402,7 +402,18 @@ func (p *migrationPlan) consent(yes bool) bool {
 	}
 	if len(p.VanillaMaps) > 0 {
 		ui.field("Make vanilla", strings.Join(p.VanillaMaps, "\n"), ansiYellow)
-		ui.Note("Earlier mod files are missing. These maps will lose their mod content and keep their stock content.")
+		ui.Note("Earlier mod files are missing. These maps and prefabs will lose their mod content and keep their stock content.")
+	}
+	if len(p.PrefabStock) > 0 {
+		ui.field("Uses DOOM files", strings.Join(p.PrefabStock, "\n"), ansiCyan)
+		ui.Note("Earlier mod files are missing, and DOOM's own files provide everything these prefabs took from them. They need no mod now.")
+	}
+	if len(p.PrefabMissing) > 0 {
+		ui.field("Missing a mod", strings.Join(p.PrefabMissing, "\n"), ansiYellow)
+		ui.Note("Earlier mod files are missing. These prefabs keep everything they place, and the Prefabs tab names the mod each one needs.")
+		if p.BackupDir != "" {
+			ui.Note("To convert one from its original mod files later, restore them, copy the prefab back from the pre-1.0 backup and run the installer again.")
+		}
 	}
 	if len(p.Skipped) > 0 {
 		names := make([]string, 0, len(p.Skipped))
@@ -456,6 +467,10 @@ func convertWithConsent(data, file string, yes bool) error {
 	if err != nil {
 		var missing *missingEarlierPins
 		var prototype unavailablePrototype
+		var catalog prefabCatalogError
+		if errors.As(err, &catalog) {
+			return catalog
+		}
 		if errors.As(err, &missing) {
 			return fmt.Errorf("restore this export's original mod files and try again")
 		}

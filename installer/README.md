@@ -351,7 +351,21 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    Open its ZIP with **File > Load Rawmap** and choose **Save As** in DOOM.
 3. **Prefabs.** The installer converts recognized mod pins in prefab JSON
    and ZIPs. Keep an earlier modded prefab's metadata beside its JSON so the
-   conversion can carry its description, tags and scripts.
+   conversion can carry its description, tags and scripts. Every earlier
+   prefab is brought to the current format, with or without its original mod
+   files. A row whose build is missing takes another build of the same mod
+   when one is here. Otherwise the installer checks the names the row listed
+   against DOOM's own files, SnapMap's and the campaign's:
+   - When DOOM provides every name, the prefab needs no mod and keeps no row
+     for it. Snapmap+ serves campaign files as stock content. The summary
+     lists these prefabs under **Uses DOOM files**.
+   - When the mod had content of its own, the prefab keeps a row that names
+     the mod and those names, with no units. The summary lists these prefabs
+     under **Missing a mod**. The Prefabs tab shows the prefab with the mod
+     marked as missing content, and Load / Place says which mod it needs.
+   Nothing a prefab places is removed in either case. A module prefab bound
+   to a prototype's external package keeps its stock content, as a map does,
+   and is listed under **Make vanilla**.
 
 Vanilla maps and prefabs, including ZIPs, retain their bytes and timestamps.
 For an older map that used an installed custom entity without embedding its mod,
@@ -359,8 +373,12 @@ the installer remembers the entity's earlier name and owning mod under
 `cache/legacy-placements.json`. This lets a later rawmap or prefab export
 recover its placed object from the converted author folder.
 
-The same policy applies to a single earlier map export. A prefab with an
-unavailable build keeps its source and can be retried when its build is restored.
+The same policy applies to a single earlier map or prefab export. A prefab
+waits in its earlier form only when DOOM's resource catalogs cannot be read,
+because its names cannot then be checked against DOOM's own files; the
+installer lists each such file with that reason, and the next run converts it.
+To convert a prefab from its original mod files after they are restored, copy
+the prefab back from the pre-1.0 backup and run the installer again.
 If two mods claimed the same
 placed entity, the installer reports the conflict and keeps the source files.
 If every room came from a missing mod, the installer reports that no room survives
