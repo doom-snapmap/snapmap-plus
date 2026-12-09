@@ -38,6 +38,8 @@ static void requests(void)
         "maps/modules/smpgrid/v1/m/1536_1024_512/1536_1024_512_wall_0.bmodel",
         "maps/modules/smpgrid/v1/c/512_768_384/512_768_384_single_surface_walls.bmodel",
         "smpgrid/v1/m/1536_1024_512/maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm",
+        "maps/modules/smpgrid/v1/m/1536_1024_512/volume_flight_2.bcm",
+        "maps/modules/smpgrid/v1/c/512_768_384/volume_flight_14.bcm",
         "maps/modules/smpgrid/v1/m/1536_1024_512/lightprobes/light_probe_1_compressed.bimage",
         "maps/modules/smpgrid/v1/m/1536_1024_512/1536_1024_512.aas_monster48",
         "maps/modules/smpgrid/v1/c/512_768_384/512_768_384.aas_monster128",
@@ -55,6 +57,8 @@ static void requests(void)
         "maps/modules/ind_dlc/ind_totally_blank_room_4x/ind_totally_blank_room_4x_wall_0.bmodel",
         "maps/modules/classic/classic_blank_room/classic_blank_room_single_surface_walls.bmodel",
         "maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm",
+        "maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm",
+        "maps/modules/classic/classic_blank_room/volume_flight_14.bcm",
         "maps/modules/ind_dlc/ind_totally_blank_room_4x/lightprobes/light_probe_1_compressed.bimage",
         "generated/maps/modules/ind_dlc/ind_totally_blank_room_4x/ind_totally_blank_room_4x.baas_monster48",
         "generated/maps/modules/classic/classic_blank_room/classic_blank_room.baas_monster128",
@@ -88,6 +92,17 @@ static void requests(void)
             assert(sh_grid_asset_canonical(bad[i], &key) == -1 && !key);
             assert(sh_grid_asset_open(bad[i],read_source,release,&r,&out,&bytes)==-1&&calls==r.calls);}}
     assert(!sh_grid_asset_open("maps/modules/classic/classic_blank_room.decl",read_source,release,&r,&out,&bytes));
+    /* A flight volume's collision is named under maps/ so the engine asks for <name>.bcm, the form claimed above.
+     * A name outside maps/ is asked for under generated/cm/, which is the engine's own cache and is never claimed:
+     * the engine then builds its default 16-unit box and every flyer spawns at the volume's origin. */
+    {sh_grid_size size={SH_GRID_MODERN,{1536,1024,512}};char alias[768],request[800];char *key=NULL;
+        assert(sh_grid_resource_name(&size,"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2",alias,sizeof alias));
+        assert(!strncmp(alias,"maps/",5)&&!strchr(alias,'.'));
+        snprintf(request,sizeof request,"%s.bcm",alias);
+        assert(!strcmp(request,"maps/modules/smpgrid/v1/m/1536_1024_512/volume_flight_2.bcm"));
+        assert(sh_grid_asset_canonical(request,&key)==1);free(key);
+        assert(!sh_grid_asset_open("generated/cm/smpgrid/v1/m/1536_1024_512/maps/modules/ind_dlc/"
+            "ind_totally_blank_room_4x/volume_flight_2.bcm",read_source,release,&r,&out,&bytes));}
 }
 /* A mod module whose unit is absent opens through a stand-in: every file the loader derives from its name is
  * the grid room's of its recorded size; its decl and catalog are not translated, and nothing else is. */
@@ -171,12 +186,28 @@ static int installed(const char *root,const char *classic,const char *modern)
                 free(data);++passed;
             }
         }
-        for(i=2;i<=(k==0?14u:7u);++i){unsigned char *data;size_t bytes;char name[768];
-            if(k==0&&i==7)continue;
-            snprintf(name,sizeof name,"smpgrid/v1/%c/%s/%s/volume_flight_%u.bcm",kinds[k],sizes[k],
-                sh_grid_stock_name(k==0?SH_GRID_CLASSIC:SH_GRID_MODERN),i);
-            if(sh_grid_asset_open(name,read_source,release,&r,&data,&bytes)!=1){printf("REFUSED %s\n",name);return 1;}
-            free(data);++passed;
+        {unsigned char *decl;size_t decl_bytes;
+            /* The generated room names each flight volume's collision as its own file and the served model is
+             * centered on the entity's origin, whose box the engine takes from the model's size alone. */
+            assert(sh_grid_asset_open(requests[0],read_source,release,&r,&decl,&decl_bytes)==1);
+            for(i=2;i<=(k==0?14u:7u);++i){unsigned char *data,*same;size_t bytes,again;char name[768],word[200];
+                float bounds[6];unsigned a;
+                if(k==0&&i==7)continue;
+                snprintf(word,sizeof word,"maps/modules/smpgrid/v1/%c/%s/volume_flight_%u\\\"",kinds[k],sizes[k],i);
+                {unsigned found=0;size_t at,len=strlen(word);
+                    for(at=0;at+len<=decl_bytes;++at)if(!memcmp(decl+at,word,len))++found;
+                    if(found!=2){printf("REFUSED %s names volume_flight_%u %u times\n",requests[0],i,found);return 1;}}
+                snprintf(name,sizeof name,"maps/modules/smpgrid/v1/%c/%s/volume_flight_%u.bcm",kinds[k],sizes[k],i);
+                if(sh_grid_asset_open(name,read_source,release,&r,&data,&bytes)!=1){printf("REFUSED %s\n",name);return 1;}
+                assert(sh_grid_bcm_bounds(data,bytes,bounds));
+                for(a=0;a<3;++a)assert(bounds[a+3]>bounds[a]&&bounds[a]+bounds[a+3]<.05f&&bounds[a]+bounds[a+3]>-.05f);
+                snprintf(name,sizeof name,"smpgrid/v1/%c/%s/%s/volume_flight_%u.bcm",kinds[k],sizes[k],
+                    sh_grid_stock_name(k==0?SH_GRID_CLASSIC:SH_GRID_MODERN),i);
+                assert(sh_grid_asset_open(name,read_source,release,&r,&same,&again)==1);
+                assert(again==bytes&&!memcmp(same,data,bytes));
+                free(same);free(data);++passed;
+            }
+            free(decl);
         }
         {unsigned agents[3]={48,96,128};
             for(i=0;i<3;i++){unsigned char *data;size_t bytes;char name[768];

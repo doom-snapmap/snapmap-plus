@@ -106,6 +106,18 @@ static int request(const char *name,sh_grid_size *size,char source[768],int *typ
     return 0;
 }
 
+/* A flight volume's clip bounds, read from the installed collision model its declaration names. */
+typedef struct clip_source {sh_grid_asset_read_fn read;sh_grid_asset_release_fn release;void *context;} clip_source;
+static int clip_bounds(void *context,const char *clip_model,float bounds[6])
+{
+    clip_source *s=(clip_source*)context;char name[768];unsigned char *bytes;size_t length=0;int n,ok;
+    n=snprintf(name,sizeof name,"%s.bcm",clip_model);if(n<0||(size_t)n>=sizeof name)return 0;
+    bytes=s->read(s->context,name,&length);
+    ok=bytes&&sh_grid_bcm_bounds(bytes,length,bounds);
+    if(bytes)s->release(s->context,bytes);
+    return ok;
+}
+
 static sh_grid_standin_fn g_standin;
 void sh_grid_asset_set_standins(sh_grid_standin_fn fn){g_standin=fn;}
 
@@ -196,7 +208,9 @@ int sh_grid_asset_open(const char *name,sh_grid_asset_read_fn read,
     input=read(context,source,&bytes);
     if(!input||!bytes||bytes>GRID_ASSET_LIMIT)goto done;
     if(type==ASSET_MODULE||type==ASSET_INFO){
-        result=(unsigned char*)sh_grid_decl(&size,(const char*)input,bytes,type==ASSET_INFO,&result_bytes);
+        clip_source clips={read,release,context};
+        result=(unsigned char*)sh_grid_decl(&size,(const char*)input,bytes,type==ASSET_INFO,clip_bounds,&clips,
+                                            &result_bytes);
         ok=result!=NULL;
     }else if(type==ASSET_NAV){
         char error[192];sh_aas *aas=sh_aas_parse(input,bytes,error,sizeof error);
@@ -209,9 +223,11 @@ int sh_grid_asset_open(const char *name,sh_grid_asset_read_fn read,
     }else{
         if(!sh_grid_warp_init(&size,&warp))goto done;
         if(strstr(source,"/volume_flight_")){
+            float clip[6];
             snprintf(module,sizeof module,"%s.decl",sh_grid_stock_name(size.kind));
             decl=read(context,module,&decl_bytes);
-            if(!decl||!sh_grid_flight_warp(&size,(const char*)decl,decl_bytes,source,&warp))goto done;
+            if(!decl||!sh_grid_bcm_bounds(input,bytes,clip)||
+               !sh_grid_flight_warp(&size,(const char*)decl,decl_bytes,source,clip,&warp))goto done;
         }
         result=(unsigned char*)malloc(bytes);if(!result)goto done;
         ok=bytes>=4&&!memcmp(input,"BCM8",4)?sh_grid_bcm(&warp,input,bytes,result):

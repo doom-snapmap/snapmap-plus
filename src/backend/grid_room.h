@@ -48,12 +48,24 @@ void sh_grid_point(const sh_grid_warp *warp, const float source[3], float target
 void sh_grid_affine(const sh_grid_warp *warp, unsigned axis, float value,
                     float *scale, float *shift);
 
+/* The engine boxes a flight volume as its entity origin plus and minus half the size of its clip bounds (min xyz,
+ * max xyz): the clip model's own offset is unused. It moves a flyer into the nearest box as it spawns and flies only
+ * where boxes overlap. This maps that box into the resized room: each face follows the room warp, except that a
+ * face in the outer quarter of the stock room keeps at most its stock distance from the wall, so the clearance to
+ * the shell does not grow with the room. `center` is the origin the resized entity takes and `local` (optional)
+ * carries the clip model linearly onto the new box about it, so the engine rebuilds exactly that box. Fails on
+ * non-finite input or a box that is empty before or after. */
+int sh_grid_flight_box(const sh_grid_warp *room, const float origin[3], const float clip_bounds[6],
+                       float center[3], sh_grid_warp *local);
+
 /* Pure buffer transforms; the caller owns two disjoint buffers and the equal-sized output is unusable on failure.
  * Reads are bounded; unknown formats and layouts are refused. */
 int sh_grid_bmodel(const sh_grid_warp *warp, const unsigned char *source,
                     size_t length, unsigned char *target);
 int sh_grid_bcm(const sh_grid_warp *warp, const unsigned char *source,
                 size_t length, unsigned char *target);
+/* The collision model's own bounds (min xyz, max xyz), which a clip model built from it reports. */
+int sh_grid_bcm_bounds(const unsigned char *source, size_t length, float bounds[6]);
 
 /* Built-in light policy for resize and map load: X and Y scale by size/stock and Z by interior height (modern
  * height-48 over 3344, classic height over 2048); origin scales about the room pivot (modern Y=1280); radius and

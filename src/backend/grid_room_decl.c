@@ -227,7 +227,8 @@ int sh_grid_resource_name(const sh_grid_size *size,const char *source,char *out,
         }else if(strcmp(ext,".bmodel")&&strcmp(ext,".bcm")&&strcmp(ext,".lwo"))return 0;}
     if(!owned_resource(size->kind,source,stock))return 0;
     if(strstr(source,"..")||strchr(source,'\\')||source[0]=='/'||strchr(source,':'))return 0;
-    n=snprintf(out,capacity,"smpgrid/%s/%s",name+strlen("maps/modules/smpgrid/"),source);
+    if(!strrchr(source,'.'))n=snprintf(out,capacity,"%s%s",name,source+strlen(stock));
+    else n=snprintf(out,capacity,"smpgrid/%s/%s",name+strlen("maps/modules/smpgrid/"),source);
     if(n<0||(size_t)n>=capacity){out[0]=0;return 0;}return 1;
 }
 static int aliases(node *root,const sh_grid_size *size)
@@ -286,7 +287,17 @@ static int light_target(node *edit,const char *kind,const sh_grid_warp *w,sh_gri
     out->visible_range*=scale;out->shadow_range*=scale;
     return 1;
 }
-static int entity(node *entry,const sh_grid_warp *w)
+/* The flight volume's installed origin and the collision model it names; a rotated volume would need its own
+ * change of basis and no stock one is. */
+static char *flight_volume(node *edit,const sh_grid_size *size,float origin[3])
+{
+    node *name=member(member(edit,"clipModelInfo"),"clipModelName");
+    char *clip=unquote(name?name->value:NULL),alias[768];
+    if(clip&&!member(edit,"spawnOrientation")&&vec(edit,"spawnPosition",origin)&&
+       !strrchr(clip,'.')&&sh_grid_resource_name(size,clip,alias,sizeof alias))return clip;
+    free(clip);return NULL;
+}
+static int entity(node *entry,const sh_grid_warp *w,sh_grid_clip_bounds_fn clip_bounds,void *context)
 {
     node *text=member(entry,"text"),*root=NULL,*edit,*inherit;
     char *decoded=NULL,*kind=NULL,*encoded=NULL;buffer output={0};int ok=0;
@@ -299,6 +310,11 @@ static int entity(node *entry,const sh_grid_warp *w)
            (t.has_radius&&!set_vec(edit,"lightRadius",t.radius))||!set_vec(edit,"lightCenter",t.center)||
            (t.has_visible&&!set_number(edit,"maxVisibleRange",t.visible_range))||
            (t.has_shadow&&!set_number(edit,"maxShadowVisibleRange",t.shadow_range)))goto done;
+    }else if(!strcmp(kind,"volume/flight")){
+        float bounds[6];char *clip=flight_volume(edit,&w->size,p);
+        int placed=clip&&clip_bounds&&clip_bounds(context,clip,bounds)&&sh_grid_flight_box(w,p,bounds,np,NULL)&&
+            set_vec(edit,"spawnPosition",np);
+        free(clip);if(!placed)goto done;
     }else if(member(edit,"spawnPosition")){
         if(!vec(edit,"spawnPosition",p))goto done;
         sh_grid_point(w,p,np);if(!set_vec(edit,"spawnPosition",np))goto done;
@@ -309,7 +325,7 @@ done:free(decoded);free(kind);free(encoded);free(output.s);dispose(root);return 
 }
 
 char *sh_grid_decl(const sh_grid_size *size,const char *source,size_t length,
-                   int module_info,size_t *out_length)
+                   int module_info,sh_grid_clip_bounds_fn clip_bounds,void *context,size_t *out_length)
 {
     sh_grid_warp w;node *root=NULL,*edit,*module,*list,*n;buffer output={0};
     char name[112],map[120];
@@ -334,7 +350,8 @@ char *sh_grid_decl(const sh_grid_size *size,const char *source,size_t length,
         list=member(module,"portals");if(!list)goto failed;
         for(n=list->children;n;n=n->next)if(!strncmp(n->key,"item[",5)&&!transform_bounds(member(n,"bounds"),&w))goto failed;
         list=member(module,"entities");if(!list)goto failed;
-        for(n=list->children;n;n=n->next)if(!strncmp(n->key,"item[",5)&&!entity(n,&w))goto failed;
+        for(n=list->children;n;n=n->next)
+            if(!strncmp(n->key,"item[",5)&&!entity(n,&w,clip_bounds,context))goto failed;
     }
     if(!emit(&output,root)||output.failed)goto failed;
     dispose(root);if(out_length)*out_length=output.n;return output.s;
@@ -377,12 +394,12 @@ int sh_grid_decl_light_values(const char *source,size_t length,sh_grid_builtin_l
 #endif
 
 int sh_grid_flight_warp(const sh_grid_size *size,const char *source,size_t length,
-                         const char *resource,sh_grid_warp *out)
+                         const char *resource,const float clip_bounds[6],sh_grid_warp *out)
 {
     node *root=NULL,*module,*list,*n;sh_grid_warp w,result;
-    char identity[768];const char *ext;size_t len;unsigned matches=0,a,k;int ok=0;
+    char identity[768];const char *ext;size_t len;unsigned matches=0;int ok=0;
     memset(&result,0,sizeof result);
-    if(!resource||!out||!sh_grid_warp_init(size,&w))return 0;
+    if(!resource||!clip_bounds||!out||!sh_grid_warp_init(size,&w))return 0;
     len=strlen(resource);ext=strrchr(resource,'.');
     if(ext){if(strcmp(ext,".bcm")&&strcmp(ext,".bmodel"))return 0;len=(size_t)(ext-resource);}
     if(!len||len>=sizeof identity)return 0;
@@ -393,7 +410,7 @@ int sh_grid_flight_warp(const sh_grid_size *size,const char *source,size_t lengt
     list=member(module,"entities");if(!list)goto done;
     for(n=list->children;n;n=n->next)if(!strncmp(n->key,"item[",5)){
         node *t=member(n,"text"),*entity_root=NULL,*edit,*name;
-        char *decoded=NULL,*path=NULL,*kind=NULL;float p[3],q[3];int valid=0;
+        char *decoded=NULL,*path=NULL,*kind=NULL;float p[3],q[3];int valid=0;char *clip;
         if(!t||!t->value||!strstr(t->value,"volume/flight"))continue;
         decoded=unquote(t->value);if(!decoded)goto done;
         entity_root=parse(decoded,strlen(decoded));free(decoded);
@@ -402,15 +419,9 @@ int sh_grid_flight_warp(const sh_grid_size *size,const char *source,size_t lengt
         name=member(member(edit,"clipModelInfo"),"clipModelName");
         path=unquote(name?name->value:NULL);
         if(kind&&path&&!strcmp(kind,"volume/flight")&&!strcmp(path,identity)){
-            /* Every stock owner omits rotation; a rotated resource would need its own change of basis. */
-            if(!member(edit,"spawnOrientation")&&vec(edit,"spawnPosition",p)){
-                sh_grid_point(&w,p,q);result=w;
-                for(a=0;a<3;++a)for(k=0;k<w.axis[a].count;++k){
-                    result.axis[a].source[k]-=p[a];result.axis[a].target[k]-=q[a];
-                }
-                valid=1;
-            }
-            ++matches;
+            clip=flight_volume(edit,size,p);
+            valid=clip&&sh_grid_flight_box(&w,p,clip_bounds,q,&result);
+            free(clip);++matches;
         }else valid=1;
         free(kind);free(path);dispose(entity_root);
         if(!valid||matches>1)goto done;

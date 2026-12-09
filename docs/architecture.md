@@ -318,6 +318,23 @@ without that type do not request a model. The native material uses world-space
 grid coordinates and animated brightness, so its apparent intensity can vary
 while the model remains visible. The resize path preserves these native rules.
 
+Flying demons depend on the room's `volume/flight` entities. The engine boxes
+each one as the entity origin plus and minus half the size of its collision
+model's bounds, ignoring the model's own offset. It moves a flyer into the
+nearest box as it spawns, and it connects only boxes that overlap. The engine
+appends `.bcm` to a collision name itself only when the name starts with
+`maps/`; any other name is looked up under `generated/cm/`, which is not
+served, and the volume silently becomes a 16-unit box at its origin. A resized
+room therefore names each flight collision as its own
+`maps/modules/smpgrid/v1/<kind>/<dims>/volume_flight_<n>`, served from the
+installed model. `sh_grid_flight_box` places the box: every face follows the
+room warp, except that a face in the outer quarter of the stock room keeps at
+most its stock distance from the wall, so the flyers' clearance to the shell
+does not grow with the room. The entity origin is the center of that box and
+the served model is carried linearly onto it, centered. Overlaps between boxes
+are preserved at every size. A module whose flight bounds cannot be read is
+refused rather than given a wrong box.
+
 Reload has a separate palette membership probe; it now shares the variant lookup
 so saved rooms reach instance conversion. Cold construction can run before editor
 activation once the stock palette and native main-thread heap are available.

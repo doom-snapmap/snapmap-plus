@@ -176,6 +176,51 @@ void sh_grid_point(const sh_grid_warp *warp, const float source[3], float target
     for (i = 0; i < 3; ++i) target[i] = sh_grid_coordinate(warp, i, source[i]);
 }
 
+/* A flight box face follows the room warp, except that a face in the outer quarter of the stock room is never
+ * farther from its wall than it is in the stock room: the gap is the flyers' clearance, which does not grow with
+ * the room. The map is monotonic, so boxes that overlap in the stock room still overlap. */
+static float flight_face(const sh_grid_warp *room, unsigned axis, float value)
+{
+    const sh_grid_axis *a = &room->axis[axis];
+    float low = a->source[0], high = a->source[a->count-1], band = (high - low) * .25f;
+    float warped = sh_grid_coordinate(room, axis, value);
+    if (high - value < band) return fmaxf(warped, a->target[a->count-1] - (high - value));
+    if (value - low < band) return fminf(warped, a->target[0] + (value - low));
+    return warped;
+}
+
+int sh_grid_flight_box(const sh_grid_warp *room, const float origin[3], const float clip_bounds[6],
+                       float center[3], sh_grid_warp *local)
+{
+    float c[3], extent[3];
+    unsigned a;
+    if (!room || !origin || !clip_bounds || !center) return 0;
+    for (a = 0; a < 3; ++a) {
+        float half = (clip_bounds[a+3] - clip_bounds[a]) * .5f, lo, hi;
+        if (!isfinite(origin[a]) || !isfinite(clip_bounds[a]) || !isfinite(clip_bounds[a+3]) || !(half > 0)) return 0;
+        if (room->axis[a].count < 2) return 0;
+        lo = flight_face(room, a, origin[a] - half);
+        hi = flight_face(room, a, origin[a] + half);
+        if (!isfinite(lo) || !isfinite(hi) || !(hi > lo)) return 0;
+        c[a] = (lo + hi) * .5f;
+        extent[a] = (hi - lo) * .5f;
+    }
+    if (local) {
+        /* The engine reads only the size of the clip bounds, so the model is carried linearly onto the new box,
+         * centered on the entity's origin. */
+        *local = *room;
+        for (a = 0; a < 3; ++a) {
+            sh_grid_axis *axis = &local->axis[a];
+            memset(axis, 0, sizeof *axis);
+            axis->count = 2;
+            axis->source[0] = clip_bounds[a]; axis->source[1] = clip_bounds[a+3];
+            axis->target[0] = -extent[a]; axis->target[1] = extent[a];
+        }
+    }
+    memcpy(center, c, sizeof c);
+    return 1;
+}
+
 float sh_grid_light_range_scale(const sh_grid_size *size)
 {
     sh_grid_size stock;float scale=1;unsigned axis;

@@ -188,7 +188,7 @@ static void light_convergence(void)
         sh_grid_builtin_light resize[16], loaded[16]; size_t n=0, m=0, bytes; char *variant;
         assert(sh_grid_decl_lights(&sizes[i],light_module,strlen(light_module),resize,16,&n));
         assert(n==4); /* probe, two static points, dynamic point; cover ignored */
-        variant=sh_grid_decl(&sizes[i],light_module,strlen(light_module),0,&bytes);
+        variant=sh_grid_decl(&sizes[i],light_module,strlen(light_module),0,NULL,NULL,&bytes);
         assert(variant);
         assert(sh_grid_decl_light_values(variant,bytes,loaded,16,&m)&&m==n);
         for (k=0;k<n;++k) {
@@ -206,6 +206,274 @@ static void light_convergence(void)
             near_rel(t->radius[0],2500.f*sizes[i].xyz[1]/5120); near_rel(t->radius[1],2900.f*sizes[i].xyz[0]/5120);}
         free(variant);
     }
+}
+
+/* Flight volumes. The engine boxes a volume/flight entity as its origin plus and minus half its clip bounds' size,
+ * moves a flyer to the nearest box as it spawns, and flies only where boxes overlap. The layouts are the installed
+ * rooms' (origin, half extents); no game bytes are stored. A resized box follows the room warp, and a face near
+ * the shell keeps the smaller of its stock and its warped distance from the wall. */
+typedef struct flight { float origin[3], half[3]; } flight;
+static const flight modern_flight[] = {
+    {{1208,104,1644},{1224,1192,1556}}, {{-1208,104,1644},{1224,1192,1556}},
+    {{1208,2456,1644},{1224,1192,1556}}, {{-1208,2456,1644},{1224,1192,1556}},
+    {{0,3744,96},{8,128,8}}, {{0,-1184,96},{8,128,8}}
+};
+static const flight classic_flight[] = {
+    {{536,536,1472},{552,552,480}}, {{-536,536,1472},{552,552,480}},
+    {{-536,-536,1472},{552,552,480}}, {{536,-536,1472},{552,552,480}},
+    {{536,536,556},{552,552,468}}, {{-536,536,556},{552,552,468}},
+    {{-536,-536,556},{552,552,468}}, {{536,-536,556},{552,552,468}},
+    {{0,1184,96},{8,128,8}}, {{0,-1184,96},{8,128,8}}, {{1184,0,96},{128,8,8}}, {{-1184,0,96},{128,8,8}}
+};
+static int flight_near(float a, float b) { return fabsf(a-b) <= .02f + 6e-6f*fmaxf(fabsf(a),fabsf(b)); }
+/* Where a stock face belongs in the resized room, from the shell's own planes. */
+static float flight_expect(const sh_grid_warp *w, unsigned a, float v)
+{
+    const sh_grid_axis *x=&w->axis[a]; float low=x->source[0], high=x->source[x->count-1];
+    float new_low=x->target[0], new_high=x->target[x->count-1], warped=sh_grid_coordinate(w,a,v);
+    float gap=fminf(high-v,v-low), wall=high-v<v-low?new_high:new_low, side=high-v<v-low?-1.f:1.f, warped_gap;
+    if (gap >= (high-low)*.25f) return warped;                    /* the room's middle: the room warp */
+    warped_gap=(warped-wall)*side;
+    return wall+side*fminf(gap,warped_gap);                       /* the shell: never farther than in the stock room */
+}
+/* The box the engine builds: the resized entity's origin and half the size of the warped clip model's bounds. */
+static void engine_box(const sh_grid_warp *room, const flight *f, const float offset[3], float lo[3], float hi[3])
+{
+    unsigned char src[69]={0}, out[69]; float bounds[6], center[3], warped[6]; sh_grid_warp local; unsigned a;
+    for (a=0;a<3;++a) { bounds[a]=offset[a]-f->half[a]; bounds[a+3]=offset[a]+f->half[a]; }
+    assert(sh_grid_flight_box(room,f->origin,bounds,center,&local));
+    memcpy(src,"BCM8",4); memcpy(src+65,"BCM8",4);
+    for (a=0;a<6;++a) putf(src+25+a*4,bounds[a]);
+    assert(sh_grid_bcm_bounds(src,sizeof src,warped) && !memcmp(warped,bounds,sizeof bounds));
+    assert(sh_grid_bcm(&local,src,sizeof src,out) && sh_grid_bcm_bounds(out,sizeof out,warped));
+    for (a=0;a<3;++a) {
+        float half=(warped[a+3]-warped[a])*.5f;
+        /* The clip model stays centered on its origin, so no part of the box depends on the offset the engine drops. */
+        assert(flight_near(warped[a]+warped[a+3],0));
+        lo[a]=center[a]-half; hi[a]=center[a]+half;
+    }
+}
+static void flight_layout(sh_grid_kind kind, const flight *volumes, unsigned count,
+                          const sh_grid_size *sizes, unsigned size_count)
+{
+    static const float offsets[2][3] = {{0,0,0},{37,-21,5}};
+    sh_grid_size stock; unsigned s, i, j, a, o;
+    assert(sh_grid_default(kind,&stock));
+    for (s=0;s<size_count;++s) {
+        sh_grid_warp w; float lo[16][3], hi[16][3], reach_lo[3], reach_hi[3];
+        assert(count<=16 && sizes[s].kind==kind && sh_grid_warp_init(&sizes[s],&w));
+        for (i=0;i<count;++i) for (o=0;o<2;++o) {
+            float l[3], h[3];
+            engine_box(&w,&volumes[i],offsets[o],l,h);
+            for (a=0;a<3;++a) {
+                float stock_lo=volumes[i].origin[a]-volumes[i].half[a], stock_hi=volumes[i].origin[a]+volumes[i].half[a];
+                float wall_lo=w.axis[a].source[0], wall_hi=w.axis[a].source[w.axis[a].count-1];
+                float new_lo=w.axis[a].target[0], new_hi=w.axis[a].target[w.axis[a].count-1];
+                assert(flight_near(l[a],flight_expect(&w,a,stock_lo)) && flight_near(h[a],flight_expect(&w,a,stock_hi)));
+                assert(h[a]>l[a]);
+                /* A face only ever moves toward the wall it is near, never into the room. */
+                if (wall_hi-stock_hi < 256) assert(h[a] >= sh_grid_coordinate(&w,a,stock_hi)-.02f-6e-6f*fabsf(h[a]));
+                if (stock_lo-wall_lo < 256) assert(l[a] <= sh_grid_coordinate(&w,a,stock_lo)+.02f+6e-6f*fabsf(l[a]));
+                /* A larger room leaves a flyer its stock clearance from the shell, and no more. */
+                if (sizes[s].xyz[a] >= stock.xyz[a]) {
+                    if (wall_hi-stock_hi < 256) assert(flight_near(new_hi-h[a],wall_hi-stock_hi));
+                    if (stock_lo-wall_lo < 256) assert(flight_near(l[a]-new_lo,stock_lo-wall_lo));
+                }
+                /* A smaller room never leaves more than the stock clearance. */
+                if (wall_hi-stock_hi < 256) assert(new_hi-h[a] <= wall_hi-stock_hi+.02f);
+                if (stock_lo-wall_lo < 256) assert(l[a]-new_lo <= stock_lo-wall_lo+.02f);
+                /* Inside the shell; a doorway volume reaches its stock 32 units into the opening. */
+                assert(l[a] >= w.axis[a].target[0]-32.05f && h[a] <= w.axis[a].target[w.axis[a].count-1]+32.05f);
+                if (!memcmp(sizes[s].xyz,stock.xyz,sizeof stock.xyz)) {
+                    assert(flight_near(l[a],volumes[i].origin[a]-volumes[i].half[a]));
+                    assert(flight_near(h[a],volumes[i].origin[a]+volumes[i].half[a]));
+                }
+            }
+            if (!o) { memcpy(lo[i],l,sizeof l); memcpy(hi[i],h,sizeof h); }
+            else for (a=0;a<3;++a) assert(flight_near(l[a],lo[i][a]) && flight_near(h[a],hi[i][a]));
+        }
+        for (i=0;i<count;++i) {
+            /* A flyer placed where the room warp carries a point of a stock volume is inside a volume: it spawns
+             * where it was placed. */
+            unsigned n;
+            for (n=0;n<125;++n) {
+                float p[3]; unsigned inside=0, v;
+                for (a=0;a<3;++a) {
+                    float t=(float)((n/(a==0?1:a==1?5:25))%5)/4;
+                    p[a]=sh_grid_coordinate(&w,a,volumes[i].origin[a]+(2*t-1)*volumes[i].half[a]);
+                }
+                for (v=0;v<count&&!inside;++v) {
+                    float lv[3], hv[3]; const float zero[3]={0,0,0};
+                    engine_box(&w,&volumes[v],zero,lv,hv);
+                    inside=1;
+                    for (a=0;a<3;++a)
+                        if (p[a] < lv[a]-.05f-6e-6f*fabsf(p[a]) || p[a] > hv[a]+.05f+6e-6f*fabsf(p[a])) inside=0;
+                }
+                assert(inside);
+            }
+            /* Volumes that overlap in the stock room still overlap: the flight graph keeps every connection. */
+            for (j=i+1;j<count;++j) {
+                unsigned stock_overlap=1, overlap=1;
+                for (a=0;a<3;++a) {
+                    if (fminf(volumes[i].origin[a]+volumes[i].half[a],volumes[j].origin[a]+volumes[j].half[a]) <=
+                        fmaxf(volumes[i].origin[a]-volumes[i].half[a],volumes[j].origin[a]-volumes[j].half[a])) stock_overlap=0;
+                    if (fminf(hi[i][a],hi[j][a]) <= fmaxf(lo[i][a],lo[j][a])) overlap=0;
+                }
+                assert(stock_overlap==overlap);
+            }
+        }
+        /* Together the volumes follow the room: at stock size or larger they reach as near the shell as the stock
+         * volumes do, whatever the room's size. */
+        for (a=0;a<3;++a) {
+            float stock_lo=volumes[0].origin[a]-volumes[0].half[a], stock_hi=volumes[0].origin[a]+volumes[0].half[a];
+            reach_lo[a]=lo[0][a]; reach_hi[a]=hi[0][a];
+            for (i=1;i<count;++i) {
+                reach_lo[a]=fminf(reach_lo[a],lo[i][a]); reach_hi[a]=fmaxf(reach_hi[a],hi[i][a]);
+                stock_lo=fminf(stock_lo,volumes[i].origin[a]-volumes[i].half[a]);
+                stock_hi=fmaxf(stock_hi,volumes[i].origin[a]+volumes[i].half[a]);
+            }
+            if (sizes[s].xyz[a] >= stock.xyz[a])
+                assert(flight_near(reach_hi[a]-reach_lo[a],(float)sizes[s].xyz[a]-((float)stock.xyz[a]-(stock_hi-stock_lo))));
+        }
+    }
+}
+
+static const char flight_module[] =
+    "{edit={module={name=\"modules/ind_dlc/ind_totally_blank_room_4x.map\";"
+    "bounds={b={b[0]={x=-2560;y=-1280;z=0;}b[1]={x=2560;y=3840;z=3392;}}}"
+    "portals={num=0;}entities={num=3;"
+    "item[0]={name=\"volume_flight_2\";text=\"{inherit=\\\"volume/flight\\\";edit={spawnPosition={x=1208;y=104;z=1644;}"
+        "renderModelInfo={model=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2\\\";}"
+        "clipModelInfo={clipModelName=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2\\\";}}}\";}"
+    "item[1]={name=\"volume_flight_3\";text=\"{inherit=\\\"volume/flight\\\";edit={spawnPosition={y=3744;z=96;}"
+        "renderModelInfo={model=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_3\\\";}"
+        "clipModelInfo={clipModelName=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_3\\\";}}}\";}"
+    "item[2]={name=\"cover\";text=\"{inherit=\\\"info/cover\\\";edit={spawnPosition={x=-1024;}}}\";}"
+    "}}}}";
+typedef struct flight_clips { unsigned calls; int fail; } flight_clips;
+static int flight_clip(void *context, const char *clip_model, float bounds[6])
+{
+    flight_clips *c=(flight_clips*)context; const flight *f; unsigned a;
+    ++c->calls;
+    if (c->fail) return 0;
+    if (!strcmp(clip_model,"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2")) f=&modern_flight[0];
+    else if (!strcmp(clip_model,"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_3")) f=&modern_flight[4];
+    else return 0;
+    for (a=0;a<3;++a) { bounds[a]=-f->half[a]; bounds[a+3]=f->half[a]; }
+    return 1;
+}
+/* The three numbers of the spawnPosition that follows `from` in a generated declaration, in any member order. */
+static const char *spawn_position(const char *from, float v[3])
+{
+    static const char axes[] = "xyz"; unsigned a;
+    const char *block=strstr(from,"spawnPosition"), *close; assert(block);
+    close=strchr(block,'}'); assert(close);
+    for (a=0;a<3;++a) {
+        const char *p=block; char *end;
+        for (;;) { p=memchr(p,axes[a],(size_t)(close-p)); assert(p); ++p; while (*p==' ') ++p; if (*p=='=') break; }
+        v[a]=(float)strtod(p+1,&end); assert(end!=p+1 && end<=close);
+    }
+    return close;
+}
+static unsigned occurrences(const char *text, const char *word)
+{ unsigned n=0; for (text=strstr(text,word);text;text=strstr(text+1,word)) ++n; return n; }
+static void flight_declaration(void)
+{
+    const sh_grid_size sizes[] = {
+        {SH_GRID_MODERN,{5120,5120,3392}}, {SH_GRID_MODERN,{15360,15360,10176}},
+        {SH_GRID_MODERN,{864,272,432}}, {SH_GRID_MODERN,{2048,9000,700}}
+    };
+    const char *stock="maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_";
+    unsigned i, a, k;
+    for (i=0;i<sizeof sizes/sizeof sizes[0];++i) {
+        flight_clips clips={0,0}; size_t bytes; sh_grid_warp w; const char *at; char room[100], name[200];
+        char *variant=sh_grid_decl(&sizes[i],flight_module,strlen(flight_module),0,flight_clip,&clips,&bytes);
+        assert(variant && clips.calls==2 && sh_grid_warp_init(&sizes[i],&w) && sh_grid_name(&sizes[i],room,sizeof room));
+        /* Both names of a volume are the room's own, under maps/, so the engine opens <name>.bcm itself; the
+         * installed name and the dimension-prefixed alias the engine would look for under generated/cm/ are gone. */
+        snprintf(name,sizeof name,"smpgrid/%s/maps/",room+strlen("maps/modules/smpgrid/"));
+        assert(!strstr(variant,stock) && !strstr(variant,name));
+        for (k=2;k<=3;++k) {
+            snprintf(name,sizeof name,"\\\"%s/volume_flight_%u\\\"",room,k);
+            assert(occurrences(variant,name)==2);
+        }
+        at=variant;
+        for (k=0;k<2;++k) {
+            const flight *f=&modern_flight[k?4:0]; float bounds[6], center[3], got[3], shifted[3];
+            sh_grid_warp local, served;
+            for (a=0;a<3;++a) { bounds[a]=-f->half[a]; bounds[a+3]=f->half[a]; }
+            assert(sh_grid_flight_box(&w,f->origin,bounds,center,&local));
+            at=spawn_position(at,got);
+            for (a=0;a<3;++a) assert(flight_near(got[a],center[a]));
+            /* The served collision model is warped about the same origin. */
+            snprintf(name,sizeof name,"%s%u.bcm",stock,k+2);
+            assert(sh_grid_flight_warp(&sizes[i],flight_module,strlen(flight_module),name,bounds,&served));
+            assert(!memcmp(&served,&local,sizeof local));
+            /* An off-center box straddling a knot is why the origin is not the warped stock origin. */
+            sh_grid_point(&w,f->origin,shifted);
+            if (i==1&&!k) assert(fabsf(shifted[0]-center[0])>300 && fabsf(shifted[2]-center[2])>200);
+            if (!i) for (a=0;a<3;++a) assert(flight_near(center[a],f->origin[a]));
+        }
+        /* Every other entity keeps the point warp. */
+        {float cover[3]; spawn_position(at,cover); assert(flight_near(cover[0],sh_grid_coordinate(&w,0,-1024)));}
+        free(variant);
+    }
+    {flight_clips clips={0,0}; size_t bytes; char *text, *bad, *p; char alias[768]; float bounds[6]={-8,-8,-8,8,8,8};
+        sh_grid_warp local;
+        /* A volume whose box cannot be read fails the room rather than leaving a wrong box. */
+        assert(!sh_grid_decl(&sizes[1],flight_module,strlen(flight_module),0,NULL,NULL,&bytes));
+        clips.fail=1;
+        assert(!sh_grid_decl(&sizes[1],flight_module,strlen(flight_module),0,flight_clip,&clips,&bytes));
+        clips.fail=0;
+        /* A rotated volume and one naming another module's collision are refused. */
+        bad=(char*)malloc(sizeof flight_module+64); assert(bad);
+        p=strstr(flight_module,"renderModelInfo"); assert(p);
+        memcpy(bad,flight_module,(size_t)(p-flight_module));
+        strcpy(bad+(p-flight_module),"spawnOrientation={mat={mat[0]={x=0;y=1;}mat[1]={x=-1;y=0;}}}");
+        strcat(bad,p);
+        assert(!sh_grid_decl(&sizes[1],bad,strlen(bad),0,flight_clip,&clips,&bytes));
+        assert(!sh_grid_flight_warp(&sizes[1],bad,strlen(bad),
+            "maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm",bounds,&local));
+        strcpy(bad,flight_module); p=strstr(bad,"ind_totally_blank_room_4x/volume_flight_2\\\";}}}"); assert(p);
+        memcpy(p,"ind_totally_blank_room_9x",25);
+        assert(!sh_grid_decl(&sizes[1],bad,strlen(bad),0,flight_clip,&clips,&bytes));
+        free(bad);
+        /* The module catalog has no entities and needs no reader. */
+        text=sh_grid_decl(&sizes[1],light_module,strlen(light_module),0,NULL,NULL,&bytes); assert(text); free(text);
+        assert(sh_grid_resource_name(&sizes[1],"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2",alias,sizeof alias));
+        assert(!strcmp(alias,"maps/modules/smpgrid/v1/m/15360_15360_10176/volume_flight_2"));
+        assert(sh_grid_resource_name(&sizes[1],"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm",alias,sizeof alias));
+        assert(!strcmp(alias,"smpgrid/v1/m/15360_15360_10176/maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm"));
+        assert(!sh_grid_resource_name(&sizes[1],"maps/modules/ind_dlc/other_room/volume_flight_2",alias,sizeof alias));
+        assert(!sh_grid_resource_name(&sizes[1],"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_x",alias,sizeof alias));
+    }
+}
+static void flight_volumes(void)
+{
+    sh_grid_size modern[9] = {
+        {SH_GRID_MODERN,{5120,5120,3392}}, {SH_GRID_MODERN,{15360,15360,10176}},
+        {SH_GRID_MODERN,{12800,5120,3392}}, {SH_GRID_MODERN,{5120,12800,3392}}, {SH_GRID_MODERN,{5120,5120,9000}},
+        {SH_GRID_MODERN,{864,272,432}}, {SH_GRID_MODERN,{2048,1536,1024}}, {SH_GRID_MODERN,{1536,9000,700}}
+    };
+    sh_grid_size classic[8] = {
+        {SH_GRID_CLASSIC,{2560,2560,2048}}, {SH_GRID_CLASSIC,{7680,7680,6144}},
+        {SH_GRID_CLASSIC,{6000,2560,2048}}, {SH_GRID_CLASSIC,{2560,6000,2048}}, {SH_GRID_CLASSIC,{2560,2560,6000}},
+        {SH_GRID_CLASSIC,{416,416,304}}, {SH_GRID_CLASSIC,{512,768,384}}
+    };
+    float bounds[6]={-8,-8,-8,8,8,8}, origin[3]={0,0,96}, center[3]; sh_grid_warp w;
+    assert(sh_grid_maximum(SH_GRID_MODERN,&modern[8]) && sh_grid_maximum(SH_GRID_CLASSIC,&classic[7]));
+    flight_layout(SH_GRID_MODERN,modern_flight,sizeof modern_flight/sizeof modern_flight[0],modern,9);
+    flight_layout(SH_GRID_CLASSIC,classic_flight,sizeof classic_flight/sizeof classic_flight[0],classic,8);
+    assert(sh_grid_warp_init(&modern[1],&w));
+    assert(sh_grid_flight_box(&w,origin,bounds,center,NULL));
+    bounds[3]=-8; assert(!sh_grid_flight_box(&w,origin,bounds,center,NULL));           /* empty box */
+    bounds[3]=8; origin[1]=NAN; assert(!sh_grid_flight_box(&w,origin,bounds,center,NULL));
+    origin[1]=0; assert(!sh_grid_flight_box(NULL,origin,bounds,center,NULL));
+    {unsigned char src[69]={0}; float read[6];
+        memcpy(src,"BCM8",4); putf(src+25,1); assert(!sh_grid_bcm_bounds(src,69,read));  /* min above max */
+        putf(src+25,-1); assert(sh_grid_bcm_bounds(src,69,read) && !sh_grid_bcm_bounds(src,68,read));
+        src[0]='X'; assert(!sh_grid_bcm_bounds(src,69,read));}
+    flight_declaration();
 }
 
 static void buffers(void)
@@ -234,8 +502,18 @@ static void buffers(void)
     src[56]=1;assert(!sh_grid_bcm(&w,src,69,out));
 }
 
+/* A flight volume's clip bounds from the extraction the module declaration was read from. */
+static int extracted_clip(void *context, const char *clip_model, float bounds[6])
+{
+    char path[2048]; unsigned char bytes[69]; FILE *f; int ok;
+    if (snprintf(path,sizeof path,"%s/%s.bcm",(const char*)context,clip_model) >= (int)sizeof path) return 0;
+    f=fopen(path,"rb"); if(!f) return 0;
+    ok=fread(bytes,1,sizeof bytes,f)==sizeof bytes && sh_grid_bcm_bounds(bytes,sizeof bytes,bounds);
+    fclose(f); return ok;
+}
 /* Optional read-only test against a player's extracted file, never a fixture
- * stored in the product. Exit nonzero for an unhandled format or deformation. */
+ * stored in the product. Exit nonzero for an unhandled format or deformation. A module declaration is read
+ * from <root>/maps/modules/..., beside the collision models its flight volumes name. */
 static int asset(const char *path, const char *kind)
 {
     FILE *f=fopen(path,"rb");long length;unsigned char *s,*d;int ok;
@@ -249,7 +527,9 @@ static int asset(const char *path, const char *kind)
     ok=fread(s,1,(size_t)length,f)==(size_t)length;fclose(f);
     if(ok){assert(sh_grid_warp_init(&size,&w));
         if(length>0&&s[0]=='{'){
-            size_t bytes;char *text=sh_grid_decl(&size,(const char*)s,(size_t)length,strstr(kind,"info")!=NULL,&bytes);
+            size_t bytes;char root[2048],*text;const char *cut=strstr(path,"maps/modules/");
+            snprintf(root,sizeof root,"%.*s",cut&&cut>path?(int)(cut-path-1):1,cut&&cut>path?path:".");
+            text=sh_grid_decl(&size,(const char*)s,(size_t)length,strstr(kind,"info")!=NULL,extracted_clip,root,&bytes);
             ok=text!=NULL;free(text);
         }else ok=length>=4&&!memcmp(s,"BCM8",4)?
             sh_grid_bcm(&w,s,(size_t)length,d):sh_grid_bmodel(&w,s,(size_t)length,d);}
@@ -259,5 +539,6 @@ static int asset(const char *path, const char *kind)
 int main(int argc,char **argv)
 {
     if(argc==3)return asset(argv[1],argv[2]);
-    identities();geometry();lights();light_cases();light_convergence();buffers();puts("grid_room_test: passed");return 0;
+    identities();geometry();lights();light_cases();light_convergence();flight_volumes();buffers();
+    puts("grid_room_test: passed");return 0;
 }

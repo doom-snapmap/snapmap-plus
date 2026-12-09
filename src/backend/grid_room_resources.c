@@ -172,6 +172,15 @@ static int plane(const sh_grid_warp *w, const unsigned char *s, unsigned char *d
     return write_float(d+12,distance/magnitude);
 }
 
+int sh_grid_bcm_bounds(const unsigned char *s, size_t n, float out[6])
+{
+    unsigned a;
+    if (!s || !out || n < 69 || memcmp(s,"BCM8",4)) return 0;
+    for (a = 0; a < 6; ++a) if (!isfinite(out[a] = read_float(s+25+a*4))) return 0;
+    for (a = 0; a < 3; ++a) if (out[a] > out[a+3]) return 0;
+    return 1;
+}
+
 int sh_grid_bcm(const sh_grid_warp *w, const unsigned char *s, size_t n, unsigned char *d)
 {
     const unsigned strides[9] = {16,2,16,16,2,4,16,16,16};
