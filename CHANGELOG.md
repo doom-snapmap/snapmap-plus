@@ -3,6 +3,27 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.7 -- 2026-12-09 (beta)
+
+**Place Campaign entities and fix Play, prefab, and AI issues**
+
+Lets you place Campaign and Multiplayer entity definitions from the Assets tab, keeps custom textures and models intact across Play and undo, and restores flying demon movement in resized Grid Rooms. Also fixes older mod and prefab upgrades, folder drag-and-drop, screen text mods, and editor selection boxes.
+
+### New
+- Place Campaign, Multiplayer, and SnapMap entity definitions from the Assets tab, with their models, effects, textures, and sounds loaded in the editor and Play.
+
+### Improved
+- Mods in an open map keep a Remove from map option, compatible mod updates show a corner notice instead of a blocking dialog, and leftover shader files in mods are ignored.
+
+### Fixed
+- Placed Campaign props, materials, decals, and boss demons keep their textures, models, and sounds across Play trips and undo steps.
+- Changing Inherit in Entity State updates the object in one step, and Blocking Volumes, Door Nodes, and large sky models select and grab accurately.
+- Updating converts older mods and prefabs whose stock files moved or disappeared, and prefabs and timelines drag into folders or move from the right-click menu.
+- Custom text mods replace on-screen GUI labels, HUD messages, and Codex entries cleanly while keeping custom strings isolated to maps that use the mod.
+- Flying demons navigate resized Grid Rooms normally instead of hovering in place, and Unlock View Distance removes the far black cutoff without changing environment fog.
+
+_Plus 1 smaller fix and internal change._
+
 ## v1.0.0-beta.6 -- 2026-12-07 (beta)
 
 **Fix co-op, publishing, migrated map caches, and asset edits**
