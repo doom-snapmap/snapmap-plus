@@ -505,7 +505,7 @@ const char *sh_modlobby_check_sites(const sh_modlobby_sites *s, sh_modlobby_boun
 #define CONTROLLER_IDLE  0        /* idLobbyController's first state, the one its pump drops a countdown to */
 #define SHELL_MANAGER    0x18     /* shell: the menu manager */
 #define LB_KICK_REASON   0        /* RELIABLE_KICK_PLAYER reason 0: the generic kicked dialog */
-#define LB_GOODBYE_JIP   3        /* SendGoodbye reason 3, as the engine's "joining is off" refusal sends */
+#define LB_GOODBYE_JIP   0        /* SendGoodbye reason 0, as the engine's own SnapMap join-in-progress refusal sends */
 #define LB_MAX_PEERS     16
 
 typedef void (*lb_screen_fn)(void *screen);
