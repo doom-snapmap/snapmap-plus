@@ -1599,13 +1599,34 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
         sh_modserve_read_end();
         return SH_MODSERVE_ROW_MISSING;
     }
+    /* A stock root may be resident. Its unit proves which name and archive pointers were composed. */
+    if (sh_modmanifest_row_is_stock(row)) {
+        const ms_bundle *b = &x->bundles[declared];
+        for (k = 0; k < row->unit_count; k++) {
+            for (i = 0; i < b->nstock_roots; i++)
+                if (!strcmp(row->units[k], b->stock_roots[i].unit) &&
+                    !_stricmp(row->roots[k], b->stock_roots[i].name) &&
+                    (!b->stock_roots[i].standin || !strcmp(what, "map"))) break;
+            if (i == b->nstock_roots) break;
+        }
+        if (!row->pinned || !row->unit_count || k != row->unit_count) {
+            ms_set_cause(cause, "The campaign files for %s could not be prepared for this %s.",
+                         k < row->unit_count ? row->roots[k] : "this content", what);
+            sh_modserve_read_end();
+            return SH_MODSERVE_ROW_INCOMPLETE;
+        }
+    }
     for (k = 0; k < row->name_count; ++k) {
         char *lower;
         int found;
         if (!row->names || !row->names[k] || !row->names[k][0]) continue;
         if (!(lower = _strdup(row->names[k]))) { absent++; continue; }
         ms_lower(lower);
-        found = ms_bundle_carries(x, declared, lower) || ms_row_name_resolves(x, lower);
+        if (sh_modmanifest_row_is_stock(row)) {
+            size_t at = 0;
+            while (at < row->unit_count && _stricmp(lower, row->roots[at])) at++;
+            found = at < row->unit_count;
+        } else found = ms_bundle_carries(x, declared, lower) || ms_row_name_resolves(x, lower);
         free(lower);
         if (found) continue;
         if (absent < 3) {
@@ -1645,11 +1666,6 @@ int sh_modserve_paste_ready(const sh_modmanifest_list *rows, const char *const *
         for (size_t j = 0; j < row->name_count; j++) {
             for (size_t k = 0; k < count; k++) {
                 if (!_stricmp(row->names[j], names[k])) {
-                    /* A stock unit may carry only the dependencies of a SnapMap-resident root. */
-                    if (sh_modmanifest_row_is_stock(row)) {
-                        if (sh_modserve_bundle_state(row->build, NULL) != 1) return 0;
-                        break;
-                    }
                     sh_modmanifest_row placed = *row;
                     placed.names = &row->names[j];
                     placed.name_count = 1;

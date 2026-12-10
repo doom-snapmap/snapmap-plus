@@ -2887,7 +2887,57 @@ static int mb_stock_ptr_cmp(const void *a, const void *b)
     return strcmp(((const sh_mb_stock_ptr *)a)->path, ((const sh_mb_stock_ptr *)b)->path);
 }
 
-int sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why)
+/* Native palette entries, modules and loadout choices already work in an unmodified map.
+ * Their definitions can mention campaign variants which the native placement never loads.
+ * A placed asset (for example a model on Unknown) is a separate root and still walks its dependencies. */
+static int mb_native_placement(const char *name)
+{
+    static const char *const types[] = { "entityDef", "snapEditorEntityDef", "snapModuleInfo", "weapon" };
+    const sh_mb_stock_ops *ops = mb_stock();
+    char where[32];
+    if (!ops || !ops->container) return 0;
+    if (mb_ends(name, ".decl")) {
+        char type[SH_MB_TYPE_CAP], *logical = NULL;
+        if (!sh_mb_logical_name(name, type, &logical)) return 0;
+        free(logical);
+        int placement = !_stricmp(type, "snapModule");
+        for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
+            if (!_stricmp(type, types[i])) placement = 1;
+        return placement && ops->container(ops->context, name, NULL, where, sizeof where) == SH_MB_STOCK_OK &&
+               !mb_snapmap_unavailable(ops, name, where);
+    }
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++) {
+        char *path = NULL;
+        if (!sh_mb_need_requests(types[i], name, &path, 1)) continue;
+        int resident = ops->container(ops->context, path, NULL, where, sizeof where) == SH_MB_STOCK_OK &&
+                       !mb_snapmap_unavailable(ops, path, where);
+        free(path);
+        if (resident) return 1;
+    }
+    return 0;
+}
+
+void sh_mb_stock_field(const char *field, size_t length, int list, const char *value,
+                       void (*take)(void *, char *), void *context)
+{
+    const sh_mb_stock_ops *ops = mb_stock();
+    const char *type = mb_entity_field_type(field, length, list, 0);
+    if (!type || !ops || !ops->container || !mb_native_placement(value)) return;
+    for (size_t i = 0; type; type = mb_entity_field_type(field, length, list, ++i)) {
+        char *requests[SH_MB_NEED_REQUESTS], where[32];
+        /* RenderModelInfo accepts a model definition or a static mesh at its authored spelling. */
+        if (!strcmp(type, "anyModel")) type = mb_ends(value, ".md6") ? "md6Def" : "model";
+        int count = sh_mb_need_requests(type, value, requests, SH_MB_NEED_REQUESTS);
+        for (int k = 0; k < count; k++) {
+            if (_stricmp(value, requests[k]) && !mb_native_placement(requests[k]) &&
+                ops->container(ops->context, requests[k], NULL, where, sizeof where) == SH_MB_STOCK_OK)
+                take(context, requests[k]);
+            else free(requests[k]);
+        }
+    }
+}
+
+static int mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why, int historical)
 {
     sh_mb_bundle b;
     sh_mb_file *seed;
@@ -2899,13 +2949,23 @@ int sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, 
     if (out) *out = NULL;
     if (count) *count = 0;
     if (!name || !name[0] || !out || !count) { if (why) *why = sh_text("no name was given"); return 0; }
+    if (!historical && mb_native_placement(name)) return 1;
     memset(&b, 0, sizeof b);
     strcpy_s(b.id, sizeof b.id, "stock");
     /* One file of no path the game knows, needing the name as every kind it can be: the walk adds what only the
      * campaign's archive holds and walks its needs in turn, exactly as a build's campaign closure does. */
     if (!(seed = mb_add_file(&b)) || !(seed->path = mb_strdup("stock")) || !(seed->request = mb_strdup(""))) goto oom;
-    for (t = 0; mb_stock_probe_types[t]; t++)
-        if (!mb_add_need(&b.files[0], mb_stock_probe_types[t], name, strlen(name))) goto oom;
+    if (!historical && mb_starts(name, "generated/decls/") && mb_ends(name, ".decl")) {
+        char type[SH_MB_TYPE_CAP], *logical = NULL;
+        if (sh_mb_logical_name(name, type, &logical)) {
+            int added = mb_add_need(seed, type, logical, strlen(logical));
+            free(logical);
+            if (!added) goto oom;
+        }
+    } else {
+        for (t = 0; mb_stock_probe_types[t]; t++)
+            if (!mb_add_need(seed, mb_stock_probe_types[t], name, strlen(name))) goto oom;
+    }
     if (!mb_closure_walk(&c, &b, NULL, NULL, 0)) {
         if (why) *why = sh_text(b.errors ? sh_mb_first_cause(&b) : "the game's files cannot be read");
         goto done;
@@ -2943,6 +3003,16 @@ done:
     if (ok) { *out = p; *count = n; }
     else sh_mb_stock_ptrs_free(p, n);
     return ok;
+}
+
+int sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why)
+{
+    return mb_stock_closure(name, out, count, why, 0);
+}
+
+int sh_mb_stock_closure_legacy(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why)
+{
+    return mb_stock_closure(name, out, count, why, 1);
 }
 
 void mb_close_campaign(sh_mb_bundle *b, const sh_mb_resolver *r, const wchar_t *root)

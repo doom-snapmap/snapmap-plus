@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           35
+#define SH_MB_RULES           36
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -51,6 +51,11 @@ typedef struct sh_mb_stock_ptr {
  * when SnapMap offers the name (or no archive holds it). 1 with *out (sh_mb_stock_ptrs_free), 0 with *why
  * (malloc'd): the installed game cannot be read, or out of memory. */
 int  sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why);
+/* The all-type walk used through rules 35, only for reproducing an already pinned manifest. */
+int  sh_mb_stock_closure_legacy(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why);
+/* Qualify an explicitly typed edit field when its value is also a native placement name. */
+void sh_mb_stock_field(const char *field, size_t length, int list, const char *value,
+                       void (*take)(void *, char *), void *context);
 void sh_mb_stock_ptrs_free(sh_mb_stock_ptr *p, size_t count);
 #define SH_MB_BUILD_MANIFEST  ".build\\manifest.json"
 #define SH_MB_BLOCK_KEY       "snapmap-plus"   /* the source descriptor's identity */

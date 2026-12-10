@@ -371,7 +371,8 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   because players without Snapmap+ cannot play it. A map with neither publishes as you wrote it.
   Campaign content a map names travels as stock units: pointers to the player's own DOOM files,
   checked by hash, so a player whose files differ sees only that object as a stand-in
-  (see [Stock content](authoring.md#stock-content)).
+  (see [Stock content](authoring.md#stock-content)). PLAY opens ordinary Bethesda.net maps directly. Maps that pin
+  campaign assets prepare those assets from the player's DOOM installation.
   Once the map is published, its content is claimed for the published map and the provisional claim
   is released. A claim the store could not take is retried every time DOOM starts ("The map is
   published and its mod content is in the mod store; Snapmap+ finishes linking them the next time

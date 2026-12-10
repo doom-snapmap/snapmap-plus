@@ -441,6 +441,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_cache_set_rescan(sh_modserve_index_rescan);
         sh_modmanifest_set_content(boot_on_load);
         sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
+        sh_modmanifest_set_stock_field(sh_mb_stock_field);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
         {

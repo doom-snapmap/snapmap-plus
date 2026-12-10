@@ -1995,7 +1995,53 @@ static void test_snapmap_blacklist_closure_and_stock_rewrite(const char *tmp)
     sh_mb_free(&b);
 }
 
-int main(void)
+/* Every native placement request in the installed SnapMap catalog is vanilla, including its logical spelling. */
+static void native_placement(void *context, const char *path)
+{
+    char type[SH_MB_TYPE_CAP], where[32], *name = NULL;
+    if (sh_modstock_container(path, NULL, where, sizeof where) != SH_MB_STOCK_OK || strcmp(where, "snap_gameresources"))
+        return;
+    if (!sh_mb_logical_name(path, type, &name)) return;
+    if (!_stricmp(type, "entityDef") || !_stricmp(type, "snapEditorEntityDef") || !_stricmp(type, "snapModuleInfo") ||
+        !_stricmp(type, "snapModule") || !_stricmp(type, "weapon")) {
+        const char *spellings[] = {name, path};
+        for (int i = 0; i < 2; i++) {
+            sh_mb_stock_ptr *p = NULL;
+            size_t count = 0;
+            char *why = NULL;
+            int ok = sh_mb_stock_closure(spellings[i], &p, &count, &why);
+            if (!ok || count) fprintf(stderr, "native placement %s: %zu pointers (%s)\n", spellings[i], count, why ? why : "");
+            CHECK(ok && count == 0);
+            sh_mb_stock_ptrs_free(p, count);
+            free(why);
+        }
+        (*(size_t *)context)++;
+    }
+    free(name);
+}
+
+static void native_catalog(const char *exe)
+{
+    const char *prefixes[] = {"generated/decls/entitydef/", "generated/decls/snapeditorentitydef/",
+                              "generated/decls/snapmoduleinfo/", "maps/modules/", "generated/decls/weapon/"};
+    char *dir = _strdup(exe);
+    char *slash = dir ? strrchr(dir, '\\') : NULL, *other = dir ? strrchr(dir, '/') : NULL;
+    if (!slash || (other && other > slash)) slash = other;
+    CHECK(slash != NULL);
+    if (!slash) { free(dir); return; }
+    *slash = 0;
+    sh_modstock_set_install(dir);
+    sh_modstock_register();
+    for (size_t i = 0; i < sizeof prefixes / sizeof *prefixes; i++) {
+        size_t count = 0;
+        CHECK(sh_modstock_list(prefixes[i], native_placement, &count) == SH_MB_STOCK_OK && count);
+        printf("installed native placements: %s %zu rows\n", prefixes[i], count);
+    }
+    sh_modstock_reset();
+    free(dir);
+}
+
+int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], d1[MAX_PATH * 2], d2[MAX_PATH * 2], data[MAX_PATH * 2], doom[MAX_PATH * 2];
     DWORD n;
@@ -2024,6 +2070,7 @@ int main(void)
     sh_modstock_reset();
     mt_remove_tree(tmp);
 
+    if (argc > 1 && argv[1][0]) native_catalog(argv[1]);
     n = GetEnvironmentVariableA("SH_MODSTOCK_DATA", data, sizeof data);
     if (n && n < sizeof data) {
         n = GetEnvironmentVariableA("SH_MODSTOCK_DOOM", doom, sizeof doom);

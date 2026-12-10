@@ -3275,6 +3275,24 @@ static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
         wm_add_entry("cooked/anim/md6/monsters/pain/twitch/additive/gut.bmd6anim",
                      stub_bin, sizeof stub_bin - 1, "gameresources");
 
+        wm_add_entry("generated/decls/entitydef/coop/pickup/test_native.decl",
+                     camp_demon, sizeof camp_demon - 1, "snap_gameresources");
+        CHECK(sh_mb_stock_closure("coop/pickup/test_native", &ptrs, &pcount, &why));
+        CHECK(!pcount && !ptrs && !why);
+
+        /* Native trigger editorVars use a material from gameresources. Selecting the material as an asset
+         * still needs it, while placing the ordinary trigger needs no campaign unit. */
+        static const char trigger_def[] = "{\n editorVars { material = \"textures/common/trigger\"; }\n}\n";
+        static const char trigger_mat[] = "generated/decls/material/textures/common/trigger.decl";
+        wm_add_entry("generated/decls/entitydef/snapmaps/triggers/box/box.decl",
+                     trigger_def, sizeof trigger_def - 1, "snap_gameresources");
+        wm_add_entry(trigger_mat, "{}", 2, "gameresources");
+        CHECK(sh_mb_stock_closure("snapmaps/triggers/box/box", &ptrs, &pcount, &why));
+        CHECK(!pcount && !ptrs && !why);
+        CHECK(sh_mb_stock_closure("textures/common/trigger", &ptrs, &pcount, &why));
+        CHECK(pcount == 1 && stock_ptrs_have(ptrs, pcount, trigger_mat) && !why);
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+
         CHECK(sh_mb_stock_closure("ai/demon/shared_boss", &ptrs, &pcount, &why));
         CHECK(pcount == 2 &&
               stock_ptrs_have(ptrs, pcount, "generated/decls/entitydef/ai/demon/shared_boss.decl") &&

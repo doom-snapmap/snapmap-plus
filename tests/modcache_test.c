@@ -1377,13 +1377,14 @@ static void test_product_pointer(const char *top)
 #define SG_ROCK  "generated/decls/material/art/campaign/rock.decl"
 #define SG_ROCKD "generated/image/art/campaign/rock_d.bimage"
 #define SG_SNAP  "generated/decls/entitydef/snap/stock_thing.decl"
+static int g_sg_missing_image;
 static int g_sg_mismatch;   /* this computer's campaign entity is another text than the author's */
 static const char *sg_bytes(const char *source, const char **where)
 {
     if (!_stricmp(source, SG_THING)) { *where = "gameresources"; return g_sg_mismatch ? "{\n\tinherit = \"other\";\n}\n" : "{\n\tinherit = \"campaign/base\";\n}\n"; }
     if (!_stricmp(source, SG_ROCK)) { *where = "gameresources"; return "{\ndiffusemap\t\"art/campaign/rock_d\"\n}\n"; }
-    if (!_stricmp(source, SG_ROCKD)) { *where = "gameresources"; return "BIMAGE-campaign-rock"; }
-    if (!_stricmp(source, SG_SNAP)) { *where = "snap_gameresources"; return "{\n\tinherit = \"snap/base\";\n}\n"; }
+    if (!_stricmp(source, SG_ROCKD) && !g_sg_missing_image) { *where = "gameresources"; return "BIMAGE-campaign-rock"; }
+    if (!_stricmp(source, SG_SNAP)) { *where = "snap_gameresources"; return "{\n editorVars { material = \"art/campaign/rock\"; }\n}\n"; }
     return NULL;
 }
 static int sg_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
@@ -1502,6 +1503,89 @@ static void test_stock_content(const char *top)
     t = sh_cache_take_notice();
     CHECK(!t);
     free(t);
+
+    /* A clean player can recover both current and pre-rules-36 pins from DOOM alone. Every request to the
+     * loopback store would return an error and increment its counter. No unit or ZIP is staged. */
+    {
+        char player[MAX_PATH * 2], url[160], old_hash[65];
+        const char *roots[] = {"snap/stock_thing", "campaign/thing"};
+        const char *hashes[] = {old_hash, thing.hash};
+        const char *suffix = strstr(rock.manifest, "\"root\":{\"kind\":\"stock\",\"name\":\"art/campaign/rock\"}");
+        char *old = suffix ? sh_textf("%.*s\"root\":{\"kind\":\"stock\",\"name\":\"snap/stock_thing\"}}",
+                                     (int)(suffix - rock.manifest), rock.manifest) : NULL;
+        sh_modmanifest_row published = {0};
+        sh_modmanifest_list pinned = {0};
+        modnet_io io = {0};
+        CHECK(old != NULL);
+        sh_mb_sha256_hex(old, strlen(old), old_hash);
+        strcpy_s(published.salt, sizeof published.salt, SH_MODMANIFEST_STOCK_SALT);
+        CHECK(sh_modmanifest_row_pin(&published, roots, hashes, 2));
+        CHECK(sh_modmanifest_list_add(&pinned, &published));
+        CHECK(stub_start() > 0);
+        stub_url(url, sizeof url);
+        CHECK(modnet_set_base_url(url));
+        for (int entry = 0; entry < 3; entry++) {
+            _snprintf_s(player, sizeof player, _TRUNCATE, "%s\\stock_cold_%d\\mods", top, entry);
+            mt_mkdirs_for(player);
+            CreateDirectoryA(player, NULL);
+            sh_cache_set_mods_root(player);
+            CHECK(!sh_cache_composed(published.build, NULL) && !sh_cache_manifest_exists(old_hash) &&
+                  !sh_cache_manifest_exists(thing.hash));
+            if (entry == 1) CHECK(sh_cache_prepare_prefab(&pinned, &io, &why) && !why);
+            else if (entry == 2) {
+                sh_cache_note_rows(&pinned, NULL, 0);
+                CHECK(sh_cache_prepare(published.build, &io) == MODNET_OK);
+            } else {
+                sh_cache_published_probe(1);
+                sh_cache_on_load(&pinned, NULL, 0);
+                sh_cache_published_probe(0);
+            }
+            CHECK(sh_cache_composed(published.build, &complete) && complete);
+            CHECK(sh_cache_manifest_exists(old_hash) && sh_cache_manifest_exists(thing.hash) && !g_stub.requests);
+        }
+        CHECK(modnet_set_base_url(NULL));
+        stub_stop();
+        sh_modmanifest_list_free(&pinned);
+        sh_modmanifest_row_free(&published);
+        free(old);
+        sh_cache_set_mods_root(mods);
+        sh_cache_note_rows(&list, NULL, 0);
+    }
+
+    /* The pinned material manifest is intact, but a particular required archive entry is absent. */
+    {
+        unsigned mask = 0;
+        g_sg_missing_image = 1;
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(sh_cache_composed(row.build, &complete) && !complete);
+        CHECK(sh_cache_absent_causes(row.build, &mask) && (mask & (1u << SH_CACHE_ABSENT_GAME)));
+        free(sh_cache_take_notice());
+        g_sg_missing_image = 0;
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(sh_cache_composed(row.build, &complete) && complete);
+    }
+
+    /* The pin is checked again when its manifest disappears or an archive changes. */
+    g_sg_mismatch = 1;
+    sh_cache_on_load(&list, NULL, 0);
+    CHECK(sh_cache_composed(row.build, &complete) && !complete);
+    free(sh_cache_take_notice());
+    g_sg_mismatch = 0;
+    sh_cache_on_load(&list, NULL, 0);
+    CHECK(sh_cache_composed(row.build, &complete) && complete);
+    {
+        char *path = sh_textf("%s\\content\\units\\%s.json", mt_cache_dir(mods), thing.hash);
+        CHECK(path && DeleteFileA(path));
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(sh_cache_manifest_exists(thing.hash) && sh_cache_composed(row.build, &complete) && complete);
+        CHECK(path && DeleteFileA(path));
+        free(path);
+        g_sg_mismatch = 1;
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(!sh_cache_manifest_exists(thing.hash) && sh_cache_composed(row.build, &complete) && !complete);
+        g_sg_mismatch = 0;
+        free(sh_cache_take_notice());
+    }
 
     /* Another computer whose campaign entity is not the author's: that object alone stands in; the material plays. */
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\stock_other\\mods", top);

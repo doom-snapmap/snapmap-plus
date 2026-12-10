@@ -859,7 +859,7 @@ static void stock_entry(void)
         /* Loaded, the published units are what it plays with, whatever this computer's game gives. */
         sh_modmanifest_set_content(stock_content_step);
         g_stock_fail = 1;
-        sh_modmanifest_prepare_load(written, wlen);
+        sh_modmanifest_prepare_load_from(written, wlen, 0);
         g_stock_fail = 0;
         CHECK(g_stock_content.count == 1 && sh_modmanifest_row_is_stock(&g_stock_content.rows[0]) &&
               !strcmp(g_stock_content.rows[0].build, stock.build));
@@ -879,6 +879,8 @@ static void stock_entry(void)
     }
     /* A local map's load: its stock row from the names it places, in the content step and the current rows. */
     sh_modmanifest_list_free(&g_stock_content);
+    sh_modmanifest_prepare_load_from(thing, sizeof thing - 1, 0);
+    CHECK(g_stock_content.count == 0);
     sh_modmanifest_prepare_load(thing, sizeof thing - 1);
     CHECK(g_stock_content.count == 1 && !strcmp(g_stock_content.rows[0].build, stock.build));
     CHECK(sh_modmanifest_current(&cur));
@@ -938,13 +940,13 @@ static void load_step(void)
 
     /* A map without rows: the engine's bytes, activation with nothing, the manifest forgotten. */
     g_restart_on_activation = 1;
-    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, &rows, 0) == 0);
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, &rows, 0, 1) == 0);
     sh_modmanifest_prepare_load(written, wlen);
     char *reason = NULL;
     CHECK(sh_modmanifest_load_refusal(&reason) && reason && !strcmp(reason, SH_MODSERVE_RIG_RESTART));
     free(reason);
     sh_modmanifest_load_notes_flush(0);
-    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, NULL, 0) == 1);
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, NULL, 0, 1) == 1);
     g_restart_on_activation = 0;
     g_activate_calls = 0;
     sh_modmanifest_prepare_load(MAP, sizeof MAP - 1);

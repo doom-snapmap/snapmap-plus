@@ -114,9 +114,15 @@ static __inline int sh_modmanifest_row_is_stock(const sh_modmanifest_row *row)
 typedef int (*sh_modmanifest_stock_fn)(const char *name, char unit[SH_MODMANIFEST_HASH_CAP]);
 /* After a stock row is made outside a load (the editor's listing, a publish): the content cache composes it. */
 typedef void (*sh_modmanifest_stock_ready_fn)(const struct sh_modmanifest_list *rows);
+typedef void (*sh_modmanifest_stock_field_fn)(const char *, size_t, int, const char *, void (*)(void *, char *), void *);
+void sh_modmanifest_set_stock_field(sh_modmanifest_stock_field_fn qualify);
 void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready);
 /* 1 while a stock unit step is bound: a placed DOOM name can list content with no mod installed. */
 int sh_modmanifest_stock_bound(void);
+/* Count local stock-content uses as one dependency even before its units are pinned. */
+size_t sh_modmanifest_content_count(const sh_modmanifest_list *list);
+/* Derive an absent stock row from an authored map for local load or export. Existing pins are authoritative. */
+int sh_modmanifest_derive_stock(const char *json, size_t length, sh_modmanifest_list *list);
 /* What a map text uses of Snapmap+ itself, as its save would record it (SH_MODMANIFEST_USES_*): the bound uses step,
  * the direct actors and its stock content. With a mod row or any of these the map needs Snapmap+ (its audience). */
 unsigned sh_modmanifest_uses_of(const char *json, size_t length);
@@ -218,8 +224,9 @@ int sh_modmanifest_activate(const sh_modmanifest_list *rows);
 /* Freeze old local rows at the published read boundary. 1 changed, 0 already pinned, -1 on failure. */
 int sh_modmanifest_freeze_local_rows(sh_modmanifest_list *rows, const char *json, size_t len);
 void sh_modmanifest_prepare_load(const char *json, size_t length);
+void sh_modmanifest_prepare_load_from(const char *json, size_t length, int local);
 /* Takes the checked rows on success. On refusal the caller keeps the rows and skips the native parse. */
-int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected);
+int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected, int local);
 size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods, sh_modmanifest_list *out,
                                   unsigned *rejected);
 

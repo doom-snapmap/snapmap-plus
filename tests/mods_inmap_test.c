@@ -509,7 +509,7 @@ static void test_boot_rebuild_scope(void)
     CHECK(fake_rescan() >= 0 && sh_modserve_salt_installed(local.salt) == SH_MODMANIFEST_LOCAL_STALE);
     sh_cache_set_rescan(fake_rescan);
     sh_modmanifest_set_content(sh_cache_on_load);
-    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0));
+    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0, 1));
     CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], none));
     CHECK(sh_ms_sync(&g_resolver, &stats) && stats.rebuilt && fake_rescan() >= 0);
     CHECK(sh_modserve_row_build(&local, &ref) && ref.place && !ref.place[0]);
@@ -531,7 +531,7 @@ static void test_boot_rebuild_scope(void)
     local.pinned = 1;
     strcpy_s(local.build, sizeof local.build, none);
     CHECK(sh_modmanifest_list_add(&rows, &local));
-    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0));
+    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0, 1));
     (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
     CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) == 0);
     CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], none));

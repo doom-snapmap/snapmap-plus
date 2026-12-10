@@ -191,6 +191,7 @@ const char *mb_req_value(const mpj *v, const char *name, char *num, size_t num_c
 char *mb_requirements(const mpj *req, char **cause);
 int mb_set_shadows(sh_mb_bundle *b, const mpj *arr);
 const sh_mb_stock_ops *mb_stock(void);
+const char *mb_entity_field_type(const char *field, size_t length, int list, size_t index);
 char *mb_path_dup(const char *s, size_t n);
 int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int building);
 void mb_walk_file(mb_walk *w, const char *child, unsigned long long size);

@@ -1373,17 +1373,17 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     int is_mod, mark_files = x->nfiles, mark_needs = x->nneeds;
     ms_bundle *b;
     sh_composition_view view;
+    mpj *side = NULL;
     int virtual_row = 0;
     memset(&view, 0, sizeof view);
     if (at->place) {
         /* A composition (composition_path.h) has no folder of files: its sidecar names its view. One written under
          * other builder rules waits for the cache to compose it again. */
-        mpj *side = sh_composition_side(at->dir);
+        side = sh_composition_side(at->dir);
         char *vp = sh_composition_current(side) ? sh_composition_view_path(at->dir, side) : NULL;
         virtual_row = vp && sh_composition_view_read(vp, &view) && view.mod && view.build;
         free(vp);
-        mpj_free(side);
-        if (!virtual_row) { sh_composition_view_free(&view); return; }   /* nothing of the row is here */
+        if (!virtual_row) { mpj_free(side); sh_composition_view_free(&view); return; }   /* nothing of the row is here */
         goto bundle;
     }
     /* The top-level mods\maps\ folder is never read. */
@@ -1404,6 +1404,7 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     }
 bundle:
     if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
+        mpj_free(side);
         sh_composition_view_free(&view);
         return;
     }
@@ -1418,6 +1419,22 @@ bundle:
     if (!b->dir || !b->folder) { ms_fail(b, "out of memory"); }
     else ms_parse_bundle(x, b);
     b->view = NULL;
+    const mpj *roots = mpj_get(side, "stockRoots");
+    if (roots && roots->type == MPJ_OBJ && roots->n) {
+        b->stock_roots = ms_alloc(x, roots->n * sizeof *b->stock_roots);
+        if (!b->stock_roots) ms_fail(b, "out of memory");
+        else for (int i = 0; i < roots->n; i++) {
+            const mpj *name = mpj_get(roots->items[i], "name"), *standin = mpj_get(roots->items[i], "standin");
+            if (!name || name->type != MPJ_STR) continue;
+            struct ms_stock_root *r = &b->stock_roots[b->nstock_roots];
+            r->unit = ms_strdup(x, roots->keys[i]);
+            r->name = ms_strdup(x, name->text);
+            r->standin = standin && standin->type == MPJ_BOOL && standin->b;
+            if (!r->unit || !r->name) { ms_fail(b, "out of memory"); break; }
+            b->nstock_roots++;
+        }
+    }
+    mpj_free(side);
     sh_composition_view_free(&view);
     if (!b->cause && b->place && !strcmp(b->place, SH_MODSERVE_CONTENT)) {
         /* A composition (modcache.h) is named by its composition hash, its folder's name: the hash a pinned map row

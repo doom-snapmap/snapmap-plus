@@ -6760,6 +6760,12 @@ neither detour is installed, the engine behaves as it ships and one `RELINK:` li
 
 A room prefab resolves the placed entities' campaign assets through the map stock-unit builder.
 The carrier records those units under `snapmap-plus` with `uses: ["stock-content"]`.
+Local map reads and rawmap opens derive campaign units from placed names. Published reads and lobby retries use the
+snapshot's declared units. At a public completion with an unrecognized parser caller, the gate reads the declaration
+again before freezing legacy local rows. The composition records the manifest root behind each verified stock unit
+and checks it against the pin even when the root itself is resident and every pointer names a dependency.
+For a missing stock manifest the shared row loader rebuilds the current and, when needed, earlier recipe from the
+installed game. Only an exact hash match enters the cache. Portable archives and store metadata can recover older pins.
 Place combines those roots with the open map's campaign content. Export carries the units in the ZIP.
 The library list reads the metadata already on disk. Details can resolve missing campaign units from an older
 scene. Object-prefab creation writes the serialized selection and its content metadata in one file replacement.

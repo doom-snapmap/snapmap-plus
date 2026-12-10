@@ -2003,6 +2003,12 @@ static const char *mb_reflected_field(const char *owner, const char *field, size
     return mb_reflected_span(owner, field, len, list, &at) ? MB_REF_FIELDS[at].type : NULL;
 }
 
+const char *mb_entity_field_type(const char *field, size_t length, int list, size_t index)
+{
+    size_t first = 0;
+    return index < mb_reflected_span("entityDef", field, length, list, &first) ? MB_REF_FIELDS[first + index].type : NULL;
+}
+
 static const char *mb_contextual_field(const mb_scan *sc, const char *key, size_t len)
 {
     if (sc->is_md6 && mb_ieq_n(key, len, "sound")) return "sound";

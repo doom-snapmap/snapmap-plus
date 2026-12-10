@@ -121,6 +121,8 @@ int  sh_unit_release(const sh_mb_bundle *b, const char *folder, const sh_unit_en
  * settings; root {"kind":"stock","name":<name>}. 1 with *out (sh_unit_free); `empty` (no pointer) when SnapMap offers
  * the name, so the map needs no unit for it. 0 with *why (malloc'd) when the installed game cannot be read. */
 int  sh_unit_stock(const char *name, sh_unit *out, char **why);
+/* 1 with the exact pinned stock unit regenerated from the installed archives (including the earlier recipe). */
+int  sh_unit_stock_for_pin(const char *name, const char *pin, sh_unit *out, char **why);
 
 /* The files of `b` a map is served when it places `roots` (`count` names, each as sh_unit_of takes one, a rule's
  * "map" or "rule/<id>" when the map turned it on): per file of the bundle, 1 when the unit of one of the roots, or

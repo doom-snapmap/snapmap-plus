@@ -210,6 +210,11 @@ static int me_write(const me_payload *pl, const char *zip_path, modexport_stats 
     } else {
         if (sh_map_old_shape(pl->text, pl->len) != SH_MAP_OLD_NONE) return me_cause(cause, "%s", MODEXPORT_EARLIER);
         sh_modmanifest_read(pl->text, pl->len, &rows, &rejected);
+        if (sh_modmanifest_derive_stock(pl->text, pl->len, &rows) < 0 ||
+            sh_modmanifest_content_count(&rows) != rows.count) {
+            me_cause(cause, "This map's campaign content could not be prepared from the installed DOOM archives.");
+            goto done;
+        }
     }
     st->bundles = (unsigned)rows.count;
 

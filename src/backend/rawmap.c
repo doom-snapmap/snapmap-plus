@@ -439,10 +439,10 @@ static int unread_rows_refused(const char *json, const sh_carrier_span *mods, sh
 }
 
 /* Apply the rows already checked for this parse. */
-static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows, int editor)
+static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows, int editor, int local)
 {
     __try {
-        if (sh_modmanifest_load_rows(json, len, rows, 0)) return 1;
+        if (sh_modmanifest_load_rows(json, len, rows, 0, local)) return 1;
         if (editor) (void)sh_modscope_launch_refused("map open");
         sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
         return 0;
@@ -719,7 +719,10 @@ static char *prepare_map_buffer(const char *json, int *refused, char **published
     carrier_describe_guarded(&view);
     sh_navmesh_build_from_map(json, len, &view.nav);
     sh_nav_bake_set_map(json, len);
-    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL, g_parse_kind == SH_MODPUB_PARSE_OTHER)) {
+    /* Both My Maps Play and Edit read through the local slot reader, including older saves without units.
+     * A stock-content uses word describes the map. Only the local read or rawmap reload proves its origin. */
+    int editor = g_parse_kind == SH_MODPUB_PARSE_OTHER;
+    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL, editor, local_editor_read)) {
         sh_modmanifest_list_free(&rows);
         *refused = 1;
         return NULL;
@@ -877,6 +880,7 @@ int sh_rawmap_prepare_reload(char **why)
         missing = 0;
     }
     if (missing) {
+        int stock_only = rows.count == 1 && sh_modmanifest_row_is_stock(&rows.rows[0]);
         char *sentence;
         line = sh_textf("RAWMAP: open held -- %s names %u mod(s) that are not installed",
                         path, (unsigned)missing);
@@ -887,8 +891,12 @@ int sh_rawmap_prepare_reload(char **why)
         /* Its resume parses these bytes (a ZIP is not imported again). */
         if (held > 0) held_keep(text, len, path);
         else HeapFree(GetProcessHeap(), 0, text);
-        sentence = sh_textf(held > 0 ? "%s needs %u mod(s) you do not have; the game is checking whether it can download them"
-                                     : "%s needs %u mod(s) you do not have, so it was not opened", name, (unsigned)missing);
+        if (stock_only)
+            sentence = sh_textf(held > 0 ? "Checking the campaign content for %s." :
+                                           "The campaign content for %s could not be prepared.", name);
+        else
+            sentence = sh_textf(held > 0 ? "%s needs %u mod(s) you do not have; the game is checking whether it can download them"
+                                         : "%s needs %u mod(s) you do not have, so it was not opened", name, (unsigned)missing);
         RAWMAP_DIAG(0, held > 0 ? "held" : "refused", path, 0, rawmap_s(sentence), len, (int)missing);
         free(path);
         if (why) *why = sentence;
@@ -1478,7 +1486,7 @@ static unsigned rawmap_mods_of(const char *data, size_t len)
     unsigned rejected = 0, n;
     memset(&rows, 0, sizeof rows);
     sh_modmanifest_read(data, len, &rows, &rejected);
-    n = (unsigned)rows.count;
+    n = (unsigned)sh_modmanifest_content_count(&rows);
     sh_modmanifest_list_free(&rows);
     return n;
 }
@@ -2221,7 +2229,7 @@ static unsigned char sh_ser_detour(void *map, void *out_idstr, unsigned char com
             memset(&rows, 0, sizeof rows);
             __try { sh_modmanifest_read(saved, (size_t)saved_len, &rows, &rejected); }
             __except (EXCEPTION_EXECUTE_HANDLER) { memset(&rows, 0, sizeof rows); }
-            InterlockedExchange(&g_saved_rows, (LONG)rows.count);
+            InterlockedExchange(&g_saved_rows, (LONG)sh_modmanifest_content_count(&rows));
             InterlockedExchange(&g_saved_rows_generation, (LONG)sh_rawmap_load_generation());
             sh_modmanifest_list_free(&rows);
             if (g_save_observer) g_save_observer(saved, (size_t)saved_len);

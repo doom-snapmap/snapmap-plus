@@ -2421,8 +2421,11 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
     static const char model[] = "models/mapobjects/exterior/dish.lwo";
     static const char binary[] = "cooked/model/models/mapobjects/exterior/dish.bmodel";
     static const unsigned char mesh[] = "fixture mesh";
-    static const entry game[] = {{binary, mesh, sizeof mesh, 0, 0}};
-    static const entry snap[] = {{"generated/decls/material/snap/standard.decl", mesh, sizeof mesh, 0, 0}};
+    static const char shared[] = "snap/relay";
+    static const char material[] = "generated/decls/material/snap/relay.decl";
+    static const entry game[] = {{binary, mesh, sizeof mesh, 0, 0}, {material, "{}", 2, 0, 0}};
+    static const entry snap[] = {{"generated/decls/material/snap/standard.decl", mesh, sizeof mesh, 0, 0},
+                                 {"generated/decls/entitydef/snap/relay.decl", "{}", 2, 0, 0}};
     static const char room[] =
         "{\"~type\":\"idSnapMap\",\"instances\":[],\"entities\":["
         "{\"entityDef\":{\"inherit\":\"snapmaps/unknown\",\"state\":{\"edit\":{\"renderModelInfo\":{"
@@ -2438,12 +2441,31 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Relay.json", lib);
     _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\Relay.zip", tmp);
     _snprintf_s(imported, sizeof imported, _TRUNCATE, "%s\\relay-imports", tmp);
-    write_container(install, "gameresources", game, 1);
-    write_container(install, "snap_gameresources", snap, 1);
+    write_container(install, "gameresources", game, sizeof game / sizeof *game);
+    write_container(install, "snap_gameresources", snap, sizeof snap / sizeof *snap);
     sh_modstock_set_install(install);
     sh_modstock_register();
+    sh_modmanifest_set_stock_field(sh_mb_stock_field);
     sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
     use_store(store);
+    {
+        /* The same logical name identifies a native placement and an explicitly selected campaign material. */
+        const char *cases[] = {"{\"inherit\":\"snap/relay\"}",
+            "{\"inherit\":\"snap/relay\",\"edit\":{\"customMaterial\":\"snap/relay\"}}",
+            "{\"inherit\":\"snap/relay\",\"edit\":{\"customMaterial\":\"generated/decls/material/snap/relay.decl\"}}"};
+        for (int i = 0; i < 3; i++) {
+            sh_modmanifest_row row = {0};
+            char **names = NULL;
+            int failed = 0;
+            size_t n = sh_modmanifest_placed_names(cases[i], strlen(cases[i]), &names, &failed);
+            CHECK(!failed && n == (i ? 2 : 1));
+            CHECK(sh_modmanifest_stock_row((const char *const *)names, n, &row) == (i != 0));
+            if (i) CHECK(row.unit_count == 1 && !strcmp(row.roots[0], material));
+            else CHECK(n && !strcmp(names[0], shared));
+            sh_modmanifest_names_free(names, n);
+            sh_modmanifest_row_free(&row);
+        }
+    }
     {
         sh_module_prefab_call call = {0};
         char out[4096];
@@ -2469,6 +2491,24 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
     free(manifest);
     sh_modmanifest_list_free(&rows);
     free(view); free(file);
+
+    /* A local save carries only the stock-content use. The exported snapshot pins the actual unit. */
+    {
+        const char *local = "{\"~type\":\"idSnapMap\",\"entities\":[{\"inherit\":\"snapmaps/unknown\","
+            "\"edit\":{\"model\":\"models/mapobjects/exterior/dish.lwo\"}}],"
+            "\"snapmap-plus\":{\"mods\":[{\"mod\":\"snapmap-plus\",\"uses\":[\"stock-content\"]}]}}";
+        modexport_stats st = {0};
+        unsigned rejected = 0;
+        CHECK(modexport_write(local, strlen(local), zip, &st, &msg));
+        CHECK(st.bundles == 1 && st.bundles_installed == 1 && !st.files);
+        free(msg); msg = NULL;
+        file = modexport_read(zip, &len, &st, &msg);
+        CHECK(file && sh_modmanifest_read(file, len, &rows, &rejected) == 0 && !rejected);
+        CHECK(rows.count == 1 && rows.rows[0].unit_count == 1 && !strcmp(rows.rows[0].units[0], unit));
+        sh_modmanifest_list_free(&rows);
+        free(msg); msg = NULL;
+        free(file);
+    }
 
     /* A pre-fix prefab that already has a mod row gets its missing campaign unit on export. */
     static const char old_view[] = "{\"mods\":[{\"mod\":\"testdoor\",\"local\":true,\"roots\":[\"mods/testdoor/door\"]}]}";
@@ -2499,6 +2539,19 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
         sh_prefab_mods_bind(&PM_OPS_NO_PINNED);
         CHECK(sh_prefab_mods_resolve_main(room, sizeof room - 1, &incoming, "Relay", NULL, &msg) == SH_PREFAB_MODS_PLACE);
         free(msg); msg = NULL;
+        sh_cache_stock_ready(&incoming);
+        CHECK(sh_modserve_index_rescan() >= 0);
+        CHECK(sh_modserve_row_served_for(&incoming.rows[0], "map", NULL) == SH_MODSERVE_ROW_SERVED);
+        {
+            sh_modmanifest_row wrong = incoming.rows[0];
+            char *other_root = "snap/other";
+            char *other_hash = existing.units[0];
+            wrong.roots = &other_root;
+            CHECK(sh_modserve_row_served_for(&wrong, "map", NULL) == SH_MODSERVE_ROW_INCOMPLETE);
+            wrong.roots = incoming.rows[0].roots;
+            wrong.units = &other_hash;
+            CHECK(sh_modserve_row_served_for(&wrong, "prefab", NULL) == SH_MODSERVE_ROW_INCOMPLETE);
+        }
         CHECK(sh_modmanifest_current(&current) == 1 && current.count == 1 && current.rows[0].unit_count == 2);
         if (current.count == 1 && current.rows[0].unit_count == 2) {
             CHECK(!strcmp(current.rows[0].roots[0], binary) && !strcmp(current.rows[0].units[0], existing.units[0]));
@@ -2513,6 +2566,7 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
     }
     sh_modmanifest_list_free(&rows);
     free(file);
+    sh_modmanifest_set_stock_field(NULL);
     sh_modmanifest_set_stock(NULL, NULL);
     sh_mb_set_stock_ops(NULL);
     sh_modstock_reset();

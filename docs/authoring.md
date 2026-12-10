@@ -501,16 +501,20 @@ The build's campaign closure decides it, the same walk that finds what a mod bor
 content when it reaches at least one file that only the campaign's archive holds, as any kind a map's entity can name
 (an entity, a material, a model and its collision mesh, an animation, a particle and its static mesh, an effect, a sound,
 an image, a movie, or a gameplay or prop component declaration), together with every such file and skipped campaign Wwise
-sound bank those files need in turn. A name SnapMap's own archive holds is not stock content, and neither is a name
-under `mods/`.
+sound bank those files need in turn. Placing a native room, pickup, or loadout choice uses the game's definition.
+An explicit model or material on that placement gets its own dependency check, including when its logical name
+also names a native entity. A resident model can still require campaign files. Names under `mods/` belong to the mod.
 
-- **Save.** The map's Snapmap+ entry says `"uses":["stock-content"]`. A save names no unit for it.
+- **Save and export.** The editable map records `"uses":["stock-content"]`. Its ZIP export pins the campaign units
+  and carries their manifests. A map with campaign content alone also gets its companion ZIP.
 - **Publish.** Each stock name gets one unit: no file, each DOOM file it reaches as a pointer by path and SHA-256 at its
   own path, and the two settings. The published copy's entry names them, `"units":{"<stock name>":"<unit hash>"}`, and
   the publish claims them with the map's other units before the item exists (Claim First).
 - **Play.** The editor, its Play and a published map's Play serve stock content the same way: the map's units (a local
-  map's made from its names on this computer) are composed and served as a mod's are. Each pointer is checked against
-  the player's own file by its hash. When a player's DOOM files differ, only that object is replaced by a stand-in, the
+  map's made from its names on this computer) are composed and served as a mod's are. A published map with no stock
+  units opens directly. For a pinned stock unit, the player's DOOM archives can reproduce its manifest by hash,
+  including the earlier placement recipe. If the exact pin cannot be reproduced, a portable export or the store can
+  supply its original manifest. Each pointer is checked against the player's own file by its hash. When a player's DOOM files differ, only that object is replaced by a stand-in, the
   rest of the map plays, and the map says "This map is playing without the <object> from DOOM campaign content, which
   needs a different version of DOOM's own files."
 

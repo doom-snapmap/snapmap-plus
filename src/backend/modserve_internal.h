@@ -154,6 +154,8 @@ typedef struct ms_bundle {
     const char *extra;                    /* the author block's other keys as JSON, or NULL */
     const char *place;                    /* SH_MODSERVE_CONTENT for a composition; NULL at the root */
     const char *unit;                     /* a composition (block "units_of"): its first unit's hash, NULL for a mod */
+    struct ms_stock_root { const char *unit, *name; int standin; } *stock_roots;
+    int nstock_roots;
     int admitted, first_file, file_count;
     int stale_files;
     uint64_t total;                       /* sum of file sizes (the manifest row's size) */

@@ -925,6 +925,20 @@ int sh_modscope_placed_names(char ***names, size_t *count)
         sh_modscope_names_free(&placed);
         return -1;
     }
+    /* The serialized edit fields also identify the type of a bare asset name shared with a native placement. */
+    if (e->map_json && sh_modmanifest_stock_bound()) {
+        char *map = NULL, **typed = NULL;
+        size_t len = 0, n = 0;
+        int failed = 0, got = e->map_json(&map, &len);
+        if (got > 0) n = sh_modmanifest_placed_names(map, len, &typed, &failed);
+        if (map) HeapFree(GetProcessHeap(), 0, map);
+        for (size_t i = 0; i < n; i++) sh_modscope_names_add(&placed, typed[i]);
+        sh_modmanifest_names_free(typed, n);
+        if (got < 0 || failed || placed.oom) {
+            sh_modscope_names_free(&placed);
+            return -1;
+        }
+    }
     free(placed.slots);
     *names = placed.items;
     *count = placed.count;
