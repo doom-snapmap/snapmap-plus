@@ -1476,8 +1476,7 @@ int sh_mb_logical_name(const char *r, char type[SH_MB_TYPE_CAP], char **name)
 /* The engine's binary name for an extension-differs load: "<root>/<list type>/<stem>.<ext>", stem = name
  * without extension or compression suffix, then every character outside [A-Za-z0-9$./\\] becomes '_' (':' kept at
  * index 1). The product lower-cases what the hook sees. */
-/* The engine's binary name as a heap string, or NULL (no stem, or out of memory). */
-char *mb_binary_name(const char *root, const char *list, const char *name, const char *ext)
+static char *mb_binary_spelling(const char *root, const char *list, const char *name, const char *ext, int sanitize)
 {
     const char *slash = strrchr(name, '/');
     const char *dot = strrchr(slash ? slash : name, '.');
@@ -1492,11 +1491,16 @@ char *mb_binary_name(const char *root, const char *list, const char *name, const
         char c = out[i];
         int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                    c == '$' || c == '.' || c == '/' || c == '\\' || (c == ':' && i == 1);
-        c = keep ? c : '_';
+        if (sanitize && !keep) c = '_';
         if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
         out[i] = c;
     }
     return out;
+}
+
+char *mb_binary_name(const char *root, const char *list, const char *name, const char *ext)
+{
+    return mb_binary_spelling(root, list, name, ext, 1);
 }
 
 /* An image name that carries options ("<path>.tga$bc7", "<path>$borderclamp$alpha") names one generated file: the
@@ -1578,36 +1582,53 @@ void sh_mb_requests_free(char *out[], int count)
     for (i = 0; out && i < count; i++) { free(out[i]); out[i] = NULL; }
 }
 
-char *sh_mb_model_key(const char *name)
+static int mb_model_source_ext(const char *name, size_t n)
 {
-    size_t n;
-    if (!name) return NULL;
-    n = strlen(name);
-    if (!n || strchr(name, '"') || strchr(name, ' ')) return NULL;
-    if (mb_iends(name, n, ".bmodel")) return mb_own_name(name);
-    if (!mb_iends(name, n, ".lwo") && !mb_iends(name, n, ".ase") && !mb_iends(name, n, ".ma") &&
-        !mb_iends(name, n, ".obj") && !mb_iends(name, n, ".fbx"))
-        return NULL;
-    return mb_binary_name("cooked", "model", name, "bmodel");
+    return mb_iends(name, n, ".lwo") || mb_iends(name, n, ".ase") || mb_iends(name, n, ".ma") ||
+           mb_iends(name, n, ".obj") || mb_iends(name, n, ".fbx");
+}
+
+/* The loader opens a binary spelling literally. An authored mesh has one cooked file and
+ * the product serves its short binary spelling as an alias of that file. */
+static int mb_model_requests(const char *name, size_t n, char *out[], int max)
+{
+    int k = 0;
+    if (mb_iends(name, n, ".bmodel")) {
+        char *request = !_strnicmp(name, "mods/", 5) ? sh_textf("cooked/model/%s", name) : mb_strdup(name);
+        if (request) mb_lower(request);
+        mb_put_req(out, &k, max, request);
+        return k;
+    }
+    mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
+    if (k && k < max && !_strnicmp(name, "mods/", 5)) {
+        /* The engine folds punctuation in a source name. The request table serves that spelling,
+         * while the manifest contains the mesh file's original punctuation. */
+        char *literal = mb_binary_spelling("cooked", "model", name, "bmodel", 0);
+        if (literal && strcmp(out[0], literal)) {
+            mb_put_req(out, &k, max, literal);
+            return k;
+        }
+        free(literal);
+    }
+    if (k < max) mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
+    return k;
 }
 
 int sh_mb_model_keys(const char *name, char *out[], int max)
 {
-    size_t n;
-    int k = 0;
-    if (!name || !out || max <= 0) return 0;
-    n = strlen(name);
-    if (!n || strchr(name, '"') || strchr(name, ' ')) return 0;
-    if (mb_iends(name, n, ".bmodel")) { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
-    if (!mb_iends(name, n, ".lwo") && !mb_iends(name, n, ".ase") && !mb_iends(name, n, ".ma") &&
-        !mb_iends(name, n, ".obj") && !mb_iends(name, n, ".fbx"))
-        return 0;
-    /* As sh_mb_need_requests resolves a model need: cooked/model/ for
-     * authored models, generated/model/ for the md6 collision models the game
-     * ships only there. */
-    mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
-    mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
-    return k;
+    if (!name || !out || max <= 0 || !*name || strchr(name, '"') || strchr(name, ' ')) return 0;
+    size_t n = strlen(name);
+    const char *leaf = strrchr(name, '/');
+    if (!mb_model_source_ext(name, n) && !mb_iends(name, n, ".bmodel") &&
+        (_strnicmp(name, "mods/", 5) || !leaf || !leaf[1] || strchr(leaf, '.'))) return 0;
+    return mb_model_requests(name, n, out, max);
+}
+
+char *sh_mb_model_key(const char *name)
+{
+    char *request = NULL;
+    sh_mb_model_keys(name, &request, 1);
+    return request;
 }
 
 int sh_mb_editor_time(const char *request)
@@ -1694,13 +1715,7 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
         return k;
     }
     if (mb_ieq_n(type, tl, "model")) {
-        if (mb_iends(name, nl, ".bmodel")) { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
-        /* cooked/model/ for authored models; the md6 collision models (md6/.../collision/<x>.lwo, named by
-         * the death-collision entities) ship only as generated/model/md6/... beside generated/cm/md6/...,
-         * and 13954591 holds no cooked/model/md6/ row. */
-        mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
-        mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
-        return k;
+        return mb_model_requests(name, nl, out, max);
     }
     if (mb_ieq_n(type, tl, "discreteAnimation")) {
         mb_put_req(out, &k, max, mb_iends(name, nl, ".dmodel") ? mb_own_name(name)
@@ -1729,11 +1744,12 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
                 mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 13, "bcm"));
             } else if (nl > 16 && !_strnicmp(name, "generated/model/", 16)) {
                 mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 16, "bcm"));
+            } else if (!_strnicmp(name, "mods/", 5)) {
+                mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name, "bcm"));
             }
             return k;
         }
-        if (mb_iends(name, nl, ".lwo") || mb_iends(name, nl, ".ase") || mb_iends(name, nl, ".ma") ||
-            mb_iends(name, nl, ".obj") || mb_iends(name, nl, ".fbx"))
+        if (mb_model_source_ext(name, nl))
             mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name, "bcm"));
         return k;
     }

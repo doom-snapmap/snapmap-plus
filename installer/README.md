@@ -365,6 +365,10 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    For example, DOOM reads ribbon declarations from `generated/decls/ribbon/`.
    Migration preserves a file from `generated/ribbon/` under `.unused/` so the
    author can recover the original bytes.
+   A later install recovers a material an earlier migration put under
+   `.unused/generated/material/mods/<old-id>/` when that ID belongs to the current
+   editable mod. An existing material takes precedence and a differing copy is
+   reported and kept in place.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.

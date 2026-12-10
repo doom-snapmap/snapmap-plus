@@ -377,3 +377,32 @@ func TestEarlierPreSaltAuthorBuild(t *testing.T) {
 		t.Fatalf("incorrect row %s", pinJSON(next))
 	}
 }
+
+func TestPreSaltInlineStockModelAlias(t *testing.T) {
+	data := t.TempDir()
+	pins := tinyResolver(t, data, nil)
+	pins.doom = filepath.Join(data, "retail")
+	const stock = "cooked/model/models/retail/star.bmodel"
+	const moved = "cooked/model/models/custom/star.bmodel"
+	oneStockRequest(t, pins.doom, stock)
+	legacy := map[string]any{"source": "overrides"}
+	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("stock mesh")))
+	row := map[string]any{"path": "assets/" + moved, "needs": []any{}, "provides": map[string]string{"type": "model", "name": moved}}
+	row["request"] = moved
+	row["stock"] = map[string]string{"source": stock, "sha256": sha}
+	record := pinJSON(map[string]any{"format": 1, "version": "1", "id": "test.props", "build": 1,
+		"extra": map[string]any{"legacy": legacy}, "files": []any{row}})
+	hash := fmt.Sprintf("%x", sha256.Sum256(record))
+	delete(row, "request")
+	delete(row, "stock")
+	row["source"], row["sha256"], row["inAssets"] = stock, sha, false
+	block := map[string]any{"format": 1, "build": 1, "bundle": hash, "legacy": legacy, "stock": []any{row}}
+	doc := map[string]any{"id": "test.props", "version": "1", "snapmap-plus": block}
+	src := filepath.Join(data, "mod")
+	writeF(t, filepath.Join(src, "mod.json"), string(pinJSON(doc)))
+	p := migrationPlan{pins: pins}
+	b, err := p.originalBuild(src, data, map[string]bool{}, prunedStock{hash, map[string]bool{"assets/" + moved: true}})
+	if err != nil || b == nil || !b.added.dropped[moved] || b.added.files[moved].reference != "models/retail/star" {
+		t.Fatalf("expected the verified inline record to resolve the relocated stock mesh, got %v (%v)", b, err)
+	}
+}

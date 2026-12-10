@@ -6787,6 +6787,32 @@ static void test_enemy_behavior(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static void test_custom_static_model(void)
+{
+    const char *binary = "mods/propmesh/models/crate.bmodel";
+    const char *cooked = "cooked/model/mods/propmesh/models/crate.bmodel";
+    const char *placements[] = {binary, "mods/propmesh/models/crate.lwo", cooked};
+    const fx_file mesh = {cooked, "CRATE", -1, "model", cooked, NULL, '1'};
+    char root[MAX_PATH], bytes[16];
+    sh_modserve_hit hit;
+    snprintf(root, sizeof root, "%s\\..\\custom-static\\mods", g_root);
+    make_bundle(root, "propmesh", "propmesh", 'a', NULL, &mesh, 1, NULL);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_lookup(binary, &hit) == 1 && !strcmp(hit.bundle_id, "propmesh"));
+    CHECK(open_text(binary, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));
+    CHECK(open_text(cooked, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));
+    CHECK(sh_modserve_lookup("mods/othermod/models/crate.bmodel", &hit) == 0);
+    for (size_t i = 0; i < _countof(placements); ++i) {
+        dep_seen seen = {0};
+        CHECK(sh_modserve_static_model_same(cooked, placements[i]));
+        CHECK(sh_modserve_root_carries("propmesh", placements[i]) == 1);
+        CHECK(modserve_bundles_for_names_visit(&placements[i], 1, dep_visit, &seen) == 1 &&
+              strstr(seen.names, placements[i]));
+    }
+    CHECK(!sh_modserve_static_model_same(cooked, "mods/othermod/models/crate.bmodel"));
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 static void test_shared_stock_dependencies(void)
 {
 #define SHARED_MESH "cooked/model/models/props/card.bmodel"
@@ -8747,6 +8773,7 @@ int main(void)
     test_bank_stems();
     test_namespace_maps();
     test_index_retire();
+    test_custom_static_model();
     test_shared_stock_dependencies();
     test_store_root_utf8();
     test_placed_captions();

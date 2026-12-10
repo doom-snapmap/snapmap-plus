@@ -4642,6 +4642,8 @@ static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long lo
     if (!first) mu_putn(b, ",", 1);
     mu_putn(b, "{", 1);
     mu_kstr(b, "path", path, 1);
+    if (f && sh_ma_static_model_alias(f->request))
+        mu_kstr(b, "modelName", f->request, 0);
     mu_knum(b, "size", size, 0);
     mu_kstr(b, "kind", mu_text_kind(path) ? "text" : "binary", 0);
     mu_kstr(b, "class", descriptor ? "descriptor" : f ? mu_class_name(f) : "", 0);

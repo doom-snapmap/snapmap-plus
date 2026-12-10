@@ -2475,6 +2475,7 @@ int ms_build_tables(ms_index *x)
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = &x->files[i];
         char *alias;
+        const char *mesh;
         if (!f->served && !f->registry_keyed) continue;
         if (f->served) x->served_files++;
         if (f->is_shadow && f->served) x->shadows++;
@@ -2487,6 +2488,8 @@ int ms_build_tables(ms_index *x)
                 memcpy(alias + 9, f->reg, rl + 1);
                 keys[n].key = alias; keys[n].file = i; keys[n].alias = 1; n++;
             }
+        } else if ((mesh = sh_ma_static_model_alias(f->request)) != NULL) {
+            keys[n].key = mesh; keys[n].file = i; keys[n].alias = 1; n++;
         }
         if ((alias = (char *)ms_alloc(x, strlen(f->request) + 1)) != NULL && ms_sanitize(f->request, alias)) {
             keys[n].key = alias; keys[n].file = i; keys[n].alias = 1; n++;

@@ -71,6 +71,13 @@ static int ma_ends(const char *s, size_t n, const char *e)
     return n >= k && _strnicmp(s + n - k, e, k) == 0;
 }
 
+const char *sh_ma_static_model_alias(const char *request)
+{
+    if (!request || !ma_starts(request, "cooked/model/mods/") || !ma_ends(request, strlen(request), ".bmodel"))
+        return NULL;
+    return request + sizeof("cooked/model/") - 1;
+}
+
 static char *ma_lower(const char *s)
 {
     char *o = sh_text(s ? s : ""), *p;

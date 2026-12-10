@@ -71,6 +71,14 @@ func earlierAuthorPath(id, request string) (string, error) {
 			}
 		}
 	}
+	// Some earlier mods placed an owned declaration one directory above decls/.
+	// Its type, namespace and extension still identify its author folder.
+	if rest, ok := strings.CutPrefix(r, "generated/"); ok {
+		kind, rel, _ := strings.Cut(rest, "/")
+		if earlierDecls[kind] != "" && strings.HasPrefix(rel, own) && strings.HasSuffix(rel, ".decl") {
+			r = "generated/decls/" + rest
+		}
+	}
 	if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
 		kind, rest, _ := strings.Cut(rest, "/")
 		if inner, ok := strings.CutPrefix(rest, own); ok && strings.HasSuffix(inner, ".decl") {

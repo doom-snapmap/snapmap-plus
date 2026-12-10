@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           32
+#define SH_MB_RULES           33
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -597,7 +597,8 @@ int  sh_mb_editor_only(const sh_mb_bundle *bundle);
 char *sh_mb_model_key(const char *name);
 /* Every request a model reference may be served under, in resolve order: cooked/model/<stem>.bmodel, then
  * generated/model/<stem>.bmodel (the md6 collision models ship only there). Returns the count (0 when `name` is
- * not a model reference; a .bmodel path is its own request); each is malloc'd (sh_mb_requests_free). */
+ * not a model reference). A short mods/.../*.bmodel name resolves to its authored cooked mesh.
+ * Each key is malloc'd (sh_mb_requests_free). */
 int  sh_mb_model_keys(const char *name, char *out[], int max);
 
 /* Game files several mods commonly edit: the product

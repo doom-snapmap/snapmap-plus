@@ -795,6 +795,10 @@ description, and `noticeRoom`, how many characters of the mapper's own descripti
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).
 
+For a built static mesh in a mod's namespace, the Files view shows **Model name**. Selecting
+the field highlights the full cooked request for copying into `renderModelInfo.model`. The
+backend supplies it as `modelName` on that file in the `modFiles` response.
+
 The Files view's `modFiles` answer carries `whyKnown` and, per file of the mod's build, `why`:
 `{root, roots, via}`. `root` is what a map must place for the file to travel with it (an object's file
 name without its extension, `map` for what the mod gives every map that uses it, empty when nothing

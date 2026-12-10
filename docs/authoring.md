@@ -29,6 +29,28 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
 | `rules/<rule>/` | a [map rule](#map-rules): the mod's folders again (`native/`, `scripts/`, `decls/` and the rest) and a `rule.json`, for changes a mapper turns on | |
 
+### Static props
+
+For a mesh saved as `meshes/props/chair.bmodel`, use that path in the mod's
+`renderModelInfo.model`. In the SnapMap editor, open the mod's Files view,
+select the mesh, and copy **Model name** into the placed prop's model field.
+The map then carries the mesh and its referenced material and images into Play.
+
+The mesh supplies the UV coordinates and a material name for each surface.
+A surface exported as `textures/common/missing_material` displays DOOM's pink
+missing-material texture. Give the surface a material when exporting, or set
+`renderModelInfo.customMaterial` on the prop. For an unlit image on ordinary
+UVs, place the cooked image in `images/` and use this material in `materials/`.
+
+```text
+{
+    stageprogram textureonly
+    texturemap "images/chair.tga"
+}
+```
+
+This example reads `images/chair.bimage`.
+
 ### Shaders
 
 Snapmap+ serves all DOOM campaign and SnapMap shaders automatically and ignores leftover shader/renderprog files in

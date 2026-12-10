@@ -336,6 +336,7 @@ func TestMidPathModelDeclAndMapRewrite(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "author-urinal")
 	writeF(t, filepath.Join(src, "mod.json"), `{"id":"urinal","name":"Urinal"}`)
 	writeF(t, filepath.Join(src, "assets", "cooked", "model", "models", "mods", "urinal", "mapobjects", "prop", "urinal.bmodel"), "BMODEL")
+	writeF(t, filepath.Join(src, "assets/generated/material/mods/urinal/porcelain.decl"), "{ sort opaque }")
 	writeF(t, filepath.Join(src, "assets", "generated", "decls", "entitydef", "mods", "urinal", "urinal_prop.decl"),
 		"entityDef mods/urinal/urinal_prop {\n\tedit = {\n\t\trenderModelInfo = { model = \"models/mods/urinal/mapobjects/prop/urinal.lwo\"; alt = \"models/mods/urinal/mapobjects/prop/urinal.ase\"; obj = \"models/mods/urinal/mapobjects/prop/urinal.obj\"; bin = \"models/mods/urinal/mapobjects/prop/urinal.bmodel\"; }\n\t}\n}\n")
 	salt, err := translateEarlierMod(src, dst)
@@ -344,6 +345,9 @@ func TestMidPathModelDeclAndMapRewrite(t *testing.T) {
 	}
 	if got := readF(t, filepath.Join(dst, "meshes", "models", "mapobjects", "prop", "urinal.bmodel")); got != "BMODEL" {
 		t.Fatalf("unexpected moved bmodel: %q", got)
+	}
+	if got := readF(t, filepath.Join(dst, "materials/porcelain.decl")); !strings.Contains(got, "sort opaque") {
+		t.Fatalf("missing earlier surface material: %q", got)
 	}
 	declBody := readF(t, filepath.Join(dst, "entities", "urinal_prop.decl"))
 	for _, want := range []string{

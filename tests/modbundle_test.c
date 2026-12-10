@@ -165,6 +165,9 @@ static void test_editor_time(void)
     CHECK(HOS(key, sh_mb_model_key("models/foo/bar.ase")) && !strcmp(key, "cooked/model/models/foo/bar.bmodel"));
     CHECK(HOS(key, sh_mb_model_key("cooked/model/models/foo/bar.bmodel")) &&
           !strcmp(key, "cooked/model/models/foo/bar.bmodel"));
+    CHECK(HOS(key, sh_mb_model_key("Mods/" SALT "/Models/Crate.BMODEL")) &&
+          !strcmp(key, "cooked/model/mods/" SALT "/models/crate.bmodel"));
+    CHECK(HOS(key, sh_mb_model_key("maps/modules/example.bmodel")) && !strcmp(key, "maps/modules/example.bmodel"));
     CHECK(!HOS(key, sh_mb_model_key("md6/monsters/imp/imp.md6")));
     CHECK(!HOS(key, sh_mb_model_key("snapmaps/props/thing")));
     CHECK(!HOS(key, sh_mb_model_key("")));
@@ -256,6 +259,23 @@ static void test_need_requests(void)
        "cooked/model/md6/mods/local.hell_guard/characters/monsters/talisman_guard/base/assets/collision/killfront_chest_punches.bmodel",
        "generated/model/md6/mods/local.hell_guard/characters/monsters/talisman_guard/base/assets/collision/killfront_chest_punches.bmodel");
     nr("model", "maps/modules/x/y.bmodel", 1, "maps/modules/x/y.bmodel", NULL);
+    nr("model", "mods/" SALT "/red-crate.lwo", 2, "cooked/model/mods/" SALT "/red_crate.bmodel",
+       "cooked/model/mods/" SALT "/red-crate.bmodel");
+    nr("model", "cooked/model/mods/" SALT "/models/crate.bmodel", 1, "cooked/model/mods/" SALT "/models/crate.bmodel", NULL);
+    nr("cm", "mods/" SALT "/models/crate.bmodel", 1, "generated/cm/mods/" SALT "/models/crate.bcm", NULL);
+    nr("cm", "cooked/model/mods/" SALT "/models/crate.bmodel", 1, "generated/cm/mods/" SALT "/models/crate.bcm", NULL);
+    nr("cm", "maps/modules/x/y.bmodel", 1, "maps/modules/x/y.bcm", NULL);
+    {
+        const char *name = "mods/" SALT "/models/crate.bmodel";
+        const char *mesh = "cooked/model/mods/" SALT "/models/crate.bmodel";
+        char *keys[2] = {0};
+        int n = sh_mb_model_keys(name, keys, 2);
+        CHECK((n > 0 && !strcmp(keys[0], mesh)) || (n > 1 && !strcmp(keys[1], mesh)));
+        sh_mb_requests_free(keys, n);
+        n = sh_mb_need_requests("model", name, keys, 2);
+        CHECK((n > 0 && !strcmp(keys[0], mesh)) || (n > 1 && !strcmp(keys[1], mesh)));
+        sh_mb_requests_free(keys, n);
+    }
     nr("md6Def", "mods/alexrimp/imp_copy.md6", 1, "generated/decls/md6def/mods/alexrimp/imp_copy.md6.decl", NULL);
     nr("renderProg", "skinvmtr", 1, "generated/decls/renderprog/skinvmtr.decl", NULL);
     nr("material", "maps/game/sp/intro/intro/mega.decl", 1, "maps/game/sp/intro/intro/mega.decl", NULL);
@@ -595,6 +615,30 @@ static void test_fixture(const char *fixture, const char *tmp, int write_golden)
     sh_mb_free(&b);
 }
 
+typedef struct manifest_reader {
+    const char *folder;
+    const char *expected;
+    HANDLE started;
+    volatile LONG stop;
+    int failed;
+} manifest_reader;
+
+/* A Mods-tab read can observe the unbuilt folder or the committed build. */
+static DWORD WINAPI read_during_first_build(void *arg)
+{
+    manifest_reader *r = (manifest_reader *)arg;
+    do {
+        sh_mb_bundle b;
+        int loaded = sh_mb_load_folder(r->folder, &b);
+        if (loaded ? strcmp(b.hash, r->expected) != 0 : strcmp(sh_mb_first_cause(&b), "not built yet") != 0)
+            r->failed = 1;
+        sh_mb_free(&b);
+        SetEvent(r->started);
+        Sleep(1);
+    } while (!InterlockedCompareExchange(&r->stop, 0, 0));
+    return 0;
+}
+
 /* "built" is the first successful build of the salt in the folder; a failed
  * build writes only format, salt, rules, built, tree and cause, and serves
  * nothing until fixed; the block records the tree hash. */
@@ -613,7 +657,15 @@ static void test_built_and_failed(const char *fixture, const char *tmp)
     CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
     strcpy_s(hash1, sizeof hash1, b.hash);
     built1 = b.built;
+    manifest_reader reader = {folder, hash1, CreateEventW(NULL, TRUE, FALSE, NULL), 0, 0};
+    HANDLE thread = reader.started ? CreateThread(NULL, 0, read_during_first_build, &reader, 0, NULL) : NULL;
+    CHECK(thread && WaitForSingleObject(reader.started, 10000) == WAIT_OBJECT_0);
     CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    InterlockedExchange(&reader.stop, 1);
+    if (thread) { WaitForSingleObject(thread, INFINITE); CloseHandle(thread); }
+    if (reader.started) CloseHandle(reader.started);
+    CHECK(!reader.failed && sh_mb_load_folder(folder, &again) && !strcmp(again.hash, hash1));
+    sh_mb_free(&again);
     sh_mb_free(&b);
     CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash1) && b.built == built1 && !strcmp(b.prev_hash, hash1));
     sh_mb_free(&b);

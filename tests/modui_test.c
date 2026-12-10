@@ -1927,6 +1927,10 @@ int main(int argc, char **argv)
         CreateDirectoryA(nn, NULL);
         mt_write(nn, "mod.json", "{\"name\":\"\"}");
         mt_write(nn, "entities\\nn.decl", "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n}\r\n");
+        mt_write(nn, "meshes\\props\\crate.bmodel", "mesh");
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        CHECK(has(doc, "\"path\":\"meshes/props/crate.bmodel\"") && !has(doc, "\"modelName\":"));
+        free(doc);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
         doc = list_doc();
         row_salt(doc, "noname", s, sizeof s);
@@ -1935,6 +1939,18 @@ int main(int argc, char **argv)
         dr = doctor(0);
         CHECK(has(dr, "MODS: doctor: mod mods\\noname (noname)"));
         CHECK(lines_prose_ok(dr));
+        mt_write(nn, "mod.json", "{\"name\":\"Crate models\"}");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = list_doc();
+        row_salt(doc, "noname", s, sizeof s);
+        note_salt(s);
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        char model_row[192];
+        snprintf(model_row, sizeof model_row, "\"path\":\"meshes/props/crate.bmodel\","
+                 "\"modelName\":\"cooked/model/mods/%s/props/crate.bmodel\"", s);
+        CHECK(has(doc, model_row));
+        free(doc);
         mt_remove_tree(nn);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }

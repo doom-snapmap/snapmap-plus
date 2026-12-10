@@ -213,7 +213,77 @@ func (p *migrationPlan) splitAuthor(dir string) error {
 	return p.putBytes(path, out, "Mods", true)
 }
 
-func (p *migrationPlan) authored(dir string) error {
+// Some earlier installers kept an owned material's bytes under .unused because its
+// path omitted decls/. Its old namespace must identify this editable mod.
+func (p *migrationPlan) recoverUnusedMaterials(dir, salt string) (bool, error) {
+	if !modSalt.MatchString(salt) {
+		return false, nil
+	}
+	unused := filepath.Join(dir, earlierUnusedFolder)
+	root := filepath.Join(unused, "generated", "material", "mods")
+	changed := false
+	err := walkLibrary(root, func(path string, entry fs.DirEntry, _ error) error {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		id, _, nested := strings.Cut(filepath.ToSlash(rel), "/")
+		if !earlierID.MatchString(id) || earlierSalt(id) != salt {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !nested || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".decl") {
+			return nil
+		}
+		author, err := earlierAuthorPath(id, "generated/material/mods/"+filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// No original provider inventory survives in this folder. Keep references to
+		// its namespace exact rather than guessing a provider for an untyped name.
+		names := earlierModNames{id: strings.ToLower(id), salt: salt}
+		text := names.authorText(replaceEarlierNamespace(string(raw), id, salt))
+		next, err := upgradeEarlierMaterial([]byte(text))
+		if err != nil {
+			ui.Warn("Kept earlier material %s: %v.", path, err)
+			return nil
+		}
+		target := filepath.Join(dir, filepath.FromSlash(author))
+		current, err := p.effectiveBytes(target)
+		if err == nil {
+			if !bytes.Equal(current, next) {
+				ui.Warn("Kept existing material %s and differing earlier copy %s.", target, path)
+			}
+			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err = p.putBytes(target, next, "Mods", false); err != nil {
+			return err
+		}
+		// Bind removal to the exact source bytes translated above. The journal
+		// checks them again before backup and application.
+		if err = p.record(path, fmt.Sprintf("%x", sha256.Sum256(raw)), "", "", "Mods"); err != nil {
+			return err
+		}
+		for parent := filepath.Dir(path); under(unused, parent); parent = filepath.Dir(parent) {
+			p.empty(parent)
+		}
+		p.empty(unused)
+		changed = true
+		return nil
+	})
+	return changed, err
+}
+
+func (p *migrationPlan) authored(dir string, doc map[string]any) error {
 	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
 	if err := editorTiles(dir, func(path string, data []byte) error {
 		return p.putBytes(path, data, "Mods", samePath(path, importedTiles))
@@ -254,6 +324,20 @@ func (p *migrationPlan) authored(dir string) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	block, _ := doc["snapmap-plus"].(map[string]any)
+	if block["format"] == json.Number("2") {
+		salt, _ := block["salt"].(string)
+		recovered, err := p.recoverUnusedMaterials(dir, salt)
+		if err != nil {
+			return err
+		}
+		if recovered && !invalidated {
+			if err := p.invalidateBuild(dir); err != nil {
+				return err
+			}
+			invalidated = true
+		}
 	}
 	if !invalidated && needsRule17Rebuild(dir) {
 		if err := p.invalidateBuild(dir); err != nil {
@@ -525,7 +609,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 				return fmt.Errorf("%s: %w", dir, err)
 			}
 		} else if descriptor == "mod.json" && !overrides && samePath(root, destination) {
-			if err = p.authored(dir); err != nil {
+			if err = p.authored(dir, doc); err != nil {
 				p.rollbackTo(start, startEmpty)
 				if p.Export == "" {
 					p.skipItem(e.Name(), dir, err)

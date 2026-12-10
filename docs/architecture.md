@@ -619,6 +619,12 @@ engine root:
 | `decls/<type>/` (`.decl`; not a type with a folder of its own) | `generated/decls/<type>/mods/<salt>/<rest>` |
 | `native/<request>` | `<request>` (DOOM's own path for a file the mod changes; refused under `mods/`) |
 
+A static prop in `meshes/props/chair.bmodel` has one stored mesh. A placement can name
+`mods/<salt>/props/chair.lwo`, `mods/<salt>/props/chair.bmodel`, or the full cooked request.
+The static-model loader opens the short binary name literally. The request index serves it as an
+alias of the cooked mesh, under the same map scope. Placement attribution and dependency resolution
+use the same cooked file. Stock brush models keep their literal `maps/.../*.bmodel` paths.
+
 A file in a top-level folder that is none of the mod's (`assets/` and `game/` included) is refused per file with one
 of two sentences (`sh_ma_outside_cause`): "<path> is in none of the mod's folders, and DOOM has no file at that path"
 with the folders and an example for each, or, when DOOM holds that path, "<path> is DOOM's own file, outside native/"

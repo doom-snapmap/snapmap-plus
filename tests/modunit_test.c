@@ -274,6 +274,28 @@ static void test_closure(const char *top)
         sh_unit_free(&u);
     }
 
+    /* A model placed directly in Object Mode publishes and plays with its baked material and image. */
+    {
+        const char *placements[] = { "mods/" SALT "/models/crate.bmodel", "mods/" SALT "/models/crate.lwo",
+                                     "cooked/model/mods/" SALT "/models/crate.bmodel" };
+        for (size_t i = 0; i < _countof(placements); ++i) {
+            unsigned char *view = NULL;
+            char *why = NULL;
+            int made = unit(&b, folder, placements[i], &u);
+            CHECK(made);
+            if (made) {
+                CHECK(u.kind == SH_UNIT_ASSET && !strcmp(u.root, "asset/meshes/models/crate"));
+                CHECK(kept(&b, &u, "meshes/models/crate.bmodel") == 1 && kept(&b, &u, "materials/crate_skin.decl") == 1 &&
+                      kept(&b, &u, "images/crate_d.bimage") == 1 && kept(&b, &u, "meshes/models/barrel.bmodel") == 0);
+                CHECK(sh_unit_view(&b, folder, &placements[i], 1, &view, &why) && view &&
+                      !memcmp(view, u.keep, b.file_count));
+            }
+            free(view);
+            free(why);
+            sh_unit_free(&u);
+        }
+    }
+
     /* the Toybox row is a root of its own: the same files, kind toybox */
     if (unit(&b, folder, "mods/" SALT "/crate_row", &row)) {
         CHECK(row.kind == SH_UNIT_TOYBOX);
