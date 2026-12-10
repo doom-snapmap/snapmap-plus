@@ -54,6 +54,17 @@ static int src_read(void *ctx, const char *salt, const char *rel, char **out, si
     *len = strlen(text);
     return 1;
 }
+/* A hook site's answer for script_runtime.h sh_script_set_hook_place: hud_paint's site was refused, camera's
+ * placed. Each call is counted. */
+static int g_place_calls[SH_SCRIPT_HOOK_COUNT];
+static const char *place_site(int kind)
+{
+    g_place_calls[kind]++;
+    return kind == SH_SCRIPT_HOOK_HUD_PAINT ? "hook site ui:hud_paint: the bytes at its entry are not the pattern" : NULL;
+}
+/* sh_script_set_hook_idle: the camera hook's last handler went. */
+static int g_idle_calls;
+static void camera_idle(void) { g_idle_calls++; }
 static int src_read_literal(void *ctx, const char *salt, const char *rel, char **out, size_t *len)
 {
     const char *text = (const char *)ctx;
@@ -187,6 +198,47 @@ int main(void)
         CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
         CHECK(p.value == 110);
         sh_script_map_end();
+    }
+
+    /* A hook whose engine site was refused: the registration raises the site's sentence and keeps nothing, through
+     * on.<hook> and on.add alike; a placed site registers as before; removing never asks. The idle callback runs
+     * once, when the hook's last handler goes. */
+    {
+        sh_script_mod_desc one[1] = { { "modplace", "Place" } };
+        static const char PLACE_LUA[] =
+            "api = 1\n"
+            "local ok1, e1 = pcall(on.hud_paint, 'a', function() end)\n"
+            "local ok2, e2 = pcall(on.add, 'hud_paint', 'b', function() end)\n"
+            "assert(not ok1 and not ok2, 'a refused site registers nothing')\n"
+            "assert(e1:find('\"on.hud_paint\" is not available in this game build: hook site ui:hud_paint: the bytes "
+            "at its entry are not the pattern', 1, true), e1)\n"
+            "assert(e2:find('\"on.hud_paint\" is not available in this game build:', 1, true), e2)\n"
+            "on.hud_paint('a', nil)\n"
+            "on.camera('c', function() return 7 end)\n"
+            "on.camera('d', function() end)\n"
+            "on.camera('d', nil)\n";
+        sh_script_source psrc = { (void *)PLACE_LUA, src_list, src_read_literal, src_release };
+        sh_script_set_hook_place(SH_SCRIPT_HOOK_HUD_PAINT, place_site);
+        sh_script_set_hook_place(SH_SCRIPT_HOOK_CAMERA, place_site);
+        sh_script_set_hook_idle(SH_SCRIPT_HOOK_CAMERA, camera_idle);
+        CHECK(sh_script_map_start(one, 1, &psrc, 44, 0.0) == 1);
+        sh_script_tick(0.016, 0.016);
+        CHECK(sh_script_status("modplace") == SH_SCRIPT_RUNNING);
+        CHECK(g_place_calls[SH_SCRIPT_HOOK_HUD_PAINT] == 2);
+        CHECK(g_place_calls[SH_SCRIPT_HOOK_CAMERA] == 2);
+        CHECK(g_idle_calls == 0);   /* 'd' went, 'c' stays */
+        CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT));
+        CHECK(sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA));
+        memset(&p, 0, sizeof p);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_value, NULL, &p) == 0 && p.pushes == 0);
+        memset(&p, 0, sizeof p);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_CAMERA, push_value, take_answer, &p) == 1 && p.value == 7);
+        sh_script_map_end();
+        CHECK(g_idle_calls == 1);   /* the map's end took the last handler */
+        CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA));
+        sh_script_set_hook_place(SH_SCRIPT_HOOK_HUD_PAINT, NULL);
+        sh_script_set_hook_place(SH_SCRIPT_HOOK_CAMERA, NULL);
+        sh_script_set_hook_idle(SH_SCRIPT_HOOK_CAMERA, NULL);
     }
     if (g_fail) return 1;
     printf("script_hook_compose_test: ok\n");

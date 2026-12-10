@@ -1228,6 +1228,22 @@ static int on_map_end(lua_State *L) { return on_map(L, "map_end"); }
 
 static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];
 static void (*g_hook_wanted[SH_SCRIPT_HOOK_COUNT])(void);
+static sh_script_hook_place_fn g_hook_place[SH_SCRIPT_HOOK_COUNT];
+static void (*g_hook_idle[SH_SCRIPT_HOOK_COUNT])(void);
+
+void sh_script_set_hook_idle(int kind, void (*idle)(void))
+{
+    if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_idle[kind] = idle;
+}
+
+/* Take n handlers off hook `kind`; the last one going tells the hook's site it is idle (sh_script_set_hook_idle). */
+static void hook_count_drop(int kind, LONG n)
+{
+    LONG left;
+    if (n <= 0) return;
+    left = InterlockedExchangeAdd(&g_hook_counts[kind], -n) - n;
+    if (left <= 0 && left + n > 0 && g_hook_idle[kind]) g_hook_idle[kind]();
+}
 
 int sh_script_hook_active(int kind)
 {
@@ -1238,6 +1254,11 @@ int sh_script_hook_active(int kind)
 void sh_script_set_hook_wanted(int kind, void (*wanted)(void))
 {
     if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_wanted[kind] = wanted;
+}
+
+void sh_script_set_hook_place(int kind, sh_script_hook_place_fn place)
+{
+    if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_place[kind] = place;
 }
 
 static int hook_kind_by_name(const char *name)
@@ -1270,6 +1291,14 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
     removing = lua_isnoneornil(L, fn_idx);
     if (!removing && lua_type(L, fn_idx) != LUA_TFUNCTION)
         sh_script_refuse(L, "\"%s\" needs a function (or nil to remove), got %s", call, luaL_typename(L, fn_idx));
+    /* A hook whose engine side cannot be placed would never fire: the registration says so instead of keeping a
+     * handler that waits forever. */
+    if (!removing && g_hook_place[kind]) {
+        const char *why = g_hook_place[kind](kind);
+        if (why)
+            sh_script_refuse(L, "\"on.%s\" is not available in this game build: %s", SH_SCRIPT_HOOKS[kind].name,
+                             why[0] ? why : "its engine site could not be placed");
+    }
 
     lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS);
     if (lua_rawgeti(L, -1, kind + 1) != LUA_TTABLE) {
@@ -1295,7 +1324,7 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
             lua_rawset(L, t_fns);
             if (m->hook_counts[kind] > 0) {
                 m->hook_counts[kind]--;
-                InterlockedDecrement(&g_hook_counts[kind]);
+                hook_count_drop(kind, 1);
             }
         }
     } else {
@@ -1429,7 +1458,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
                 lua_rawset(L, t_fns);
                 if (m->hook_counts[rq->kind] > 0) {
                     m->hook_counts[rq->kind]--;
-                    InterlockedDecrement(&g_hook_counts[rq->kind]);
+                    hook_count_drop(rq->kind, 1);
                 }
                 lua_pop(L, 2);
                 continue;
@@ -2188,7 +2217,7 @@ static void close_mod(shs_mod *m, int status)
         int hk;
         for (hk = 0; hk < SH_SCRIPT_HOOK_COUNT; hk++) {
             if (m->hook_counts[hk] > 0) {
-                InterlockedExchangeAdd(&g_hook_counts[hk], -m->hook_counts[hk]);
+                hook_count_drop(hk, m->hook_counts[hk]);
                 m->hook_counts[hk] = 0;
             }
         }

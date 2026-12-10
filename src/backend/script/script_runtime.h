@@ -231,6 +231,21 @@ int sh_script_hook_active(int kind);
 /* Register an optional lazy-install callback invoked the first time a script adds a hook of `kind`. */
 void sh_script_set_hook_wanted(int kind, void (*wanted)(void));
 
+/* Register a callback invoked when the last handler of hook `kind` goes (removed, its entity gone, its mod closed or
+ * the map ended), so the hook's site can stand down (a vslot's slots go back). On the thread that removed it: the
+ * script thread, or the map's end. */
+void sh_script_set_hook_idle(int kind, void (*idle)(void));
+
+/* The engine side a hook needs before a handler can fire (a hook site, script_hook_sites.h). `place(kind)` runs
+ * before each registration of a handler on hook `kind` (on.<hook>, on.add) and before anything is registered: it
+ * places the site if it is not yet placed and returns NULL when the hook can fire, or the sentence why it cannot,
+ * which the registration raises as "on.<hook>" is not available in this game build: <why> (on.add names the hook
+ * the same way), so a mod never keeps a
+ * handler that would silently never run. It must be cheap after the first call (a site keeps its answer). NULL (the
+ * default) asks nothing. Set at install, before any map runs. */
+typedef const char *(*sh_script_hook_place_fn)(int kind);
+void sh_script_set_hook_place(int kind, sh_script_hook_place_fn place);
+
 /* The map's choice of the mod that answers an exclusive hook first (the Mods tab's choices between mods): 1 with the
  * chosen mod's salt for `hook`, 0 when the map chose none. With `hook` NULL it only gives, in *revision, a number
  * that changes whenever the choices do. NULL (the default): no choice. */
