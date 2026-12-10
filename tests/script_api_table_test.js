@@ -413,6 +413,27 @@ test('a probe names a known fixture, its Lua and its expectation, or another row
   assert.strictEqual(merged.api.find((r) => r.name === 'other').probe, 'via core:thing');
 });
 
+test('a probe names its item in "key", which "$key" stands for in observe.where, observe.params and provoke.params', () => {
+  const fx = { fixtures: ['arena_ai'] };
+  const observe = { read: 'cvar_read', params: { names: ['$key'] }, where: { name: '$key' }, field: 'value', op: 'eq', value: '0.5' };
+  const probe = (over) => Object.assign({ fixture: 'arena_ai', key: 'g_gravity', lua: 'r = thing()', expect: 'r == true', observe }, over);
+  refuses(base([row({ probe: probe({ key: undefined }) })]), /"probe.observe" names "\$key" but the probe has no "key"/, fx);
+  refuses(base([row({ probe: probe({ key: undefined, observe: undefined, provoke: { step: 'cvar_set', params: { name: '$key' } } }) })]),
+    /"probe.provoke.params" names "\$key" but the probe has no "key"/, fx);
+  refuses(base([row({ probe: probe({ key: '' }) })]), /"probe.key" names the item/, fx);
+  refuses(base([row({ probe: probe({ observe: Object.assign({}, observe, { params: ['g_gravity'] }) }) })]), /"probe.observe.params" is an object/, fx);
+  refuses(base([row({ probe: probe({ observe: Object.assign({}, observe, { where: { name: { is: 'x' } } }) }) })]), /"probe.observe.where" is an object of item fields/, fx);
+  refuses(base([row({ probe: probe({ observe: Object.assign({}, observe, { field: 'value[0]' }) }) })]), /"probe.observe" is \{ "read"/, fx);
+  const out = built(base([row({ probe: probe({ observe: Object.assign({}, observe, { field: 'state.value' }) }) })]), fx);
+  assert.deepStrictEqual(JSON.parse(out.merged).api[0].probe.observe.params, { names: ['$key'] });
+  // a fixture.json that is not a JSON object is refused
+  const dir = tree(base([row({ probe: probe({}) })]), fx);
+  try {
+    fs.writeFileSync(path.join(dir, 'tests', 'fixtures', 'probe', 'arena_ai', 'fixture.json'), '[]');
+    assert.throws(() => gen.load(dir), /fixture\.json: is a JSON object/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ---------------------------------------------------------------- hook sites
 
 const HOOK = (over) => row(Object.assign({ name: 'ai_think', form: 'hook', bus: 'engine', c: undefined, compose: 'notify', site: 'core:ai_think',
@@ -438,10 +459,29 @@ test('a hook site is declared in src/sdk/hooks/<module>.json and the hook that u
   const out = built(withAi([HOOK({}), HOOK({ name: 'touch_box', site: { site: 'box', kind: 'phase', phase: 'tick', args: [], doc: 'Every frame.' }, handler: { args: [], returns: [] } })]), sites([VSLOT({})]));
   const h = genFile(out, 'script_api_table.gen.h'), c = genFile(out, 'script_api_table.gen.c');
   assert.match(h, /enum sh_api_site \{\n {4}SH_API_SITE_CORE_AI_THINK,\n {4}SH_API_SITE_CORE_BOX,\n {4}SH_API_SITE_COUNT/);
-  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 272, NULL, "idAI2", NULL, NULL, NULL \},/);
-  assert.match(c, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, -1, "tick", NULL, NULL, NULL, NULL \},/);
+  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", NULL, NULL \},/);
+  assert.match(c, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, NULL, NULL \},/);
   assert.match(c, /\{ "ai_think", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER, 1, 0, SH_API_SITE_CORE_AI_THINK \},/);
+  assert.match(c, /#include "script_hook_sites\.h"/);
+  assert.doesNotMatch(h, /\boriginal;/);
   assert.strictEqual(JSON.parse(out.merged).sites.length, 2);
+});
+
+test('an inline or callsite site declares the entry window its patch overwrites and the instruction it relocates', () => {
+  const INLINE = (over) => Object.assign({ site: 'ai_think', kind: 'inline', target: 'AIThink', stolen: 16,
+    call: { returns: 'void', params: ['idAI2*'] }, args: [{ name: 'self', type: 'ai', from: 0 }], doc: 'Every think of a demon.' }, over);
+  refuses(withAi([HOOK({})]), /"stolen" is the entry window/, sites([INLINE({ stolen: undefined })]));
+  refuses(withAi([HOOK({})]), /"stolen" is the entry window/, sites([INLINE({ stolen: 13 })]));
+  refuses(withAi([HOOK({})]), /"stolen" is the callee's entry window/, sites([INLINE({ kind: 'callsite', stolen: 49 })]));
+  refuses(withAi([HOOK({})]), /"fix" is one of none, rip_lea, rip_load, relative_call, relative_jcc, rip_cmp32/, sites([INLINE({ fix: 'jmp' })]));
+  refuses(withAi([HOOK({})]), /"fix_at" is the byte of the window where its rip_lea instruction starts/, sites([INLINE({ fix: 'rip_lea' })]));
+  refuses(withAi([HOOK({})]), /"fix_at" goes with a "fix" other than none/, sites([INLINE({ fix_at: 3 })]));
+  refuses(withAi([HOOK({})]), /"fix_at" is a byte inside the window/, sites([INLINE({ fix: 'relative_call', fix_at: 16 })]));
+  refuses(withAi([HOOK({})]), /a vslot site has no field "stolen"/, sites([VSLOT({ stolen: 16 })]));
+  const c = genFile(built(withAi([HOOK({})]), sites([INLINE({ fix: 'rip_cmp32', fix_at: 7 })])), 'script_api_table.gen.c');
+  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_RIP_CMP32, 7, -1, NULL, NULL, "AIThink", NULL \},/);
+  const cs = genFile(built(withAi([HOOK({})]), sites([INLINE({ kind: 'callsite', target: 'ThinkCall', stolen: 15 })])), 'script_api_table.gen.c');
+  assert.match(cs, /\{ "core:ai_think", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "ThinkCall", NULL \},/);
 });
 
 test('an event site reads its values from the event by their C++ types', () => {
@@ -452,7 +492,7 @@ test('an event site reads its values from the event by their C++ types', () => {
   refuses(base([HOOK({ name: 'used', site: 'core:used', handler: { args: [{ name: 'self', type: 'entity' }, { name: 'by', type: 'number' }], returns: [] } })]),
     /argument 1 of activate is idEntity\*/, Object.assign(sites([ev({ args: [{ name: 'self', type: 'entity', from: 0 }, { name: 'by', type: 'number', from: 1 }] })]), { events: EVENTS }));
   const c = genFile(built(base([hook]), Object.assign(sites([ev({})]), { events: EVENTS })), 'script_api_table.gen.c');
-  assert.match(c, /\{ "core:used", SH_API_SITE_KIND_EVENT, 0, 0, 2, -1, "activate", NULL, NULL, NULL, NULL \},/);
+  assert.match(c, /\{ "core:used", SH_API_SITE_KIND_EVENT, 0, 0, 2, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, NULL \},/);
 });
 
 // ---------------------------------------------------------------- the ledger projection and the policy tables
@@ -501,6 +541,23 @@ test('the policy tables are sorted by key, give an excluded item a denying entry
   ledger.entity.rows.pop();
   ledger.entity.rows.push(lrow({ id: 'entity.idEntity.zap', name: 'zap', route: Object.assign({}, lrow({}).route, { key: 'zap' }) }));
   assert.ok(built(base([row({})]), { ledger }));
+});
+
+test('a field key is written without element brackets, and keys that become one must agree', () => {
+  const fieldRow = (id, members, access) => lrow({ id, kind: 'field', set: { selector: 's', count: members.length, members },
+    route: { mechanism: 'reflect', exists: true, table: 'fields', policy: { access, realm: 'server' } } });
+  const declRow = (id, members) => lrow({ id, kind: 'decl_field', set: { selector: 's', count: members.length, members },
+    route: { mechanism: 'decl', exists: true, table: 'decl_fields', policy: { access: 'read', realm: 'server' } } });
+  const ledger = { ai: { rows: [
+    fieldRow('ai.idAI2.webs', ['idAI2.aiConstants.animation.animWebs[1].name.str', 'idAI2.aiConstants.animation.animWebs[2].name.str'], 'read'),
+    declRow('ai.decl.graph', ['FKGraph.edit.subGraphs[].effectors.item[]']),
+  ] } };
+  const c = genFile(built(base([row({})]), { ledger }), 'script_api_policy.gen.c');
+  assert.match(c, /\{ "idAI2\.aiConstants\.animation\.animWebs\.name\.str", SH_API_ACCESS_READ,/);
+  assert.match(c, /\{ "FKGraph\.edit\.subGraphs\.effectors\.item", SH_API_ACCESS_READ,/);
+  assert.doesNotMatch(c, /"[^"\n]*\[[^"\n]*"/);
+  ledger.ai.rows.push(fieldRow('ai.idAI2.web0', ['idAI2.aiConstants.animation.animWebs[0].name.str'], 'write'));
+  refuses(base([row({})]), /gives "idAI2\.aiConstants\.animation\.animWebs\.name\.str" a fields policy that ai\.idAI2\.webs gives otherwise/, { ledger });
 });
 
 test('a ratchet lists ledger ids in byte order', () => {
