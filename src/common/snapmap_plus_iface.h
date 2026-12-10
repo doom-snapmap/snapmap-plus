@@ -357,6 +357,9 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
 #define SH_MODULE_PREFAB_PLACE_MODULE 14
 /* Schedule a background cache sweep after prefab files were deleted (any thread). */
 #define SH_MODULE_PREFAB_SWEEP        15
+/* META_READ for the selected prefab's full text. Its view includes any recoverable campaign units,
+ * including when the file has no block. The return value still identifies the on-disk source. */
+#define SH_MODULE_PREFAB_META_INSPECT 16
 typedef struct sh_module_prefab_call {
     int         op;
     const char *path;        /* SAVE, MODS_RECORD, META_WRITE, EXPORT: prefab file; IMPORT: prefabs folder */

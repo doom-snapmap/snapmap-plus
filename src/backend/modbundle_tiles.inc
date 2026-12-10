@@ -10,7 +10,7 @@ static int mb_tile_set(sh_dt *tree, sh_dt_node *parent, const char *key, const c
     char *quoted;
     int ok;
     if (!value) return 1;
-    quoted = sh_textf("\"%s%s\"", string_id && strncmp(value, "#str_", 5) ? "#str_" : "", value);
+    quoted = sh_textf("\"%s%s\"", string_id && _strnicmp(value, "#str_", 5) ? "#str_" : "", value);
     sh_dt_node *old = sh_dt_child(parent, key);
     if (old && old->val && quoted && old->val_n == strlen(quoted) && !memcmp(old->val, quoted, old->val_n)) {
         free(quoted); return 1;
@@ -64,7 +64,7 @@ static int mb_tile_fields(const mpj *tile, const char *id, char **cause)
         if (!token && strcmp(key, "icon") && (!owned ||
             (strcmp(key, "entity") && strcmp(key, "base") && strcmp(key, "template"))))
             return mb_cause(cause, "editor tile %s: unexpected field %s", id, key);
-        if (!v || !*v || (token ? !sh_editor_id_valid(!strncmp(v, "#str_", 5) ? v + 5 : v) :
+        if (!v || !*v || (token ? !sh_editor_id_valid(!_strnicmp(v, "#str_", 5) ? v + 5 : v) :
                !sh_mb_check_request(v, NULL)))
             return mb_cause(cause, "editor tile %s needs a valid %s", id, key);
     }

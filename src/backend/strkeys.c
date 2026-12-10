@@ -1,6 +1,7 @@
 /* Which strings keys are string edits (strkeys.h). */
 #include <string.h>
 #include "strkeys.h"
+#include "config_json.h"
 #include "strkeys_game.h"
 #include "strids_baked.h"
 
@@ -16,6 +17,16 @@ static unsigned long long sk_hash(unsigned long long h, const char *key, size_t 
         h *= 0x100000001b3ull;
     }
     return h;
+}
+
+const char *sh_strkey_value(const sh_json_object *table, const char *key)
+{
+    if (!table || !key) return NULL;
+    size_t n = strlen(key);
+    for (size_t i = 0; i < table->count; i++)
+        if (table->members[i].key_length == n && !_strnicmp(table->members[i].key, key, n))
+            return table->members[i].value_json;
+    return NULL;
 }
 
 /* Whether the game's table holds the key `prefix` followed by `name`. */

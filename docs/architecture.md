@@ -650,7 +650,7 @@ name ending `.md6mesh` or `.md6skl` become `md6/mods/<salt>/<rest>`, `collision/
 `mods/<salt>/<rest>`. Every other name is the game's and is left as written; `native:<name>` is written `<name>` (the
 installed archives hold 452 names under `effects/` and one under `particles/`, and none under the other prefixes),
 and so is the quoted name of `native("...")`, the Graphics SDK's other spelling of a DOOM name (`ma_in_native_call`).
-`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. The builder loads
+`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. Migration, build and serving match the key without regard to case, as DOOM does. The builder loads
 `editor/strings/<locale>.json` into its internal descriptor. A key of a `strings`
 language object is read in every form an author writes it (`sh_strkey_author`, `strkeys.h`): `#str_<name>` and
 `<name>` are one key; `#<name>` with any other prefix is a whole key of the game's table. The engine form
@@ -4484,6 +4484,9 @@ new `md6Def`) find it; running it before the loads gives a new decl that
 inherits a shadow the bundle's values. A shadow the engine has not parsed yet is
 left to the provider. Each file is settled once; a rescan keeps the mark while
 the bytes are unchanged, also when the open landed in the table it replaced.
+For a rebound editor entity declaration, the pass follows the native parent pointers of already-parsed
+editor rows and reloads their descendants in inheritance order. This includes stock children whose
+source files have no mod provider. The same walk runs after a refresh changes a parent.
 The pass logs `MODS: reparsed <n> <type> decl(s) the engine parsed before the
 serving index (...)` per type and one summary line.
 
@@ -6754,6 +6757,12 @@ as it does when that map is loaded. If either signature or the resource-list hea
 neither detour is installed, the engine behaves as it ships and one `RELINK:` line says so.
 
 ## Module prefabs
+
+A room prefab resolves the placed entities' campaign assets through the map stock-unit builder.
+The carrier records those units under `snapmap-plus` with `uses: ["stock-content"]`.
+Place combines those roots with the open map's campaign content. Export carries the units in the ZIP.
+The library list reads the metadata already on disk. Details can resolve missing campaign units from an older
+scene. Object-prefab creation writes the serialized selection and its content metadata in one file replacement.
 
 `module_prefab.c` saves the selected Blueprint modules as an `idSnapMap` file,
 with the summary and mod rows in its `snapmap-plus` block (one file, see

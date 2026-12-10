@@ -227,6 +227,7 @@ After any install, update or migration:
   `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, `backups`, and the
   `pinned.json` file when present), and the saved GitHub `token` when present.
   Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
+  Migration matches string references to catalog keys regardless of capitalization.
   [Updating earlier maps, prefabs and mods](#updating-earlier-mods-maps-and-prefabs)
   Empty `override-backups`, `package-cache` and `package-staging` folders are
   removed; one that holds files is kept and listed.

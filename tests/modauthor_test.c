@@ -186,6 +186,7 @@ int main(void)
     text("x \"native:effects/burn\" y art/decals/a.tga\n", "x \"effects/burn\" y art/decals/a.tga\n", &own);
     text("name = \"#str_boss_name\"; other = \"#str_snapentity_crate\";",
          "name = \"#str_abcdefgh_boss_name\"; other = \"#str_snapentity_crate\";", &own);
+    text("#STR_BoSs_NaMe #str_BOSS_NAME_extra", "#str_abcdefgh_BoSs_NaMe #str_BOSS_NAME_extra", &own);
     text("textures/materials/x materials/x_y", "textures/materials/x mods/abcdefgh/x_y", &own);
     text("addnormals(images/a.tga, images/b.tga)", "addnormals(mods/abcdefgh/a.tga, mods/abcdefgh/b.tga)", &own);
     text("// see materials/body\n", "// see mods/abcdefgh/body\n", &own);
@@ -196,6 +197,11 @@ int main(void)
 
     /* mod.json's author part */
     CHECK(sh_ma_string_keys(json, strlen(json), is_game, &keys, &count) && count == 1 && !strcmp(keys[0], "boss_name"));
+    sh_ma_keys_free(keys, count);
+    const char *langs = "{\"strings\":{\"en\":{\"Label\":\"A\",\"apple\":\"B\"},\"fr\":{\"label\":\"C\"}}}";
+    CHECK(sh_ma_string_keys(langs, strlen(langs), NULL, &keys, &count) && count == 2);
+    sh_ma_keys both = { keys, count };
+    CHECK(sh_ma_keys_has(&both, "APPLE", 5) && sh_ma_keys_has(&both, "LaBeL", 5));
     sh_ma_keys_free(keys, count);
     j = sh_ma_json(S, json, strlen(json), is_game, &n);
     CHECK(j && strstr(j, "\"abcdefgh_boss_name\": \"Boss\"") && strstr(j, "\"snapentity_crate\": \"Box\""));

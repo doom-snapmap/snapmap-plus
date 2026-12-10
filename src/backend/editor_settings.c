@@ -159,7 +159,7 @@ int sh_editor_settings_validate_schema(const char *settings_json, char *cause, s
             }
             if (!strcmp(key, "title") || !strcmp(key, "description")) {
                 char *s = ep_string(value);
-                if (!s || !ep_identifier(s) || !sh_editor_id_valid(!strncmp(s, "#str_", 5) ? s + 5 : s)) {
+                if (!s || !ep_identifier(s) || !sh_editor_id_valid(!_strnicmp(s, "#str_", 5) ? s + 5 : s)) {
                     free(s);
                     ep_problem(cause, cap, id, key);
                     goto done;
@@ -289,8 +289,8 @@ static int collect_row(settings_group *g, const char *salt, const sh_json_member
     r->label = ep_tag(salt, title);
     r->help = ep_tag(salt, desc ? desc : title);
     if (!r->key || !r->label || !r->help) goto done;
-    text = sh_json_object_get(local, r->label + 5);
-    if (!text) text = sh_json_object_get(en, r->label + 5);
+    text = sh_strkey_value(local, r->label + 5);
+    if (!text) text = sh_strkey_value(en, r->label + 5);
     r->caption = sh_strids_label(r->label);
     if (!r->caption) r->caption = text ? ep_string(text) : _strdup(m->key);
     if (!r->caption) goto done;
@@ -384,9 +384,9 @@ static char *resolve_localized(const char *tag, const sh_json_object *local,
     char *lbl = tag ? sh_strids_label(tag) : NULL;
     const char *text;
     if (lbl) return lbl;
-    if (tag && !strncmp(tag, "#str_", 5)) {
-        text = sh_json_object_get(local, tag + 5);
-        if (!text) text = sh_json_object_get(en, tag + 5);
+    if (tag && !_strnicmp(tag, "#str_", 5)) {
+        text = sh_strkey_value(local, tag + 5);
+        if (!text) text = sh_strkey_value(en, tag + 5);
         if (text) {
             lbl = ep_string(text);
             if (lbl) return lbl;

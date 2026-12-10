@@ -187,6 +187,11 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
 size_t sh_modmanifest_read(const char *json, size_t length, sh_modmanifest_list *out,
                            unsigned *rejected);
 
+/* The shared carrier's "mods" array, including the product's stock units. Free with free(). */
+char *sh_modmanifest_format_rows(const sh_modmanifest_list *rows, size_t *len);
+/* A composition of two stock rows. An existing map keeps its unit for any root present in both. */
+int sh_modmanifest_stock_union(const sh_modmanifest_row *map, const sh_modmanifest_row *incoming, sh_modmanifest_row *out);
+
 /* Put one row per entry of `rows` as the member's "mods" part (map_carrier.h). Returns an owned process-heap buffer
  * (HeapFree), or NULL with the reason in err; with count 0 it only removes the part (NULL when there was none). */
 char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest_list *rows,

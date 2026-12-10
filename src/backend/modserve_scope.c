@@ -2970,7 +2970,7 @@ static int ms_own_keys(const ms_bundle *b, sh_ma_keys *out)
     if (!sh_ma_string_keys(b->extra, strlen(b->extra), NULL, &all, &n)) return 0;
     sl = strlen(b->id);
     for (i = 0; i < n; ++i) {
-        if (!strncmp(all[i], b->id, sl) && all[i][sl] == '_' && all[i][sl + 1]) {
+        if (!_strnicmp(all[i], b->id, sl) && all[i][sl] == '_' && all[i][sl + 1]) {
             memmove(all[i], all[i] + sl + 1, strlen(all[i] + sl + 1) + 1);
             all[w++] = all[i];
         } else free(all[i]);

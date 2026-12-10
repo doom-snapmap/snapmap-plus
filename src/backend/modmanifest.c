@@ -944,6 +944,30 @@ static int mm_stock_row_make(char **roots, char **units, size_t n, sh_modmanifes
     return 1;
 }
 
+int sh_modmanifest_stock_union(const sh_modmanifest_row *map, const sh_modmanifest_row *incoming, sh_modmanifest_row *out)
+{
+    size_t cap = map->unit_count + incoming->unit_count, n = 0;
+    char **roots = calloc(cap, sizeof *roots), **units = calloc(cap, sizeof *units);
+    int ok = 0;
+    if (roots && units) {
+        const sh_modmanifest_row *rows[] = {map, incoming};
+        for (size_t i = 0; i < 2; i++) {
+            const sh_modmanifest_row *r = rows[i];
+            for (size_t k = 0; k < r->unit_count; k++) {
+                size_t j = 0;
+                while (j < n && _stricmp(roots[j], r->roots[k])) j++;
+                if (j < n) continue;
+                roots[n] = r->roots[k];
+                units[n++] = r->units[k];
+            }
+        }
+        ok = mm_stock_row_make(roots, units, n, out);
+    }
+    free(roots);
+    free(units);
+    return ok;
+}
+
 /* The product entry's "units" object: its stock row in *out (1), none (0), or a member that does not read (-1). */
 static int mm_product_units(const char *units, sh_modmanifest_row *out)
 {
@@ -1110,6 +1134,15 @@ static int mm_format_rows_json(const sh_modmanifest_list *rows, mm_text *value,
         return 0;
     }
     return 1;
+}
+
+char *sh_modmanifest_format_rows(const sh_modmanifest_list *rows, size_t *len)
+{
+    mm_text value;
+    if (len) *len = 0;
+    if (!mm_format_rows_json(rows, &value, NULL, 0)) return NULL;
+    if (len) *len = value.n ? value.n : 2;
+    return value.p ? value.p : sh_text("[]");
 }
 
 char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest_list *rows,

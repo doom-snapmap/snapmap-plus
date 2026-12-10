@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "modserve.h"
+#include "decl_descendants.h"
 #include "render_reload.h"
 #include "modlibrary.h"
 #include "modregistry.h"
@@ -1673,7 +1674,22 @@ typedef struct me_reparse {
     double parse_ms;
     int reparsed, through_provider, failed, faulted, pending, skipped, restored;
     int surfaces;               /* surfaces offered and left alone (sh_modserve_is_surface) */
+    const void **editor_roots;  /* parsed editor rows rebound in this batch */
+    size_t root_count, root_cap;
+    int inherited;              /* reparsing because the native parent changed */
 } me_reparse;
+
+static void me_editor_root(me_reparse *r, const void *row)
+{
+    if (r->root_count == r->root_cap) {
+        size_t cap = r->root_cap ? 2 * r->root_cap : 16;
+        const void **v = realloc(r->editor_roots, cap * sizeof *v);
+        if (!v) { r->failed++; me_log("could not retain a rebound editor declaration"); return; }
+        r->editor_roots = v;
+        r->root_cap = cap;
+    }
+    r->editor_roots[r->root_count++] = row;
+}
 
 /* Every in-place load keeps the resource's lifetime: ResourceGenericLoad's failure path reconstructs the object
  * (ResourceReconstruct, VK 0x1416c67f0) and idResource's constructor (VK 0x1416c5580) writes level 1 or 2, so a
@@ -1723,7 +1739,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
     int result = 0;
     /* An unchanged surface still needs the SDK route if the engine parsed its original graph during startup. */
     int product_route = sh_overrides_enemy_route_pending(request);
-    if (request && !product_route && sh_modserve_is_surface(request)) { r->surfaces++; return 1; }
+    if (request && !r->inherited && !product_route && sh_modserve_is_surface(request)) { r->surfaces++; return 1; }
     me_error_text(before, sizeof before);
     __try {
         void *decl = NULL;
@@ -1736,7 +1752,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         /* A permanent decl served the game's own bytes: a re-parse would only
          * rebind it to decls a pass may have created at level 1, which the
          * next map unload frees under it (the menu collectibles' unlockModels). */
-        if (lifetime == 4 && !product_route && sh_modserve_is_restore(request) == 1) {
+        if (lifetime == 4 && !r->inherited && !product_route && sh_modserve_is_restore(request) == 1) {
             me_log("reparse: %s '%s' (%s) left as the game parsed it: permanent, and its bundle serves the game's own "
                    "bytes", type, name, bundle_id);
             return 1;
@@ -1789,6 +1805,8 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
                 free(why);
                 why = NULL;
             }
+            if (!r->inherited && !(d[RES_STATE_OFF] & 3) && !_stricmp(type, "snapEditorEntityDef"))
+                me_editor_root(r, d);
         }
         result = 1;
     } __except (me_fault_filter(GetExceptionCode())) {
@@ -1797,6 +1815,81 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         result = 1;   /* not offered again */
     }
     return result;
+}
+
+typedef struct me_editor_tree {
+    sh_decl_parent_row *rows;
+    size_t count, cap;
+    int oom;
+    me_reparse *batch;
+} me_editor_tree;
+
+static int me_editor_list(const char *class_name, void *context)
+{
+    (void)context;
+    return class_name && !_stricmp(class_name, "idDeclSnapEditorEntity");
+}
+
+static void me_editor_collect(void *context, const char *class_name, void *resource, const char *name)
+{
+    me_editor_tree *t = context;
+    const unsigned char *d = resource;
+    (void)class_name;
+    (void)name;
+    if (t->oom || (d[RES_STATE_OFF] & 3)) return;
+    if (t->count == t->cap) {
+        size_t cap = t->cap ? 2 * t->cap : 128;
+        sh_decl_parent_row *v = realloc(t->rows, cap * sizeof *v);
+        if (!v) { t->oom = 1; return; }
+        t->rows = v;
+        t->cap = cap;
+    }
+    /* idDeclSnapEditorEntity derives from idDeclTypeInfo. Its parsed parent is at +0x58
+     * in both 13954591 renderers. The type's own Parse resolves it in the same registry. */
+    t->rows[t->count++] = (sh_decl_parent_row){d, *(const void *const *)(d + 0x58)};
+}
+
+static void me_editor_child(void *context, size_t index)
+{
+    me_editor_tree *t = context;
+    const unsigned char *d = t->rows[index].resource;
+    const char *name = *(const char *const *)(d + ME_RES_NAME);
+    char *request = sh_textf("generated/decls/snapeditorentitydef/%s.decl", name);
+    if (request) {
+        (void)me_reparse_one(t->batch, "snapEditorEntityDef", name, request, "changed editor parent");
+        free(request);
+    } else t->oom = 1;
+}
+
+/* Native Parse copies inherited properties into each row. A stock row can already be
+ * parsed before the mod index is published and never appear in that index at all. */
+static void me_editor_children(me_reparse *r, const char *phase)
+{
+    me_editor_tree tree = {0};
+    me_closure keeper;
+    int own = !g_mark_depth;
+    if (!r->root_count) return;
+    tree.batch = r;
+    int before = r->reparsed;
+    if (own) me_closure_begin(&keeper);
+    r->inherited = 1;
+    __try {
+        if (!sh_modserve_resource_each(g_res_head, me_editor_list, me_editor_collect, &tree) ||
+            tree.oom || !sh_decl_reload_descendants(tree.rows, tree.count, r->editor_roots, r->root_count,
+                                                     me_editor_child, &tree) || tree.oom) {
+            r->failed++;
+            me_log("%s: could not refresh all parsed editor descendants", phase);
+        }
+    } __finally {
+        r->inherited = 0;
+        free(tree.rows);
+        free(r->editor_roots);
+        r->editor_roots = NULL;
+        r->root_count = r->root_cap = 0;
+        if (own) me_closure_end(&keeper, phase, "editor descendants");
+    }
+    if (r->reparsed > before)
+        me_log("%s: reparsed %d held editor descendant(s) after their parents changed", phase, r->reparsed - before);
 }
 
 static int me_reparse_default(void *context, const char *request)
@@ -1825,6 +1918,7 @@ static void me_reparse_early(const char *phase, int in_heap)
         if (!strcmp(phase, "editor"))
             offered += sh_overrides_repair_defaults(me_reparse_default, &r, &r.through_provider);
         offered += sh_modserve_each_unopened_shadow(me_reparse_one, &r);
+        me_editor_children(&r, phase);
     }
     __finally {
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: early-decl re-parse heap scope did not balance", phase);
@@ -2214,6 +2308,7 @@ static void me_refresh_apply_part(const char *phase, int in_heap, sh_modserve_re
             (void)sh_modserve_resource_each(g_res_head, me_raw_list_needed, me_raw_one, &c.raw);
             c.dependents = me_anim_dependents(&c.raw, &c.decls);
         }
+        me_editor_children(&c.decls, phase);
     } __finally {
         if (own) {
             double started = me_now_ms();
@@ -3474,6 +3569,7 @@ static void me_ledger_sweep(const char *phase)
         }
         free(name);
         if (raw.anims) (void)me_anim_dependents(&raw, &decls);
+        me_editor_children(&decls, phase);
     } __finally {
         if (!sh_process_heap_leave(&heap)) me_log("%s: ledger: heap scope did not balance", phase);
     }

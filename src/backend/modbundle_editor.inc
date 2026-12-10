@@ -97,8 +97,8 @@ static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, in
                 for (int j = 0; j < entries->n; j++) {
                     const mpj *tab = entries->items[j], *title = mpj_get(tab, "title");
                     const char *id = entries->keys[j], *value = title && title->type == MPJ_STR ? title->text : NULL;
-                    if (!sh_editor_id_valid(!strncmp(id, "#str_", 5) ? id + 5 : id) || tab->n != 1 ||
-                        !value || strlen(value) != title->len || !sh_editor_id_valid(!strncmp(value, "#str_", 5) ? value + 5 : value)) {
+                    if (!sh_editor_id_valid(!_strnicmp(id, "#str_", 5) ? id + 5 : id) || tab->n != 1 ||
+                        !value || strlen(value) != title->len || !sh_editor_id_valid(!_strnicmp(value, "#str_", 5) ? value + 5 : value)) {
                         mb_cause(cause, "editor/%s: tab %s needs a title string key", file, id); goto done;
                     }
                 }

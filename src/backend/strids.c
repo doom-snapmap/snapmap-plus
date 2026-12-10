@@ -694,8 +694,8 @@ static void strids_tab_labels(const char *salt, const sh_json_object *root, cons
             char *buf = malloc(n), *tag = malloc(n), *key = malloc(n);
             if (buf && tag && key && sh_json_decode_string(title, strlen(title), buf, n, NULL) &&
                 sh_editor_tab_tag(salt, m->key, tag, n) && sh_editor_string_tag(salt, buf, key, n)) {
-                const char *label = sh_json_object_get(translated, key + 5);
-                if (!label) label = sh_json_object_get(english, key + 5);
+                const char *label = sh_strkey_value(translated, key + 5);
+                if (!label) label = sh_strkey_value(english, key + 5);
                 if (label) want_row(tag + 5, label, strlen(label), owner, STRIDS_LAYER_BUNDLE);
             }
             free(buf); free(tag); free(key);

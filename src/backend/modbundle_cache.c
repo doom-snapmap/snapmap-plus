@@ -1448,7 +1448,7 @@ done:
 /* ------------------------------------------- a new mod's strings keys ---- */
 /* At every scan that moves a folder's own content under its salt, its strings keys without the "<salt>_"
  * prefix (string edits aside) gain it and their "#str_<key>" references follow (sh_ms_assign_salt). A key is
- * found by a byte-exact walk of the author's text; a new key equal to one the object holds takes "_2", "_3". */
+ * matched without regard to case in the author's text; a new key equal to one the object holds takes "_2", "_3". */
 
 
 /* Past one JSON value at p (whitespace before it skipped); NULL when it does
@@ -1593,7 +1593,7 @@ static int mb_sk_key(void *vctx, const char *key, size_t key_len, const char *va
     if (memchr(k, '\\', kn)) return 1;   /* an escaped key is left as written (the build names it) */
     if (kn > sl && !_strnicmp(k, c->salt, sl) && k[sl] == '_') return 1;   /* already prefixed */
     if (sh_strkey_author(k, kn, NULL, NULL) != SH_STRKEY_OWN) return 1;   /* a string edit stays as the game names it */
-    for (i = 0; i < c->nkeys && !(strlen(c->keys[i].from) == kn && !memcmp(c->keys[i].from, k, kn)); i++) {}
+    for (i = 0; i < c->nkeys && !(strlen(c->keys[i].from) == kn && !_strnicmp(c->keys[i].from, k, kn)); i++) {}
     if (i == c->nkeys) {
         if (c->nkeys == c->kcap) {
             size_t cap = c->kcap ? c->kcap * 2 : 32;
