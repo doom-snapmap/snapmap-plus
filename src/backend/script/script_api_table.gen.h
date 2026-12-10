@@ -248,14 +248,14 @@ typedef struct sh_api_decl_policy {
     const char   *reason;
 } sh_api_decl_policy;
 
-#define SH_API_EVENT_POLICY_COUNT      0
-#define SH_API_FIELD_POLICY_COUNT      0
-#define SH_API_DECL_FIELD_POLICY_COUNT 0
-#define SH_API_CVAR_POLICY_COUNT       0
-#define SH_API_COMMAND_POLICY_COUNT    0
-#define SH_API_DECL_POLICY_COUNT       0
-#define SH_API_ENUM_COUNT              0
-#define SH_API_NODE_POLICY_COUNT       0
+#define SH_API_EVENT_POLICY_COUNT      1669
+#define SH_API_FIELD_POLICY_COUNT      14914
+#define SH_API_DECL_FIELD_POLICY_COUNT 9086
+#define SH_API_CVAR_POLICY_COUNT       6583
+#define SH_API_COMMAND_POLICY_COUNT    286
+#define SH_API_DECL_POLICY_COUNT       374
+#define SH_API_ENUM_COUNT              1677
+#define SH_API_NODE_POLICY_COUNT       39
 #define SH_API_SIGNAL_POLICY_COUNT     0
 
 /* Each table ends with an entry whose key is NULL, past its count, so an empty table is still an array. */

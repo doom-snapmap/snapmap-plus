@@ -34,7 +34,7 @@
         { "type": "integer|number|boolean|string|nil", "doc": "The variable's value, of the variable's own type; nil when the map's values cannot be read yet." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.idSnapGameVariables.color", "snapmap.idSnapGameVariables.playerResource", "snapmap.idSnapGameVariables.teamResource", "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity", "snapmap.idSnapGameVariables.persistentInteger", "snapmap.system.resources_shop"],
+      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.system.resources_shop"],
       "doc": "Reads a map variable."
     },
     {
@@ -47,7 +47,7 @@
         { "type": "integer|number|boolean|string|nil", "doc": "The value the map now holds; nil when the map's values cannot be written yet." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.idSnapGameVariables.color", "snapmap.idSnapGameVariables.playerResource", "snapmap.idSnapGameVariables.teamResource", "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity", "snapmap.idSnapGameVariables.persistentInteger"],
+      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string"],
       "doc": "Writes a map variable, which the map's own logic sees at once."
     },
     {
@@ -91,7 +91,6 @@
         { "type": "boolean", "doc": "True when at least one matching output pin listener fired." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["snapmap.mechanism.output"],
       "doc": "Fires a named output pin on a custom logic node entity so downstream wires activate."
     },
     {

@@ -214,7 +214,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.idSnapMapListener_Activator.RaiseOutput", "snapmap.idSnapMapListener_DroppableActivator.RaiseOutput", "snapmap.idSnapMapListener_AIKilled.RaiseOutput", "snapmap.palette.output_pins", "snapmap.snapListenerEvent_t.signals", "snapmap.snapListenerEvent_t.typed_raise"],
+      "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.snapListenerEvent_t.signals"],
       "doc": "Calls the handler whenever any entity of the map fires that SnapMap event."
     },
     {

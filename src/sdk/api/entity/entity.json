@@ -28,7 +28,7 @@
         { "type": "boolean|nil", "doc": "true when the environment is set, nil when it could not be (no room for another entity)" }
       ],
       "realm": "server", "teardown": "environment", "since": 1,
-      "covers": ["net.gamemsg.camera-presentation", "render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],
+      "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],
       "doc": "Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment."
     },
     {
@@ -82,7 +82,7 @@
         { "type": "entity|nil", "doc": "The new entity, or nil when the game could not spawn it" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "entity.idGameLocal.SpawnEdit", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.snapmap.idSnapMapPortal", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
+      "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "entity.classes.actor", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.snapmap", "entity.classes.sound", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_point", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_spot", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
       "doc": "Spawns an entity from a definition at a position and facing, and returns it."
     },
     {
@@ -122,7 +122,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["entity.idEntity.slot103_SetOrigin", "entity.idEntity.slot120_UpdateVisuals", "physics.idPhysics.SetOrigin", "physics.idPhysics.Translate", "snapmap.system.player_state"],
+      "covers": ["entity.idEntity.slot103_SetOrigin", "entity.idEntity.slot120_ActivatePhysics", "physics.idPhysics.SetOrigin", "physics.idPhysics.Translate", "snapmap.system.player_state"],
       "doc": "Moves the entity to a position, keeping its facing."
     },
     {
@@ -141,7 +141,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["entity.idEntity.slot107_SetAxis", "physics.idPhysics.SetAxis", "physics.idPhysics.Rotate"],
+      "covers": ["entity.idEntity.slot107_SetAxis"],
       "doc": "Turns the entity to face a direction in degrees around the vertical axis, keeping its position."
     },
     {
@@ -286,7 +286,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.event.ssaction_ChangeAnimState", "ai.idAI2.event.ssaction_ChangeAnimStateVia", "anim.idAnimated_AnimWeb.changeAnimState", "anim.idAnimated_AnimWeb.changeAnimStateVia", "anim.idAnimated_AnimWeb.changeAnimStateVia2", "anim.idAnimated_AnimWeb.changeAnimState2", "entity.idEntity.slot081_GetAnimator", "entity.idEntity.slot091_GetAnimWeb", "entity.idEntity.slot092_GetAnimWeb", "entity.idEntity.slot220_GetAnimWebController", "entity.idEntity.slot221_GetAnimWebController"],
+      "covers": ["ai.idAI2.event.ssaction_ChangeAnimState", "ai.idAI2.event.ssaction_ChangeAnimStateVia", "entity.idEntity.slot081_GetAnimator", "entity.idEntity.slot091_GetAnimWeb", "entity.idEntity.slot092_GetAnimWeb", "entity.idEntity.slot220_GetAnimWebController", "entity.idEntity.slot221_GetAnimWebController"],
       "doc": "Asks the entity to change to an animWeb animation node, optionally passing through another node first."
     },
     {
@@ -297,7 +297,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.event.ssaction_ForceAnimState", "anim.idAnimStack.play", "anim.idAnimated_AnimWeb.forceAnimState", "entity.idEntity.slot081_GetAnimator"],
+      "covers": ["ai.idAI2.event.ssaction_ForceAnimState", "entity.idEntity.slot081_GetAnimator"],
       "doc": "Forces the entity into an animWeb animation node, blending over a number of seconds."
     },
     {
@@ -307,7 +307,7 @@
         { "type": "boolean|nil", "doc": "nil when the entity is gone or the game cannot answer" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["anim.idAnimatedEntity.animation_snapshot", "anim.idAnimated_AnimWeb.animState_IsFinished"],
+      "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Tells whether the animation last requested with animation_state or force_animation has finished."
     },
     {

@@ -50,7 +50,7 @@
         { "type": "boolean", "doc": "True when the weapon was given." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["game.idGameChallenge.SetPlayerLoadout", "snapmap.system.loadout", "weapon.idPlayer.weapon_inventory"],
+      "covers": ["snapmap.system.loadout", "weapon.idPlayer.weapon_inventory"],
       "doc": "Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo."
     },
     {
@@ -108,7 +108,6 @@
         { "type": "boolean", "doc": "True when the player has the perk available." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["game.event.doesPlayerHavePerk"],
       "doc": "Returns whether the player has a given perk unlocked or available."
     },
     {
@@ -120,7 +119,6 @@
         { "type": "boolean", "doc": "True when the perk is currently active on the player." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["game.event.isPlayerPerkActive"],
       "doc": "Returns whether a given perk is currently active on the player."
     },
     {
@@ -133,7 +131,7 @@
         { "type": "boolean", "doc": "True when the 1P hands accepted the action or animWeb transition." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
-      "covers": ["anim.idAnimStack.play", "anim.idPlayer.first_person_hands", "weapon.idHands.actions"],
+      "covers": ["anim.idPlayer.first_person_hands", "weapon.idHands.actions"],
       "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition."
     },
     {
@@ -157,7 +155,7 @@
         { "type": "boolean", "doc": "True when the named submesh was found and updated." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
-      "covers": ["anim.idMD6Model.surfaces", "anim.idTreeAnimator.surface_visible", "anim.idPlayer.first_person_hands", "anim.idAnimatedEntity.hideShowMesh", "weapon.idHands.item_mesh"],
+      "covers": ["anim.idPlayer.first_person_hands", "weapon.idHands.item_mesh"],
       "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore."
     },
     {

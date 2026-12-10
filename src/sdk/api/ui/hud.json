@@ -367,7 +367,7 @@
       ],
       "returns": [],
       "realm": "client", "teardown": "hud", "since": 1,
-      "covers": ["render.idRenderDebugLocal.DebugBounds", "render.idRenderDebugLocal.DebugBoxList", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
+      "covers": ["render.idRenderDebugLocal.DebugBounds", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
       "doc": "Draws the edges of an axis-aligned box in the world for one frame."
     },
     {

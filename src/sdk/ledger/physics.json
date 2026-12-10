@@ -1,0 +1,5164 @@
+{
+ "lane": "physics",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "physics.idPhysics.Destructor",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "Destructor",
+   "disposition": "exclude",
+   "reason": "Freeing a physics object is part of removing its entity (entity:remove); called alone it leaves the entity holding a freed pointer."
+  },
+  {
+   "id": "physics.idPhysics.SetClipModel",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetClipModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetClipModel",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetClipModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetNumClipModels",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetNumClipModels",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetMass",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetMass",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_mass",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "mass",
+      "type": "number",
+      "doc": "Greater than 0, in the engine's mass units."
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true,
+      "doc": "Ragdoll body index; every body when omitted."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "doc": "Sets the entity's mass, or one ragdoll body's (idPhysics::SetMass).",
+    "covers": [
+     "physics.idPhysics.SetMass"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_mass(50); m = p:mass()",
+     "expect": "r == true and m == 50",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.GetMass",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetMass",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "mass",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the entity's mass, or one ragdoll body's (idPhysics::GetMass).",
+    "covers": [
+     "physics.idPhysics.GetMass"
+    ],
+    "probe": "via physics:set_mass"
+   }
+  },
+  {
+   "id": "physics.idPhysics.SetContents",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetContents",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetContents",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetContents",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetClipMask",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetClipMask",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetClipMask",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetClipMask",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetBounds",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetBounds",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetAbsBounds",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetAbsBounds",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetOrigin",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetAxis",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetAxis",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_angles",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "angles",
+      "type": "angles"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "entity:axis returns the orientation as forward, left and up vectors; physics.to_angles turns a direction into angles.",
+    "doc": "Sets the entity's pitch, yaw and roll (idPhysics::SetAxis).",
+    "covers": [
+     "physics.idPhysics.Rotate",
+     "physics.idPhysics.SetAxis"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_angles({pitch = 0, yaw = 90, roll = 0}); a = p:axis()",
+     "expect": "r == true and math.abs(a.forward.y - 1) < 0.01",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.Translate",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "Translate",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.Rotate",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "Rotate",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_angles",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "angles",
+      "type": "angles"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "entity:axis returns the orientation as forward, left and up vectors; physics.to_angles turns a direction into angles.",
+    "doc": "Sets the entity's pitch, yaw and roll (idPhysics::SetAxis).",
+    "covers": [
+     "physics.idPhysics.Rotate",
+     "physics.idPhysics.SetAxis"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_angles({pitch = 0, yaw = 90, roll = 0}); a = p:axis()",
+     "expect": "r == true and math.abs(a.forward.y - 1) < 0.01",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.GetOrigin",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetAxis",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetNetworkTransform",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetNetworkTransform",
+   "disposition": "exclude",
+   "reason": "Written by the net code from snapshots; a script write is overwritten by the next snapshot and puts the peer out of step with the host."
+  },
+  {
+   "id": "physics.idPhysics.SetLinearVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetLinearVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetAngularVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetAngularVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetLinearVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetLinearVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetAngularVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetAngularVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetLocalMoveDelta",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetLocalMoveDelta",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetGravity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetGravity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetGravity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetGravity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetGravityNormal",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetGravityNormal",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetWaterLevel",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetWaterLevel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetWaterLevel",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetWaterLevel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetWaterViscosity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetWaterViscosity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetWaterViscosity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetWaterViscosity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetImpactInfo",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetImpactInfo",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "impact_info",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "point",
+      "type": "vec3"
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ inverse_mass, position, velocity }"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns what an impact at a point of the entity would meet (idPhysics::GetImpactInfo).",
+    "covers": [
+     "physics.idPhysics.GetImpactInfo"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); i = p:impact_info(p:position())",
+     "expect": "i ~= nil and i.inverse_mass > 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.ApplyImpulse",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ApplyImpulse",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "apply_impulse",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "impulse",
+      "type": "vec3"
+     },
+     {
+      "name": "point",
+      "type": "vec3",
+      "optional": true,
+      "doc": "World point; the centre of mass when omitted."
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Pushes the entity with a one-off impulse at a point (idPhysics::ApplyImpulse; GMod PhysObj:ApplyForceOffset).",
+    "covers": [
+     "physics.idPhysics.ApplyImpulse",
+     "physics.idPhysicsCallbacks.ApplyImpulse"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); z0 = p:position().z; r = p:apply_impulse(physics.vec3(0, 0, 4000)); after(0.25, function() z1 = p:position().z end)",
+     "expect": "r == true and z1 ~= nil and z1 > z0",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.AddForce",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "AddForce",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "add_force",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "force",
+      "type": "vec3"
+     },
+     {
+      "name": "point",
+      "type": "vec3",
+      "optional": true
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Adds a force to the entity for its next physics step; call it every frame for a steady force (idPhysics::AddForce).",
+    "covers": [
+     "physics.idPhysics.AddForce",
+     "physics.idPhysicsCallbacks.AddForce"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:add_force(physics.vec3(0, 0, 1000))",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.Activate",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "Activate",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "wake",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Wakes the entity so its physics runs again (idPhysics::Activate; GMod PhysObj:Wake).",
+    "covers": [
+     "physics.idPhysics.Activate",
+     "physics.idPhysicsCallbacks.ActivatePhysics"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:wake(); rest = p:run_event(\"isAtRest\")",
+     "expect": "r == true and rest == false",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.PutToRest",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "PutToRest",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "sleep",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "doc": "Puts the entity at rest until something touches or wakes it (idPhysics::PutToRest; GMod PhysObj:Sleep).",
+    "covers": [
+     "physics.idPhysics.PutToRest",
+     "physics.idPhysicsCallbacks.PutPhysicsToRest"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:sleep(); rest = p:run_event(\"isAtRest\")",
+     "expect": "r == true and rest == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.IsAtRest",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "IsAtRest",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.IsPushable",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "IsPushable",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "is_pushable",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether movers and players can push the entity (idPhysics::IsPushable).",
+    "covers": [
+     "physics.idPhysics.IsPushable"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); b = p:is_pushable()",
+     "expect": "type(b) == \"boolean\"",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.SaveState",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SaveState",
+   "disposition": "exclude",
+   "reason": "The one saved slot is the scratch space a push uses to undo itself when blocked in the same frame; a script save is clobbered by the next push and a restore could undo the engine's own push."
+  },
+  {
+   "id": "physics.idPhysics.RestoreState",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "RestoreState",
+   "disposition": "exclude",
+   "reason": "The same scratch slot as SaveState (physics.idPhysics.SaveState)."
+  },
+  {
+   "id": "physics.idPhysics.Evaluate",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "Evaluate",
+   "disposition": "exclude",
+   "reason": "Stepping an object outside the game frame integrates it twice and breaks contact and push bookkeeping; the moment it runs is offered as the hook physics.idPhysics.physics_update."
+  },
+  {
+   "id": "physics.idPhysics.UpdateTime",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "UpdateTime",
+   "disposition": "exclude",
+   "reason": "Clock bookkeeping the game calls for objects it skips; a script call puts the object out of step with game time."
+  },
+  {
+   "id": "physics.idPhysics.ClipTranslation",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ClipTranslation",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "sweep",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "to",
+      "type": "vec3",
+      "doc": "Where to sweep the entity's own collision shape to."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ mask = integer, angles = angles }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ position, normal, fraction, entity, contents, surface }; nil when nothing stops it"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Sweeps the entity's own collision shape toward a point and returns what would stop it first (idPhysics::ClipTranslation).",
+    "covers": [
+     "physics.idPhysics.ClipTranslation"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); h = p:sweep(p:position() - physics.vec3(0, 0, 512))",
+     "expect": "h ~= nil and h.fraction < 1 and h.normal.z > 0.5",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.ClipRotation",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ClipRotation",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "sweep_rotation",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "angles",
+      "type": "angles"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ mask }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ position, normal, fraction, entity }"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Turns the entity's collision shape toward angles and returns what would stop it first (idPhysics::ClipRotation).",
+    "covers": [
+     "physics.idClip.Rotation",
+     "physics.idPhysics.ClipRotation"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); h = p:sweep_rotation({pitch = 0, yaw = 90, roll = 0})",
+     "expect": "h == nil or (h.fraction >= 0 and h.fraction <= 1)",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.ClipContents",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ClipContents",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "touching_contents",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "mask",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the content flags of everything the entity's collision shape overlaps (idPhysics::ClipContents).",
+    "covers": [
+     "physics.idPhysics.ClipContents"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); c = p:touching_contents()",
+     "expect": "type(c) == \"number\"",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.DisableClip",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "DisableClip",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_solid",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "solid",
+      "type": "boolean"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Solidity is readable through physics:touching_contents and the getContents event.",
+    "doc": "Makes the entity solid or lets everything pass through it (idPhysics::EnableClip / DisableClip).",
+    "covers": [
+     "physics.idPhysics.DisableClip",
+     "physics.idPhysics.EnableClip"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_solid(false); c0 = p:touching_contents(); r2 = p:set_solid(true)",
+     "expect": "r == true and r2 == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.EnableClip",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "EnableClip",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_solid",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "solid",
+      "type": "boolean"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Solidity is readable through physics:touching_contents and the getContents event.",
+    "doc": "Makes the entity solid or lets everything pass through it (idPhysics::EnableClip / DisableClip).",
+    "covers": [
+     "physics.idPhysics.DisableClip",
+     "physics.idPhysics.EnableClip"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_solid(false); c0 = p:touching_contents(); r2 = p:set_solid(true)",
+     "expect": "r == true and r2 == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.UnLinkClip",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "UnLinkClip",
+   "disposition": "exclude",
+   "reason": "Half of the link step a physics step runs; unlinking without relinking leaves an entity that draws but cannot be traced, which set_solid does safely."
+  },
+  {
+   "id": "physics.idPhysics.LinkClip",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "LinkClip",
+   "disposition": "exclude",
+   "reason": "The other half of the link step; SetOrigin and the physics step link it."
+  },
+  {
+   "id": "physics.idPhysics.DisableBodyCollision",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "DisableBodyCollision",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.EnableBodyCollision",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "EnableBodyCollision",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.EvaluateContacts",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "EvaluateContacts",
+   "disposition": "exclude",
+   "reason": "Runs inside the physics step; physics:contacts reads its result."
+  },
+  {
+   "id": "physics.idPhysics.GetNumContacts",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetNumContacts",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "contacts",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "table[]",
+      "doc": "{ position, normal, distance, entity, surface } per contact"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Lists what the entity touched on its last physics step (idPhysics::GetContact).",
+    "covers": [
+     "physics.idPhysics.GetContact",
+     "physics.idPhysics.GetNumContacts"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); c = p:contacts()",
+     "expect": "#c > 0 and c[1].normal.z > 0.5",
+     "frames": 30,
+     "note": "The prop rests on the floor, so its last step recorded a floor contact."
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.GetContact",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetContact",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "contacts",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "table[]",
+      "doc": "{ position, normal, distance, entity, surface } per contact"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Lists what the entity touched on its last physics step (idPhysics::GetContact).",
+    "covers": [
+     "physics.idPhysics.GetContact",
+     "physics.idPhysics.GetNumContacts"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); c = p:contacts()",
+     "expect": "#c > 0 and c[1].normal.z > 0.5",
+     "frames": 30,
+     "note": "The prop rests on the floor, so its last step recorded a floor contact."
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.ClearContacts",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ClearContacts",
+   "disposition": "exclude",
+   "reason": "Part of the step; clearing from a script drops contacts the solver still uses this frame."
+  },
+  {
+   "id": "physics.idPhysics.AddContactEntity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "AddContactEntity",
+   "disposition": "exclude",
+   "reason": "Bookkeeping the step maintains."
+  },
+  {
+   "id": "physics.idPhysics.RemoveContactEntity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "RemoveContactEntity",
+   "disposition": "exclude",
+   "reason": "Bookkeeping the step maintains."
+  },
+  {
+   "id": "physics.idPhysics.GetNumContactEntities",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetNumContactEntities",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "resting_on_me",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "entity[]"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Lists the entities resting on this one (idPhysics::GetContactEntity).",
+    "covers": [
+     "physics.idPhysics.GetContactEntity",
+     "physics.idPhysics.GetNumContactEntities"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); l = p:resting_on_me()",
+     "expect": "type(l) == \"table\"",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.GetContactEntity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetContactEntity",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "resting_on_me",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "entity[]"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Lists the entities resting on this one (idPhysics::GetContactEntity).",
+    "covers": [
+     "physics.idPhysics.GetContactEntity",
+     "physics.idPhysics.GetNumContactEntities"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); l = p:resting_on_me()",
+     "expect": "type(l) == \"table\"",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.ActivateContactEntities",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "ActivateContactEntities",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "wake_resting",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Wakes every entity resting on this one (idPhysics::ActivateContactEntities).",
+    "covers": [
+     "physics.idPhysics.ActivateContactEntities"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:wake_resting()",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.HasGroundContacts",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "HasGroundContacts",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "is_on_ground",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "other",
+      "type": "entity",
+      "optional": true,
+      "doc": "Only true when resting on it."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
+    "covers": [
+     "physics.idPhysics.HasGroundContacts",
+     "physics.idPhysics.IsGroundClipModel",
+     "physics.idPhysics.IsGroundEntity"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); g = p:is_on_ground()",
+     "expect": "g == true",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.IsGroundEntity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "IsGroundEntity",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "is_on_ground",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "other",
+      "type": "entity",
+      "optional": true,
+      "doc": "Only true when resting on it."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
+    "covers": [
+     "physics.idPhysics.HasGroundContacts",
+     "physics.idPhysics.IsGroundClipModel",
+     "physics.idPhysics.IsGroundEntity"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); g = p:is_on_ground()",
+     "expect": "g == true",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.IsGroundClipModel",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "IsGroundClipModel",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "is_on_ground",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "other",
+      "type": "entity",
+      "optional": true,
+      "doc": "Only true when resting on it."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
+    "covers": [
+     "physics.idPhysics.HasGroundContacts",
+     "physics.idPhysics.IsGroundClipModel",
+     "physics.idPhysics.IsGroundEntity"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); g = p:is_on_ground()",
+     "expect": "g == true",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.SetPushed",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetPushed",
+   "disposition": "exclude",
+   "reason": "Called by the push with its delta; a script call fakes push velocity the next step reads."
+  },
+  {
+   "id": "physics.idPhysics.GetPushedLinearVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetPushedLinearVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetPushedAngularVelocity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetPushedAngularVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.IsPusher",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "IsPusher",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetMaster",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetMaster",
+   "disposition": "exclude",
+   "reason": "Called when an entity is attached (the bind events and bind:* rows); a direct call skips the entity's bind list and leaves a physics master the entity does not know about."
+  },
+  {
+   "id": "physics.idPhysics.SetLocalOrigin",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetLocalOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.SetLocalAxis",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "SetLocalAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetBlockingEntity",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetBlockingEntity",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "blocked_by",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "entity|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the entity that blocks a moving entity, or nil (idPhysics::GetBlockingEntity).",
+    "covers": [
+     "physics.idPhysics.GetBlockingEntity"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "b = first(\"mover\"):blocked_by()",
+     "expect": "b == nil",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics.GetLinearEndTime",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetLinearEndTime",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetAngularEndTime",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetAngularEndTime",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetSplineEndTime",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetSplineEndTime",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.UpdateResidency",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "UpdateResidency",
+   "disposition": "exclude",
+   "reason": "Streaming bookkeeping against the collision stream areas; no gameplay reach."
+  },
+  {
+   "id": "physics.idPhysics.GetPreventPlayerJump",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetPreventPlayerJump",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.GetDislodgePlayer",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "GetDislodgePlayer",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.FinishDeferredUpdate",
+   "kind": "method",
+   "owner": "idPhysics",
+   "name": "FinishDeferredUpdate",
+   "disposition": "exclude",
+   "reason": "Empty in every idPhysics class of this build (the shared 3-byte stub VK 0x141382e50); no behaviour."
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.SetFriction",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "SetFriction",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_friction",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "linear",
+      "type": "number"
+     },
+     {
+      "name": "angular",
+      "type": "number"
+     },
+     {
+      "name": "contact",
+      "type": "number"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "The three values are readable with e:get on the physics object (linearFriction, angularFriction, contactFriction).",
+    "doc": "Sets the entity's linear, angular and contact friction, each 0 to 1 (SetFriction).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.SetFriction"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_friction(0.1, 0.1, 0.1)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.SetBouncyness",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "SetBouncyness",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_bounce",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "bounce",
+      "type": "number"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Readable with e:get on the physics object (bouncyness).",
+    "doc": "Sets how much the entity bounces, 0 to 1 (SetBouncyness).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.SetBouncyness"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_bounce(0.5)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.SetInertiaScale",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "SetInertiaScale",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_inertia_scale",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "scale",
+      "type": "vec3"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Readable with e:get on the physics object (inertiaScale).",
+    "doc": "Scales how hard the entity is to spin about each axis (SetInertiaScale).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.SetInertiaScale"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_inertia_scale(physics.vec3(2, 2, 2))",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.SetNoPushMask",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "SetNoPushMask",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.SetNoImpact",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "SetNoImpact",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_no_impact",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "on",
+      "type": "boolean"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "The flag is readable with e:get(\"physics.fl\").",
+    "doc": "Makes the entity ignore impacts, or react to them again (SetNoImpact).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.SetNoImpact"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:set_no_impact(true)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.DropToFloor",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "DropToFloor",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "drop_to_floor",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Drops the entity onto the floor below it on its next physics step (DropToFloor).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.DropToFloor"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:drop_to_floor()",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.IsOutsideWorld",
+   "kind": "method",
+   "owner": "idPhysics_DynamicBase",
+   "name": "IsOutsideWorld",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "is_outside_world",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether the entity has left the world (IsOutsideWorld).",
+    "covers": [
+     "physics.idPhysics_DynamicBase.IsOutsideWorld"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); o = p:is_outside_world()",
+     "expect": "o == false",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.SetMaxLinearVelocity",
+   "kind": "method",
+   "owner": "idPhysics_RigidBody",
+   "name": "SetMaxLinearVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.SetMaxAngularVelocity",
+   "kind": "method",
+   "owner": "idPhysics_RigidBody",
+   "name": "SetMaxAngularVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.GetMaxLinearVelocity",
+   "kind": "method",
+   "owner": "idPhysics_RigidBody",
+   "name": "GetMaxLinearVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.GetMaxAngularVelocity",
+   "kind": "method",
+   "owner": "idPhysics_RigidBody",
+   "name": "GetMaxAngularVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_RigidBody3DOF.SetSimpleBodyFlag5",
+   "kind": "method",
+   "owner": "idPhysics_RigidBody3DOF",
+   "name": "SetSimpleBodyFlag5",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Actor.GetClipModelAxis",
+   "kind": "method",
+   "owner": "idPhysics_Actor",
+   "name": "GetClipModelAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Actor.DisableClipModel",
+   "kind": "method",
+   "owner": "idPhysics_Actor",
+   "name": "DisableClipModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Actor.EnableClipModel",
+   "kind": "method",
+   "owner": "idPhysics_Actor",
+   "name": "EnableClipModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Actor.LinkClipModels",
+   "kind": "method",
+   "owner": "idPhysics_Actor",
+   "name": "LinkClipModels",
+   "disposition": "exclude",
+   "reason": "The link step of the actor move; set_position moves an actor and links it."
+  },
+  {
+   "id": "physics.idPhysics_Player.GetStandingClipModel",
+   "kind": "method",
+   "owner": "idPhysics_Player",
+   "name": "GetStandingClipModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Player.ResyncFromCurrent",
+   "kind": "method",
+   "owner": "idPhysics_Player",
+   "name": "ResyncFromCurrent",
+   "disposition": "exclude",
+   "reason": "The resync after a net or teleport correction; player:set_position and teleport run it."
+  },
+  {
+   "id": "physics.idPhysics_Player.ClearPushedVelocity",
+   "kind": "method",
+   "owner": "idPhysics_Player",
+   "name": "ClearPushedVelocity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics_Player.Unsupported",
+   "kind": "method",
+   "owner": "idPhysics_Player",
+   "name": "Unsupported",
+   "disposition": "exclude",
+   "reason": "Dead in this build: its body is FatalError(\"NO longer supported\")."
+  },
+  {
+   "id": "physics.idPhysics_Player.SerializeMovementFlags",
+   "kind": "method",
+   "owner": "idPhysics_Player",
+   "name": "SerializeMovementFlags",
+   "disposition": "exclude",
+   "reason": "Net serialisation of a bit stream; no gameplay reach."
+  },
+  {
+   "id": "physics.idPhysics_AF.SerializeBodies",
+   "kind": "method",
+   "owner": "idPhysics_AF",
+   "name": "SerializeBodies",
+   "disposition": "exclude",
+   "reason": "Net and save serialisation of body state; no gameplay reach."
+  },
+  {
+   "id": "physics.idPhysics_Static.EvaluateStatic",
+   "kind": "method",
+   "owner": "idPhysics_Static",
+   "name": "EvaluateStatic",
+   "disposition": "exclude",
+   "reason": "The same function as its slot 40 (VK 0x1417678f0, two vtable references in xref_bypass_eval_static_vk); see physics.idPhysics.Evaluate."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Destructor",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Destructor",
+   "disposition": "exclude",
+   "reason": "Owned by its entity and freed with it."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.GetName",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "GetName",
+   "disposition": "exclude",
+   "reason": "A debug-print accessor; the entity's name is the entity lane's."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.GetMasterTransform",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "GetMasterTransform",
+   "disposition": "exclude",
+   "reason": "Part of bound physics: the physics step asks it while attached; nothing a script calls."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Collide",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Collide",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "collide",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "info",
+       "type": "table",
+       "doc": "{ other = entity|nil, position = vec3, normal = vec3, velocity = vec3, speed = number, surface = integer, body = integer }"
+      }
+     ],
+     "returns": []
+    },
+    "site": {
+     "site": "physics_collide",
+     "kind": "vslot",
+     "class": "idPhysicsCallbacks",
+     "slot": 3,
+     "subtree": true,
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "info",
+       "type": "table"
+      }
+     ],
+     "bypass_audit": {
+      "vk": [
+       {
+        "caller": "0x1408e8e80",
+        "calls": "0x140770eb0",
+        "why": "idGoreEntityPhysicsCallbacks::Collide calls the animated Collide as its base; the gore slot is patched itself, so the handler fires once for gore entities"
+       }
+      ],
+      "gl": [
+       {
+        "caller": "0x1408e7ec0",
+        "calls": "0x1407706a0",
+        "why": "the same base call on OpenGL"
+       }
+      ],
+      "evidence": ".local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_entity_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_entity_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_animated_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_animated_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_ai_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_ai_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_gore_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_gore_gl.json"
+     },
+     "hook": {
+      "name": "collide",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Runs after an entity's physics collides with something."
+     }
+    },
+    "doc": "Runs when an entity's physics collides with something while it moves, with what it hit and how fast (the engine Collide callback; GMod ENT:PhysicsCollide).",
+    "covers": [
+     "physics.idPhysicsCallbacks.Collide"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "n = 0; on.collide(\"probe_prop\", function(e, info) n = n + 1 end); first(\"prop\"):apply_impulse(physics.vec3(0, 0, 4000))",
+     "expect": "n > 0",
+     "frames": 90,
+     "note": "probe_prop is the entityDef of the fixture prop; it falls back onto the floor and collides."
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Notify114",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Notify114",
+   "disposition": "exclude",
+   "reason": "A pure forwarder to idEntity virtual slot 114 (idEntity returns 0); that slot is the entity lane's row."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.ApplyImpulse",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "ApplyImpulse",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "apply_impulse",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "impulse",
+      "type": "vec3"
+     },
+     {
+      "name": "point",
+      "type": "vec3",
+      "optional": true
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Pushes the entity with a one-off impulse at a point (idPhysics::ApplyImpulse; GMod PhysObj:ApplyForceOffset).",
+    "covers": [
+     "physics.idPhysics.ApplyImpulse",
+     "physics.idPhysicsCallbacks.ApplyImpulse"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); z0 = p:position().z; r = p:apply_impulse(physics.vec3(0, 0, 4000)); after(0.25, function() z1 = p:position().z end)",
+     "expect": "r == true and z1 ~= nil and z1 > z0",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.AddForce",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "AddForce",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "add_force",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "force",
+      "type": "vec3"
+     },
+     {
+      "name": "point",
+      "type": "vec3",
+      "optional": true
+     },
+     {
+      "name": "body",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Adds a force to the entity for its next physics step; call it every frame for a steady force (idPhysics::AddForce).",
+    "covers": [
+     "physics.idPhysics.AddForce",
+     "physics.idPhysicsCallbacks.AddForce"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:add_force(physics.vec3(0, 0, 1000))",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.PushBlocked",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "PushBlocked",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Notify119",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Notify119",
+   "disposition": "exclude",
+   "reason": "A pure forwarder to idEntity virtual slot 119; that slot is the entity lane's row."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.ActivatePhysics",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "ActivatePhysics",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "wake",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Wakes the entity so its physics runs again (idPhysics::Activate; GMod PhysObj:Wake).",
+    "covers": [
+     "physics.idPhysics.Activate",
+     "physics.idPhysicsCallbacks.ActivatePhysics"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:wake(); rest = p:run_event(\"isAtRest\")",
+     "expect": "r == true and rest == false",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.PutPhysicsToRest",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "PutPhysicsToRest",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "sleep",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "doc": "Puts the entity at rest until something touches or wakes it (idPhysics::PutToRest; GMod PhysObj:Sleep).",
+    "covers": [
+     "physics.idPhysics.PutToRest",
+     "physics.idPhysicsCallbacks.PutPhysicsToRest"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); r = p:sleep(); rest = p:run_event(\"isAtRest\")",
+     "expect": "r == true and rest == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Notify122",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Notify122",
+   "disposition": "exclude",
+   "reason": "A pure forwarder to idEntity virtual slot 122; that slot is the entity lane's row."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Notify123",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Notify123",
+   "disposition": "exclude",
+   "reason": "A pure forwarder to idEntity virtual slot 123; that slot is the entity lane's row."
+  },
+  {
+   "id": "physics.idPhysicsCallbacks.Notify124",
+   "kind": "method",
+   "owner": "idPhysicsCallbacks",
+   "name": "Notify124",
+   "disposition": "exclude",
+   "reason": "A pure forwarder to idEntity virtual slot 124; that slot is the entity lane's row."
+  },
+  {
+   "id": "physics.idEntity.TouchTriggers",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "TouchTriggers",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idPhysics.physics_update",
+   "kind": "event",
+   "owner": "idPhysics",
+   "name": "Evaluate",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "physics_update",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "bus": "entity",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "dt",
+       "type": "number"
+      },
+      {
+       "name": "moved",
+       "type": "boolean"
+      }
+     ],
+     "returns": []
+    },
+    "site": {
+     "site": "physics_update",
+     "kind": "vslot",
+     "class": "idPhysics",
+     "slot": 40,
+     "subtree": true,
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "dt",
+       "type": "number"
+      },
+      {
+       "name": "moved",
+       "type": "boolean"
+      }
+     ],
+     "bypass_audit": {
+      "vk": [],
+      "gl": [],
+      "why": "Every Evaluate implementation (RigidBody VK 0x14179bc10 / GL 0x14179d2e0, AF VK 0x1416433d0 / GL 0x141643ee0, Player VK 0x1416ae310 / GL 0x1416af150, AI VK 0x1404cb930 / GL 0x1404ca5e0, Parametric VK 0x141783860 / GL 0x1417843d0, RigidBody3DOF VK 0x1417bfb80 / GL 0x1417c0c20, Static VK 0x1417678f0 / GL 0x1417683a0, StaticMulti VK 0x141796d20 / GL 0x1417983b0, ParametricMM VK 0x141784700 / GL 0x141785270) is referenced only by its vtable, its unwind data and its exception table on both renderers; Static appears twice in its vtable (slots 40 and 78), both patched by the subtree write.",
+      "evidence": ".local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_rigidbody_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_rigidbody_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_af_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_af_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_player_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_player_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_ai_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_ai_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_parametric_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_parametric_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_3dof_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_3dof_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_static_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_static_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_staticmulti_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_staticmulti_gl.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_parametricmm_vk.json; .local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_parametricmm_gl.json"
+     },
+     "hook": {
+      "name": "physics_update",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Runs after the engine steps an entity's physics."
+     }
+    },
+    "doc": "Runs after the engine steps the physics of each entity of the mod's entityDef, with the step length and whether it moved (GMod ENT:PhysicsUpdate).",
+    "covers": [
+     "physics.idPhysics.physics_update"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "n = 0; on.physics_update(\"probe_prop\", function(e, dt, moved) n = n + 1 end); first(\"prop\"):wake()",
+     "expect": "n > 0",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.Translation",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "Translation",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "trace",
+    "form": "global",
+    "args": [
+     {
+      "name": "from",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "to",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ radius = number, ignore = entity, mask = integer, as = string }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ position, normal, fraction, entity, contents, surface, material, body, joint, start_solid }; nil when nothing is hit"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Traces a line or a thick line with an optional content mask and returns what it hits first, with its contents, surface type and body (idClip::Translation; GMod util.TraceLine).",
+    "covers": [
+     "physics.idClip.Translation",
+     "physics.idCollisionModel.feature_queries"
+    ],
+    "needs": [
+     "ScriptTraceQuery"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), { mask = physics.MASK_SOLID })",
+     "expect": "h ~= nil and h.normal.z > 0.5 and h.contents ~= 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.TranslationModel",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "TranslationModel",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "trace_box",
+    "form": "global",
+    "args": [
+     {
+      "name": "from",
+      "type": "vec3"
+     },
+     {
+      "name": "to",
+      "type": "vec3"
+     },
+     {
+      "name": "mins",
+      "type": "vec3"
+     },
+     {
+      "name": "maxs",
+      "type": "vec3"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ mask, ignore, angles }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "the same shape as physics.trace"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Sweeps a box from one point to another and returns what it hits first (idClip::TranslationModel; GMod util.TraceHull).",
+    "covers": [
+     "physics.idClip.TranslationModel"
+    ],
+    "needs": [
+     "ClipTranslationModel"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace_box(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), physics.vec3(-8, -8, 0), physics.vec3(8, 8, 8))",
+     "expect": "h ~= nil and h.fraction < 1",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.Rotation",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "Rotation",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "sweep_rotation",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "angles",
+      "type": "angles"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ mask }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ position, normal, fraction, entity }"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Turns the entity's collision shape toward angles and returns what would stop it first (idPhysics::ClipRotation).",
+    "covers": [
+     "physics.idClip.Rotation",
+     "physics.idPhysics.ClipRotation"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); h = p:sweep_rotation({pitch = 0, yaw = 90, roll = 0})",
+     "expect": "h == nil or (h.fraction >= 0 and h.fraction <= 1)",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.Contents",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "Contents",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "point_contents",
+    "form": "global",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3"
+     },
+     {
+      "name": "mask",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the content flags at a point: solid, water, player clip and the rest (idClip::Contents; GMod util.PointContents).",
+    "covers": [
+     "physics.idClip.Contents"
+    ],
+    "needs": [
+     "ClipContents"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); c = physics.point_contents(s - physics.vec3(0, 0, 64)); c2 = physics.point_contents(s + physics.vec3(0, 0, 32))",
+     "expect": "c ~= 0 and c2 == 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.ContentsModel",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "ContentsModel",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "box_contents",
+    "form": "global",
+    "args": [
+     {
+      "name": "mins",
+      "type": "vec3"
+     },
+     {
+      "name": "maxs",
+      "type": "vec3"
+     },
+     {
+      "name": "mask",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the content flags of everything inside a box (idClip::ContentsModel).",
+    "covers": [
+     "physics.idClip.ContentsModel"
+    ],
+    "needs": [
+     "ClipContentsModel"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); c = physics.box_contents(s - physics.vec3(16, 16, 96), s - physics.vec3(-16, -16, 64))",
+     "expect": "c ~= 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.ClipModelsTouchingBounds",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "ClipModelsTouchingBounds",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idClip.GetGatherResultsEntityNums",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "GetGatherResultsEntityNums",
+   "disposition": "exclude",
+   "reason": "Reads the engine's asynchronous gather queries, which are pooled per system (idClip query arrays); world:overlap_box returns the same entity list synchronously."
+  },
+  {
+   "id": "physics.idClipModel.GetOrigin",
+   "kind": "method",
+   "owner": "idClipModel",
+   "name": "GetOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idClipModel.GetAxis",
+   "kind": "method",
+   "owner": "idClipModel",
+   "name": "GetAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idClip.GetPhysicsById",
+   "kind": "method",
+   "owner": "idClip",
+   "name": "GetPhysicsById",
+   "disposition": "exclude",
+   "reason": "Physics ids are internal handles; scripts hold entity handles, and every contact and blocking row returns the entity instead."
+  },
+  {
+   "id": "physics.idGameLocal.InPlayerPVS",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "InPlayerPVS",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "in_pvs",
+    "form": "global",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "player",
+      "type": "player",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether a point or entity is in a player's potentially visible set (GMod ent:TestPVS).",
+    "covers": [
+     "physics.idGameLocal.InPlayerPVS",
+     "physics.idPVS.InCurrentPVS"
+    ],
+    "needs": [
+     "InPlayerPVS",
+     "PVSInCurrentPVS"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); v = physics.in_pvs(s + physics.vec3(0, 0, 32))",
+     "expect": "v == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idPVS.InCurrentPVS",
+   "kind": "method",
+   "owner": "idPVS",
+   "name": "InCurrentPVS",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "in_pvs",
+    "form": "global",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "player",
+      "type": "player",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Tells whether a point or entity is in a player's potentially visible set (GMod ent:TestPVS).",
+    "covers": [
+     "physics.idGameLocal.InPlayerPVS",
+     "physics.idPVS.InCurrentPVS"
+    ],
+    "needs": [
+     "InPlayerPVS",
+     "PVSInCurrentPVS"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); v = physics.in_pvs(s + physics.vec3(0, 0, 32))",
+     "expect": "v == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idCollisionModel.info",
+   "kind": "method",
+   "owner": "idCollisionModelLocal",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "collision_model",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ type, bounds = { mins, maxs }, contents, materials = string[] }"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Describes the entity's collision model: its type, bounds, contents and surface materials.",
+    "covers": [
+     "physics.idCollisionModel.info"
+    ],
+    "probe": {
+     "fixture": "room_entities",
+     "lua": "p = first(\"prop\"); m = p:collision_model()",
+     "expect": "m ~= nil and m.bounds ~= nil",
+     "frames": 0
+    }
+   },
+   "set": {
+    "selector": "idCollisionModelLocal slots 14-17, 19, 25-27",
+    "count": 8,
+    "members": [
+     "idCollisionModelLocal.slot14",
+     "idCollisionModelLocal.slot15",
+     "idCollisionModelLocal.slot16",
+     "idCollisionModelLocal.slot17",
+     "idCollisionModelLocal.slot19",
+     "idCollisionModelLocal.slot25",
+     "idCollisionModelLocal.slot26",
+     "idCollisionModelLocal.slot27"
+    ]
+   }
+  },
+  {
+   "id": "physics.idCollisionModel.feature_queries",
+   "kind": "method",
+   "owner": "idCollisionModelLocal",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "trace",
+    "form": "global",
+    "args": [
+     {
+      "name": "from",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "to",
+      "type": "vec3|entity"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "{ radius = number, ignore = entity, mask = integer, as = string }"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ position, normal, fraction, entity, contents, surface, material, body, joint, start_solid }; nil when nothing is hit"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Traces a line or a thick line with an optional content mask and returns what it hits first, with its contents, surface type and body (idClip::Translation; GMod util.TraceLine).",
+    "covers": [
+     "physics.idClip.Translation",
+     "physics.idCollisionModel.feature_queries"
+    ],
+    "needs": [
+     "ScriptTraceQuery"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), { mask = physics.MASK_SOLID })",
+     "expect": "h ~= nil and h.normal.z > 0.5 and h.contents ~= 0",
+     "frames": 0
+    }
+   },
+   "set": {
+    "selector": "idCollisionModelLocal slots 18, 20-24",
+    "count": 6,
+    "members": [
+     "idCollisionModelLocal.slot18",
+     "idCollisionModelLocal.slot20",
+     "idCollisionModelLocal.slot21",
+     "idCollisionModelLocal.slot22",
+     "idCollisionModelLocal.slot23",
+     "idCollisionModelLocal.slot24"
+    ]
+   }
+  },
+  {
+   "id": "physics.idCollisionModel.resource",
+   "kind": "method",
+   "owner": "idCollisionModelLocal",
+   "disposition": "exclude",
+   "reason": "Resource lifecycle (create from a file, \"cannot create collision model\", reload, free) and export (slot 28 writes an OBJ file): file access and resource ownership outside the sandbox; the base idCollisionModel slots are the purecall stub.",
+   "set": {
+    "selector": "idCollisionModelLocal slots 0-13 and 28, and the 29 idCollisionModel slots",
+    "count": 44,
+    "members": [
+     "idCollisionModelLocal.slot0",
+     "idCollisionModelLocal.slot1",
+     "idCollisionModelLocal.slot2",
+     "idCollisionModelLocal.slot3",
+     "idCollisionModelLocal.slot4",
+     "idCollisionModelLocal.slot5",
+     "idCollisionModelLocal.slot6",
+     "idCollisionModelLocal.slot7",
+     "idCollisionModelLocal.slot8",
+     "idCollisionModelLocal.slot9",
+     "idCollisionModelLocal.slot10",
+     "idCollisionModelLocal.slot11",
+     "idCollisionModelLocal.slot12",
+     "idCollisionModelLocal.slot13",
+     "idCollisionModelLocal.slot28",
+     "idCollisionModel.slot0",
+     "idCollisionModel.slot1",
+     "idCollisionModel.slot2",
+     "idCollisionModel.slot3",
+     "idCollisionModel.slot4",
+     "idCollisionModel.slot5",
+     "idCollisionModel.slot6",
+     "idCollisionModel.slot7",
+     "idCollisionModel.slot8",
+     "idCollisionModel.slot9",
+     "idCollisionModel.slot10",
+     "idCollisionModel.slot11",
+     "idCollisionModel.slot12",
+     "idCollisionModel.slot13",
+     "idCollisionModel.slot14",
+     "idCollisionModel.slot15",
+     "idCollisionModel.slot16",
+     "idCollisionModel.slot17",
+     "idCollisionModel.slot18",
+     "idCollisionModel.slot19",
+     "idCollisionModel.slot20",
+     "idCollisionModel.slot21",
+     "idCollisionModel.slot22",
+     "idCollisionModel.slot23",
+     "idCollisionModel.slot24",
+     "idCollisionModel.slot25",
+     "idCollisionModel.slot26",
+     "idCollisionModel.slot27",
+     "idCollisionModel.slot28"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAFConstraint.SetBody1",
+   "kind": "method",
+   "owner": "idAFConstraint",
+   "name": "SetBody1",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_joint_bodies",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "joint",
+      "type": "string"
+     },
+     {
+      "name": "body1",
+      "type": "string"
+     },
+     {
+      "name": "body2",
+      "type": "string",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Readable through physics:joints.",
+    "doc": "Reattaches one named joint of the entity's ragdoll to other bodies (idAFConstraint::SetBody1/2).",
+    "covers": [
+     "physics.idAFConstraint.SetBody1",
+     "physics.idAFConstraint.SetBody2"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "d = first(\"ai\"); damage(d, \"damage_instakill\"); after(1, function() j = d:joints(); if j and j[1] then r = d:set_joint_bodies(j[1].name, j[1].body1, j[1].body2) end end)",
+     "expect": "j ~= nil and #j > 0 and r == true",
+     "frames": 90,
+     "note": "The demon is killed so its corpse ragdolls; the joint is reattached to its own bodies."
+    }
+   }
+  },
+  {
+   "id": "physics.idAFConstraint.SetBody2",
+   "kind": "method",
+   "owner": "idAFConstraint",
+   "name": "SetBody2",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "set_joint_bodies",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "joint",
+      "type": "string"
+     },
+     {
+      "name": "body1",
+      "type": "string"
+     },
+     {
+      "name": "body2",
+      "type": "string",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "write_only": "Readable through physics:joints.",
+    "doc": "Reattaches one named joint of the entity's ragdoll to other bodies (idAFConstraint::SetBody1/2).",
+    "covers": [
+     "physics.idAFConstraint.SetBody1",
+     "physics.idAFConstraint.SetBody2"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "d = first(\"ai\"); damage(d, \"damage_instakill\"); after(1, function() j = d:joints(); if j and j[1] then r = d:set_joint_bodies(j[1].name, j[1].body1, j[1].body2) end end)",
+     "expect": "j ~= nil and #j > 0 and r == true",
+     "frames": 90,
+     "note": "The demon is killed so its corpse ragdolls; the joint is reattached to its own bodies."
+    }
+   }
+  },
+  {
+   "id": "physics.idAFConstraint.GetCenter",
+   "kind": "method",
+   "owner": "idAFConstraint",
+   "name": "GetCenter",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "joints",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "table[]",
+      "doc": "{ name, type, body1, body2, center = vec3 }"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Lists the joints of the entity's ragdoll with their bodies and world positions.",
+    "covers": [
+     "physics.idAFConstraint.GetCenter"
+    ],
+    "probe": "via physics:set_joint_bodies"
+   }
+  },
+  {
+   "id": "physics.idAFConstraint.solver",
+   "kind": "method",
+   "owner": "idAFConstraint",
+   "disposition": "exclude",
+   "reason": "Per-step solver entry points idPhysics_AF::Evaluate calls in order; called outside the step they corrupt the solve. Joint state is offered by physics:joints and reflection, removal by body:break_constraint.",
+   "set": {
+    "selector": "every slot of the 17 idAFConstraint classes",
+    "count": 235,
+    "members": [
+     "idAFConstraint.slot0",
+     "idAFConstraint.slot3",
+     "idAFConstraint.slot4",
+     "idAFConstraint.slot6",
+     "idAFConstraint.slot7",
+     "idAFConstraint.slot8",
+     "idAFConstraint.slot9",
+     "idAFConstraint.slot10",
+     "idAFConstraint.slot11",
+     "idAFConstraint.slot12",
+     "idAFConstraint.slot13",
+     "idAFConstraint_BallAndSocketJoint.slot0",
+     "idAFConstraint_BallAndSocketJoint.slot1",
+     "idAFConstraint_BallAndSocketJoint.slot2",
+     "idAFConstraint_BallAndSocketJoint.slot3",
+     "idAFConstraint_BallAndSocketJoint.slot4",
+     "idAFConstraint_BallAndSocketJoint.slot5",
+     "idAFConstraint_BallAndSocketJoint.slot6",
+     "idAFConstraint_BallAndSocketJoint.slot7",
+     "idAFConstraint_BallAndSocketJoint.slot8",
+     "idAFConstraint_BallAndSocketJoint.slot9",
+     "idAFConstraint_BallAndSocketJoint.slot10",
+     "idAFConstraint_BallAndSocketJoint.slot11",
+     "idAFConstraint_BallAndSocketJoint.slot12",
+     "idAFConstraint_BallAndSocketJoint.slot13",
+     "idAFConstraint_BallAndSocketJointFriction.slot0",
+     "idAFConstraint_BallAndSocketJointFriction.slot1",
+     "idAFConstraint_BallAndSocketJointFriction.slot2",
+     "idAFConstraint_BallAndSocketJointFriction.slot3",
+     "idAFConstraint_BallAndSocketJointFriction.slot4",
+     "idAFConstraint_BallAndSocketJointFriction.slot5",
+     "idAFConstraint_BallAndSocketJointFriction.slot6",
+     "idAFConstraint_BallAndSocketJointFriction.slot7",
+     "idAFConstraint_BallAndSocketJointFriction.slot8",
+     "idAFConstraint_BallAndSocketJointFriction.slot9",
+     "idAFConstraint_BallAndSocketJointFriction.slot10",
+     "idAFConstraint_BallAndSocketJointFriction.slot11",
+     "idAFConstraint_BallAndSocketJointFriction.slot12",
+     "idAFConstraint_BallAndSocketJointFriction.slot13",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot0",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot1",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot2",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot3",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot4",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot5",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot6",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot7",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot8",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot9",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot10",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot11",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot12",
+     "idAFConstraint_BallAndSocketJointTwistLimit.slot13",
+     "idAFConstraint_ConeLimit.slot0",
+     "idAFConstraint_ConeLimit.slot1",
+     "idAFConstraint_ConeLimit.slot2",
+     "idAFConstraint_ConeLimit.slot3",
+     "idAFConstraint_ConeLimit.slot4",
+     "idAFConstraint_ConeLimit.slot5",
+     "idAFConstraint_ConeLimit.slot6",
+     "idAFConstraint_ConeLimit.slot7",
+     "idAFConstraint_ConeLimit.slot8",
+     "idAFConstraint_ConeLimit.slot9",
+     "idAFConstraint_ConeLimit.slot10",
+     "idAFConstraint_ConeLimit.slot11",
+     "idAFConstraint_ConeLimit.slot12",
+     "idAFConstraint_ConeLimit.slot13",
+     "idAFConstraint_Contact.slot0",
+     "idAFConstraint_Contact.slot1",
+     "idAFConstraint_Contact.slot2",
+     "idAFConstraint_Contact.slot3",
+     "idAFConstraint_Contact.slot4",
+     "idAFConstraint_Contact.slot5",
+     "idAFConstraint_Contact.slot6",
+     "idAFConstraint_Contact.slot7",
+     "idAFConstraint_Contact.slot8",
+     "idAFConstraint_Contact.slot9",
+     "idAFConstraint_Contact.slot10",
+     "idAFConstraint_Contact.slot11",
+     "idAFConstraint_Contact.slot12",
+     "idAFConstraint_Contact.slot13",
+     "idAFConstraint_ContactFriction.slot0",
+     "idAFConstraint_ContactFriction.slot1",
+     "idAFConstraint_ContactFriction.slot2",
+     "idAFConstraint_ContactFriction.slot3",
+     "idAFConstraint_ContactFriction.slot4",
+     "idAFConstraint_ContactFriction.slot5",
+     "idAFConstraint_ContactFriction.slot6",
+     "idAFConstraint_ContactFriction.slot7",
+     "idAFConstraint_ContactFriction.slot8",
+     "idAFConstraint_ContactFriction.slot9",
+     "idAFConstraint_ContactFriction.slot10",
+     "idAFConstraint_ContactFriction.slot11",
+     "idAFConstraint_ContactFriction.slot12",
+     "idAFConstraint_ContactFriction.slot13",
+     "idAFConstraint_Fixed.slot0",
+     "idAFConstraint_Fixed.slot1",
+     "idAFConstraint_Fixed.slot2",
+     "idAFConstraint_Fixed.slot3",
+     "idAFConstraint_Fixed.slot4",
+     "idAFConstraint_Fixed.slot5",
+     "idAFConstraint_Fixed.slot6",
+     "idAFConstraint_Fixed.slot7",
+     "idAFConstraint_Fixed.slot8",
+     "idAFConstraint_Fixed.slot9",
+     "idAFConstraint_Fixed.slot10",
+     "idAFConstraint_Fixed.slot11",
+     "idAFConstraint_Fixed.slot12",
+     "idAFConstraint_Fixed.slot13",
+     "idAFConstraint_Hinge.slot0",
+     "idAFConstraint_Hinge.slot1",
+     "idAFConstraint_Hinge.slot2",
+     "idAFConstraint_Hinge.slot3",
+     "idAFConstraint_Hinge.slot4",
+     "idAFConstraint_Hinge.slot5",
+     "idAFConstraint_Hinge.slot6",
+     "idAFConstraint_Hinge.slot7",
+     "idAFConstraint_Hinge.slot8",
+     "idAFConstraint_Hinge.slot9",
+     "idAFConstraint_Hinge.slot10",
+     "idAFConstraint_Hinge.slot11",
+     "idAFConstraint_Hinge.slot12",
+     "idAFConstraint_Hinge.slot13",
+     "idAFConstraint_HingeFriction.slot0",
+     "idAFConstraint_HingeFriction.slot1",
+     "idAFConstraint_HingeFriction.slot2",
+     "idAFConstraint_HingeFriction.slot3",
+     "idAFConstraint_HingeFriction.slot4",
+     "idAFConstraint_HingeFriction.slot5",
+     "idAFConstraint_HingeFriction.slot6",
+     "idAFConstraint_HingeFriction.slot7",
+     "idAFConstraint_HingeFriction.slot8",
+     "idAFConstraint_HingeFriction.slot9",
+     "idAFConstraint_HingeFriction.slot10",
+     "idAFConstraint_HingeFriction.slot11",
+     "idAFConstraint_HingeFriction.slot12",
+     "idAFConstraint_HingeFriction.slot13",
+     "idAFConstraint_HingeLimit.slot0",
+     "idAFConstraint_HingeLimit.slot1",
+     "idAFConstraint_HingeLimit.slot2",
+     "idAFConstraint_HingeLimit.slot3",
+     "idAFConstraint_HingeLimit.slot4",
+     "idAFConstraint_HingeLimit.slot5",
+     "idAFConstraint_HingeLimit.slot6",
+     "idAFConstraint_HingeLimit.slot7",
+     "idAFConstraint_HingeLimit.slot8",
+     "idAFConstraint_HingeLimit.slot9",
+     "idAFConstraint_HingeLimit.slot10",
+     "idAFConstraint_HingeLimit.slot11",
+     "idAFConstraint_HingeLimit.slot12",
+     "idAFConstraint_HingeLimit.slot13",
+     "idAFConstraint_HingeSteering.slot0",
+     "idAFConstraint_HingeSteering.slot1",
+     "idAFConstraint_HingeSteering.slot2",
+     "idAFConstraint_HingeSteering.slot3",
+     "idAFConstraint_HingeSteering.slot4",
+     "idAFConstraint_HingeSteering.slot5",
+     "idAFConstraint_HingeSteering.slot6",
+     "idAFConstraint_HingeSteering.slot7",
+     "idAFConstraint_HingeSteering.slot8",
+     "idAFConstraint_HingeSteering.slot9",
+     "idAFConstraint_HingeSteering.slot10",
+     "idAFConstraint_HingeSteering.slot11",
+     "idAFConstraint_HingeSteering.slot12",
+     "idAFConstraint_HingeSteering.slot13",
+     "idAFConstraint_PyramidLimit.slot0",
+     "idAFConstraint_PyramidLimit.slot1",
+     "idAFConstraint_PyramidLimit.slot2",
+     "idAFConstraint_PyramidLimit.slot3",
+     "idAFConstraint_PyramidLimit.slot4",
+     "idAFConstraint_PyramidLimit.slot5",
+     "idAFConstraint_PyramidLimit.slot6",
+     "idAFConstraint_PyramidLimit.slot7",
+     "idAFConstraint_PyramidLimit.slot8",
+     "idAFConstraint_PyramidLimit.slot9",
+     "idAFConstraint_PyramidLimit.slot10",
+     "idAFConstraint_PyramidLimit.slot11",
+     "idAFConstraint_PyramidLimit.slot12",
+     "idAFConstraint_PyramidLimit.slot13",
+     "idAFConstraint_Slider.slot0",
+     "idAFConstraint_Slider.slot1",
+     "idAFConstraint_Slider.slot2",
+     "idAFConstraint_Slider.slot3",
+     "idAFConstraint_Slider.slot4",
+     "idAFConstraint_Slider.slot5",
+     "idAFConstraint_Slider.slot6",
+     "idAFConstraint_Slider.slot7",
+     "idAFConstraint_Slider.slot8",
+     "idAFConstraint_Slider.slot9",
+     "idAFConstraint_Slider.slot10",
+     "idAFConstraint_Slider.slot11",
+     "idAFConstraint_Slider.slot12",
+     "idAFConstraint_Slider.slot13",
+     "idAFConstraint_Spring.slot0",
+     "idAFConstraint_Spring.slot1",
+     "idAFConstraint_Spring.slot2",
+     "idAFConstraint_Spring.slot3",
+     "idAFConstraint_Spring.slot4",
+     "idAFConstraint_Spring.slot5",
+     "idAFConstraint_Spring.slot6",
+     "idAFConstraint_Spring.slot7",
+     "idAFConstraint_Spring.slot8",
+     "idAFConstraint_Spring.slot9",
+     "idAFConstraint_Spring.slot10",
+     "idAFConstraint_Spring.slot11",
+     "idAFConstraint_Spring.slot12",
+     "idAFConstraint_Spring.slot13",
+     "idAFConstraint_UniversalJoint.slot0",
+     "idAFConstraint_UniversalJoint.slot1",
+     "idAFConstraint_UniversalJoint.slot2",
+     "idAFConstraint_UniversalJoint.slot3",
+     "idAFConstraint_UniversalJoint.slot4",
+     "idAFConstraint_UniversalJoint.slot5",
+     "idAFConstraint_UniversalJoint.slot6",
+     "idAFConstraint_UniversalJoint.slot7",
+     "idAFConstraint_UniversalJoint.slot8",
+     "idAFConstraint_UniversalJoint.slot9",
+     "idAFConstraint_UniversalJoint.slot10",
+     "idAFConstraint_UniversalJoint.slot11",
+     "idAFConstraint_UniversalJoint.slot12",
+     "idAFConstraint_UniversalJoint.slot13",
+     "idAFConstraint_UniversalJointFriction.slot0",
+     "idAFConstraint_UniversalJointFriction.slot1",
+     "idAFConstraint_UniversalJointFriction.slot2",
+     "idAFConstraint_UniversalJointFriction.slot3",
+     "idAFConstraint_UniversalJointFriction.slot4",
+     "idAFConstraint_UniversalJointFriction.slot5",
+     "idAFConstraint_UniversalJointFriction.slot6",
+     "idAFConstraint_UniversalJointFriction.slot7",
+     "idAFConstraint_UniversalJointFriction.slot8",
+     "idAFConstraint_UniversalJointFriction.slot9",
+     "idAFConstraint_UniversalJointFriction.slot10",
+     "idAFConstraint_UniversalJointFriction.slot11",
+     "idAFConstraint_UniversalJointFriction.slot12",
+     "idAFConstraint_UniversalJointFriction.slot13"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAFBody.vtable",
+   "kind": "method",
+   "owner": "idAFBody",
+   "disposition": "exclude",
+   "reason": "Two slots: the destructor and state serialisation to a stream; body state is reflected (physics.bodies[n]).",
+   "set": {
+    "selector": "every vtable slot of idAFBody",
+    "count": 2,
+    "members": [
+     "idAFBody.slot0",
+     "idAFBody.slot1"
+    ]
+   }
+  },
+  {
+   "id": "physics.idClipModel.vtable",
+   "kind": "method",
+   "owner": "idClipModel",
+   "disposition": "exclude",
+   "reason": "Destructor only; clip models are owned by physics objects.",
+   "set": {
+    "selector": "every vtable slot of idClipModel",
+    "count": 1,
+    "members": [
+     "idClipModel.slot0"
+    ]
+   }
+  },
+  {
+   "id": "physics.idCollisionBuilderSurface.vtable",
+   "kind": "method",
+   "owner": "idCollisionBuilderSurface",
+   "disposition": "exclude",
+   "reason": "Destructor only; a collision-build tool object.",
+   "set": {
+    "selector": "every vtable slot of idCollisionBuilderSurface",
+    "count": 1,
+    "members": [
+     "idCollisionBuilderSurface.slot0"
+    ]
+   }
+  },
+  {
+   "id": "physics.idPVS.vtable",
+   "kind": "method",
+   "owner": "idPVS",
+   "disposition": "exclude",
+   "reason": "Destructor only; the PVS queries are non-virtual (physics.idPVS.InCurrentPVS).",
+   "set": {
+    "selector": "every vtable slot of idPVS",
+    "count": 1,
+    "members": [
+     "idPVS.slot0"
+    ]
+   }
+  },
+  {
+   "id": "physics.idTimer.vtable",
+   "kind": "method",
+   "owner": "idTimer",
+   "disposition": "exclude",
+   "reason": "Destructor only; a profiling timer.",
+   "set": {
+    "selector": "every vtable slot of idTimer",
+    "count": 1,
+    "members": [
+     "idTimer.slot0"
+    ]
+   }
+  },
+  {
+   "id": "physics.idSphereModelTraceManager.vtable",
+   "kind": "method",
+   "owner": "idSphereModelTraceManager",
+   "disposition": "exclude",
+   "reason": "Type info and destructor; the AI sphere traces it runs are started by ae_startSphereModelTrace* animation events (anim lane).",
+   "set": {
+    "selector": "every vtable slot of idSphereModelTraceManager",
+    "count": 2,
+    "members": [
+     "idSphereModelTraceManager.slot0",
+     "idSphereModelTraceManager.slot1"
+    ]
+   }
+  },
+  {
+   "id": "physics.idNavSplineGraph.vtable",
+   "kind": "method",
+   "owner": "idNavSplineGraph",
+   "disposition": "exclude",
+   "reason": "Type info and destructor; the graph is data reached through the ai lane's runtime classes.",
+   "set": {
+    "selector": "every vtable slot of idNavSplineGraph",
+    "count": 2,
+    "members": [
+     "idNavSplineGraph.slot0",
+     "idNavSplineGraph.slot1"
+    ]
+   }
+  },
+  {
+   "id": "physics.idNavSplinePathMgr.vtable",
+   "kind": "method",
+   "owner": "idNavSplinePathMgr",
+   "disposition": "exclude",
+   "reason": "Destructor, purecall, stub, the flying-demon path query and its per-frame update: AI flight internals the ai lane reaches through demon rows.",
+   "set": {
+    "selector": "every vtable slot of idNavSplinePathMgr",
+    "count": 5,
+    "members": [
+     "idNavSplinePathMgr.slot0",
+     "idNavSplinePathMgr.slot1",
+     "idNavSplinePathMgr.slot2",
+     "idNavSplinePathMgr.slot3",
+     "idNavSplinePathMgr.slot4"
+    ]
+   }
+  },
+  {
+   "id": "physics.idQuestNavSplinePathMgr.vtable",
+   "kind": "method",
+   "owner": "idQuestNavSplinePathMgr",
+   "disposition": "exclude",
+   "reason": "The same slots as idNavSplinePathMgr, for quest flight paths.",
+   "set": {
+    "selector": "every vtable slot of idQuestNavSplinePathMgr",
+    "count": 5,
+    "members": [
+     "idQuestNavSplinePathMgr.slot0",
+     "idQuestNavSplinePathMgr.slot1",
+     "idQuestNavSplinePathMgr.slot2",
+     "idQuestNavSplinePathMgr.slot3",
+     "idQuestNavSplinePathMgr.slot4"
+    ]
+   }
+  },
+  {
+   "id": "physics.idFlightVolumeBase.vtable",
+   "kind": "method",
+   "owner": "idFlightVolumeBase",
+   "disposition": "exclude",
+   "reason": "Flight-volume graph objects built for flying demons: destructor and SetLocation.",
+   "set": {
+    "selector": "every vtable slot of idFlightVolumeBase",
+    "count": 2,
+    "members": [
+     "idFlightVolumeBase.slot0",
+     "idFlightVolumeBase.slot1"
+    ]
+   }
+  },
+  {
+   "id": "physics.idFlightVolume.vtable",
+   "kind": "method",
+   "owner": "idFlightVolume",
+   "disposition": "exclude",
+   "reason": "Flight volume: contains-point test and IsPermanent; data the ai lane reaches.",
+   "set": {
+    "selector": "every vtable slot of idFlightVolume",
+    "count": 4,
+    "members": [
+     "idFlightVolume.slot0",
+     "idFlightVolume.slot1",
+     "idFlightVolume.slot2",
+     "idFlightVolume.slot3"
+    ]
+   }
+  },
+  {
+   "id": "physics.idPermanentFlightVolume.vtable",
+   "kind": "method",
+   "owner": "idPermanentFlightVolume",
+   "disposition": "exclude",
+   "reason": "See idFlightVolume.",
+   "set": {
+    "selector": "every vtable slot of idPermanentFlightVolume",
+    "count": 4,
+    "members": [
+     "idPermanentFlightVolume.slot0",
+     "idPermanentFlightVolume.slot1",
+     "idPermanentFlightVolume.slot2",
+     "idPermanentFlightVolume.slot3"
+    ]
+   }
+  },
+  {
+   "id": "physics.idBlockedFlightVolume.vtable",
+   "kind": "method",
+   "owner": "idBlockedFlightVolume",
+   "disposition": "exclude",
+   "reason": "See idFlightVolume.",
+   "set": {
+    "selector": "every vtable slot of idBlockedFlightVolume",
+    "count": 2,
+    "members": [
+     "idBlockedFlightVolume.slot0",
+     "idBlockedFlightVolume.slot1"
+    ]
+   }
+  },
+  {
+   "id": "physics.idFlightVolumeConnectionBase.vtable",
+   "kind": "method",
+   "owner": "idFlightVolumeConnectionBase",
+   "disposition": "exclude",
+   "reason": "Flight-volume graph edge: destructor and purecalls.",
+   "set": {
+    "selector": "every vtable slot of idFlightVolumeConnectionBase",
+    "count": 3,
+    "members": [
+     "idFlightVolumeConnectionBase.slot0",
+     "idFlightVolumeConnectionBase.slot1",
+     "idFlightVolumeConnectionBase.slot2"
+    ]
+   }
+  },
+  {
+   "id": "physics.idFlightVolumeConnection.vtable",
+   "kind": "method",
+   "owner": "idFlightVolumeConnection",
+   "disposition": "exclude",
+   "reason": "Edge: volume count and intersection centre accessors.",
+   "set": {
+    "selector": "every vtable slot of idFlightVolumeConnection",
+    "count": 3,
+    "members": [
+     "idFlightVolumeConnection.slot0",
+     "idFlightVolumeConnection.slot1",
+     "idFlightVolumeConnection.slot2"
+    ]
+   }
+  },
+  {
+   "id": "physics.idFlightVolumeTraversal.vtable",
+   "kind": "method",
+   "owner": "idFlightVolumeTraversal",
+   "disposition": "exclude",
+   "reason": "Edge: control points accessor.",
+   "set": {
+    "selector": "every vtable slot of idFlightVolumeTraversal",
+    "count": 3,
+    "members": [
+     "idFlightVolumeTraversal.slot0",
+     "idFlightVolumeTraversal.slot1",
+     "idFlightVolumeTraversal.slot2"
+    ]
+   }
+  },
+  {
+   "id": "physics.idGameTimeManager.vtable",
+   "kind": "method",
+   "owner": "idGameTimeManager",
+   "disposition": "exclude",
+   "reason": "Abstract base: 52 of 53 slots are the shared purecall stub (VK 0x141ea8d10 / GL 0x141ec3050) and slot 0 the destructor; the implementation is idGameTimeManagerLocal, whose 54 slots are the game lane's (game.idGameTimeManagerLocal.vtable).",
+   "set": {
+    "selector": "every vtable slot of idGameTimeManager",
+    "count": 53,
+    "members": [
+     "idGameTimeManager.slot0",
+     "idGameTimeManager.slot1",
+     "idGameTimeManager.slot2",
+     "idGameTimeManager.slot3",
+     "idGameTimeManager.slot4",
+     "idGameTimeManager.slot5",
+     "idGameTimeManager.slot6",
+     "idGameTimeManager.slot7",
+     "idGameTimeManager.slot8",
+     "idGameTimeManager.slot9",
+     "idGameTimeManager.slot10",
+     "idGameTimeManager.slot11",
+     "idGameTimeManager.slot12",
+     "idGameTimeManager.slot13",
+     "idGameTimeManager.slot14",
+     "idGameTimeManager.slot15",
+     "idGameTimeManager.slot16",
+     "idGameTimeManager.slot17",
+     "idGameTimeManager.slot18",
+     "idGameTimeManager.slot19",
+     "idGameTimeManager.slot20",
+     "idGameTimeManager.slot21",
+     "idGameTimeManager.slot22",
+     "idGameTimeManager.slot23",
+     "idGameTimeManager.slot24",
+     "idGameTimeManager.slot25",
+     "idGameTimeManager.slot26",
+     "idGameTimeManager.slot27",
+     "idGameTimeManager.slot28",
+     "idGameTimeManager.slot29",
+     "idGameTimeManager.slot30",
+     "idGameTimeManager.slot31",
+     "idGameTimeManager.slot32",
+     "idGameTimeManager.slot33",
+     "idGameTimeManager.slot34",
+     "idGameTimeManager.slot35",
+     "idGameTimeManager.slot36",
+     "idGameTimeManager.slot37",
+     "idGameTimeManager.slot38",
+     "idGameTimeManager.slot39",
+     "idGameTimeManager.slot40",
+     "idGameTimeManager.slot41",
+     "idGameTimeManager.slot42",
+     "idGameTimeManager.slot43",
+     "idGameTimeManager.slot44",
+     "idGameTimeManager.slot45",
+     "idGameTimeManager.slot46",
+     "idGameTimeManager.slot47",
+     "idGameTimeManager.slot48",
+     "idGameTimeManager.slot49",
+     "idGameTimeManager.slot50",
+     "idGameTimeManager.slot51",
+     "idGameTimeManager.slot52"
+    ]
+   }
+  },
+  {
+   "id": "physics.idRenderWorld.vtable",
+   "kind": "method",
+   "owner": "idRenderWorld",
+   "disposition": "exclude",
+   "reason": "Abstract base: 79 of 80 slots are the shared purecall stub (VK 0x141ea8d10 / GL 0x141ec3050); idRenderWorldLocal implements them (render lane rows render.idRenderWorldLocal.*).",
+   "set": {
+    "selector": "every vtable slot of idRenderWorld",
+    "count": 80,
+    "members": [
+     "idRenderWorld.slot0",
+     "idRenderWorld.slot1",
+     "idRenderWorld.slot2",
+     "idRenderWorld.slot3",
+     "idRenderWorld.slot4",
+     "idRenderWorld.slot5",
+     "idRenderWorld.slot6",
+     "idRenderWorld.slot7",
+     "idRenderWorld.slot8",
+     "idRenderWorld.slot9",
+     "idRenderWorld.slot10",
+     "idRenderWorld.slot11",
+     "idRenderWorld.slot12",
+     "idRenderWorld.slot13",
+     "idRenderWorld.slot14",
+     "idRenderWorld.slot15",
+     "idRenderWorld.slot16",
+     "idRenderWorld.slot17",
+     "idRenderWorld.slot18",
+     "idRenderWorld.slot19",
+     "idRenderWorld.slot20",
+     "idRenderWorld.slot21",
+     "idRenderWorld.slot22",
+     "idRenderWorld.slot23",
+     "idRenderWorld.slot24",
+     "idRenderWorld.slot25",
+     "idRenderWorld.slot26",
+     "idRenderWorld.slot27",
+     "idRenderWorld.slot28",
+     "idRenderWorld.slot29",
+     "idRenderWorld.slot30",
+     "idRenderWorld.slot31",
+     "idRenderWorld.slot32",
+     "idRenderWorld.slot33",
+     "idRenderWorld.slot34",
+     "idRenderWorld.slot35",
+     "idRenderWorld.slot36",
+     "idRenderWorld.slot37",
+     "idRenderWorld.slot38",
+     "idRenderWorld.slot39",
+     "idRenderWorld.slot40",
+     "idRenderWorld.slot41",
+     "idRenderWorld.slot42",
+     "idRenderWorld.slot43",
+     "idRenderWorld.slot44",
+     "idRenderWorld.slot45",
+     "idRenderWorld.slot46",
+     "idRenderWorld.slot47",
+     "idRenderWorld.slot48",
+     "idRenderWorld.slot49",
+     "idRenderWorld.slot50",
+     "idRenderWorld.slot51",
+     "idRenderWorld.slot52",
+     "idRenderWorld.slot53",
+     "idRenderWorld.slot54",
+     "idRenderWorld.slot55",
+     "idRenderWorld.slot56",
+     "idRenderWorld.slot57",
+     "idRenderWorld.slot58",
+     "idRenderWorld.slot59",
+     "idRenderWorld.slot60",
+     "idRenderWorld.slot61",
+     "idRenderWorld.slot62",
+     "idRenderWorld.slot63",
+     "idRenderWorld.slot64",
+     "idRenderWorld.slot65",
+     "idRenderWorld.slot66",
+     "idRenderWorld.slot67",
+     "idRenderWorld.slot68",
+     "idRenderWorld.slot69",
+     "idRenderWorld.slot70",
+     "idRenderWorld.slot71",
+     "idRenderWorld.slot72",
+     "idRenderWorld.slot73",
+     "idRenderWorld.slot74",
+     "idRenderWorld.slot75",
+     "idRenderWorld.slot76",
+     "idRenderWorld.slot77",
+     "idRenderWorld.slot78",
+     "idRenderWorld.slot79"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2.vtable",
+   "kind": "method",
+   "owner": "idAAS2",
+   "disposition": "exclude",
+   "reason": "Abstract base: all 106 slots are the shared purecall stub (VK 0x141ea8d10 / GL 0x141ec3050); idAAS2Local implements them (ai lane row ai.idAAS2Local.vtable).",
+   "set": {
+    "selector": "every vtable slot of idAAS2",
+    "count": 106,
+    "members": [
+     "idAAS2.slot0",
+     "idAAS2.slot1",
+     "idAAS2.slot2",
+     "idAAS2.slot3",
+     "idAAS2.slot4",
+     "idAAS2.slot5",
+     "idAAS2.slot6",
+     "idAAS2.slot7",
+     "idAAS2.slot8",
+     "idAAS2.slot9",
+     "idAAS2.slot10",
+     "idAAS2.slot11",
+     "idAAS2.slot12",
+     "idAAS2.slot13",
+     "idAAS2.slot14",
+     "idAAS2.slot15",
+     "idAAS2.slot16",
+     "idAAS2.slot17",
+     "idAAS2.slot18",
+     "idAAS2.slot19",
+     "idAAS2.slot20",
+     "idAAS2.slot21",
+     "idAAS2.slot22",
+     "idAAS2.slot23",
+     "idAAS2.slot24",
+     "idAAS2.slot25",
+     "idAAS2.slot26",
+     "idAAS2.slot27",
+     "idAAS2.slot28",
+     "idAAS2.slot29",
+     "idAAS2.slot30",
+     "idAAS2.slot31",
+     "idAAS2.slot32",
+     "idAAS2.slot33",
+     "idAAS2.slot34",
+     "idAAS2.slot35",
+     "idAAS2.slot36",
+     "idAAS2.slot37",
+     "idAAS2.slot38",
+     "idAAS2.slot39",
+     "idAAS2.slot40",
+     "idAAS2.slot41",
+     "idAAS2.slot42",
+     "idAAS2.slot43",
+     "idAAS2.slot44",
+     "idAAS2.slot45",
+     "idAAS2.slot46",
+     "idAAS2.slot47",
+     "idAAS2.slot48",
+     "idAAS2.slot49",
+     "idAAS2.slot50",
+     "idAAS2.slot51",
+     "idAAS2.slot52",
+     "idAAS2.slot53",
+     "idAAS2.slot54",
+     "idAAS2.slot55",
+     "idAAS2.slot56",
+     "idAAS2.slot57",
+     "idAAS2.slot58",
+     "idAAS2.slot59",
+     "idAAS2.slot60",
+     "idAAS2.slot61",
+     "idAAS2.slot62",
+     "idAAS2.slot63",
+     "idAAS2.slot64",
+     "idAAS2.slot65",
+     "idAAS2.slot66",
+     "idAAS2.slot67",
+     "idAAS2.slot68",
+     "idAAS2.slot69",
+     "idAAS2.slot70",
+     "idAAS2.slot71",
+     "idAAS2.slot72",
+     "idAAS2.slot73",
+     "idAAS2.slot74",
+     "idAAS2.slot75",
+     "idAAS2.slot76",
+     "idAAS2.slot77",
+     "idAAS2.slot78",
+     "idAAS2.slot79",
+     "idAAS2.slot80",
+     "idAAS2.slot81",
+     "idAAS2.slot82",
+     "idAAS2.slot83",
+     "idAAS2.slot84",
+     "idAAS2.slot85",
+     "idAAS2.slot86",
+     "idAAS2.slot87",
+     "idAAS2.slot88",
+     "idAAS2.slot89",
+     "idAAS2.slot90",
+     "idAAS2.slot91",
+     "idAAS2.slot92",
+     "idAAS2.slot93",
+     "idAAS2.slot94",
+     "idAAS2.slot95",
+     "idAAS2.slot96",
+     "idAAS2.slot97",
+     "idAAS2.slot98",
+     "idAAS2.slot99",
+     "idAAS2.slot100",
+     "idAAS2.slot101",
+     "idAAS2.slot102",
+     "idAAS2.slot103",
+     "idAAS2.slot104",
+     "idAAS2.slot105"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2File.vtable",
+   "kind": "method",
+   "owner": "idAAS2File",
+   "disposition": "exclude",
+   "reason": "The loaded navigation file resource: load, reload and free, and the per-area queries idAAS2Local forwards to (ai lane rows ai.idAAS2Local.vtable, ai.idAAS2.PointAreaNum, ai.idAAS2.RouteToGoalArea and ai.idAAS2Local.NumAreas); file access is outside the sandbox.",
+   "set": {
+    "selector": "every vtable slot of idAAS2File",
+    "count": 12,
+    "members": [
+     "idAAS2File.slot0",
+     "idAAS2File.slot1",
+     "idAAS2File.slot2",
+     "idAAS2File.slot3",
+     "idAAS2File.slot4",
+     "idAAS2File.slot5",
+     "idAAS2File.slot6",
+     "idAAS2File.slot7",
+     "idAAS2File.slot8",
+     "idAAS2File.slot9",
+     "idAAS2File.slot10",
+     "idAAS2File.slot11"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2DebugAreaModel.vtable",
+   "kind": "method",
+   "owner": "idAAS2DebugAreaModel",
+   "disposition": "exclude",
+   "reason": "Debug render model of the navigation (ai.typeinfo.debug_types); no gameplay reach.",
+   "set": {
+    "selector": "every vtable slot of idAAS2DebugAreaModel",
+    "count": 25,
+    "members": [
+     "idAAS2DebugAreaModel.slot0",
+     "idAAS2DebugAreaModel.slot1",
+     "idAAS2DebugAreaModel.slot2",
+     "idAAS2DebugAreaModel.slot3",
+     "idAAS2DebugAreaModel.slot4",
+     "idAAS2DebugAreaModel.slot5",
+     "idAAS2DebugAreaModel.slot6",
+     "idAAS2DebugAreaModel.slot7",
+     "idAAS2DebugAreaModel.slot8",
+     "idAAS2DebugAreaModel.slot9",
+     "idAAS2DebugAreaModel.slot10",
+     "idAAS2DebugAreaModel.slot11",
+     "idAAS2DebugAreaModel.slot12",
+     "idAAS2DebugAreaModel.slot13",
+     "idAAS2DebugAreaModel.slot14",
+     "idAAS2DebugAreaModel.slot15",
+     "idAAS2DebugAreaModel.slot16",
+     "idAAS2DebugAreaModel.slot17",
+     "idAAS2DebugAreaModel.slot18",
+     "idAAS2DebugAreaModel.slot19",
+     "idAAS2DebugAreaModel.slot20",
+     "idAAS2DebugAreaModel.slot21",
+     "idAAS2DebugAreaModel.slot22",
+     "idAAS2DebugAreaModel.slot23",
+     "idAAS2DebugAreaModel.slot24"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2Callback.vtable",
+   "kind": "method",
+   "owner": "idAAS2Callback",
+   "disposition": "exclude",
+   "reason": "Area filters the engine builds for its own nearest-area searches; a script filter would be script code called from inside the route search.",
+   "set": {
+    "selector": "every vtable slot of idAAS2Callback",
+    "count": 4,
+    "members": [
+     "idAAS2Callback.slot0",
+     "idAAS2Callback.slot1",
+     "idAAS2Callback.slot2",
+     "idAAS2Callback.slot3"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2Callback_AvoidLocation.vtable",
+   "kind": "method",
+   "owner": "idAAS2Callback_AvoidLocation",
+   "disposition": "exclude",
+   "reason": "See idAAS2Callback.",
+   "set": {
+    "selector": "every vtable slot of idAAS2Callback_AvoidLocation",
+    "count": 4,
+    "members": [
+     "idAAS2Callback_AvoidLocation.slot0",
+     "idAAS2Callback_AvoidLocation.slot1",
+     "idAAS2Callback_AvoidLocation.slot2",
+     "idAAS2Callback_AvoidLocation.slot3"
+    ]
+   }
+  },
+  {
+   "id": "physics.idAAS2Callback_FindFlaggedArea.vtable",
+   "kind": "method",
+   "owner": "idAAS2Callback_FindFlaggedArea",
+   "disposition": "exclude",
+   "reason": "See idAAS2Callback.",
+   "set": {
+    "selector": "every vtable slot of idAAS2Callback_FindFlaggedArea",
+    "count": 4,
+    "members": [
+     "idAAS2Callback_FindFlaggedArea.slot0",
+     "idAAS2Callback_FindFlaggedArea.slot1",
+     "idAAS2Callback_FindFlaggedArea.slot2",
+     "idAAS2Callback_FindFlaggedArea.slot3"
+    ]
+   }
+  },
+  {
+   "id": "physics.idCurve_Spline.vtable",
+   "kind": "method",
+   "owner": "idCurve_Spline_class_idVec3_",
+   "disposition": "wrapped",
+   "set": {
+    "selector": "every vtable slot of idCurve_Spline_class_idVec3_",
+    "count": 17,
+    "members": [
+     "idCurve_Spline.slot0",
+     "idCurve_Spline.slot1",
+     "idCurve_Spline.slot2",
+     "idCurve_Spline.slot3",
+     "idCurve_Spline.slot4",
+     "idCurve_Spline.slot5",
+     "idCurve_Spline.slot6",
+     "idCurve_Spline.slot7",
+     "idCurve_Spline.slot8",
+     "idCurve_Spline.slot9",
+     "idCurve_Spline.slot10",
+     "idCurve_Spline.slot11",
+     "idCurve_Spline.slot12",
+     "idCurve_Spline.slot13",
+     "idCurve_Spline.slot14",
+     "idCurve_Spline.slot15",
+     "idCurve_Spline.slot16"
+    ]
+   }
+  },
+  {
+   "id": "physics.idlib.collision_constants",
+   "kind": "system",
+   "owner": "idlib",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "MASK_SOLID",
+    "form": "field",
+    "args": [],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "The engine's collision constants as fields of the physics namespace: physics.MASK_SOLID, physics.CONTENTS_WATER and the rest (GMod MASK_* and CONTENTS_* enums).",
+    "covers": [
+     "physics.idlib.collision_constants"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "m = physics.MASK_SOLID; w = physics.CONTENTS_WATER",
+     "expect": "m == 1048577 and w ~= nil",
+     "frames": 0
+    }
+   },
+   "set": {
+    "selector": "enumvals constants and group members named MASK_, CONTENTS_, SURF_, SURFTYPE_, CONTACT_, CM_, PHYSICS_ID, ENTITYNUM_, PUSHFL_, BOUNDS_, CLIP_STATE_, CLIP_IGNORE_, MAX_WORLD_, MAX_ENTITY_COORDINATE, TRM_, PLANESIDE_, PLANETYPE_, EXTRAPOLATION_, POINTSIDE_, COORD_VECTOR_",
+    "count": 216,
+    "members": [
+     "idlib::BOUNDS_16x16",
+     "idlib::BOUNDS_24x24",
+     "idlib::BOUNDS_32x32",
+     "idlib::BOUNDS_48x48",
+     "idlib::BOUNDS_8x8",
+     "idlib::BOUNDS_96x96",
+     "idlib::BOUNDS_CUSTOM",
+     "idlib::BOUNDS_LINE",
+     "idlib::BOUNDS_MAX",
+     "idlib::BOUNDS_NONE",
+     "idlib::BOUNDS_PLAYER_MELEE",
+     "idlib::CLIP_IGNORE_ALL_DIRTY",
+     "idlib::CLIP_IGNORE_NEXT_DIRTY",
+     "idlib::CLIP_STATE_ACTIVE",
+     "idlib::CLIP_STATE_DIRTY",
+     "idlib::CM_POLYGONMODEL",
+     "idlib::CM_SPHEREMODEL",
+     "idlib::CONTACT_EDGE",
+     "idlib::CONTACT_EPSILON",
+     "idlib::CONTACT_FLAG_CAR_TO_CAR_COLLISION",
+     "idlib::CONTACT_FLAG_NONE",
+     "idlib::CONTACT_FLAG_OUTSIDE_LARGEST_SUPPORT_TRIANGLE",
+     "idlib::CONTACT_FLAG_SLIDEMOVE_FINISHED",
+     "idlib::CONTACT_FLAG_STEPMOVE_ONGROUND",
+     "idlib::CONTACT_FLAG_STEPMOVE_ONSOLID",
+     "idlib::CONTACT_FLAG_SUBMODEL_NOT_RESIDENT",
+     "idlib::CONTACT_MAX",
+     "idlib::CONTACT_MODELVERTEX",
+     "idlib::CONTACT_NONE",
+     "idlib::CONTACT_SPHERE",
+     "idlib::CONTACT_TRMVERTEX",
+     "idlib::CONTENTS_AAS_CLUSTER_PORTAL",
+     "idlib::CONTENTS_AAS_OBSTACLE",
+     "idlib::CONTENTS_AAS_SOLID",
+     "idlib::CONTENTS_AI",
+     "idlib::CONTENTS_AIAWARE",
+     "idlib::CONTENTS_BREAKABLE",
+     "idlib::CONTENTS_CORPSE",
+     "idlib::CONTENTS_DO_NOT_USE",
+     "idlib::CONTENTS_HOLOGRAM",
+     "idlib::CONTENTS_IKCLIP",
+     "idlib::CONTENTS_MONSTERCLIP",
+     "idlib::CONTENTS_MOVEABLECLIP",
+     "idlib::CONTENTS_NOCOVER",
+     "idlib::CONTENTS_NO_TELEPORT",
+     "idlib::CONTENTS_OBSTACLE",
+     "idlib::CONTENTS_OPAQUE",
+     "idlib::CONTENTS_PLAYER",
+     "idlib::CONTENTS_PLAYERCLIP",
+     "idlib::CONTENTS_PLAYERCOVERCLIP",
+     "idlib::CONTENTS_PLAYERFOCUS",
+     "idlib::CONTENTS_PROJECTILE",
+     "idlib::CONTENTS_PUSHABLE",
+     "idlib::CONTENTS_REMOVE_UTIL",
+     "idlib::CONTENTS_SHOTCLIP",
+     "idlib::CONTENTS_SOLID",
+     "idlib::CONTENTS_SOLIDPUSHABLE",
+     "idlib::CONTENTS_TEAM_FOUR",
+     "idlib::CONTENTS_TEAM_ONE",
+     "idlib::CONTENTS_TEAM_THREE",
+     "idlib::CONTENTS_TEAM_TWO",
+     "idlib::CONTENTS_TRIGGER",
+     "idlib::CONTENTS_WALL_GRAB_CLIP",
+     "idlib::CONTENTS_WATER",
+     "idlib::COORD_VECTOR_X_NEGATIVE",
+     "idlib::COORD_VECTOR_X_POSITIVE",
+     "idlib::COORD_VECTOR_Y_NEGATIVE",
+     "idlib::COORD_VECTOR_Y_POSITIVE",
+     "idlib::COORD_VECTOR_Z_NEGATIVE",
+     "idlib::COORD_VECTOR_Z_POSITIVE",
+     "idlib::ENTITYNUM_ALL_BUT_WORLD",
+     "idlib::ENTITYNUM_MAX_NORMAL",
+     "idlib::ENTITYNUM_NONE",
+     "idlib::ENTITYNUM_WORLD",
+     "idlib::EXTRAPOLATION_ACCELLINEAR",
+     "idlib::EXTRAPOLATION_ACCELSINE",
+     "idlib::EXTRAPOLATION_DECELLINEAR",
+     "idlib::EXTRAPOLATION_DECELSINE",
+     "idlib::EXTRAPOLATION_LINEAR",
+     "idlib::EXTRAPOLATION_NONE",
+     "idlib::EXTRAPOLATION_NOSTOP",
+     "idlib::MASK_AI_SOLID",
+     "idlib::MASK_AI_TRACE",
+     "idlib::MASK_AI_VISIBILITY",
+     "idlib::MASK_BOT_VISIBILITY",
+     "idlib::MASK_FOCUSTRACKER",
+     "idlib::MASK_MONSTERSOLID",
+     "idlib::MASK_NPCSOLID",
+     "idlib::MASK_OPAQUE",
+     "idlib::MASK_PLAYERDEADSOLID",
+     "idlib::MASK_PLAYERFOCUS",
+     "idlib::MASK_PLAYERREPULSOR",
+     "idlib::MASK_PLAYERSOLID",
+     "idlib::MASK_PROJECTILE",
+     "idlib::MASK_RADIUS_DAMAGE",
+     "idlib::MASK_SHOT",
+     "idlib::MASK_SOLID",
+     "idlib::MASK_THIRDPERSONCROSSHAIR",
+     "idlib::MASK_WATER",
+     "idlib::MAX_ENTITY_COORDINATE",
+     "idlib::MAX_WORLD_AREAS",
+     "idlib::MAX_WORLD_VIEWS",
+     "idlib::PHYSICS_ID_INVALID",
+     "idlib::PHYSICS_ID_WORLD",
+     "idlib::PLANESIDE_BACK",
+     "idlib::PLANESIDE_CROSS",
+     "idlib::PLANESIDE_FRONT",
+     "idlib::PLANESIDE_ON",
+     "idlib::PLANETYPE_NEGX",
+     "idlib::PLANETYPE_NEGY",
+     "idlib::PLANETYPE_NEGZ",
+     "idlib::PLANETYPE_NONAXIAL",
+     "idlib::PLANETYPE_TRUEAXIAL",
+     "idlib::PLANETYPE_X",
+     "idlib::PLANETYPE_Y",
+     "idlib::PLANETYPE_Z",
+     "idlib::PLANETYPE_ZEROX",
+     "idlib::PLANETYPE_ZEROY",
+     "idlib::PLANETYPE_ZEROZ",
+     "idlib::PUSHFL_APPLYIMPULSE",
+     "idlib::PUSHFL_CLIP",
+     "idlib::PUSHFL_CRUSH",
+     "idlib::PUSHFL_NOGROUNDENTITIES",
+     "idlib::PUSHFL_NOPUSH",
+     "idlib::PUSHFL_RIGIDBODYONLY",
+     "idlib::SURFTYPE_ARMOR",
+     "idlib::SURFTYPE_ASH",
+     "idlib::SURFTYPE_ASPHALT",
+     "idlib::SURFTYPE_BLOOD_POOL",
+     "idlib::SURFTYPE_CARDBOARD",
+     "idlib::SURFTYPE_CONCRETE",
+     "idlib::SURFTYPE_DIRT",
+     "idlib::SURFTYPE_FABRIC",
+     "idlib::SURFTYPE_FIRE",
+     "idlib::SURFTYPE_FLESH",
+     "idlib::SURFTYPE_FLESH_DARKANGEL",
+     "idlib::SURFTYPE_FLESH_MUTANT",
+     "idlib::SURFTYPE_FLESH_PLAYER",
+     "idlib::SURFTYPE_FOLIAGE",
+     "idlib::SURFTYPE_FORCEFIELD",
+     "idlib::SURFTYPE_GLASS",
+     "idlib::SURFTYPE_HOLLOW_METAL",
+     "idlib::SURFTYPE_IMP_NEST",
+     "idlib::SURFTYPE_LINOLEUM",
+     "idlib::SURFTYPE_LIQUID",
+     "idlib::SURFTYPE_MANCUBUS_ARMOR",
+     "idlib::SURFTYPE_MANCUBUS_FLESH",
+     "idlib::SURFTYPE_METAL",
+     "idlib::SURFTYPE_NONE",
+     "idlib::SURFTYPE_PINKY_ARMOR",
+     "idlib::SURFTYPE_PINKY_FLESH",
+     "idlib::SURFTYPE_PLASTIC",
+     "idlib::SURFTYPE_RICKETY_METAL",
+     "idlib::SURFTYPE_RICKETY_WOOD",
+     "idlib::SURFTYPE_ROCK",
+     "idlib::SURFTYPE_RUBBER",
+     "idlib::SURFTYPE_SHIELD",
+     "idlib::SURFTYPE_SLUDGE",
+     "idlib::SURFTYPE_SMM_ARMOR",
+     "idlib::SURFTYPE_SMM_FLESH",
+     "idlib::SURFTYPE_STEAM",
+     "idlib::SURFTYPE_STEAM_PIPE",
+     "idlib::SURFTYPE_STONE",
+     "idlib::SURFTYPE_TALISMAN_ARMOR",
+     "idlib::SURFTYPE_THICK_PADDING",
+     "idlib::SURFTYPE_WATER_PIPE",
+     "idlib::SURFTYPE_WOOD",
+     "idlib::SURF_COLLISION",
+     "idlib::SURF_DETONATE_PROJECTILE",
+     "idlib::SURF_LADDER",
+     "idlib::SURF_LADDER_DISMOUNT_TOP_LEFT",
+     "idlib::SURF_LADDER_DISMOUNT_TOP_RIGHT",
+     "idlib::SURF_LADDER_TOP",
+     "idlib::SURF_LEDGE_GRAB_ANGLED",
+     "idlib::SURF_LEDGE_GRAB_ROUNDED",
+     "idlib::SURF_NOAREAS",
+     "idlib::SURF_NODAMAGE",
+     "idlib::SURF_NOIMPACT",
+     "idlib::SURF_NON_PENETRABLE",
+     "idlib::SURF_NOSTEPS",
+     "idlib::SURF_NO_PROJECTILE_EXPLOSION_ENTITY",
+     "idlib::SURF_NULLNORMAL",
+     "idlib::SURF_OCCLUSION_TEST",
+     "idlib::SURF_RAIL",
+     "idlib::SURF_SHADOW_CASTER",
+     "idlib::SURF_SLICK",
+     "idlib::SURF_STAIRS",
+     "idlib::SURF_UNUSED_3",
+     "idlib::SURF_UNUSED_4",
+     "idlib::SURF_UNUSED_5",
+     "idlib::SURF_WALL_GRAB",
+     "idlib::TRM_BONE",
+     "idlib::TRM_BOX",
+     "idlib::TRM_CONE",
+     "idlib::TRM_CUSTOM",
+     "idlib::TRM_CYLINDER",
+     "idlib::TRM_DODECAHEDRON",
+     "idlib::TRM_ERROR_CONCAVE",
+     "idlib::TRM_ERROR_MAX_EDGES",
+     "idlib::TRM_ERROR_MAX_POLYEDGES",
+     "idlib::TRM_ERROR_MAX_POLYS",
+     "idlib::TRM_ERROR_MAX_VERTS",
+     "idlib::TRM_ERROR_MIN_VERTS",
+     "idlib::TRM_ERROR_MODEL_NOT_FOUND",
+     "idlib::TRM_ERROR_OK",
+     "idlib::TRM_ERROR_OPEN",
+     "idlib::TRM_ERROR_TOO_COMPLEX",
+     "idlib::TRM_ERROR_TOO_DETAILED",
+     "idlib::TRM_INVALID",
+     "idlib::TRM_OCTAHEDRON",
+     "idlib::TRM_PENCIL",
+     "idlib::TRM_POLYGON",
+     "idlib::TRM_POLYGONVOLUME",
+     "idlib::idGeometry__POINTSIDE_LEFT",
+     "idlib::idGeometry__POINTSIDE_ON",
+     "idlib::idGeometry__POINTSIDE_RIGHT"
+    ]
+   }
+  },
+  {
+   "id": "physics.idGameLocal.gravity",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "gravity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.idGameLocal.random",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "random",
+   "disposition": "exclude",
+   "reason": "They are shared with the game: idGameLocal::random (+0x285be8; the game frame steps it once per frame and idMover slot 358 steps it, both as seed*0x19660d+0x3c6ef35f) and fireSpawnRandom (+0x51391c) drive stock spread, spawn and mover choices, so a script draw changes what the game itself rolls next and cannot be isolated to the mod. A mod draws from its own math.random, which the product seeds from the map seed and whose randomseed it removes (script_lib_base.c); that is the runtime's, not an engine item."
+  },
+  {
+   "id": "physics.idlib.vector",
+   "kind": "system",
+   "owner": "idVec3",
+   "name": "Cross",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "vec3",
+    "form": "global",
+    "args": [
+     {
+      "name": "x",
+      "type": "number"
+     },
+     {
+      "name": "y",
+      "type": "number"
+     },
+     {
+      "name": "z",
+      "type": "number"
+     }
+    ],
+    "returns": [
+     {
+      "type": "vec3"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Makes a vec3 carrying the shared Vec3 metatable of R-architecture section 2 (+, -, *, :dot, :cross, :length, :normalized, :distance).",
+    "covers": [
+     "physics.idlib.vector"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "v = physics.vec3(1, 2, 3); l = v:length(); d = v:dot(physics.vec3(1, 0, 0))",
+     "expect": "math.abs(l - 3.7417) < 0.001 and d == 1",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idlib.angle_vectors",
+   "kind": "system",
+   "owner": "idAngles",
+   "name": "ToVectors",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "angle_vectors",
+    "form": "global",
+    "args": [
+     {
+      "name": "angles",
+      "type": "angles"
+     }
+    ],
+    "returns": [
+     {
+      "type": "vec3",
+      "doc": "forward"
+     },
+     {
+      "type": "vec3",
+      "doc": "right"
+     },
+     {
+      "type": "vec3",
+      "doc": "up"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns the forward, right and up directions of angles.",
+    "covers": [
+     "physics.idlib.angle_vectors"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "f, r, u = physics.angle_vectors({pitch = 0, yaw = 90, roll = 0})",
+     "expect": "math.abs(f.y - 1) < 0.001 and math.abs(u.z - 1) < 0.001",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idlib.to_angles",
+   "kind": "system",
+   "owner": "idVec3",
+   "name": "ToAngles",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "to_angles",
+    "form": "global",
+    "args": [
+     {
+      "name": "direction",
+      "type": "vec3"
+     }
+    ],
+    "returns": [
+     {
+      "type": "angles"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns the angles that face along a direction.",
+    "covers": [
+     "physics.idlib.to_angles"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "a = physics.to_angles(physics.vec3(0, 1, 0))",
+     "expect": "math.abs(a.yaw - 90) < 0.01",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idlib.local_world",
+   "kind": "system",
+   "owner": "idMat3",
+   "name": "operator*",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "to_world",
+    "form": "global",
+    "args": [
+     {
+      "name": "point",
+      "type": "vec3"
+     },
+     {
+      "name": "origin",
+      "type": "vec3"
+     },
+     {
+      "name": "angles",
+      "type": "angles"
+     }
+    ],
+    "returns": [
+     {
+      "type": "vec3"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns a point given in a frame (origin and angles) in world coordinates; physics.to_local does the reverse.",
+    "covers": [
+     "physics.idlib.local_world"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "w = physics.to_world(physics.vec3(1, 0, 0), physics.vec3(0, 0, 0), {pitch = 0, yaw = 90, roll = 0})",
+     "expect": "math.abs(w.y - 1) < 0.001",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idlib.slerp",
+   "kind": "system",
+   "owner": "idQuat",
+   "name": "Slerp",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "slerp",
+    "form": "global",
+    "args": [
+     {
+      "name": "a",
+      "type": "angles"
+     },
+     {
+      "name": "b",
+      "type": "angles"
+     },
+     {
+      "name": "t",
+      "type": "number"
+     }
+    ],
+    "returns": [
+     {
+      "type": "angles"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Interpolates between two orientations along the shortest arc.",
+    "covers": [
+     "physics.idlib.slerp"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "a = physics.slerp({pitch = 0, yaw = 0, roll = 0}, {pitch = 0, yaw = 90, roll = 0}, 0.5)",
+     "expect": "math.abs(a.yaw - 45) < 0.01",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idlib.box",
+   "kind": "system",
+   "owner": "idBounds",
+   "name": "ContainsPoint",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "box_contains",
+    "form": "global",
+    "args": [
+     {
+      "name": "mins",
+      "type": "vec3"
+     },
+     {
+      "name": "maxs",
+      "type": "vec3"
+     },
+     {
+      "name": "point",
+      "type": "vec3"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Tells whether a box contains a point; physics.boxes_intersect tests two boxes.",
+    "covers": [
+     "physics.idlib.box"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "b = physics.box_contains(physics.vec3(-1, -1, -1), physics.vec3(1, 1, 1), physics.vec3(0, 0, 0))",
+     "expect": "b == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idClip.world",
+   "kind": "system",
+   "owner": "idClip",
+   "name": "world",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "idClip.world",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "game.get(\"clip.world\")"
+   }
+  },
+  {
+   "id": "physics.idClip.clipSectors",
+   "kind": "system",
+   "owner": "idClip",
+   "name": "clipSectors",
+   "disposition": "exclude",
+   "reason": "An acceleration structure (8191 clip sectors and link pools) with no meaning to a script; the queries over it are physics.trace, trace_box and world:overlap_box / overlap_sphere / entities_near."
+  },
+  {
+   "id": "physics.fields.physics_objects",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "e:get(\"physics.current.origin\")"
+   },
+   "set": {
+    "selector": "the 60 reflected types core's list assigns to physics that this lane groups \"physobj\" (whole types)",
+    "count": 60,
+    "members": [
+     "AFBodyPState_t",
+     "AFPState_t",
+     "idAFBody",
+     "idAFBody_afBodyFlags_t",
+     "idAFConstraint",
+     "idAFConstraint_BallAndSocketJoint",
+     "idAFConstraint_BallAndSocketJointFriction",
+     "idAFConstraint_BallAndSocketJointTwistLimit",
+     "idAFConstraint_ConeLimit",
+     "idAFConstraint_Contact",
+     "idAFConstraint_ContactFriction",
+     "idAFConstraint_CylindricalJoint",
+     "idAFConstraint_Fixed",
+     "idAFConstraint_Hinge",
+     "idAFConstraint_HingeFriction",
+     "idAFConstraint_HingeLimit",
+     "idAFConstraint_HingeSteering",
+     "idAFConstraint_Line",
+     "idAFConstraint_Plane",
+     "idAFConstraint_PyramidLimit",
+     "idAFConstraint_Slider",
+     "idAFConstraint_Spring",
+     "idAFConstraint_Suspension",
+     "idAFConstraint_UniversalJoint",
+     "idAFConstraint_UniversalJointFriction",
+     "idAFConstraint_Weeble",
+     "idAFConstraint_constraintFlags_s",
+     "idAFTree",
+     "idAFVector",
+     "idClipModel",
+     "idClipModelInfo",
+     "idClipModelInfo_idClipModelFilter",
+     "idPhysics",
+     "idPhysicsCallbacks",
+     "idPhysics_AF",
+     "idPhysics_AF_noclipBodyInfo_t",
+     "idPhysics_AF_nocontentsBodyInfo_t",
+     "idPhysics_AI",
+     "idPhysics_Actor",
+     "idPhysics_Actor_bindParms_t",
+     "idPhysics_DynamicBase",
+     "idPhysics_Parametric",
+     "idPhysics_ParametricMM",
+     "idPhysics_Player",
+     "idPhysics_Player_waterInfo_t",
+     "idPhysics_RigidBody",
+     "idPhysics_RigidBody3DOF",
+     "idPhysics_RigidBody3DOF_bodyIntState_t",
+     "idPhysics_RigidBody3DOF_bodyState_t",
+     "idPhysics_RigidBody3DOF_simpleBodyFlags_t",
+     "idPhysics_RigidBody_rigidBodyFlags_t",
+     "idPhysics_Static",
+     "idPhysics_StaticMulti",
+     "idPhysics_idHashWalkFunctor",
+     "idRagdollInfo",
+     "parametricPState_t",
+     "parametricPState_tMM",
+     "playerPState_t",
+     "rigidBodyPState_t",
+     "staticPState_t"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.lane_entities",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "e:get(\"speed\")"
+   },
+   "set": {
+    "selector": "the 1 reflected types core's list assigns to physics that this lane groups \"entity\" (whole types)",
+    "count": 1,
+    "members": [
+     "idSplinePathCuveInstantiator"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.world_globals",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "game.get(\"pvs.header\")"
+   },
+   "set": {
+    "selector": "the 48 reflected types core's list assigns to physics that this lane groups \"global\" (whole types)",
+    "count": 48,
+    "members": [
+     "_coopJobData_t",
+     "clipLink_t",
+     "clipSector_t",
+     "collisionModelBuildParms_t",
+     "collisionModelSurfaceInfo_t",
+     "collisionModelTriangle_t",
+     "idClip",
+     "idClipQuery",
+     "idClip__clipLinkOperation_t",
+     "idClip_idClipCollisionQuery",
+     "idClip_idClipGatherQuery",
+     "idClip_idClipQueryParms",
+     "idClip_idClipResidencyQuery",
+     "idCollisionChunk",
+     "idCollisionModelLocal",
+     "idCollisionModelManager",
+     "idCollisionQuery",
+     "idFader",
+     "idPixTrace",
+     "idPositionedCollisionModel",
+     "idPush",
+     "idRandom",
+     "idRandomFloat",
+     "idRandomMersenne",
+     "idRandomWELL1024",
+     "idRecycledTraceModel",
+     "idResidencyQuery",
+     "idRotationTracker",
+     "idRotationTrackerRange",
+     "idScopeTraceRecording",
+     "idSphereModelTraceManager",
+     "idSphereModelTraceManager_idJointTraceInfo",
+     "idSphereModelTraceManager_idTagTraceInfo",
+     "idTraceModel",
+     "idTraceModelCache",
+     "idTraceModelCache_trmCache_t",
+     "idTraceModelRecycler",
+     "idTracerManager",
+     "idTracerManager_tracerBufferItem_t",
+     "idVecContextListController",
+     "idVectorField",
+     "namedStringList_t",
+     "parametricSplineBatchInfo_tMM",
+     "testForBlockedTraceParms_t",
+     "traceModelEdge_t",
+     "traceModelError_t",
+     "traceModelWater_t",
+     "traceOpts_t"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.math",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "e:get(\"physics.current.axis\")"
+   },
+   "set": {
+    "selector": "the 88 reflected types core's list assigns to physics that this lane groups \"math\" (whole types)",
+    "count": 88,
+    "members": [
+     "idAngles",
+     "idBoundedFloatBase",
+     "idBoundedFloat_0_0_1_0_",
+     "idBoundedIntBase",
+     "idBoundedInt_0_4_",
+     "idBounds",
+     "idBounds2D",
+     "idBoundsShort",
+     "idBounds_Preview",
+     "idBox",
+     "idCQuat",
+     "idCapsule",
+     "idClosestNavSplineEvaluator",
+     "idClosestNavSplineEvaluator_closest_t",
+     "idClosestQuestNavSplineEvaluator",
+     "idClosestQuestNavSplineEvaluator_closest_t",
+     "idConeConstraint_Mat3",
+     "idConeConstraint_Quat",
+     "idConeConstraint_Vec3",
+     "idCurve_BSpline_idVec3_",
+     "idCurve_CatmullRomSpline_idVec3_",
+     "idCurve_KochanekBartelsSpline_idVec3_",
+     "idCurve_NURBS_idVec3_",
+     "idCurve_NonUniformBSpline_idVec3_",
+     "idCurve_Spline_idVec3_",
+     "idCurve_Spline_idVec4_",
+     "idCurve_idVec3_",
+     "idCurve_idVec4_",
+     "idCylinder",
+     "idExtrapolate_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idExtrapolate_idAngles_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idExtrapolate_idQuat_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idExtrapolate_idVec3_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idFixedWinding",
+     "idInterpolateAccelDecelLinear_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateAccelDecelLinear_idAngles_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateAccelDecelLinear_idQuat_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateAccelDecelLinear_idVec3_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateAccelDecelSine_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateAccelLinearEx_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolatePingPong_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolateRelay_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_float_idTypesafeTime_float_idMover_moverSpeedUnique_t_1__",
+     "idInterpolate_float_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_idQuat_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_idVec2_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_idVec2_int_",
+     "idInterpolate_idVec3_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_idVec4_idTypesafeTime_int_gameTimeUnique_t_960__",
+     "idInterpolate_idVec4_int_",
+     "idLCP",
+     "idMat2",
+     "idMat3",
+     "idMat3x4",
+     "idMat4",
+     "idMat5",
+     "idMat6",
+     "idMatX",
+     "idMath",
+     "idPlane",
+     "idPolar3",
+     "idPolytope",
+     "idPolytope_edge_t",
+     "idPolytope_polygon_t",
+     "idPolytope_vertex_t",
+     "idQuat",
+     "idRotation",
+     "idSpatialMat",
+     "idSpatialVec",
+     "idSphere",
+     "idSplineSample",
+     "idSpring_idVec1_",
+     "idSpring_idVec2_",
+     "idSpring_idVec3_",
+     "idTrajectory",
+     "idTrajectory_parms_t",
+     "idTrajectory_results_t",
+     "idVec1",
+     "idVec2",
+     "idVec2i",
+     "idVec3",
+     "idVec3i",
+     "idVec4",
+     "idVec5",
+     "idVec6",
+     "idVecX",
+     "idWinding",
+     "idWinding2D"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.shared_resources",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "shared"
+    },
+    "example": "game.get(\"clip.world\")"
+   },
+   "set": {
+    "selector": "the 3 reflected types core's list assigns to physics with a shared-realm read (whole types)",
+    "count": 3,
+    "members": [
+     "idCollisionModel",
+     "idDeclEmblem_statConstraint_t",
+     "idVectorFieldResource"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.query_results",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "h = physics.trace(a, b); print(h.normal)"
+   },
+   "set": {
+    "selector": "every field of the 5 records (whole types)",
+    "count": 5,
+    "members": [
+     "clipResult_t",
+     "contactInfo_t",
+     "contactsResult_t",
+     "idClip_idGatherResult",
+     "idSphereModelTraceManager_idSphereTraceResult"
+    ]
+   }
+  },
+  {
+   "id": "physics.fields.dead",
+   "kind": "field",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "members",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "e:get(\"physics.current.origin\")"
+   },
+   "set": {
+    "selector": "every field of the 3 records (whole types)",
+    "count": 3,
+    "members": [
+     "idPhysics_Simple_Dynamic",
+     "idPhysics_Simple_Dynamic_physicsSimpleDynamicData_t",
+     "idPhysics_Slide"
+    ]
+   }
+  },
+  {
+   "id": "physics.articulatedFigure.fields",
+   "kind": "decl_field",
+   "owner": "articulatedFigure",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "decl",
+    "exists": true,
+    "table": "decl_fields",
+    "key": "articulatedFigure",
+    "policy": {
+     "access": "write_restore",
+     "realm": "server"
+    },
+    "example": "decl(\"articulatedFigure\", \"<name>\"):get(\"bodies[1].mass\")"
+   },
+   "set": {
+    "selector": "the decl records of articulatedFigure, whole: idDeclAF, idDeclAF_Body, idDeclAF_Constraint, idDeclAF_solverConstants_t",
+    "count": 4,
+    "members": [
+     "articulatedFigure.idDeclAF",
+     "articulatedFigure.idDeclAF_Body",
+     "articulatedFigure.idDeclAF_Constraint",
+     "articulatedFigure.idDeclAF_solverConstants_t"
+    ]
+   }
+  },
+  {
+   "id": "physics.material.contentflags",
+   "kind": "decl_field",
+   "owner": "material",
+   "name": "contentflags",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "material_surface",
+    "form": "global",
+    "args": [
+     {
+      "name": "material",
+      "type": "string",
+      "doc": "a material decl name, such as the material of a trace hit"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ contents, surface_flags, surface_type }; nil when no material has the name"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
+    "covers": [
+     "physics.material.contentflags",
+     "physics.material.surfaceflags",
+     "physics.material.surfacetype"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), { mask = physics.MASK_SOLID }); m = h and physics.material_surface(h.material)",
+     "expect": "m ~= nil and m.contents ~= 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.material.surfaceflags",
+   "kind": "decl_field",
+   "owner": "material",
+   "name": "surfaceflags",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "material_surface",
+    "form": "global",
+    "args": [
+     {
+      "name": "material",
+      "type": "string",
+      "doc": "a material decl name, such as the material of a trace hit"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ contents, surface_flags, surface_type }; nil when no material has the name"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
+    "covers": [
+     "physics.material.contentflags",
+     "physics.material.surfaceflags",
+     "physics.material.surfacetype"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), { mask = physics.MASK_SOLID }); m = h and physics.material_surface(h.material)",
+     "expect": "m ~= nil and m.contents ~= 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.material.surfacetype",
+   "kind": "decl_field",
+   "owner": "material",
+   "name": "surfacetype",
+   "disposition": "wrap",
+   "route": {
+    "module": "physics",
+    "name": "material_surface",
+    "form": "global",
+    "args": [
+     {
+      "name": "material",
+      "type": "string",
+      "doc": "a material decl name, such as the material of a trace hit"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "{ contents, surface_flags, surface_type }; nil when no material has the name"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "client_callable": true,
+    "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
+    "covers": [
+     "physics.material.contentflags",
+     "physics.material.surfaceflags",
+     "physics.material.surfacetype"
+    ],
+    "probe": {
+     "fixture": "empty",
+     "lua": "s = local_player():position(); h = physics.trace(s + physics.vec3(0, 0, 32), s - physics.vec3(0, 0, 256), { mask = physics.MASK_SOLID }); m = h and physics.material_surface(h.material)",
+     "expect": "m ~= nil and m.contents ~= 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "physics.idDeclGameTime.vtable",
+   "kind": "method",
+   "owner": "idDeclGameTime",
+   "disposition": "exclude",
+   "reason": "The decl parse, copy and free machinery every decl type shares; the decl's data is offered by decl() under core's decl type list (gameTime in core.idDeclManager.decl_types_create).",
+   "set": {
+    "selector": "every vtable slot of idDeclGameTime",
+    "count": 24,
+    "members": [
+     "idDeclGameTime.slot0",
+     "idDeclGameTime.slot1",
+     "idDeclGameTime.slot2",
+     "idDeclGameTime.slot3",
+     "idDeclGameTime.slot4",
+     "idDeclGameTime.slot5",
+     "idDeclGameTime.slot6",
+     "idDeclGameTime.slot7",
+     "idDeclGameTime.slot8",
+     "idDeclGameTime.slot9",
+     "idDeclGameTime.slot10",
+     "idDeclGameTime.slot11",
+     "idDeclGameTime.slot12",
+     "idDeclGameTime.slot13",
+     "idDeclGameTime.slot14",
+     "idDeclGameTime.slot15",
+     "idDeclGameTime.slot16",
+     "idDeclGameTime.slot17",
+     "idDeclGameTime.slot18",
+     "idDeclGameTime.slot19",
+     "idDeclGameTime.slot20",
+     "idDeclGameTime.slot21",
+     "idDeclGameTime.slot22",
+     "idDeclGameTime.slot23"
+    ]
+   }
+  },
+  {
+   "id": "physics.idDeclProp_PhysicsAttribs.vtable",
+   "kind": "method",
+   "owner": "idDeclProp_PhysicsAttribs",
+   "disposition": "exclude",
+   "reason": "The decl parse, copy and free machinery every decl type shares; the decl's data is offered by decl() under core's decl type list (propAttribs in core.idDeclManager.decl_types_create).",
+   "set": {
+    "selector": "every vtable slot of idDeclProp_PhysicsAttribs",
+    "count": 24,
+    "members": [
+     "idDeclProp_PhysicsAttribs.slot0",
+     "idDeclProp_PhysicsAttribs.slot1",
+     "idDeclProp_PhysicsAttribs.slot2",
+     "idDeclProp_PhysicsAttribs.slot3",
+     "idDeclProp_PhysicsAttribs.slot4",
+     "idDeclProp_PhysicsAttribs.slot5",
+     "idDeclProp_PhysicsAttribs.slot6",
+     "idDeclProp_PhysicsAttribs.slot7",
+     "idDeclProp_PhysicsAttribs.slot8",
+     "idDeclProp_PhysicsAttribs.slot9",
+     "idDeclProp_PhysicsAttribs.slot10",
+     "idDeclProp_PhysicsAttribs.slot11",
+     "idDeclProp_PhysicsAttribs.slot12",
+     "idDeclProp_PhysicsAttribs.slot13",
+     "idDeclProp_PhysicsAttribs.slot14",
+     "idDeclProp_PhysicsAttribs.slot15",
+     "idDeclProp_PhysicsAttribs.slot16",
+     "idDeclProp_PhysicsAttribs.slot17",
+     "idDeclProp_PhysicsAttribs.slot18",
+     "idDeclProp_PhysicsAttribs.slot19",
+     "idDeclProp_PhysicsAttribs.slot20",
+     "idDeclProp_PhysicsAttribs.slot21",
+     "idDeclProp_PhysicsAttribs.slot22",
+     "idDeclProp_PhysicsAttribs.slot23"
+    ]
+   }
+  },
+  {
+   "id": "physics.schema.enums",
+   "kind": "enum",
+   "owner": "schema",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "enum",
+    "exists": true,
+    "table": "enums",
+    "key": "members",
+    "policy": {},
+    "example": "enum(\"physicsType_t\")"
+   },
+   "set": {
+    "selector": "schema enums core's enum list assigns to physics, plus those matching the lane pattern (build_ledger.py ENUM_RX) that it holds by fallback; each has members and no other lane lists it",
+    "count": 29,
+    "members": [
+     "boundary_t::eType",
+     "contactFlag_t",
+     "contactType_t",
+     "declAFConstraintType_t",
+     "declAFJointMod_t",
+     "extrapolation_t",
+     "idAFVector::afVectorType_t",
+     "idClip::_clipLinkOperation_t::_linkOp_t",
+     "idClip::clipGatherMode_t",
+     "idClip::idClipCollisionQuery::type_t",
+     "idClip::idClipGatherQuery::gatherType_t",
+     "idClipModelInfo::clipModelType_t",
+     "idClosestNavSplineEvaluator::enum_1351",
+     "idDeclAF_Constraint::afConstraintLimit_t",
+     "idFader::type_t",
+     "idPhysics::networkMode_t",
+     "idPhysics::residency_t",
+     "idPhysicsCallbacks::splashState_t",
+     "idPhysics_AI::aiMovement_t",
+     "idPhysics_Actor::actorClipModel_t",
+     "idPhysics_Player::cmdScaleFlags_t",
+     "idRotationTracker::animAbsorptionType_t",
+     "physicsType_t",
+     "playerCollisionStyle_t",
+     "portalConnection_t",
+     "pushFlags_t",
+     "queueTraceResults_t",
+     "traceModelErrorCode_t",
+     "traceModel_t"
+    ]
+   }
+  },
+  {
+   "id": "physics.cmd.bcm",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "bcm",
+   "disposition": "exclude",
+   "reason": "Reads or writes files, folders, recordings or the clipboard on the player's machine, or runs a config file; the sandbox gives scripts no file or OS access."
+  },
+  {
+   "id": "physics.cmd.collisionModelInfo",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "collisionModelInfo",
+   "disposition": "exclude",
+   "reason": "Prints to the console and changes no state; console.run returns no output to the script, so the command gives a script nothing, and the author types it in the console when they want it."
+  },
+  {
+   "id": "physics.cmd.exportCollisionModel",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "exportCollisionModel",
+   "disposition": "exclude",
+   "reason": "Reads or writes files, folders, recordings or the clipboard on the player's machine, or runs a config file; the sandbox gives scripts no file or OS access."
+  },
+  {
+   "id": "physics.cmd.exportDuplicateCollisionGeometryModel",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "exportDuplicateCollisionGeometryModel",
+   "disposition": "exclude",
+   "reason": "Reads or writes files, folders, recordings or the clipboard on the player's machine, or runs a config file; the sandbox gives scripts no file or OS access."
+  },
+  {
+   "id": "physics.cmd.listCollisionModels",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "listCollisionModels",
+   "disposition": "exclude",
+   "reason": "Prints to the console and changes no state; console.run returns no output to the script, so the command gives a script nothing, and the author types it in the console when they want it."
+  },
+  {
+   "id": "physics.cmd.stripbcm",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "stripbcm",
+   "disposition": "exclude",
+   "reason": "Reads or writes files, folders, recordings or the clipboard on the player's machine, or runs a config file; the sandbox gives scripts no file or OS access."
+  },
+  {
+   "id": "physics.cmd.testLCP",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "testLCP",
+   "disposition": "exclude",
+   "reason": "Developer test harness (test models, lights, sounds, effects, hand and body animations, solver and random-generator self-tests, benchmarks); what it reaches in gameplay has typed rows (entity:spawn, combat:play_effect, audio) and the rest has no gameplay reach."
+  },
+  {
+   "id": "physics.cmd.testTranslation",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "testTranslation",
+   "disposition": "exclude",
+   "reason": "Acts on the engine's debug-selected entity or on what the local view's reticle points at, not on a handle the script names; the result depends on the local camera, so it is not keyed on a receiver. The AI lane owns the typed rows for the same behaviours."
+  },
+  {
+   "id": "physics.cmd.trace",
+   "kind": "console_command",
+   "owner": "idCmdSystem",
+   "name": "trace",
+   "disposition": "exclude",
+   "reason": "Acts on the engine's debug-selected entity or on what the local view's reticle points at, not on a handle the script names; the result depends on the local camera, so it is not keyed on a receiver. The AI lane owns the typed rows for the same behaviours."
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.waterLevel",
+   "kind": "field",
+   "owner": "idPhysics_DynamicBase",
+   "name": "waterLevel",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_DynamicBase.waterLevel",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.waterLevel\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.waterViscosity",
+   "kind": "field",
+   "owner": "idPhysics_DynamicBase",
+   "name": "waterViscosity",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_DynamicBase.waterViscosity",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.waterViscosity\", ...)"
+   }
+  },
+  {
+   "id": "physics.idAFBody.ignoreCollisions",
+   "kind": "field",
+   "owner": "idAFBody",
+   "name": "ignoreCollisions",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idAFBody.ignoreCollisions",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.bodies[1].ignoreCollisions\", ...)"
+   }
+  },
+  {
+   "id": "physics.rigidBodyPState_t.localOrigin",
+   "kind": "field",
+   "owner": "rigidBodyPState_t",
+   "name": "localOrigin",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "rigidBodyPState_t.localOrigin",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.current.localOrigin\", ...)"
+   }
+  },
+  {
+   "id": "physics.rigidBodyPState_t.localAxis",
+   "kind": "field",
+   "owner": "rigidBodyPState_t",
+   "name": "localAxis",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "rigidBodyPState_t.localAxis",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.current.localAxis\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.preventPlayerJump",
+   "kind": "field",
+   "owner": "idPhysics_DynamicBase",
+   "name": "preventPlayerJump",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_DynamicBase.preventPlayerJump",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.preventPlayerJump\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_DynamicBase.dislodgePlayer",
+   "kind": "field",
+   "owner": "idPhysics_DynamicBase",
+   "name": "dislodgePlayer",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_DynamicBase.dislodgePlayer",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.dislodgePlayer\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_RigidBody_rigidBodyFlags_t.noPushMask",
+   "kind": "field",
+   "owner": "idPhysics_RigidBody_rigidBodyFlags_t",
+   "name": "noPushMask",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_RigidBody_rigidBodyFlags_t.noPushMask",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.fl.noPushMask\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.maxLinearVelocity",
+   "kind": "field",
+   "owner": "idPhysics_RigidBody",
+   "name": "maxLinearVelocity",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_RigidBody.maxLinearVelocity",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.maxLinearVelocity\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_RigidBody.maxAngularVelocity",
+   "kind": "field",
+   "owner": "idPhysics_RigidBody",
+   "name": "maxAngularVelocity",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_RigidBody.maxAngularVelocity",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.maxAngularVelocity\", ...)"
+   }
+  },
+  {
+   "id": "physics.idPhysics_RigidBody3DOF.flags",
+   "kind": "field",
+   "owner": "idPhysics_RigidBody3DOF",
+   "name": "flags",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idPhysics_RigidBody3DOF.flags",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.flags\", ...)"
+   }
+  },
+  {
+   "id": "physics.idClipModel.enabled",
+   "kind": "field",
+   "owner": "idClipModel",
+   "name": "enabled",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idClipModel.enabled",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "e:set(\"physics.clipModels[1].enabled\", ...)"
+   }
+  }
+ ]
+}

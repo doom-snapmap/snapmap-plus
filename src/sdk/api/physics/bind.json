@@ -94,7 +94,7 @@
         { "type": "boolean", "doc": "true when applied" }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
-      "covers": ["render.idRenderModel.SetParmVec4"],
+      "covers": ["entity.event.setRenderParm", "render.idRenderModel.SetParmVec4"],
       "doc": "Sets a shader parameter on the entity's render model."
     },
     {

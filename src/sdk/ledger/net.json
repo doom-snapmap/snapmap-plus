@@ -1,0 +1,1847 @@
+{
+ "lane": "net",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "net.product.realm",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "realm",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.product.session",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "session",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.product.messages",
+   "kind": "message",
+   "owner": "idLobby",
+   "name": "lobby_msg_0x32",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.system.send_targets",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "send_targets",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.system.remote_call",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "remote_call",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.product.replicated_map_var",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "replicated_map_var",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.system.late_join_state",
+   "kind": "system",
+   "owner": "idGameChallenge",
+   "name": "late_join_state",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.set_var",
+    "form": "field",
+    "args": [
+     {
+      "name": "key",
+      "type": "string"
+     },
+     {
+      "name": "value",
+      "type": "any"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "net",
+    "note": "Extend, no new call: on a join the host sends VAR_SYNC (sh_script_net_sync_vars, built and tested, never called) with the map variables and the entity net vars (net.system.replicated_entity_var) to the new peer's mask, then fires on.player_join so a mod can send its own state over a typed channel."
+   }
+  },
+  {
+   "id": "net.system.replicated_entity_var",
+   "kind": "system",
+   "owner": "idEntity",
+   "name": "replicated_entity_var",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "set_net_var",
+    "form": "method",
+    "args": [
+     {
+      "name": "key",
+      "type": "string"
+     },
+     {
+      "name": "value",
+      "type": "any"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "net",
+    "on": "entity",
+    "companions": [
+     "e:net_var(key) -> any (shared)",
+     "on.net_var(entity, key, fn) (shared hook)"
+    ],
+    "note": "Names from R-architecture 4.9. A non-networked entity refuses with one sentence; the test is the engine's own (spawn id top byte 0 or negative)."
+   }
+  },
+  {
+   "id": "net.system.replicated_player_var",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "replicated_player_var",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "set_net_var",
+    "form": "method",
+    "args": [
+     {
+      "name": "key",
+      "type": "string"
+     },
+     {
+      "name": "value",
+      "type": "any"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "net",
+    "on": "entity",
+    "note": "The same API row as net.system.replicated_entity_var: a player handle is an entity handle (kind player < actor < animated < entity), so ply:set_net_var / ply:net_var cover both ledger ids."
+   }
+  },
+  {
+   "id": "net.system.client_presentation",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "client_presentation",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.system.authority",
+   "kind": "system",
+   "owner": "idClientGameMsg",
+   "name": "authority",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.on",
+    "form": "field",
+    "args": [
+     {
+      "name": "channel",
+      "type": "string"
+     },
+     {
+      "name": "fn",
+      "type": "function"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "net_hook"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "net",
+    "opts": [
+     {
+      "name": "args",
+      "type": "table",
+      "doc": "The argument types, for example { \"entity\", \"number\" }; the receiver checks a message against them before fn runs and drops it with a log line otherwise."
+     },
+     {
+      "name": "from",
+      "type": "string",
+      "doc": "\"host\", \"client\" or \"any\"; a \"host\" channel ignores messages from guests."
+     }
+    ],
+    "note": "Extends the existing net.on (R-architecture 4.9: typed, directed channels); net.send(target, channel, ...) sends the arguments."
+   }
+  },
+  {
+   "id": "net.system.limits",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "limits",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.limits",
+    "form": "field",
+    "args": [],
+    "returns": [
+     {
+      "type": "table",
+      "doc": "{max_players=12, max_peers=16, max_message_bytes=1024, max_string_bytes=512, max_channel_bytes=64, max_table_depth=4, max_table_entries=128, max_unacked_bytes=4000, max_queued_bytes=16384, max_received_bytes_per_second=16384}"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none"
+   }
+  },
+  {
+   "id": "net.identity.slot",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "GetPlayer",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "slot",
+    "form": "method",
+    "args": [],
+    "returns": [
+     {
+      "type": "integer|nil"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "on": "player",
+    "companions": [
+     "net.slot_player(slot) -> player|nil (shared)"
+    ]
+   }
+  },
+  {
+   "id": "net.identity.peer_index",
+   "kind": "method",
+   "owner": "idLobby",
+   "name": "vtbl+0x270",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.identity.peers",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "peers",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.peers",
+    "form": "field",
+    "args": [],
+    "returns": [
+     {
+      "type": "table",
+      "doc": "An array of peer handles, one per person in the session, the local one included."
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "companions": [
+     "peer:player() -> player|nil (nil until the person's player is in the map)",
+     "peer:is_host() -> boolean|nil",
+     "peer:exists() -> boolean"
+    ],
+    "note": "Names from R-architecture 3.2 and 4.9; the net module declares the peer kind."
+   }
+  },
+  {
+   "id": "net.identity.name",
+   "kind": "method",
+   "owner": "idLobby",
+   "name": "vtbl+0xF8",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "name",
+    "form": "method",
+    "args": [],
+    "returns": [
+     {
+      "type": "string|nil"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "on": "peer",
+    "note": "Name from R-architecture 4.9."
+   }
+  },
+  {
+   "id": "net.identity.team",
+   "kind": "method",
+   "owner": "idLobby",
+   "name": "vtbl+0x168",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "team",
+    "form": "method",
+    "args": [],
+    "returns": [
+     {
+      "type": "integer|nil"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "on": "peer"
+   }
+  },
+  {
+   "id": "net.identity.ping",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "ping",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "ping",
+    "form": "method",
+    "args": [],
+    "returns": [
+     {
+      "type": "integer|nil"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "on": "peer"
+   }
+  },
+  {
+   "id": "net.lobby.admin",
+   "kind": "method",
+   "owner": "idLobby",
+   "name": "vtbl+0x20",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.is_admin",
+    "form": "field",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none"
+   }
+  },
+  {
+   "id": "net.voice.talk_state",
+   "kind": "method",
+   "owner": "idVoiceChatMgrSteam",
+   "name": "vtbl+0x48",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "voice_state",
+    "form": "method",
+    "args": [],
+    "returns": [
+     {
+      "type": "enum:voiceState_t|nil",
+      "doc": "VOICECHAT_STATE_NO_MIC, VOICECHAT_STATE_MUTED_LOCAL, VOICECHAT_STATE_NOT_TALKING or VOICECHAT_STATE_TALKING; nil for VOICECHAT_STATE_INVALID, when the voice manager does not know the user."
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "on": "peer"
+   }
+  },
+  {
+   "id": "net.voice.audio",
+   "kind": "system",
+   "owner": "idVoiceChatMgrSteam",
+   "name": "audio",
+   "disposition": "exclude",
+   "reason": "Breaks the sandbox: it is the user's microphone, a device input, and mods get no raw device access."
+  },
+  {
+   "id": "net.voice.routing",
+   "kind": "method",
+   "owner": "idVoiceChatMgrSteam",
+   "name": "vtbl+0x50",
+   "disposition": "exclude",
+   "reason": "Cannot be isolated to the map: the group mask lives in the process-wide voice manager, set by the session (the PlayerCommand_SetVoiceGroupGlobally class and lobby flow), and it outlives the map."
+  },
+  {
+   "id": "net.join.lobby",
+   "kind": "event",
+   "owner": "idLobby",
+   "name": "AddUsers",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "peer_join",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "shared",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer",
+       "doc": "The person who joined; peer:player() is nil until their player enters the map."
+      }
+     ],
+     "returns": []
+    },
+    "doc": "Calls the handler when a person joins the session, before their player exists in the map.",
+    "site": {
+     "site": "net_peer_join",
+     "kind": "inline",
+     "function": {
+      "vk": "0x14197e5c0",
+      "gl": "0x141972c90"
+     },
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      }
+     ],
+     "hook": {
+      "name": "peer_join",
+      "compose": "notify",
+      "realm": "shared"
+     },
+     "needs": [
+      "net_lobby_add_users"
+     ]
+    },
+    "needs": [
+     "net_lobby_add_users"
+    ]
+   }
+  },
+  {
+   "id": "net.join.game",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "vtbl+0xA28",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "player_join",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "player",
+       "type": "player"
+      }
+     ],
+     "returns": []
+    },
+    "doc": "Calls the handler when a player enters the running map, including the players present at the start.",
+    "site": {
+     "site": "net_player_join",
+     "kind": "inline",
+     "function": {
+      "vk": "0x140859470",
+      "gl": "0x140858300"
+     },
+     "args": [
+      {
+       "name": "player",
+       "type": "player"
+      }
+     ],
+     "hook": {
+      "name": "player_join",
+      "compose": "notify",
+      "realm": "server"
+     },
+     "needs": [
+      "net_challenge_player_join"
+     ]
+    },
+    "needs": [
+     "net_challenge_player_join"
+    ]
+   }
+  },
+  {
+   "id": "net.leave.lobby",
+   "kind": "event",
+   "owner": "idLobby",
+   "name": "RemoveUsers",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "peer_leave",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "shared",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer",
+       "doc": "The person leaving; the handle answers during the handler and is stale after it."
+      },
+      {
+       "name": "reason",
+       "type": "string",
+       "doc": "The engine's own reason name, for example \"LOBBY_DISCONNECTED_KICKED\" (the 13 names of net.leave.reason)."
+      }
+     ],
+     "returns": []
+    },
+    "doc": "Calls the handler when a person leaves the session, with the reason.",
+    "site": {
+     "site": "net_peer_leave",
+     "kind": "inline",
+     "function": {
+      "vk": "0x1419850c0",
+      "gl": "0x141979790"
+     },
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      },
+      {
+       "name": "reason",
+       "type": "string"
+      }
+     ],
+     "hook": {
+      "name": "peer_leave",
+      "compose": "notify",
+      "realm": "shared"
+     },
+     "needs": [
+      "net_lobby_remove_users"
+     ]
+    },
+    "needs": [
+     "net_lobby_remove_users"
+    ]
+   }
+  },
+  {
+   "id": "net.leave.reason",
+   "kind": "system",
+   "owner": "idLobby",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "peer_leave",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "shared",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      },
+      {
+       "name": "reason",
+       "type": "string"
+      }
+     ],
+     "returns": []
+    },
+    "doc": "Calls the handler when a person leaves the session, with the reason.",
+    "site": {
+     "site": "net_peer_leave",
+     "kind": "inline",
+     "function": {
+      "vk": "0x1419850c0",
+      "gl": "0x141979790"
+     },
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      },
+      {
+       "name": "reason",
+       "type": "string"
+      }
+     ],
+     "hook": {
+      "name": "peer_leave",
+      "compose": "notify",
+      "realm": "shared"
+     },
+     "needs": [
+      "net_lobby_remove_users"
+     ]
+    },
+    "needs": [
+     "net_lobby_remove_users"
+    ]
+   },
+   "set": {
+    "selector": "the 13 disconnect reason names: LOBBY_DISCONNECTED_* of the engine's string table plus LOBBY_NEVER_CONNECTED and LOBBY_NOT_DISCONNECTED",
+    "count": 13,
+    "members": [
+     "idLobby::LOBBY_DISCONNECTED_ACCESS_DENIED",
+     "idLobby::LOBBY_DISCONNECTED_BANNED",
+     "idLobby::LOBBY_DISCONNECTED_FULL",
+     "idLobby::LOBBY_DISCONNECTED_KICKED",
+     "idLobby::LOBBY_DISCONNECTED_NOTFOUND",
+     "idLobby::LOBBY_DISCONNECTED_QUIT_NORMALLY",
+     "idLobby::LOBBY_DISCONNECTED_STEAM_CLIENT_CRASHED",
+     "idLobby::LOBBY_DISCONNECTED_STEAM_UNAVAILABLE",
+     "idLobby::LOBBY_DISCONNECTED_TIMEOUT",
+     "idLobby::LOBBY_DISCONNECTED_TOO_MANY_LOBBIES",
+     "idLobby::LOBBY_DISCONNECTED_UNKNOWN",
+     "idLobby::LOBBY_NEVER_CONNECTED",
+     "idLobby::LOBBY_NOT_DISCONNECTED"
+    ]
+   }
+  },
+  {
+   "id": "net.chat.receive",
+   "kind": "event",
+   "owner": "idClientGameMsg_BroadcastTextChat",
+   "name": "Process",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "chat",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "shared",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "notify",
+    "handler": {
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer|nil",
+       "doc": "The speaker, from the message's lobbyUserID; nil when the lobby no longer lists them."
+      },
+      {
+       "name": "text",
+       "type": "string"
+      },
+      {
+       "name": "team_only",
+       "type": "boolean"
+      }
+     ],
+     "returns": []
+    },
+    "doc": "Calls the handler when a chat line arrives, with who said it and whether it was team-only.",
+    "site": {
+     "site": "net_chat",
+     "kind": "inline",
+     "function": {
+      "vk": "0x140b29410",
+      "gl": "0x140b28ab0"
+     },
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer|nil"
+      },
+      {
+       "name": "text",
+       "type": "string"
+      },
+      {
+       "name": "team_only",
+       "type": "boolean"
+      }
+     ],
+     "hook": {
+      "name": "chat",
+      "compose": "notify",
+      "realm": "shared"
+     },
+     "needs": [
+      "net_chat_process"
+     ]
+    },
+    "needs": [
+     "net_chat_process"
+    ]
+   }
+  },
+  {
+   "id": "net.chat.filter",
+   "kind": "event",
+   "owner": "idGameLocal",
+   "name": "QueueReliableClientGameMsg",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "before_chat",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "bus": "engine",
+    "compose": "filter",
+    "handler": {
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      },
+      {
+       "name": "text",
+       "type": "string"
+      },
+      {
+       "name": "team_only",
+       "type": "boolean"
+      }
+     ],
+     "returns": [
+      {
+       "type": "boolean|string|nil",
+       "doc": "false blocks the line; a string replaces the text; nil or true leaves it"
+      }
+     ]
+    },
+    "doc": "Lets the host change or block a chat line before anyone sees it.",
+    "site": {
+     "site": "net_before_chat",
+     "kind": "inline",
+     "function": {
+      "vk": "0x140b3ab90",
+      "gl": "0x140b3a260"
+     },
+     "args": [
+      {
+       "name": "peer",
+       "type": "peer"
+      },
+      {
+       "name": "text",
+       "type": "string"
+      },
+      {
+       "name": "team_only",
+       "type": "boolean"
+      }
+     ],
+     "hook": {
+      "name": "before_chat",
+      "compose": "filter",
+      "realm": "server"
+     },
+     "needs": [
+      "net_queue_reliable_client_game_msg"
+     ]
+    },
+    "needs": [
+     "net_queue_reliable_client_game_msg"
+    ]
+   }
+  },
+  {
+   "id": "net.chat.send",
+   "kind": "message",
+   "owner": "idClientGameMsg_BroadcastTextChat",
+   "name": "RELIABLE_BROADCAST_TEXT_CHAT",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.say",
+    "form": "field",
+    "args": [
+     {
+      "name": "text",
+      "type": "string"
+     },
+     {
+      "name": "team_only",
+      "type": "boolean",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none"
+   }
+  },
+  {
+   "id": "net.chat.print",
+   "kind": "system",
+   "owner": "textChatMsg_t",
+   "name": "chat_feed",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.print_chat",
+    "form": "field",
+    "args": [
+     {
+      "name": "text",
+      "type": "string"
+     },
+     {
+      "name": "speaker",
+      "type": "string",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "note": "In the net namespace: a module never adds functions to another module's namespace (R-architecture 1.2), and the row covers a net-lane item."
+   }
+  },
+  {
+   "id": "net.gamemsg.SendServerText",
+   "kind": "message",
+   "owner": "idGameLocal",
+   "name": "RELIABLE_SEND_SERVER_TEXT",
+   "disposition": "exclude",
+   "reason": "No gameplay reach: the text goes to the client's console log only (Printf VK 0x140282e70 / GL 0x140283090), not the screen; net.chat.print, hud and show_message reach the player."
+  },
+  {
+   "id": "net.lobby.kick",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "kick",
+   "disposition": "exclude",
+   "reason": "Outlives the map and cannot be torn down: it removes a person from the platform session, not from the map."
+  },
+  {
+   "id": "net.lobby.host_migration",
+   "kind": "system",
+   "owner": "idLobby",
+   "name": "host_migration",
+   "disposition": "exclude",
+   "reason": "Session plumbing outside any map: a map's script state lives in the host process and the engine carries no script state across a host change, so there is no map-scoped behavior to expose."
+  },
+  {
+   "id": "net.gamemsg.UpdateSnapClientHideShow",
+   "kind": "message",
+   "owner": "idClientGameMsg_UpdateSnapClientHideShow",
+   "name": "idClientGameMsg_UpdateSnapClientHideShow",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.SendSnapMessage",
+   "kind": "message",
+   "owner": "idClientGameMsg_SendSnapMessage",
+   "name": "RELIABLE_CLIENTGAMEMSG_SEND_SNAP_MESSAGE",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.SendSnapTransmissionMessage",
+   "kind": "message",
+   "owner": "idClientGameMsg_SendSnapTransmissionMessage",
+   "name": "RELIABLE_CLIENTGAMEMSG_SEND_SNAP_TRANSMISSION_MESSAGE",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.SendSnapCodexMessage",
+   "kind": "message",
+   "owner": "idClientGameMsg_SendSnapCodexMessage",
+   "name": "RELIABLE_CLIENTGAMEMSG_SEND_SNAP_CODEX_MESSAGE",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.PlaySnapSound",
+   "kind": "message",
+   "owner": "idClientGameMsg_PlaySnapSound",
+   "name": "RELIABLE_CLIENTGAMEMSG_PLAY_SNAP_SOUND",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.StopSnapSound",
+   "kind": "message",
+   "owner": "idClientGameMsg_StopSnapSound",
+   "name": "RELIABLE_CLIENTGAMEMSG_STOP_SNAP_SOUND",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.PlaySnapMusic",
+   "kind": "message",
+   "owner": "idClientGameMsg_PlaySnapMusic",
+   "name": "RELIABLE_CLIENTGAMEMSG_PLAY_SNAP_MUSIC",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.StopSnapMusic",
+   "kind": "message",
+   "owner": "idClientGameMsg_StopSnapMusic",
+   "name": "RELIABLE_CLIENTGAMEMSG_STOP_SNAP_MUSIC",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.DisplayScoreBanner",
+   "kind": "message",
+   "owner": "idClientGameMsg_DisplayScoreBanner",
+   "name": "idClientGameMsg_DisplayScoreBanner",
+   "disposition": "exclude",
+   "reason": "Dead in SnapMap play: on a client, Process hands the entity list to the game-rules object only when that object is an idGameChallenge_SafeHouse (class-range check VK 0x1413b36a0 / GL 0x1413b3530 on the SafeHouse type info, VK 0x145cde430 / GL 0x1445e3ab0), a PVP mode with no subclasses; SnapMap play always runs idGameChallenge_Coop (game lane), so the message does nothing in a SnapMap map."
+  },
+  {
+   "id": "net.gamemsg.PlayerCommand",
+   "kind": "message",
+   "owner": "idClientGameMsg_PlayerCommand_Base",
+   "disposition": "exclude",
+   "reason": "Engine-internal command messages; not offered to map scripts.",
+   "set": {
+    "selector": "game messages 0xA3-0xAA (members of ledger/sets/net.gamemsg.json)",
+    "count": 8,
+    "members": [
+     "RELIABLE_PLAYER_COMMAND_NOCLIP",
+     "RELIABLE_PLAYER_COMMAND_GOD",
+     "RELIABLE_PLAYER_COMMAND_INFINITE_HEALTH",
+     "RELIABLE_PLAYER_COMMAND_NO_PLAYER_DEATH",
+     "RELIABLE_PLAYER_COMMAND_NO_PLAYER_KILL",
+     "RELIABLE_PLAYER_COMMAND_NOTARGET",
+     "RELIABLE_PLAYER_COMMAND_SPAWN_ENTITY",
+     "RELIABLE_PLAYER_COMMAND_GAIN_STATUS_EFFECT"
+    ]
+   }
+  },
+  {
+   "id": "net.gamemsg.RemoteConsole",
+   "kind": "message",
+   "owner": "idClientGameMsg_RemoteConsole",
+   "name": "RELIABLE_PLAYER_COMMAND_RCONSOLE",
+   "disposition": "exclude",
+   "reason": "Not offered to sandboxed map scripts."
+  },
+  {
+   "id": "net.gamemsg.SyncNetworkSyncCvars",
+   "kind": "message",
+   "owner": "idClientGameMsg_SyncNetworkSyncCvars",
+   "name": "RELIABLE_GAME_SYNC_NETWORKSYNC_CVARS",
+   "disposition": "exclude",
+   "reason": "Cannot be isolated to the map: it sets process-wide cvars on every client; a mod's tunables replicate through net.set_var."
+  },
+  {
+   "id": "net.gamemsg.SyncSnapshotTemplates",
+   "kind": "message",
+   "owner": "idClientGameMsg_SyncSnapshotTemplates",
+   "name": "RELIABLE_GAME_SYNC_SYNC_SNAPSHOT_TEMPLATES",
+   "disposition": "exclude",
+   "reason": "No gameplay reach: engine snapshot plumbing that every client must match exactly."
+  },
+  {
+   "id": "net.snapshot.system",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "snapshot",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.snapshot.serializers",
+   "kind": "method",
+   "owner": "idEntity",
+   "disposition": "wrapped",
+   "set": {
+    "selector": "every snapshot slot function (+0x7A8, +0x7B0, +0x7B8, +0x7C0) that idEntity or one of its 892 descendants defines itself; each member is <class>::vtbl+<slot> with both addresses",
+    "count": 183,
+    "members": [
+     "idAI2.vtbl+0x7B0",
+     "idAI2.vtbl+0x7B8",
+     "idActor.vtbl+0x7B0",
+     "idActor.vtbl+0x7B8",
+     "idAlignedEntity.vtbl+0x7B0",
+     "idAnimatedEntity.vtbl+0x7B0",
+     "idAnimatedEntity.vtbl+0x7B8",
+     "idAutoMapManager.vtbl+0x7B0",
+     "idBasePropSpawner.vtbl+0x7B0",
+     "idBasePropSpawner.vtbl+0x7B8",
+     "idBfgBurn.vtbl+0x7B0",
+     "idBfgBurn.vtbl+0x7B8",
+     "idChargeballComponentManager.vtbl+0x7B0",
+     "idChargeballComponentManager.vtbl+0x7B8",
+     "idChargeballGoal.vtbl+0x7B0",
+     "idChargeballGoal.vtbl+0x7B8",
+     "idChargeballSpawner.vtbl+0x7B0",
+     "idDamageableEntity.vtbl+0x7B0",
+     "idDemonPlayer.vtbl+0x7B0",
+     "idDemonPlayer.vtbl+0x7B8",
+     "idDemonPlayer_Baron.vtbl+0x7B0",
+     "idDemonPlayer_Cacodemon.vtbl+0x7B0",
+     "idDemonPlayer_Harvester.vtbl+0x7B0",
+     "idDemonPlayer_Mancubus.vtbl+0x7B0",
+     "idDemonPlayer_Pinky.vtbl+0x7B0",
+     "idDemonPlayer_Prowler.vtbl+0x7B0",
+     "idDemonPlayer_Revenant.vtbl+0x7B0",
+     "idDemonPlayer_Revenant.vtbl+0x7B8",
+     "idDemonPlayer_Summoner.vtbl+0x7B0",
+     "idDesignSystemsEntity.vtbl+0x7B0",
+     "idDesignSystems_ResupplyStation.vtbl+0x7B0",
+     "idDesignSystems_Turret.vtbl+0x7B0",
+     "idDesignSystems_Turret.vtbl+0x7B8",
+     "idDestroyableProp.vtbl+0x7B0",
+     "idDynamicEntity_Damageable.vtbl+0x7B0",
+     "idElectricBoltEmitter.vtbl+0x7B0",
+     "idEntity.vtbl+0x7A8",
+     "idEntity.vtbl+0x7B0",
+     "idEntity.vtbl+0x7B8",
+     "idEntity.vtbl+0x7C0",
+     "idEntityFxRandom.vtbl+0x7B0",
+     "idEntityFxRandom.vtbl+0x7B8",
+     "idEntity_Safehouse_Location.vtbl+0x7B0",
+     "idEntity_Safehouse_Location.vtbl+0x7B8",
+     "idGameChallenge.vtbl+0x7B0",
+     "idGameChallenge.vtbl+0x7B8",
+     "idGameChallenge_Chargeball.vtbl+0x7B0",
+     "idGameChallenge_Chargeball.vtbl+0x7B8",
+     "idGameChallenge_ClanArena.vtbl+0x7B0",
+     "idGameChallenge_Conveyor.vtbl+0x7B0",
+     "idGameChallenge_Coop.vtbl+0x7B0",
+     "idGameChallenge_Coop_HudInfo.vtbl+0x7B0",
+     "idGameChallenge_Coop_Variables.vtbl+0x7B0",
+     "idGameChallenge_Coop_Variables.vtbl+0x7B8",
+     "idGameChallenge_Domination.vtbl+0x7B0",
+     "idGameChallenge_DoubleHelix.vtbl+0x7B0",
+     "idGameChallenge_Elimination.vtbl+0x7B0",
+     "idGameChallenge_Elimination.vtbl+0x7B8",
+     "idGameChallenge_FlagMode.vtbl+0x7B0",
+     "idGameChallenge_FlagMode.vtbl+0x7B8",
+     "idGameChallenge_FreezeTag.vtbl+0x7B0",
+     "idGameChallenge_Possession.vtbl+0x7B0",
+     "idGameChallenge_Possession.vtbl+0x7B8",
+     "idGameChallenge_SafeHouse.vtbl+0x7B0",
+     "idGameChallenge_Sector.vtbl+0x7B0",
+     "idGameSystems_Manager_ContainerEntity.vtbl+0x7B0",
+     "idHologram.vtbl+0x7B0",
+     "idHologram.vtbl+0x7B8",
+     "idInteractable.vtbl+0x7B0",
+     "idInteractable.vtbl+0x7B8",
+     "idInteractable_LootDrop.vtbl+0x7B0",
+     "idInteractable_Minigame.vtbl+0x7B0",
+     "idInteractable_Obstacle.vtbl+0x7B0",
+     "idInteractable_PowerCoreReceptacle.vtbl+0x7B0",
+     "idInteractable_VegaTraining.vtbl+0x7B0",
+     "idLaserHazard.vtbl+0x7B0",
+     "idLaserHazard.vtbl+0x7B8",
+     "idMover.vtbl+0x7B0",
+     "idMover.vtbl+0x7B8",
+     "idNetworkedEntityFx.vtbl+0x7B0",
+     "idNetworkedEntityFx.vtbl+0x7B8",
+     "idNetworkedParticleEmitter.vtbl+0x7B0",
+     "idNetworkedParticleEmitter.vtbl+0x7B8",
+     "idPieceEmitter.vtbl+0x7B0",
+     "idPlayer.vtbl+0x7A8",
+     "idPlayer.vtbl+0x7B0",
+     "idPlayer.vtbl+0x7B8",
+     "idProjectile.vtbl+0x7B0",
+     "idProjectile.vtbl+0x7B8",
+     "idProjectile.vtbl+0x7C0",
+     "idProjectile_AutoTurret.vtbl+0x7B0",
+     "idProjectile_AutoTurret.vtbl+0x7B8",
+     "idProjectile_Chargeball.vtbl+0x7B0",
+     "idProjectile_DamageOverTime.vtbl+0x7B0",
+     "idProjectile_DamageOverTime.vtbl+0x7B8",
+     "idProjectile_DeployedLaser.vtbl+0x7B0",
+     "idProjectile_GBF.vtbl+0x7B0",
+     "idProjectile_GBF.vtbl+0x7B8",
+     "idProjectile_Grenade.vtbl+0x7B0",
+     "idProjectile_Grenade.vtbl+0x7B8",
+     "idProjectile_GroundDeploy.vtbl+0x7B0",
+     "idProjectile_HarvesterDetonateBall.vtbl+0x7B0",
+     "idProjectile_HarvesterDetonateBall.vtbl+0x7B8",
+     "idProjectile_PersonalTeleporter.vtbl+0x7B0",
+     "idProjectile_Proximity_Mine.vtbl+0x7B0",
+     "idProjectile_Rocket.vtbl+0x7B0",
+     "idProjectile_SiphonGrenade.vtbl+0x7B0",
+     "idProjectile_SiphonGrenade.vtbl+0x7B8",
+     "idProjectile_Slicer.vtbl+0x7B0",
+     "idProjectile_StealthField.vtbl+0x7B0",
+     "idProjectile_StealthField.vtbl+0x7B8",
+     "idProjectile_ThreatSensor.vtbl+0x7B0",
+     "idProjectile_ThreatSensor.vtbl+0x7B8",
+     "idProp2.vtbl+0x7B0",
+     "idProp2.vtbl+0x7B8",
+     "idProp_Conveyor_ControlPoint.vtbl+0x7A8",
+     "idProp_Conveyor_ControlPoint.vtbl+0x7B0",
+     "idProp_Conveyor_ControlPoint.vtbl+0x7B8",
+     "idProp_Coop.vtbl+0x7B0",
+     "idProp_Coop.vtbl+0x7B8",
+     "idProp_Domination_ControlPoint.vtbl+0x7B0",
+     "idProp_DoubleHelix_CapturePoint.vtbl+0x7A8",
+     "idProp_DoubleHelix_CapturePoint.vtbl+0x7B0",
+     "idProp_DoubleHelix_CapturePoint.vtbl+0x7B8",
+     "idProp_FlagMode_CapturePoint.vtbl+0x7B0",
+     "idProp_FlagMode_Flag.vtbl+0x7B0",
+     "idProp_Moveable.vtbl+0x7B0",
+     "idProp_Sector_ControlPoint.vtbl+0x7B0",
+     "idProp_Sector_ControlPoint.vtbl+0x7B8",
+     "idProp_Usable.vtbl+0x7B0",
+     "idProp_WeaponStatic.vtbl+0x7B0",
+     "idRailTurret.vtbl+0x7B0",
+     "idRailTurret.vtbl+0x7B8",
+     "idRegenArea.vtbl+0x7B8",
+     "idSnapBackpackPickup.vtbl+0x7B0",
+     "idSnapBackpackPickup.vtbl+0x7B8",
+     "idSnapDroppable.vtbl+0x7B0",
+     "idSnapDroppable.vtbl+0x7B8",
+     "idSnapGuiEntity.vtbl+0x7B0",
+     "idSnapMapGameEntity_BouncePad.vtbl+0x7B0",
+     "idSnapMapGameEntity_ControlPoint.vtbl+0x7B0",
+     "idSnapMapGameEntity_ControlPoint.vtbl+0x7B8",
+     "idSnapMapGameEntity_Light.vtbl+0x7B0",
+     "idSnapMapGameEntity_Light.vtbl+0x7B8",
+     "idSnapMapGameEntity_NextMapSettings.vtbl+0x7B0",
+     "idSnapMapGameEntity_NextMapSettings.vtbl+0x7B8",
+     "idSnapMapGameEntity_TeleporterPad.vtbl+0x7B0",
+     "idSnapMapGameEntity_TeleporterPad.vtbl+0x7B8",
+     "idSpitfireCannon.vtbl+0x7B0",
+     "idSpitfireCannon.vtbl+0x7B8",
+     "idSpringCamera.vtbl+0x7B0",
+     "idTeamCapturePoint.vtbl+0x7B0",
+     "idTeamCapturePoint.vtbl+0x7B8",
+     "idTeleporterPad.vtbl+0x7B0",
+     "idTrigger_BouncePad.vtbl+0x7B0",
+     "idTrigger_BouncePad.vtbl+0x7B8",
+     "idTrigger_Multiplayer.vtbl+0x7B0",
+     "idTurret.vtbl+0x7B0",
+     "idVolume.vtbl+0x7B0",
+     "idVolume_Blocking.vtbl+0x7B0",
+     "idVolume_DamageOverTime.vtbl+0x7B0",
+     "idVolume_DamageOverTime.vtbl+0x7B8",
+     "idVolume_EmpField.vtbl+0x7B8",
+     "idVolume_MancubusSteam.vtbl+0x7B0",
+     "idVolume_MancubusSteam.vtbl+0x7B8",
+     "idVolume_MatterBallCore.vtbl+0x7B0",
+     "idVolume_MatterBallCore.vtbl+0x7B8",
+     "idVolume_MatterBallWarp.vtbl+0x7B0",
+     "idVolume_PlasmaPuddle.vtbl+0x7B0",
+     "idVolume_PlasmaPuddle.vtbl+0x7B8",
+     "idVolume_PlayerUseProxy.vtbl+0x7B0",
+     "idVolume_RevivePlayer.vtbl+0x7B0",
+     "idVolume_Siphon.vtbl+0x7B0",
+     "idVolume_SnapLockdownDoor.vtbl+0x7B0",
+     "idVolume_SnapLockdownDoor.vtbl+0x7B8",
+     "idVolume_StealthField.vtbl+0x7B8",
+     "idVolume_Trigger.vtbl+0x7B0",
+     "idVolume_Trigger.vtbl+0x7B8",
+     "idVolume_Trigger_Editable.vtbl+0x7B0",
+     "idWeaponEntity.vtbl+0x7B0",
+     "idWeaponEntity.vtbl+0x7B8",
+     "idWorldDestructibleEntity.vtbl+0x7B0",
+     "idWorldDestructibleEntity.vtbl+0x7B8"
+    ]
+   }
+  },
+  {
+   "id": "net.snapshot.players",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "snapshot_players",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.idGameLocal.prediction",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "prediction",
+   "disposition": "exclude",
+   "reason": "No gameplay reach for a script: the engine re-simulates only the local player's movement and weapon from usercmd, and scripts run once per tick in their realm and are never re-run, so there is nothing to call or guard (no counterpart to IsFirstTimePredicted is needed). Grade inferred, as below."
+  },
+  {
+   "id": "net.idGameLocal.interpolation",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "interpolation",
+   "disposition": "exclude",
+   "reason": "No gameplay reach: client-side smoothing of other entities between snapshots holds no state a script can observe or change; its tunables are net_ cvars, which the core lane classes never (core.idCVarSystem.cvars_never)."
+  },
+  {
+   "id": "net.idUserCmdMgr.usercmd",
+   "kind": "system",
+   "owner": "idUserCmdMgr",
+   "name": "usercmd",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.system.networked_fx",
+   "kind": "system",
+   "owner": "idNetworkedEntityFx",
+   "name": "networked_fx",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "net.gamemsg.set",
+   "kind": "message",
+   "owner": "idGameLocal",
+   "disposition": "exclude",
+   "reason": "Engine-internal replication: each message is produced and consumed by the engine system that owns the state (weapons, AI, challenges, HUD) as a side effect of server-realm changes mods already make through other lanes; a hand-made one would desynchronize that system.",
+   "set": {
+    "selector": "game message ids 0x00-0xCC",
+    "count": 166,
+    "members": [
+     "RELIABLE_SELECT_QUICK_WEAPON",
+     "RELIABLE_SELECT_QUICK_AMMO",
+     "RELIABLE_CLEAR_PICKUP",
+     "RELIABLE_HIDE_MODAL_GUI",
+     "RELIABLE_RESPAWN_PLAYER",
+     "RELIABLE_PLAYER_SUICIDE",
+     "RELIABLE_PLAYER_CHANGE_TEAMS",
+     "RELIABLE_ACCEPT_RESPAWN_FROM_SPECTATE",
+     "RELIABLE_LOOT_AI",
+     "RELIABLE_RESTART_CHALLENGE",
+     "RELIABLE_SET_AFK",
+     "RELIABLE_TOGGLE_PRESENTATION_VIP",
+     "RELIABLE_FLASH_PLAYER_SCREEN",
+     "RELIABLE_SCROLL_QUICKUSE",
+     "RELIABLE_SHOW_LOADOUT_SELECT_GUI",
+     "RELIABLE_FLOATING_NUMBER_GUI",
+     "RELIABLE_UPDATE_CASH",
+     "RELIABLE_END_GAME_ROUND",
+     "RELIABLE_RESTART_CHALLENGE_RESPONSE",
+     "RELIABLE_PLAY_VO",
+     "RELIABLE_ABORT_GLORY_KILL",
+     "RELIABLE_COOP_RESULTS",
+     "RELIABLE_VERIFY_MAPSPAWNCOUNT",
+     "RELIABLE_HUD_PLAYER_INCAP_TICKER_MESSAGE",
+     "RELIABLE_LAUNCH_POST_DEATH_PROJECTILE",
+     "RELIABLE_PLAYER_CHOSE_WEAPON",
+     "RELIABLE_PLAYER_METRICS",
+     "RELIABLE_PLAYER_METRICS_UPDATE",
+     "RELIABLE_XP_GAIN",
+     "RELIABLE_METEOR_SCORE",
+     "RELIABLE_SHOW_TUTORIAL_GUI",
+     "RELIABLE_HUD_DAMAGE_TO_ENEMY",
+     "RELIABLE_SHOW_COOP_RESULTS_GUI",
+     "RELIABLE_HUD_COOP_POINTS",
+     "RELIABLE_HUD_COOP_DROPPABLE_NOTIFICATION",
+     "RELIABLE_WARN_CHEAT_DETECTION",
+     "RELIABLE_CLIENTGAMEMSG_HANDS_EQUIP",
+     "RELIABLE_CLIENTGAMEMSG_HANDS_AMMO_CHANGE",
+     "RELIABLE_CLIENTGAMEMSG_AMMO_AMOUNT_CHANGE",
+     "RELIABLE_CLIENTGAMEMSG_HANDS_THROW",
+     "RELIABLE_CLIENTGAMEMSG_HANDS_RELOAD_START",
+     "RELIABLE_CLIENTGAMEMSG_HITSCANHIT",
+     "RELIABLE_CLIENTGAMEMSG_PROJECTILEHITDIRECT",
+     "RELIABLE_CLIENTGAMEMSG_PROJECTILEHITSPLASH",
+     "RELIABLE_CLIENTGAMEMSG_QUICKUSE",
+     "RELIABLE_CLIENTGAMEMSG_USEFOCUS",
+     "RELIABLE_CLIENTGAMEMSG_USEDENIED",
+     "RELIABLE_CLIENTGAMEMSG_PERFORM_INTERACTABLE_SYNCINTERACTION",
+     "RELIABLE_CLIENTGAMEMSG_PERFORMCONTEXTACTION",
+     "RELIABLE_CLIENTGAMEMSG_DROPTURRETCONTROL",
+     "RELIABLE_CLIENTGAMEMSG_HANDSACTION",
+     "RELIABLE_CLIENTGAMEMSG_MELEEHIT",
+     "RELIABLE_CLIENTGAMEMSG_AI2MELEEHIT",
+     "RELIABLE_CLIENTGAMEMSG_GLORYKILLREQUEST",
+     "RELIABLE_CLIENTGAMEMSG_HIDEMESH",
+     "RELIABLE_CLIENTGAMEMSG_PERFORMGLORYKILL",
+     "RELIABLE_CLIENTGAMEMSG_PERFORMGLORYKILLWITHPROJECTILEDEF",
+     "RELIABLE_CLIENTGAMEMSG_CANCELGLORYKILL",
+     "RELIABLE_CLIENTGAMEMSG_AIKILLED",
+     "RELIABLE_CLIENTGAMEMSG_DROPITEM",
+     "RELIABLE_CLIENTGAMEMSG_GIVEITEMCOMMAND",
+     "RELIABLE_CLIENTGAMEMSG_GIVE_UNIVERSAL_AMMO",
+     "RELIABLE_CLIENTGAMEMSG_GIVE_UNIVERSAL_AMMO_PACKS",
+     "RELIABLE_CLIENTGAMEMSG_FILL_WEAPON_CLIPS",
+     "RELIABLE_CLIENTGAMEMSG_END_PLAYER_DEMON_POSESSION",
+     "RELIABLE_CLIENTGAMEMSG_ACTIVATE_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_UPDATEARMOR_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_UPDATEMANHUNT_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_UPDATE_NANOARMOR_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_UPDATE_BLOODFUELED_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_PLAYEFFECT_HACK_MODULE",
+     "RELIABLE_CLIENTGAMEMSG_TAUNT",
+     "RELIABLE_CLIENTGAMEMSG_FLAG_PLANT_SEQUENCE",
+     "RELIABLE_CLIENTGAMEMSG_SELECT_LOADOUT_UNLOCKS",
+     "RELIABLE_CLIENTGAMEMSG_SELECT_DEMON_UNLOCK",
+     "RELIABLE_CLIENTGAMEMSG_SELECT_RUNE",
+     "RELIABLE_CLIENTGAMEMSG_FORCE_LOADOUT_SELECTION",
+     "RELIABLE_CLIENTGAMEMSG_HIDE_LOADOUT_SCREEN",
+     "RELIABLE_CLIENTGAMEMSG_CANCEL_LOADOUT_SELECTION",
+     "RELIABLE_CLIENTGAMEMSG_REQUEST_PREGAME_LOADOUT_CHANGE",
+     "RELIABLE_CLIENTGAMEMSG_BEGIN_SPECTATING",
+     "RELIABLE_CLIENTGAMEMSG_END_SPECTATING",
+     "RELIABLE_CLIENTGAMEMSG_UPDATE_STAT",
+     "RELIABLE_CLIENTGAMEMSG_ACTORMODIFIER",
+     "RELIABLE_CLIENTGAMEMSG_PLAYER_KILLED",
+     "RELIABLE_CLIENTGAMEMSG_CLIENT_AUTHORITATIVE_DEATH",
+     "RELIABLE_CLIENTGAMEMSG_PLAYER_DEATH_CAM_INFO",
+     "RELIABLE_CLIENTGAMEMSG_ONLINE_GAME_EVENT",
+     "RELIABLE_CLIENTGAMEMSG_ONLINE_GAME_EVENT_EXTENDED",
+     "RELIABLE_CLIENTGAMEMSG_HEADCASE_HEAD_OWNER_CHANGED",
+     "RELIABLE_CLIENTGAMEMSG_UI_MESSAGE",
+     "RELIABLE_CLIENTGAMEMSG_UI_MESSAGE_ZONE_CHANGED",
+     "RELIABLE_CLIENTGAMEMSG_UI_MESSAGE_PICKUP",
+     "RELIABLE_POSTGAME_SCORERECAP",
+     "RELIABLE_DEMON_SHOW_HUD_MESSAGE",
+     "RELIABLE_CLIENTGAMEMSG_DEMON_UPDATESTATE",
+     "RELIABLE_CLIENTGAMEMSG_DEMON_LEDGEGRAB",
+     "RELIABLE_CLIENTGAMEMSG_DEMONPROWLER_TELEPORT",
+     "RELIABLE_CLIENTGAMEMSG_DEMONSUMMONER_TELEPORT",
+     "RELIABLE_CLIENTGAMEMSG_DEMONBARON_GROUNDPOUND",
+     "RELIABLE_CLIENTGAMEMSG_DEMONCACODEMON_SNAREATTACK",
+     "RELIABLE_CLIENTGAMEMSG_BECOMEDEMON",
+     "RELIABLE_CLIENTGAMEMSG_FORCEDEMON",
+     "RELIABLE_CLIENTGAMEMSG_ABORTDEMON",
+     "RELIABLE_CLIENTGAMEMSG_DEMON_CHARGE_HIT",
+     "RELIABLE_CLIENTGAMEMSG_WEAPON_EXPLODE_LAUNCHED",
+     "RELIABLE_CLIENTGAMEMSG_PERSONAL_RADAR_USED",
+     "RELIABLE_CLIENTGAMEMSG_PERSONAL_TELEPORTER_USED",
+     "RELIABLE_CLIENTGAMEMSG_PERSONAL_TELEPORTER_DESTROYED",
+     "idClientGameMsg_BoomerangRecalled",
+     "idClientGameMsg_BoomerangCaught",
+     "RELIABLE_CLIENTGAMEMSG_DEPLOYED_LASER_ACTIVATED",
+     "RELIABLE_CLIENTGAMEMSG_DEMONIC_CHAIN_STATESYNC",
+     "RELIABLE_CLIENTGAMEMSG_HOLOGRAM_HIT",
+     "RELIABLE_CLIENTGAMEMSG_DEPLOYED_EQUIPMENT_DESTROYED",
+     "RELIABLE_CLIENTGAMEMSG_COOP_TELEPORT",
+     "idClientGameMsg_CoopTeleportArrived",
+     "RELIABLE_CLIENTGAMEMSG_COOP_ARCHVILE_STATE",
+     "RELIABLE_CLIENTGAMEMSG_COOP_SIGNAL_SIMPLE_LISTENER",
+     "RELIABLE_CLIENTGAMEMSG_CHARGEBALL_UPDATE_STATE",
+     "idClientGameMsg_SlicerSyncPhysics",
+     "idClientGameMsg_SlicerTargetLock",
+     "idClientGameMsg_SlicerUpdateSlicerState",
+     "RELIABLE_CLIENTGAMEMSG_CUSTOMIZATION_DATA",
+     "RELIABLE_CLIENTGAMEMSG_THREAT_PULSE_ACTIVATED",
+     "RELIABLE_CLIENTGAMEMSG_THREAT_PULSE_DETECTION",
+     "idClientGameMsg_EchoPlayAnimWebPath",
+     "idClientGameMsg_EchoSetGlitch",
+     "idClientGameMsg_EchoSetOpacity",
+     "idClientGameMsg_HealthBonusGiven",
+     "idClientGameMsg_WeaponDamageInfo",
+     "idClientGameMsg_TrackedChallengeCompleted",
+     "idClientGameMsg_RefreshRecon",
+     "idClientGameMsg_BountyIncremented",
+     "RELIABLE_PLAYER_COMMAND_BASE",
+     "RELIABLE_PLAYER_COMMAND_TURN_OFF_VOICE_GROUPS",
+     "RELIABLE_CLIENTGAMEMSG_ADD_BOT",
+     "RELIABLE_CLIENTGAMEMSG_REMOVE_BOTS",
+     "RELIABLE_CLIENTGAMEMSG_PAUSE_BOTS",
+     "RELIABLE_CLIENTGAMEMSG_PLAYER_REPORTED_BAD_SPAWN",
+     "RELIABLE_SHELL_LOBBY_VOTE",
+     "RELIABLE_SHELL_LOBBY_UPDATE",
+     "RELIABLE_SHELL_LOBBY_CHANGE_SNAP_LOBBY_SLOT",
+     "RELIABLE_SHELL_LOBBY_TOGGLE_READY_STATE",
+     "RELIABLE_SHELL_LOBBY_ADMIN_TIMEOUT_STAGE_2",
+     "game_msg_0xB8",
+     "game_msg_0xB9",
+     "game_msg_0xBA",
+     "game_msg_0xBB",
+     "game_msg_0xBC",
+     "game_msg_0xBD",
+     "game_msg_0xBE",
+     "game_msg_0xBF",
+     "game_msg_0xC0",
+     "game_msg_0xC1",
+     "game_msg_0xC2",
+     "game_msg_0xC3",
+     "game_msg_0xC4",
+     "game_msg_0xC5",
+     "game_msg_0xC6",
+     "game_msg_0xC7",
+     "game_msg_0xC8",
+     "game_msg_0xC9",
+     "game_msg_0xCA",
+     "game_msg_0xCB",
+     "game_msg_0xCC"
+    ]
+   }
+  },
+  {
+   "id": "net.lobbymsg.set",
+   "kind": "message",
+   "owner": "idLobby",
+   "disposition": "exclude",
+   "reason": "Session plumbing that runs before or outside the map; a map's scripts start after it and cannot be isolated to it.",
+   "set": {
+    "selector": "lobby message types 0x00-0x32",
+    "count": 50,
+    "members": [
+     "RELIABLE_HELLO",
+     "RELIABLE_USER_CONNECTED",
+     "RELIABLE_USER_DISCONNECTED",
+     "lobby_msg_0x03",
+     "lobby_msg_0x04",
+     "RELIABLE_START_LOADING",
+     "RELIABLE_LOADING_DONE",
+     "RELIABLE_TRANSITION_TO_IN_GAME",
+     "RELIABLE_SNAPSHOT_ACK",
+     "RELIABLE_CONNECT_AND_MOVE_TO_LOBBY",
+     "RELIABLE_PARTY_CONNECT_OK",
+     "RELIABLE_PARTY_INVALID_IN_GAME_LOBBY",
+     "RELIABLE_PARTY_LEAVE_GAME_LOBBY",
+     "RELIABLE_PARTY_HOST_IS_SEARCHING",
+     "RELIABLE_PARTY_STOP_SEARCHING",
+     "RELIABLE_PARTY_PEER_DENIED_BY_GAME_LOBBY",
+     "lobby_msg_0x10",
+     "lobby_msg_0x11",
+     "RELIABLE_USER_CONNECT_REQUEST",
+     "RELIABLE_USER_CONNECT_DENIED",
+     "RELIABLE_RESERVE_USERS_REQUEST",
+     "RELIABLE_RESERVE_USERS_GRANTED",
+     "RELIABLE_RESERVE_USERS_DENIED",
+     "RELIABLE_RESERVE_USERS_STALLED",
+     "RELIABLE_REQUEST_TEAM_CHANGE",
+     "RELIABLE_JOIN_HYDRA_MATCH",
+     "RELIABLE_USER_DISCONNECT_REQUEST",
+     "RELIABLE_KICK_PLAYER",
+     "lobby_msg_0x1C",
+     "RELIABLE_ENDMATCH",
+     "RELIABLE_ENDMATCH_PREMATURE",
+     "RELIABLE_ENDMATCH_SNAPHUB",
+     "lobby_msg_0x20",
+     "lobby_msg_0x21",
+     "lobby_msg_0x22",
+     "lobby_msg_0x23",
+     "lobby_msg_0x24",
+     "lobby_msg_0x25",
+     "RELIABLE_POST_STATS",
+     "RELIABLE_START_MATCH_GAME_LOBBY_HOST",
+     "lobby_msg_0x28",
+     "lobby_msg_0x29",
+     "lobby_msg_0x2A",
+     "lobby_msg_0x2B",
+     "lobby_msg_0x2C",
+     "lobby_msg_0x2D",
+     "lobby_msg_0x2E",
+     "lobby_msg_0x2F",
+     "lobby_msg_0x30",
+     "RELIABLE_PLATFORM_DATA"
+    ]
+   }
+  },
+  {
+   "id": "net.reflect.types",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/net.reflect.types.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "ply:get(\"clientWeaponFire.fireCountPrimary\")"
+   },
+   "set": {
+    "selector": "core census lane net, less the message classes, the service machinery and the types other lanes claim",
+    "count": 22,
+    "members": [
+     "clientMsgMirror_AIMeleeHit_t",
+     "clientMsgMirror_MeleeHit_t",
+     "clientToServerUpdateInfo_t",
+     "idClientWeaponFire",
+     "idDeclGameEventCallout_idBannerMessage",
+     "idMenuWidget_Hud_SnapTransmissionMessage",
+     "idMenuWidget_Hud_ZoneChangedMessage",
+     "idNetEvent_15_",
+     "idNetFloat",
+     "idNetValue_int_",
+     "idNetworkedEntityFx",
+     "idNetworkedParticleEmitter",
+     "idOnlineCustomComponent",
+     "idOnlineMode",
+     "idOnlineScoreboardInfo",
+     "idSnapMapAction_ShowMessage",
+     "idSnapMapGameEntity_CodexMessage",
+     "idSnapMapGameEntity_Message",
+     "idSnapMapGameEntity_TransmissionMessage",
+     "idUserCmdMgr",
+     "idUserCmdMgr_idUserCmdInfo",
+     "idVolume_DemonicPossession_possessedInfo_t"
+    ]
+   }
+  },
+  {
+   "id": "net.reflect.message_types",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/net.reflect.message_types.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "game.get(\"queuedReliableMsgs\")"
+   },
+   "set": {
+    "selector": "core census lane net, names starting idClientGameMsg",
+    "count": 165,
+    "members": [
+     "idClientGameMsg",
+     "idClientGameMsg_AI2MeleeHit",
+     "idClientGameMsg_AIKilled",
+     "idClientGameMsg_AbortDemonCommand",
+     "idClientGameMsg_AbortGloryKill",
+     "idClientGameMsg_AcceptRespawnFromSpectate",
+     "idClientGameMsg_ActivateHackModule",
+     "idClientGameMsg_ActivateSnapCamera",
+     "idClientGameMsg_ActorModifier",
+     "idClientGameMsg_AddBotToServer",
+     "idClientGameMsg_AmmoAmountChange",
+     "idClientGameMsg_BecomeDemonCommand",
+     "idClientGameMsg_BeginSpectating",
+     "idClientGameMsg_BoomerangCaught",
+     "idClientGameMsg_BoomerangRecalled",
+     "idClientGameMsg_BountyIncremented",
+     "idClientGameMsg_BroadcastTextChat",
+     "idClientGameMsg_CameraFadeFromTo",
+     "idClientGameMsg_CameraFadeTo",
+     "idClientGameMsg_CameraSetEnvironment",
+     "idClientGameMsg_CameraShake",
+     "idClientGameMsg_CancelGloryKill",
+     "idClientGameMsg_CancelLoadoutSelection",
+     "idClientGameMsg_ChangeTeams",
+     "idClientGameMsg_ChargeballUpdateState",
+     "idClientGameMsg_ClientAuthoritativeDeath",
+     "idClientGameMsg_ClientHit_Base",
+     "idClientGameMsg_CoopArchvileState",
+     "idClientGameMsg_CoopSignalSimpleListener",
+     "idClientGameMsg_CoopTeleport",
+     "idClientGameMsg_CoopTeleportArrived",
+     "idClientGameMsg_CustomizationData",
+     "idClientGameMsg_DeactivateSnapCamera",
+     "idClientGameMsg_DemonBaronGroundPound",
+     "idClientGameMsg_DemonCacodemonSnareAttack",
+     "idClientGameMsg_DemonChargeHit",
+     "idClientGameMsg_DemonLedgeGrab",
+     "idClientGameMsg_DemonProwlerTeleport",
+     "idClientGameMsg_DemonShowHudMessage",
+     "idClientGameMsg_DemonSummonerTeleport",
+     "idClientGameMsg_DemonUpdateState",
+     "idClientGameMsg_DemonicChainStateSync",
+     "idClientGameMsg_DeployedEquipmentDestroyed",
+     "idClientGameMsg_DeployedLaserActivated",
+     "idClientGameMsg_DisplayScoreBanner",
+     "idClientGameMsg_DropItem",
+     "idClientGameMsg_DropItem_ammoTransfer_t",
+     "idClientGameMsg_DropTurretControl",
+     "idClientGameMsg_EchoPlayAnimWebPath",
+     "idClientGameMsg_EchoSetGlitch",
+     "idClientGameMsg_EchoSetOpacity",
+     "idClientGameMsg_EndGameRound",
+     "idClientGameMsg_EndPlayerDemonPossesion",
+     "idClientGameMsg_EndSpectating",
+     "idClientGameMsg_FillWeaponClips",
+     "idClientGameMsg_FlagPlantSequence",
+     "idClientGameMsg_ForceDemonCommand",
+     "idClientGameMsg_ForceLoadoutSelection",
+     "idClientGameMsg_GiveItemCommand",
+     "idClientGameMsg_GiveUniversalAmmo",
+     "idClientGameMsg_GiveUniversalAmmoPacks",
+     "idClientGameMsg_GloryKillRequest",
+     "idClientGameMsg_HandsAction",
+     "idClientGameMsg_HandsAmmoChange",
+     "idClientGameMsg_HandsEquip",
+     "idClientGameMsg_HandsThrow",
+     "idClientGameMsg_HealthBonusGiven",
+     "idClientGameMsg_HideLoadoutScreen",
+     "idClientGameMsg_HideMesh",
+     "idClientGameMsg_HitScanHit",
+     "idClientGameMsg_HitScanHit_hitInfo_t",
+     "idClientGameMsg_HologramHit",
+     "idClientGameMsg_LaunchPostDeathProjectile",
+     "idClientGameMsg_MeleeHit",
+     "idClientGameMsg_OnlineGameEvent",
+     "idClientGameMsg_OnlineGameEventExtended",
+     "idClientGameMsg_PerformContextAction",
+     "idClientGameMsg_PerformGloryKill",
+     "idClientGameMsg_PerformGloryKillWithProjectileDef",
+     "idClientGameMsg_PerformInteractableSyncInteraction",
+     "idClientGameMsg_PersonalRadarUsed",
+     "idClientGameMsg_PersonalTeleporterDestroyed",
+     "idClientGameMsg_PersonalTeleporterUsed",
+     "idClientGameMsg_PlayAISound",
+     "idClientGameMsg_PlayClientEffectHackModule",
+     "idClientGameMsg_PlaySnapMusic",
+     "idClientGameMsg_PlaySnapSound",
+     "idClientGameMsg_PlayerCameraFadeFromTo",
+     "idClientGameMsg_PlayerCameraFadeTo",
+     "idClientGameMsg_PlayerCameraSetEnvironment",
+     "idClientGameMsg_PlayerCameraShake",
+     "idClientGameMsg_PlayerChoseWeapon",
+     "idClientGameMsg_PlayerCommand_Base",
+     "idClientGameMsg_PlayerCommand_GainStatusEffect",
+     "idClientGameMsg_PlayerCommand_God",
+     "idClientGameMsg_PlayerCommand_InfiniteHealth",
+     "idClientGameMsg_PlayerCommand_NoClip",
+     "idClientGameMsg_PlayerCommand_NoPlayerDeath",
+     "idClientGameMsg_PlayerCommand_NoPlayerKill",
+     "idClientGameMsg_PlayerCommand_NoTarget",
+     "idClientGameMsg_PlayerCommand_SetVoiceGroupGlobally",
+     "idClientGameMsg_PlayerCommand_SpawnEntity",
+     "idClientGameMsg_PlayerDeathCamInfo",
+     "idClientGameMsg_PlayerIncapacitatedTickerMessage",
+     "idClientGameMsg_PlayerKilled",
+     "idClientGameMsg_PlayerReportedBadSpawn",
+     "idClientGameMsg_Poi",
+     "idClientGameMsg_PostGameScoreRecap",
+     "idClientGameMsg_PostGameScoreRecap_playerAccoladeData_t",
+     "idClientGameMsg_ProjectileHitDirect",
+     "idClientGameMsg_ProjectileHitSplash",
+     "idClientGameMsg_ProjectileHitSplash_traceInfo_t",
+     "idClientGameMsg_QuickUse",
+     "idClientGameMsg_RefreshRecon",
+     "idClientGameMsg_RemoteConsole",
+     "idClientGameMsg_RemoveBotsFromServer",
+     "idClientGameMsg_RequestPreGameLoadoutChange",
+     "idClientGameMsg_RespawnPlayer",
+     "idClientGameMsg_RestartChallengeResponse",
+     "idClientGameMsg_SelectDemonUnlock",
+     "idClientGameMsg_SelectLoadoutUnlocks",
+     "idClientGameMsg_SelectRune",
+     "idClientGameMsg_SendSnapCodexMessage",
+     "idClientGameMsg_SendSnapMessage",
+     "idClientGameMsg_SendSnapTransmissionMessage",
+     "idClientGameMsg_SetAFK",
+     "idClientGameMsg_SetModuleEnvironment",
+     "idClientGameMsg_ShowCoopDroppableNotification",
+     "idClientGameMsg_ShowCoopResultsScreen",
+     "idClientGameMsg_ShowLoadoutScreen",
+     "idClientGameMsg_ShowUIMessage",
+     "idClientGameMsg_ShowUIMessage_ZoneChanged",
+     "idClientGameMsg_SlicerSyncPhysics",
+     "idClientGameMsg_SlicerTargetLock",
+     "idClientGameMsg_SlicerUpdateSlicerState",
+     "idClientGameMsg_SnapSoundMsg",
+     "idClientGameMsg_StartEntityFX",
+     "idClientGameMsg_StartTeamFXAtEntity",
+     "idClientGameMsg_StopSnapMusic",
+     "idClientGameMsg_StopSnapSound",
+     "idClientGameMsg_Suicide",
+     "idClientGameMsg_SyncNetworkSyncCvars",
+     "idClientGameMsg_SyncSnapshotTemplates",
+     "idClientGameMsg_Taunt",
+     "idClientGameMsg_ThreatPulseActivated",
+     "idClientGameMsg_ThreatPulseDetection",
+     "idClientGameMsg_TogglePauseBotsOnServer",
+     "idClientGameMsg_TogglePresentationVIP",
+     "idClientGameMsg_TrackedChallengeCompleted",
+     "idClientGameMsg_TriggerFX",
+     "idClientGameMsg_TriggerFX_replicatedFxInfo_t",
+     "idClientGameMsg_TriggerLocalFX",
+     "idClientGameMsg_TriggerLocalFX_replicatedFxInfo_t",
+     "idClientGameMsg_UpdateArmorHackModule",
+     "idClientGameMsg_UpdateBloodFueledHackModule",
+     "idClientGameMsg_UpdateManhuntHackModule",
+     "idClientGameMsg_UpdateNanoArmorHackModule",
+     "idClientGameMsg_UpdateSnapClientHideShow",
+     "idClientGameMsg_UpdateSnapSound",
+     "idClientGameMsg_UpdateStat",
+     "idClientGameMsg_Use",
+     "idClientGameMsg_UseDenied",
+     "idClientGameMsg_WarnCheatDetection",
+     "idClientGameMsg_WeaponDamageInfo",
+     "idClientGameMsg_WeaponExplodeLaunched"
+    ]
+   }
+  },
+  {
+   "id": "net.reflect.service_types",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/net.reflect.service_types.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "ply:get(\"playerStatusGauge_health.mean\")"
+   },
+   "set": {
+    "selector": "core census lane net: the named service, telemetry, session, lobby, address, snapshot and bit-message types",
+    "count": 72,
+    "members": [
+     "Account",
+     "ApiRequest",
+     "Auth",
+     "SessionHeader",
+     "broadcastSystemData_t",
+     "idAchievementSystem",
+     "idBroadcastManager",
+     "idClientServerInterface",
+     "idClientServerInterfaceClient",
+     "idClientServerInterfaceServer",
+     "idFile_BitMsg",
+     "idForgeCoopTelemetry",
+     "idForgeFootTrafficManager",
+     "idForgeFootTrafficTracker",
+     "idForgeGameTelemetry",
+     "idForgeMPTelemetry",
+     "idForgeMPTelemetry_pickupAcquiredData_t",
+     "idForgeMPTelemetry_pickupData_t",
+     "idForgeMPTelemetry_pickupDroppedData_t",
+     "idForgeMPTelemetry_statsVsWeapon_t",
+     "idForgeMPTelemetry_userEquipmentData_t",
+     "idForgeMPTelemetry_userWeaponData_t",
+     "idForgeMPTelemetry_weaponAttackStats_t",
+     "idForgeSPTelemetry",
+     "idForgeTelemetryClient",
+     "idForgeTelemetryRecord",
+     "idForgeTelemetryTransport",
+     "idGauge",
+     "idHttpBody",
+     "idHttpBody_bufferPosition_t",
+     "idHttpBody_chunkedBufferPosition_t",
+     "idHttpClient",
+     "idHttpHeaders",
+     "idHttpHelper",
+     "idHttpInitialization",
+     "idHttpPlatformData",
+     "idHttpRequest",
+     "idHttpResponse",
+     "idHttpResponseContext",
+     "idHttpStats",
+     "idHttpUri",
+     "idHydraMatchTelemetry",
+     "idHydraSession",
+     "idHydraSignInData",
+     "idLeaderboardCallback",
+     "idLeaderboardQuery",
+     "idLeaderboardSubmission",
+     "idLobbyBase",
+     "idLobbyUser",
+     "idMPCloudMetric",
+     "idMatchResults",
+     "idNetTelemetry",
+     "idNetworkLoadException",
+     "idPerformanceGauge",
+     "idPlayFabSystem",
+     "idPlayFabTelemetryManager",
+     "idRemoteAvailabilityTracker",
+     "idRemoteMonitor",
+     "idServerGauge",
+     "idSession",
+     "idSnapshotLog",
+     "idSnapshotLog_logEntry_t",
+     "idSnapshotLog_treeNode_t",
+     "idSnapshotMetrics",
+     "idSnapshotProcessor",
+     "idSnapshotProcessor_jobMemory_t",
+     "idSnapshotTemplateManager",
+     "idSnapshotTemplateManager_resourceHashPair_t",
+     "idSnapshotTemplateManager_templateInfo_t",
+     "lobbyAddress_t",
+     "lobbyUserID_t",
+     "netadr_t"
+    ]
+   }
+  },
+  {
+   "id": "net.idLobby.lobby_types",
+   "kind": "system",
+   "owner": "idLobby",
+   "disposition": "exclude",
+   "reason": "Session plumbing outside the map: it selects the party, game or dedicated lobby object; whether a script runs in a co-op game is net.product.session and net.product.realm.",
+   "set": {
+    "selector": "the four LOBBY_TYPE_* names",
+    "count": 4,
+    "members": [
+     "idLobby::LOBBY_TYPE_DEDICATED",
+     "idLobby::LOBBY_TYPE_GAME",
+     "idLobby::LOBBY_TYPE_INVALID",
+     "idLobby::LOBBY_TYPE_PARTY"
+    ]
+   }
+  },
+  {
+   "id": "net.idSession.title_storage",
+   "kind": "system",
+   "owner": "idSession",
+   "disposition": "exclude",
+   "reason": "Session plumbing outside the map: the session reads them for matchmaking, host migration and QoS, before and after a map runs; they are not cvars, so no cvar route reaches them.",
+   "set": {
+    "selector": "net_/lobby_ names read through the session object that are not registered cvars",
+    "count": 21,
+    "members": [
+     "idSession::lobby_migration_invite_time_in_seconds",
+     "idSession::lobby_migration_picking_host_timeout_in_seconds",
+     "idSession::lobby_migration_timeout_in_seconds",
+     "idSession::net_maxSearchResults",
+     "idSession::net_maxSearchResultsToTry",
+     "idSession::net_qos_adequate_uprate",
+     "idSession::net_qos_grace_period",
+     "idSession::net_qos_hold_reliables",
+     "idSession::net_qos_line_saturation",
+     "idSession::net_qos_min_uprate",
+     "idSession::net_qos_packet_count",
+     "idSession::net_qos_payload_reply_size",
+     "idSession::net_qos_payload_size",
+     "idSession::net_qos_peer_connect_grace",
+     "idSession::net_qos_pl_strict_nat",
+     "idSession::net_qos_report_wait",
+     "idSession::net_qos_wait_last_packet",
+     "idSession::net_remoteAvailability_pingTimeoutMS",
+     "idSession::net_remoteAvailability_reportDelayMS",
+     "idSession::net_remoteAvailability_updatePeriodMS",
+     "idSession::net_titleStorageDefaultUpdateDelay"
+    ]
+   }
+  }
+ ]
+}

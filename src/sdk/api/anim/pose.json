@@ -11,7 +11,7 @@
         { "type": "integer|string", "name": "ticks", "doc": "the animation tick of the pose when it succeeded; the reason as text when the first value is nil" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["anim.idDeclMD6.joints", "anim.idAnimatedEntity.joint_transform_space", "anim.idAnimatedEntity.animation_snapshot", "anim.idAnimatedEntity.getJointHandle", "anim.idAnimatedEntity.getJointPos", "anim.idAnimatedEntity.getJointAngle"],
+      "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Reads the final skeletal pose of named joints of an entity."
     },
     {
@@ -21,7 +21,7 @@
         { "type": "table|nil", "name": "sample", "doc": "{ tick, delta_ticks, completed_tick?, current_uses_completed?, history_uses_completed?, commands = { { kind = \"blend\" or \"leaf\", weight, ... } } }; nil when none is available" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["anim.idMD6Anim.clip_info", "anim.idAnimatedEntity.animation_snapshot"],
+      "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf."
     },
     {
@@ -50,7 +50,7 @@
         { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
-      "covers": ["anim.pose.procedural_layers", "anim.idAnimatedEntity.setJointPos", "anim.idAnimatedEntity.setJointAngle"],
+      "covers": ["anim.pose.procedural_layers"],
       "doc": "Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame."
     },
     {

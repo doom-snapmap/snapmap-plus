@@ -1,0 +1,3296 @@
+{
+ "lane": "game",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "game.idGameLocal.RunFrame",
+   "kind": "event",
+   "owner": "idGameLocal",
+   "name": "RunFrame",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "tick",
+    "form": "hook",
+    "args": [
+     {
+      "name": "phase",
+      "type": "string",
+      "doc": "\"pre\" (before the entities think) or \"post\" (after); \"post\" by default.",
+      "optional": true
+     }
+    ],
+    "returns": [],
+    "handler": {
+     "args": [
+      {
+       "name": "dt",
+       "type": "number",
+       "doc": "Game seconds since the previous tick."
+      },
+      {
+       "name": "time",
+       "type": "number",
+       "doc": "Game time in seconds, as now() returns."
+      }
+     ],
+     "returns": []
+    },
+    "compose": "notify",
+    "bus": "none",
+    "realm": "shared",
+    "teardown": "hooks",
+    "doc": "Calls the handler once every game tick, before or after the entities think.",
+    "site": {
+     "site": "tick_pre",
+     "kind": "inline",
+     "phase": true,
+     "needs": "game_RunFrame",
+     "class": "idGameLocal",
+     "slot": 1,
+     "args": [],
+     "hook": {
+      "name": "tick",
+      "compose": "notify",
+      "realm": "shared",
+      "doc": "Calls the handler once every game tick, before the entities think."
+     }
+    },
+    "needs": [
+     "game_RunFrame"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "n = 0; on.tick(function() n = n + 1 end, \"pre\"); after(1, function() r = n end)",
+     "expect": "r >= 25",
+     "frames": 90
+    }
+   }
+  },
+  {
+   "id": "game.Snapmap+.MapEnd",
+   "kind": "event",
+   "owner": "Snapmap+ runtime",
+   "name": "MapEnd",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.engine.ProcessShutdown",
+   "kind": "system",
+   "owner": "idCommon",
+   "name": "ProcessShutdown",
+   "disposition": "exclude",
+   "reason": "A mod exists only while its map runs: its Lua state is closed at map end (runtime:map_end), before any process shutdown; there is no script left to call."
+  },
+  {
+   "id": "game.idGameChallenge.CreateDefaultChallengeEntityFromSession",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "CreateDefaultChallengeEntityFromSession",
+   "disposition": "exclude",
+   "reason": "It runs during map load before any mod script exists, and the choice is fixed by the session: currGameSpawnInfo mode 1 (co-op, which SnapMap play uses) selects mp/modes/coop/game_challenge (idGameChallenge_Coop) on both renderers. A mod shapes that object through game.challenge() and the rule hooks instead."
+  },
+  {
+   "id": "game.idGameLocal.ChallengeEntity",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "ChallengeEntity",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "challenge",
+    "form": "global",
+    "args": [],
+    "returns": [
+     {
+      "type": "entity|nil",
+      "doc": "The rule object (class idGameChallenge_Coop in SnapMap play); nil before it exists."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Returns the map's rule object, whose fields (time and score limits, lives, respawn time, teams, players) e:get and e:set reach."
+   }
+  },
+  {
+   "id": "game.idGameChallenge.OnChallengeStateChanged",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "OnChallengeStateChanged",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "game_state",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "handler": {
+     "args": [
+      {
+       "name": "state",
+       "type": "integer",
+       "doc": "The new challengeState_t value."
+      },
+      {
+       "name": "previous",
+       "type": "integer",
+       "doc": "The state it left."
+      }
+     ],
+     "returns": []
+    },
+    "compose": "notify",
+    "bus": "engine",
+    "realm": "server",
+    "teardown": "hooks",
+    "doc": "Calls the handler when the rule object's state changes.",
+    "site": {
+     "site": "game_state",
+     "kind": "inline",
+     "needs": "game_OnChallengeStateChanged",
+     "class": "idGameChallenge",
+     "slot": 412,
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "state",
+       "type": "integer"
+      }
+     ],
+     "hook": {
+      "name": "game_state",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Calls the handler when the rule object's state changes; previous is the state the product last reported."
+     }
+    },
+    "needs": [
+     "game_OnChallengeStateChanged"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "seen = nil; on.game_state(function(s) seen = s end); game.set_state(9)",
+     "expect": "seen == 9",
+     "frames": 60
+    }
+   }
+  },
+  {
+   "id": "game.idTarget_GameChallengeSetState.Activate",
+   "kind": "method",
+   "owner": "idTarget_GameChallengeSetState",
+   "name": "Activate",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_state",
+    "form": "global",
+    "args": [
+     {
+      "name": "state",
+      "type": "integer",
+      "doc": "A challengeState_t value (enum(\"challengeState_t\"))."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when written."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Moves the match to another state; the rule object reacts on its next think.",
+    "binds": {
+     "field": "idGameLocal.serverAuthoritativeChallengeState"
+    },
+    "probe": "via game:game_state"
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.GameOver",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "GameOver",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "end_game",
+    "form": "global",
+    "args": [
+     {
+      "name": "result",
+      "type": "string",
+      "doc": "\"victory\", \"defeat\" or \"draw\" for every player, or a table of player -> result."
+     },
+     {
+      "name": "text",
+      "type": "string",
+      "doc": "A failure line shown on defeat.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when the game was ended."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Ends the match with a result for each player, the way SnapMap's End Game node does."
+   }
+  },
+  {
+   "id": "game.idGameChallenge.SetPlayerState.hook",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "SetPlayerState",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "player_state",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "handler": {
+     "args": [
+      {
+       "name": "player",
+       "type": "player",
+       "doc": "The player."
+      },
+      {
+       "name": "state",
+       "type": "integer",
+       "doc": "The new challengePlayerState_t."
+      },
+      {
+       "name": "seconds",
+       "type": "number",
+       "doc": "How long the state lasts; 0 for open-ended."
+      }
+     ],
+     "returns": [
+      {
+       "type": "boolean|number|nil",
+       "doc": "false to refuse; a number of seconds to retime; nil to allow."
+      }
+     ]
+    },
+    "compose": "filter",
+    "bus": "engine",
+    "realm": "server",
+    "teardown": "hooks",
+    "doc": "Calls the handler before a player's match state changes; returning false keeps the old state, a number replaces the duration.",
+    "site": {
+     "site": "player_state",
+     "kind": "inline",
+     "needs": "game_SetPlayerState",
+     "class": "idGameChallenge",
+     "slot": 320,
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "record",
+       "type": "pointer",
+       "decode": "player (playerData_t.player, +0x0)"
+      },
+      {
+       "name": "state",
+       "type": "integer"
+      },
+      {
+       "name": "duration_ms",
+       "type": "integer",
+       "decode": "seconds = duration_ms / 1000"
+      }
+     ],
+     "hook": {
+      "name": "player_state",
+      "compose": "filter",
+      "realm": "server",
+      "doc": "Calls the handler before a player's match state changes."
+     }
+    },
+    "needs": [
+     "game_SetPlayerState"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "seen = nil; on.player_state(function(p, s, t) seen = s end); players()[1]:set_play_state(12, 1)",
+     "expect": "seen == 12",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "game.idGameChallenge.SetPlayerState.call",
+   "kind": "method",
+   "owner": "idGameChallenge",
+   "name": "SetPlayerState",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_play_state",
+    "form": "method",
+    "on": "player",
+    "args": [
+     {
+      "name": "state",
+      "type": "integer",
+      "doc": "A challengePlayerState_t value."
+     },
+     {
+      "name": "seconds",
+      "type": "number",
+      "doc": "Duration; 0 for open-ended.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when the state was set."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Puts the player into a match state.",
+    "probe": "via game:player_state"
+   }
+  },
+  {
+   "id": "game.idGameChallenge.RespawnPlayer",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "RespawnPlayer",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "respawn",
+    "form": "method",
+    "on": "player",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when the respawn was started."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Respawns the player at a spawn point the rule object chooses."
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.SetPlayerTeam",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "SetPlayerTeam",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_team",
+    "form": "method",
+    "on": "player",
+    "args": [
+     {
+      "name": "team",
+      "type": "integer",
+      "doc": "A gameTeam_t value (0 to 3, or 5 spectator)."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when moved."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Moves the player to a team."
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.GivePlayerSnapScore.call",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "GivePlayerSnapScore",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "add_score",
+    "form": "method",
+    "on": "player",
+    "args": [
+     {
+      "name": "points",
+      "type": "integer",
+      "doc": "Points to add; negative subtracts."
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer",
+      "doc": "The new score."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Adds to the player's score.",
+    "probe": "via game:score"
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.GivePlayerSnapScore.hook",
+   "kind": "event",
+   "owner": "idGameChallenge_Coop",
+   "name": "GivePlayerSnapScore",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "score",
+    "form": "hook",
+    "args": [],
+    "returns": [],
+    "handler": {
+     "args": [
+      {
+       "name": "player",
+       "type": "player",
+       "doc": "Who scores."
+      },
+      {
+       "name": "points",
+       "type": "integer",
+       "doc": "Points about to be added."
+      }
+     ],
+     "returns": [
+      {
+       "type": "integer|boolean|nil",
+       "doc": "A number replaces the points; false refuses; nil allows."
+      }
+     ]
+    },
+    "compose": "filter",
+    "bus": "engine",
+    "realm": "server",
+    "teardown": "hooks",
+    "doc": "Calls the handler before points are added to a player's score.",
+    "site": {
+     "site": "score",
+     "kind": "inline",
+     "needs": "game_GivePlayerSnapScore",
+     "class": "idGameChallenge_Coop",
+     "slot": 380,
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "player_id",
+       "type": "integer",
+       "decode": "player (the rule object's player lookup, VK 0x140852040 / GL from the same call in the GL body)"
+      },
+      {
+       "name": "points",
+       "type": "integer"
+      }
+     ],
+     "hook": {
+      "name": "score",
+      "compose": "filter",
+      "realm": "server",
+      "doc": "Calls the handler before points are added to a player's score."
+     }
+    },
+    "needs": [
+     "game_GivePlayerSnapScore"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "on.score(function(p, n) return n * 2 end); r = players()[1]:add_score(5)",
+     "expect": "r == 10",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.SetPlayerSnapScore",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "SetPlayerSnapScore",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_score",
+    "form": "method",
+    "on": "player",
+    "args": [
+     {
+      "name": "points",
+      "type": "integer",
+      "doc": "The new score."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when written."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Sets the player's score."
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.AddTeamScore",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "AddTeamScore",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "add_team_score",
+    "form": "global",
+    "args": [
+     {
+      "name": "team",
+      "type": "integer",
+      "doc": "gameTeam_t."
+     },
+     {
+      "name": "points",
+      "type": "integer",
+      "doc": "Points to add."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when written."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Adds to a team's score."
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.SetTeamScore",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "name": "SetTeamScore",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_team_score",
+    "form": "global",
+    "args": [
+     {
+      "name": "team",
+      "type": "integer",
+      "doc": "gameTeam_t."
+     },
+     {
+      "name": "points",
+      "type": "integer",
+      "doc": "The new score."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when written."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Sets a team's score."
+   }
+  },
+  {
+   "id": "game.idGameChallenge.SetPlayerLoadout",
+   "kind": "method",
+   "owner": "idGameChallenge",
+   "name": "SetPlayerLoadout",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "set_loadout",
+    "form": "method",
+    "on": "player",
+    "args": [
+     {
+      "name": "loadout",
+      "type": "string",
+      "doc": "A loadout decl: a name from this mod, or native(\"name\")."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when applied."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Sets the loadout the player spawns with and applies it."
+   }
+  },
+  {
+   "id": "game.notice.PostNotice",
+   "kind": "system",
+   "owner": "idEventReceiver",
+   "name": "PostNotice",
+   "disposition": "wrap",
+   "route": {
+    "module": "event_bus",
+    "name": "event",
+    "form": "hook",
+    "args": [
+     {
+      "name": "event_name",
+      "type": "string",
+      "doc": "Any idEventDef name, notice_* included."
+     },
+     {
+      "name": "key",
+      "type": "string|entity",
+      "doc": "The registration key (R-architecture 4.2)."
+     },
+     {
+      "name": "fn",
+      "type": "function",
+      "doc": "Called with (receiver, args, name)."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "doc": "{ priority, class, def }.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "event_hook"
+     }
+    ],
+    "compose": "notify",
+    "bus": "engine",
+    "realm": "server",
+    "teardown": "hooks",
+    "doc": "Extends on.event to notices, which the engine delivers without ProcessEventArgPtr.",
+    "site": {
+     "site": "notice",
+     "kind": "inline",
+     "needs": "game_PostNotice",
+     "class": "idEventReceiver",
+     "args": [
+      {
+       "name": "receiver",
+       "type": "entity"
+      },
+      {
+       "name": "event",
+       "type": "eventdef",
+       "decode": "name and argument format from the idEventDef"
+      },
+      {
+       "name": "args",
+       "type": "event_args",
+       "decode": "by the event's format, as the event bus does"
+      }
+     ],
+     "hook": {
+      "name": "event",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Delivers posted notices to on.event, which the event bus on ProcessEventArgPtr never sees; the twelve derived notice_EV_* notices are reported by the bus with their source event (idEventDef +0x50)."
+     }
+    },
+    "needs": [
+     "game_PostNotice"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "got = false; on.event(\"notice_SnapScoreChanged\", \"t\", function() got = true end); players()[1]:add_score(1)",
+     "expect": "got == true",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "game.idGameLocal.GetDifficulty",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "GetDifficulty",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameLocal.SetDifficulty",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "SetDifficulty",
+   "disposition": "exclude",
+   "reason": "It writes the player's saved difficulty option, which a mod never writes (the core lane classes g_gameDifficulty read-only). GetDifficulty (slot 206) returns the g_gameDifficulty cvar, read from the engine settings table (accessor vt+0xB8, table+0x38), and falls back to currentGameDifficulty (+0x2c3010) only when the cvar is below 0; an unreflected byte (+0x300b88) caps the answer at 1. That cvar is the player's saved option: the profile-settings sync (VK 0x1403B54D0 / GL 0x1403B4BF0) copies the profile field +0xc8 into it (.local/shared-ghidra/engine-api-complete/ui/profile_settings_sync.json). SetDifficulty (208) and the bounded set (207) write that cvar (VK 0x140295c20 / GL 0x140295e40 with table+0x38), currentGameDifficulty, lowestGameDifficulty (+0x2c3014) and the end-of-level stat (+0x51bc30 +0x1c). Slot 210 writes only the two fields, which GetDifficulty ignores while the cvar holds the player's level (0 to 4). So no engine call changes the difficulty level for one map without writing the player's saved value. A mod changes what difficulty does on its map through game.Snapmap+.DifficultyRules."
+  },
+  {
+   "id": "game.Snapmap+.DifficultyRules",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "DifficultyRules",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.SetPaused",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "SetPaused",
+   "disposition": "wrap",
+   "route": {
+    "module": "world",
+    "name": "set_paused",
+    "form": "global",
+    "args": [
+     {
+      "name": "paused",
+      "type": "boolean",
+      "doc": "true pauses, false resumes."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when changed."
+     }
+    ],
+    "realm": "server",
+    "teardown": "time",
+    "doc": "Pauses or resumes game time; resumed when the map ends."
+   }
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.Unpause",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "Unpause",
+   "disposition": "wrap",
+   "route": {
+    "module": "world",
+    "name": "set_paused",
+    "form": "global",
+    "args": [
+     {
+      "name": "paused",
+      "type": "boolean",
+      "doc": "true pauses, false resumes."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when changed."
+     }
+    ],
+    "realm": "server",
+    "teardown": "time",
+    "doc": "Pauses or resumes game time; resumed when the map ends."
+   }
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.IsPaused",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "IsPaused",
+   "disposition": "wrap",
+   "route": {
+    "module": "world",
+    "name": "paused",
+    "form": "global",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "doc": "Returns whether game time is paused."
+   }
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.SetTimeScale",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "SetTimeScale",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.GetTimeScale",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "GetTimeScale",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.StartSlowMotion",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "StartSlowMotion",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.ExitSlowMotion",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "name": "ExitSlowMotion",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameLocal.CanSaveGameProgress",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "CanSaveGameProgress",
+   "disposition": "exclude",
+   "reason": "Returns false whenever the rule object's gameMode (+0x3538) is not 0 (\"Game mode does not support savegame %d\"); SnapMap play runs idGameChallenge_Coop, whose constructor (VK 0x140888e10 / GL 0x140887dc0) sets gameMode 9 (CHALLENGE_MODE_PVP_COOP) and no entityDef overrides it, so it is always false for a mod."
+  },
+  {
+   "id": "game.idGameLocal.RequestSaveGame",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "RequestSaveGame",
+   "disposition": "exclude",
+   "reason": "Save games are refused for every non-campaign rule object (game.idGameLocal.CanSaveGameProgress), and a save file is written to the player's profile storage beyond the map, which the sandbox forbids; per-mod persistence is game.Snapmap+.Store."
+  },
+  {
+   "id": "game.idGameLocal.SaveCheckPointAndGetFiles",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "SaveCheckPointAndGetFiles",
+   "disposition": "exclude",
+   "reason": "Save games are refused for every non-campaign rule object (game.idGameLocal.CanSaveGameProgress), and a save file is written to the player's profile storage beyond the map, which the sandbox forbids; per-mod persistence is game.Snapmap+.Store."
+  },
+  {
+   "id": "game.idGameLocal.SaveCheckPointAndGetFiles_NextMap",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "SaveCheckPointAndGetFiles_NextMap",
+   "disposition": "exclude",
+   "reason": "Save games are refused for every non-campaign rule object (game.idGameLocal.CanSaveGameProgress), and a save file is written to the player's profile storage beyond the map, which the sandbox forbids; per-mod persistence is game.Snapmap+.Store."
+  },
+  {
+   "id": "game.idGameLocal.RestartMapFromMemoryCheckpoint",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "RestartMapFromMemoryCheckpoint",
+   "disposition": "exclude",
+   "reason": "It queues \"RestartMapFromMemoryCheckpoint\" on the command system; under SnapMap's rule object no checkpoint is ever taken (saves refused), so there is nothing to restart from. Restarting the map itself is game.Snapmap+.RestartMap."
+  },
+  {
+   "id": "game.Snapmap+.RestartMap",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "RestartMap",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "restart_map",
+    "form": "global",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when the restart was queued."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Restarts the current map from the start; this mod's script ends (map_end) and starts again with the map."
+   }
+  },
+  {
+   "id": "game.idTarget_PlayerCheckpoint.OnActivate",
+   "kind": "method",
+   "owner": "idTarget_PlayerCheckpoint",
+   "name": "OnActivate",
+   "disposition": "exclude",
+   "reason": "Taking the checkpoint is a save (refused under SnapMap's rule object, game.idGameLocal.CanSaveGameProgress); the notice itself is observable through the notice set."
+  },
+  {
+   "id": "game.idTarget_LevelTransition.Activate",
+   "kind": "method",
+   "owner": "idTarget_LevelTransition",
+   "name": "Activate",
+   "disposition": "exclude",
+   "reason": "It loads another map: the mod is declared by this map and must not act beyond it. SnapMap's own map chaining is the Next Map Settings node with persistent integers (snapmap.idSnapGameVariables.persistentInteger)."
+  },
+  {
+   "id": "game.Snapmap+.Store",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "Store",
+   "disposition": "wrap",
+   "route": {
+    "module": "store",
+    "name": "store",
+    "form": "global",
+    "args": [
+     {
+      "name": "scope",
+      "type": "string",
+      "doc": "\"mod\", \"map\" or \"player\"."
+     },
+     {
+      "name": "player",
+      "type": "player",
+      "doc": "For \"player\" scope.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "table",
+      "doc": "get(key), set(key, value), keys(); values are numbers, strings, booleans or tables of them, size-capped."
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Returns a persistent key-value store scoped to this mod (and map, or player)."
+   }
+  },
+  {
+   "id": "game.Snapmap+.ModSettings",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "ModSettings",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "map_setting",
+    "form": "global",
+    "args": [
+     {
+      "name": "id",
+      "type": "string",
+      "doc": "The setting's ID."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean|number|string|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Extends map_setting from true-or-false settings to numbers, text and choices."
+   }
+  },
+  {
+   "id": "game.Snapmap+.Messages",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "Messages",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.Snapmap+.CameraControl",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "CameraControl",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameLocal.activeAIList",
+   "kind": "field",
+   "owner": "idGameLocal",
+   "name": "activeAIList",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "idGameLocal.activeAIList",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local active = game.get(\"activeAIList.num\")"
+   }
+  },
+  {
+   "id": "game.Snapmap+.GameReflection",
+   "kind": "system",
+   "owner": "idGameLocal",
+   "name": "game_manager_slot",
+   "disposition": "wrap",
+   "route": {
+    "module": "game",
+    "name": "get",
+    "form": "global",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted reflected field path on idGameLocal, for example \"mapName\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "any"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "doc": "Reads a reflected field of the game; game.set(path, value) writes one where the field is writable, restored at map end."
+   }
+  },
+  {
+   "id": "game.Snapmap+.ProfileProgression",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "ProfileProgression",
+   "disposition": "exclude",
+   "reason": "These are written to the player's account and profile and outlive the map and the mod (saveProgression writes them); a downloaded mod must not grant or remove them. In-match tallies (kills, deaths, score, lives) stay readable through the rule object's player records."
+  },
+  {
+   "id": "game.Snapmap+.CampaignContent",
+   "kind": "system",
+   "owner": "Snapmap+ runtime",
+   "name": "CampaignContent",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "game.idGameLocal.vtable",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "disposition": "exclude",
+   "reason": "Engine plumbing (load, spawn, save, snapshot, render and sound hand-off) that a script cannot call safely and that has no gameplay meaning on its own. Every slot with gameplay reach has its own row under except (difficulty, saves, restart) or is reached another way: RunFrame (slot 1) through the game.idGameLocal.RunFrame hook; the difficulty variants 207, 210 and 211 set part of what slot 208 sets and stay excluded so the fields, the cvar and the end-of-level stats cannot fall out of step; the reads 209 and 212 through game.idGameLocal.fields. Read from the 270 slot digests (decompile-slots-idGameLocal-*).",
+   "set": {
+    "selector": "every slot of the idGameLocal virtual table (270; idGame declares the interface)",
+    "count": 264,
+    "members": [
+     "idGameLocal.slot_0",
+     "idGameLocal.slot_1",
+     "idGameLocal.slot_2",
+     "idGameLocal.slot_3",
+     "idGameLocal.slot_4",
+     "idGameLocal.slot_5",
+     "idGameLocal.slot_6",
+     "idGameLocal.slot_7",
+     "idGameLocal.slot_8",
+     "idGameLocal.slot_9",
+     "idGameLocal.slot_10",
+     "idGameLocal.slot_11",
+     "idGameLocal.slot_12",
+     "idGameLocal.slot_13",
+     "idGameLocal.slot_14",
+     "idGameLocal.slot_15",
+     "idGameLocal.slot_16",
+     "idGameLocal.slot_17",
+     "idGameLocal.slot_18",
+     "idGameLocal.slot_19",
+     "idGameLocal.slot_20",
+     "idGameLocal.slot_21",
+     "idGameLocal.slot_22",
+     "idGameLocal.slot_23",
+     "idGameLocal.slot_24",
+     "idGameLocal.slot_25",
+     "idGameLocal.slot_26",
+     "idGameLocal.slot_28",
+     "idGameLocal.slot_29",
+     "idGameLocal.slot_33",
+     "idGameLocal.slot_34",
+     "idGameLocal.slot_35",
+     "idGameLocal.slot_36",
+     "idGameLocal.slot_37",
+     "idGameLocal.slot_38",
+     "idGameLocal.slot_39",
+     "idGameLocal.slot_40",
+     "idGameLocal.slot_41",
+     "idGameLocal.slot_42",
+     "idGameLocal.slot_43",
+     "idGameLocal.slot_44",
+     "idGameLocal.slot_45",
+     "idGameLocal.slot_46",
+     "idGameLocal.slot_47",
+     "idGameLocal.slot_48",
+     "idGameLocal.slot_49",
+     "idGameLocal.slot_50",
+     "idGameLocal.slot_51",
+     "idGameLocal.slot_52",
+     "idGameLocal.slot_53",
+     "idGameLocal.slot_54",
+     "idGameLocal.slot_55",
+     "idGameLocal.slot_56",
+     "idGameLocal.slot_57",
+     "idGameLocal.slot_58",
+     "idGameLocal.slot_59",
+     "idGameLocal.slot_60",
+     "idGameLocal.slot_61",
+     "idGameLocal.slot_62",
+     "idGameLocal.slot_63",
+     "idGameLocal.slot_64",
+     "idGameLocal.slot_65",
+     "idGameLocal.slot_66",
+     "idGameLocal.slot_67",
+     "idGameLocal.slot_68",
+     "idGameLocal.slot_69",
+     "idGameLocal.slot_70",
+     "idGameLocal.slot_71",
+     "idGameLocal.slot_72",
+     "idGameLocal.slot_73",
+     "idGameLocal.slot_74",
+     "idGameLocal.slot_75",
+     "idGameLocal.slot_76",
+     "idGameLocal.slot_77",
+     "idGameLocal.slot_78",
+     "idGameLocal.slot_79",
+     "idGameLocal.slot_80",
+     "idGameLocal.slot_81",
+     "idGameLocal.slot_82",
+     "idGameLocal.slot_83",
+     "idGameLocal.slot_84",
+     "idGameLocal.slot_85",
+     "idGameLocal.slot_86",
+     "idGameLocal.slot_87",
+     "idGameLocal.slot_88",
+     "idGameLocal.slot_89",
+     "idGameLocal.slot_90",
+     "idGameLocal.slot_91",
+     "idGameLocal.slot_92",
+     "idGameLocal.slot_93",
+     "idGameLocal.slot_94",
+     "idGameLocal.slot_95",
+     "idGameLocal.slot_96",
+     "idGameLocal.slot_97",
+     "idGameLocal.slot_98",
+     "idGameLocal.slot_99",
+     "idGameLocal.slot_100",
+     "idGameLocal.slot_101",
+     "idGameLocal.slot_102",
+     "idGameLocal.slot_103",
+     "idGameLocal.slot_104",
+     "idGameLocal.slot_105",
+     "idGameLocal.slot_106",
+     "idGameLocal.slot_107",
+     "idGameLocal.slot_108",
+     "idGameLocal.slot_109",
+     "idGameLocal.slot_110",
+     "idGameLocal.slot_111",
+     "idGameLocal.slot_112",
+     "idGameLocal.slot_113",
+     "idGameLocal.slot_114",
+     "idGameLocal.slot_115",
+     "idGameLocal.slot_116",
+     "idGameLocal.slot_117",
+     "idGameLocal.slot_118",
+     "idGameLocal.slot_119",
+     "idGameLocal.slot_120",
+     "idGameLocal.slot_121",
+     "idGameLocal.slot_122",
+     "idGameLocal.slot_123",
+     "idGameLocal.slot_124",
+     "idGameLocal.slot_125",
+     "idGameLocal.slot_126",
+     "idGameLocal.slot_127",
+     "idGameLocal.slot_128",
+     "idGameLocal.slot_129",
+     "idGameLocal.slot_130",
+     "idGameLocal.slot_131",
+     "idGameLocal.slot_132",
+     "idGameLocal.slot_133",
+     "idGameLocal.slot_134",
+     "idGameLocal.slot_135",
+     "idGameLocal.slot_136",
+     "idGameLocal.slot_137",
+     "idGameLocal.slot_138",
+     "idGameLocal.slot_139",
+     "idGameLocal.slot_140",
+     "idGameLocal.slot_141",
+     "idGameLocal.slot_142",
+     "idGameLocal.slot_143",
+     "idGameLocal.slot_144",
+     "idGameLocal.slot_145",
+     "idGameLocal.slot_146",
+     "idGameLocal.slot_147",
+     "idGameLocal.slot_148",
+     "idGameLocal.slot_149",
+     "idGameLocal.slot_150",
+     "idGameLocal.slot_151",
+     "idGameLocal.slot_152",
+     "idGameLocal.slot_153",
+     "idGameLocal.slot_154",
+     "idGameLocal.slot_155",
+     "idGameLocal.slot_156",
+     "idGameLocal.slot_157",
+     "idGameLocal.slot_158",
+     "idGameLocal.slot_159",
+     "idGameLocal.slot_160",
+     "idGameLocal.slot_161",
+     "idGameLocal.slot_162",
+     "idGameLocal.slot_163",
+     "idGameLocal.slot_164",
+     "idGameLocal.slot_165",
+     "idGameLocal.slot_166",
+     "idGameLocal.slot_167",
+     "idGameLocal.slot_168",
+     "idGameLocal.slot_169",
+     "idGameLocal.slot_170",
+     "idGameLocal.slot_171",
+     "idGameLocal.slot_172",
+     "idGameLocal.slot_173",
+     "idGameLocal.slot_174",
+     "idGameLocal.slot_175",
+     "idGameLocal.slot_176",
+     "idGameLocal.slot_177",
+     "idGameLocal.slot_178",
+     "idGameLocal.slot_179",
+     "idGameLocal.slot_180",
+     "idGameLocal.slot_181",
+     "idGameLocal.slot_182",
+     "idGameLocal.slot_183",
+     "idGameLocal.slot_184",
+     "idGameLocal.slot_185",
+     "idGameLocal.slot_186",
+     "idGameLocal.slot_187",
+     "idGameLocal.slot_188",
+     "idGameLocal.slot_189",
+     "idGameLocal.slot_190",
+     "idGameLocal.slot_191",
+     "idGameLocal.slot_192",
+     "idGameLocal.slot_193",
+     "idGameLocal.slot_194",
+     "idGameLocal.slot_195",
+     "idGameLocal.slot_196",
+     "idGameLocal.slot_197",
+     "idGameLocal.slot_198",
+     "idGameLocal.slot_199",
+     "idGameLocal.slot_200",
+     "idGameLocal.slot_201",
+     "idGameLocal.slot_202",
+     "idGameLocal.slot_203",
+     "idGameLocal.slot_204",
+     "idGameLocal.slot_205",
+     "idGameLocal.slot_207",
+     "idGameLocal.slot_209",
+     "idGameLocal.slot_210",
+     "idGameLocal.slot_211",
+     "idGameLocal.slot_212",
+     "idGameLocal.slot_213",
+     "idGameLocal.slot_214",
+     "idGameLocal.slot_215",
+     "idGameLocal.slot_216",
+     "idGameLocal.slot_217",
+     "idGameLocal.slot_218",
+     "idGameLocal.slot_219",
+     "idGameLocal.slot_220",
+     "idGameLocal.slot_221",
+     "idGameLocal.slot_222",
+     "idGameLocal.slot_223",
+     "idGameLocal.slot_224",
+     "idGameLocal.slot_225",
+     "idGameLocal.slot_226",
+     "idGameLocal.slot_227",
+     "idGameLocal.slot_228",
+     "idGameLocal.slot_229",
+     "idGameLocal.slot_230",
+     "idGameLocal.slot_231",
+     "idGameLocal.slot_232",
+     "idGameLocal.slot_233",
+     "idGameLocal.slot_234",
+     "idGameLocal.slot_235",
+     "idGameLocal.slot_236",
+     "idGameLocal.slot_237",
+     "idGameLocal.slot_238",
+     "idGameLocal.slot_239",
+     "idGameLocal.slot_240",
+     "idGameLocal.slot_241",
+     "idGameLocal.slot_242",
+     "idGameLocal.slot_243",
+     "idGameLocal.slot_244",
+     "idGameLocal.slot_245",
+     "idGameLocal.slot_246",
+     "idGameLocal.slot_247",
+     "idGameLocal.slot_248",
+     "idGameLocal.slot_249",
+     "idGameLocal.slot_250",
+     "idGameLocal.slot_251",
+     "idGameLocal.slot_252",
+     "idGameLocal.slot_253",
+     "idGameLocal.slot_254",
+     "idGameLocal.slot_255",
+     "idGameLocal.slot_256",
+     "idGameLocal.slot_257",
+     "idGameLocal.slot_258",
+     "idGameLocal.slot_259",
+     "idGameLocal.slot_260",
+     "idGameLocal.slot_261",
+     "idGameLocal.slot_262",
+     "idGameLocal.slot_263",
+     "idGameLocal.slot_264",
+     "idGameLocal.slot_265",
+     "idGameLocal.slot_266",
+     "idGameLocal.slot_267",
+     "idGameLocal.slot_268",
+     "idGameLocal.slot_269"
+    ]
+   }
+  },
+  {
+   "id": "game.idGameTimeManagerLocal.vtable",
+   "kind": "method",
+   "owner": "idGameTimeManagerLocal",
+   "disposition": "exclude",
+   "reason": "Clock bookkeeping (per-group game times, frame deltas, the deferred slow-motion queue) with no meaning on its own; every slot with gameplay reach (pause, time scale, slow motion) has its own row under except, and the manager's state reads through game.managers.fields.",
+   "set": {
+    "selector": "every slot of the idGameTimeManagerLocal virtual table (54; idGameTimeManager declares 53)",
+    "count": 47,
+    "members": [
+     "idGameTimeManagerLocal.slot_0",
+     "idGameTimeManagerLocal.slot_1",
+     "idGameTimeManagerLocal.slot_2",
+     "idGameTimeManagerLocal.slot_3",
+     "idGameTimeManagerLocal.slot_4",
+     "idGameTimeManagerLocal.slot_8",
+     "idGameTimeManagerLocal.slot_9",
+     "idGameTimeManagerLocal.slot_11",
+     "idGameTimeManagerLocal.slot_12",
+     "idGameTimeManagerLocal.slot_13",
+     "idGameTimeManagerLocal.slot_14",
+     "idGameTimeManagerLocal.slot_15",
+     "idGameTimeManagerLocal.slot_16",
+     "idGameTimeManagerLocal.slot_17",
+     "idGameTimeManagerLocal.slot_18",
+     "idGameTimeManagerLocal.slot_19",
+     "idGameTimeManagerLocal.slot_20",
+     "idGameTimeManagerLocal.slot_21",
+     "idGameTimeManagerLocal.slot_22",
+     "idGameTimeManagerLocal.slot_23",
+     "idGameTimeManagerLocal.slot_24",
+     "idGameTimeManagerLocal.slot_25",
+     "idGameTimeManagerLocal.slot_26",
+     "idGameTimeManagerLocal.slot_27",
+     "idGameTimeManagerLocal.slot_28",
+     "idGameTimeManagerLocal.slot_29",
+     "idGameTimeManagerLocal.slot_30",
+     "idGameTimeManagerLocal.slot_31",
+     "idGameTimeManagerLocal.slot_32",
+     "idGameTimeManagerLocal.slot_33",
+     "idGameTimeManagerLocal.slot_34",
+     "idGameTimeManagerLocal.slot_35",
+     "idGameTimeManagerLocal.slot_36",
+     "idGameTimeManagerLocal.slot_37",
+     "idGameTimeManagerLocal.slot_39",
+     "idGameTimeManagerLocal.slot_40",
+     "idGameTimeManagerLocal.slot_41",
+     "idGameTimeManagerLocal.slot_42",
+     "idGameTimeManagerLocal.slot_43",
+     "idGameTimeManagerLocal.slot_44",
+     "idGameTimeManagerLocal.slot_45",
+     "idGameTimeManagerLocal.slot_46",
+     "idGameTimeManagerLocal.slot_49",
+     "idGameTimeManagerLocal.slot_50",
+     "idGameTimeManagerLocal.slot_51",
+     "idGameTimeManagerLocal.slot_52",
+     "idGameTimeManagerLocal.slot_53"
+    ]
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.vtable",
+   "kind": "method",
+   "owner": "idGameChallenge_Coop",
+   "disposition": "exclude",
+   "reason": "The rule object's internal steps (state-machine stages, HUD, snapshot and spawn bookkeeping, player add and remove, kill credit) that are not capabilities by themselves: the state machine is driven through its state field (game.set_state) and its settings fields, players join and leave through the session (net lane), kill credit follows a death (combat:kill and the kill notices), and every slot with gameplay reach has its own row under except or a hook row (OnChallengeStateChanged, SetPlayerState, GivePlayerSnapScore).",
+   "set": {
+    "selector": "slots 285 to 662 of the idGameChallenge_Coop virtual table, each owned by the class whose code fills it (Coop override or new slot, else the inherited idGameChallenge or idGameChallenge_PVP function)",
+    "count": 369,
+    "members": [
+     "idGameChallenge.slot_285",
+     "idGameChallenge.slot_286",
+     "idGameChallenge_Coop.slot_287",
+     "idGameChallenge_Coop.slot_288",
+     "idGameChallenge_Coop.slot_289",
+     "idGameChallenge_PVP.slot_290",
+     "idGameChallenge_Coop.slot_291",
+     "idGameChallenge_Coop.slot_292",
+     "idGameChallenge_Coop.slot_293",
+     "idGameChallenge_PVP.slot_294",
+     "idGameChallenge_Coop.slot_295",
+     "idGameChallenge.slot_296",
+     "idGameChallenge.slot_297",
+     "idGameChallenge.slot_298",
+     "idGameChallenge_PVP.slot_299",
+     "idGameChallenge.slot_300",
+     "idGameChallenge.slot_301",
+     "idGameChallenge.slot_303",
+     "idGameChallenge_PVP.slot_304",
+     "idGameChallenge.slot_305",
+     "idGameChallenge_PVP.slot_306",
+     "idGameChallenge_PVP.slot_307",
+     "idGameChallenge.slot_308",
+     "idGameChallenge.slot_309",
+     "idGameChallenge.slot_310",
+     "idGameChallenge_PVP.slot_311",
+     "idGameChallenge.slot_312",
+     "idGameChallenge.slot_313",
+     "idGameChallenge_Coop.slot_314",
+     "idGameChallenge_Coop.slot_315",
+     "idGameChallenge_Coop.slot_316",
+     "idGameChallenge_Coop.slot_317",
+     "idGameChallenge.slot_318",
+     "idGameChallenge.slot_319",
+     "idGameChallenge.slot_321",
+     "idGameChallenge.slot_322",
+     "idGameChallenge.slot_323",
+     "idGameChallenge.slot_324",
+     "idGameChallenge_Coop.slot_325",
+     "idGameChallenge_Coop.slot_326",
+     "idGameChallenge_PVP.slot_327",
+     "idGameChallenge.slot_328",
+     "idGameChallenge.slot_329",
+     "idGameChallenge.slot_330",
+     "idGameChallenge.slot_331",
+     "idGameChallenge.slot_332",
+     "idGameChallenge.slot_333",
+     "idGameChallenge.slot_334",
+     "idGameChallenge.slot_335",
+     "idGameChallenge.slot_336",
+     "idGameChallenge.slot_337",
+     "idGameChallenge_PVP.slot_338",
+     "idGameChallenge.slot_339",
+     "idGameChallenge_PVP.slot_340",
+     "idGameChallenge.slot_341",
+     "idGameChallenge_PVP.slot_342",
+     "idGameChallenge.slot_343",
+     "idGameChallenge.slot_344",
+     "idGameChallenge.slot_345",
+     "idGameChallenge.slot_346",
+     "idGameChallenge.slot_347",
+     "idGameChallenge.slot_348",
+     "idGameChallenge.slot_349",
+     "idGameChallenge.slot_350",
+     "idGameChallenge.slot_351",
+     "idGameChallenge_PVP.slot_352",
+     "idGameChallenge_PVP.slot_353",
+     "idGameChallenge.slot_354",
+     "idGameChallenge.slot_355",
+     "idGameChallenge.slot_356",
+     "idGameChallenge.slot_357",
+     "idGameChallenge.slot_358",
+     "idGameChallenge_PVP.slot_359",
+     "idGameChallenge_PVP.slot_360",
+     "idGameChallenge_PVP.slot_361",
+     "idGameChallenge.slot_362",
+     "idGameChallenge_PVP.slot_363",
+     "idGameChallenge_Coop.slot_364",
+     "idGameChallenge.slot_365",
+     "idGameChallenge.slot_366",
+     "idGameChallenge.slot_367",
+     "idGameChallenge.slot_368",
+     "idGameChallenge_Coop.slot_369",
+     "idGameChallenge_Coop.slot_370",
+     "idGameChallenge_Coop.slot_371",
+     "idGameChallenge.slot_372",
+     "idGameChallenge.slot_373",
+     "idGameChallenge.slot_374",
+     "idGameChallenge_Coop.slot_375",
+     "idGameChallenge.slot_376",
+     "idGameChallenge.slot_377",
+     "idGameChallenge.slot_378",
+     "idGameChallenge.slot_381",
+     "idGameChallenge.slot_384",
+     "idGameChallenge_Coop.slot_385",
+     "idGameChallenge_Coop.slot_386",
+     "idGameChallenge_Coop.slot_387",
+     "idGameChallenge_Coop.slot_388",
+     "idGameChallenge.slot_389",
+     "idGameChallenge.slot_390",
+     "idGameChallenge_Coop.slot_391",
+     "idGameChallenge.slot_392",
+     "idGameChallenge_Coop.slot_393",
+     "idGameChallenge.slot_394",
+     "idGameChallenge.slot_395",
+     "idGameChallenge.slot_396",
+     "idGameChallenge.slot_397",
+     "idGameChallenge_PVP.slot_398",
+     "idGameChallenge.slot_399",
+     "idGameChallenge_Coop.slot_400",
+     "idGameChallenge_Coop.slot_401",
+     "idGameChallenge_Coop.slot_402",
+     "idGameChallenge_Coop.slot_403",
+     "idGameChallenge_Coop.slot_404",
+     "idGameChallenge_Coop.slot_405",
+     "idGameChallenge_Coop.slot_406",
+     "idGameChallenge.slot_407",
+     "idGameChallenge.slot_408",
+     "idGameChallenge_Coop.slot_409",
+     "idGameChallenge.slot_410",
+     "idGameChallenge_Coop.slot_411",
+     "idGameChallenge.slot_412",
+     "idGameChallenge_Coop.slot_413",
+     "idGameChallenge.slot_414",
+     "idGameChallenge.slot_415",
+     "idGameChallenge.slot_416",
+     "idGameChallenge.slot_417",
+     "idGameChallenge.slot_418",
+     "idGameChallenge.slot_419",
+     "idGameChallenge.slot_420",
+     "idGameChallenge.slot_421",
+     "idGameChallenge.slot_422",
+     "idGameChallenge.slot_423",
+     "idGameChallenge.slot_424",
+     "idGameChallenge.slot_425",
+     "idGameChallenge.slot_426",
+     "idGameChallenge.slot_427",
+     "idGameChallenge.slot_428",
+     "idGameChallenge.slot_429",
+     "idGameChallenge.slot_430",
+     "idGameChallenge.slot_431",
+     "idGameChallenge.slot_432",
+     "idGameChallenge.slot_433",
+     "idGameChallenge.slot_434",
+     "idGameChallenge.slot_435",
+     "idGameChallenge.slot_436",
+     "idGameChallenge.slot_437",
+     "idGameChallenge.slot_438",
+     "idGameChallenge_Coop.slot_439",
+     "idGameChallenge_Coop.slot_440",
+     "idGameChallenge.slot_441",
+     "idGameChallenge.slot_442",
+     "idGameChallenge.slot_443",
+     "idGameChallenge.slot_444",
+     "idGameChallenge_Coop.slot_445",
+     "idGameChallenge_Coop.slot_446",
+     "idGameChallenge_PVP.slot_447",
+     "idGameChallenge_PVP.slot_448",
+     "idGameChallenge.slot_449",
+     "idGameChallenge.slot_450",
+     "idGameChallenge.slot_451",
+     "idGameChallenge.slot_452",
+     "idGameChallenge_Coop.slot_453",
+     "idGameChallenge_Coop.slot_454",
+     "idGameChallenge_PVP.slot_455",
+     "idGameChallenge_Coop.slot_456",
+     "idGameChallenge_PVP.slot_457",
+     "idGameChallenge_Coop.slot_458",
+     "idGameChallenge_PVP.slot_459",
+     "idGameChallenge_Coop.slot_461",
+     "idGameChallenge.slot_462",
+     "idGameChallenge.slot_463",
+     "idGameChallenge.slot_464",
+     "idGameChallenge.slot_465",
+     "idGameChallenge.slot_466",
+     "idGameChallenge.slot_467",
+     "idGameChallenge.slot_468",
+     "idGameChallenge.slot_469",
+     "idGameChallenge_Coop.slot_470",
+     "idGameChallenge.slot_471",
+     "idGameChallenge.slot_472",
+     "idGameChallenge.slot_473",
+     "idGameChallenge_PVP.slot_474",
+     "idGameChallenge.slot_475",
+     "idGameChallenge.slot_476",
+     "idGameChallenge.slot_477",
+     "idGameChallenge_Coop.slot_478",
+     "idGameChallenge.slot_479",
+     "idGameChallenge.slot_480",
+     "idGameChallenge_Coop.slot_481",
+     "idGameChallenge.slot_482",
+     "idGameChallenge.slot_483",
+     "idGameChallenge.slot_484",
+     "idGameChallenge_Coop.slot_485",
+     "idGameChallenge.slot_486",
+     "idGameChallenge_PVP.slot_487",
+     "idGameChallenge.slot_488",
+     "idGameChallenge.slot_489",
+     "idGameChallenge.slot_490",
+     "idGameChallenge.slot_491",
+     "idGameChallenge.slot_492",
+     "idGameChallenge_Coop.slot_493",
+     "idGameChallenge.slot_494",
+     "idGameChallenge.slot_495",
+     "idGameChallenge.slot_496",
+     "idGameChallenge.slot_497",
+     "idGameChallenge.slot_498",
+     "idGameChallenge.slot_499",
+     "idGameChallenge_Coop.slot_500",
+     "idGameChallenge.slot_501",
+     "idGameChallenge.slot_502",
+     "idGameChallenge.slot_503",
+     "idGameChallenge.slot_504",
+     "idGameChallenge.slot_505",
+     "idGameChallenge.slot_506",
+     "idGameChallenge.slot_507",
+     "idGameChallenge.slot_508",
+     "idGameChallenge.slot_509",
+     "idGameChallenge_Coop.slot_510",
+     "idGameChallenge.slot_511",
+     "idGameChallenge.slot_512",
+     "idGameChallenge.slot_513",
+     "idGameChallenge.slot_514",
+     "idGameChallenge_Coop.slot_516",
+     "idGameChallenge_Coop.slot_517",
+     "idGameChallenge.slot_518",
+     "idGameChallenge.slot_519",
+     "idGameChallenge.slot_520",
+     "idGameChallenge_Coop.slot_521",
+     "idGameChallenge.slot_522",
+     "idGameChallenge_Coop.slot_523",
+     "idGameChallenge_Coop.slot_524",
+     "idGameChallenge_Coop.slot_526",
+     "idGameChallenge_Coop.slot_527",
+     "idGameChallenge.slot_528",
+     "idGameChallenge.slot_529",
+     "idGameChallenge_Coop.slot_530",
+     "idGameChallenge.slot_531",
+     "idGameChallenge_Coop.slot_532",
+     "idGameChallenge.slot_533",
+     "idGameChallenge.slot_534",
+     "idGameChallenge.slot_535",
+     "idGameChallenge.slot_536",
+     "idGameChallenge.slot_537",
+     "idGameChallenge.slot_538",
+     "idGameChallenge_Coop.slot_539",
+     "idGameChallenge.slot_540",
+     "idGameChallenge_Coop.slot_541",
+     "idGameChallenge_PVP.slot_542",
+     "idGameChallenge_PVP.slot_543",
+     "idGameChallenge.slot_544",
+     "idGameChallenge.slot_545",
+     "idGameChallenge.slot_546",
+     "idGameChallenge.slot_547",
+     "idGameChallenge.slot_548",
+     "idGameChallenge.slot_549",
+     "idGameChallenge.slot_550",
+     "idGameChallenge_Coop.slot_551",
+     "idGameChallenge_Coop.slot_552",
+     "idGameChallenge_Coop.slot_553",
+     "idGameChallenge_Coop.slot_554",
+     "idGameChallenge_Coop.slot_555",
+     "idGameChallenge_Coop.slot_556",
+     "idGameChallenge_Coop.slot_557",
+     "idGameChallenge_Coop.slot_558",
+     "idGameChallenge_Coop.slot_559",
+     "idGameChallenge_Coop.slot_560",
+     "idGameChallenge_Coop.slot_561",
+     "idGameChallenge_Coop.slot_562",
+     "idGameChallenge_Coop.slot_563",
+     "idGameChallenge_Coop.slot_564",
+     "idGameChallenge.slot_565",
+     "idGameChallenge_Coop.slot_566",
+     "idGameChallenge.slot_567",
+     "idGameChallenge.slot_568",
+     "idGameChallenge.slot_569",
+     "idGameChallenge.slot_570",
+     "idGameChallenge.slot_571",
+     "idGameChallenge.slot_572",
+     "idGameChallenge.slot_573",
+     "idGameChallenge.slot_574",
+     "idGameChallenge.slot_575",
+     "idGameChallenge.slot_576",
+     "idGameChallenge_Coop.slot_577",
+     "idGameChallenge_Coop.slot_578",
+     "idGameChallenge.slot_579",
+     "idGameChallenge.slot_580",
+     "idGameChallenge.slot_581",
+     "idGameChallenge.slot_582",
+     "idGameChallenge.slot_583",
+     "idGameChallenge.slot_584",
+     "idGameChallenge.slot_585",
+     "idGameChallenge.slot_586",
+     "idGameChallenge_Coop.slot_587",
+     "idGameChallenge.slot_588",
+     "idGameChallenge.slot_589",
+     "idGameChallenge.slot_590",
+     "idGameChallenge.slot_591",
+     "idGameChallenge.slot_592",
+     "idGameChallenge_Coop.slot_593",
+     "idGameChallenge.slot_594",
+     "idGameChallenge_Coop.slot_595",
+     "idGameChallenge_Coop.slot_596",
+     "idGameChallenge_Coop.slot_597",
+     "idGameChallenge_Coop.slot_598",
+     "idGameChallenge_Coop.slot_599",
+     "idGameChallenge_Coop.slot_600",
+     "idGameChallenge.slot_601",
+     "idGameChallenge_Coop.slot_602",
+     "idGameChallenge.slot_603",
+     "idGameChallenge.slot_604",
+     "idGameChallenge.slot_605",
+     "idGameChallenge.slot_606",
+     "idGameChallenge.slot_607",
+     "idGameChallenge.slot_608",
+     "idGameChallenge.slot_609",
+     "idGameChallenge.slot_610",
+     "idGameChallenge.slot_611",
+     "idGameChallenge.slot_612",
+     "idGameChallenge.slot_613",
+     "idGameChallenge.slot_614",
+     "idGameChallenge.slot_615",
+     "idGameChallenge_Coop.slot_616",
+     "idGameChallenge.slot_617",
+     "idGameChallenge.slot_618",
+     "idGameChallenge.slot_619",
+     "idGameChallenge.slot_620",
+     "idGameChallenge.slot_621",
+     "idGameChallenge.slot_622",
+     "idGameChallenge.slot_623",
+     "idGameChallenge_PVP.slot_624",
+     "idGameChallenge.slot_625",
+     "idGameChallenge.slot_626",
+     "idGameChallenge_Coop.slot_627",
+     "idGameChallenge.slot_628",
+     "idGameChallenge.slot_629",
+     "idGameChallenge.slot_630",
+     "idGameChallenge_Coop.slot_631",
+     "idGameChallenge.slot_632",
+     "idGameChallenge.slot_633",
+     "idGameChallenge.slot_634",
+     "idGameChallenge_Coop.slot_635",
+     "idGameChallenge.slot_636",
+     "idGameChallenge.slot_637",
+     "idGameChallenge.slot_638",
+     "idGameChallenge_Coop.slot_639",
+     "idGameChallenge_Coop.slot_640",
+     "idGameChallenge_Coop.slot_641",
+     "idGameChallenge.slot_642",
+     "idGameChallenge.slot_643",
+     "idGameChallenge_Coop.slot_644",
+     "idGameChallenge_PVP.slot_645",
+     "idGameChallenge_Coop.slot_646",
+     "idGameChallenge.slot_647",
+     "idGameChallenge_Coop.slot_648",
+     "idGameChallenge.slot_649",
+     "idGameChallenge_Coop.slot_650",
+     "idGameChallenge_Coop.slot_651",
+     "idGameChallenge_Coop.slot_652",
+     "idGameChallenge_Coop.slot_653",
+     "idGameChallenge_Coop.slot_654",
+     "idGameChallenge_PVP.slot_655",
+     "idGameChallenge_PVP.slot_656",
+     "idGameChallenge_PVP.slot_657",
+     "idGameChallenge_PVP.slot_658",
+     "idGameChallenge_PVP.slot_659",
+     "idGameChallenge_PVP.slot_660",
+     "idGameChallenge_PVP.slot_661",
+     "idGameChallenge_Coop.slot_662"
+    ]
+   }
+  },
+  {
+   "id": "game.managers.vtable",
+   "kind": "method",
+   "owner": "game managers",
+   "disposition": "exclude",
+   "reason": "Component bookkeeping the component manager calls on its own schedule (enable and disable with their callbacks, save and restore, stubs) and destructors; none is a capability by itself, and the components' state is read through game.managers.fields. The other manager classes declare no slot of their own: idGameModeComponentManager has the 9 of idEventReceiver, idObjective and idGameStateInt the 2 of idClass, the four other components override the base's 22, and the time manager is game.idGameTimeManagerLocal.vtable.",
+   "set": {
+    "selector": "the slots each game-layer manager class declares (new against its base), both renderers",
+    "count": 16,
+    "members": [
+     "idGameModeComponentBase.slot_9",
+     "idGameModeComponentBase.slot_10",
+     "idGameModeComponentBase.slot_11",
+     "idGameModeComponentBase.slot_12",
+     "idGameModeComponentBase.slot_13",
+     "idGameModeComponentBase.slot_14",
+     "idGameModeComponentBase.slot_15",
+     "idGameModeComponentBase.slot_16",
+     "idGameModeComponentBase.slot_17",
+     "idGameModeComponentBase.slot_18",
+     "idGameModeComponentBase.slot_19",
+     "idGameModeComponentBase.slot_20",
+     "idGameModeComponentBase.slot_21",
+     "idGameModeComponentFindPlayersToBecomeDemons.slot_22",
+     "idDynamicChallengeManager.slot_0",
+     "idObjectiveManager.slot_0"
+    ]
+   }
+  },
+  {
+   "id": "game.idTarget_UnlockArcadeMode.Activate",
+   "kind": "method",
+   "owner": "idTarget_UnlockArcadeMode",
+   "name": "Activate",
+   "disposition": "exclude",
+   "reason": "Its activation writes profile stat 0x42f = 1 through validator_manager (+0x138 then +0x80) on both renderers: a profile write that outlives the map and the mod."
+  },
+  {
+   "id": "game.idTarget_UnlockUltraNightmare.Activate",
+   "kind": "method",
+   "owner": "idTarget_UnlockUltraNightmare",
+   "name": "Activate",
+   "disposition": "exclude",
+   "reason": "Its activation writes profile stat 0xa2 = 1 through validator_manager (+0x138 then +0x80) on both renderers: a profile write that outlives the map and the mod."
+  },
+  {
+   "id": "game.idGameChallenge.mp_modes",
+   "kind": "system",
+   "owner": "idGameChallenge_*",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "class (set row: every field of the class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entities()[1]\nprint(e:get(\"spawnPosition\"), e:get(\"showOnCompass\"))"
+   },
+   "set": {
+    "selector": "every RTTI class named idGameChallenge_* (nested helper classes aside) other than Coop, PVP and the Coop helper entities; each a whole type",
+    "count": 15,
+    "members": [
+     "idGameChallenge_Bloodthirst",
+     "idGameChallenge_CampaignSinglePlayer",
+     "idGameChallenge_Chargeball",
+     "idGameChallenge_ClanArena",
+     "idGameChallenge_Conveyor",
+     "idGameChallenge_Domination",
+     "idGameChallenge_DoubleHelix",
+     "idGameChallenge_Elimination",
+     "idGameChallenge_FFA",
+     "idGameChallenge_FlagMode",
+     "idGameChallenge_FreezeTag",
+     "idGameChallenge_Possession",
+     "idGameChallenge_SafeHouse",
+     "idGameChallenge_Sector",
+     "idGameChallenge_TDM"
+    ]
+   }
+  },
+  {
+   "id": "game.rules.helper_types",
+   "kind": "system",
+   "owner": "game rule helpers",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "class (set row: every field of the class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entities()[1]\nprint(e:get(\"spawnPosition\"), e:get(\"showOnCompass\"))"
+   },
+   "set": {
+    "selector": "rules and manager classes of the game layer that derive from idEntity (core assigns each to the game lane); each a whole type",
+    "count": 5,
+    "members": [
+     "idGameChallenge_Coop_HudInfo",
+     "idGameChallenge_Coop_Variables",
+     "idGameSystems_Manager_ContainerEntity",
+     "idMapSpecificUnlockables",
+     "idNarrativeDirector"
+    ]
+   }
+  },
+  {
+   "id": "game.idGameLocal.fields",
+   "kind": "field",
+   "owner": "idGameLocal",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "idGameLocal",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "game.get(\"mapName\")"
+   },
+   "set": {
+    "selector": "reflected fields of idGameLocal (idGame has none)",
+    "count": 295,
+    "members": [
+     "idGameLocal.campaignGameSpawnInfo",
+     "idGameLocal.prevGameSpawnInfo",
+     "idGameLocal.replayLevelSpawnInfo",
+     "idGameLocal.currGameSpawnInfo",
+     "idGameLocal.checkpointScriptName",
+     "idGameLocal.isSimulatedCheckpoint",
+     "idGameLocal.saveGameRequestParms",
+     "idGameLocal.saveGameHandle",
+     "idGameLocal.saveGameRequestTime",
+     "idGameLocal.saveGameCompletedTime",
+     "idGameLocal.gameLocalActiveLayers",
+     "idGameLocal.gameLocalActiveLayers_NextLoad",
+     "idGameLocal.managedObjects",
+     "idGameLocal.spawnIds",
+     "idGameLocal.prePredictionEntitySpawnIds",
+     "idGameLocal.spawnIdHash",
+     "idGameLocal.prePredictionEntitySpawnIdHash",
+     "idGameLocal.remoteEntityNumberToLocal",
+     "idGameLocal.baseSequenceObjectWasDeleted",
+     "idGameLocal.firstFreeManagedObjectIndex",
+     "idGameLocal.firstPendingFreeManagedObjectIndex",
+     "idGameLocal.lastPendingFreeManagedObjectIndex",
+     "idGameLocal.entityHash",
+     "idGameLocal.world",
+     "idGameLocal.swapItemsRules",
+     "idGameLocal.spectator",
+     "idGameLocal.trailerCamera",
+     "idGameLocal.activeEntityList",
+     "idGameLocal.spawnedEntityList",
+     "idGameLocal.doNotReSpawnEntityList",
+     "idGameLocal.unuseableGameEntityList",
+     "idGameLocal.removeEntityList",
+     "idGameLocal.actorEntityList",
+     "idGameLocal.coverBlockerList",
+     "idGameLocal.splinePathList",
+     "idGameLocal.guiEntityList",
+     "idGameLocal.fogEntityList",
+     "idGameLocal.lookTargetGroupList",
+     "idGameLocal.deadAIList",
+     "idGameLocal.pauseThinkerList",
+     "idGameLocal.dyingAIList",
+     "idGameLocal.aiWorldStateUsersList",
+     "idGameLocal.playerList",
+     "idGameLocal.propList",
+     "idGameLocal.breakableList",
+     "idGameLocal.botList",
+     "idGameLocal.demonPlayerList",
+     "idGameLocal.arTargetList",
+     "idGameLocal.designSystemList",
+     "idGameLocal.customPropList",
+     "idGameLocal.objectiveTargetsList",
+     "idGameLocal.triggerTeleporterList",
+     "idGameLocal.spawnNodeList",
+     "idGameLocal.targetSecretList",
+     "idGameLocal.serializeReadEntityList",
+     "idGameLocal.activeProjectileList",
+     "idGameLocal.itemPropSpawnerList",
+     "idGameLocal.damgeablePropList",
+     "idGameLocal.swfPOIManager",
+     "idGameLocal.swfBatchRenderer",
+     "idGameLocal.vectorFieldEntityList",
+     "idGameLocal.hologramList",
+     "idGameLocal.compassPOIList",
+     "idGameLocal.automapEntities",
+     "idGameLocal.traversalHelper",
+     "idGameLocal.projectileListeners",
+     "idGameLocal.trackedProjectiles",
+     "idGameLocal.pendingActiveEntities",
+     "idGameLocal.activeEntityBatches",
+     "idGameLocal.activeAIBatch",
+     "idGameLocal.nonBatchedActiveEntities",
+     "idGameLocal.syncAttackEntityDefs",
+     "idGameLocal.syncAnimEntityDefs",
+     "idGameLocal.syncAttackEntities",
+     "idGameLocal.activeVegaSoundShaders",
+     "idGameLocal.skippableSync",
+     "idGameLocal.spawnedTargetDefs",
+     "idGameLocal.numEntitiesDeactivatedSinceLastPrune",
+     "idGameLocal.numEntitiesToDeactivate",
+     "idGameLocal.sortPushers",
+     "idGameLocal.sortTeamMasters",
+     "idGameLocal.sortSyncEntities",
+     "idGameLocal.renderParmBlock",
+     "idGameLocal.superScript",
+     "idGameLocal.testEntity",
+     "idGameLocal.editEntities",
+     "idGameLocal.effectPhysics",
+     "idGameLocal.challengeEntity",
+     "idGameLocal.coopStartingInventory",
+     "idGameLocal.parallelJobList",
+     "idGameLocal.forceSingleView",
+     "idGameLocal.gameLibEffects",
+     "idGameLocal.traceModelCache",
+     "idGameLocal.traceModelRecycler",
+     "idGameLocal.clip",
+     "idGameLocal.push",
+     "idGameLocal.collisionQueriesJobList",
+     "idGameLocal.pvs",
+     "idGameLocal.eventSystem",
+     "idGameLocal.random",
+     "idGameLocal.renderWorld",
+     "idGameLocal.soundWorld",
+     "idGameLocal.cvarSystem",
+     "idGameLocal.gravity",
+     "idGameLocal.mapName",
+     "idGameLocal.splineSegmentList",
+     "idGameLocal.breakableManager",
+     "idGameLocal.spawnablePropManager",
+     "idGameLocal.clothSimManager",
+     "idGameLocal.devGUI",
+     "idGameLocal.bossEntityWithHUD",
+     "idGameLocal.serverAuthoritativeChallengeState",
+     "idGameLocal.botSystems",
+     "idGameLocal.botFatalErrorCause",
+     "idGameLocal.gameModeComponentManager",
+     "idGameLocal.lastTestFireResult",
+     "idGameLocal.lastFinishFireResult",
+     "idGameLocal.enableStatTracking",
+     "idGameLocal.statsData",
+     "idGameLocal.ranOnceAfterMapLoad",
+     "idGameLocal.globStats",
+     "idGameLocal.deathHistory",
+     "idGameLocal.mapFileName",
+     "idGameLocal.mapFile",
+     "idGameLocal.autoMapDef",
+     "idGameLocal.autoMapManager",
+     "idGameLocal.mapSpecificUnlockables",
+     "idGameLocal.checkpointInfoFile",
+     "idGameLocal.checkpointAltInfoFile",
+     "idGameLocal.mapStartInfoFile",
+     "idGameLocal.gameDurationInfoFile",
+     "idGameLocal.levelDurationInfoFile",
+     "idGameLocal.levelDurationAltInfoFile",
+     "idGameLocal.shellSharedInfoFile",
+     "idGameLocal.playerInventoryInfoFile",
+     "idGameLocal.checkpointInfoFile_lvl",
+     "idGameLocal.mapStartInfoFile_lvl",
+     "idGameLocal.gameDurationInfoFile_lvl",
+     "idGameLocal.levelDurationInfoFile_lvl",
+     "idGameLocal.shellSharedInfoFile_lvl",
+     "idGameLocal.playerInventoryInfoFile_lvl",
+     "idGameLocal.spawnCount",
+     "idGameLocal.mapSpawnCount",
+     "idGameLocal.mapLoadSpawnCount",
+     "idGameLocal.inventoryItemInstanceCount",
+     "idGameLocal.nonReplicatedSpawnCountDebugInfo",
+     "idGameLocal.aasList",
+     "idGameLocal.allowAASLoading",
+     "idGameLocal.allowLazyAASClipLinking",
+     "idGameLocal.gamestate",
+     "idGameLocal.nextAIGreetingTime",
+     "idGameLocal.nextPlayerGreetingTime",
+     "idGameLocal.playerPVSHandle",
+     "idGameLocal.aiEventManager",
+     "idGameLocal.aiGameState",
+     "idGameLocal.savesEnabled",
+     "idGameLocal.inEncounterGroup",
+     "idGameLocal.isLoadingMap",
+     "idGameLocal.frameParms",
+     "idGameLocal.gameReturn",
+     "idGameLocal.standInGameReturn",
+     "idGameLocal.streamAreas",
+     "idGameLocal.streamAreaQueries",
+     "idGameLocal.numStreamAreaQueries",
+     "idGameLocal.serializedChallengeMode",
+     "idGameLocal.currentGameDifficulty",
+     "idGameLocal.lowestGameDifficulty",
+     "idGameLocal.playerLoadedGameDifficulty",
+     "idGameLocal.globalEconomy",
+     "idGameLocal.debugCam",
+     "idGameLocal.debugEntity",
+     "idGameLocal.curTestModel",
+     "idGameLocal.questNavSplinePathMgr",
+     "idGameLocal.gameSystemsManagerContainerEntity",
+     "idGameLocal.mapMemoryManager",
+     "idGameLocal.gameLayerManager",
+     "idGameLocal.dynamicChallengeManager",
+     "idGameLocal.deathCameraHistoryManager",
+     "idGameLocal.errorState",
+     "idGameLocal.doneState",
+     "idGameLocal.voidState",
+     "idGameLocal.encounterGroupManager",
+     "idGameLocal.spawnGroupManager",
+     "idGameLocal.globalVoiceController",
+     "idGameLocal.aiManager",
+     "idGameLocal.fireManager",
+     "idGameLocal.goreManager",
+     "idGameLocal.globalEncounterManager",
+     "idGameLocal.preThinkJobs",
+     "idGameLocal.aasVisCache",
+     "idGameLocal.stateDataFactoryCollection",
+     "idGameLocal.stateTransitionFactory",
+     "idGameLocal.aiGUI",
+     "idGameLocal.aasGUI",
+     "idGameLocal.debug_this_scope",
+     "idGameLocal.aasObstacleClipTest",
+     "idGameLocal.deferredRadiusDamage",
+     "idGameLocal.firstDeferredRadiusDamage",
+     "idGameLocal.lastDeferredRadiusDamage",
+     "idGameLocal.damageOverTime",
+     "idGameLocal.rapidHitDamageScaleTargets",
+     "idGameLocal.renderParmLerps",
+     "idGameLocal.renderScaleLerps",
+     "idGameLocal.forceNonDeferred",
+     "idGameLocal.serializedEntities",
+     "idGameLocal.serializedRead",
+     "idGameLocal.reliableMsgBuffer",
+     "idGameLocal.queuedReliableMsgs",
+     "idGameLocal.calloutQueue",
+     "idGameLocal.calloutSound",
+     "idGameLocal.gamePausedTime",
+     "idGameLocal.gamePausedForNetworkLag",
+     "idGameLocal.debugPoints",
+     "idGameLocal.entityThinks",
+     "idGameLocal.snapMapProblems",
+     "idGameLocal.snapGame",
+     "idGameLocal.damageRecords",
+     "idGameLocal.syncGUI",
+     "idGameLocal.swfStatsGUI",
+     "idGameLocal.goreGUI",
+     "idGameLocal.corpseGUI",
+     "idGameLocal.grenadeSelector",
+     "idGameLocal.dualMutantAmmoSelector",
+     "idGameLocal.clubMutantAmmoSelector",
+     "idGameLocal.scoopMutantAmmoSelector",
+     "idGameLocal.largeRangedMutantAmmoSelector",
+     "idGameLocal.heavyBanditAmmoSelector",
+     "idGameLocal.pipeBanditAmmoSelector",
+     "idGameLocal.impAmmoSelector",
+     "idGameLocal.hellknightAmmoSelector",
+     "idGameLocal.cyberdemonAmmoSelector",
+     "idGameLocal.oliviasGuardAmmoSelector",
+     "idGameLocal.itemSelectors",
+     "idGameLocal.gameTimeManager",
+     "idGameLocal.playerTime",
+     "idGameLocal.nextHzChangeTime",
+     "idGameLocal.hzChangeSuppressEnts_sync",
+     "idGameLocal.hzChangeSuppressEnts_anim",
+     "idGameLocal.allowHzChange",
+     "idGameLocal.lobbyUserIDs",
+     "idGameLocal.inputToPlayerIndexRouting",
+     "idGameLocal.playerOldDevice",
+     "idGameLocal.localGuiModels",
+     "idGameLocal.guiModel",
+     "idGameLocal.activeViewCallbacks",
+     "idGameLocal.influenceTrailManager",
+     "idGameLocal.swfFloatingText",
+     "idGameLocal.gameMetrics",
+     "idGameLocal.forgeTelemetry",
+     "idGameLocal.syncMeleeDistTelemetry",
+     "idGameLocal.aiConductorEntity",
+     "idGameLocal.encounterScriptManagers",
+     "idGameLocal.globalSpawnGroups",
+     "idGameLocal.interactableEntities",
+     "idGameLocal.designSystemDoorList",
+     "idGameLocal.targetSpawnEntityList",
+     "idGameLocal.playerControllers",
+     "idGameLocal.dummyPlayerController",
+     "idGameLocal.delayedProjectiles",
+     "idGameLocal.deferredFireManager",
+     "idGameLocal.bpManager",
+     "idGameLocal.fireSpawnRandomIsValid",
+     "idGameLocal.fireSpawnRandom",
+     "idGameLocal.impactEffectStartCounts",
+     "idGameLocal.numSnapshotsSerialized",
+     "idGameLocal.simulatingEffectPhysics",
+     "idGameLocal.aiIncomingDamageScale",
+     "idGameLocal.playerIncomingDamageScale",
+     "idGameLocal.healthAndArmorScale",
+     "idGameLocal.aiStuckDistanceFraction",
+     "idGameLocal.playerSpawnDef",
+     "idGameLocal.numPlayerDefChanges",
+     "idGameLocal.referencedEntityDefsList",
+     "idGameLocal.playerRepulsors",
+     "idGameLocal.repulsors",
+     "idGameLocal.timerStartFrame",
+     "idGameLocal.timerStartRealTime",
+     "idGameLocal.gameCVars",
+     "idGameLocal.corpseManager",
+     "idGameLocal.onlineNightmareMarkers",
+     "idGameLocal.friendsNightmareMarkers",
+     "idGameLocal.playerSerializeJobChainList",
+     "idGameLocal.entitySerializeJobChain",
+     "idGameLocal.playerPredictiveSerializeJobChain",
+     "idGameLocal.entitySerializeParmList",
+     "idGameLocal.breakableJobChain",
+     "idGameLocal.EOLStatsPlayer",
+     "idGameLocal.EOLStatsWeapons",
+     "idGameLocal.EOLStatsUnlocklables",
+     "idGameLocal.EOLViewChartManager",
+     "idGameLocal.EntityPoolManager",
+     "idGameLocal.targetSecretsFound",
+     "idGameLocal.completedMapUnlockables",
+     "idGameLocal.requestBackupFiles",
+     "idGameLocal.useArcadeTimeUpdate"
+    ]
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.fields",
+   "kind": "field",
+   "owner": "idGameChallenge_Coop",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idGameChallenge_Coop",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local c = game.challenge(); print(c:get(\"players.list[0].kills\"))"
+   },
+   "set": {
+    "selector": "reflected fields of idGameChallenge, idGameChallenge_PVP, idGameChallenge_Coop and their record structs (playerData_t, teamData_t, difficultySettings_t, challengeModeFlags_t); snapScoreData_t, playerRestoreData_t and teamInfo_t are records the core lane assigns to the snapmap, player and core lanes",
+    "count": 329,
+    "members": [
+     "idGameChallenge.modeFlags",
+     "idGameChallenge.startActive",
+     "idGameChallenge.sessionRewardLimit",
+     "idGameChallenge.numOvertimeRounds",
+     "idGameChallenge.roundOverTimeMilliseconds",
+     "idGameChallenge.roundOverInhibitedTimeMilliseconds",
+     "idGameChallenge.countupTime",
+     "idGameChallenge.baseTime",
+     "idGameChallenge.spawnPoints",
+     "idGameChallenge.minimumPlayers",
+     "idGameChallenge.useSpectatorCamera",
+     "idGameChallenge.requireLoadoutSelection",
+     "idGameChallenge.initialSpectatorCamPos",
+     "idGameChallenge.initialSpectatorCamLookAt",
+     "idGameChallenge.gameMusic",
+     "idGameChallenge.gameOverSound",
+     "idGameChallenge.failedGameOverSound",
+     "idGameChallenge.fadeSoundEndOfMatchEvent",
+     "idGameChallenge.restoreSoundEndOfMatchEvent",
+     "idGameChallenge.fadeSoundEndOfRoundEvent",
+     "idGameChallenge.restoreSoundEndOfRoundEvent",
+     "idGameChallenge.medalStinger",
+     "idGameChallenge.fxDecl",
+     "idGameChallenge.respawnMessage",
+     "idGameChallenge.largeMarginOfVictoryPercent",
+     "idGameChallenge.narrowMarginOfVictoryPercent",
+     "idGameChallenge.neutralTeamColor",
+     "idGameChallenge.friendlyTeamColor",
+     "idGameChallenge.hostileTeamColor",
+     "idGameChallenge.poi",
+     "idGameChallenge.powerUpPedestals",
+     "idGameChallenge.powerWeaponPedestals",
+     "idGameChallenge.teamInfo",
+     "idGameChallenge.availableLoadouts",
+     "idGameChallenge.availableUnlocks",
+     "idGameChallenge.availableDemons",
+     "idGameChallenge.availableDemonUnlocks",
+     "idGameChallenge.availableActorModifiers",
+     "idGameChallenge.allowedSpawnableItems",
+     "idGameChallenge.botGameManagerType",
+     "idGameChallenge.difficultySettings",
+     "idGameChallenge.gcGameEventCallouts",
+     "idGameChallenge.nextLeadChangeCalloutTime",
+     "idGameChallenge.availableTooltips",
+     "idGameChallenge.poiBotBuddy",
+     "idGameChallenge.poiPresentationVIP",
+     "idGameChallenge.poiAllyPlayer",
+     "idGameChallenge.poiAllyPlayerOffscreenArrow",
+     "idGameChallenge.pointOfInterestStyles",
+     "idGameChallenge.shouldShowResultsSplash",
+     "idGameChallenge.players",
+     "idGameChallenge.matchStartTime",
+     "idGameChallenge.startTime",
+     "idGameChallenge.endTime",
+     "idGameChallenge.originalEndTime",
+     "idGameChallenge.endTimeoutDuration",
+     "idGameChallenge.preGameTime",
+     "idGameChallenge.roundEndTime",
+     "idGameChallenge.accumulatedPlayTime",
+     "idGameChallenge.delayedRoundRespawnTimer",
+     "idGameChallenge.gameOverEndTimer",
+     "idGameChallenge.gameOverDisableControlsTimer",
+     "idGameChallenge.numRounds",
+     "idGameChallenge.numNonRoundModeOvertimePeriodsPlayed",
+     "idGameChallenge.roundsStarted",
+     "idGameChallenge.roundsCompleted",
+     "idGameChallenge.endGameReason",
+     "idGameChallenge.gameMode",
+     "idGameChallenge.lastHandledChallengeState",
+     "idGameChallenge.bGameFailed",
+     "idGameChallenge.suitMod",
+     "idGameChallenge.gameFailedText",
+     "idGameChallenge.failedReason",
+     "idGameChallenge.bFinishGameExit",
+     "idGameChallenge.incapacitated",
+     "idGameChallenge.lastReviveThresholdTick",
+     "idGameChallenge.mapLoadFinished",
+     "idGameChallenge.forceQuitGameTime",
+     "idGameChallenge.isCustomizationStructureBufferDirty",
+     "idGameChallenge.playersNeedSpawnAfterIntro",
+     "idGameChallenge.lootRestrictionTypeFlag",
+     "idGameChallenge.isTeamGame",
+     "idGameChallenge.snapChallengeScore",
+     "idGameChallenge.collectKillMedals",
+     "idGameChallenge.spawnManagerInitialized",
+     "idGameChallenge.displayName",
+     "idGameChallenge.description",
+     "idGameChallenge.displayMPResults",
+     "idGameChallenge.serializedChallengeState",
+     "idGameChallenge.teams",
+     "idGameChallenge.previousWinningTeam",
+     "idGameChallenge.roundWinners",
+     "idGameChallenge.poiList",
+     "idGameChallenge.aiDemonOwnership",
+     "idGameChallenge.gcInitialized",
+     "idGameChallenge.checkWorldCollisionOnSpawn",
+     "idGameChallenge.currentSnapshotSyncBlock",
+     "idGameChallenge.isTemplateSyncFinished",
+     "idGameChallenge.lastTemplateSyncSendTime",
+     "idGameChallenge.spawnManager",
+     "idGameChallenge.spawnNodeGroup",
+     "idGameChallenge.demonVisionInitialBlendValue",
+     "idGameChallenge.demonPickupSpawner",
+     "idGameChallenge.demonPickupDef",
+     "idGameChallenge.demonPickupSpawn",
+     "idGameChallenge.demonPickupIncomingSpawn",
+     "idGameChallenge.demonPickupDrop",
+     "idGameChallenge.demonPickupIncomingDrop",
+     "idGameChallenge.powerWeaponDefList",
+     "idGameChallenge.powerUpsDefList",
+     "idGameChallenge.necessaryPickupsToSpawn",
+     "idGameChallenge.demonPickupTimeBeforeInitialSpawnMS",
+     "idGameChallenge.demonPickupTimeUntilRespawnMS",
+     "idGameChallenge.demonPickupDropCutoffTimeMS",
+     "idGameChallenge.demonPickupDropMinControlTimeMS",
+     "idGameChallenge.demonMaxControlTimeMS",
+     "idGameChallenge.demonControlTimeGainOnKill",
+     "idGameChallenge.demonSpawnDamageMitigationTime",
+     "idGameChallenge.demonSpawnDamageMitigationScalarStart",
+     "idGameChallenge.demonSpawnDamageMitigationScalarEnd",
+     "idGameChallenge.numberOfUsesLeftForDeathPickup",
+     "idGameChallenge.useInitialSpawnNodes",
+     "idGameChallenge.endOfMatchRewardTable",
+     "idGameChallenge.capturePointStat",
+     "idGameChallenge.capturePointSurvivorStat",
+     "idGameChallenge.scoreStat",
+     "idGameChallenge.killStat",
+     "idGameChallenge.multiKillStat",
+     "idGameChallenge.criticalKillStat",
+     "idGameChallenge.protectorStat",
+     "idGameChallenge.survivorStat",
+     "idGameChallenge.firstBloodStat",
+     "idGameChallenge.roundOverInhibitControlTimer",
+     "idGameChallenge.teamThatQuit",
+     "idGameChallenge.startedGameOver",
+     "idGameChallenge.wasMigratedGame",
+     "idGameChallenge.migratedTime",
+     "idGameChallenge.eventConnectList",
+     "idGameChallenge.eventDisconnectList",
+     "idGameChallenge.fadeInFinishTime",
+     "idGameChallenge.poiDefaultTeammateDeath",
+     "idGameChallenge.poiDefaultSelfDeath",
+     "idGameChallenge.spawnTimer",
+     "idGameChallenge.playerSpawnDef",
+     "idGameChallenge.modeXpMultipliers",
+     "idGameChallenge.overriddenMaxAmmoMultipliers",
+     "idGameChallenge.overriddenAmmoClipSizes",
+     "idGameChallenge.roundScoreDisplayInfo",
+     "idGameChallenge.roundScoreDisplaySeconds",
+     "idGameChallenge.roundScoreDisplayTimer",
+     "idGameChallenge.roundScoreAddSoundHandle",
+     "idGameChallenge.roundScoreLocalRankAnimSoundHandle",
+     "idGameChallenge.screenDamageLowHealthThreshold",
+     "idGameChallenge.lowDamageFXValue",
+     "idGameChallenge.reallyLowDamageFXValue",
+     "idGameChallenge.poiCount",
+     "idGameChallenge.roundCalloutNum",
+     "idGameChallenge_PVP.pendingDemonTransition",
+     "idGameChallenge_PVP.validDemonPickupClipModel",
+     "idGameChallenge_PVP.powerWeaponHolder",
+     "idGameChallenge_PVP.powerUpHolder",
+     "idGameChallenge_PVP.teamNoneModelDefs",
+     "idGameChallenge_PVP.teamOneModelDefs",
+     "idGameChallenge_PVP.teamTwoModelDefs",
+     "idGameChallenge_PVP.teamThreeModelDefs",
+     "idGameChallenge_PVP.teamFourModelDefs",
+     "idGameChallenge_PVP.pvpContextualVOCallouts",
+     "idGameChallenge_PVP.teamRatioCallouts",
+     "idGameChallenge_PVP.pvpRoundStatusCallouts",
+     "idGameChallenge_PVP.teamRatioBufferTimeInMs",
+     "idGameChallenge_PVP.teamRatioBufferTimer",
+     "idGameChallenge_PVP.podiumStartedSound",
+     "idGameChallenge_PVP.roundWonBlipSound",
+     "idGameChallenge_PVP.roundLostBlipSound",
+     "idGameChallenge_PVP.roundTiedBlipSound",
+     "idGameChallenge_PVP.firstBloodActivated",
+     "idGameChallenge_PVP.spectateTargetDied",
+     "idGameChallenge_PVP.invalidDemonDropZones",
+     "idGameChallenge_PVP.offenseKillStat",
+     "idGameChallenge_PVP.defenseKillStat",
+     "idGameChallenge_PVP.onlyIncrementCustomKillStats",
+     "idGameChallenge_PVP.bronzeScore",
+     "idGameChallenge_PVP.silverScore",
+     "idGameChallenge_PVP.goldScore",
+     "idGameChallenge_PVP.slayerScore",
+     "idGameChallenge_PVP.halfwayToVictoryDone",
+     "idGameChallenge_PVP.quarterWayToVictoryDone",
+     "idGameChallenge_PVP.tenPointsRemainingDone",
+     "idGameChallenge_PVP.fiftyPointsRemainingDone",
+     "idGameChallenge_PVP.cachePowerItemsAlternate",
+     "idGameChallenge_PVP.cacheTeamColorSetting",
+     "idGameChallenge_PVP.cachePrivateMatchMinPlayers",
+     "idGameChallenge_PVP.nextPropSpawner",
+     "idGameChallenge_Coop.gcCoopEventCallouts",
+     "idGameChallenge_Coop.gcKeycardDecls",
+     "idGameChallenge_Coop.playerChangeRaceQueue",
+     "idGameChallenge_Coop.entityTeleportQueue",
+     "idGameChallenge_Coop.teamDummyEntityList",
+     "idGameChallenge_Coop.snapScoreSettings",
+     "idGameChallenge_Coop.helpState",
+     "idGameChallenge_Coop.introFadeInFlags",
+     "idGameChallenge_Coop.minBoundsByModules",
+     "idGameChallenge_Coop.aiKillScoreRules",
+     "idGameChallenge_Coop.playerKillScoreRule",
+     "idGameChallenge_Coop.demonPlayerKillScoreRule",
+     "idGameChallenge_Coop.snapCoinRatio",
+     "idGameChallenge_Coop.classicDMLoadout",
+     "idGameChallenge_Coop.coopModelDefList",
+     "idGameChallenge_Coop.incapacitatedCallout",
+     "idGameChallenge_Coop.revivePlayerVolumeDef",
+     "idGameChallenge_Coop.controlPointDef",
+     "idGameChallenge_Coop.lockDownDoorDef",
+     "idGameChallenge_Coop.safeZoneDef",
+     "idGameChallenge_Coop.defaultDemonSelection",
+     "idGameChallenge_Coop.createdSafeZones",
+     "idGameChallenge_Coop.readyTestMapAI",
+     "idGameChallenge_Coop.demonPlayerSpawnSetting",
+     "idGameChallenge_Coop.enableStartingSafeZones",
+     "idGameChallenge_Coop.frameStartSec",
+     "idGameChallenge_Coop.haltSnapLogicExecution",
+     "idGameChallenge_Coop.mapStarted",
+     "idGameChallenge_Coop.preGameListenerActivations",
+     "idGameChallenge_Coop.playerReadyMask",
+     "idGameChallenge_Coop.numPlayersReady",
+     "idGameChallenge_Coop.activeItemSpawnSettingsEntity",
+     "idGameChallenge_Coop.itemSpawnSettingsFrameDelay",
+     "idGameChallenge_Coop.controlPointList",
+     "idGameChallenge_Coop.lockDownModules",
+     "idGameChallenge_Coop.lockDownDoors",
+     "idGameChallenge_Coop.fallbackSpawnLocation",
+     "idGameChallenge_Coop.difficulty",
+     "idGameChallenge_Coop.dirtySnapPois",
+     "idGameChallenge_Coop.poiTracker",
+     "idGameChallenge_Coop.variableDataModelEntityDef",
+     "idGameChallenge_Coop.hudInfoDataModelEntityDef",
+     "idGameChallenge_Coop.variableDataModel",
+     "idGameChallenge_Coop.hudInfoDataModel",
+     "idGameChallenge_Coop.entityHideList",
+     "idGameChallenge_Coop.entityShowList",
+     "idGameChallenge_Coop.snapMusicManager",
+     "idGameChallenge_Coop.playerCameraEnvironmentOverrideDecl",
+     "idGameChallenge_Coop.playerCameraFadeColor",
+     "idGameChallenge_Coop.numPlayersMax",
+     "idGameChallenge_Coop.secrets",
+     "idGameChallenge_Coop.forceRespawnInModule",
+     "idGameChallenge_Coop.worldTextManager",
+     "idGameChallenge_Coop.defaultPoiSettings",
+     "idGameChallenge_Coop.poiMaterials",
+     "idGameChallenge_Coop.multiSpawnEntities",
+     "idGameChallenge_Coop.random",
+     "idGameChallenge_Coop.playerRestoreData",
+     "idGameChallenge_Coop.useSPLoopDropComponent",
+     "idGameChallenge_Coop.spDroppableItems",
+     "idGameChallenge_playerData_t.player",
+     "idGameChallenge_playerData_t.gamerTag",
+     "idGameChallenge_playerData_t.playerSpawnInfluencer",
+     "idGameChallenge_playerData_t.primaryWeaponSpawnInfluencer",
+     "idGameChallenge_playerData_t.secondaryWeaponSpawnInfluencer",
+     "idGameChallenge_playerData_t.powerWeaponSpawnInfluencer",
+     "idGameChallenge_playerData_t.respawnDelay",
+     "idGameChallenge_playerData_t.suicideDelay",
+     "idGameChallenge_playerData_t.spawnHandle",
+     "idGameChallenge_playerData_t.lastScore",
+     "idGameChallenge_playerData_t.score",
+     "idGameChallenge_playerData_t.roundStartScore",
+     "idGameChallenge_playerData_t.campaignScore",
+     "idGameChallenge_playerData_t.matchXP",
+     "idGameChallenge_playerData_t.sessionRewards",
+     "idGameChallenge_playerData_t.kills",
+     "idGameChallenge_playerData_t.assists",
+     "idGameChallenge_playerData_t.deaths",
+     "idGameChallenge_playerData_t.suicides",
+     "idGameChallenge_playerData_t.killMultiplier",
+     "idGameChallenge_playerData_t.killMultiplierModifiedTime",
+     "idGameChallenge_playerData_t.snapScore",
+     "idGameChallenge_playerData_t.team",
+     "idGameChallenge_playerData_t.spectator",
+     "idGameChallenge_playerData_t.lastKiller",
+     "idGameChallenge_playerData_t.state",
+     "idGameChallenge_playerData_t.stateEndTime",
+     "idGameChallenge_playerData_t.stateStartTime",
+     "idGameChallenge_playerData_t.startTime",
+     "idGameChallenge_playerData_t.needToSendFullSnap",
+     "idGameChallenge_playerData_t.timeTillNewPlayerCanTake",
+     "idGameChallenge_playerData_t.receivedInitialLoadout",
+     "idGameChallenge_playerData_t.lastHeadshotTimeMS",
+     "idGameChallenge_playerData_t.demonTimes",
+     "idGameChallenge_playerData_t.demonKills",
+     "idGameChallenge_playerData_t.demonMinTime",
+     "idGameChallenge_playerData_t.demonMaxTime",
+     "idGameChallenge_playerData_t.demonTotalTime",
+     "idGameChallenge_playerData_t.isPresentationVIP",
+     "idGameChallenge_playerData_t.respawnPending",
+     "idGameChallenge_playerData_t.campaignInitialRespawn",
+     "idGameChallenge_playerData_t.shouldShowRoundTransitions",
+     "idGameChallenge_playerData_t.loadoutSelectAfterSpawn",
+     "idGameChallenge_playerData_t.needsJoinInProgressHandling",
+     "idGameChallenge_playerData_t.loadoutOpenedBeforeStart",
+     "idGameChallenge_playerData_t.runeOpenedBeforeStart",
+     "idGameChallenge_playerData_t.livesLimitReachedTime",
+     "idGameChallenge_playerData_t.loadoutDecl",
+     "idGameChallenge_playerData_t.rivalKills",
+     "idGameChallenge_playerData_t.loadoutSlot",
+     "idGameChallenge_playerData_t.demonSelection",
+     "idGameChallenge_playerData_t.serverAuthoritativeScoreboardStats",
+     "idGameChallenge_teamData_t.playerIndexList",
+     "idGameChallenge_teamData_t.teamScore",
+     "idGameChallenge_teamData_t.roundScore",
+     "idGameChallenge_teamData_t.isActive",
+     "idGameChallenge_difficultySettings_t.playerIncomingDamageScale",
+     "idGameChallenge_difficultySettings_t.aiIncomingDamageScale",
+     "idGameChallenge_difficultySettings_t.healthPickupScale",
+     "idGameChallenge_difficultySettings_t.armorPickupScale",
+     "idGameChallenge_difficultySettings_t.ammoPickupScale",
+     "idGameChallenge_difficultySettings_t.bfgAmmoPickupScale",
+     "idGameChallenge_difficultySettings_t.healthDropScale",
+     "idGameChallenge_difficultySettings_t.armorDropScale",
+     "idGameChallenge_difficultySettings_t.ammoDropScale",
+     "idGameChallenge_difficultySettings_t.bfgAmmoDropScale",
+     "idGameChallenge_difficultySettings_t.playerAiKillScoring",
+     "idGameChallenge_challengeModeFlags_t.canScoreKillsForTeam",
+     "idGameChallenge_challengeModeFlags_t.canDemonDropReward",
+     "idGameChallenge_challengeModeFlags_t.becomeDemonOnDemonGloryKill",
+     "idGameChallenge_challengeModeFlags_t.canDelayRespawning",
+     "idGameChallenge_challengeModeFlags_t.showDemonPickupSpawnPOI",
+     "idGameChallenge_challengeModeFlags_t.showDemonPickupDropPOI",
+     "idGameChallenge_challengeModeFlags_t.allowWeaponChange",
+     "idGameChallenge_challengeModeFlags_t.allowRespawning",
+     "idGameChallenge_challengeModeFlags_t.startWithMaxAmmo"
+    ]
+   }
+  },
+  {
+   "id": "game.idGameChallenge_Coop.fields.rule_settings",
+   "kind": "field",
+   "owner": "idGameChallenge_Coop",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idGameChallenge_Coop",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "game.challenge():set(\"numLives\", 3)"
+   },
+   "set": {
+    "selector": "rule-setting fields of the rule object and its records (named list; every name asserted in the schema)",
+    "count": 30,
+    "members": [
+     "idGameChallenge.timeLimitSeconds",
+     "idGameChallenge.scoreLimit",
+     "idGameChallenge.numLives",
+     "idGameChallenge.playersTakeDamage",
+     "idGameChallenge.delayedRoundRespawnMultiplier",
+     "idGameChallenge.reviveThreshold",
+     "idGameChallenge.maxAmmoMultiplier",
+     "idGameChallenge_Coop.respawnTime",
+     "idGameChallenge_Coop.parTimeMilliseconds",
+     "idGameChallenge_Coop.allowGodMode",
+     "idGameChallenge_Coop.allowInfiniteAmmo",
+     "idGameChallenge_Coop.playerRevivable",
+     "idGameChallenge_Coop.spawnTeammatesTogether",
+     "idGameChallenge_Coop.playerKeepsInventoryOnRespawn",
+     "idGameChallenge_Coop.useClassicPlayerDeath",
+     "idGameChallenge_Coop.allowDropSwappedWeapons",
+     "idGameChallenge_Coop.showCompass",
+     "idGameChallenge_Coop.showFloatingScore",
+     "idGameChallenge_Coop.showFloatingDamage",
+     "idGameChallenge_Coop.gloryKillMultiplier",
+     "idGameChallenge_Coop.logicKillMultiplier",
+     "idGameChallenge_Coop.secretsFoundMaxScore",
+     "idGameChallenge_Coop.parTimeMaxScore",
+     "idGameChallenge_Coop.totalKillsMaxScore",
+     "idGameChallenge_Coop.allowHitBeep",
+     "idGameChallenge_Coop.playDamageFeedbackSounds",
+     "idGameChallenge_Coop.showFriendlyAIPOIs",
+     "idGameChallenge_Coop.showFriendlyAIHealthBars",
+     "idGameChallenge_playerData_t.lives",
+     "idGameChallenge_teamData_t.spawnTicketsRemaining"
+    ]
+   }
+  },
+  {
+   "id": "game.managers.fields",
+   "kind": "field",
+   "owner": "game managers",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "game.get(\"gameTimeManager.inSlowMotion\")"
+   },
+   "set": {
+    "selector": "reflected fields of the game-layer manager classes",
+    "count": 57,
+    "members": [
+     "idGameTimeManagerLocal.framenum",
+     "idGameTimeManagerLocal.timeInfo",
+     "idGameTimeManagerLocal.timeScaleExtrapolation",
+     "idGameTimeManagerLocal.slowmoParms",
+     "idGameTimeManagerLocal.slowmoDuration",
+     "idGameTimeManagerLocal.slowmoStart",
+     "idGameTimeManagerLocal.inSlowMotion",
+     "idGameTimeManagerLocal.useInterpolator",
+     "idGameTimeManagerLocal.useTable",
+     "idGameTimeManagerLocal.paused",
+     "idGameTimeManagerLocal.slowmoEvent",
+     "idGameTimeManagerLocal.deferredSlowmoParms",
+     "idDynamicChallengeManager.challengeStatus",
+     "idDynamicChallengeManager.remainingTime",
+     "idDynamicChallengeManager.collectedPoints",
+     "idDynamicChallengeManager.comboTimer",
+     "idDynamicChallengeManager.comboPoints",
+     "idDynamicChallengeManager.comboLevel",
+     "idDynamicChallengeManager.dynamicChallengeDecl",
+     "idDynamicChallengeManager.challengeStartTarget",
+     "idDynamicChallengeManager.challengeID",
+     "idDynamicChallengeManager.previousTimeSec",
+     "idDynamicChallengeManager.returnLocationOnSuccees",
+     "idDynamicChallengeManager.returnLocationOnFail",
+     "idDynamicChallengeManager.targetToActivateOnFail",
+     "idDynamicChallengeManager.isVegaChallenge",
+     "idDynamicChallengeManager.playerStartingHealth",
+     "idDynamicChallengeManager.timeToStopMoving",
+     "idDynamicChallengeManager.timeToTransitionToStop",
+     "idDynamicChallengeManager.normalKillCount",
+     "idDynamicChallengeManager.gloryKillCount",
+     "idDynamicChallengeManager.prevStatCount",
+     "idDynamicChallengeManager.statsCompletedDelayTimer",
+     "idDynamicChallengeManager.savedStats",
+     "idObjectiveManager.objectives",
+     "idObjectiveManager.treasureHints",
+     "idObjectiveManager.objectivesToReveal",
+     "idObjectiveManager.activeObjectiveIndex",
+     "idObjectiveManager.animateToObjective",
+     "idObjectiveManager.displayObjectives",
+     "idObjective.decl",
+     "idObjective.status",
+     "idObjective.steps",
+     "idObjective.entities",
+     "idObjective.triggeredTimes",
+     "idObjective_Relay.entityToRelay",
+     "idGameModeComponentManager.gameComponents",
+     "idGameModeComponentManager.gameChallenge",
+     "idGameModeComponentBase.isActive",
+     "idGameModeComponentFindPlayersToBecomeDemons.allowBecomeDemon",
+     "idGameModeComponentGameModeDescriptor.gameModeName",
+     "idGameModeComponentGameModeDescriptor.gameModeDesc",
+     "idGameModeComponentItemHintSpawner.spawnEntityNumbers",
+     "idGameModeComponentSetPlayerStartingInventory.loadoutDecl",
+     "idGameStateInt.decl",
+     "idGameStateInt.gameStateValue",
+     "idGameStateIntManager.gameStateInts"
+    ]
+   }
+  },
+  {
+   "id": "game.event.notice_CaptureFlag",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_CaptureFlag",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_CaptureFlag",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_CaptureFlag\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_CollectedSoulDrop",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_CollectedSoulDrop",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_CollectedSoulDrop",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_CollectedSoulDrop\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_DamageCoopDamageable",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_DamageCoopDamageable",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_DamageCoopDamageable",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_DamageCoopDamageable\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_DemonPlayerGhostSpawned",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_DemonPlayerGhostSpawned",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_DemonPlayerGhostSpawned",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_DemonPlayerGhostSpawned\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_DemonPlayerTimeOut",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_DemonPlayerTimeOut",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_DemonPlayerTimeOut",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_DemonPlayerTimeOut\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_EV_StartGloryKill",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_EV_StartGloryKill",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_EV_StartGloryKill",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_EV_StartGloryKill\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_FrozenPlayerHitKillTrigger",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_FrozenPlayerHitKillTrigger",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_FrozenPlayerHitKillTrigger",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_FrozenPlayerHitKillTrigger\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_FrozenPlayerPropDestroyed",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_FrozenPlayerPropDestroyed",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_FrozenPlayerPropDestroyed",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_FrozenPlayerPropDestroyed\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_KillingSpree_20",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_KillingSpree_20",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_KillingSpree_20",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_KillingSpree_20\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_KillingSpree_30",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_KillingSpree_30",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_KillingSpree_30",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_KillingSpree_30\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_MedalScoredGeneric",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_MedalScoredGeneric",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_MedalScoredGeneric",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_MedalScoredGeneric\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_PlayerKillAssist",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_PlayerKillAssist",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_PlayerKillAssist",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_PlayerKillAssist\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_PlayerPointCaptureAssist",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_PlayerPointCaptureAssist",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_PlayerPointCaptureAssist",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_PlayerPointCaptureAssist\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_PointWarning",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_PointWarning",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_PointWarning",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_PointWarning\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_ReturnFlag",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_ReturnFlag",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_ReturnFlag",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_ReturnFlag\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_StealFlag",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_StealFlag",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_StealFlag",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_StealFlag\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.notice_Survivor",
+   "kind": "event",
+   "owner": "idEventReceiver",
+   "name": "notice_Survivor",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": false,
+    "table": "events",
+    "key": "notice_Survivor",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notice_Survivor\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.activateWaitLink",
+   "kind": "event",
+   "owner": "idNarrativeDirector",
+   "name": "activateWaitLink",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "activateWaitLink",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"activateWaitLink\")"
+   }
+  },
+  {
+   "id": "game.event.beginGame",
+   "kind": "event",
+   "owner": "idGameChallenge_Coop",
+   "name": "beginGame",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "beginGame",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"beginGame\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.checkForGoal",
+   "kind": "event",
+   "owner": "idGameChallenge_Chargeball",
+   "name": "checkForGoal",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_Chargeball), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.initTestModel",
+   "kind": "event",
+   "owner": "idTestModel2",
+   "name": "initTestModel",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "initTestModel",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"initTestModel\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.mapFadeInBegin",
+   "kind": "event",
+   "owner": "idGameChallenge_Coop",
+   "name": "mapFadeInBegin",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "mapFadeInBegin",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"mapFadeInBegin\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.matchOutroEnded",
+   "kind": "event",
+   "owner": "idGameChallenge_FFA, idGameChallenge_PVP",
+   "name": "matchOutroEnded",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_FFA, idGameChallenge_PVP), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.matchScoreHalfwayDone",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "matchScoreHalfwayDone",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "matchScoreHalfwayDone",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"matchScoreHalfwayDone\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.matchTimeHalfwayDone",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "matchTimeHalfwayDone",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "matchTimeHalfwayDone",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"matchTimeHalfwayDone\", \"mine\", function(e, args) end)"
+   }
+  },
+  {
+   "id": "game.event.playGlobalCallout",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "playGlobalCallout",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "playGlobalCallout",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"playGlobalCallout\", ...)"
+   }
+  },
+  {
+   "id": "game.event.playRoundWonLostBlipSounds",
+   "kind": "event",
+   "owner": "idGameChallenge_PVP",
+   "name": "playRoundWonLostBlipSounds",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_PVP), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.playScoreShake",
+   "kind": "event",
+   "owner": "idGameChallenge_Chargeball",
+   "name": "playScoreShake",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_Chargeball), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.playTeamCallout",
+   "kind": "event",
+   "owner": "idGameChallenge",
+   "name": "playTeamCallout",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "playTeamCallout",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"playTeamCallout\", ...)"
+   }
+  },
+  {
+   "id": "game.event.podiumStarted",
+   "kind": "event",
+   "owner": "idGameChallenge_PVP",
+   "name": "podiumStarted",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_PVP), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.startExtendedPlay",
+   "kind": "event",
+   "owner": "idGameChallenge_Chargeball",
+   "name": "startExtendedPlay",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_Chargeball), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.startKickoff",
+   "kind": "event",
+   "owner": "idGameChallenge_Chargeball",
+   "name": "startKickoff",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_Chargeball), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  },
+  {
+   "id": "game.event.startNormalPlay",
+   "kind": "event",
+   "owner": "idGameChallenge_Chargeball",
+   "name": "startNormalPlay",
+   "disposition": "exclude",
+   "reason": "Its handlers are only on multiplayer rule classes (idGameChallenge_Chargeball), which SnapMap play never instantiates (game.idGameChallenge.mp_modes)."
+  }
+ ]
+}

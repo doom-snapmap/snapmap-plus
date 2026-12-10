@@ -29,7 +29,7 @@
         { "type": "integer", "doc": "The playing id to pass to audio.stop_playing; 0 when nothing started." }
       ],
       "realm": "client", "teardown": "audio", "since": 1,
-      "covers": ["audio.AK.PostEvent", "audio.AK.LoadBank", "audio.AK.PostEvent_queue", "audio.AK.PostEvent_end_callback", "audio.product.rule_s_banks", "audio.system.ui_sound", "net.system.client_presentation", "snapmap.system.audio_music"],
+      "covers": ["audio.AK.PostEvent", "audio.AK.LoadBank", "audio.AK.PostEvent_queue", "audio.product.rule_s_banks", "audio.system.ui_sound", "net.system.client_presentation", "snapmap.system.audio_music"],
       "doc": "Starts a Wwise sound event and returns its playing id."
     },
     {
@@ -69,7 +69,7 @@
         { "type": "boolean", "doc": "True when the value was set." }
       ],
       "realm": "client", "teardown": "audio", "since": 1,
-      "covers": ["audio.AK.SetRTPCValue_name", "audio.AK.SetRTPCValue_id", "audio.AK.SetRTPC_internal"],
+      "covers": ["audio.AK.SetRTPCValue_id", "audio.AK.SetRTPC_internal"],
       "doc": "Sets a Wwise real-time parameter, optionally for one source and with a fade."
     },
     {
@@ -82,7 +82,7 @@
         { "type": "boolean", "doc": "True when the state was set; false when a name has no id." }
       ],
       "realm": "client", "teardown": "audio", "since": 1,
-      "covers": ["audio.AK.SetState", "audio.AK.SetState_flags"],
+      "covers": ["audio.AK.SetState_flags"],
       "doc": "Sets a Wwise state group to a state."
     },
     {

@@ -1,0 +1,2328 @@
+{
+ "lane": "audio",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "audio.idSoundWorldLocal.vtable",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "disposition": "exclude",
+   "reason": "Internal sound-world plumbing: construction, map load of the .sbsp sound BSP, per-frame update, emitter bookkeeping, editor preview and debug drawing. Every slot a mod can use is rowed on its own (except); the rest have no handle a script could own and would act on every sound of the map, stock content included.",
+   "set": {
+    "selector": "every slot of the idSoundWorldLocal vtable (56 slots, identical layout on both renderers)",
+    "count": 44,
+    "members": [
+     "idSoundWorldLocal.slot_0",
+     "idSoundWorldLocal.slot_1",
+     "idSoundWorldLocal.slot_2",
+     "idSoundWorldLocal.slot_3",
+     "idSoundWorldLocal.slot_4",
+     "idSoundWorldLocal.slot_5",
+     "idSoundWorldLocal.slot_6",
+     "idSoundWorldLocal.slot_8",
+     "idSoundWorldLocal.slot_9",
+     "idSoundWorldLocal.slot_10",
+     "idSoundWorldLocal.slot_14",
+     "idSoundWorldLocal.slot_16",
+     "idSoundWorldLocal.slot_17",
+     "idSoundWorldLocal.slot_19",
+     "idSoundWorldLocal.slot_20",
+     "idSoundWorldLocal.slot_21",
+     "idSoundWorldLocal.slot_23",
+     "idSoundWorldLocal.slot_24",
+     "idSoundWorldLocal.slot_25",
+     "idSoundWorldLocal.slot_26",
+     "idSoundWorldLocal.slot_27",
+     "idSoundWorldLocal.slot_28",
+     "idSoundWorldLocal.slot_29",
+     "idSoundWorldLocal.slot_30",
+     "idSoundWorldLocal.slot_31",
+     "idSoundWorldLocal.slot_32",
+     "idSoundWorldLocal.slot_33",
+     "idSoundWorldLocal.slot_35",
+     "idSoundWorldLocal.slot_37",
+     "idSoundWorldLocal.slot_38",
+     "idSoundWorldLocal.slot_40",
+     "idSoundWorldLocal.slot_41",
+     "idSoundWorldLocal.slot_44",
+     "idSoundWorldLocal.slot_45",
+     "idSoundWorldLocal.slot_46",
+     "idSoundWorldLocal.slot_47",
+     "idSoundWorldLocal.slot_48",
+     "idSoundWorldLocal.slot_49",
+     "idSoundWorldLocal.slot_50",
+     "idSoundWorldLocal.slot_51",
+     "idSoundWorldLocal.slot_52",
+     "idSoundWorldLocal.slot_53",
+     "idSoundWorldLocal.slot_54",
+     "idSoundWorldLocal.slot_55"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundSystemLocal.vtable",
+   "kind": "method",
+   "owner": "idSoundSystemLocal",
+   "disposition": "exclude",
+   "reason": "Process-wide sound system lifecycle (pre-init, init, shutdown, restart, bank gathering, world allocation): one object for the whole process, so a mod's call could not be held to the map that declared it. Slots a mod can use read-only are rowed on their own (except).",
+   "set": {
+    "selector": "every slot of the idSoundSystemLocal vtable (29 slots, identical layout on both renderers)",
+    "count": 28,
+    "members": [
+     "idSoundSystemLocal.slot_0",
+     "idSoundSystemLocal.slot_1",
+     "idSoundSystemLocal.slot_2",
+     "idSoundSystemLocal.slot_3",
+     "idSoundSystemLocal.slot_4",
+     "idSoundSystemLocal.slot_5",
+     "idSoundSystemLocal.slot_6",
+     "idSoundSystemLocal.slot_7",
+     "idSoundSystemLocal.slot_8",
+     "idSoundSystemLocal.slot_9",
+     "idSoundSystemLocal.slot_10",
+     "idSoundSystemLocal.slot_11",
+     "idSoundSystemLocal.slot_12",
+     "idSoundSystemLocal.slot_13",
+     "idSoundSystemLocal.slot_14",
+     "idSoundSystemLocal.slot_15",
+     "idSoundSystemLocal.slot_16",
+     "idSoundSystemLocal.slot_17",
+     "idSoundSystemLocal.slot_18",
+     "idSoundSystemLocal.slot_19",
+     "idSoundSystemLocal.slot_20",
+     "idSoundSystemLocal.slot_22",
+     "idSoundSystemLocal.slot_23",
+     "idSoundSystemLocal.slot_24",
+     "idSoundSystemLocal.slot_25",
+     "idSoundSystemLocal.slot_26",
+     "idSoundSystemLocal.slot_27",
+     "idSoundSystemLocal.slot_28"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundHardware_WWise.vtable",
+   "kind": "method",
+   "owner": "idSoundHardware_WWise",
+   "disposition": "exclude",
+   "reason": "The Wwise device layer: initialisation and bank loading, the player's own master, music, SFX and VO volume settings, rendering, suspend and wake. None of it is per map; changing it would change the player's settings and every map after this one.",
+   "set": {
+    "selector": "every slot of the idSoundHardware_WWise vtable (10 slots, identical layout on both renderers)",
+    "count": 10,
+    "members": [
+     "idSoundHardware_WWise.slot_0",
+     "idSoundHardware_WWise.slot_1",
+     "idSoundHardware_WWise.slot_2",
+     "idSoundHardware_WWise.slot_3",
+     "idSoundHardware_WWise.slot_4",
+     "idSoundHardware_WWise.slot_5",
+     "idSoundHardware_WWise.slot_6",
+     "idSoundHardware_WWise.slot_7",
+     "idSoundHardware_WWise.slot_8",
+     "idSoundHardware_WWise.slot_9"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundSystemLocal.soundSystem",
+   "kind": "system",
+   "owner": "idSoundSystemLocal",
+   "name": "soundSystem",
+   "disposition": "exclude",
+   "reason": "Not a capability of its own: it is the resolver the sound-world wrap rows call through. Resolve it from the LEA at +0x24 of idSoundWorldLocal slot 52 (signature 40 53 48 83 EC 20 80 B9 B8 1F 00 00 00 48 8B D9, unique on both renderers), then system slot 7 (GetPlayingSoundWorld) for the playing world."
+  },
+  {
+   "id": "audio.AK.GetIDFromString",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "GetIDFromString",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.GetIDFromString_w",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "GetIDFromString_w",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.PostEvent",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "PostEvent",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.StopPlayingID",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "StopPlayingID",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.StopAll",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "StopAll",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetRTPCValue_name",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetRTPCValue",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_rtpc",
+    "form": "field",
+    "args": [
+     {
+      "name": "name",
+      "type": "string"
+     },
+     {
+      "name": "value",
+      "type": "number"
+     },
+     {
+      "name": "source",
+      "type": "entity|integer",
+      "optional": true
+     },
+     {
+      "name": "fade_ms",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets a Wwise real-time parameter, optionally for one source and with a fade.",
+    "note": "Extend, no new call: before the mod's first write of a name on the global scope, read the value with Query::GetRTPCValue (audio.AK.Query_GetRTPCValue) and put it back in sh_script_audio_reset. Today a global value a mod sets outlives the map.",
+    "needs": [
+     "AkSetRTPCValue",
+     "AkQueryGetRTPCValue"
+    ]
+   }
+  },
+  {
+   "id": "audio.AK.SetRTPCValue_id",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetRTPCValue_id",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetState",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetState",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_state",
+    "form": "field",
+    "args": [
+     {
+      "name": "group",
+      "type": "string|integer"
+     },
+     {
+      "name": "state",
+      "type": "string|integer"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets a Wwise state for the whole game.",
+    "note": "Extend, no new call: read the group's current state with Query::GetState before the mod's first write of that group and set it back in sh_script_audio_reset. Today the state a mod sets outlives the map.",
+    "needs": [
+     "AkSetState",
+     "AkQueryGetState"
+    ]
+   }
+  },
+  {
+   "id": "audio.AK.SetSwitch",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetSwitch",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.RegisterGameObj",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "RegisterGameObj",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.RegisterGameObj_named",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "RegisterGameObj_named",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.UnregisterGameObj",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "UnregisterGameObj",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetPosition",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetPosition",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.LoadBank",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "LoadBank",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetState_flags",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetState_flags",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetSwitch_id",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetSwitch_id",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.SetRTPC_internal",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetRTPC_internal",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.PostEvent_queue",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "PostEvent_queue",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.AK.ExecuteActionOnEvent",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "ExecuteActionOnEvent",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.event_action",
+    "form": "field",
+    "args": [
+     {
+      "name": "event",
+      "type": "string|integer",
+      "doc": "A Wwise event name or id; resolved through the mod's own bank first, as audio.post_event does."
+     },
+     {
+      "name": "action",
+      "type": "string",
+      "doc": "stop, pause, resume or break"
+     },
+     {
+      "name": "source",
+      "type": "entity|integer",
+      "optional": true,
+      "doc": "The source; the global source when left out."
+     },
+     {
+      "name": "fade_ms",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Stops, pauses, resumes or breaks every instance of one Wwise event on a source.",
+    "needs": [
+     "AkGetIDFromString",
+     "AkExecuteActionOnEvent"
+    ]
+   }
+  },
+  {
+   "id": "audio.AK.SetGameObjectAuxSendValues",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetGameObjectAuxSendValues",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_aux_sends",
+    "form": "field",
+    "args": [
+     {
+      "name": "source",
+      "type": "integer",
+      "doc": "A game object the mod registered."
+     },
+     {
+      "name": "sends",
+      "type": "table",
+      "doc": "Up to four {bus = name or id, level = 0..1} entries; empty clears them."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Routes one of the mod's sound sources into reverb buses.",
+    "needs": [
+     "AkSetGameObjectAuxSendValues"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local o = audio.register_obj(); r = audio.set_aux_sends(o, {})",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.AK.SetGameObjectOutputBusVolume",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetGameObjectOutputBusVolume",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_dry_level",
+    "form": "field",
+    "args": [
+     {
+      "name": "source",
+      "type": "integer",
+      "doc": "A game object the mod registered."
+     },
+     {
+      "name": "level",
+      "type": "number",
+      "doc": "0..1"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets the dry (direct) level of one of the mod's sound sources.",
+    "needs": [
+     "AkSetGameObjectOutputBusVolume"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local o = audio.register_obj(); r = audio.set_dry_level(o, 0.5)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.AK.SetObjectObstructionAndOcclusion",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetObjectObstructionAndOcclusion",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_occlusion",
+    "form": "field",
+    "args": [
+     {
+      "name": "source",
+      "type": "integer",
+      "doc": "A game object the mod registered."
+     },
+     {
+      "name": "obstruction",
+      "type": "number",
+      "doc": "0..1"
+     },
+     {
+      "name": "occlusion",
+      "type": "number",
+      "doc": "0..1"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets obstruction and occlusion on one of the mod's sound sources.",
+    "needs": [
+     "AkSetObjectObstructionAndOcclusion"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local o = audio.register_obj(); r = audio.set_occlusion(o, 0.3, 0.6)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.AK.SetAttenuationScalingFactor",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetAttenuationScalingFactor",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_attenuation_scale",
+    "form": "field",
+    "args": [
+     {
+      "name": "source",
+      "type": "integer",
+      "doc": "A game object the mod registered."
+     },
+     {
+      "name": "scale",
+      "type": "number",
+      "doc": "greater than 0; 1 is the authored distance"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Scales the distance one of the mod's sound sources carries.",
+    "needs": [
+     "AkSetAttenuationScalingFactor"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local o = audio.register_obj(); r = audio.set_attenuation_scale(o, 2)",
+     "expect": "r == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.AK.Query_GetRTPCValue",
+   "kind": "method",
+   "owner": "AK::SoundEngine::Query",
+   "name": "GetRTPCValue",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.get_rtpc",
+    "form": "field",
+    "args": [
+     {
+      "name": "name",
+      "type": "string|integer"
+     },
+     {
+      "name": "source",
+      "type": "entity|integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|nil",
+      "doc": "nil when the parameter has no value at that scope"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "doc": "Reads a Wwise real-time parameter, globally or on one source.",
+    "needs": [
+     "AkGetIDFromString",
+     "AkQueryGetRTPCValue"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local o = audio.register_obj(); v = audio.get_rtpc('sound_amplitude_feedback', o)",
+     "expect": "v == nil or type(v) == 'number'",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.AK.Query_GetState",
+   "kind": "method",
+   "owner": "AK::SoundEngine::Query",
+   "name": "GetState",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.get_state",
+    "form": "field",
+    "args": [
+     {
+      "name": "group",
+      "type": "string|integer"
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer",
+      "doc": "the state's id; compare with audio.id(name)"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "doc": "Reads the current state of a Wwise state group.",
+    "needs": [
+     "AkGetIDFromString",
+     "AkQueryGetState"
+    ]
+   }
+  },
+  {
+   "id": "audio.AK.PostEvent_end_callback",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "PostEvent_end_callback",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.post_event",
+    "form": "field",
+    "args": [
+     {
+      "name": "event",
+      "type": "string|integer"
+     },
+     {
+      "name": "source",
+      "type": "entity|integer",
+      "optional": true
+     },
+     {
+      "name": "on_end",
+      "type": "function",
+      "optional": true,
+      "doc": "Called with the playing id when the event finishes."
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Starts a Wwise sound event and returns its playing id.",
+    "note": "Extend, no new call: pass AK_EndOfEvent and a product callback to PostEvent; the callback runs on the Wwise thread, so it only queues the playing id and the next script tick calls on_end. CancelEventCallback (VK 0x141d27ec0 / GL 0x141d424c0) drops pending callbacks at map end.",
+    "needs": [
+     "AkPostEvent",
+     "AkCancelEventCallback"
+    ]
+   }
+  },
+  {
+   "id": "audio.AK.Init",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "Init",
+   "disposition": "exclude",
+   "reason": "Process lifecycle: run once by idSoundHardware_WWise at startup (also PreInit VK 0x141d28d20 / GL 0x141d432a0, GetDefaultInitSettings VK 0x141d283c0 / GL 0x141d429c0, GetDefaultPlatformInitSettings VK 0x141d28440 / GL 0x141d42a40); a second call would tear down every sound of the process."
+  },
+  {
+   "id": "audio.AK.RenderAudio",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "RenderAudio",
+   "disposition": "exclude",
+   "reason": "The engine calls it once per frame (idSoundHardware_WWise slot 3); an extra call from a mod changes nothing a mod can hear."
+  },
+  {
+   "id": "audio.AK.Suspend",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "Suspend",
+   "disposition": "exclude",
+   "reason": "Device-wide (WakeupFromSuspend VK 0x141d2a430 / GL 0x141d449b0): pausing all sound would stop every map's and the menus' audio, not the calling mod's."
+  },
+  {
+   "id": "audio.AK.ClearBanks",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "ClearBanks",
+   "disposition": "exclude",
+   "reason": "Unloads DOOM's own banks with the mod's; stock content would go silent."
+  },
+  {
+   "id": "audio.AK.LoadBank_async",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "LoadBank_async",
+   "disposition": "exclude",
+   "reason": "The engine streams its own banks with it; a mod's own bank is loaded for it in memory by the product (Rule S, audio.AK.LoadBank), so a raw bank load from a script would bypass the per-mod salt and the sandbox's file rule."
+  },
+  {
+   "id": "audio.AK.UnloadBank",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "UnloadBank",
+   "disposition": "exclude",
+   "reason": "Unloading a stock bank silences stock content for the rest of the session; the product unloads only its own."
+  },
+  {
+   "id": "audio.AK.PrepareBank",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "PrepareBank",
+   "disposition": "exclude",
+   "reason": "Engine-wide media management (PrepareBank by id VK 0x141d292a0 / GL 0x141d43820); no per-mod effect a script could own."
+  },
+  {
+   "id": "audio.AK.RegisterPlugins",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "RegisterPlugins",
+   "disposition": "exclude",
+   "reason": "Startup-only registration (also VK 0x141d294d0, 0x141d294e0 / GL 0x141d43a50, 0x141d43a60) of the plugins compiled into the game; nothing can be added at run time."
+  },
+  {
+   "id": "audio.AK.RegisterGlobalCallback",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "RegisterGlobalCallback",
+   "disposition": "exclude",
+   "reason": "Runs on the audio thread for the process; a mod callback there would outlive the map and could not call Lua safely."
+  },
+  {
+   "id": "audio.AK.SetListenerPosition",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetListenerPosition",
+   "disposition": "exclude",
+   "reason": "The engine re-places the listener from the render view every frame (idSoundWorldLocal slot 34, PlaceListener), so a mod's write is overwritten at once; a mod moves the ears by moving the view through the camera lane."
+  },
+  {
+   "id": "audio.AK.SetPanningRule",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetPanningRule",
+   "disposition": "exclude",
+   "reason": "The player's own output device setting, not per map."
+  },
+  {
+   "id": "audio.AK.SetVolumeThreshold",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "SetVolumeThreshold",
+   "disposition": "exclude",
+   "reason": "Process-wide budgets (real setter VK 0x141d29ca0 / GL 0x141d44220, voice limit VK 0x141d298d0 / GL 0x141d43e50) that change every sound of every map."
+  },
+  {
+   "id": "audio.AK.OutputDevice",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "OutputDevice",
+   "disposition": "exclude",
+   "reason": "Device information only; reading the player's hardware is outside the sandbox."
+  },
+  {
+   "id": "audio.AK.CancelEventCallback",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "name": "CancelEventCallback",
+   "disposition": "exclude",
+   "reason": "The engine's own callback bookkeeping. The only mod use, cancelling its own end-of-sound callbacks, is inside audio.AK.PostEvent_end_callback and needs no script call."
+  },
+  {
+   "id": "audio.AK.managers",
+   "kind": "system",
+   "owner": "AK",
+   "name": "managers",
+   "disposition": "exclude",
+   "reason": "Startup configuration of the process (memory manager VK 0x141d00320-0x141d009d0, music engine VK 0x141d03a40 / 0x141d03ad0, stream manager VK 0x141db6c30-0x141db8370, all called from the device Init slot); pool sizes come from s_ cvars read once at startup."
+  },
+  {
+   "id": "audio.AK.not_linked",
+   "kind": "system",
+   "owner": "AK::SoundEngine",
+   "name": "not_linked",
+   "disposition": "exclude",
+   "reason": "Not linked into this build. Every Wwise API call that changes playback queues a message through one allocator (VK 0x141d60b30 / GL 0x141d7b130); it has exactly 24 references on each renderer: 23 call sites (the 18 linked public functions above, two bank requests of message type 0x18 and three engine-internal messages of types 0x0, 0x30 and 0x31) and one data reference. None builds a trigger or seek message. The public functions are laid out in name order and none of these names has a body in its place. Stingers are approximated by posting a one-shot event from the mod's own bank on a music beat; seeking by restarting the event."
+  },
+  {
+   "id": "audio.AK.block",
+   "kind": "method",
+   "owner": "AK::SoundEngine",
+   "disposition": "exclude",
+   "reason": "Internal Wwise helpers called only from inside the library (their callers, per renderer, are in the akx-* evidence). Every public entry point the engine or the product uses has its own row (except).",
+   "set": {
+    "selector": "Wwise SoundEngine functions of both renderers: rowed functions paired, the rest one member per renderer and address",
+    "count": 220,
+    "members": [
+     "AK::SoundEngine.thunk_FUN_141d2a430",
+     "AK::SoundEngine.thunk_FUN_141d27ee0",
+     "AK::SoundEngine.FUN_141d26060",
+     "AK::SoundEngine.FUN_141d260c0",
+     "AK::SoundEngine.FUN_141d260f0",
+     "AK::SoundEngine.FUN_141d26190",
+     "AK::SoundEngine.FUN_141d261a0",
+     "AK::SoundEngine.FUN_141d262a0",
+     "AK::SoundEngine.FUN_141d263c0",
+     "AK::SoundEngine.FUN_141d265b0",
+     "AK::SoundEngine.FUN_141d26730",
+     "AK::SoundEngine.FUN_141d26760",
+     "AK::SoundEngine.FUN_141d267a0",
+     "AK::SoundEngine.FUN_141d267d0",
+     "AK::SoundEngine.FUN_141d268d0",
+     "AK::SoundEngine.FUN_141d26920",
+     "AK::SoundEngine.FUN_141d269f0",
+     "AK::SoundEngine.FUN_141d26aa0",
+     "AK::SoundEngine.FUN_141d26b20",
+     "AK::SoundEngine.FUN_141d26c00",
+     "AK::SoundEngine.FUN_141d26c70",
+     "AK::SoundEngine.FUN_141d26d70",
+     "AK::SoundEngine.FUN_141d26de0",
+     "AK::SoundEngine.FUN_141d26e10",
+     "AK::SoundEngine.FUN_141d26ed0",
+     "AK::SoundEngine.FUN_141d26f50",
+     "AK::SoundEngine.FUN_141d27060",
+     "AK::SoundEngine.FUN_141d27120",
+     "AK::SoundEngine.FUN_141d271a0",
+     "AK::SoundEngine.FUN_141d27260",
+     "AK::SoundEngine.FUN_141d27360",
+     "AK::SoundEngine.FUN_141d27390",
+     "AK::SoundEngine.FUN_141d273f0",
+     "AK::SoundEngine.FUN_141d27420",
+     "AK::SoundEngine.FUN_141d27490",
+     "AK::SoundEngine.FUN_141d27550",
+     "AK::SoundEngine.FUN_141d275b0",
+     "AK::SoundEngine.FUN_141d275e0",
+     "AK::SoundEngine.FUN_141d27700",
+     "AK::SoundEngine.FUN_141d27880",
+     "AK::SoundEngine.FUN_141d27960",
+     "AK::SoundEngine.FUN_141d27b60",
+     "AK::SoundEngine.FUN_141d27c70",
+     "AK::SoundEngine.FUN_141d27cb0",
+     "AK::SoundEngine.FUN_141d27ce0",
+     "AK::SoundEngine.FUN_141d27d90",
+     "AK::SoundEngine.FUN_141d27dd0",
+     "AK::SoundEngine.FUN_141d27de0",
+     "AK::SoundEngine.FUN_141d27df0",
+     "AK::SoundEngine.FUN_141d27ea0",
+     "AK::SoundEngine.FUN_141d27fb0",
+     "AK::SoundEngine.FUN_141d28060",
+     "AK::SoundEngine.FUN_141d28270",
+     "AK::SoundEngine.FUN_141d28330",
+     "AK::SoundEngine.FUN_141d283c0",
+     "AK::SoundEngine.thunk_FUN_141d2ae80",
+     "AK::SoundEngine.FUN_141d286b0",
+     "AK::SoundEngine.FUN_141d288f0",
+     "AK::SoundEngine.FUN_141d28970",
+     "AK::SoundEngine.FUN_141d28d20",
+     "AK::SoundEngine.FUN_141d292a0",
+     "AK::SoundEngine.thunk_FUN_141d623c0",
+     "AK::SoundEngine.thunk_FUN_141d62490",
+     "AK::SoundEngine.FUN_141d294f0",
+     "AK::SoundEngine.FUN_141d29550",
+     "AK::SoundEngine.FUN_141d29640",
+     "AK::SoundEngine.FUN_141d298d0",
+     "AK::SoundEngine.FUN_141d29ca0",
+     "AK::SoundEngine.FUN_141d29e70",
+     "AK::SoundEngine.FUN_141d2a430",
+     "AK::SoundEngine.FUN_141d2a510",
+     "AK::SoundEngine.FUN_141d2a5b0",
+     "AK::SoundEngine.FUN_141d2a640",
+     "AK::SoundEngine.FUN_141d2a6d0",
+     "AK::SoundEngine.FUN_141d2a780",
+     "AK::SoundEngine.FUN_141d2a820",
+     "AK::SoundEngine.FUN_141d2a8e0",
+     "AK::SoundEngine.FUN_141d2a9a0",
+     "AK::SoundEngine.FUN_141d2aa60",
+     "AK::SoundEngine.FUN_141d2ab40",
+     "AK::SoundEngine.FUN_141d2ada0",
+     "AK::SoundEngine.FUN_141d2ae40",
+     "AK::SoundEngine.FUN_141d2ae70",
+     "AK::SoundEngine.FUN_141d2ae80",
+     "AK::SoundEngine.FUN_141d2af00",
+     "AK::SoundEngine.FUN_141d2af70",
+     "AK::SoundEngine.FUN_141d2afd0",
+     "AK::SoundEngine.FUN_141d2b080",
+     "AK::SoundEngine.FUN_141d2b110",
+     "AK::SoundEngine.FUN_141d2b120",
+     "AK::SoundEngine.FUN_141d2b210",
+     "AK::SoundEngine.FUN_141d2b260",
+     "AK::SoundEngine.FUN_141d2b2c0",
+     "AK::SoundEngine.FUN_141d2b3e0",
+     "AK::SoundEngine.FUN_141d2b450",
+     "AK::SoundEngine.FUN_141d2b480",
+     "AK::SoundEngine.FUN_141d2b500",
+     "AK::SoundEngine.FUN_141d2b740",
+     "AK::SoundEngine.FUN_141d2b7d0",
+     "AK::SoundEngine.FUN_141d2b8c0",
+     "AK::SoundEngine.FUN_141d2b980",
+     "AK::SoundEngine.FUN_141d2ba60",
+     "AK::SoundEngine.FUN_141d2bad0",
+     "AK::SoundEngine.FUN_141d2bae0",
+     "AK::SoundEngine.FUN_141d2bc20",
+     "AK::SoundEngine.FUN_141d2bd50",
+     "AK::SoundEngine.FUN_141d2bda0",
+     "AK::SoundEngine.FUN_141d2be50",
+     "AK::SoundEngine.FUN_141d2bea0",
+     "AK::SoundEngine.FUN_141d2bf30",
+     "AK::SoundEngine.thunk_FUN_141d449b0",
+     "AK::SoundEngine.thunk_FUN_141d424e0",
+     "AK::SoundEngine.FUN_141d40060",
+     "AK::SoundEngine.FUN_141d402e0",
+     "AK::SoundEngine.FUN_141d40310",
+     "AK::SoundEngine.FUN_141d40350",
+     "AK::SoundEngine.FUN_141d40380",
+     "AK::SoundEngine.FUN_141d40420",
+     "AK::SoundEngine.FUN_141d40510",
+     "AK::SoundEngine.FUN_141d40560",
+     "AK::SoundEngine.FUN_141d405d0",
+     "AK::SoundEngine.FUN_141d40630",
+     "AK::SoundEngine.FUN_141d40660",
+     "AK::SoundEngine.FUN_141d40700",
+     "AK::SoundEngine.FUN_141d40710",
+     "AK::SoundEngine.FUN_141d40810",
+     "AK::SoundEngine.FUN_141d40930",
+     "AK::SoundEngine.FUN_141d40b20",
+     "AK::SoundEngine.FUN_141d40ca0",
+     "AK::SoundEngine.FUN_141d40cd0",
+     "AK::SoundEngine.FUN_141d40d10",
+     "AK::SoundEngine.FUN_141d40d40",
+     "AK::SoundEngine.FUN_141d40e40",
+     "AK::SoundEngine.FUN_141d40e90",
+     "AK::SoundEngine.FUN_141d40f60",
+     "AK::SoundEngine.FUN_141d41010",
+     "AK::SoundEngine.FUN_141d41090",
+     "AK::SoundEngine.FUN_141d41170",
+     "AK::SoundEngine.FUN_141d411e0",
+     "AK::SoundEngine.FUN_141d412e0",
+     "AK::SoundEngine.FUN_141d41350",
+     "AK::SoundEngine.FUN_141d41380",
+     "AK::SoundEngine.FUN_141d41440",
+     "AK::SoundEngine.FUN_141d414c0",
+     "AK::SoundEngine.FUN_141d415d0",
+     "AK::SoundEngine.FUN_141d41690",
+     "AK::SoundEngine.FUN_141d41710",
+     "AK::SoundEngine.FUN_141d417d0",
+     "AK::SoundEngine.FUN_141d418d0",
+     "AK::SoundEngine.FUN_141d41900",
+     "AK::SoundEngine.FUN_141d41960",
+     "AK::SoundEngine.FUN_141d41990",
+     "AK::SoundEngine.FUN_141d41a00",
+     "AK::SoundEngine.FUN_141d41ac0",
+     "AK::SoundEngine.FUN_141d41b20",
+     "AK::SoundEngine.FUN_141d41b60",
+     "AK::SoundEngine.FUN_141d41b90",
+     "AK::SoundEngine.FUN_141d41bc0",
+     "AK::SoundEngine.FUN_141d41d00",
+     "AK::SoundEngine.FUN_141d41f20",
+     "AK::SoundEngine.FUN_141d42040",
+     "AK::SoundEngine.FUN_141d42240",
+     "AK::SoundEngine.FUN_141d42350",
+     "AK::SoundEngine.FUN_141d42390",
+     "AK::SoundEngine.FUN_141d42440",
+     "AK::SoundEngine.FUN_141d42480",
+     "AK::SoundEngine.FUN_141d42490",
+     "AK::SoundEngine.FUN_141d424a0",
+     "AK::SoundEngine.FUN_141d425b0",
+     "AK::SoundEngine.FUN_141d42660",
+     "AK::SoundEngine.FUN_141d42870",
+     "AK::SoundEngine.FUN_141d42930",
+     "AK::SoundEngine.FUN_141d429c0",
+     "AK::SoundEngine.thunk_FUN_141d45400",
+     "AK::SoundEngine.FUN_141d42e70",
+     "AK::SoundEngine.FUN_141d42ef0",
+     "AK::SoundEngine.FUN_141d432a0",
+     "AK::SoundEngine.FUN_141d43820",
+     "AK::SoundEngine.thunk_FUN_141d7c9f0",
+     "AK::SoundEngine.thunk_FUN_141d7cac0",
+     "AK::SoundEngine.FUN_141d43a70",
+     "AK::SoundEngine.FUN_141d43ad0",
+     "AK::SoundEngine.FUN_141d43bc0",
+     "AK::SoundEngine.FUN_141d43e50",
+     "AK::SoundEngine.FUN_141d44220",
+     "AK::SoundEngine.FUN_141d443f0",
+     "AK::SoundEngine.FUN_141d449b0",
+     "AK::SoundEngine.FUN_141d44a90",
+     "AK::SoundEngine.FUN_141d44b30",
+     "AK::SoundEngine.FUN_141d44bc0",
+     "AK::SoundEngine.FUN_141d44c50",
+     "AK::SoundEngine.FUN_141d44d00",
+     "AK::SoundEngine.FUN_141d44da0",
+     "AK::SoundEngine.FUN_141d44e60",
+     "AK::SoundEngine.FUN_141d44f20",
+     "AK::SoundEngine.FUN_141d44fe0",
+     "AK::SoundEngine.FUN_141d450c0",
+     "AK::SoundEngine.FUN_141d45320",
+     "AK::SoundEngine.FUN_141d453c0",
+     "AK::SoundEngine.FUN_141d453f0",
+     "AK::SoundEngine.FUN_141d45400",
+     "AK::SoundEngine.FUN_141d45480",
+     "AK::SoundEngine.FUN_141d454f0",
+     "AK::SoundEngine.FUN_141d45550",
+     "AK::SoundEngine.FUN_141d45600",
+     "AK::SoundEngine.FUN_141d45690",
+     "AK::SoundEngine.FUN_141d456a0",
+     "AK::SoundEngine.FUN_141d45790",
+     "AK::SoundEngine.FUN_141d457e0",
+     "AK::SoundEngine.FUN_141d45840",
+     "AK::SoundEngine.FUN_141d45960",
+     "AK::SoundEngine.FUN_141d459d0",
+     "AK::SoundEngine.FUN_141d45a00",
+     "AK::SoundEngine.FUN_141d45a80",
+     "AK::SoundEngine.FUN_141d45cc0",
+     "AK::SoundEngine.FUN_141d45d50",
+     "AK::SoundEngine.FUN_141d45e40",
+     "AK::SoundEngine.FUN_141d45f00",
+     "AK::SoundEngine.FUN_141d45fe0",
+     "AK::SoundEngine.thunk_FUN_141d764d0"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundWorldLocal.StartSoundParms",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_7",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.play_at",
+    "form": "field",
+    "args": [
+     {
+      "name": "sound",
+      "type": "string|game_name",
+      "doc": "A sound decl of this mod, or native(name) for one of DOOM's."
+     },
+     {
+      "name": "position",
+      "type": "vec3"
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "volume (dB), pitch, min_distance, max_distance, fade_in, looping"
+     }
+    ],
+    "returns": [
+     {
+      "type": "sound|nil",
+      "doc": "A handle with stop, set_volume, set_pitch, set_position, is_playing, amplitude and is_audible; nil when nothing started."
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Plays a sound decl at a world position and returns a handle to it.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.stop",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_18",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.stop",
+    "form": "method",
+    "on": "sound",
+    "args": [
+     {
+      "name": "fade_ms",
+      "type": "integer",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Stops the sound, fading out over fade_ms.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.set_volume",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_12",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.set_volume",
+    "form": "method",
+    "on": "sound",
+    "args": [
+     {
+      "name": "db",
+      "type": "number"
+     },
+     {
+      "name": "seconds",
+      "type": "number",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Fades the sound's volume to db over seconds.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.set_pitch",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_13",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.set_pitch",
+    "form": "method",
+    "on": "sound",
+    "args": [
+     {
+      "name": "semitones",
+      "type": "number"
+     },
+     {
+      "name": "seconds",
+      "type": "number",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Fades the sound's pitch over seconds.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.set_position",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_11",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.set_position",
+    "form": "method",
+    "on": "sound",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Moves the sound.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.is_playing",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_15",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.is_playing",
+    "form": "method",
+    "on": "sound",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "True while the sound plays (slot 14 tests the handle, slot 15 its play state).",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.amplitude",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_22",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.amplitude",
+    "form": "method",
+    "on": "sound",
+    "args": [],
+    "returns": [
+     {
+      "type": "number"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "The sound's current amplitude (the sound_amplitude_feedback parameter).",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.sound.is_audible",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_39",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "sound.is_audible",
+    "form": "method",
+    "on": "sound",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "True when the sound's area is audible from the listener's area.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundWorldLocal.SetAreaEnvironment",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_36",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_area_environment",
+    "form": "field",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3",
+      "doc": "Any point in the sound area to change."
+     },
+     {
+      "name": "environment",
+      "type": "string",
+      "doc": "A Wwise environment (aux bus) name, as soundEnvironment_t.soundBus holds."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "dry (0..1), aux (0..1), transition (seconds), override_listener (boolean)"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets the reverb environment of the sound area that contains a point.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundWorldLocal.SetDoorState",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_42",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.set_portal_openness",
+    "form": "field",
+    "args": [
+     {
+      "name": "door",
+      "type": "entity|integer",
+      "doc": "An idSoundDoor entity (its doorNum) or a portal number."
+     },
+     {
+      "name": "openness",
+      "type": "number",
+      "doc": "0 closed .. 1 open"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Sets how far a sound portal is open.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.idSoundWorldLocal.OccludedDistance",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_43",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.occluded_distance",
+    "form": "field",
+    "args": [
+     {
+      "name": "position",
+      "type": "vec3"
+     },
+     {
+      "name": "callback",
+      "type": "function",
+      "doc": "Called with the distance, or -1 when there is no path."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "false when a query is already pending"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Asks for the sound-path distance from a point to the listener; the answer arrives in a later frame.",
+    "needs": [
+     "SoundWorldGetSoundTime"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local p = first('player'); r = audio.occluded_distance(p:position(), function(d) got = d end)",
+     "expect": "r == true",
+     "frames": 10
+    }
+   }
+  },
+  {
+   "id": "audio.idSoundWorldLocal.PlaceListener",
+   "kind": "method",
+   "owner": "idSoundWorldLocal",
+   "name": "slot_34",
+   "disposition": "exclude",
+   "reason": "The engine calls it every frame from the render view; a mod's placement would be overwritten the same frame. A mod changes what the player hears by moving the view (camera lane) or with s_forceListener / s_lockListener (cvar rows)."
+  },
+  {
+   "id": "audio.idSoundSystemLocal.FindEventData",
+   "kind": "method",
+   "owner": "idSoundSystemLocal",
+   "name": "slot_21",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.event_info",
+    "form": "field",
+    "args": [
+     {
+      "name": "event",
+      "type": "string|integer"
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "looping, is_2d, is_sfx, streaming, bus, attenuation, min_duration, max_duration, max_attenuation, priority, limit"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "doc": "Describes a Wwise event from the game's event table.",
+    "needs": [
+     "SoundSystemFindEventData",
+     "SoundWorldGetSoundTime"
+    ]
+   }
+  },
+  {
+   "id": "audio.idEntity.StartSoundShader",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "StartSoundShader",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "entity_sound",
+    "form": "hook",
+    "args": [
+     {
+      "name": "key",
+      "type": "string|entity",
+      "doc": "A name of the mod's choosing, or one entity to watch only that entity."
+     },
+     {
+      "name": "fn",
+      "type": "function",
+      "doc": "Called with (entity, sound, channel); false silences the sound, a sound decl replaces it, nil or true leaves it."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "priority, class, def (R-architecture 4.2)"
+     }
+    ],
+    "returns": [],
+    "realm": "client",
+    "teardown": "hooks",
+    "doc": "Calls a function each time an entity starts a sound, which can silence or replace it.",
+    "site": {
+     "site": "entity_sound",
+     "kind": "inline",
+     "class": "idEntity",
+     "slot": 93,
+     "address": {
+      "vk": "0x14082c580",
+      "gl": "0x14082b740"
+     },
+     "args": [
+      {
+       "name": "entity",
+       "type": "entity"
+      },
+      {
+       "name": "sound",
+       "type": "decl:sound"
+      },
+      {
+       "name": "channel",
+       "type": "enum:soundChannel_t"
+      }
+     ],
+     "bypass_audit": {
+      "vk": [
+       "idWeapon slot 93 is the empty _guard_check_icall stub (VK 0x141382e50): weapon sounds never reach the base (weapon lane)",
+       "idAI2 slot 93 (VK 0x1403dfc10) queues off-thread calls and replays them through the vtable on the game thread (drain VK 0x1403d6750), where it calls the base: seen"
+      ],
+      "gl": [
+       "idWeapon slot 93 is the empty stub (GL 0x1414f9900): weapon sounds never reach the base",
+       "idAI2 slot 93 (GL 0x1403df110) and its drain (GL 0x1403d5c70) reach the base on the game thread: seen"
+      ],
+      "evidence": ".local/shared-ghidra/engine-api-complete/audio/startsound-base-both.json; .local/shared-ghidra/engine-api-complete/audio/ai2-startsound-both.json; .local/shared-ghidra/engine-api-complete/audio/ai2-soundqueue-drain.json; .local/shared-ghidra/engine-api-complete/audio/vt-idWeapon.json"
+     },
+     "hook": {
+      "name": "entity_sound",
+      "compose": "filter",
+      "realm": "client",
+      "doc": "Runs when an entity starts a sound decl on a channel; false silences it and a sound decl replaces it."
+     }
+    },
+    "needs": [
+     "EntityStartSoundShader"
+    ],
+    "compose": "filter"
+   }
+  },
+  {
+   "id": "audio.idClientGameMsg_PlayAISound.message",
+   "kind": "message",
+   "owner": "idClientGameMsg_PlayAISound",
+   "name": "RELIABLE_CLIENTGAMEMSG_PLAY_AI_SOUND",
+   "disposition": "wrap",
+   "route": {
+    "module": "net",
+    "name": "net.play_ai_sound",
+    "form": "field",
+    "args": [
+     {
+      "name": "target",
+      "type": "player|integer|string|nil",
+      "doc": "Recipient, as net.play_sound takes it."
+     },
+     {
+      "name": "ai",
+      "type": "entity"
+     },
+     {
+      "name": "sound",
+      "type": "string|game_name",
+      "doc": "A sound decl."
+     },
+     {
+      "name": "channel",
+      "type": "string",
+      "optional": true,
+      "doc": "any, voice, body, weapon or item"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "net",
+    "doc": "Sends stock message 0x63 (PlayAISound) so the target players hear a sound decl on an AI."
+   }
+  },
+  {
+   "id": "audio.idClientGameMsg_UpdateSnapSound.message",
+   "kind": "message",
+   "owner": "idClientGameMsg_UpdateSnapSound",
+   "name": "idClientGameMsg_UpdateSnapSound",
+   "disposition": "exclude",
+   "reason": "Clients cannot receive it: the client message factory has no case for it, so a client never builds one. The host's sender (VK FUN_140a07030, from VK FUN_1409e30f0) runs, but its Process (VK 0x140b34660 / GL 0x140b33d00, posts notice_UpdateSnapSpeaker) is reachable only on the host. Update a speaker on every machine by running notice_UpdateSnapSpeaker on each (game lane, game.events.notices) or with the SnapMap Update Sound node."
+  },
+  {
+   "id": "audio.event.isPlayingSound",
+   "kind": "event",
+   "owner": "idEventDef",
+   "name": "isPlayingSound",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "isPlayingSound",
+    "policy": {
+     "call": "run",
+     "observe": false,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "local playing = e:run_event(\"isPlayingSound\")"
+   }
+  },
+  {
+   "id": "audio.event.setSoundShader",
+   "kind": "event",
+   "owner": "idEventDef",
+   "name": "setSoundShader",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "setSoundShader",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"setSoundShader\", decl(\"sound\", \"my_loop\"))"
+   }
+  },
+  {
+   "id": "audio.node.snapmaps.audio.2d_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/2d_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.3d_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/3d_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.campaign_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/campaign_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.demonic_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/demonic_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.facility_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/facility_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.music_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Music",
+   "name": "snapmaps/audio/music_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.origin_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/origin_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.roomtone_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/roomtone_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.audio.vega_speaker",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Speaker",
+   "name": "snapmaps/audio/vega_speaker",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.audio.play",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_PlaySpeaker",
+   "name": "snapmaps/action/audio/play",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.audio.stop",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_StopSpeaker",
+   "name": "snapmaps/action/audio/stop",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.audio.update",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_UpdateSpeaker",
+   "name": "snapmaps/action/audio/update",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.audio.play_music",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_PlayMusic",
+   "name": "snapmaps/action/audio/play_music",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.audio.stop_music",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_StopMusic",
+   "name": "snapmaps/action/audio/stop_music",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.action.callout.play",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapAction_PlayCallout",
+   "name": "snapmaps/action/callout/play",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.callout.callout",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapGameEntity_Callout",
+   "name": "snapmaps/callout/callout",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.listener.audio.finished",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapListener_Simple",
+   "name": "snapmaps/listener/audio/finished",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.listener.callout.finished",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapListener_Simple",
+   "name": "snapmaps/listener/callout/finished",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.listener.player.intensity_changed",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapListener_IntensityChanged",
+   "name": "snapmaps/listener/player/intensity_changed",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.node.snapmaps.listener.team.intensity_changed",
+   "kind": "snapmap_node",
+   "owner": "idSnapMapListener_IntensityChanged",
+   "name": "snapmaps/listener/team/intensity_changed",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.product.mixer",
+   "kind": "system",
+   "owner": "AkAudioInput",
+   "name": "mixer",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.product.speech",
+   "kind": "system",
+   "owner": "AkAudioInput",
+   "name": "speech",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.product.rule_s_banks",
+   "kind": "system",
+   "owner": "AK::SoundEngine",
+   "name": "LoadBank_memory",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.product.play_pcm",
+   "kind": "system",
+   "owner": "AkAudioInput",
+   "name": "play_pcm",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.play_pcm",
+    "form": "field",
+    "args": [
+     {
+      "name": "samples",
+      "type": "table|string",
+      "doc": "Mono samples -1..1 as a table, or 16-bit little-endian PCM bytes."
+     },
+     {
+      "name": "rate",
+      "type": "integer",
+      "doc": "Sample rate in Hz (8000..48000)."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true,
+      "doc": "volume, pitch, loop, position, entity, min_dist, max_dist"
+     }
+    ],
+    "returns": [
+     {
+      "type": "integer",
+      "doc": "a voice id, as audio.play_wav returns"
+     }
+    ],
+    "realm": "client",
+    "teardown": "audio",
+    "doc": "Plays generated samples through the software mixer.",
+    "needs": [
+     "AkAudioInputExecCall"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "v = audio.play_pcm({0, 0.5, 0, -0.5}, 8000, {loop = true}); p = audio.is_voice_playing(v)",
+     "expect": "type(v) == 'number' and p == true",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.product.voice_state",
+   "kind": "system",
+   "owner": "AkAudioInput",
+   "name": "voice_state",
+   "disposition": "wrap",
+   "route": {
+    "module": "audio",
+    "name": "audio.voice_state",
+    "form": "field",
+    "args": [
+     {
+      "name": "voice_id",
+      "type": "integer"
+     },
+     {
+      "name": "seek",
+      "type": "number",
+      "optional": true,
+      "doc": "Seconds to jump to."
+     }
+    ],
+    "returns": [
+     {
+      "type": "table|nil",
+      "doc": "playing, time, length, level (0..1 peak of the last mixed block)"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "doc": "Reads a mixer voice's time, length and level, optionally seeking first.",
+    "needs": [
+     "AkAudioInputExecCall"
+    ],
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "local v = audio.play_pcm({0, 0.5, 0, -0.5}, 8000, {loop = true}); s = audio.voice_state(v)",
+     "expect": "s ~= nil and s.length > 0",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "audio.system.ui_sound",
+   "kind": "system",
+   "owner": "AK::SoundEngine",
+   "name": "ui_sound",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "audio.fields.entity_settings",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.entity_settings.json",
+    "policy": {
+     "access": "write",
+     "realm": "server"
+    },
+    "example": "s = entity.spawn(native(\"speaker\"), pos); s:set(\"wait\", 2.5)"
+   },
+   "set": {
+    "selector": "entity_settings",
+    "count": 32,
+    "members": [
+     "idAlignedEntity_loopingSound_t.shader",
+     "idSoundDoor.closeTime",
+     "idSoundDoor.distanceAdd",
+     "idSoundDoor.openTime",
+     "idSoundDoor.startOpen",
+     "idSoundEnvironment.auxSendLevel",
+     "idSoundEnvironment.dryGainLevel",
+     "idSoundEnvironment.environment",
+     "idSoundEnvironment.gunEnvironment",
+     "idSoundEnvironment.overrideListener",
+     "idSoundEnvironment.transitionTime",
+     "idSpeaker.bounds",
+     "idSpeaker.isVega",
+     "idSpeaker.offset",
+     "idSpeaker.parms",
+     "idSpeaker.random",
+     "idSpeaker.restoreOnChckPt",
+     "idSpeaker.soundShader",
+     "idSpeaker.toggleOnTrigger",
+     "idSpeaker.voiceCommunication",
+     "idSpeaker.voiceOver",
+     "idSpeaker.voiceOverTalkerName",
+     "idSpeaker.wait",
+     "idSpeaker.waitForTrigger",
+     "idSpeaker_voiceCommInfo_t.enable",
+     "idSpeaker_voiceCommInfo_t.face",
+     "idSpeaker_voiceCommInfo_t.person",
+     "idSpeaker_voiceCommInfo_t.skipIntro",
+     "voiceCommunicationInfo_t.face",
+     "voiceCommunicationInfo_t.personCommunicating",
+     "voiceCommunicationInfo_t.skipIncommingTransmission",
+     "voiceCommunicationInfo_t.voSoundToPlay"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.runtime_state",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.runtime_state.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local open = door:get(\"isOpen\")"
+   },
+   "set": {
+    "selector": "runtime_state",
+    "count": 8,
+    "members": [
+     "idAlignedEntity_loopingSound_t.aliasHandle",
+     "idSoundDoor.doorNum",
+     "idSoundDoor.isOpen",
+     "idSoundDoor.lerp",
+     "idSpeaker.speakerIsOn",
+     "idSpeaker.timerOn",
+     "voiceCommunicationInfo_t.soundHandle",
+     "voiceCommunicationInfo_t.soundSpeaker"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.shared_settings",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.shared_settings.json",
+    "policy": {
+     "access": "write_restore",
+     "realm": "server"
+    },
+    "example": "decl(\"sound\", \"my_hit\"):set(\"parms.maxDistance\", 1200)"
+   },
+   "set": {
+    "selector": "shared_settings",
+    "count": 53,
+    "members": [
+     "chainsawAtRpmSound_t.engineRPM",
+     "chainsawAtRpmSound_t.sound",
+     "idDeclActorModifier_ActorModifierSounds_t.activeSound",
+     "idDeclActorModifier_ActorModifierSounds_t.almostDoneSound",
+     "idDeclActorModifier_ActorModifierSounds_t.attackSound",
+     "idDeclActorModifier_ActorModifierSounds_t.startSound",
+     "idDeclActorModifier_ActorModifierSounds_t.stopSound",
+     "idDeclCameraTrigger_idTrigSounds.sound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.bronzeRatingNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.bronzeRelicBonusNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.extraLifeNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.goldRatingNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.goldRelicBonusNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.passFriendNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.personalBestNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.silverRatingNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.silverRelicBonusNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.slayerRatingNotificationSound",
+     "idDeclCombatEncounterScoring_arcadeUISounds_t.badgeDisplayFlourish",
+     "idDeclCombatEncounterScoring_arcadeUISounds_t.levelCompleteFlourish",
+     "idDeclCombatEncounterScoring_arcadeUISounds_t.medals_slayermedalIntroAnim",
+     "idDeclCombatEncounterScoring_arcadeUISounds_t.personalBestScorePop",
+     "idDeclCombatEncounterScoring_arcadeUISounds_t.scoreBreakdoundFlourish",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.arcadeEndLevelStatSound",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.finishLineCrossedSound",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.levelDecrementSounds",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.levelIncrementSounds",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreDecrementSound",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreIncreaseTick",
+     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreIncrementSound",
+     "soundReverbI3DL2_t.DecayHFTime",
+     "soundReverbI3DL2_t.DecayTime",
+     "soundReverbI3DL2_t.Density",
+     "soundReverbI3DL2_t.Diffusion",
+     "soundReverbI3DL2_t.DryGain",
+     "soundReverbI3DL2_t.HFReference",
+     "soundReverbI3DL2_t.ReflectionsDelay",
+     "soundReverbI3DL2_t.ReflectionsGain",
+     "soundReverbI3DL2_t.ReverbDelay",
+     "soundReverbI3DL2_t.ReverbGain",
+     "soundReverbI3DL2_t.RoomGain",
+     "soundReverbI3DL2_t.RoomHFGain",
+     "soundShaderParms_t.delay",
+     "soundShaderParms_t.fadeIn",
+     "soundShaderParms_t.fadeOut",
+     "soundShaderParms_t.maxDistance",
+     "soundShaderParms_t.minDistance",
+     "soundShaderParms_t.noVirtualize",
+     "soundShaderParms_t.pitch",
+     "soundShaderParms_t.soundShaderFlags",
+     "soundShaderParms_t.volume",
+     "soundShaderTablePair_t.soundShader",
+     "soundShaderTablePair_t.table"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.decl_settings",
+   "kind": "decl_field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "decl",
+    "exists": true,
+    "table": "decl_fields",
+    "key": "set:ledger/sets/audio.fields.decl_settings.json",
+    "policy": {
+     "access": "write_restore",
+     "realm": "server"
+    },
+    "example": "decl(\"sound\", \"my_hit\"):set(\"firstPersonSound\", decl(\"sound\", \"my_hit_1p\"))"
+   },
+   "set": {
+    "selector": "decl_settings",
+    "count": 48,
+    "members": [
+     "audioLog.codexEntry",
+     "audioLog.sound",
+     "audioLogStory.logs",
+     "audioLogStory.storyName",
+     "impactSounds.armorSound",
+     "impactSounds.ashSound",
+     "impactSounds.asphaltSound",
+     "impactSounds.bloodPoolSound",
+     "impactSounds.cardboardSound",
+     "impactSounds.concreteSound",
+     "impactSounds.defaultSound",
+     "impactSounds.dirtSound",
+     "impactSounds.fabricSound",
+     "impactSounds.fireSound",
+     "impactSounds.fleshPlayerSound",
+     "impactSounds.fleshSound",
+     "impactSounds.foliageSound",
+     "impactSounds.forceFieldSound",
+     "impactSounds.glassSound",
+     "impactSounds.hollowMetalSound",
+     "impactSounds.impNestSound",
+     "impactSounds.linoleumSound",
+     "impactSounds.liquidSound",
+     "impactSounds.mancubusArmorSound",
+     "impactSounds.mancubusFleshSound",
+     "impactSounds.metalSound",
+     "impactSounds.mutantFleshSound",
+     "impactSounds.pinkyArmorSound",
+     "impactSounds.pinkyFleshSound",
+     "impactSounds.plasticSound",
+     "impactSounds.ricketyMetalSound",
+     "impactSounds.ricketyWoodSound",
+     "impactSounds.rockSound",
+     "impactSounds.rubberSound",
+     "impactSounds.sludgeSound",
+     "impactSounds.smmArmorSound",
+     "impactSounds.smmFleshSound",
+     "impactSounds.soundInterval",
+     "impactSounds.steamPipeSound",
+     "impactSounds.steamSound",
+     "impactSounds.stoneSound",
+     "impactSounds.talismanArmorSound",
+     "impactSounds.thickPaddingSound",
+     "impactSounds.waterPipeSound",
+     "impactSounds.woodSound",
+     "sound.firstPersonSound",
+     "sound.parms",
+     "soundEnv.parms"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.decl_read",
+   "kind": "decl_field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "decl",
+    "exists": true,
+    "table": "decl_fields",
+    "key": "set:ledger/sets/audio.fields.decl_read.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local id = decl(\"sound\", \"my_hit\"):get(\"wwiseID\")"
+   },
+   "set": {
+    "selector": "decl_read",
+    "count": 3,
+    "members": [
+     "sound.wwiseID",
+     "voiceover.nextSampleToPlay",
+     "voiceover.tracks"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.voice_tracks",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.voice_tracks.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local t = decl(\"voiceover\", native(\"x\")):get(\"tracks[0].events\")"
+   },
+   "set": {
+    "selector": "voice_tracks",
+    "count": 68,
+    "members": [
+     "idVoiceAnimEvent.animName",
+     "idVoiceAnimEvent.blendInDurationMS",
+     "idVoiceAnimEvent.blendOutDurationMS",
+     "idVoiceAnimEvent.channel",
+     "idVoiceAnimEvent.looping",
+     "idVoiceAnimEvent.rate",
+     "idVoiceAnimEvent.startFrame",
+     "idVoiceEventManager.eventsAnim",
+     "idVoiceEventManager.eventsGame",
+     "idVoiceEventManager.eventsMood",
+     "idVoiceEventManager.eventsPunc",
+     "idVoiceEventManager.eventsText",
+     "idVoiceEventManager.eventsVisemeSimple",
+     "idVoiceGameEvent.args",
+     "idVoiceGameEvent.eventNum",
+     "idVoiceInfo.controller",
+     "idVoiceInfo.dontPlayIfGroupDead",
+     "idVoiceInfo.interval",
+     "idVoiceInfo.intervalMax",
+     "idVoiceInfo.playChance",
+     "idVoiceInfo.priority",
+     "idVoiceInfo.shader",
+     "idVoiceInfo.voiceOver",
+     "idVoiceMoodEvent.mood",
+     "idVoicePunctuationEvent.punctuation",
+     "idVoiceTextEvent.text",
+     "idVoiceTrack.animEventOffsetMS",
+     "idVoiceTrack.animName",
+     "idVoiceTrack.approximateDuration",
+     "idVoiceTrack.blendInMS",
+     "idVoiceTrack.blendOutMS",
+     "idVoiceTrack.declVisemeSet",
+     "idVoiceTrack.defaultMood",
+     "idVoiceTrack.events",
+     "idVoiceTrack.faceChannel",
+     "idVoiceTrack.flags",
+     "idVoiceTrack.frameRefs",
+     "idVoiceTrack.gameEventOffsetMS",
+     "idVoiceTrack.indexBuffer",
+     "idVoiceTrack.lipsyncTextCRC",
+     "idVoiceTrack.moodEventOffsetMS",
+     "idVoiceTrack.numFrameRefs",
+     "idVoiceTrack.offsetState",
+     "idVoiceTrack.rebuildFrameRefs",
+     "idVoiceTrack.sampleCRC",
+     "idVoiceTrack.sampleTimestamp",
+     "idVoiceTrack.soundOffsetMS",
+     "idVoiceTrack.soundShader",
+     "idVoiceTrack.textCRC",
+     "idVoiceTrack.textEventOffsetMS",
+     "idVoiceTrack.textId",
+     "idVoiceTrack.textLangKey",
+     "idVoiceTrack.timestamp",
+     "idVoiceTrack.visemeOffsetMS",
+     "idVoiceTrack.visemeOffsetState",
+     "idVoiceTrack.voiceEventManager",
+     "idVoiceTrack.weightScale",
+     "idVoiceTrack_flags_t.clearAnimAfter",
+     "idVoiceTrack_flags_t.compressed",
+     "idVoiceTrack_flags_t.cycleAnim",
+     "idVoiceTrack_flags_t.edited",
+     "idVoiceTrack_flags_t.noLipSync",
+     "idVoiceTrack_flags_t.suppressBlinking",
+     "idVoiceTrack_flags_t.useExactDuration",
+     "idVoiceTrack_flags_t.useRealTime",
+     "idVoiceTrack_idFrameRefIndexBuffer.curOffset",
+     "idVoiceTrack_idFrameRefIndexBuffer.indices",
+     "idVoiceTrack_idFrameRefIndexBuffer.size"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.audio_log_progress",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.audio_log_progress.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local c = player:get(\"audioLogComponent.collected\")"
+   },
+   "set": {
+    "selector": "audio_log_progress",
+    "count": 3,
+    "members": [
+     "idAudioLogComponent.collected",
+     "idAudioLogComponent.playerOwner",
+     "idAudioLogComponent.stories"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.ai_sound_queue",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.fields.ai_sound_queue.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local q = ai:get(\"aiVolatile.threadedInfo.startSoundShaderParms\")"
+   },
+   "set": {
+    "selector": "ai_sound_queue",
+    "count": 4,
+    "members": [
+     "ai_startSoundShaderParms_t.channel",
+     "ai_startSoundShaderParms_t.rval_handle",
+     "ai_startSoundShaderParms_t.shader",
+     "ai_startSoundShaderParms_t.soundObjectIdentifier"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.dead",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "exclude",
+   "reason": "Dead in this build: idDeclDeathSoundTable has no decl type registration (none of the 351 idDeclInfo registrations creates one; work/audio/views/classes.json), so no object of it exists to read or write.",
+   "set": {
+    "selector": "dead",
+    "count": 6,
+    "members": [
+     "idDeclDeathSoundTable.defaultSounds",
+     "idDeclDeathSoundTable.freezeTagSounds",
+     "idDeclDeathSoundTable_deathSound_t.defaultSound",
+     "idDeclDeathSoundTable_deathSound_t.killVolumeSound",
+     "idDeclDeathSoundTable_deathSound_t.lavaSound",
+     "idDeclDeathSoundTable_deathSound_t.sludgeSound"
+    ]
+   }
+  },
+  {
+   "id": "audio.fields.unreachable",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "exclude",
+   "reason": "No entity or decl holds these by value, so no reflection path reaches them: wwiseEventData is offered as audio.event_info's table, soundEnvironment_t entries through audio.set_area_environment, and the voice-track internals sit behind pointers in the shared voicetrack resources.",
+   "set": {
+    "selector": "unreachable",
+    "count": 41,
+    "members": [
+     "idVoiceEvent.durationMS",
+     "idVoiceEvent.eventType",
+     "idVoiceEvent.startMS",
+     "idVoiceTrack_frameInfo_t.frame",
+     "idVoiceTrack_frameInfo_t.loop",
+     "idVoiceTrack_idFrameRef.numIndices",
+     "idVoiceTrack_idFrameRef.offset",
+     "idVoiceTrack_idSubtitleText.time",
+     "idVoiceTrack_idSubtitleText.word",
+     "idVoiceTrack_localizedVTROnDisc.data",
+     "idVoiceTrack_localizedVTROnDisc.lang",
+     "idVoiceTrack_localizedVTROnDisc.name",
+     "idVoiceTrack_localizedVTROnDisc.offset",
+     "idVoiceTrack_localizedVTROnDisc.size",
+     "soundEnvironment_t.auxSendLevel",
+     "soundEnvironment_t.dryGainLevel",
+     "soundEnvironment_t.gunEnvironment",
+     "soundEnvironment_t.overrideListener",
+     "soundEnvironment_t.soundBus",
+     "soundEnvironment_t.transitionTime",
+     "wwiseEventData.attenuation",
+     "wwiseEventData.bus",
+     "wwiseEventData.eventId",
+     "wwiseEventData.eventName",
+     "wwiseEventData.group",
+     "wwiseEventData.ignoreDryLevel",
+     "wwiseEventData.is2D",
+     "wwiseEventData.isSFX",
+     "wwiseEventData.isStreaming",
+     "wwiseEventData.limit",
+     "wwiseEventData.looping",
+     "wwiseEventData.maxAttenuation",
+     "wwiseEventData.maxDuration",
+     "wwiseEventData.minDuration",
+     "wwiseEventData.priority",
+     "wwiseSoundBus.name",
+     "wwiseSoundBus.parent",
+     "wwiseStateGroup.name",
+     "wwiseStateGroup.states",
+     "wwiseSwitch.name",
+     "wwiseSwitch.states"
+    ]
+   }
+  }
+ ]
+}

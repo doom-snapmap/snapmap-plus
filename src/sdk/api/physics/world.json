@@ -54,7 +54,6 @@
         { "type": "table[]", "doc": "array of { entity = entity, fraction = number (0 to 1 along the sweep), point = vec3, distance = number }, ordered by fraction" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idClip.TranslationModel"],
       "doc": "Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order."
     },
     {
@@ -70,7 +69,6 @@
         { "type": "table|nil", "doc": "{ position = vec3, normal = vec3, fraction = number (0 to 1 along the line), entity = the entity hit (absent for the world) }; nil when nothing is hit" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idClip.Translation", "physics.idCollisionModel.feature_queries"],
       "doc": "Traces a line, or a thick line, through the world and returns what it first hits."
     },
     {
@@ -82,7 +80,6 @@
         { "type": "table|nil", "doc": "The same { position, normal, fraction, entity } table as trace; nil when the path is clear or cannot be tested" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idPhysics.ClipTranslation"],
       "doc": "Sweeps a demon's body from where it stands to a point and returns what would stop it."
     },
     {
@@ -94,7 +91,6 @@
         { "type": "vec3|nil", "doc": "nil when there is no ground under it" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idClip.Translation"],
       "doc": "Returns the point on the ground below a position, found by tracing straight down."
     },
     {
@@ -104,7 +100,7 @@
         { "type": "integer|nil", "doc": "0 easy, 1 medium, 2 hard, 3 ultra-violent, 4 nightmare; nil when it cannot be read" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["game.idGameLocal.GetDifficulty"],
+      "covers": ["game.idGameLocal.GetDifficulty", "game.Snapmap+.DifficultyRules"],
       "doc": "Returns the game's difficulty."
     },
     {
@@ -116,7 +112,7 @@
         { "type": "number|boolean|nil", "doc": "the current time scale when reading (nil when unavailable), or true/false when setting" }
       ],
       "realm": "server", "teardown": "time", "since": 1,
-      "covers": ["game.idGameTimeManagerLocal.SetTimeScale", "game.idGameTimeManagerLocal.GetTimeScale"],
+      "covers": ["anim.idAnimCamera.ae_cameraTimeScale", "game.idGameTimeManagerLocal.SetTimeScale", "game.idGameTimeManagerLocal.GetTimeScale"],
       "doc": "Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends."
     },
     {
@@ -129,7 +125,7 @@
         { "type": "boolean", "doc": "true when slow-motion started, false when unavailable" }
       ],
       "realm": "server", "teardown": "time", "since": 1,
-      "covers": ["game.idGameTimeManagerLocal.StartSlowMotion"],
+      "covers": ["anim.idAlignedEntity.ae_startSlowMotion", "game.idGameTimeManagerLocal.StartSlowMotion"],
       "doc": "Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends."
     },
     {
@@ -141,7 +137,7 @@
         { "type": "boolean", "doc": "true when slow-motion was stopped or reset" }
       ],
       "realm": "server", "teardown": "time", "since": 1,
-      "covers": ["game.idGameTimeManagerLocal.ExitSlowMotion"],
+      "covers": ["anim.idAlignedEntity.ae_stopSlowMotion", "game.idGameTimeManagerLocal.ExitSlowMotion"],
       "doc": "Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0."
     },
     {

@@ -1,0 +1,5933 @@
+{
+ "lane": "entity",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "entity.idEventDef.registry",
+   "kind": "system",
+   "owner": "idEventDef",
+   "name": "eventDefList",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.event.setRenderParm",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "setRenderParm",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.event.startFX",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "startFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.event.stopFX",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "stopFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.events.query",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "run",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "local c = e:run_event(\"getColor\")"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'query'",
+    "count": 95,
+    "members": [
+     "findEntity",
+     "getName",
+     "numTargets",
+     "getTarget",
+     "removeTarget",
+     "randomTarget",
+     "getModel",
+     "getContents",
+     "getClipMask",
+     "getColor",
+     "isHidden",
+     "getWorldOrigin",
+     "getOrigin",
+     "localToWorldForOffset",
+     "getAngles",
+     "getRenderModelAngles",
+     "getModelForward",
+     "getSpawnAxisForward",
+     "getLinearVelocity",
+     "getAngularVelocity",
+     "getSize",
+     "getMins",
+     "getMaxs",
+     "touches",
+     "distanceTo",
+     "distanceToPoint",
+     "angleTo",
+     "clampAngles",
+     "getClass",
+     "isClass",
+     "isSpecificClass",
+     "getClosestPointOnLine",
+     "getBindMaster",
+     "getBindParent",
+     "isProdBuilding",
+     "getJointHandle",
+     "getJointPos",
+     "getJointAngle",
+     "animState_IsFinished",
+     "startVoiceOver",
+     "isAnimBlending",
+     "getNumSplineChildren",
+     "getSplineChild",
+     "getNextSplineChild",
+     "getClosestSplineChild",
+     "getSplineLength",
+     "getDistanceAlongPath",
+     "getPositionAlongPath",
+     "getDirectionAlongPath",
+     "isMoving",
+     "isDone",
+     "isRotating",
+     "randomPath",
+     "getSmokeSystemRate",
+     "numOfItemTypeInInventory",
+     "getInventorySlotCount",
+     "getInventoryDeclByIndex",
+     "getInventoryDeclClassName",
+     "getInventoryDeclMaxCount",
+     "getAmmoDeclNameForWeapon",
+     "getEquippedWeaponDecl",
+     "isDead",
+     "currentNPC",
+     "weaponBurstMode",
+     "getWalkState",
+     "getWeaponReadyState",
+     "needsHealth",
+     "getDebugTarget",
+     "numEntitiesInVolume",
+     "numEntitiesInVolumeByName",
+     "numAIsInVolume",
+     "numPlayersInVolume",
+     "isEntityInVolume",
+     "countInGroup",
+     "averageHealthInGroup",
+     "highestHealthInGroup",
+     "lowestHealthInGroup",
+     "getLengthOnSpline",
+     "getParentSpline",
+     "getUserData",
+     "isUpright",
+     "getUsePercent",
+     "isAtRest",
+     "numPickupHands",
+     "getUser",
+     "fsmevent_recover",
+     "fsmevent_shotsBlocked",
+     "fsmevent_touched",
+     "getCurrentCount",
+     "getLimitCount",
+     "getNumEntityDefs",
+     "getLastSpawned",
+     "isSpawnAvailable",
+     "spawnEntity",
+     "getTimeTillAvailable"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.release",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:queue_event(\"remove\")"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'release'",
+    "count": 3,
+    "members": [
+     "remove",
+     "removeAI",
+     "destroy"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.anim_clip",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"ae_startFX\", \"fx\", function(e, args) end, { def = \"my_demon\" })"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'anim_clip'",
+    "count": 0,
+    "members": []
+   }
+  },
+  {
+   "id": "entity.events.notice",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"notice_PlayerDeath\", \"deaths\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'notice'",
+    "count": 139,
+    "members": [
+     "notice_PersonalTeleporterUsed",
+     "notice_EV_Remove",
+     "notice_PlayerDeath",
+     "notice_ModifierEvent",
+     "notice_Suicide",
+     "notice_DemonSuicide",
+     "notice_TeamKill",
+     "notice_AIKill",
+     "notice_PlayerKill",
+     "notice_DemonKill",
+     "notice_GloryKill",
+     "notice_LeaderKill",
+     "notice_DoubleKill",
+     "notice_TripleKill",
+     "notice_QuadKill",
+     "notice_KillingSpree",
+     "notice_Rampage",
+     "notice_Dominating",
+     "notice_XpGained",
+     "notice_PlayerPointCapture",
+     "notice_PlayerDamageTaken",
+     "notice_DemonPlayerDamageTaken",
+     "notice_Impressive",
+     "notice_Revenge",
+     "notice_FirstBlood",
+     "notice_Defense",
+     "notice_Offense",
+     "notice_PlayerPointCaptureOwnership",
+     "notice_PlayerPointCaptureExtracted",
+     "notice_PlayerRevived",
+     "notice_PlayerIncapacitated",
+     "notice_HeadShotKill",
+     "notice_ThawedTeammate",
+     "notice_PlayerRespawn",
+     "notice_PlayerHealed",
+     "notice_PropPickUp",
+     "notice_PointCapture",
+     "notice_BeginGame",
+     "notice_EndGame",
+     "notice_PlayerJoin",
+     "notice_PlayerLeave",
+     "notice_End_DynamicChallenge",
+     "notice_End_SnapMapChallenge",
+     "notice_Coop_EndGame",
+     "notice_AISpawnEvent",
+     "notice_AIDeathEvent",
+     "notice_SyncGloryKill",
+     "notice_BotRegressionError",
+     "notice_MapFinish",
+     "notice_SecretFound",
+     "notice_DamageToEnemy",
+     "notice_PlayerFiringShot",
+     "notice_DoCheckpoint",
+     "notice_PlayAudiolog",
+     "notice_GameOver",
+     "notice_StartRound",
+     "notice_PropAvailable",
+     "notice_ControlPointEvent",
+     "notice_EV_EndGloryKill",
+     "notice_PlayerVsPlayerKill",
+     "notice_EV_VolumeMemberAdded",
+     "notice_EV_VolumeMemberRemoved",
+     "notice_EV_PropsDroppedNearPlayer",
+     "notice_PropUsed",
+     "notice_EndRound",
+     "notice_DemonPlayerCreated",
+     "notice_VariableChanged",
+     "notice_CustomEventFired",
+     "notice_EV_StartTouch",
+     "notice_EV_Touch",
+     "notice_EV_Untouch",
+     "notice_EV_StartGloryDeath",
+     "notice_AIGainedAwarenessOfEntity",
+     "notice_AIResurrectedFromProxy",
+     "notice_AISummonInitiated",
+     "notice_AISummonAborted",
+     "notice_EV_InteractAction",
+     "notice_EV_DS_StateChanged",
+     "notice_EV_DS_Hacked",
+     "notice_EV_ExplosionSpawn",
+     "notice_PlayerFullHealth",
+     "notice_EV_Show",
+     "notice_PropAbandoned",
+     "notice_PropKilled",
+     "notice_StartEndOfRound",
+     "notice_StartGameOver",
+     "notice_EV_PlayerBecameDemon",
+     "notice_EV_DemonReturnedtoPlayer",
+     "notice_PropOwnerChanged",
+     "notice_EV_WeaponDropped",
+     "notice_EV_StatusRemoved",
+     "notice_EncounterAISpawned",
+     "notice_EncounterActiveAIKilled",
+     "notice_EncounterAIDamageEvent",
+     "notice_EncounterResolved",
+     "notice_EncounterActiveAIRemoved",
+     "notice_EncounterActiveAIDemonControlled",
+     "notice_EncounterSpawningFailed",
+     "notice_EncounterSpawningSucceeded",
+     "notice_NoRoomForEncounter",
+     "notice_AIRemove",
+     "notice_SpawnLogicStateChanged",
+     "notice_SnapAIDamaged",
+     "notice_FinalizePostPlayerRespawnComplete",
+     "notice_DemonicChainUsed",
+     "notice_PlayerIntensityChanged",
+     "notice_TeamIntensityChanged",
+     "notice_SnapExplodeablePropDestroyed",
+     "notice_OnDroppableDrop",
+     "notice_OnDroppablePickup",
+     "notice_OnHazardDamage",
+     "notice_OnHazardKill",
+     "notice_PlaySnapSpeaker",
+     "notice_UpdateSnapSpeaker",
+     "notice_StopSnapSpeaker",
+     "notice_PlaySnapMusic",
+     "notice_StopSnapMusic",
+     "notice_TeamScoreChanged",
+     "notice_EncounterPercentageComplete",
+     "notice_AIDamageEvent",
+     "notice_AIRemoveEvent",
+     "notice_OnMapStart",
+     "notice_OnLeavePlayerSafeZone",
+     "notice_MapFadeInBegin",
+     "notice_PlayerModuleEnter",
+     "notice_PlayerModuleExit",
+     "notice_ModuleLockdownStarted",
+     "notice_ModuleLockdownFinished",
+     "notice_OnMatchJoin",
+     "notice_SnapScoreChanged",
+     "notice_ClientVariableChanged",
+     "notice_ClientSnapHideShow",
+     "notice_UpdateSnapPlayerInput",
+     "notice_EchoPlayAnimWebPath",
+     "notice_EchoSetGlitch",
+     "notice_EchoSetOpacity",
+     "notice_BeginPointCapture",
+     "notice_AIFSMTransitionState",
+     "notice_EV_AiKilled"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.sandbox",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"doCheckpoint\", \"cp\", function(e) end)"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'sandbox'",
+    "count": 9,
+    "members": [
+     "spawnStatIncrease",
+     "saveCorpseToMap",
+     "timerEvent",
+     "doMapTransition",
+     "vegaTrainingResult",
+     "player_AddHudNotification",
+     "doTransition",
+     "vegaChallengeCompleted",
+     "doCheckpoint"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.excluded",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "exclude",
+   "reason": "The lane each member is assigned to (game 8, player 3) read its handlers and excluded it in its own row (each member's reason): the handlers live only on classes SnapMap play never instantiates, or act beyond the map. The list follows the assigned lane's verdict, so the member's policy is call none, observe false.",
+   "set": {
+    "selector": "events of the registry in policy group 'excluded'",
+    "count": 0,
+    "members": []
+   }
+  },
+  {
+   "id": "entity.events.shared",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "client",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"showHUDElement\", \"hud\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'shared'",
+    "count": 2,
+    "members": [
+     "animWeb_SyncEnd",
+     "exitSlowMotion"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.plumbing",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "on.event(\"postSpawn\", \"seen\", function(e) end)"
+   },
+   "set": {
+    "selector": "events of the registry in policy group 'plumbing'",
+    "count": 11,
+    "members": [
+     "notifyOfCollision",
+     "postSpawn",
+     "setCallback",
+     "teamBlocked",
+     "partBlocked",
+     "crush",
+     "reachedPos",
+     "reachedAng",
+     "reachedSplineEnd",
+     "untouch",
+     "startTouch"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.action",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"setColor\", 1, 0, 0) ; on.event(\"setColor\", \"log\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "every idEventDef of the build (the census list of events); the action policy covers the members no other entity.events.* row (except) and no lane's own row takes",
+    "count": 355,
+    "members": [
+     "enableOutline",
+     "dropEntity",
+     "setName",
+     "activate",
+     "activateTargets",
+     "makeActivatable",
+     "becomeActive",
+     "becomeInactive",
+     "addTarget",
+     "bind",
+     "bindPosition",
+     "bindToJoint",
+     "bindToJointFlags",
+     "fakeAnimMethod",
+     "unbind",
+     "removeBinds",
+     "setOwner",
+     "setModel",
+     "setClipModel",
+     "setContents",
+     "addContentsFlag",
+     "removeContentsFlag",
+     "setClipMask",
+     "addClipMaskFlag",
+     "removeClipMaskFlag",
+     "setShaderParms",
+     "setColorAndAlpha",
+     "setColor",
+     "hide",
+     "show",
+     "hideRenderModel",
+     "showRenderModel",
+     "startSoundShader",
+     "stopSound",
+     "fadeSound",
+     "fadePitch",
+     "playVoiceOver",
+     "setHighlight",
+     "setWorldOrigin",
+     "setOrigin",
+     "setAngles",
+     "setLinearVelocity",
+     "setAngularVelocity",
+     "restorePosition",
+     "setSpawnPosition",
+     "setCanBecomeDormant",
+     "teleport",
+     "testFunctionality",
+     "spawnBind",
+     "lerpRenderParm",
+     "lerpRenderParmFrom",
+     "lerpRenderScale",
+     "setTakesDamage",
+     "break",
+     "giveItem",
+     "damage",
+     "setGravity",
+     "applyImpulse",
+     "stopAllFX",
+     "localStopAllFX",
+     "setJointPos",
+     "setJointAngle",
+     "hideShowMesh",
+     "addProxyAnimator",
+     "animWeb_SetBlendVar",
+     "changeAnimState",
+     "changeAnimStateVia",
+     "forceAnimState",
+     "changeAnimStateVia2",
+     "changeAnimState2",
+     "setBlendScalar",
+     "syncStart",
+     "applyWeaponCustomization",
+     "syncChangeState",
+     "syncBindParticipant",
+     "startSlowMotion",
+     "abortSync",
+     "beginFadeCorpse",
+     "beginCorpseRemoval",
+     "setupCloneGore",
+     "stopMoving",
+     "stopRotating",
+     "speed",
+     "time",
+     "accelTime",
+     "decelTime",
+     "setParmsForTime",
+     "setParmsForSpeed",
+     "moveTo",
+     "moveToOverTime",
+     "moveToPos",
+     "moveToPosOverTime",
+     "move",
+     "accelTo",
+     "decelTo",
+     "rotateDownTo",
+     "rotateUpTo",
+     "rotateTo",
+     "rotateToShortest",
+     "rotate",
+     "rotateOnce",
+     "bob",
+     "sway",
+     "accelSound",
+     "decelSound",
+     "moveSound",
+     "enableSplineAngles",
+     "disableSplineAngles",
+     "removeInitialSplineAngles",
+     "startSpline",
+     "travelSpline",
+     "pauseSpline",
+     "stopSpline",
+     "deactivate",
+     "emitSmokeDecl",
+     "enableInfluence",
+     "disableInfluence",
+     "breakConstraint",
+     "restConstraint",
+     "impaleFinished",
+     "setRotateSpeed",
+     "fade",
+     "fadeNoStipple",
+     "mimicEntity",
+     "triggerShow",
+     "setSmokeSystemRate",
+     "setRenderModelScale",
+     "resetTarget",
+     "addSpline",
+     "openPortal",
+     "closePortal",
+     "postClone",
+     "setHeaderText",
+     "setHeaderBehavior",
+     "setHeaderColor",
+     "setHeaderAlignment",
+     "setBodyText",
+     "setBodyBehavior",
+     "setBodyColor",
+     "setBodyAlignment",
+     "setPaneBackgroundColor",
+     "kill",
+     "breakPiece",
+     "breakAll",
+     "pieceFadeStart",
+     "touch",
+     "reset",
+     "leftFoot",
+     "rightFoot",
+     "enableWalkIK",
+     "disableWalkIK",
+     "enableLegIK",
+     "disableLegIK",
+     "giveInventoryItem",
+     "removeInventoryItem",
+     "removeAllInventoryItems",
+     "hideAttachment",
+     "showAttachment",
+     "increaseHealth",
+     "decreaseHealth",
+     "swapFaction",
+     "pauseWeapon",
+     "unpauseWeapon",
+     "gibbed",
+     "unequipAndDeleteDroppedItem",
+     "setupCorpse",
+     "setShader",
+     "setLightParms",
+     "setRadiusXYZ",
+     "setRadius",
+     "on",
+     "off",
+     "fadeOutLight",
+     "fadeInLight",
+     "fadeWithTable",
+     "postOff",
+     "setDebugTarget",
+     "reallyDeactivate",
+     "interactActivate",
+     "animWeb_Finished",
+     "volumeMemberAdded",
+     "volumeMemberRemoved",
+     "disableWaiting",
+     "reenableUse",
+     "processDamageEvents",
+     "gatherItems",
+     "enableHazard",
+     "disableHazard",
+     "interactAction",
+     "triggerStuff",
+     "enable",
+     "disable",
+     "toggleEnableState",
+     "teleporterCooldownStart",
+     "teleporterCooldownFinished",
+     "open",
+     "close",
+     "setUsable",
+     "setUsePercent",
+     "setRateOfIncrease",
+     "setRateOfDecrease",
+     "pulse",
+     "breakIt",
+     "clearProhibitedPlayerMask",
+     "spawnSingleAI",
+     "spawnAI",
+     "staggeredAISpawn",
+     "groupBudgetSpawn",
+     "maintainAICount",
+     "stopMaintainingAICount",
+     "spawnSummoner",
+     "changeSummonerTemplate",
+     "activateTarget",
+     "setNextScriptIndex",
+     "proceedToNextScript",
+     "makeAIAwareOfPlayer",
+     "restoreDefaultPerception",
+     "activateCombatGrouping",
+     "forceChargeOnAllAI",
+     "forceAIToFlee",
+     "raiseEventFlagOnExternalScript",
+     "migrateAIFromExternalScript",
+     "damageAI",
+     "disableScriptManager",
+     "startLockdown",
+     "stopLockdown",
+     "startAmbientSounds",
+     "stopAmbientSounds",
+     "clearFactionOverrides",
+     "setFactionRelation",
+     "wait",
+     "waitMulitpleConditions",
+     "waitKillCount",
+     "waitKillCountOrSyncStart",
+     "waitRandomKillCount",
+     "waitForStatCount",
+     "waitAIRemaining",
+     "waitAIHealthLevel",
+     "waitMaintainComplete",
+     "waitStaggeredSpawnComplete",
+     "waitForEventFlag",
+     "completeCombatScoring",
+     "markScriptAsPreCommit",
+     "setNextPreCommitIndex",
+     "designerComment",
+     "resetDroppable",
+     "allowPlayerUsable",
+     "dS_StateChanged",
+     "dS_Hacked",
+     "interactEntityAction",
+     "setActiveState",
+     "toggleActiveState",
+     "overrideActivateTrigger",
+     "broadcastEndInteraction",
+     "checkActiveFlags",
+     "interactableAction",
+     "dropLootEntity",
+     "cancelSelection",
+     "bindActivator",
+     "releaseActivator",
+     "vegaTrainingDeactivate",
+     "forceBreak",
+     "resolveWithAAS",
+     "openGate",
+     "closeGate",
+     "action_Error",
+     "action_Done",
+     "action_Void",
+     "action_Empty",
+     "action_Move",
+     "action_MoveToPoint",
+     "action_MoveToPointNoFail",
+     "action_MoveToEntity",
+     "action_MoveToEntityNoFail",
+     "action_MoveToPathPoint",
+     "action_MoveToPathPointNoFail",
+     "action_UseZipline",
+     "action_SetMovePushStatus",
+     "action_Idle",
+     "action_Pain",
+     "action_PullTriggerRight",
+     "action_ReleaseTriggerRight",
+     "action_PullTriggerLeft",
+     "action_ReleaseTriggerLeft",
+     "action_WaitForAnim",
+     "action_WaitForAnimReleaseAndForce",
+     "action_WaitForForcedAnimReleaseAndForce",
+     "action_WaitForAnimForce",
+     "action_WaitForAnimVia",
+     "action_WaitForAnimForceVia",
+     "action_LoopAnim",
+     "action_LoopAnimExitAtEnd",
+     "action_StartAnim",
+     "action_ChangeAnimState",
+     "action_ChangeAnimStateVia",
+     "action_ForceAnimState",
+     "action_Animation",
+     "action_LoopAnim_New",
+     "action_Wait",
+     "action_PlayVoiceOver",
+     "action_PlayAdditiveVoiceOver",
+     "action_StopVoiceOver",
+     "action_PlayInteractionVoiceOver",
+     "action_SetAlertCycle",
+     "action_SetSubWeb",
+     "action_SetFocus",
+     "action_ClearLookFocus",
+     "action_ClearAimFocus",
+     "action_SetAimPoint",
+     "action_SetFireMode",
+     "action_SetScriptAbort",
+     "action_SetWalkState",
+     "action_IgnorePlayerApproach",
+     "action_NoticePlayerApproach",
+     "action_SetPlayerEnemy",
+     "action_SetEnemy",
+     "action_SearchToTarget",
+     "action_SetPlayerFocus",
+     "action_SetActionNodeGroup",
+     "action_Trigger",
+     "action_EnableDamage",
+     "action_EnablePain",
+     "action_EnableAutoFocus",
+     "action_EnableBodyRotation",
+     "action_EnableWalkIK",
+     "action_EnableHeadTracking",
+     "action_ForceAwarenessByDistance",
+     "action_GiveItem",
+     "action_TakeItem",
+     "action_ClearWorldState",
+     "action_ShowAttachment",
+     "action_HideAttachment",
+     "action_DropAttachment",
+     "action_SetScriptFlag",
+     "action_ClearScriptFlag",
+     "action_SetMoveMode",
+     "action_SetAccuracy",
+     "action_Archvile",
+     "setEnabledState",
+     "stopKilling",
+     "spawnEncounter",
+     "processSnapAIDamageEvents",
+     "targetAction",
+     "modifyCount",
+     "intro_KillAI",
+     "calloutDone",
+     "snapControlPointShowFx",
+     "onMessageFinished",
+     "applyPlayerRestorePoint",
+     "giveTakeLoadoutAbility",
+     "postRunSequence",
+     "setElevatorPauseState",
+     "releasePlayer",
+     "showModel",
+     "hideModel"
+    ]
+   }
+  },
+  {
+   "id": "entity.idEventReceiver.ProcessEventArgs",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "ProcessEventArgs",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.ProcessEventArgPtr",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "ProcessEventArgPtr",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.PostEventArgs",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "PostEventArgs",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.PostEventMS",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "PostEventMS",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.PostEventSec",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "PostEventSec",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.CancelEvents",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "CancelEvents",
+   "disposition": "exclude",
+   "reason": "It drops events the engine queued to itself (deferred removes, timers, state steps such as idTarget_Timer's timerEvent and the pool return's own cancel) without running them, after the event's cancel policy could vet them; a mod cancels its own delayed work with timer.cancel, and filters a stock event at delivery through on.event."
+  },
+  {
+   "id": "entity.idEventReceiver.ServiceEvents",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "ServiceEvents",
+   "disposition": "exclude",
+   "reason": "Frame plumbing: RunFrame calls it once per frame (VK 0x1403B1A2B / GL 0x1403B114B). Running it from a script would deliver every due event of every receiver out of frame order. The moment it marks is the architecture's frame-end phase site (a callsite site, R-architecture 4.2)."
+  },
+  {
+   "id": "entity.idEventReceiver.SendNotice",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "SendNotice",
+   "disposition": "exclude",
+   "reason": "A notice goes to every listener of the receiver (listenerList, +0x20): challenge scoring, player metrics, encounters and the AI conductor. A notice sent by a script reaches all of them as if the engine had sent it; the notices are observed through the game lane's notice site (game.notice.PostNotice) and are call 'none' in the event list."
+  },
+  {
+   "id": "entity.idEventReceiver.ObserverFanout",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "ObserverFanout",
+   "disposition": "exclude",
+   "reason": "Delivery plumbing with two callers, the notice core and ProcessEventArgPtr; its effects are observed at those two sites."
+  },
+  {
+   "id": "entity.idEventReceiver.EventLink",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "EventLink",
+   "disposition": "exclude",
+   "reason": "The listener lists hold raw receiver pointers the engine unlinks only in the receiver's own teardown; a script-made link to a stock receiver would outlive the script's teardown. A script listens through on.event on the notice instead."
+  },
+  {
+   "id": "entity.idEventDef.AddEvent",
+   "kind": "method",
+   "owner": "idEventDef",
+   "name": "AddEvent",
+   "disposition": "exclude",
+   "reason": "Runs only in the C runtime's static initializers, before any map; every class's dispatcher is a switch compiled over the fixed eventnums, so no class could respond to a definition added later. Mod-defined messages use on.signal and the net channels."
+  },
+  {
+   "id": "entity.idMD6Anim.FrameCommandDispatch",
+   "kind": "method",
+   "owner": "idMD6Anim",
+   "name": "FrameCommandDispatch",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.on_touch",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "on_touch",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "touch",
+    "form": "hook",
+    "on": null,
+    "args": [
+     {
+      "name": "self",
+      "type": "entity"
+     },
+     {
+      "name": "toucher",
+      "type": "entity"
+     },
+     {
+      "name": "clip",
+      "type": "integer"
+     }
+    ],
+    "compose": "filter",
+    "returns": [
+     {
+      "type": "boolean|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.on_touch"
+    ],
+    "doc": "Calls the handler each frame another entity touches the entity, with the toucher and its clip model; returning false stops the touch for that entity.",
+    "binds": {
+     "event": "touch"
+    },
+    "site": {
+     "site": "entity_touch",
+     "kind": "event",
+     "event": "touch",
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "toucher",
+       "type": "entity"
+      },
+      {
+       "name": "clip",
+       "type": "integer"
+      }
+     ],
+     "hook": {
+      "name": "touch",
+      "compose": "filter",
+      "realm": "server",
+      "doc": "Calls the handler each frame another entity touches the entity, with the toucher and its clip model; returning false stops the touch for that entity."
+     }
+    },
+    "needs": [
+     "ProcessEventArgPtr"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "n = 0; on.touch('probe_trigger', function() n = n + 1 end)",
+     "expect": "n > 0",
+     "frames": 30,
+     "note": "probe_trigger is a trigger volume entityDef of the probe mod placed where the player stands (or, for untouch, placed then moved away)."
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.on_untouch",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "on_untouch",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "untouch",
+    "form": "hook",
+    "on": null,
+    "args": [
+     {
+      "name": "self",
+      "type": "entity"
+     },
+     {
+      "name": "toucher",
+      "type": "entity"
+     },
+     {
+      "name": "clip",
+      "type": "integer"
+     }
+    ],
+    "compose": "notify",
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.on_untouch"
+    ],
+    "doc": "Calls the handler when an entity stops touching the entity, with the entity that left and its clip model.",
+    "binds": {
+     "event": "untouch"
+    },
+    "site": {
+     "site": "entity_untouch",
+     "kind": "event",
+     "event": "untouch",
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "toucher",
+       "type": "entity"
+      },
+      {
+       "name": "clip",
+       "type": "integer"
+      }
+     ],
+     "hook": {
+      "name": "untouch",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Calls the handler when an entity stops touching the entity, with the entity that left and its clip model."
+     }
+    },
+    "needs": [
+     "ProcessEventArgPtr"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "n = 0; on.untouch('probe_trigger', function() n = n + 1 end)",
+     "expect": "n > 0",
+     "frames": 30,
+     "note": "probe_trigger is a trigger volume entityDef of the probe mod placed where the player stands (or, for untouch, placed then moved away)."
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.on_start_touch",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "on_start_touch",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "start_touch",
+    "form": "hook",
+    "on": null,
+    "args": [
+     {
+      "name": "self",
+      "type": "entity"
+     },
+     {
+      "name": "toucher",
+      "type": "entity"
+     },
+     {
+      "name": "clip",
+      "type": "integer"
+     }
+    ],
+    "compose": "filter",
+    "returns": [
+     {
+      "type": "boolean|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.on_start_touch"
+    ],
+    "doc": "Calls the handler when another entity begins touching a trigger, with the toucher and its clip model; returning false stops it.",
+    "binds": {
+     "event": "startTouch"
+    },
+    "site": {
+     "site": "entity_start_touch",
+     "kind": "event",
+     "event": "startTouch",
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "toucher",
+       "type": "entity"
+      },
+      {
+       "name": "clip",
+       "type": "integer"
+      }
+     ],
+     "hook": {
+      "name": "start_touch",
+      "compose": "filter",
+      "realm": "server",
+      "doc": "Calls the handler when another entity begins touching a trigger, with the toucher and its clip model; returning false stops it."
+     }
+    },
+    "needs": [
+     "ProcessEventArgPtr"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "n = 0; on.start_touch('probe_trigger', function() n = n + 1 end)",
+     "expect": "n > 0",
+     "frames": 30,
+     "note": "probe_trigger is a trigger volume entityDef of the probe mod placed where the player stands (or, for untouch, placed then moved away)."
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.on_activate",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "on_activate",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "activate",
+    "form": "hook",
+    "on": null,
+    "args": [
+     {
+      "name": "self",
+      "type": "entity"
+     },
+     {
+      "name": "activator",
+      "type": "entity|nil"
+     }
+    ],
+    "compose": "filter",
+    "returns": [
+     {
+      "type": "boolean|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.on_activate"
+    ],
+    "doc": "Calls the handler when the entity is activated, with the activator; returning false stops the activation.",
+    "binds": {
+     "event": "activate"
+    },
+    "site": {
+     "site": "entity_activate",
+     "kind": "event",
+     "event": "activate",
+     "args": [
+      {
+       "name": "self",
+       "type": "entity"
+      },
+      {
+       "name": "activator",
+       "type": "entity|nil"
+      }
+     ],
+     "hook": {
+      "name": "activate",
+      "compose": "filter",
+      "realm": "server",
+      "doc": "Calls the handler when the entity is activated, with the activator; returning false stops the activation."
+     }
+    },
+    "needs": [
+     "ProcessEventArgPtr"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "n = 0; local e = entity.spawn('probe_relay', vec3(0, 0, 64)); on.activate(e, function() n = n + 1 end); e:run_event('activate', entity.local_player())",
+     "expect": "n == 1",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idClass.CallSpawn.hook",
+   "kind": "event",
+   "owner": "idClass",
+   "name": "CallSpawn",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "entity_created",
+    "form": "hook",
+    "on": null,
+    "compose": "notify",
+    "args": [
+     {
+      "name": "entity",
+      "type": "entity"
+     }
+    ],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idClass.CallSpawn.hook"
+    ],
+    "doc": "Calls the handler once for every entity that finishes spawning in the map, after its class has set it up.",
+    "site": {
+     "site": "entity_created",
+     "kind": "inline",
+     "function": "CallSpawn",
+     "when": "after",
+     "args": [
+      {
+       "name": "entity",
+       "type": "entity"
+      }
+     ],
+     "hook": {
+      "name": "entity_created",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Every entity spawn, after the class Spawn returns."
+     }
+    },
+    "needs": [
+     "CallSpawn"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "seen = 0; on.entity_created('count', function(e) seen = seen + 1 end); entity.spawn('probe_relay', vec3(0, 0, 64))",
+     "expect": "seen >= 1",
+     "frames": 2
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.removed.hook",
+   "kind": "event",
+   "owner": "idEntity",
+   "name": "EntityDtorBody",
+   "disposition": "wrap",
+   "route": {
+    "module": "runtime",
+    "name": "entity_removed",
+    "form": "hook",
+    "on": null,
+    "compose": "notify",
+    "args": [
+     {
+      "name": "entity",
+      "type": "entity"
+     }
+    ],
+    "returns": [],
+    "realm": "server",
+    "teardown": "hooks",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.removed.hook"
+    ],
+    "doc": "Calls the handler once for every entity about to leave the map; the handle stops working when the handler returns.",
+    "site": {
+     "site": "entity_removed",
+     "kind": "inline",
+     "function": "EntityDtorBody",
+     "when": "before",
+     "args": [
+      {
+       "name": "entity",
+       "type": "entity"
+      }
+     ],
+     "hook": {
+      "name": "entity_removed",
+      "compose": "notify",
+      "realm": "server",
+      "doc": "Unpooled entities before destruction, and pooled entities before they return to the pool."
+     },
+     "also": [
+      {
+       "function": "EntityPoolReturn",
+       "when": "before",
+       "args": [
+        {
+         "name": "entity",
+         "type": "entity"
+        }
+       ],
+       "doc": "Pooled entities, before they return to the pool; the same hook fires."
+      }
+     ]
+    },
+    "needs": [
+     "EntityDtorBody",
+     "EntityPoolReturn"
+    ],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "gone = 0; on.entity_removed('count', function(e) gone = gone + 1 end); local l = entity.spawn('probe_relay', vec3(0, 0, 64)); l:remove()",
+     "expect": "gone >= 1",
+     "frames": 2
+    }
+   }
+  },
+  {
+   "id": "entity.idGameLocal.SpawnEdit",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "SpawnEdit",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "spawn",
+    "form": "global",
+    "on": null,
+    "args": [
+     {
+      "name": "definition",
+      "type": "string"
+     },
+     {
+      "name": "position",
+      "type": "vec3"
+     },
+     {
+      "name": "yaw",
+      "type": "number",
+      "optional": true
+     },
+     {
+      "name": "edit",
+      "type": "table",
+      "optional": true,
+      "doc": "Field paths of the class and their values, written after create and before Spawn, under the field policy."
+     }
+    ],
+    "returns": [
+     {
+      "type": "entity|nil"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "covers": [
+     "entity.idGameLocal.SpawnEdit"
+    ],
+    "doc": "Spawns an entity from a definition at a position and facing, optionally with spawn values set first, and returns it.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local d = entity.spawn('probe_relay', vec3(0, 0, 64), 0, { ['flags.hideOnSpawn'] = true }); r = d and d:get('flags.hideOnSpawn')",
+     "expect": "r == true",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idClass.vtable",
+   "kind": "method",
+   "owner": "idClass",
+   "name": "vtable",
+   "disposition": "exclude",
+   "reason": "C++ runtime-type plumbing. The class name and type tests reach mods through reflect:class and the getClass, isClass and isSpecificClass events. Destructor. An entity leaves the world through the remove event (entity:remove), which runs it at the engine's own safe point; calling it directly frees memory other systems still hold."
+  },
+  {
+   "id": "entity.idManagedClass.vtable",
+   "kind": "method",
+   "owner": "idManagedClass",
+   "name": "vtable",
+   "disposition": "exclude",
+   "reason": "C++ runtime-type plumbing. The class name and type tests reach mods through reflect:class and the getClass, isClass and isSpecificClass events. Destructor. An entity leaves the world through the remove event (entity:remove), which runs it at the engine's own safe point; calling it directly frees memory other systems still hold. Slots 2 and 3 are empty in the base."
+  },
+  {
+   "id": "entity.idManagedClass.fields",
+   "kind": "field",
+   "owner": "idManagedClass",
+   "disposition": "exclude",
+   "reason": "Weak-reference bookkeeping the engine rewrites on every handle change; the object number is what a script's entity handle already holds, checked on each use.",
+   "set": {
+    "selector": "every field record of idManagedClass in reference/idlib_schema.json",
+    "count": 3,
+    "members": [
+     "idManagedClass.objectNumber",
+     "idManagedClass.weakRefsHead",
+     "idManagedClass.markWeakRefsForReuse"
+    ]
+   }
+  },
+  {
+   "id": "entity.idEventReceiver.vtable",
+   "kind": "method",
+   "owner": "idEventReceiver",
+   "name": "vtable",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEventReceiver.fields",
+   "kind": "field",
+   "owner": "idEventReceiver",
+   "disposition": "exclude",
+   "reason": "Raw pointer lists the engine maintains through EventLink and teardown (row entity.idEventReceiver.EventLink).",
+   "set": {
+    "selector": "every field record of idEventReceiver in reference/idlib_schema.json",
+    "count": 2,
+    "members": [
+     "idEventReceiver.listenerList",
+     "idEventReceiver.listeningToList"
+    ]
+   }
+  },
+  {
+   "id": "entity.idEntity.slot000_GetType",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetType",
+   "disposition": "exclude",
+   "reason": "C++ runtime-type plumbing. The class name and type tests reach mods through reflect:class and the getClass, isClass and isSpecificClass events."
+  },
+  {
+   "id": "entity.idEntity.slot001_idEntity",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "~idEntity",
+   "disposition": "exclude",
+   "reason": "Destructor. An entity leaves the world through the remove event (entity:remove), which runs it at the engine's own safe point; calling it directly frees memory other systems still hold."
+  },
+  {
+   "id": "entity.idEntity.slot002_GetEntityDef",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetEntityDef",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot003_SetEntityDef",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetEntityDef",
+   "disposition": "exclude",
+   "reason": "Re-pointing a live entity at another entityDef leaves the class state its Spawn built from the old def; a different def is spawned with entity:spawn."
+  },
+  {
+   "id": "entity.idEntity.slot004_ProcessEventDispatch",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ProcessEventDispatch",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot005_RespondsTo",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "RespondsTo_5",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "handles_event",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "event",
+      "type": "string"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot005_RespondsTo"
+    ],
+    "doc": "Tells whether the entity's class handles a named engine event, so run_event and queue_event would take it.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local p = entity.local_player(); a = p:handles_event('touch'); b = p:handles_event('no_such_event')",
+     "expect": "a == true and b == false",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot006_RespondsTo",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "RespondsTo_6",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "handles_event",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "event",
+      "type": "string"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot006_RespondsTo"
+    ],
+    "doc": "Tells whether the entity's class handles a named engine event, so run_event and queue_event would take it.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local p = entity.local_player(); a = p:handles_event('touch'); b = p:handles_event('no_such_event')",
+     "expect": "a == true and b == false",
+     "frames": 0
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot007_InternalCallEvent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "InternalCallEvent",
+   "disposition": "exclude",
+   "reason": "Part of event dispatch itself. The generic event call (game:run_event) is the route into it."
+  },
+  {
+   "id": "entity.idEntity.slot008_ShouldForwardEvent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ShouldForwardEvent",
+   "disposition": "exclude",
+   "reason": "Part of event dispatch itself. The generic event call (game:run_event) is the route into it."
+  },
+  {
+   "id": "entity.idEntity.slot009_CopyFrom",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "CopyFrom",
+   "disposition": "exclude",
+   "reason": "Copies one entity's whole state onto another outside spawn and replication; single fields are copied with reflect:get and reflect:set."
+  },
+  {
+   "id": "entity.idEntity.slot010_InitInternalFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "InitInternalFX",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot011_Remove",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Remove",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot012_slot12",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_12",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor, idAI2 and idPlayer implement it, so the AI and player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot013_GetCameraView",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetCameraView",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot014_ClearAnimatedState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ClearAnimatedState",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot015_CreateThinkBatch",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "CreateThinkBatch",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot016_GetThinkBatchGroup",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetThinkBatchGroup",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot017_UpdateComponents",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateComponents",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot018_AnimatorPreThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimatorPreThink",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot019_AnimatorPostThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimatorPostThink",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot020_ShouldBecomeDormant",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ShouldBecomeDormant",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot021_ShouldWakeFromDormancy",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ShouldWakeFromDormancy",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot022_OnBecomeDormant",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnBecomeDormant",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot023_OnLeaveDormancy",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnLeaveDormancy",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot024_slot24",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_24",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot025_slot25",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_25",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot026_slot26",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_26",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot027_slot27",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_27",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot028_GetRenderModelInfo",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderModelInfo_28",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot029_GetRenderModelInfo",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderModelInfo_29",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot030_ApplyRenderModelParm",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ApplyRenderModelParm",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot031_SetRenderModelParms",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetRenderModelParms",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot032_SetModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot033_SetModelResource",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetModelResource",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot034_GetRenderModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot035_SetColor",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetColor",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot036_GetColor",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetColor",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot037_SetRenderModelFlag",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetRenderModelFlag",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot038_Hide",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Hide",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot039_Show",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Show",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot040_HideRenderModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "HideRenderModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot041_ShowRenderModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ShowRenderModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot042_GetRenderOriginAndAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderOriginAndAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot043_GetBoundsCenterAndAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetBoundsCenterAndAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot044_RandomizeRenderModelPhase",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "RandomizeRenderModelPhase",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot045_SetTeam",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetTeam",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "set_team",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "team",
+      "type": "integer"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "entity",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot045_SetTeam"
+    ],
+    "doc": "Sets the entity's team and runs the class's team-change response.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local l = entity.spawn('probe_relay', vec3(0, 0, 64)); ok = l:set_team(2); t = l:team()",
+     "expect": "ok == true and t == 2",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot046_GetTeam",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetTeam",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "team",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "integer"
+     }
+    ],
+    "realm": "shared",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot046_GetTeam"
+    ],
+    "doc": "Returns the entity's team, as the entity's class answers it.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local l = entity.spawn('probe_relay', vec3(0, 0, 64)); t = l:team()",
+     "expect": "type(t) == \"number\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot047_slot47",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_47",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot048_SetPickupState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetPickupState",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot049_GetPickupState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetPickupState",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot050_SetRenderModelChecked",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetRenderModelChecked",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot051_slot51",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_51",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot052_slot52",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_52",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot053_IsNetworkRelevant",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsNetworkRelevant",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot054_SetInternalFXDecl",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetInternalFXDecl",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot055_StopInternalFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StopInternalFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot056_GetInternalFXDecl",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInternalFXDecl",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot057_StartFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot058_StopFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StopFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot059_StopAllFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StopAllFX",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot060_StartFXAtJoint",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartFXAtJoint",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot061_ThinkAnimatedFX",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ThinkAnimatedFX",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot062_StartFXAtOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartFXAtOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot063_StartFXAt",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartFXAt",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot064_StartFXOnJoint",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartFXOnJoint",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot065_slot65",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_65",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot066_slot66",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_66",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot067_slot67",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_67",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot068_GetFXOwner",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetFXOwner",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot069_SetFXOwner",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetFXOwner",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot070_GetInventoryComponent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInventoryComponent",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot071_PlayImpactEffect",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "PlayImpactEffect",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot072_PlayImpactEffectAt",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "PlayImpactEffectAt",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot073_ProjectDecalAtOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ProjectDecalAtOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot074_slot74",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_74",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 (AI) and idTarget_Timeline (covered by snapmap:timeline_*) implement it, so the AI and SnapMap census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot075_slot75",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_75",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 and idTarget_Timeline implement it, so the AI and SnapMap census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot076_GetControlPointState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetControlPointState_76",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot077_GetControlPointState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetControlPointState_77",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot078_slot78",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_78",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot079_slot79",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_79",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot080_UpdateTreeAnimator",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateTreeAnimator",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot081_GetAnimator",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimator_81",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot082_GetAnimator",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimator_82",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot083_GetDefaultJoint",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDefaultJoint",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot084_AnimWebPathToNode",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimWebPathToNode",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot085_AnimWebValidateRef",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimWebValidateRef",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot086_AnimWebForceState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimWebForceState",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot087_AnimWebPathThroughNode",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimWebPathThroughNode",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot088_AnimWebPlay",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimWebPlay",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot089_slot89",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_89",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot090_slot90",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_90",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot091_GetAnimWeb",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimWeb_91",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot092_GetAnimWeb",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimWeb_92",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot093_StartSoundShader",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StartSoundShader",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot094_SetPlayingSoundHandle",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetPlayingSoundHandle",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot095_StopAllSounds",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "StopAllSounds",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot096_slot96",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_96",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot097_SetBeamEndpoint",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetBeamEndpoint",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot098_AnimatorStopSounds",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimatorStopSounds",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot099_OnDetach",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnDetach",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot100_AnimatorClear",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimatorClear",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot101_OnReattach",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnReattach",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot102_GetSplineChild",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetSplineChild",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot103_SetOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot104_GetOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot105_GetInterpolatedOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInterpolatedOrigin",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot106_GetInterpolatedAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInterpolatedAxis",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot107_SetAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot108_SetRenderModelAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetRenderModelAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot109_GetAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot110_GetPhysicsOrigin",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetPhysicsOrigin",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot111_slot111",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_111",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot112_SetGravity",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetGravity",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot113_CollideResponse",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "CollideResponse",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot114_ProjectileImpactResponse",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ProjectileImpactResponse",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the idProjectile classes implement it, so the projectile census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot115_ApplyImpulse",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ApplyImpulse",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot116_GetPhysicsClipIdOf",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetPhysicsClipIdOf",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot117_AddForce",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AddForce",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "add_force",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "point",
+      "type": "vec3"
+     },
+     {
+      "name": "force",
+      "type": "vec3"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot117_AddForce"
+    ],
+    "doc": "Adds a force at a world point to the entity's physics.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local c = entity.spawn('probe_crate', vec3(0, 0, 64)); local z = c:position().z; ok = c:add_force(c:position(), vec3(0, 0, 50000)); after(0.2, function() moved = c:position().z ~= z end)",
+     "expect": "ok == true and moved == true",
+     "frames": 30
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot118_DamageFromDecl",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "DamageFromDecl",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot119_slot119",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_119",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot120_ActivatePhysics",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ActivatePhysics",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot121_PutPhysicsToRest",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "PutPhysicsToRest",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "sleep_physics",
+    "form": "method",
+    "on": "entity",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot121_PutPhysicsToRest"
+    ],
+    "doc": "Puts the entity's physics to rest until something disturbs it.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local c = entity.spawn('probe_crate', vec3(0, 0, 64)); ok = c:sleep_physics()",
+     "expect": "ok == true",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot122_OnPhysicsBlocked",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnPhysicsBlocked",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor and idDemonPlayer implement it, so the AI and player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot123_OnDamageImpact",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnDamageImpact",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot124_slot124",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_124",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot125_slot125",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_125",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot126_SetTakesDamage",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetTakesDamage",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot127_TakesDamage",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "TakesDamage",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot128_DamageFeedback",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "DamageFeedback",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the idProjectile and idDemonPlayer classes implement it, so the projectile and player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot129_KilledNotification",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "KilledNotification",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot130_Damage",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Damage",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot131_CanDamageFrom",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "CanDamageFrom",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot132_GetDamageScale",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDamageScale",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot133_slot133",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_133",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot134_slot134",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_134",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot135_slot135",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_135",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot136_slot136",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_136",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot137_IsActivatable",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsActivatable",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot138_IsUsable",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsUsable",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "usable",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "player",
+      "type": "player",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot138_IsUsable"
+    ],
+    "doc": "Tells whether a player can use the entity now.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); u = b:usable(entity.local_player())",
+     "expect": "type(u) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot139_ActivateTargets",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ActivateTargets",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot140_OnTimelineReset",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnTimelineReset",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot141_slot141",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_141",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot142_GetInventory",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInventory_142",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor, idAI2, idPlayer and the MP flag props implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot143_GetInventory",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInventory_143",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the same classes implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot144_IsEnabled",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsEnabled",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot145_GetUseComponent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetUseComponent_145",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot146_GetUseComponent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetUseComponent_146",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot147_slot147",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_147",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot148_slot148",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_148",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot149_GetDesignSystemState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDesignSystemState_149",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot150_GetDesignSystemState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDesignSystemState_150",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot151_slot151",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_151",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot152_slot152",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_152",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot153_slot153",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_153",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot154_GetTreeAnimator",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetTreeAnimator",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot155_slot155",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_155",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 and idActor implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot156_slot156",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_156",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 and idActor implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot157_slot157",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_157",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot158_slot158",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_158",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot159_slot159",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_159",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot160_slot160",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_160",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot161_Teleport",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Teleport",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot162_GetPhysicsContents",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetPhysicsContents",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot163_slot163",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_163",
+   "disposition": "exclude",
+   "reason": "Part of event dispatch itself. The generic event call (game:run_event) is the route into it."
+  },
+  {
+   "id": "entity.idEntity.slot164_GetFlagStaticRenderModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetFlagStaticRenderModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot165_SetFlagStaticRenderModel",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetFlagStaticRenderModel",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot166_GetFlagBit5",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetFlagBit5",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot167_SetFlagBit5",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetFlagBit5",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot168_TestFunctionality",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "TestFunctionality",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect."
+  },
+  {
+   "id": "entity.idEntity.slot169_slot169",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_169",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot170_slot170",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_170",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot171_slot171",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_171",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot172_slot172",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_172",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot173_AsVolumeEffect",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AsVolumeEffect_173",
+   "disposition": "exclude",
+   "reason": "C++ runtime-type plumbing. The class name and type tests reach mods through reflect:class and the getClass, isClass and isSpecificClass events."
+  },
+  {
+   "id": "entity.idEntity.slot174_AsVolumeEffect",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AsVolumeEffect_174",
+   "disposition": "exclude",
+   "reason": "C++ runtime-type plumbing. The class name and type tests reach mods through reflect:class and the getClass, isClass and isSpecificClass events."
+  },
+  {
+   "id": "entity.idEntity.slot175_IsInsideWorldBounds",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsInsideWorldBounds",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot176_slot176",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_176",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor and idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot177_slot177",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_177",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor and idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot178_GetBouncePadRadius",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetBouncePadRadius_178",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot179_GetBouncePadRadius",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetBouncePadRadius_179",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot180_GetInteractionType",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetInteractionType",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot181_CanBeUsedBy",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "CanBeUsedBy",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "usable",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "player",
+      "type": "player",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot181_CanBeUsedBy"
+    ],
+    "doc": "Tells whether a player can use the entity now.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); u = b:usable(entity.local_player())",
+     "expect": "type(u) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot182_IsSnapDoorBlocking",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsSnapDoorBlocking",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot183_IsPlayerUsable",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsPlayerUsable",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "usable",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "player",
+      "type": "player",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot183_IsPlayerUsable"
+    ],
+    "doc": "Tells whether a player can use the entity now.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); u = b:usable(entity.local_player())",
+     "expect": "type(u) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot184_slot184",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_184",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot185_UpdateDesignSystemAnim",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateDesignSystemAnim",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot186_slot186",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_186",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot187_HasBeenUsed",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "HasBeenUsed",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot188_Use",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Use",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "use",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "user",
+      "type": "entity"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot188_Use"
+    ],
+    "doc": "Uses the entity as the given entity would, running the class's use response.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); n = 0; on.event('activate', 'probe', function() n = n + 1 end, { def = 'probe_button' }); ok = b:use(entity.local_player())",
+     "expect": "type(ok) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot189_UseDefault",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UseDefault",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "use",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "user",
+      "type": "entity"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot189_UseDefault"
+    ],
+    "doc": "Uses the entity as the given entity would, running the class's use response.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); n = 0; on.event('activate', 'probe', function() n = n + 1 end, { def = 'probe_button' }); ok = b:use(entity.local_player())",
+     "expect": "type(ok) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot190_IsPickupConsumed",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsPickupConsumed",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot191_slot191",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_191",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot192_IsPickupAvailable",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsPickupAvailable",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot193_GetPickupRespawnTime",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetPickupRespawnTime",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot194_OnUsed",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnUsed",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot195_slot195",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_195",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot196_slot196",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_196",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot197_slot197",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_197",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot198_slot198",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_198",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot199_slot199",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_199",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot200_slot200",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_200",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot201_TryUse",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "TryUse",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "use",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "user",
+      "type": "entity"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot201_TryUse"
+    ],
+    "doc": "Uses the entity as the given entity would, running the class's use response.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); n = 0; on.event('activate', 'probe', function() n = n + 1 end, { def = 'probe_button' }); ok = b:use(entity.local_player())",
+     "expect": "type(ok) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot202_TryPurchaseUse",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "TryPurchaseUse",
+   "disposition": "wrap",
+   "route": {
+    "module": "entity",
+    "name": "use",
+    "form": "method",
+    "on": "entity",
+    "args": [
+     {
+      "name": "user",
+      "type": "entity"
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean"
+     }
+    ],
+    "realm": "server",
+    "teardown": "none",
+    "since": 2,
+    "covers": [
+     "entity.idEntity.slot202_TryPurchaseUse"
+    ],
+    "doc": "Uses the entity as the given entity would, running the class's use response.",
+    "needs": [],
+    "probe": {
+     "fixture": "probe_entities",
+     "lua": "local b = entity.spawn('probe_button', vec3(0, 0, 64)); n = 0; on.event('activate', 'probe', function() n = n + 1 end, { def = 'probe_button' }); ok = b:use(entity.local_player())",
+     "expect": "type(ok) == \"boolean\"",
+     "frames": 1
+    }
+   }
+  },
+  {
+   "id": "entity.idEntity.slot203_GetItemInventory",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetItemInventory_203",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot204_GetItemInventory",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetItemInventory_204",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot205_ApplyDamageToSkeleton",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ApplyDamageToSkeleton",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot206_ResetSkeletonDamage",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ResetSkeletonDamage",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot207_slot207",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_207",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor and idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot208_GetDesignSystemComponent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDesignSystemComponent",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot209_GetSkeletonComponent",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetSkeletonComponent",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot210_OnSpawnThreat",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnSpawnThreat",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idProjectile_ThreatSensor implement it, so the projectile census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot211_slot211",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_211",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot212_slot212",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_212",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot213_slot213",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_213",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot214_slot214",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_214",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer and idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot215_ReceiveSignal",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ReceiveSignal",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 and idDemonPlayer implement it, so the AI and player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot216_GetScale",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetScale",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot217_IsActive",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsActive",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot218_IsPowered",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsPowered",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot219_IsActiveOrPowered",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsActiveOrPowered",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot220_GetAnimWebController",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimWebController_220",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot221_GetAnimWebController",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAnimWebController_221",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot222_GetOwnerHandle",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetOwnerHandle_222",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the idProjectile and idActor classes implement it, so the projectile and AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot223_GetOwnerHandle",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetOwnerHandle_223",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the idProjectile and idActor classes implement it, so the projectile and AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot224_slot224",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_224",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot225_GetEyePosition",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetEyePosition",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot226_GetBoundsCenter",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetBoundsCenter",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot227_GetAimPoint",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetAimPoint",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot228_IsVisibleOnAutomap",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsVisibleOnAutomap",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot229_slot229",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_229",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2 implement it, so the AI census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot230_GetRenderAxisConst",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderAxisConst",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot231_GetRenderAxis",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetRenderAxis",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot232_EditorInterface",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "EditorInterface",
+   "disposition": "exclude",
+   "reason": "SnapMap editor interface: the editor calls it while placing and editing, never in play."
+  },
+  {
+   "id": "entity.idEntity.slot233_MarkRenderDirty",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "MarkRenderDirty_233",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot234_MarkRenderDirty",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "MarkRenderDirty_234",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot235_slot235",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_235",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot236_GetViewInputScale",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetViewInputScale",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot237_slot237",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_237",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot238_slot238",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_238",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect."
+  },
+  {
+   "id": "entity.idEntity.slot239_DebugDrawName",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "DebugDrawName",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect."
+  },
+  {
+   "id": "entity.idEntity.slot240_DebugDrawBounds",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "DebugDrawBounds",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect."
+  },
+  {
+   "id": "entity.idEntity.slot241_GetDebugColor",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetDebugColor",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect."
+  },
+  {
+   "id": "entity.idEntity.slot242_SetUsableState",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetUsableState",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot243_slot243",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_243",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity and in all 892 descendants on both renderers (no class overrides it): there is no behaviour to offer."
+  },
+  {
+   "id": "entity.idEntity.slot244_ClientPredictionThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ClientPredictionThink",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot245_ReadNetworkTransform",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ReadNetworkTransform",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot246_Serialize",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Serialize",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot247_PostSerializeRead",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "PostSerializeRead",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot248_GetSnapshotPriority",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetSnapshotPriority",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot249_UpdateSnapshotSchedule",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateSnapshotSchedule",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot250_GetSerializationFlags",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetSerializationFlags",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot251_slot251",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_251",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot252_slot252",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_252",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot253_slot253",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_253",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot254_slot254",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_254",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idAI2, idActor and projectiles implement it, so the AI and projectile census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot255_slot255",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_255",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only the idProjectile classes implement it, so the projectile census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot256_slot256",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_256",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot257_SkeletonOpA",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SkeletonOp_A",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot258_SkeletonOpB",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SkeletonOp_B",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idDemonPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot259_slot259",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_259",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idActor, idAI2, idPlayer and idDemonPlayer implement it, so the AI and player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot260_GetJointCount",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetJointCount",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot261_GetJointHandle",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetJointHandle",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot262_slot262",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_262",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot263_slot263",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_263",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot264_HasTag",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "HasTag",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot265_IsNetworkStatic",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "IsNetworkStatic",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot266_UpdateOutline",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateOutline",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot267_GetOutlineRecord",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetOutlineRecord_267",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot268_GetOutlineRecord",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "GetOutlineRecord_268",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot269_OnRemoveCleanup",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnRemoveCleanup",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot270_ReturnToPool",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ReturnToPool",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot271_RemoveSelf",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "RemoveSelf",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot272_Think",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Think",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot273_ClientThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "ClientThink",
+   "disposition": "exclude",
+   "reason": "Network replication internals (snapshot interpolation, serialization, prediction). A mod calling it desyncs clients; the replicated state it keeps is readable through reflect."
+  },
+  {
+   "id": "entity.idEntity.slot274_RunPhysics",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "RunPhysics",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot275_AnimatorThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "AnimatorThink",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot276_UpdateRenderModelTransform",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "UpdateRenderModelTransform",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot277_PickupThink",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "PickupThink",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot278_slot278",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_278",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot279_Activate",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Activate_279",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot280_SetActivatable",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "SetActivatable",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot281_Deactivate",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "Deactivate",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.slot282_OnTeamChanged",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnTeamChanged",
+   "disposition": "exclude",
+   "reason": "Empty in idEntity (returns a constant or nothing); only idPlayer implement it, so the player census, which owns those classes, carries it."
+  },
+  {
+   "id": "entity.idEntity.slot283_OnBindParentRemoved",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "OnBindParentRemoved",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.slot284_slot284",
+   "kind": "method",
+   "owner": "idEntity",
+   "name": "slot_284",
+   "disposition": "exclude",
+   "reason": "Engine lifecycle step the engine calls itself (spawn, think, dormancy, remove); calling it out of sequence corrupts the entity. The moment it marks is observable through the runtime hooks (runtime:spawn, runtime:think, runtime:remove)."
+  },
+  {
+   "id": "entity.idEntity.fields",
+   "kind": "field",
+   "owner": "idEntity",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idEntity",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "e:get(\"flags.hide\"); e:get(\"team\"); e:get(\"spawnPosition\")"
+   },
+   "set": {
+    "selector": "every field record of idEntity in reference/idlib_schema.json except the net lane's four (becomeHidden, becomeShown, lastEdgeIsShow, netThinkFlags: net.reflect.netvalue-fields)",
+    "count": 95,
+    "members": [
+     "idEntity.fxManager",
+     "idEntity.internalFXDecl",
+     "idEntity.numTimesUsed",
+     "idEntity.name",
+     "idEntity.spawnPosition",
+     "idEntity.spawnOrientation",
+     "idEntity.spawnTime",
+     "idEntity.markedForDelete",
+     "idEntity.removeAsUnused",
+     "idEntity.automapMaterial",
+     "idEntity.revealedOnAutomap",
+     "idEntity.showOnCompass",
+     "idEntity.flags",
+     "idEntity.debugFlags",
+     "idEntity.targets",
+     "idEntity.renderModelInfo",
+     "idEntity.highlightColor",
+     "idEntity.preSerializedHighlightColor",
+     "idEntity.clipModelInfo",
+     "idEntity.bindInfo",
+     "idEntity.dormancy",
+     "idEntity.spawn_statIncreases",
+     "idEntity.spawnStatsIncreased",
+     "idEntity.entityDef",
+     "idEntity.entityPointerList",
+     "idEntity.thinkFlags",
+     "idEntity.propagateHiddenStateChanges",
+     "idEntity.entityListFlags",
+     "idEntity.defaultPhysicsObj",
+     "idEntity.physicsCallbacks",
+     "idEntity.physics",
+     "idEntity.touchTriggersQuery",
+     "idEntity.serializationBindMaster",
+     "idEntity.serializationBindFlags",
+     "idEntity.serializationBindInfo",
+     "idEntity.serializationShouldHaveJointBinding",
+     "idEntity.serializationBindJointIndex",
+     "idEntity.serializationShouldHaveBinding",
+     "idEntity.serializationHasModel",
+     "idEntity.serializationRenderModelType",
+     "idEntity.serializationRenderModelResourceID",
+     "idEntity.serializationModelName",
+     "idEntity.preSerializationClipContents",
+     "idEntity.postSerializationClipContents",
+     "idEntity.renderModelSerializationParmData",
+     "idEntity.numPVSAreas",
+     "idEntity.PVSAreas",
+     "idEntity.entitiesKilled",
+     "idEntity.controller",
+     "idEntity.playingSounds",
+     "idEntity.dontStopSounds",
+     "idEntity.lockAcquiringWarning",
+     "idEntity.lockEstablishedWarning",
+     "idEntity.enableLockWarnings",
+     "idEntity.lockAcquiringWarningHandle",
+     "idEntity.lockEstablishedWarningHandle",
+     "idEntity.lockOnEntityAcquiring",
+     "idEntity.lockOnEntityEstablished",
+     "idEntity.influenceHandle",
+     "idEntity.usablePlayerMask",
+     "idEntity.lastUsedTime",
+     "idEntity.serializedState",
+     "idEntity.shouldGoSerializedDormancy",
+     "idEntity.globalFullPriorityObject",
+     "idEntity.prePredictionSpawnId",
+     "idEntity.predictedKey",
+     "idEntity.firstPostSerializeRead",
+     "idEntity.stopSerializeCount",
+     "idEntity.serializedIndex",
+     "idEntity.remoteEntityNumber",
+     "idEntity.serializeCount",
+     "idEntity.repeatedSerializeReadCount",
+     "idEntity.changedCount",
+     "idEntity.currentSnapShotDelta",
+     "idEntity.team",
+     "idEntity.preSerializationTeam",
+     "idEntity.becameReplicated",
+     "idEntity.expectToIgnoreNextNetworkPosition",
+     "idEntity.snapshotOrigins",
+     "idEntity.snapshotAxis",
+     "idEntity.originDelta",
+     "idEntity.axisDelta",
+     "idEntity.softSendRateLimit",
+     "idEntity.hardSendRateLimit",
+     "idEntity.lastSnapShotLocalTime",
+     "idEntity.nextSnapShotLocalTime",
+     "idEntity.lastSnapShotServerTime",
+     "idEntity.nextSnapShotServerTime",
+     "idEntity.validPlayerKillRecipient",
+     "idEntity.validInteractMeshKitGroups",
+     "idEntity.poolState",
+     "idEntity.snapShotSendHz",
+     "idEntity.fxOwner",
+     "idEntity.superScriptObjects",
+     "idEntity.interpolatedPositionIgnored"
+    ]
+   }
+  },
+  {
+   "id": "entity.idEntity.field.usableState",
+   "kind": "field",
+   "owner": "idEntity",
+   "name": "usableState",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "idEntity.usableState",
+    "policy": {
+     "access": "write_restore",
+     "realm": "server"
+    },
+    "example": "e:set(\"usableState\", 0)"
+   }
+  },
+  {
+   "id": "entity.classes.actor",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'actor'",
+    "count": 11,
+    "members": [
+     "idActor",
+     "idDemonPlayer",
+     "idDemonPlayer_Baron",
+     "idDemonPlayer_Cacodemon",
+     "idDemonPlayer_Harvester",
+     "idDemonPlayer_Mancubus",
+     "idDemonPlayer_Pinky",
+     "idDemonPlayer_Prowler",
+     "idDemonPlayer_Revenant",
+     "idDemonPlayer_Summoner",
+     "idWeaponEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.ai_support",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'ai_support'",
+    "count": 19,
+    "members": [
+     "idAIInteraction",
+     "idAITest",
+     "idAITest_Rotation",
+     "idActionNode",
+     "idActorAmbientFilter",
+     "idActorWorkNode",
+     "idAmbientTriggerModifier_SetAITypes",
+     "idAnimNode",
+     "idBotActionEntity",
+     "idBotActionEntity_Info",
+     "idBotActionEntity_Info_POI",
+     "idBotActionEntity_Info_RoamGoal",
+     "idBotActionEntity_Usable",
+     "idBotPathNodeEntity",
+     "idCombatGrouping",
+     "idCoverBlocker",
+     "idFlightVolumeTraversalSpline",
+     "idInfluenceSpawnSettings",
+     "idResurrectionProxy"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.animated",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'animated'",
+    "count": 30,
+    "members": [
+     "idAFEntity_Corpse",
+     "idAFEntity_Dummy",
+     "idAFEntity_Generic",
+     "idARTarget_Info",
+     "idAlignedEntity",
+     "idAnimated",
+     "idAnimatedAttachment",
+     "idAnimatedAttachment_AF",
+     "idAnimatedInteractable",
+     "idAnimated_AnimWeb",
+     "idAnimated_AnimWeb_Coop",
+     "idAnimated_AnimWeb_Samuel",
+     "idAnimated_DemonicBait",
+     "idAnimated_DemonicEcho",
+     "idAnimated_SMM_Pillar",
+     "idAnimated_ThreatSensor",
+     "idBinaryAnimation",
+     "idChargeballGoal",
+     "idClothEntity",
+     "idEditorModelEntity",
+     "idEntity_Safehouse_Location",
+     "idHologram",
+     "idJostleAnimated",
+     "idJostleSwivel",
+     "idLowGravityMover",
+     "idNarrative_Interactable",
+     "idRailTurret",
+     "idSpitfireCannon",
+     "idSyncEntity",
+     "idTurret"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.base",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'base'",
+    "count": 3,
+    "members": [
+     "idAnimatedEntity",
+     "idDynamicEntity",
+     "idEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.camera",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'camera'",
+    "count": 15,
+    "members": [
+     "idAIDebugCamera",
+     "idAnimCamera",
+     "idCamera",
+     "idCameraView",
+     "idChargeballGoalCamera",
+     "idCinematicCamera",
+     "idEntityCamera",
+     "idFreeCamera",
+     "idInteractionCamera",
+     "idOverTheShoulderCamera",
+     "idSlowMotionCamera",
+     "idSpectatorCamera",
+     "idSpringCamera",
+     "idTrailerCamera",
+     "idUtilityCamera"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.destructible",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'destructible'",
+    "count": 10,
+    "members": [
+     "idBarricade",
+     "idBreakable",
+     "idBreakablePlatform",
+     "idDamageableEntity",
+     "idDamageableTower",
+     "idDestroyableProp",
+     "idDynamicEntity_Damageable",
+     "idGlass",
+     "idWaveShield",
+     "idWorldDestructibleEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.environment",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'environment'",
+    "count": 21,
+    "members": [
+     "idAutoMapEntity",
+     "idAutoMapManager",
+     "idBinaryModel",
+     "idBuildArea",
+     "idCollisionStreamArea",
+     "idDynamicStampEntity",
+     "idDynamicStampEntity_Coop",
+     "idDynamicVisibilityBlocker",
+     "idDynamicWaterEntity",
+     "idEnvArea",
+     "idEnvironmentalDamage_Point",
+     "idFoliage",
+     "idReferenceMap",
+     "idStaticEntity",
+     "idStaticVisibilityBlocker",
+     "idStaticWaterEntity",
+     "idUmbraVolume",
+     "idWaterEntity",
+     "idWaterRippleEmitter",
+     "idWorldClipBounds",
+     "idWorldspawn"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.fx_emitter",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'fx_emitter'",
+    "count": 13,
+    "members": [
+     "idBillboard",
+     "idDecalEntity",
+     "idElectricBoltEmitter",
+     "idEntityFog",
+     "idEntityFx",
+     "idEntityFxRandom",
+     "idEntityImposter",
+     "idNetworkedEntityFx",
+     "idNetworkedParticleEmitter",
+     "idParticleEmitter",
+     "idPieceEmitter",
+     "idRibbonEmitter",
+     "idVectorFieldEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.game_rules",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'game_rules'",
+    "count": 22,
+    "members": [
+     "idAIConductor",
+     "idAIConductor_Coop",
+     "idAbnormalPlayerMetrics",
+     "idAnnouncementManager",
+     "idChargeballComponentManager",
+     "idCoopStartingInventory",
+     "idEncounterAmbientAudio",
+     "idEncounterGroupMgr",
+     "idEncounterManager",
+     "idEncounterModifier_Reset",
+     "idEncounterModifier_SetEnabledState",
+     "idEncounterModifier_SetNextScriptIndex",
+     "idEncounterTrigger_AmbientAIAudio",
+     "idEncounterTrigger_Commit",
+     "idEncounterTrigger_Exit",
+     "idEncounterTrigger_OverrideCombatGrouping",
+     "idEncounterTrigger_PreCombat",
+     "idEncounterTrigger_RaiseUserFlag",
+     "idEncounterVolume_ValidCover",
+     "idGlobalDataComponent",
+     "idInventoryStorage",
+     "idTeamCapturePoint"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.gore_corpse",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'gore_corpse'",
+    "count": 4,
+    "members": [
+     "idCorpse",
+     "idCorpseManager",
+     "idDebrisEntity",
+     "idGoreEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.hazard",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'hazard'",
+    "count": 6,
+    "members": [
+     "idBFG_Geyser",
+     "idBfgBurn",
+     "idCyberdemonMissileShooter",
+     "idLaserHazard",
+     "idPowerLine",
+     "idRegenArea"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.info_marker",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'info_marker'",
+    "count": 64,
+    "members": [
+     "idAASObstacle",
+     "idAASReachability",
+     "idAIAASHint",
+     "idAICombatHint",
+     "idAICombatHint_SuppressionFirePoint",
+     "idAIHint",
+     "idAIHintGroup",
+     "idAISearchHintAnimation",
+     "idAISearchHintAuto",
+     "idAISearchHintGroup",
+     "idChargeballPlayerStart",
+     "idDeathmatchPlayerStart",
+     "idDemonPlayerStart",
+     "idDemonicChainGrappleInfo",
+     "idInfo",
+     "idInfoAAS",
+     "idInfoAmbient",
+     "idInfoBounds",
+     "idInfoCloudShot",
+     "idInfoCover",
+     "idInfoCoverExposed",
+     "idInfoDebugMapName",
+     "idInfoDebugMarker",
+     "idInfoDebugText",
+     "idInfoExportHint",
+     "idInfoFlightVolumeEntrance",
+     "idInfoFocus",
+     "idInfoGoalPosition",
+     "idInfoLevelFadeIn",
+     "idInfoLookTarget",
+     "idInfoLookTargetGroup",
+     "idInfoOrbit",
+     "idInfoPath",
+     "idInfoPlayerHud",
+     "idInfoRoam",
+     "idInfoRuler",
+     "idInfoSpawnPoint",
+     "idInfoSplineChild",
+     "idInfoTexLod",
+     "idInfoTraversal",
+     "idInfoTraversalEndPoint",
+     "idInfoWaitForButtonAfterLoad",
+     "idInfo_BounceDestination",
+     "idInfo_DoorTraversalChain",
+     "idInfo_GatedTraversalChain",
+     "idInfo_GatedTraversalSet",
+     "idInfo_SpawnConditionProxy",
+     "idInfo_TraversalChain",
+     "idInfo_TraversalPoint",
+     "idInfo_Trigger_Facing_Target",
+     "idInfo_UniversalTraversal",
+     "idInformationEntity",
+     "idNavSplinePath",
+     "idPathCorner",
+     "idPlayerStart",
+     "idQuestNavSplinePath",
+     "idRailSplinePath",
+     "idRiftBuildPosition",
+     "idSpawnArea",
+     "idSpawnNode",
+     "idSpawnNodeSplines",
+     "idSpawnPoint",
+     "idSplinePath",
+     "idSummoningTemplate"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.interactable",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'interactable'",
+    "count": 44,
+    "members": [
+     "idDesignSystemsEntity",
+     "idDesignSystems_AnimatedBlocker",
+     "idDesignSystems_Beacon",
+     "idDesignSystems_Checkpoint",
+     "idDesignSystems_ControlBox",
+     "idDesignSystems_Door",
+     "idDesignSystems_Elevator",
+     "idDesignSystems_ForceFieldGate",
+     "idDesignSystems_GuiDisplay",
+     "idDesignSystems_HackBox",
+     "idDesignSystems_HandScanner",
+     "idDesignSystems_LevelTransitionStation",
+     "idDesignSystems_LootBox",
+     "idDesignSystems_NarrativeTable",
+     "idDesignSystems_PowerCell",
+     "idDesignSystems_Receptacle",
+     "idDesignSystems_ResupplyStation",
+     "idDesignSystems_SaveStation",
+     "idDesignSystems_SecurityUnlockStation",
+     "idDesignSystems_Turret",
+     "idDesignSystems_UpgradeStation",
+     "idDesignSystems_VirtualGUI",
+     "idGuiEntity",
+     "idGuiEntityCinematic",
+     "idGuiEntityCinematicWide",
+     "idGuiEntityCounter",
+     "idGuiEntityStatic",
+     "idInteractable",
+     "idInteractable_EliteGuard",
+     "idInteractable_EliteGuard_Coop",
+     "idInteractable_GiveItems",
+     "idInteractable_LootCrate",
+     "idInteractable_LootDrop",
+     "idInteractable_Minigame",
+     "idInteractable_Moveable",
+     "idInteractable_NightmareMarker",
+     "idInteractable_Obstacle",
+     "idInteractable_Obstacle_SnapDoor",
+     "idInteractable_PowerCoreReceptacle",
+     "idInteractable_Tutorial",
+     "idInteractable_VegaTraining",
+     "idInteractable_WeaponModBot",
+     "idInteractable_WorldCache",
+     "idStaticMultiGuiEntity"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.light",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'light'",
+    "count": 3,
+    "members": [
+     "idGodRays",
+     "idLensFlare",
+     "idLight"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.mover_door",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'mover_door'",
+    "count": 7,
+    "members": [
+     "idFuncCloth",
+     "idFuncRotate",
+     "idFuncShadowCaster",
+     "idFuncSwing",
+     "idMover",
+     "idMoverModifier",
+     "idRotatableCamera"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.prop",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'prop'",
+    "count": 42,
+    "members": [
+     "idArcadeScoreBonus",
+     "idBasePropSpawner",
+     "idBecomeDemonPropSpawner",
+     "idChargeballPickup",
+     "idChargeballSpawner",
+     "idItemPropSpawner",
+     "idJostleSpring",
+     "idLoot_Blocker",
+     "idLoot_ItemCase",
+     "idProp",
+     "idProp2",
+     "idProp_AIArmor",
+     "idProp_ArmorPickup",
+     "idProp_Breakable",
+     "idProp_BreakableLoot",
+     "idProp_ContinuallyUsed",
+     "idProp_Conveyor_ControlPoint",
+     "idProp_Coop",
+     "idProp_Coop_Billboard",
+     "idProp_DemonCircle",
+     "idProp_Domination_ControlPoint",
+     "idProp_DoubleHelix_CapturePoint",
+     "idProp_DoubleHelix_Flag",
+     "idProp_ElectricArmor",
+     "idProp_Explosive",
+     "idProp_FlagMode_CapturePoint",
+     "idProp_FlagMode_Flag",
+     "idProp_HealthPickup",
+     "idProp_Loot",
+     "idProp_Moveable",
+     "idProp_OnlineCollectible",
+     "idProp_Pickup",
+     "idProp_PlayableDemonCircle",
+     "idProp_PowerCell",
+     "idProp_Sector_ControlPoint",
+     "idProp_Spawnable",
+     "idProp_Static",
+     "idProp_Usable",
+     "idProp_WeaponPickup",
+     "idProp_WeaponStatic",
+     "idRandomLoot",
+     "idTumbleWeed"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.snapmap",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'snapmap'",
+    "count": 276,
+    "members": [
+     "idDynamicSnapMapEntity",
+     "idPlaceableSnapAIEncounter",
+     "idSnapAmmoPickup",
+     "idSnapBackpackPickup",
+     "idSnapDroppable",
+     "idSnapEvent",
+     "idSnapEvent_MiniBoss",
+     "idSnapEvent_Survive",
+     "idSnapEvent_WaveBattle",
+     "idSnapFilter",
+     "idSnapFilter_AI",
+     "idSnapFilter_Bool",
+     "idSnapFilter_CachedEntity",
+     "idSnapFilter_Droppable",
+     "idSnapFilter_Equipment",
+     "idSnapFilter_Module",
+     "idSnapFilter_Player",
+     "idSnapFilter_Race",
+     "idSnapFilter_Team",
+     "idSnapFilter_UserFilter",
+     "idSnapFilter_Volume",
+     "idSnapFilter_Weapon",
+     "idSnapGuiEntity",
+     "idSnapInspectCameraHint",
+     "idSnapItemHint",
+     "idSnapMapAction",
+     "idSnapMapAction_AIConductor_ClearSpawnQueue",
+     "idSnapMapAction_AIDifficulty",
+     "idSnapMapAction_AI_SetMod",
+     "idSnapMapAction_AI_SetStaggerEnabled",
+     "idSnapMapAction_AssignToTeam",
+     "idSnapMapAction_BoolVar_Set",
+     "idSnapMapAction_BoolVar_Test",
+     "idSnapMapAction_BoolVar_Toggle",
+     "idSnapMapAction_CachedEntityVar_Operation",
+     "idSnapMapAction_Camera_ActivateCamera",
+     "idSnapMapAction_Camera_DeactivateCamera",
+     "idSnapMapAction_Camera_FadeCamera",
+     "idSnapMapAction_Camera_FadeFromToCamera",
+     "idSnapMapAction_Camera_SetEnvironment",
+     "idSnapMapAction_Camera_Shake",
+     "idSnapMapAction_ChangeRace",
+     "idSnapMapAction_CheckTriggerContents",
+     "idSnapMapAction_ColorVar_Channel_Operation",
+     "idSnapMapAction_ColorVar_Operation",
+     "idSnapMapAction_ComboStart_SetEnable",
+     "idSnapMapAction_CompleteMainObjective",
+     "idSnapMapAction_CompleteSubObjective",
+     "idSnapMapAction_Counter_Modify",
+     "idSnapMapAction_Counter_Reset",
+     "idSnapMapAction_Counter_Set",
+     "idSnapMapAction_CustomEventFire",
+     "idSnapMapAction_Damage",
+     "idSnapMapAction_Door_EndLockdown",
+     "idSnapMapAction_Door_StartLockdown",
+     "idSnapMapAction_Droppable_Remove",
+     "idSnapMapAction_Droppable_Reset",
+     "idSnapMapAction_Echo_Glitch",
+     "idSnapMapAction_Echo_Opacity",
+     "idSnapMapAction_Echo_Play",
+     "idSnapMapAction_Encounter_ApplyBuff",
+     "idSnapMapAction_Encounter_AssignTeam",
+     "idSnapMapAction_EndGame",
+     "idSnapMapAction_EndGame_Conditional",
+     "idSnapMapAction_Explodable_Explode",
+     "idSnapMapAction_FinishCountDown",
+     "idSnapMapAction_FinishEncounter",
+     "idSnapMapAction_FinishSnapEvent",
+     "idSnapMapAction_FollowPath",
+     "idSnapMapAction_Gate_SetA",
+     "idSnapMapAction_Gate_SetB",
+     "idSnapMapAction_Gate_Test",
+     "idSnapMapAction_GivePlayerScore",
+     "idSnapMapAction_GiveTeamScore",
+     "idSnapMapAction_Hazard_SetDamage",
+     "idSnapMapAction_Heal",
+     "idSnapMapAction_HealAI",
+     "idSnapMapAction_HideMainObjective",
+     "idSnapMapAction_HideObjective",
+     "idSnapMapAction_Incapacitate",
+     "idSnapMapAction_IntTest",
+     "idSnapMapAction_IntVar_Operation",
+     "idSnapMapAction_IntVar_Random",
+     "idSnapMapAction_Interactable_SetEnable",
+     "idSnapMapAction_Interaction",
+     "idSnapMapAction_Kill",
+     "idSnapMapAction_KillAI",
+     "idSnapMapAction_LaserHazard_SetOn",
+     "idSnapMapAction_Light_SetIntensity",
+     "idSnapMapAction_Light_SetOn",
+     "idSnapMapAction_LoadSubObjectiveProgress",
+     "idSnapMapAction_Logic_Fire",
+     "idSnapMapAction_Logic_ResetRandomRelayUsedList",
+     "idSnapMapAction_Logic_SetDelay",
+     "idSnapMapAction_Logic_SetRandomRelayActivateCount",
+     "idSnapMapAction_Logic_SwitchFire",
+     "idSnapMapAction_LootDropRestriction",
+     "idSnapMapAction_ModifyAmmo",
+     "idSnapMapAction_Module_AllowAicSpawn",
+     "idSnapMapAction_Module_EndLockDown",
+     "idSnapMapAction_Module_LockDown",
+     "idSnapMapAction_Module_SetEnvironment",
+     "idSnapMapAction_Mover_Start",
+     "idSnapMapAction_NumTest",
+     "idSnapMapAction_NumVar_Operation",
+     "idSnapMapAction_NumVar_Random",
+     "idSnapMapAction_PauseCountDown",
+     "idSnapMapAction_PlayCallout",
+     "idSnapMapAction_PlayMusic",
+     "idSnapMapAction_PlaySpeaker",
+     "idSnapMapAction_PlayerCamera_FadeCamera",
+     "idSnapMapAction_PlayerCamera_FadeFromToCamera",
+     "idSnapMapAction_PlayerCamera_SetEnvironment",
+     "idSnapMapAction_PlayerCamera_Shake",
+     "idSnapMapAction_PlayerInput_SetEnable",
+     "idSnapMapAction_PlayerLoadout_GiveLoadout",
+     "idSnapMapAction_PlayerLoadout_SetDemonSelection",
+     "idSnapMapAction_PlayerLoadout_SetMaxWeaponSlots",
+     "idSnapMapAction_PlayerResource_Operation",
+     "idSnapMapAction_PlayerResource_Spend",
+     "idSnapMapAction_Player_DropCurrentWeapon",
+     "idSnapMapAction_Player_GiveDroppable",
+     "idSnapMapAction_Player_GiveItem",
+     "idSnapMapAction_Player_GivePowerup",
+     "idSnapMapAction_Player_GiveTakeAbility",
+     "idSnapMapAction_Player_Respawn",
+     "idSnapMapAction_Player_SaveApplyRestorePoint",
+     "idSnapMapAction_Player_TakeDroppable",
+     "idSnapMapAction_Player_TakeItem",
+     "idSnapMapAction_PostEvent",
+     "idSnapMapAction_PowerCoreReceptacle_RespawnCell",
+     "idSnapMapAction_PowerCoreReceptacle_SetCoreColor",
+     "idSnapMapAction_Prop_EnableFX",
+     "idSnapMapAction_RemoveAI",
+     "idSnapMapAction_RemoveEntity",
+     "idSnapMapAction_RemovePOI",
+     "idSnapMapAction_Repeater_Stop",
+     "idSnapMapAction_Repeater_Toggle",
+     "idSnapMapAction_ResetAicModuleCooldown",
+     "idSnapMapAction_ResetCountDown",
+     "idSnapMapAction_ResourceTest",
+     "idSnapMapAction_Respawn",
+     "idSnapMapAction_Revive",
+     "idSnapMapAction_SaveSubObjectiveProgress",
+     "idSnapMapAction_Secret",
+     "idSnapMapAction_Sequencer_Reset",
+     "idSnapMapAction_Sequencer_SetSequenceNumber",
+     "idSnapMapAction_SetColor",
+     "idSnapMapAction_SetConductorSpawningPauseState",
+     "idSnapMapAction_SetCountDown",
+     "idSnapMapAction_SetLaunchDestination",
+     "idSnapMapAction_SetLaunchSpeed",
+     "idSnapMapAction_SetPOI",
+     "idSnapMapAction_SetPlayerModifier",
+     "idSnapMapAction_SetPlayerScore",
+     "idSnapMapAction_SetSubObjectiveProgress",
+     "idSnapMapAction_SetTeam",
+     "idSnapMapAction_SetTeamScore",
+     "idSnapMapAction_SetTriggerActivatable",
+     "idSnapMapAction_SetTriggerVisible",
+     "idSnapMapAction_Settings_SetActive",
+     "idSnapMapAction_ShowMainObjective",
+     "idSnapMapAction_ShowMessage",
+     "idSnapMapAction_ShowObjective",
+     "idSnapMapAction_ShowObjectiveCounter",
+     "idSnapMapAction_ShowObjectiveHealth",
+     "idSnapMapAction_ShowObjectiveResource",
+     "idSnapMapAction_ShowObjectiveTimer",
+     "idSnapMapAction_ShowSubObjective",
+     "idSnapMapAction_SpawnEncounter",
+     "idSnapMapAction_SpawnInhibit_SetEnable",
+     "idSnapMapAction_SpawnItem",
+     "idSnapMapAction_StartCountDown",
+     "idSnapMapAction_StartIterator",
+     "idSnapMapAction_StartSnapEvent",
+     "idSnapMapAction_StopCountDown",
+     "idSnapMapAction_StopMusic",
+     "idSnapMapAction_StopSpeaker",
+     "idSnapMapAction_StringTest",
+     "idSnapMapAction_StringVar_Build",
+     "idSnapMapAction_StringVar_Set",
+     "idSnapMapAction_TeamResource_Operation",
+     "idSnapMapAction_TeamResource_Spend",
+     "idSnapMapAction_Teleport",
+     "idSnapMapAction_Teleporter_SetEnable",
+     "idSnapMapAction_ToggleShowHide",
+     "idSnapMapAction_UpdateSpeaker",
+     "idSnapMapAction_Volume_EnableDisableTouch",
+     "idSnapMapCapEntity",
+     "idSnapMapCustomEvent",
+     "idSnapMapEntity_IntCompare",
+     "idSnapMapEntity_NumCompare",
+     "idSnapMapEntity_ResourceCompare",
+     "idSnapMapEntity_StringCompare",
+     "idSnapMapGameEntityIterator",
+     "idSnapMapGameEntityIterator_AI",
+     "idSnapMapGameEntityIterator_Player",
+     "idSnapMapGameEntityIterator_Team",
+     "idSnapMapGameEntity_AI",
+     "idSnapMapGameEntity_AIDirector",
+     "idSnapMapGameEntity_BouncePad",
+     "idSnapMapGameEntity_BouncePadDestination",
+     "idSnapMapGameEntity_Callout",
+     "idSnapMapGameEntity_Camera",
+     "idSnapMapGameEntity_CodexMessage",
+     "idSnapMapGameEntity_ComboStart",
+     "idSnapMapGameEntity_ControlPoint",
+     "idSnapMapGameEntity_Encounter",
+     "idSnapMapGameEntity_EncounterList",
+     "idSnapMapGameEntity_EndGame",
+     "idSnapMapGameEntity_GameplaySettings",
+     "idSnapMapGameEntity_HUDSettings",
+     "idSnapMapGameEntity_ItemSpawnSettings",
+     "idSnapMapGameEntity_Level",
+     "idSnapMapGameEntity_Light",
+     "idSnapMapGameEntity_Message",
+     "idSnapMapGameEntity_Module",
+     "idSnapMapGameEntity_Music",
+     "idSnapMapGameEntity_NextMapSettings",
+     "idSnapMapGameEntity_Objective",
+     "idSnapMapGameEntity_ObjectiveSP",
+     "idSnapMapGameEntity_ObjectiveSub",
+     "idSnapMapGameEntity_Player",
+     "idSnapMapGameEntity_PlayerCamera",
+     "idSnapMapGameEntity_PlayerInput",
+     "idSnapMapGameEntity_Player_Loadout",
+     "idSnapMapGameEntity_ScoreSettings",
+     "idSnapMapGameEntity_SettingsBase",
+     "idSnapMapGameEntity_SnapPoiSettings",
+     "idSnapMapGameEntity_Spawner",
+     "idSnapMapGameEntity_Spawner_Ammo",
+     "idSnapMapGameEntity_Spawner_Backpack",
+     "idSnapMapGameEntity_Spawner_Droppable",
+     "idSnapMapGameEntity_Spawner_Fx",
+     "idSnapMapGameEntity_Speaker",
+     "idSnapMapGameEntity_Team",
+     "idSnapMapGameEntity_TeleporterDestination",
+     "idSnapMapGameEntity_TeleporterPad",
+     "idSnapMapGameEntity_TransmissionMessage",
+     "idSnapMapGameEntity_WorldText",
+     "idSnapMapLensFlare",
+     "idSnapMapListener",
+     "idSnapMapListener_AIKilled",
+     "idSnapMapListener_Activator",
+     "idSnapMapListener_CapturePointCaptured",
+     "idSnapMapListener_DroppableActivator",
+     "idSnapMapListener_IntCompare",
+     "idSnapMapListener_IntensityChanged",
+     "idSnapMapListener_NumCompare",
+     "idSnapMapListener_OnEncounterPercentageReached",
+     "idSnapMapListener_OnHealthPercentageReached",
+     "idSnapMapListener_OnSnapScoreReached",
+     "idSnapMapListener_PlayerEnteredModule",
+     "idSnapMapListener_PlayerIncapacitated",
+     "idSnapMapListener_PlayerInput",
+     "idSnapMapListener_SequencerFired",
+     "idSnapMapListener_Simple",
+     "idSnapMapListener_SnapAnimEvent",
+     "idSnapMapListener_StringCompare",
+     "idSnapMapListener_TeamScoreReached",
+     "idSnapMapLogic",
+     "idSnapMapLogic_Count",
+     "idSnapMapLogic_CountDown",
+     "idSnapMapLogic_Delay",
+     "idSnapMapLogic_Gate",
+     "idSnapMapLogic_RandomRelay",
+     "idSnapMapLogic_Relay",
+     "idSnapMapLogic_Repeater",
+     "idSnapMapLogic_Sequencer",
+     "idSnapMapLogic_Switch",
+     "idSnapMapParticleEmitter",
+     "idSnapMapPortal",
+     "idSnapMapStaticWaterEntity",
+     "idSnapMapUserFilter",
+     "idSnapMapVariable",
+     "idTarget_Snap_Objective"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.sound",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'sound'",
+    "count": 4,
+    "members": [
+     "idSoundDoor",
+     "idSoundEnvironment",
+     "idSpeaker",
+     "idSpeaker_Beam"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.target_relay",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'target_relay'",
+    "count": 132,
+    "members": [
+     "idObjective_Relay",
+     "idTarget_AIEvent",
+     "idTarget_ActionScript",
+     "idTarget_ActivateOutline",
+     "idTarget_AdaptiveTickToggle",
+     "idTarget_AmplitudeTrigger",
+     "idTarget_AnimWebChangeState",
+     "idTarget_AnimWebChangeStateVia",
+     "idTarget_AnimWebPause",
+     "idTarget_AnimWebUnpause",
+     "idTarget_ApplyExplosionImpulse",
+     "idTarget_ApplyImpulse",
+     "idTarget_Award_Adrenaline",
+     "idTarget_Award_RushAttack",
+     "idTarget_BinaryModelController",
+     "idTarget_Break",
+     "idTarget_ChangeColor",
+     "idTarget_ChangeMaterial",
+     "idTarget_ChangeVolume_PlayerEnvOverride",
+     "idTarget_Cinematic",
+     "idTarget_CinematicHud",
+     "idTarget_ClearFakeEnemy",
+     "idTarget_Codex",
+     "idTarget_CollisionDamage",
+     "idTarget_Command",
+     "idTarget_CompassPOI",
+     "idTarget_Conditional",
+     "idTarget_ConditionalAccessor",
+     "idTarget_Count",
+     "idTarget_Count_Random",
+     "idTarget_Credits",
+     "idTarget_Cvar",
+     "idTarget_Damage",
+     "idTarget_DeactivateStatusEffects",
+     "idTarget_DisableEscMenu",
+     "idTarget_Disconnect",
+     "idTarget_DummyFire",
+     "idTarget_DynamicChallenge_End",
+     "idTarget_DynamicChallenge_FailChallenge",
+     "idTarget_DynamicChallenge_GiveBonus",
+     "idTarget_DynamicChallenge_PointTrigger",
+     "idTarget_DynamicChallenge_Start",
+     "idTarget_EnableAIEvent",
+     "idTarget_EnableGroup",
+     "idTarget_EnableTarget",
+     "idTarget_EndOfCampaign",
+     "idTarget_EndOfClassicDoomLevel",
+     "idTarget_EndOfLevel",
+     "idTarget_Enemy",
+     "idTarget_EquipItem",
+     "idTarget_FakeEnemy",
+     "idTarget_FireWeapon",
+     "idTarget_FirstThinkActivate",
+     "idTarget_ForceDormancy",
+     "idTarget_ForceGroupRole",
+     "idTarget_GUICommand",
+     "idTarget_GameChallengeGameOver",
+     "idTarget_GameChallengeSetState",
+     "idTarget_GameStateIntInc",
+     "idTarget_GameStateIntSet",
+     "idTarget_GiveCollectible",
+     "idTarget_GiveItems",
+     "idTarget_GiveWeaponUpgradePoints",
+     "idTarget_GroupExpression",
+     "idTarget_GroupMessage",
+     "idTarget_Hide",
+     "idTarget_InteractionAction",
+     "idTarget_Intro",
+     "idTarget_InventoryCheck",
+     "idTarget_LayerStateChange",
+     "idTarget_LevelTransition",
+     "idTarget_LightController",
+     "idTarget_MakeActivatable",
+     "idTarget_ModifyGroup",
+     "idTarget_ModifyTraversalClass",
+     "idTarget_Objective_Complete",
+     "idTarget_Objective_Give",
+     "idTarget_Objective_HideEntities",
+     "idTarget_Objective_Replace",
+     "idTarget_Objective_Triggered",
+     "idTarget_Path",
+     "idTarget_Perk",
+     "idTarget_Ping",
+     "idTarget_PlayMovieClip",
+     "idTarget_PlayVoiceOver",
+     "idTarget_PlayerCheckpoint",
+     "idTarget_PlayerInvulnerability",
+     "idTarget_PlayerModifier",
+     "idTarget_PlayerStatModifier",
+     "idTarget_PlayerStatus",
+     "idTarget_PlayerViewEffect",
+     "idTarget_PlayerWhiplash",
+     "idTarget_Print",
+     "idTarget_RandomImpulse",
+     "idTarget_Remove",
+     "idTarget_RemoveItems",
+     "idTarget_Secret",
+     "idTarget_SecurityUnlockChangeState",
+     "idTarget_SetGroupCombatStage",
+     "idTarget_SetInEncounterGroup",
+     "idTarget_SetSpawnSpot",
+     "idTarget_ShakeTrigger",
+     "idTarget_Show",
+     "idTarget_ShowGui",
+     "idTarget_SoundDuck",
+     "idTarget_Spawn",
+     "idTarget_Spawn_Coop",
+     "idTarget_Spawn_Parent",
+     "idTarget_Spawn_Target",
+     "idTarget_StartSoundShader",
+     "idTarget_Subtitle",
+     "idTarget_SwapFaction",
+     "idTarget_Test",
+     "idTarget_TestActivation",
+     "idTarget_TestCommand",
+     "idTarget_TestEntity",
+     "idTarget_TestEntityBool",
+     "idTarget_TestExit",
+     "idTarget_TestInstruction",
+     "idTarget_TestOverrideStatus",
+     "idTarget_TestPlayerState",
+     "idTarget_TestScreenCompare",
+     "idTarget_TestScreenShot",
+     "idTarget_TestShotsFired",
+     "idTarget_Timeline",
+     "idTarget_Timer",
+     "idTarget_TutorialGui",
+     "idTarget_TutorialPopupLoadout",
+     "idTarget_UnlockArcadeMode",
+     "idTarget_UnlockUltraNightmare",
+     "idTarget_ViewPos",
+     "idTarget_VoiceCommunication"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.teleport_portal",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'teleport_portal'",
+    "count": 4,
+    "members": [
+     "idInfo_TeleportDestination",
+     "idPortalSurface",
+     "idPortalWorld",
+     "idTarget_Teleport"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.test",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "exclude",
+   "reason": "Developer test fixtures no shipped entityDef names: nothing in a SnapMap map can be one, and their code writes test reports and screenshots and disconnects the session (timerEvent on idTarget_Test and idTarget_TestExit).",
+   "set": {
+    "selector": "entity-lane classes of family 'test'",
+    "count": 23,
+    "members": [
+     "idTestEntity",
+     "idTestModel2",
+     "idTest_AimPoint",
+     "idTest_ConeConstraint",
+     "idTest_MetaData_Bounds",
+     "idTest_MetaData_Circle",
+     "idTest_MetaData_Cylinder",
+     "idTest_MetaData_Cylinder2",
+     "idTest_MetaData_Fov",
+     "idTest_MetaData_FovPitch",
+     "idTest_MetaData_FovYaw",
+     "idTest_MetaData_Line",
+     "idTest_MetaData_Model",
+     "idTest_MetaData_MoveableSpheres",
+     "idTest_MetaData_Plane",
+     "idTest_MetaData_SectorPitch",
+     "idTest_MetaData_SectorYaw",
+     "idTest_MetaData_String",
+     "idTest_MetaData_Target",
+     "idTest_MetaData_WebPath",
+     "idTest_RandomAimPoint",
+     "idTest_RotationTracker",
+     "idTest_Sector"
+    ]
+   }
+  },
+  {
+   "id": "entity.classes.trigger_volume",
+   "kind": "system",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "each member class (a whole type)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
+   },
+   "set": {
+    "selector": "entity-lane classes of family 'trigger_volume'",
+    "count": 83,
+    "members": [
+     "idAIDeathVolume",
+     "idCombatVolume",
+     "idEnvironmentalDamage_Hurt_Trigger",
+     "idEnvironmentalDamage_PointManager_Trigger",
+     "idMultiplayerTrigger",
+     "idPerceptionVolume",
+     "idSoundTrigger",
+     "idTargetSpawnGroup",
+     "idTeleporterPad",
+     "idTrigger",
+     "idTriggerToucher",
+     "idTrigger_AIInteraction",
+     "idTrigger_BouncePad",
+     "idTrigger_CoopSafeZone",
+     "idTrigger_Damage",
+     "idTrigger_DummyFire",
+     "idTrigger_DynamicHurt",
+     "idTrigger_EnergyField",
+     "idTrigger_Facing",
+     "idTrigger_ForcePlayerBodyReactionOnce",
+     "idTrigger_Hurt",
+     "idTrigger_Multiplayer",
+     "idTrigger_PlayerHud_PlayMovieClip",
+     "idTrigger_Push",
+     "idTrigger_RemoveEntities",
+     "idTrigger_RemoveInventoryItems",
+     "idTrigger_Repulsor",
+     "idTrigger_TakeDamage",
+     "idTrigger_Teleporter",
+     "idTrigger_TestPlayerState",
+     "idTrigger_VoiceCommunication",
+     "idVolume",
+     "idVolume_AREntity",
+     "idVolume_Blocking",
+     "idVolume_ControlPointSpawnInfluence",
+     "idVolume_CustomLedgeGrab",
+     "idVolume_Damage",
+     "idVolume_DamageOverTime",
+     "idVolume_DemonicBait",
+     "idVolume_DemonicPossession",
+     "idVolume_DeployedLaser",
+     "idVolume_Domination",
+     "idVolume_EmpField",
+     "idVolume_EnvironmentHazard",
+     "idVolume_Flight",
+     "idVolume_ForceDormant",
+     "idVolume_Gravity",
+     "idVolume_HandsEnvironmentalReaction",
+     "idVolume_Inhibit_AIDirector_Spawning",
+     "idVolume_InvalidDemonDropZone",
+     "idVolume_ItemGroup",
+     "idVolume_KillDownedInjured",
+     "idVolume_LocationCalling",
+     "idVolume_MancubusSteam",
+     "idVolume_MancubusSteamFX",
+     "idVolume_MatterBallCore",
+     "idVolume_MatterBallWarp",
+     "idVolume_OliviasGuardFight_DangerZone",
+     "idVolume_PauseArcadeModeFuse",
+     "idVolume_PlasmaPuddle",
+     "idVolume_PlasmaPuddleFX",
+     "idVolume_PlayerBodyReaction",
+     "idVolume_PlayerEnvOverride",
+     "idVolume_PlayerUseProxy",
+     "idVolume_PlayerViewEffect",
+     "idVolume_RevivePlayer",
+     "idVolume_RunCycleHint",
+     "idVolume_RuneHint",
+     "idVolume_Safehouse_Sensor",
+     "idVolume_Safehouse_Shield",
+     "idVolume_SecretHint",
+     "idVolume_Sector",
+     "idVolume_Siphon",
+     "idVolume_SnapLockdownDoor",
+     "idVolume_SoulDrop",
+     "idVolume_SpaceWarp",
+     "idVolume_Stairs",
+     "idVolume_StealthField",
+     "idVolume_ToggleableDamageOverTime",
+     "idVolume_Trigger",
+     "idVolume_Trigger_Editable",
+     "idVolume_Trigger_Editable_Damageable",
+     "idVolume_VirtualGUI"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.via_event",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "the member's events (each is a key of the events table)",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "door:run_event(\"setActiveState\", true)"
+   },
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'via_event'",
+    "count": 61,
+    "members": [
+     "idAFEntity_Corpse.slot_335",
+     "idAIConductor.slot_288",
+     "idAIConductor.slot_290",
+     "idAnimatedEntity.slot_301",
+     "idAnimatedEntity.slot_309",
+     "idAnimatedEntity.slot_332",
+     "idAnimatedEntity.slot_333",
+     "idBasePropSpawner.slot_288",
+     "idBasePropSpawner.slot_295",
+     "idBasePropSpawner.slot_296",
+     "idBasePropSpawner.slot_297",
+     "idBasePropSpawner.slot_298",
+     "idBasePropSpawner.slot_301",
+     "idDesignSystemsEntity.slot_338",
+     "idDesignSystemsEntity.slot_339",
+     "idDesignSystemsEntity.slot_341",
+     "idDesignSystemsEntity.slot_342",
+     "idDesignSystemsEntity.slot_343",
+     "idDesignSystemsEntity.slot_351",
+     "idDesignSystemsEntity.slot_360",
+     "idInteractable.slot_335",
+     "idInteractable.slot_339",
+     "idInteractable.slot_340",
+     "idInteractable.slot_341",
+     "idInteractable.slot_342",
+     "idInteractable.slot_343",
+     "idInteractable.slot_345",
+     "idInteractable.slot_346",
+     "idInteractable.slot_347",
+     "idInteractable.slot_348",
+     "idInteractable.slot_349",
+     "idInteractable.slot_351",
+     "idInteractable.slot_352",
+     "idInteractable.slot_353",
+     "idItemPropSpawner.slot_304",
+     "idItemPropSpawner.slot_305",
+     "idItemPropSpawner.slot_306",
+     "idMover.slot_338",
+     "idMover.slot_339",
+     "idMover.slot_342",
+     "idMover.slot_343",
+     "idMover.slot_344",
+     "idMover.slot_345",
+     "idMover.slot_346",
+     "idProp2.slot_287",
+     "idProp_Coop.slot_287",
+     "idProp_FlagMode_CapturePoint.slot_336",
+     "idProp_FlagMode_Flag.slot_343",
+     "idProp_Pickup.slot_335",
+     "idSnapEvent.slot_286",
+     "idSnapEvent.slot_290",
+     "idSnapMapAction.slot_285",
+     "idSnapMapGameEntity_Encounter.slot_289",
+     "idSnapMapGameEntity_Encounter.slot_290",
+     "idSnapMapGameEntity_Spawner.slot_285",
+     "idTarget_Spawn_Parent.slot_286",
+     "idTeamCapturePoint.slot_336",
+     "idTeamCapturePoint.slot_341",
+     "idTrigger.slot_286",
+     "idTrigger.slot_288",
+     "idVolume_Trigger.slot_286"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.accessor",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "member class (set row: every field of the class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "cam:fields()"
+   },
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'accessor'",
+    "count": 55,
+    "members": [
+     "idAnimatedEntity.slot_293",
+     "idAnimatedEntity.slot_294",
+     "idAnimatedEntity.slot_295",
+     "idAnimatedEntity.slot_296",
+     "idAnimatedEntity.slot_297",
+     "idAnimatedEntity.slot_298",
+     "idAnimatedEntity.slot_303",
+     "idAnimatedEntity.slot_304",
+     "idAnimatedEntity.slot_305",
+     "idAnimatedEntity.slot_310",
+     "idAnimatedEntity.slot_318",
+     "idAnimatedEntity.slot_328",
+     "idBasePropSpawner.slot_285",
+     "idBasePropSpawner.slot_287",
+     "idBasePropSpawner.slot_294",
+     "idBasePropSpawner.slot_303",
+     "idBfgBurn.slot_285",
+     "idDamageableEntity.slot_285",
+     "idDamageableEntity.slot_286",
+     "idDamageableEntity.slot_287",
+     "idDamageableEntity.slot_288",
+     "idDesignSystemsEntity.slot_347",
+     "idDesignSystemsEntity.slot_366",
+     "idDesignSystemsEntity.slot_367",
+     "idDesignSystems_ControlBox.slot_371",
+     "idDesignSystems_ControlBox.slot_372",
+     "idDesignSystems_ControlBox.slot_373",
+     "idDesignSystems_ControlBox.slot_374",
+     "idEntityCamera.slot_304",
+     "idInteractable.slot_336",
+     "idInteractable.slot_337",
+     "idInteractable.slot_338",
+     "idMover.slot_336",
+     "idMover.slot_337",
+     "idProp2.slot_286",
+     "idProp_Breakable.slot_341",
+     "idProp_Breakable.slot_342",
+     "idProp_Moveable.slot_338",
+     "idProp_Moveable.slot_339",
+     "idSpectatorCamera.slot_293",
+     "idSpectatorCamera.slot_294",
+     "idTarget_Spawn.slot_287",
+     "idTarget_Spawn.slot_288",
+     "idTurret.slot_335",
+     "idTurret.slot_336",
+     "idUtilityCamera.slot_294",
+     "idUtilityCamera.slot_295",
+     "idUtilityCamera.slot_296",
+     "idUtilityCamera.slot_297",
+     "idUtilityCamera.slot_298",
+     "idUtilityCamera.slot_299",
+     "idUtilityCamera.slot_300",
+     "idUtilityCamera.slot_301",
+     "idUtilityCamera.slot_303",
+     "idVolume_Trigger.slot_285"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.dead_stub",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "exclude",
+   "reason": "No behaviour to offer: the slot returns a constant or nothing in every class that has it, or raises a fatal error ('Bot_SetupComponent_Impl' called on class not supporting bots!).",
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'dead_stub'",
+    "count": 7,
+    "members": [
+     "idAIConductor.slot_291",
+     "idAnimatedEntity.slot_334",
+     "idInteractable.slot_344",
+     "idMover.slot_335",
+     "idProp_WeaponPickup.slot_341",
+     "idSnapMapListener.slot_285",
+     "idTrailerCamera.slot_305"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.base_stub",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "exclude",
+   "reason": "The introducing class's body returns a constant or nothing; each subclass implementation is a member of this lane's other subclass-slot sets (or of a sibling lane's class rows), which carry its disposition.",
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'base_stub'",
+    "count": 69,
+    "members": [
+     "idAIConductor.slot_286",
+     "idAIConductor.slot_287",
+     "idAIConductor.slot_289",
+     "idAIConductor.slot_292",
+     "idAIConductor.slot_293",
+     "idAnimatedAttachment.slot_335",
+     "idAnimatedEntity.slot_285",
+     "idAnimatedEntity.slot_287",
+     "idAnimatedEntity.slot_288",
+     "idAnimatedEntity.slot_289",
+     "idAnimatedEntity.slot_290",
+     "idAnimatedEntity.slot_291",
+     "idAnimatedEntity.slot_292",
+     "idAnimatedEntity.slot_300",
+     "idAnimatedEntity.slot_302",
+     "idAnimatedEntity.slot_306",
+     "idAnimatedEntity.slot_307",
+     "idAnimatedEntity.slot_308",
+     "idAnimatedEntity.slot_311",
+     "idAnimatedEntity.slot_313",
+     "idAnimatedEntity.slot_314",
+     "idAnimatedEntity.slot_315",
+     "idAnimatedEntity.slot_316",
+     "idAnimatedEntity.slot_319",
+     "idAnimatedEntity.slot_320",
+     "idAnimatedEntity.slot_321",
+     "idAnimatedEntity.slot_322",
+     "idAnimatedEntity.slot_323",
+     "idAnimatedEntity.slot_324",
+     "idAnimatedEntity.slot_326",
+     "idAnimatedEntity.slot_327",
+     "idAnimatedEntity.slot_329",
+     "idAnimatedEntity.slot_330",
+     "idBasePropSpawner.slot_286",
+     "idCamera.slot_285",
+     "idCamera.slot_286",
+     "idCamera.slot_287",
+     "idCamera.slot_288",
+     "idCamera.slot_289",
+     "idDamageableEntity.slot_289",
+     "idDesignSystemsEntity.slot_344",
+     "idDesignSystemsEntity.slot_345",
+     "idDesignSystemsEntity.slot_354",
+     "idDesignSystemsEntity.slot_362",
+     "idDesignSystemsEntity.slot_363",
+     "idDesignSystemsEntity.slot_368",
+     "idDesignSystemsEntity.slot_369",
+     "idMover.slot_341",
+     "idProp2.slot_285",
+     "idProp_FlagMode_Flag.slot_344",
+     "idSnapFilter.slot_285",
+     "idSnapFilter.slot_286",
+     "idSnapMapGameEntityIterator.slot_285",
+     "idSnapMapGameEntity_Encounter.slot_287",
+     "idSnapMapGameEntity_Spawner.slot_288",
+     "idSnapMapLogic.slot_285",
+     "idSpawnNode.slot_286",
+     "idSpawnNode.slot_288",
+     "idSpawnNode.slot_290",
+     "idSpawnNode.slot_291",
+     "idTarget_Spawn_Parent.slot_285",
+     "idTeamCapturePoint.slot_342",
+     "idTeamCapturePoint.slot_346",
+     "idTeamCapturePoint.slot_350",
+     "idTrigger.slot_287",
+     "idUtilityCamera.slot_292",
+     "idUtilityCamera.slot_293",
+     "idVolume_DamageOverTime.slot_286",
+     "idVolume_DamageOverTime.slot_287"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.debug",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "exclude",
+   "reason": "Developer output gated by a debug cvar; no gameplay effect. (debug menus 'Pause Conductor'/'Debug Conductor', AI limit readouts, touch-state text, HTML test reports).",
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'debug'",
+    "count": 4,
+    "members": [
+     "idAIConductor.slot_285",
+     "idAIConductor.slot_294",
+     "idDesignSystemsEntity.slot_352",
+     "idTarget_Test.slot_285"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.render",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "wrapped",
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'render'",
+    "count": 15,
+    "members": [
+     "idGuiEntity.slot_285",
+     "idGuiEntity.slot_286",
+     "idGuiEntity.slot_287",
+     "idGuiEntity.slot_288",
+     "idGuiEntity.slot_289",
+     "idLight.slot_285",
+     "idLight.slot_286",
+     "idLight.slot_287",
+     "idLight.slot_288",
+     "idLight.slot_289",
+     "idLight.slot_290",
+     "idLight.slot_291",
+     "idLight.slot_292",
+     "idLight.slot_293",
+     "idLight.slot_294"
+    ]
+   }
+  },
+  {
+   "id": "entity.subclass_slots.internal",
+   "kind": "method",
+   "owner": "entity_tree",
+   "disposition": "exclude",
+   "reason": "Called only by the class's own code with engine-built arguments (state records, spline and modifier records, context actions, render views, player records) that have no script handle kind, at a point of its think or state machine; out of order they corrupt the class's state. What each does is reached through the class's events (class_events in each member) and its reflected fields, and observed through on.event on those events.",
+   "set": {
+    "selector": "new virtual slots of entity-lane classes, role 'internal'",
+    "count": 117,
+    "members": [
+     "idAIConductor.slot_295",
+     "idAnimatedEntity.slot_286",
+     "idAnimatedEntity.slot_299",
+     "idAnimatedEntity.slot_312",
+     "idAnimatedEntity.slot_317",
+     "idAnimatedEntity.slot_325",
+     "idAnimatedEntity.slot_331",
+     "idAnimatedInteractable.slot_335",
+     "idBasePropSpawner.slot_289",
+     "idBasePropSpawner.slot_290",
+     "idBasePropSpawner.slot_291",
+     "idBasePropSpawner.slot_292",
+     "idBasePropSpawner.slot_293",
+     "idBasePropSpawner.slot_299",
+     "idBasePropSpawner.slot_300",
+     "idBasePropSpawner.slot_302",
+     "idCamera.slot_290",
+     "idCamera.slot_291",
+     "idCombatGrouping.slot_285",
+     "idCombatGrouping.slot_286",
+     "idCorpse.slot_335",
+     "idDesignSystemsEntity.slot_335",
+     "idDesignSystemsEntity.slot_336",
+     "idDesignSystemsEntity.slot_337",
+     "idDesignSystemsEntity.slot_340",
+     "idDesignSystemsEntity.slot_346",
+     "idDesignSystemsEntity.slot_348",
+     "idDesignSystemsEntity.slot_349",
+     "idDesignSystemsEntity.slot_350",
+     "idDesignSystemsEntity.slot_353",
+     "idDesignSystemsEntity.slot_355",
+     "idDesignSystemsEntity.slot_356",
+     "idDesignSystemsEntity.slot_357",
+     "idDesignSystemsEntity.slot_358",
+     "idDesignSystemsEntity.slot_359",
+     "idDesignSystemsEntity.slot_361",
+     "idDesignSystemsEntity.slot_364",
+     "idDesignSystemsEntity.slot_365",
+     "idDesignSystems_ControlBox.slot_370",
+     "idDesignSystems_Door.slot_370",
+     "idDesignSystems_Turret.slot_370",
+     "idGoreEntity.slot_335",
+     "idInteractable.slot_350",
+     "idInteractable_Obstacle.slot_354",
+     "idJostleAnimated.slot_335",
+     "idJostleAnimated.slot_336",
+     "idJostleSpring.slot_285",
+     "idLaserHazard.slot_285",
+     "idMover.slot_340",
+     "idMover.slot_347",
+     "idMover.slot_348",
+     "idMover.slot_349",
+     "idMover.slot_350",
+     "idMover.slot_351",
+     "idMover.slot_352",
+     "idMover.slot_353",
+     "idMover.slot_354",
+     "idMover.slot_355",
+     "idMover.slot_356",
+     "idMover.slot_357",
+     "idMover.slot_358",
+     "idPlayerStart.slot_292",
+     "idProp2.slot_288",
+     "idProp_Breakable.slot_343",
+     "idProp_Coop.slot_285",
+     "idProp_Coop.slot_286",
+     "idProp_DoubleHelix_CapturePoint.slot_337",
+     "idProp_FlagMode_CapturePoint.slot_335",
+     "idProp_FlagMode_Flag.slot_341",
+     "idProp_FlagMode_Flag.slot_342",
+     "idProp_FlagMode_Flag.slot_345",
+     "idProp_Moveable.slot_336",
+     "idProp_Moveable.slot_337",
+     "idProp_Moveable.slot_340",
+     "idProp_Pickup.slot_336",
+     "idProp_Usable.slot_335",
+     "idProp_WeaponPickup.slot_342",
+     "idProp_WeaponStatic.slot_336",
+     "idSnapEvent.slot_285",
+     "idSnapEvent.slot_287",
+     "idSnapEvent.slot_288",
+     "idSnapEvent.slot_289",
+     "idSnapMapGameEntity_ControlPoint.slot_351",
+     "idSnapMapGameEntity_ControlPoint.slot_352",
+     "idSnapMapGameEntity_ControlPoint.slot_353",
+     "idSnapMapGameEntity_ControlPoint.slot_354",
+     "idSnapMapGameEntity_Encounter.slot_285",
+     "idSnapMapGameEntity_Encounter.slot_286",
+     "idSnapMapGameEntity_Encounter.slot_288",
+     "idSnapMapGameEntity_Player.slot_285",
+     "idSnapMapGameEntity_Player.slot_286",
+     "idSnapMapGameEntity_Player.slot_287",
+     "idSnapMapGameEntity_SettingsBase.slot_285",
+     "idSnapMapGameEntity_Spawner.slot_286",
+     "idSnapMapGameEntity_Spawner.slot_287",
+     "idSpawnNode.slot_285",
+     "idSpawnNode.slot_287",
+     "idSpawnNode.slot_289",
+     "idSpectatorCamera.slot_292",
+     "idTarget_Timer.slot_285",
+     "idTarget_Timer.slot_286",
+     "idTeamCapturePoint.slot_335",
+     "idTeamCapturePoint.slot_337",
+     "idTeamCapturePoint.slot_338",
+     "idTeamCapturePoint.slot_339",
+     "idTeamCapturePoint.slot_340",
+     "idTeamCapturePoint.slot_343",
+     "idTeamCapturePoint.slot_344",
+     "idTeamCapturePoint.slot_345",
+     "idTeamCapturePoint.slot_347",
+     "idTeamCapturePoint.slot_348",
+     "idTeamCapturePoint.slot_349",
+     "idTrigger.slot_285",
+     "idTurret.slot_337",
+     "idUtilityCamera.slot_302",
+     "idVolume_DamageOverTime.slot_285",
+     "idVolume_ItemGroup.slot_285"
+    ]
+   }
+  }
+ ]
+}
