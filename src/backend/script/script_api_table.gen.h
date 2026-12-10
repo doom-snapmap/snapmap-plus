@@ -184,12 +184,16 @@ typedef struct sh_api_site_info {
     unsigned char  subtree;       /* vslot: 1 patches the vtables of every class descending from engine_class too */
     unsigned char  phase;         /* callsite: 1 when the call is a frame phase */
     unsigned char  args;          /* how many values its handlers get */
+    unsigned char  stolen;        /* inline, callsite: the bytes the patch overwrites at the (callee's) entry, else 0 */
+    unsigned char  fix;           /* inline, callsite: SH_SITE_FIX_* (script_hook_sites.h), the relative instruction
+                                   * inside the window the trampoline relocates */
+    unsigned char  fix_at;        /* inline, callsite: where that instruction starts in the window */
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    const char    *target;        /* inline, callsite: the signature that finds the function entry or the call */
-    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL */
-    void         **original;      /* where the patcher keeps the stock function the trampoline calls on, else NULL */
+    const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
+    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL.
+                                   * The site runtime keeps every original (per vtable, for a vslot). */
 } sh_api_site_info;
 
 /* ---- Policy tables: what the generic routes may do with each engine item (LEDGER.md "Generic routes"), generated

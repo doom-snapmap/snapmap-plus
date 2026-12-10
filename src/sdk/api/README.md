@@ -126,20 +126,31 @@ A bound row is its own permission: it was reviewed as a row. The generator refus
 
 ### Probes
 
+The live probe runner proves a row with its `probe`:
+
 ```json
-"probe": { "fixture": "arena_ai", "lua": "local d = first('ai'); r = d:set_health(50); r2 = d:health()",
-           "expect": "r == true and r2 == 50",
-           "observe": { "read": "world_entities", "field": "health", "op": "eq", "value": 50 },
+"probe": { "fixture": "arena_ai", "key": "g_gravity",
+           "lua": "r = console.set('g_gravity', 400); v = console.get('g_gravity')",
+           "expect": "r == true and v == 400",
+           "observe": { "read": "cvar_read", "params": { "names": ["$key"] }, "where": { "name": "$key" },
+                        "field": "value", "op": "eq", "value": "400" },
            "provoke": { "step": "player_move", "params": { "to": "trigger" } },
            "frames": 0 }
 ```
 
 - `fixture` names a probe map, `tests/fixtures/probe/<fixture>/` with its `fixture.json`; the generator refuses one
-  that does not exist.
-- `lua` runs in the fixture's probe mod, and `expect` is a Lua expression over its locals.
-- `observe` (optional) is an independent check through a daemon reader: `op` is `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
-  `near`, `exists` or `gone`.
-- `provoke` (optional) is the physical cause a hook needs, a daemon step the runner drives inside the probe.
+  that does not exist or is not a JSON object. The probe mod's prelude (`first(kind)`, `all(kind)`, the fixture's
+  named entities) is described in `tests/fixtures/probe/README.md`.
+- `lua` runs in an environment of its own, one per row: the globals it assigns are its locals, and `expect` is a Lua
+  expression evaluated in that environment.
+- `key` (optional) names the item the probe observes or provokes. In `observe.where`, `observe.params` and
+  `provoke.params`, the string `"$key"` stands for it; the generator refuses `"$key"` in a probe without `key`.
+- `observe` (optional) is an independent check through a daemon reader `read`, called with `params` (optional, an
+  object, such as `cvar_read`'s names or `decl_resource`'s type and decl). `where` (optional) is an object of item
+  fields and values that selects one item of the reader's list; `field` is a dotted path in that item; `op` is `eq`,
+  `ne`, `lt`, `le`, `gt`, `ge`, `near`, `exists` or `gone`, against `value`.
+- `provoke` (optional) is the physical cause a hook needs, a daemon step the runner drives inside the probe, with its
+  `params`.
 - `frames` (optional) waits before observing.
 - `"via <module or kind>:<name>"` says another row's probe covers this one; that row must have a probe of its own.
 
@@ -156,9 +167,9 @@ A bound row is its own permission: it was reviewed as a row. The generator refus
 A file is named after an existing module, and each kind is declared once, by the module that owns it. Entity kinds
 form a chain rooted at `entity`; a kind with `"entity": false` (a handle on something that is not an entity, such as
 the `ui` module's `movie` or `hud_element`) is a root of its own or descends from another non-entity kind, and the
-two never mix. Its `class` is the engine class the handle points at. A handle's kind is the most derived kind whose engine class its entity descends from. A method
-exists on its kind and that kind's descendants, so two kinds may each have a method of the same name. A kind exists
-only when it has a method row or a kind descends from it. The generated enum lists the entity kinds first, parents
+two never mix. Its `class` is the engine class the handle points at. A handle's kind is the most derived kind whose
+engine class its entity descends from. A method exists on its kind and that kind's descendants, so two kinds may each
+have a method of the same name. A kind exists only when it has a method row or a kind descends from it. The generated enum lists the entity kinds first, parents
 before children and children in name order, then the other roots.
 
 The generator refuses a method that is on a kind and on one of its ancestors, a second row with the same `form`,
@@ -198,16 +209,25 @@ names one as `"site": "<module>:<site>"`, or declares one inline as its `site`.
 |---|---|---|
 | `event` | `event` | The event bus delivers the engine event. `from` 0 is the receiver, 1 the event's first argument; values decode by the event's C++ types. |
 | `vslot` | `class`, `slot`, `subtree`, `call`, `bypass_audit` | Slot `slot` of every vtable of `class` (and of every class descending from it when `subtree`). `bypass_audit` lists, per renderer, each direct caller of the slot's implementation as `{ "caller": "0x...", "why": "..." }`, with the `evidence`; a slot with an unexplained direct caller is not a site. |
-| `inline` | `target`, `call` | A detour at the entry of the function the signature `target` finds. |
-| `callsite` | `target`, `call`, `phase` | A detour on the one call instruction the signature `target` finds; `"phase": true` makes it a frame phase. |
+| `inline` | `target`, `call`, `stolen`, `fix`, `fix_at` | A detour at the entry of the function the signature `target` finds. |
+| `callsite` | `target`, `call`, `stolen`, `fix`, `fix_at`, `phase` | A detour on the one call instruction the signature `target` finds (the signature is of the call itself); only that call reaches the hooks. `"phase": true` makes it a frame phase. |
 | `signal` | | A SnapMap signal. |
 | `phase` | `phase` | `map_start`, `map_end` or `tick`. |
 
 `call` is the native function the patch takes over, `{ "returns": <C++ type>, "params": [<C++ type>, ...] }`, the
 object first for a method; each handler value names in `from` the parameter it is read from. `args` are the values
 every handler gets, and a hook row's `handler.args` must be exactly these. `needs` lists any other signature a site
-uses. The generated table `SH_API_SITES` lists every site by `"<module>:<site>"`, and each hook's
-`sh_api_hook_info.site` names its own.
+uses.
+
+An `inline` or `callsite` patch overwrites a window at the function's entry (for a callsite, the callee's entry):
+`stolen` is its length, 14 to 48 bytes of whole instructions. `fix` names the one relative instruction inside the
+window the trampoline relocates: `none` (the default), `rip_lea`, `rip_load`, `relative_call`, `relative_jcc` or
+`rip_cmp32`, starting at byte `fix_at`. The site runtime (`script_hook_sites.c`) decodes the window again on the
+running game and refuses the site, with one sentence, when it differs.
+
+The generated table `SH_API_SITES` lists every site by `"<module>:<site>"`, and each hook's
+`sh_api_hook_info.site` names its own. The site runtime keeps every original function the patches replace (per
+vtable, for a vslot), so the table holds none.
 
 ## The ledger projection and the policy tables
 
@@ -237,7 +257,11 @@ class.
 
 Each table is sorted by its key in byte order for a binary search, and ends with an entry whose key is `NULL`. An
 event, cvar, command or decl type with no entry is refused; a field with neither an entry nor an entry for its class
-is read under the defaults and never written.
+is read under the defaults and never written. Event, cvar, command and decl type keys are spelled as the engine
+registers them. A field key is written in its canonical form, `<class>[.<path>]` or `<decl type>[.<path>]`, dotted
+and without element brackets: the generator writes `idAI2.aiConstants.animation.animWebs[1].name.str` as
+`idAI2.aiConstants.animation.animWebs.name.str`, which is the key the route looks up once it strips a script's
+indices. Keys that become one must give one policy, or the generator refuses them.
 
 `src/sdk/ledger/events.json` is `{ build, generated_by, events: [{ name, format, cpp_types, returns }] }`, the
 build's event definitions, which bound rows and event sites are checked against.

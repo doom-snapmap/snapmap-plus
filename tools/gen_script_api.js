@@ -372,24 +372,35 @@ function checkRowExtras(where, r, ctx) {
       if (!/^via [a-z_][a-z0-9_]*:[a-z_][a-z0-9_.]*$/.test(p)) fail(where, '"probe" is a probe, or "via <module or kind>:<name>" for one that covers it');
     } else {
       if (!p || typeof p !== 'object' || Array.isArray(p)) fail(where, '"probe" is a probe object or "via <module>:<name>"');
-      for (const key of Object.keys(p)) if (!['fixture', 'lua', 'expect', 'observe', 'provoke', 'frames'].includes(key)) fail(where, `"probe" has the unknown field "${key}"`);
+      for (const key of Object.keys(p)) if (!['fixture', 'key', 'lua', 'expect', 'observe', 'provoke', 'frames'].includes(key)) fail(where, `"probe" has the unknown field "${key}"`);
       if (!IDENT.test(p.fixture || '')) fail(where, '"probe.fixture" names a fixture');
-      if (!fs.existsSync(path.join(ctx.root, 'tests', 'fixtures', 'probe', p.fixture, 'fixture.json')))
-        fail(where, `"probe.fixture" names "${p.fixture}", which is no fixture (tests/fixtures/probe/${p.fixture}/fixture.json)`);
+      const fixture = path.join(ctx.root, 'tests', 'fixtures', 'probe', p.fixture, 'fixture.json');
+      if (!fs.existsSync(fixture)) fail(where, `"probe.fixture" names "${p.fixture}", which is no fixture (tests/fixtures/probe/${p.fixture}/fixture.json)`);
+      const fdoc = readJson(fixture);
+      if (!fdoc || typeof fdoc !== 'object' || Array.isArray(fdoc)) fail(`tests/fixtures/probe/${p.fixture}/fixture.json`, 'is a JSON object');
+      if (p.key !== undefined && (typeof p.key !== 'string' || !p.key || !isAscii(p.key))) fail(where, '"probe.key" names the item the probe observes or provokes');
+      const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+      // "$key" in observe.where, observe.params and provoke.params stands for probe.key, so it needs one.
+      const usesKey = (v) => (typeof v === 'string' ? v.includes('$key') : v && typeof v === 'object' ? Object.values(v).some(usesKey) : false);
       if (p.provoke !== undefined) {
         const v = p.provoke;
-        if (!v || typeof v !== 'object' || Array.isArray(v) || !IDENT.test(v.step || '') ||
-            (v.params !== undefined && (!v.params || typeof v.params !== 'object' || Array.isArray(v.params))) ||
+        if (!obj(v) || !IDENT.test(v.step || '') || (v.params !== undefined && !obj(v.params)) ||
             Object.keys(v).some((k) => k !== 'step' && k !== 'params'))
           fail(where, '"probe.provoke" is { "step": <daemon step>, "params": { ... } }, the physical cause the runner drives');
+        if (p.key === undefined && usesKey(v.params)) fail(where, '"probe.provoke.params" names "$key" but the probe has no "key"');
       }
       for (const key of ['lua', 'expect']) if (typeof p[key] !== 'string' || !p[key].trim() || !isAscii(p[key])) fail(where, `"probe.${key}" is Lua text`);
       if (p.frames !== undefined && (!Number.isInteger(p.frames) || p.frames < 0)) fail(where, '"probe.frames" is a whole number of frames, 0 or more');
       if (p.observe !== undefined) {
         const o = p.observe;
-        if (!o || typeof o !== 'object' || !IDENT.test(o.read || '') || typeof o.field !== 'string' || !PROBE_OPS.includes(o.op))
-          fail(where, `"probe.observe" is { "read": <daemon reader>, "field": <field>, "op": ${PROBE_OPS.join('|')}, "value": ... }`);
-        for (const key of Object.keys(o)) if (!['read', 'field', 'op', 'value', 'where'].includes(key)) fail(where, `"probe.observe" has the unknown field "${key}"`);
+        if (!obj(o) || !IDENT.test(o.read || '') || typeof o.field !== 'string' || !/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/.test(o.field) ||
+            !PROBE_OPS.includes(o.op))
+          fail(where, `"probe.observe" is { "read": <daemon reader>, "field": <dotted path in the item>, "op": ${PROBE_OPS.join('|')}, "value": ... }`);
+        for (const key of Object.keys(o)) if (!['read', 'params', 'where', 'field', 'op', 'value'].includes(key)) fail(where, `"probe.observe" has the unknown field "${key}"`);
+        if (o.params !== undefined && !obj(o.params)) fail(where, '"probe.observe.params" is an object the reader is called with');
+        if (o.where !== undefined && (!obj(o.where) || Object.values(o.where).some((x) => x === null || typeof x === 'object')))
+          fail(where, '"probe.observe.where" is an object of item fields and the values that select one item of the reader\'s list');
+        if (p.key === undefined && (usesKey(o.where) || usesKey(o.params))) fail(where, '"probe.observe" names "$key" but the probe has no "key"');
       }
     }
   }
@@ -438,10 +449,15 @@ function checkRowExtras(where, r, ctx) {
 // A patched site (vslot, inline, callsite) declares the native function as "call": { "returns": <C++ type>,
 // "params": [<C++ type>, ...] }, the object first for a method; each handler value names in "from" the parameter it is
 // read from. An event site's "from" counts the receiver as 0 and the event's arguments from 1.
+// An inline or callsite site also declares the window its patch overwrites at the function entry (for a callsite, the
+// callee's entry): "stolen" bytes (14 to 48), and the one relative instruction inside it the trampoline relocates,
+// "fix" (in the order of script_hook_sites.h's enum sh_site_fix) at byte "fix_at". The runtime decodes the window
+// again on the running game and refuses the site when it differs.
 const SITE_KEYS = {
-  event: ['event'], vslot: ['class', 'slot', 'subtree', 'call', 'bypass_audit'], inline: ['target', 'call'],
-  callsite: ['target', 'call', 'phase'], signal: [], phase: ['phase'],
+  event: ['event'], vslot: ['class', 'slot', 'subtree', 'call', 'bypass_audit'], inline: ['target', 'call', 'stolen', 'fix', 'fix_at'],
+  callsite: ['target', 'call', 'phase', 'stolen', 'fix', 'fix_at'], signal: [], phase: ['phase'],
 };
+const SITE_FIXES = ['none', 'rip_lea', 'rip_load', 'relative_call', 'relative_jcc', 'rip_cmp32'];
 const PHASES = ['map_start', 'map_end', 'tick'];
 const NATIVE = /^(void|bool|int|unsigned int|float|double|__int64|unsigned __int64|(const )?[A-Za-z_][A-Za-z0-9_:]*\s*[*&])$/;
 function checkSite(where, s, ctx) {
@@ -488,7 +504,16 @@ function checkSite(where, s, ctx) {
         'all explained is not a site');
     if (/^[A-Za-z]:[\\/]|^\/|\\Users\\|\/Users\//.test(b.evidence)) fail(where, '"bypass_audit.evidence" names a path inside a repository, not one on a machine');
   }
-  if ((s.kind === 'inline' || s.kind === 'callsite') && !C_IDENT.test(s.target || '')) fail(where, '"target" is the signature name that finds it');
+  if (s.kind === 'inline' || s.kind === 'callsite') {
+    if (!C_IDENT.test(s.target || '')) fail(where, s.kind === 'inline' ? '"target" is the signature name that finds the function entry'
+      : '"target" is the signature name that finds the call instruction itself');
+    if (!Number.isInteger(s.stolen) || s.stolen < 14 || s.stolen > 48)
+      fail(where, `"stolen" is the ${s.kind === 'callsite' ? 'callee\'s ' : ''}entry window the patch overwrites, 14 to 48 bytes of whole instructions`);
+    if (s.fix !== undefined && !SITE_FIXES.includes(s.fix)) fail(where, `"fix" is one of ${SITE_FIXES.join(', ')}`);
+    const fixes = s.fix !== undefined && s.fix !== 'none';
+    if (fixes !== (s.fix_at !== undefined)) fail(where, fixes ? `"fix_at" is the byte of the window where its ${s.fix} instruction starts` : '"fix_at" goes with a "fix" other than none');
+    if (fixes && (!Number.isInteger(s.fix_at) || s.fix_at < 0 || s.fix_at >= s.stolen)) fail(where, '"fix_at" is a byte inside the window, 0 to "stolen" - 1');
+  }
   if (s.kind === 'callsite' && s.phase !== undefined && s.phase !== true) fail(where, '"phase" is true for a frame phase, and omitted otherwise');
   if (s.kind === 'phase' && !PHASES.includes(s.phase)) fail(where, `"phase" is one of ${PHASES.join(', ')}`);
 }
@@ -651,7 +676,11 @@ function addPolicy(out, r, where, realms, teardowns) {
   const reason = r.disposition === 'exclude' ? r.reason.trim() : null;
   const canon = (p) => JSON.stringify(Object.keys(p).sort().map((k) => [k, p[k]]));
   const same = (a) => canon(a.policy) === canon(policy) && a.reason === reason;
-  for (const key of keys) {
+  // A field key is canonical: dotted names without element brackets ("inventory.ammo" for every element's ammo), the
+  // form the route's walk looks up after stripping a script's indices. Two keys that become one must agree.
+  const fieldTable = table === 'fields' || table === 'decl_fields';
+  for (const raw of keys) {
+    const key = fieldTable ? raw.replace(/\[[^\]]*\]/g, '') : raw;
     if (r.disposition === 'exclude' && table === 'enums') continue;
     const had = map.get(key);
     if (had && !same(had)) fail(where, `gives "${key}" a ${table} policy that ${had.id} gives otherwise; one item has one policy`);
@@ -845,12 +874,16 @@ typedef struct sh_api_site_info {
     unsigned char  subtree;       /* vslot: 1 patches the vtables of every class descending from engine_class too */
     unsigned char  phase;         /* callsite: 1 when the call is a frame phase */
     unsigned char  args;          /* how many values its handlers get */
+    unsigned char  stolen;        /* inline, callsite: the bytes the patch overwrites at the (callee's) entry, else 0 */
+    unsigned char  fix;           /* inline, callsite: SH_SITE_FIX_* (script_hook_sites.h), the relative instruction
+                                   * inside the window the trampoline relocates */
+    unsigned char  fix_at;        /* inline, callsite: where that instruction starts in the window */
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    const char    *target;        /* inline, callsite: the signature that finds the function entry or the call */
-    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL */
-    void         **original;      /* where the patcher keeps the stock function the trampoline calls on, else NULL */
+    const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
+    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL.
+                                   * The site runtime keeps every original (per vtable, for a vslot). */
 } sh_api_site_info;
 
 /* ---- Policy tables: what the generic routes may do with each engine item (LEDGER.md "Generic routes"), generated
@@ -1062,9 +1095,11 @@ function genTableC(t) {
     `${r.siteRef ? siteC(r.siteRef) : -1} },`;
   const site = (s) => {
     const patched = ['vslot', 'inline', 'callsite'].includes(s.kind);
+    const entry = s.kind === 'inline' || s.kind === 'callsite';
     return `    { ${cstr(s.ref)}, SH_API_SITE_KIND_${upper(s.kind)}, ${s.subtree ? 1 : 0}, ${s.phase === true ? 1 : 0}, ${s.args.length}, ` +
+      `${entry ? s.stolen : 0}, SH_SITE_FIX_${upper(entry && s.fix ? s.fix : 'none')}, ${entry && s.fix_at !== undefined ? s.fix_at : 0}, ` +
       `${s.kind === 'vslot' ? s.slot : -1}, ${cstr(s.kind === 'event' ? s.event : s.kind === 'phase' ? s.phase : undefined)}, ` +
-      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${cstr(patched && s.kind !== 'vslot' ? s.target : undefined)}, NULL, NULL },` +
+      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${cstr(entry ? s.target : undefined)}, NULL },` +
       (patched ? '   /* trampoline: generated with the site runtime */' : '');
   };
   const engine = t.rows.filter((r) => r.form === 'hook' && r.bus === 'engine');
@@ -1082,6 +1117,7 @@ function genTableC(t) {
   });
   return `/* script_api_table.gen.c -- ${GEN('src/sdk/api/<module>/*.json')} */
 #include "script_api_table.gen.h"
+#include "script_hook_sites.h"   /* SH_SITE_FIX_* */
 #include <stddef.h>
 
 const sh_api_row_info SH_API_ROWS[SH_API_ROW_COUNT] = {
@@ -1121,7 +1157,7 @@ ${entity.map(hook).join('\n')}
 };
 
 const sh_api_site_info SH_API_SITES[] = {
-${t.sites.map(site).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, -1, NULL, NULL, NULL, NULL, NULL }
+${t.sites.map(site).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
 };
 
 const char *const SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT] = {
