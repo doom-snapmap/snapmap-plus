@@ -275,6 +275,44 @@
       "doc": "Removes the handler registered on a named hook under a key, or an event_hook from on.event."
     },
     {
+      "name": "on.list", "form": "field", "c": "on_list",
+      "args": [],
+      "returns": [
+        { "type": "table", "doc": "One table per registration of this mod: hook (the hook's name), key (the name or entity it was registered under, or the entityDef of an entity-bus handler), priority (a number), and class and def when it filters on them. Hook-bus registrations come first, in the table's order of hooks and then registration order; entity-bus registrations follow by entityDef name." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 2,
+      "doc": "Lists this mod's registrations on the hook bus and the entity bus, for diagnosis."
+    },
+    {
+      "name": "exists", "form": "method", "on": "entity", "c": "l_exists",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "true while the handle's entity is in the map; false once it was removed. A handle never names a later entity." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 2,
+      "doc": "Tells whether the handle's entity is still in the map. Every other call on a handle whose entity is gone returns nil for a question and false for an action."
+    },
+    {
+      "name": "data", "form": "method", "on": "entity", "c": "l_data",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "This mod's own table for the entity, the same table every call returns; nil once the entity is gone." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 2,
+      "doc": "Returns a table private to this mod where the script keeps its own values for the entity; it is dropped with the entity."
+    },
+    {
+      "name": "next_think", "form": "method", "on": "entity", "c": "l_next_think",
+      "args": [
+        { "name": "seconds", "type": "number", "doc": "Game seconds from now until the entity's next think, from 0 to 3600; 0 is the next frame." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when scheduled; false when the entity is gone." }
+      ],
+      "realm": "server", "teardown": "time", "since": 2,
+      "doc": "Delays the next on.think call of an entity this mod's on.think drives; after that call it thinks every frame again unless the handler schedules once more. The dt it receives is the game time since its previous think."
+    },
+    {
       "name": "fsm.condition", "form": "field", "c": "fsm_register", "upvalue": 0,
       "args": [
         { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },

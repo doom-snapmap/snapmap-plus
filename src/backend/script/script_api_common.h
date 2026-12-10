@@ -168,6 +168,10 @@ typedef struct sh_script_engine {
     int      (*time_reset)(void);
     /* This machine's locally controlled idPlayer* (sh_entity_local_player), or NULL when none is in the map. */
     void    *(*local_player)(void);
+    /* The object's vtable pointer, which names its most derived class (the kind cache's key); NULL when unreadable. */
+    void    *(*vtable_of)(void *ent);
+    /* The entityDef decl's inherit name (the parse's interned pointer at +0x58), "" for none: 1, 0 when unreadable. */
+    int      (*decl_inherit)(void *decl, char *out, size_t cap);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for
@@ -207,9 +211,32 @@ void sh_script_set_sdk_runtime(const sh_script_sdk_runtime *rt);
 const sh_script_sdk_runtime *sh_script_sdk_runtime_get(void);
 
 /* Boot: resolves the private signatures and the decl registry, fills the engine table and registers every call of
- * the entity, animation, world and time groups. Returns 1 when usable; 0 with one log line (the calls then answer
- * nil). */
+ * the entity, animation, world and time groups. Each signature is its own: one that did not resolve turns off the
+ * engine operations that need it (they answer nothing) and the rows that name it in their `needs` (they raise the
+ * availability sentence, sh_script_set_signature_check). Also sets the console the mods' lines reach and the
+ * singleton resolver. Returns 1 when the entity calls work (the event and lookup signatures resolved), else 0 with
+ * one log line per missing signature. */
 int sh_script_api_install(const sig_result *results, size_t count, const uint8_t *module_base);
+
+/* The engine object behind any handle at `arg` (an entity, or a handle of another kind by its owner's ops) and its
+ * reflected class, for the generic field route; raises for a value that is no handle; NULL when the object is gone,
+ * which the caller answers by the stale rule. */
+void *sh_script_api_object(lua_State *L, int arg, const char *call, const char **class_name);
+
+/* The game's decl registry (idDeclManager), accepted only when its vtable holds the functions the signatures found;
+ * the manager of one decl type; and a loaded decl by type and name (NULL when missing, failed or not loaded). The
+ * product's one copy: every module's decl calls use these. NULL in a build without the engine (SH_SCRIPT_PURE, where
+ * sh_script_decl_find asks the fake engine's decl). */
+void *sh_script_decl_manager(void);
+void *sh_script_decl_type_manager(const char *type);
+void *sh_script_decl_find(const char *type, const char *name);
+
+/* Every spawn route asks before it spawns: NULL when `def_decl` (an entityDef decl) may define an entity now, else the
+ * sentence the call refuses with. In co-op (this machine is a client, or remote peers are in the session,
+ * sh_script_remote_peers) a decl that decl.create made is refused: it exists on this machine only. The decl route
+ * names its decls through sh_script_api_set_decl_created. */
+const char *sh_script_api_spawn_refusal(const void *def_decl);
+void sh_script_api_set_decl_created(int (*created)(const void *decl));
 
 /* The private signatures the engine side resolves (NULL-terminated), for the two-image test. */
 extern const sig_entry SH_SCRIPT_API_SIGNATURES[];

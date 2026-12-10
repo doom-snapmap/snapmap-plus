@@ -8,10 +8,13 @@
 /* The sandbox (script_lib_base.c) offers base (no dofile, loadfile, load, require, collectgarbage except "count"),
  * string (no dump), table, math (no randomseed), utf8 and coroutine; no io, os, debug or package. Chunks load as
  * text only, and require(name) loads scripts\lib\<name>.lua of the same mod once. */
-/* Memory, work, timers, files, log lines and script size have no limits of their own; the one protection is that
- * a single delivery still running after SH_SCRIPT_WALL_MS of wall time is stopped, and pcall, xpcall and
- * coroutine.resume and close cannot catch that stop. The clock is read every SH_SCRIPT_HOOK_STRIDE VM
- * instructions, every 1024 pattern steps, and before library calls the hook cannot see (sorting, table moves). */
+/* Bounds. A mod's Lua state may hold at most SH_SCRIPT_MEM_LIMIT bytes: an allocation past it fails, Lua collects
+ * and retries once, and a second failure stops the mod (ran out of memory). A single delivery still running after
+ * SH_SCRIPT_WALL_MS of wall time is stopped; pcall, xpcall and coroutine.resume and close cannot catch either stop.
+ * The clock is read every SH_SCRIPT_HOOK_STRIDE VM instructions, every 1024 pattern steps, and before library calls
+ * the hook cannot see (sorting, table moves). A frame delivers each mod's queue in at most SH_SCRIPT_PASSES passes;
+ * later records wait for the next frame. Each mod's script time per frame is measured (sh_script_mod_info), not
+ * limited. Work, timers, files, log lines and script size have no limits of their own. */
 /* Any error, the wall-clock stop, running out of memory or a refused call stops that mod's scripts for the rest of
  * the map (state closed, bindings withdrawn, queue refused) and writes one line:
  *   Script stopped: <mod name>, scripts\<file>.lua line <n>: <what>. <what to do>.
@@ -35,12 +38,16 @@
 extern "C" {
 #endif
 
-#define SH_SCRIPT_API_VERSION   1
+/* The newest api a mod's files may declare ("api = 2"). Every file of a mod declares the same one; a state resolves
+ * every name against it (sh_script_api_row since and until). */
+#define SH_SCRIPT_API_VERSION   2
 #define SH_SCRIPT_SALT_CAP      16
 
 #define SH_SCRIPT_HOOK_STRIDE   1000       /* VM instructions between clock reads */
 #define SH_SCRIPT_WALL_MS       5000       /* wall time one delivery may run before it is stopped */
+#define SH_SCRIPT_MEM_LIMIT     ((size_t)64u << 20)   /* bytes one mod's Lua state may hold (64 MiB) */
 #define SH_SCRIPT_PASSES        4          /* queue passes per tick; later records wait for the next frame */
+#define SH_SCRIPT_CONSOLE_LINES 64         /* lines per mod per frame mirrored to the console; the log keeps all */
 
 /* ------------------------------------------------------------ file access */
 
@@ -107,6 +114,11 @@ int sh_script_started(void);
 void sh_script_set_realm(int realm);
 int  sh_script_realm(void);
 
+/* How many other machines are in this session now (co-op peers this one talks to): the net module answers once it
+ * binds the lobby (sh_script_set_remote_peers); unset (solo, a test), 0. Any thread. */
+void sh_script_set_remote_peers(int (*count)(void));
+int  sh_script_remote_peers(void);
+
 /* ---------------------------------------------------------------- events */
 
 /* Records arrive through the mod's queue (script_queue.h), posted by the engine hooks with handle-table handles:
@@ -159,10 +171,18 @@ int sh_script_entity_owner(uint64_t handle, char *salt_out, size_t cap);
 
 /* --------------------------------------------------------------- engine */
 
-/* Where log lines also go (the console); NULL for none. Lines arrive on the
- * thread that ran the script. */
+/* Where a mod's log lines also go: the engine console, set by sh_script_api_install. Every line goes to the backend
+ * log and the mod's log; the console gets the first SH_SCRIPT_CONSOLE_LINES of each mod per frame, then one line
+ * saying the rest is in the log. A line is "Script (<mod>): <text>" for a print, "Script (<mod>): Warning: ..." for
+ * a warning, the stop line whole for a stop, and the teardown census lines (sh_script_teardown_owner). `level` is
+ * SH_SCRIPT_LINE_*. NULL for none. Lines arrive on the thread that ran the script (the game thread). */
+#define SH_SCRIPT_LINE_PRINT   0
+#define SH_SCRIPT_LINE_WARNING 1
+#define SH_SCRIPT_LINE_STOP    2
+#define SH_SCRIPT_LINE_CENSUS  3
 typedef void (*sh_script_line_fn)(void *context, const char *line);
-void sh_script_set_console(sh_script_line_fn fn, void *context);
+typedef void (*sh_script_console_fn)(void *context, int level, const char *line);
+void sh_script_set_console(sh_script_console_fn fn, void *context);
 
 /* ------------------------------------------------------------- API seam */
 
@@ -183,6 +203,12 @@ typedef struct sh_script_api_row {
     short         since;           /* the api version that introduced it */
     short         upvalue;         /* the whole number the function closes over, or SH_API_NO_UPVALUE */
     unsigned char client_callable; /* 1 when callable in SH_API_REALM_CLIENT (client/shared or opt-in server row) */
+    /* Optional (zero: none). The generated rows leave these zero and the runtime reads them from the table's index
+     * (SH_API_ROWS, by form, where, name and since); a row added from elsewhere (a test, a host) states them here. */
+    short         until;           /* the api version that no longer has it; 0: every later one does */
+    const char   *replaced_by;     /* what a state of api >= until calls instead, or NULL */
+    const char   *returns;         /* its first return type ("" for none), for the stale rule; NULL: the row's own check */
+    const char *const *needs;      /* the signatures it needs, NULL-terminated, or NULL */
 } sh_script_api_row;
 
 /* Add a module's rows to every state opened afterwards. Call before sh_script_map_start, from one thread; the rows
@@ -237,12 +263,12 @@ void sh_script_set_hook_wanted(int kind, void (*wanted)(void));
 void sh_script_set_hook_idle(int kind, void (*idle)(void));
 
 /* The engine side a hook needs before a handler can fire (a hook site, script_hook_sites.h). `place(kind)` runs
- * before each registration of a handler on hook `kind` (on.<hook>, on.add) and before anything is registered: it
- * places the site if it is not yet placed and returns NULL when the hook can fire, or the sentence why it cannot,
- * which the registration raises as "on.<hook>" is not available in this game build: <why> (on.add names the hook
- * the same way), so a mod never keeps a
- * handler that would silently never run. It must be cheap after the first call (a site keeps its answer). NULL (the
- * default) asks nothing. Set at install, before any map runs. */
+ * before each registration of a handler on hook `kind` (on.<hook>, on.add), after its arguments and options are
+ * checked and before anything is registered: it places the site if it is not yet placed and returns NULL when the
+ * hook can fire, or the sentence why it cannot, which the registration raises as "on.<hook>" is not available in
+ * this game build: <why> (on.add names the hook the same way), so a mod never keeps a handler that would silently
+ * never run. It must be cheap after the first call (a site keeps its answer). NULL (the default) asks nothing. Set
+ * at install, before any map runs. */
 typedef const char *(*sh_script_hook_place_fn)(int kind);
 void sh_script_set_hook_place(int kind, sh_script_hook_place_fn place);
 
@@ -268,6 +294,165 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx);
 /* The compose rule alone: 1 when a handler whose consume_result returned `answered` stops the chain. */
 int sh_script_hook_compose_stops(int compose, int answered);
+
+/* Registration options (api 2): on.<hook>(key, fn, { priority = n, class = "...", def = "..." }).
+ *   priority  a whole number from SH_SCRIPT_HOOK_PRIORITY_MIN to _MAX, default 0; an exclusive hook refuses it (the
+ *             map's choice orders it).
+ *   class     a kind name ("ai") or an engine class name ("idAI2"): the handler runs only for a dispatch whose subject
+ *             is of that class or descends from it.
+ *   def       an entityDef name: the handler runs only for a dispatch whose subject's entityDef is that one or
+ *             inherits it (the name as written, or this mod's "mods/<salt>/<name>").
+ * An entity as the key runs the handler only for a dispatch whose subject is that entity (and is removed with it); a
+ * dispatch without a subject runs it as api 1 did, with the entity as its first argument. A filtered registration
+ * never runs for a dispatch without a subject. An unknown option key raises. */
+#define SH_SCRIPT_HOOK_PRIORITY_MIN (-100)
+#define SH_SCRIPT_HOOK_PRIORITY_MAX 100
+
+/* What the dispatcher asks the engine about a dispatch's subject, an engine entity pointer. Each answers 0 when it
+ * cannot read the entity; unset, class and def registrations never match and entity keys match no subject. */
+typedef struct sh_script_subject_ops {
+    int      (*is_a)(void *ent, const char *engine_class);   /* 1 when its class is engine_class or descends from it */
+    int      (*def_is)(void *ent, const char *def);          /* 1 when its entityDef is def or inherits it */
+    uint64_t (*handle_of)(void *ent);                        /* its handle when it has one (records none), else 0 */
+} sh_script_subject_ops;
+void sh_script_set_subject_ops(const sh_script_subject_ops *ops);
+
+/* sh_script_hook_dispatch about one entity: `subject` (an engine entity pointer; NULL for none) is what entity-key,
+ * class and def registrations are matched against. The order is: priority, highest first; within one priority, for
+ * an exclusive hook the mod the map chose, then the map's mod order; within one mod, registration order.
+ * sh_script_hook_dispatch(kind, ...) is sh_script_hook_dispatch_on(kind, NULL, ...). */
+int sh_script_hook_dispatch_on(int kind, void *subject, sh_script_hook_push_fn push_args,
+                               sh_script_hook_result_fn consume_result, void *ctx);
+
+/* Every engine-bus registration of the running mods, for sh_scripts hooks: fn once per registration, hook by hook in
+ * table order and, within a hook, in dispatch order (position counts from 1). Strings live until fn returns. Returns
+ * the count. Any thread (it reads the runtime's own copy under its lock, never a Lua state). */
+typedef struct sh_script_hook_reg {
+    const char *mod;          /* the mod's display name */
+    const char *salt;
+    const char *hook;         /* the hook's name (SH_SCRIPT_HOOKS) */
+    const char *key;          /* the key: the name the mod gave, or "entity <handle>" */
+    int         priority;
+    int         position;
+    const char *class_name;   /* NULL for none */
+    const char *def;          /* NULL for none */
+} sh_script_hook_reg;
+typedef void (*sh_script_hook_reg_fn)(void *context, const sh_script_hook_reg *reg);
+int sh_script_hooks_list(sh_script_hook_reg_fn fn, void *context);
+
+/* --------------------------------------------------------- teardown journal */
+
+/* What a call leaves in the game for the map's end to undo is in one of the teardown classes SH_API_TEARDOWN_*
+ * (script_api_table.gen.h, from schema.json; SH_API_TEARDOWN_NONE is no class). Each undoable effect is either an
+ * entry in its mod's journal (sh_script_teardown_track) or kept by its class's one owner (sh_script_teardown_owner).
+ * When a mod's scripts close (a stop, or the map's end) its journal is undone newest first and each owner's
+ * close_mod runs for it; at the map's end, after every mod closed, each owner's close_all runs, then the census is
+ * logged (backend log and console), one line per mod that ran and per class, zeros included:
+ *   Script teardown left <n> <class> objects (<mod>)
+ * n is the mod's entries whose undo failed plus what the class's owner still counts for it (live). Then one line per
+ * class for the whole map, from each owner's census (the sum of the mods' counts for a class whose owner has none):
+ *   Script teardown left <n> <class> objects (all mods)
+ * <mod> is the mod's display name, as in "Script (<mod>):" lines; <class> is SH_API_TEARDOWN_NAMES. Game thread. */
+typedef int (*sh_script_undo_fn)(void *object);   /* 1 when undone; 0 when it could not be (the census counts it) */
+
+/* Record one effect of `salt`'s call: returns the entry's id (never 0), or 0 when the class or salt is not one of
+ * this map's running mods or memory ran out (the caller then undoes the effect at once and refuses). */
+unsigned sh_script_teardown_track(int teardown_class, const char *salt, sh_script_undo_fn undo, void *object);
+
+/* The effect ended before teardown (the mod undid it itself, or the game did): drop the entry without undoing it.
+ * 1 when it was open. */
+int sh_script_teardown_done(unsigned id);
+
+/* Entries of `teardown_class` open for `salt` (-1 for every class). */
+int sh_script_teardown_open(int teardown_class, const char *salt);
+
+/* A class's owner. Each function may be NULL. */
+typedef struct sh_script_teardown_ops {
+    int  (*live)(const char *salt);       /* what of salt's effects of the class remains in the game */
+    int  (*census)(void);                 /* what differs from the baseline taken at map_start, every mod */
+    void (*map_start)(void);              /* take that baseline: the first frame of a map with scripts */
+    void (*close_mod)(const char *salt);  /* undo one mod's effects: its scripts stopped or the map ended */
+    void (*close_all)(void);              /* undo what remains of every mod's, at the map's end */
+} sh_script_teardown_ops;
+
+/* Make `ops` (kept, not copied) the owner of `teardown_class`. 1 when it is the owner now (registering the same ops
+ * again is a no-op); 0 when the class has a different owner or is not a class. */
+int sh_script_teardown_owner(int teardown_class, const sh_script_teardown_ops *ops);
+
+/* 1 when `teardown_class` has an owner. */
+int sh_script_teardown_has_owner(int teardown_class);
+
+/* The last census: counts[c] for every class c of `salt` (NULL: the whole map). 1 when that mod ran in the map the
+ * census was taken for. Any thread. */
+int sh_script_teardown_census(const char *salt, int counts[SH_API_TEARDOWN_COUNT]);
+
+/* ------------------------------------------------------------ availability */
+
+/* Per-row availability. A row that needs engine signatures (its `needs`) is in a state only when every one resolved
+ * in this game build; any other use raises "\"x\" is not available in this game build: <signature> was not found".
+ * `available(name)` answers 1 when the signature resolved; unset (a test without an engine), every one has. */
+void sh_script_set_signature_check(int (*available)(const char *signature));
+
+/* 1 when the API row form/where/name exists for api `version` and every signature it needs resolved; else 0 with,
+ * in *why (may be NULL), the sentence a script would get (static storage, until the next call). */
+int sh_script_api_row_available(int form, int where, const char *name, int version, const char **why);
+
+/* ---------------------------------------------------------------- handles */
+
+/* 1 while `handle` names an entity of this map that has not been reported removed (the check every method call
+ * makes; a handle never resolves to a later entity, because the engine's spawn id carries a spawn count). Any
+ * thread. The stale rule every row keeps (docs/engine-api.md): a query on a gone handle returns nil, an action
+ * returns false, h:exists() returns false. */
+int sh_script_handle_valid(uint64_t handle);
+
+/* Push the stale-rule answer for a gone receiver: nil for a query, false for an action; returns 1 (the count). */
+#define SH_SCRIPT_GONE_QUERY  0
+#define SH_SCRIPT_GONE_ACTION 1
+int sh_script_gone(lua_State *L, int what);
+
+/* Handles of a kind that is not an entity (a singleton, a peer, a sound): the kind and a 64-bit key its owner chose
+ * (a lobby slot and generation, a playing id, 0 for a singleton). One object per kind and key per state while a
+ * script holds it, so == compares handles. A method resolves on the handle's kind and its ancestors as an entity's
+ * does, with the same api, availability and stale rules; h:exists() is true while `object` finds the engine object.
+ * The owner of a kind (the module that declares it in src/sdk/api/kinds) registers its ops once, before a map; a kind
+ * without ops is never stale. */
+typedef struct sh_script_handle_ops {
+    /* The engine object behind the handle and its reflected class (leave *class_name for the kind's class), or NULL
+     * while it is gone. Game thread. */
+    void *(*object)(int kind, uint64_t key, const char **class_name);
+} sh_script_handle_ops;
+int  sh_script_handle_kind_ops(int kind, const sh_script_handle_ops *ops);   /* 0 for an entity kind */
+void sh_script_push_handle(lua_State *L, int kind, uint64_t key);
+/* The handle at `arg`, which must be of `kind` or a kind descending from it (else the call raises its sentence): its
+ * key in *key and its engine object (NULL when gone, the stale case). */
+void *sh_script_check_handle(lua_State *L, int arg, int kind, const char *call, uint64_t *key);
+/* What the value at `arg` is: 1 an entity (*key its handle, *kind its kind or SH_API_KIND_ENTITY while untyped), 2 a
+ * handle of another kind, 0 not a handle. */
+int sh_script_handle_at(lua_State *L, int arg, int *kind, uint64_t *key);
+/* The engine object behind a handle of a kind that is not an entity, by its owner's ops (NULL when gone). */
+void *sh_script_handle_object(int kind, uint64_t key, const char **class_name);
+
+/* Singleton kinds: an engine object that is not an entity and that the game has one of (the AI manager, the sound
+ * world). A kind declares "singleton" in src/sdk/api/kinds/<module>.json; the generator writes one entry each and
+ * an accessor row (sh_script_singleton_get, upvalue the kind) in the module's namespace. The object is found again at
+ * every call, never kept: the global (an engine global of the signature tables, resolved on both renderers), the
+ * pointer it holds when deref is 1, its class checked by reflection, then the reflected members of `path`. A handle
+ * whose object is not there now (no map, the game tearing down) is stale: queries answer nil, actions false. */
+typedef struct sh_script_singleton {
+    int         kind;         /* SH_API_KIND_* */
+    const char *global;       /* the engine global's name in the signature tables */
+    int         deref;        /* 1: the global holds a pointer to the root object; 0: the global is the root object */
+    const char *root_class;   /* the root object's reflected class, checked at every resolve */
+    const char *path;         /* dotted reflected members from the root to the object; NULL or "" for the root */
+} sh_script_singleton;
+int  sh_script_add_singletons(const sh_script_singleton *singletons, size_t count);
+/* The engine side: the object a singleton names now and its class, or NULL. Unset (a test without an engine), no
+ * singleton resolves. */
+void sh_script_set_singleton_resolver(void *(*resolve)(const sh_script_singleton *s, const char **class_name));
+/* The accessor row's function (upvalue 1: the kind): the kind's handle while its object is there, else nil. */
+int  sh_script_singleton_get(lua_State *L);
+/* h:exists() for every kind (entity or not): the generator's row for each root kind. */
+int  sh_script_handle_exists(lua_State *L);
 
 /* Queue one event record to every running mod that registered at least one handler for engine-bus hook `kind`.
  * Thread-safe (safe to call from engine detours on worker threads). Returns the number of mods queued. */
@@ -363,6 +548,10 @@ typedef struct sh_script_mod_info {
     int  entities;           /* entities its scripts drive now */
     int  log_lines;
     int  stopped_line;       /* a stop line is kept: sh_script_stop_line_dup gives it whole */
+    int  api;                /* the api its files declare (0 until they were read) */
+    size_t memory;           /* bytes its Lua state holds now (limit SH_SCRIPT_MEM_LIMIT) */
+    double frame_ms;         /* its script time in the last frame, milliseconds */
+    double frame_ms_peak;    /* the most of any frame of this map */
 } sh_script_mod_info;
 int sh_script_mod_info_get(const char *salt, sh_script_mod_info *out);
 void sh_script_mod_info_free(sh_script_mod_info *info);
@@ -378,9 +567,11 @@ int sh_script_check_files(const char *salt, const char *name, const sh_script_so
  * logs); 0 after sh_script_map_end. */
 size_t sh_script_bytes_in_use(void);
 
-/* The wall-clock stop, adjustable for a test; sh_script_limits_reset restores it. */
+/* The wall-clock stop (0: none) and the memory limit (0: SH_SCRIPT_MEM_LIMIT), adjustable for a test;
+ * sh_script_limits_reset restores them. */
 typedef struct sh_script_limits {
     unsigned wall_ms;
+    size_t   mem_bytes;
 } sh_script_limits;
 void sh_script_limits_set(const sh_script_limits *limits);
 void sh_script_limits_reset(void);

@@ -15,16 +15,40 @@
 #define SHS_REG_RUNS     "snapmap-plus.runs"       /* coroutine -> true, weak keys */
 #define SHS_REG_LOADED   "snapmap-plus.loaded"     /* require name -> value */
 #define SHS_REG_NAMES    "snapmap-plus.names"      /* the last names sh_script_check_name resolved */
+#define SHS_REG_HANDLES  "snapmap-plus.handles"    /* kind + 1 -> weak {key -> handle object}: other handle kinds */
 #define SHS_NAME_SLOTS   8
 
 #define SHS_MT_ENTITY "entity"
+#define SHS_MT_HANDLE "handle"
 #define SHS_MT_TIMER  "timer"
 #define SHS_MT_GAME   "game name"
 
 typedef struct shs_ent {
     uint64_t handle;
     char    *chain;          /* malloc'd: the entityDef names, '\n' between, most derived first */
+    double   next_think;     /* game time of its next think (self:next_think); 0: every frame */
+    double   last_think;     /* game time of its last think, or of its spawn: think's dt */
 } shs_ent;
+
+/* One undoable effect in a mod's teardown journal (sh_script_teardown_track). */
+typedef struct shs_tear {
+    unsigned id;
+    int      cls;            /* SH_API_TEARDOWN_* */
+    int    (*undo)(void *object);
+    void    *object;
+} shs_tear;
+
+/* One engine-bus registration, as the runtime keeps it beside the Lua state (dispatch order, on.list, sh_scripts
+ * hooks). */
+typedef struct shs_hookreg {
+    int       kind;          /* SH_SCRIPT_HOOK_* */
+    char     *key;           /* malloc'd: the name, or NULL for an entity key */
+    uint64_t  ent;           /* the entity key's handle, 0 for a name */
+    int       priority;
+    char     *cls;           /* malloc'd engine class to match, or NULL */
+    char     *def;           /* malloc'd entityDef to match, or NULL */
+    unsigned  seq;           /* registration order within the mod */
+} shs_hookreg;
 
 typedef struct shs_bind {
     char    *name;           /* malloc'd, a full entityDef name of any length */
@@ -90,6 +114,30 @@ typedef struct shs_mod {
 
     /* load */
     const sh_script_source *source;
+    int       api;           /* the api its files declare; 0 until they were read */
+    char     *api_file;      /* the file that declared it first ("scripts\\x.lua"), malloc'd */
+    int       opened;        /* its state was opened in this map (the census reports it) */
+
+    /* teardown: the journal, and what the last census counted (guarded by the runtime's lock) */
+    shs_tear *tear;
+    int       ntear, ctear;
+    int       tear_failed[SH_API_TEARDOWN_COUNT];
+    int       census[SH_API_TEARDOWN_COUNT];
+    int       census_taken;
+
+    /* engine-bus registrations (guarded by the runtime's lock for any-thread readers) */
+    shs_hookreg *regs;
+    int       nregs, cregs;
+    unsigned  reg_seq;
+
+    /* the console's budget, and script time per frame */
+    unsigned  console_frame;
+    int       console_lines;
+    long long frame_ticks;   /* QueryPerformanceCounter ticks spent in this frame's tick */
+    double    frame_ms, frame_ms_peak;
+
+    /* the API guard's sentence for an unknown method, when the runtime words it (else NULL), malloc'd */
+    char     *stop_text;
 
     /* log: every line of the map, whole; guarded by the runtime's lock */
     char    **log;

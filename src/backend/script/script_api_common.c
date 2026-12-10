@@ -84,6 +84,10 @@ int sh_script_skel_joint_index(const uint8_t *skeleton, int16_t global_handle)
 
 static int handle_kind(uint64_t handle);
 static const char *handle_class(uint64_t handle);
+static int subject_is_a(void *ent, const char *engine_class);
+static int subject_def_is(void *ent, const char *def);
+static uint64_t subject_handle_of(void *ent);
+static const sh_script_subject_ops k_subject_ops = { subject_is_a, subject_def_is, subject_handle_of };
 
 void sh_script_api_register(void)
 {
@@ -91,6 +95,7 @@ void sh_script_api_register(void)
     if (done) return;
     done = 1;
     sh_script_set_kind_ops(handle_kind, handle_class);
+    sh_script_set_subject_ops(&k_subject_ops);
     sh_script_api_entity_register();
     sh_script_api_world_register();
     sh_script_pose_register();
@@ -176,19 +181,134 @@ int sh_script_api_kind(void *ent)
 static sh_script_player_vel_get_fn g_player_vel_get;
 static sh_script_player_vel_set_fn g_player_vel_set;
 
-int sh_script_api_handle_kind(void *ent)
+/* The kind of each engine class, by the vtable that names its most derived class: worked out once per class (O(K)
+ * is_class checks), then one probe. The game has 7,295 reflected classes; the table holds them all. Game thread,
+ * and the dispatch threads through the subject ops: a slot is published with its vtable last. */
+#define VT_CACHE_SLOTS 8192u
+typedef struct { volatile uintptr_t vt; int kind; const char *cls; } vt_entry;
+static vt_entry g_vt_cache[VT_CACHE_SLOTS];
+static volatile LONG g_vt_cache_used;
+
+static vt_entry *vt_probe(uintptr_t vt, int add)
+{
+    unsigned i = (unsigned)((vt >> 3) * 0x9E3779B1u) & (VT_CACHE_SLOTS - 1), n;
+    for (n = 0; n < VT_CACHE_SLOTS; n++, i = (i + 1) & (VT_CACHE_SLOTS - 1)) {
+        uintptr_t have = g_vt_cache[i].vt;
+        if (have == vt) return &g_vt_cache[i];
+        if (!have) {
+            if (!add || InterlockedIncrement(&g_vt_cache_used) >= (LONG)(VT_CACHE_SLOTS - 1)) return NULL;
+            return &g_vt_cache[i];
+        }
+    }
+    return NULL;
+}
+
+static int kind_by_class(void *ent)
 {
     int k, best = -1, depth = -1;
-    if (!ent || !ENG(is_class)) return -1;
     for (k = 0; k < SH_API_KIND_COUNT; k++) {
-        int d = 0, p, is;
-        for (p = SH_API_KINDS[k].parent; p >= 0; p = SH_API_KINDS[p].parent) d++;
-        if (d <= depth) continue;
+        int d = 0, p, root = k, is;
+        if (SH_API_KINDS[k].engine_class == NULL) continue;
+        for (p = SH_API_KINDS[k].parent; p >= 0; p = SH_API_KINDS[p].parent) { d++; root = p; }
+        if (d <= depth || root != SH_API_KIND_ENTITY) continue;   /* a kind that is not an entity names no entity */
         is = g_engine.is_class(ent, SH_API_KINDS[k].engine_class);
-        if (is < 0) return -1;
+        if (is < 0) return -2;
         if (is) { best = k; depth = d; }
     }
     return best;
+}
+
+int sh_script_api_handle_kind(void *ent)
+{
+    uintptr_t vt;
+    vt_entry *slot;
+    int kind;
+    if (!ent || !ENG(is_class)) return -1;
+    vt = ENG(vtable_of) ? (uintptr_t)g_engine.vtable_of(ent) : 0;
+    if (vt && (slot = vt_probe(vt, 0)) != NULL && slot->vt == vt) return slot->kind;
+    kind = kind_by_class(ent);
+    if (kind == -2) return -1;                           /* unreadable now: ask again later */
+    if (vt && (slot = vt_probe(vt, 1)) != NULL && !slot->vt) {
+        slot->kind = kind;
+        slot->cls = ENG(class_name) ? g_engine.class_name(ent) : NULL;
+        MemoryBarrier();
+        slot->vt = vt;
+    }
+    return kind;
+}
+
+/* The engine object behind any handle at `arg` and its reflected class: an entity, or a handle of another kind by
+ * its owner. Raises for a value that is no handle; NULL when its object is gone (the stale case). */
+void *sh_script_api_object(lua_State *L, int arg, const char *call, const char **class_name)
+{
+    int kind = -1;
+    uint64_t key = 0;
+    int what = sh_script_handle_at(L, arg, &kind, &key);
+    if (class_name) *class_name = NULL;
+    if (what == 1) {
+        void *ent = key && key <= 0xFFFFFFFFull ? resolve_handle((sh_script_handle)key) : NULL;
+        if (ent && class_name) *class_name = ENG(class_name) ? g_engine.class_name(ent) : NULL;
+        return ent;
+    }
+    if (what == 2) return sh_script_handle_object(kind, key, class_name);
+    sh_script_refuse(L, "\"%s\" needs a handle here, got %s", call ? call : "this call",
+                     lua_isnoneornil(L, arg) ? "nothing" : luaL_typename(L, arg));
+    return NULL;
+}
+
+/* Co-op: an entityDef that decl.create made exists only on this machine, so it may not define an entity while
+ * another machine plays the map. The generic decl route answers which decls it made. */
+static int (*g_decl_created)(const void *decl);
+
+void sh_script_api_set_decl_created(int (*created)(const void *decl)) { g_decl_created = created; }
+
+const char *sh_script_api_spawn_refusal(const void *def_decl)
+{
+    if (!def_decl || !g_decl_created) return NULL;
+    if (sh_script_realm() != SH_API_REALM_CLIENT && sh_script_remote_peers() <= 0) return NULL;
+    return g_decl_created(def_decl)
+        ? "a decl made by decl.create cannot define an entity in co-op; put it in the mod's entities folder" : NULL;
+}
+
+/* The subject ops of the hook dispatcher (sh_script_set_subject_ops). */
+static int subject_is_a(void *ent, const char *engine_class)
+{
+    uintptr_t vt;
+    vt_entry *slot;
+    if (!ent || !engine_class || !ENG(is_class)) return 0;
+    vt = ENG(vtable_of) ? (uintptr_t)g_engine.vtable_of(ent) : 0;
+    if (vt && (slot = vt_probe(vt, 0)) != NULL && slot->vt == vt && slot->cls && !strcmp(slot->cls, engine_class))
+        return 1;
+    return g_engine.is_class(ent, engine_class) == 1;
+}
+
+/* The entity's entityDef is `def`, or inherits it: its decl, then each decl's inherit (the parse's interned name at
+ * +0x58), at most 16 deep. */
+static int subject_def_is(void *ent, const char *def)
+{
+    char name[256];
+    int depth;
+    void *decl;
+    if (!ent || !def || !ENG(def_name)) return 0;
+    if (!g_engine.def_name(ent, name, sizeof name)) return 0;
+    if (!_stricmp(name, def)) return 1;
+    if (!ENG(decl) || !ENG(decl_inherit)) return 0;
+    decl = ENG(entity_def) ? g_engine.entity_def(ent) : NULL;
+    for (depth = 0; decl && depth < 16; depth++) {
+        if (!g_engine.decl_inherit(decl, name, sizeof name) || !name[0]) return 0;
+        if (!_stricmp(name, def)) return 1;
+        decl = g_engine.decl("entityDef", name);
+    }
+    return 0;
+}
+
+static uint64_t subject_handle_of(void *ent)
+{
+    uint32_t id;
+    if (!ent || !ENG(spawn_id)) return 0;
+    id = g_engine.spawn_id(ent);
+    if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) return 0;
+    return sh_script_handles_find(id, NULL);
 }
 
 /* The runtime's typed-handle questions (sh_script_set_kind_ops), answered from the handle's entity. */
@@ -648,6 +768,13 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     return 1;
 }
 
+void *sh_script_decl_manager(void) { return NULL; }
+void *sh_script_decl_type_manager(const char *type) { (void)type; return NULL; }
+void *sh_script_decl_find(const char *type, const char *name)
+{
+    return ENG(decl) ? g_engine.decl(type, name) : NULL;
+}
+
 #else /* the engine side */
 
 #include "script_api_reflect.h"
@@ -657,6 +784,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 #include "../engine_build.h"
 #include "../typeinfo.h"
 #include "../modscene_decl.h"
+#include "../engine_globals.h"
+#include "../commands.h"
 #include "api/ui/script_hud_text.h"
 
 /* The first API_SIG_COUNT are required; the rest are optional. */
@@ -1395,8 +1524,10 @@ static char *e_anim_node(void *ai)
     return out;
 }
 
-/* The decl manager of `type`, through the registry the product validates for entityDefs. */
-static void *decl_manager(const char *type)
+/* The game's decl registry (idDeclManager), read through the anchor's rip-relative load and accepted only when its
+ * vtable holds the register and type-by-name functions the signatures found; NULL otherwise. The one copy the
+ * product keeps: the decl calls of every module use it (script_api_common.h). */
+void *sh_script_decl_manager(void)
 {
     int32_t displacement;
     void *r = NULL;
@@ -1410,16 +1541,31 @@ static void *decl_manager(const char *type)
         vt = *(void ***)r;
         if (!vt || vt[7] != g_decl_register || vt[11] != (void *)g_decl_type) return NULL;
     } __except (av_only(GetExceptionCode())) { return NULL; }
-    return g_decl_type(r, type);
+    return r;
 }
+
+/* The decl manager of `type`, through the validated registry. */
+static void *decl_manager(const char *type)
+{
+    void *r = sh_script_decl_manager(), *m = NULL;
+    if (!r || !type) return NULL;
+    __try { m = g_decl_type(r, type); } __except (av_only(GetExceptionCode())) { m = NULL; }
+    return m;
+}
+
+void *sh_script_decl_type_manager(const char *type) { return decl_manager(type); }
 
 static void *entitydef_manager(void)
 {
     return decl_manager("entityDef");
 }
 
+void *sh_script_decl_find(const char *type, const char *name);
+
 /* The loaded decl `name` of `type`, or NULL (the engine table's decl). */
-static void *e_decl(const char *type, const char *name)
+static void *e_decl(const char *type, const char *name) { return sh_script_decl_find(type, name); }
+
+void *sh_script_decl_find(const char *type, const char *name)
 {
     void *manager, *decl = NULL;
     uint8_t state = 0xff;
@@ -1457,6 +1603,7 @@ static void *e_spawn(const char *def, const float origin[3], float yaw, const ch
     manager = entitydef_manager();
     if (manager) { __try { decl = g_decl_find(manager, def, 0); } __except (av_only(GetExceptionCode())) { decl = NULL; } }
     if (!decl) { *why = "it is not an entityDef of this mod's build"; return NULL; }
+    if ((*why = sh_script_api_spawn_refusal(decl)) != NULL) return NULL;
     __try { state = *((const uint8_t *)decl + DECL_STATE); } __except (av_only(GetExceptionCode())) { state = 0xff; }
     if (state & 3) { *why = (state & 1) ? "its entityDef failed to load" : "its entityDef is not loaded"; return NULL; }
     memset(edit_args, 0, sizeof edit_args);   /* the default edit-state arguments (VK 0x140342C30) */
@@ -1726,6 +1873,136 @@ static int e_is_class(void *ent, const char *name)
     return sh_script_reflect_is_a(cls, name) ? 1 : 0;
 }
 
+static void *e_vtable_of(void *ent) { return ent ? read_ptr(ent, 0) : NULL; }
+
+/* idDeclEntityDef +0x58: the inherit name the parse stores as an interned pointer (finding
+ * entitydef-record-class-and-inherit-are-interned-pool-pointers-13954591). */
+#define ENTITYDEF_INHERIT 0x58u
+static int e_decl_inherit(void *decl, char *out, size_t cap)
+{
+    const char *name;
+    if (!decl || !out || !cap) return 0;
+    out[0] = 0;
+    name = (const char *)read_ptr(decl, ENTITYDEF_INHERIT);
+    return !name || read_cstr(name, out, cap);
+}
+
+/* ---- the console: a mod's print, warning, stop and census lines reach the game console through the engine's
+ * Printf at level 1, the level every console shows (levels 3 to 5 are dropped below the developer threshold and
+ * level 2 is gated by a flag: finding printf-levels-...-13954591). */
+static void console_sink(void *context, int level, const char *line)
+{
+    (void)context;
+    (void)level;
+    if (line && line[0]) sh_printf("%s\n", line);
+}
+
+/* ---- per-signature availability: whether a signature a row needs resolved in this executable. The API's own
+ * signatures answer from the install, every other from the boot's results, the engine globals from their anchors. */
+static sig_result g_api_sig[API_SIG_ALL];
+static const sig_result *g_boot_results;
+static size_t g_boot_count;
+
+static int api_sig_available(const char *name)
+{
+    int i;
+    glb_status st = GLB_UNKNOWN_NAME;
+    if (!name || !name[0]) return 0;
+    for (i = 0; i < API_SIG_ALL && SH_SCRIPT_API_SIGNATURES[i].name; i++)
+        if (!strcmp(SH_SCRIPT_API_SIGNATURES[i].name, name)) return g_api_sig[i].status == SIG_OK;
+    if (sig_ok(g_boot_results, g_boot_count, name)) return 1;
+    return g_base && glb_resolve(g_base, name, &st) != 0;
+}
+
+/* ---- singletons (sh_script_set_singleton_resolver): the global's slot, once; then at every call the root it holds,
+ * its class, and the members of the path, each an embedded member (an offset) or a pointer (one read). The steps
+ * come from reflection once per process; the object is never kept. */
+#define SINGLETON_STEPS 8
+typedef struct {
+    const sh_script_singleton *s;
+    int state;                        /* 0 not tried, 1 ready, -1 refused (logged once) */
+    const uint8_t *slot;              /* the global */
+    uint32_t off[SINGLETON_STEPS];
+    unsigned char ptr[SINGLETON_STEPS];
+    int nsteps;
+    uintptr_t root_vt;                /* the root vtable that passed the class check */
+} singleton_cache;
+static singleton_cache g_single[SH_API_KIND_COUNT];
+
+static int singleton_prepare(singleton_cache *c)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    char cls[128], part[128];
+    const char *p;
+    glb_status st = GLB_UNKNOWN_NAME;
+    c->slot = g_base ? (const uint8_t *)glb_resolve(g_base, c->s->global, &st) : NULL;
+    if (!c->slot) {
+        api_log("Mod scripts: the engine global %s was not found in this executable, so %s calls answer nothing.",
+                c->s->global, SH_API_KINDS[c->s->kind].label);
+        return -1;
+    }
+    if (!host) return 0;                                 /* the game's types answer once a map is up: try again */
+    _snprintf_s(cls, sizeof cls, _TRUNCATE, "%s", c->s->root_class);
+    c->nsteps = 0;
+    for (p = c->s->path; p && *p; ) {
+        sh_rf_field f;
+        size_t n = strcspn(p, ".");
+        if (n >= sizeof part || c->nsteps == SINGLETON_STEPS) return -1;
+        memcpy(part, p, n);
+        part[n] = 0;
+        if (!sh_rf_find_field(host, cls, part, &f)) {
+            api_log("Mod scripts: %s has no member %s, so %s calls answer nothing.", cls, part,
+                    SH_API_KINDS[c->s->kind].label);
+            return -1;
+        }
+        c->off[c->nsteps] = f.offset;
+        c->ptr[c->nsteps] = f.ops && !strcmp(f.ops, "*");
+        if (f.ops && f.ops[0] && !c->ptr[c->nsteps]) {
+            api_log("Mod scripts: %s.%s is a %s%s, which a singleton path cannot cross.", cls, part, f.type, f.ops);
+            return -1;
+        }
+        c->nsteps++;
+        _snprintf_s(cls, sizeof cls, _TRUNCATE, "%s", f.type);
+        p += n;
+        if (*p == '.') p++;
+    }
+    if (strcmp(cls, SH_API_KINDS[c->s->kind].engine_class) && !sh_script_reflect_is_a(cls, SH_API_KINDS[c->s->kind].engine_class)) {
+        api_log("Mod scripts: the path %s of %s ends at a %s, not a %s.", c->s->path ? c->s->path : "", c->s->root_class,
+                cls, SH_API_KINDS[c->s->kind].engine_class);
+        return -1;
+    }
+    return 1;
+}
+
+static void *e_singleton(const sh_script_singleton *s, const char **class_name)
+{
+    singleton_cache *c;
+    uint8_t *obj = NULL;
+    uintptr_t vt;
+    int i, ok = 1;
+    if (!s || s->kind < 0 || s->kind >= SH_API_KIND_COUNT) return NULL;
+    c = &g_single[s->kind];
+    if (c->s != s) { memset(c, 0, sizeof *c); c->s = s; }
+    if (c->state == 0) c->state = singleton_prepare(c);
+    if (c->state != 1) return NULL;
+    __try {
+        obj = s->deref ? *(uint8_t *const *)c->slot : (uint8_t *)c->slot;
+        if (obj) {
+            vt = *(const uintptr_t *)obj;
+            if (vt != c->root_vt) {                      /* a root not yet checked: its class, by reflection */
+                const char *cls = sh_script_reflect_class_of(obj);
+                if (!cls || !sh_script_reflect_is_a(cls, s->root_class)) ok = 0;
+                else c->root_vt = vt;
+            }
+            for (i = 0; ok && obj && i < c->nsteps; i++)
+                obj = c->ptr[i] ? *(uint8_t *const *)(obj + c->off[i]) : obj + c->off[i];
+        }
+    } __except (av_only(GetExceptionCode())) { obj = NULL; }
+    if (!ok || !obj) return NULL;
+    if (class_name) *class_name = SH_API_KINDS[s->kind].engine_class;
+    return obj;
+}
+
 int sh_script_api_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
     static const sh_script_engine engine = {
@@ -1737,61 +2014,63 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
         e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds,
         e_time_get_scale, e_time_set_scale, e_time_start_slowmo, e_time_exit_slowmo, e_time_reset,
-        sh_entity_local_player
+        sh_entity_local_player, e_vtable_of, e_decl_inherit
     };
-    sig_result own[API_SIG_ALL], lookup;
-    int i;
+    sig_result *own = g_api_sig, lookup;
+    int i, usable = 1;
     if (!module_base) return 0;
     g_base = module_base;
-    g_set_faction_name = sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_FACTION_NAME],
-                                          &own[API_SIG_FACTION_NAME]) == SIG_OK
-                       ? (void (*)(void *, const void *const *))own[API_SIG_FACTION_NAME].addr : NULL;
-    for (i = 0; i < API_SIG_COUNT; i++) {
+    g_boot_results = results;
+    g_boot_count = count;
+    /* Every signature is its own: one that did not resolve turns off only what needs it (no all-or-nothing). */
+    for (i = 0; i < API_SIG_ALL && SH_SCRIPT_API_SIGNATURES[i].name; i++)
         if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[i], &own[i]) != SIG_OK) {
-            api_log("Mod scripts: the game function %s was not found in this executable, so the script calls on "
-                    "entities and the world are unavailable.", SH_SCRIPT_API_SIGNATURES[i].name);
-            return 0;
+            own[i].status = own[i].status == SIG_OK ? SIG_NOT_FOUND : own[i].status;
+            own[i].addr = 0;
         }
-    }
+    g_set_faction_name = own[API_SIG_FACTION_NAME].status == SIG_OK
+                       ? (void (*)(void *, const void *const *))own[API_SIG_FACTION_NAME].addr : NULL;
+    for (i = 0; i < API_SIG_COUNT; i++)
+        if (own[i].status != SIG_OK) {
+            api_log("Mod scripts: the game function %s was not found in this executable, so the script calls that "
+                    "run game events or trace answer nothing.", SH_SCRIPT_API_SIGNATURES[i].name);
+            usable = 0;
+        }
     if (sig_resolve_one(module_base, &SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_SPAWN_ID_LOOKUP], &lookup) != SIG_OK) {
         api_log("Mod scripts: the game's entity lookup was not found in this executable, so the script calls on "
-                "entities and the world are unavailable.");
-        return 0;
+                "entities answer nothing.");
+        lookup.addr = 0;
+        usable = 0;
     }
     g_vt_ai = SH_RVA(0x2035B30u, 0x204F900u) ? (uintptr_t)module_base + SH_RVA(0x2035B30u, 0x204F900u) : 0;
     g_vt_player = SH_RVA(0x22A1298u, 0x22BAFC8u) ? (uintptr_t)module_base + SH_RVA(0x22A1298u, 0x22BAFC8u) : 0;
     g_vt_health = SH_RVA(0x2035820u, 0x204F5F0u) ? (uintptr_t)module_base + SH_RVA(0x2035820u, 0x204F5F0u) : 0;
-    if (!g_vt_ai || !g_vt_player || !g_vt_health) {
-        api_log("Mod scripts: this executable is not the game build Snapmap+ supports, so the script calls on "
-                "entities and the world are unavailable.");
-        return 0;
-    }
-    g_process = (process_fn)own[API_SIG_PROCESS].addr;
-    g_post = (post_fn)own[API_SIG_POST].addr;
-    g_clear = (clear_fn)own[API_SIG_CLEAR].addr;
-    g_arg_entity = (arg_entity_fn)own[API_SIG_ENTITY].addr;
-    g_trace = (trace_fn)own[API_SIG_TRACE].addr;
-    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_DIFFICULTY], &own[API_SIG_DIFFICULTY]) == SIG_OK)
+    if (!g_vt_ai || !g_vt_player || !g_vt_health)
+        api_log("Mod scripts: this executable is not the game build Snapmap+ supports, so the script calls that read "
+                "a demon's health or kind answer nothing.");
+    g_process = own[API_SIG_PROCESS].status == SIG_OK ? (process_fn)own[API_SIG_PROCESS].addr : NULL;
+    g_post = own[API_SIG_POST].status == SIG_OK ? (post_fn)own[API_SIG_POST].addr : NULL;
+    g_clear = own[API_SIG_CLEAR].status == SIG_OK ? (clear_fn)own[API_SIG_CLEAR].addr : NULL;
+    g_arg_entity = own[API_SIG_ENTITY].status == SIG_OK ? (arg_entity_fn)own[API_SIG_ENTITY].addr : NULL;
+    g_trace = own[API_SIG_TRACE].status == SIG_OK ? (trace_fn)own[API_SIG_TRACE].addr : NULL;
+    if (own[API_SIG_DIFFICULTY].status == SIG_OK)
         g_difficulty = (difficulty_fn)own[API_SIG_DIFFICULTY].addr;
     else
         api_log("Mod scripts: the game's difficulty was not found in this executable, so difficulty() answers nil.");
-    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TAG_FIND], &own[API_SIG_TAG_FIND]) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TAG_WORLD], &own[API_SIG_TAG_WORLD]) == SIG_OK) {
+    if (own[API_SIG_TAG_FIND].status == SIG_OK && own[API_SIG_TAG_WORLD].status == SIG_OK) {
         g_tag_find = (tag_find_fn)own[API_SIG_TAG_FIND].addr;
         g_tag_world = (tag_world_fn)own[API_SIG_TAG_WORLD].addr;
     } else
         api_log("Mod scripts: the game's md6Def tag lookup was not found in this executable, so calls that take a "
                 "tag name find joints only.");
-    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_CLIP_TOUCHING], &own[API_SIG_CLIP_TOUCHING]) == SIG_OK)
+    if (own[API_SIG_CLIP_TOUCHING].status == SIG_OK)
         g_clip_touching = (clip_touching_fn)own[API_SIG_CLIP_TOUCHING].addr;
     else
         api_log("Mod scripts: the game's bounds overlap query was not found in this executable, so overlap_box, "
                 "overlap_sphere and sweep_capsule answer empty.");
-    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_RESET], &own[API_SIG_TIME_RESET]) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_SET_SCALE], &own[API_SIG_TIME_SET_SCALE]) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_GET_SCALE], &own[API_SIG_TIME_GET_SCALE]) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_START_SLOWMO], &own[API_SIG_TIME_START_SLOWMO]) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_EXIT_SLOWMO], &own[API_SIG_TIME_EXIT_SLOWMO]) == SIG_OK) {
+    if (own[API_SIG_TIME_RESET].status == SIG_OK && own[API_SIG_TIME_SET_SCALE].status == SIG_OK &&
+        own[API_SIG_TIME_GET_SCALE].status == SIG_OK && own[API_SIG_TIME_START_SLOWMO].status == SIG_OK &&
+        own[API_SIG_TIME_EXIT_SLOWMO].status == SIG_OK) {
         g_time_reset = (time_reset_fn)own[API_SIG_TIME_RESET].addr;
         g_time_set_scale = (time_set_scale_fn)own[API_SIG_TIME_SET_SCALE].addr;
         g_time_get_scale = (time_get_scale_fn)own[API_SIG_TIME_GET_SCALE].addr;
@@ -1822,8 +2101,12 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     sh_script_hud_bind(results, count);
     sh_script_api_set_engine(&engine);
     sh_script_api_register();
-    backend_log("SCRIPTS: entity, animation, world and time calls resolved");
-    return 1;
+    sh_script_set_signature_check(api_sig_available);
+    sh_script_set_singleton_resolver(e_singleton);
+    sh_script_set_console(console_sink, NULL);
+    backend_log(usable ? "SCRIPTS: entity, animation, world and time calls resolved"
+                       : "SCRIPTS: entity, animation, world and time calls partly resolved (see the lines above)");
+    return usable;
 }
 
 #endif /* SH_SCRIPT_PURE */

@@ -479,14 +479,19 @@ static void test_api_declaration(void)
     int st = run_one("print('no api')\n");
     CHECK(st == SH_SCRIPT_STOPPED);
     CHECK(!strcmp(stop_of("aaaaaaaa"), "Script stopped: Test Mod, scripts\\main.lua line 1: the file does not start "
-                                       "with \"api = 1\", so it did not run. Add \"api = 1\" as its first line."));
+                                       "with an api line, so it did not run. Add \"api = 2\" as its first line."));
     CHECK(strstr(log_of("aaaaaaaa"), "no api") == NULL);
     sh_script_map_end();
 
-    st = run_one("-- a door\n--[[ long\ncomment ]]\n\napi = 2\nprint('v2')\n");
+    st = run_one("-- a door\n--[[ long\ncomment ]]\n\napi = 3\nprint('v3')\n");
     CHECK(st == SH_SCRIPT_STOPPED);
     CHECK(!strcmp(stop_of("aaaaaaaa"), "Script stopped: Test Mod, scripts\\main.lua line 5: the file asks for scripting "
-                                       "version 2, but this Snapmap+ has version 1, so it did not run. Update Snapmap+ to run it."));
+                                       "version 3, but this Snapmap+ has version 2, so it did not run. Update Snapmap+ to run it."));
+    sh_script_map_end();
+
+    st = run_one("-- a door\n--[[ long\ncomment ]]\n\napi = 2\nprint('v2')\n");
+    CHECK(st == SH_SCRIPT_RUNNING);
+    CHECK(strstr(log_of("aaaaaaaa"), "v2") != NULL);
     sh_script_map_end();
 
     st = run_one("\xEF\xBB\xBF-- header\napi = 1 -- ok\nprint('v1')\n");
