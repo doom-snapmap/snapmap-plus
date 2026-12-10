@@ -12,17 +12,6 @@
       "SceneFinishSpawn",
       "SceneSyncStart"
     ],
-    "SH_NET_SIGNATURES": [
-      "NetLobbySendToPeers",
-      "NetLobbySendToUser",
-      "NetLobbyQueueReliable",
-      "NetPlayerPeerMask",
-      "NetGameIsServer",
-      "NetGameSendReliable",
-      "NetGameReceiveReliable",
-      "NetLobbyHandleReliable",
-      "StartSteamVoiceCapture"
-    ],
     "SH_SCRIPT_API_SIGNATURES": [
       "ScriptProcessEventArgs",
       "ScriptPostEventArgs",

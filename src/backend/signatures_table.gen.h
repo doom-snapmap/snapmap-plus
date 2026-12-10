@@ -3069,48 +3069,6 @@ const sig_entry SH_MODSCENE_SPAWN_SIGNATURES[] = {
       0x6BC7B0u, 0x6BBA80u },
     { NULL, NULL, 0u, 0u }
 };
-extern const sig_entry SH_NET_SIGNATURES[];
-const sig_entry SH_NET_SIGNATURES[] = {
-    { "NetLobbySendToPeers",
-      "40 55 57 41 55 41 56 41 57 48 83 EC 30 4D 8B F8 44 8B EA 48 8B F9 45 84 C9 74 14 48 8B 0D ?? ?? "
-      "?? ?? 41 83 C9 FF 48 8B 01 FF 90 D8 03 00 00",
-      0x180CD60u, 0x180DB50u },
-    { "NetLobbySendToUser",
-      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B 01 49 8B D9 41 8B F8 48 8B F1 FF 90 70 02 00 "
-      "00 85 C0 78 3A 48 63 53 1C 44 8D 47 33",
-      0x180CEE0u, 0x180DCD0u },
-    { "NetLobbyQueueReliable",
-      "85 D2 0F 88 9A 06 00 00 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 A8 B9 FF FF B8 58 47 00 "
-      "00 E8 ?? ?? ?? ?? 48 2B E0",
-      0x18093E0u, 0x180A070u },
-    { "NetPlayerPeerMask",
-      "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 40 03 00 00 44 8B 43 "
-      "08 48 8D 54 24 30 48 8B 0D ?? ?? ?? ?? 48 8B F8 E8 ?? ?? 5C FF 4C 8B 07 48 8B CF 48 8B 54 24 30 "
-      "41 FF 90 70 02 00 00 8B C8 33 C0 85 C9 78 08 B8 01 00 00 00 66 D3 E0",
-      0xDD2180u, 0xDD17C0u },
-    { "NetGameIsServer",
-      "40 55 48 83 EC 40 83 3D ?? ?? ?? ?? 00 48 8B E9 0F 84 33 01 00 00 48 8B 0D ?? ?? ?? ?? 48 89 5C "
-      "24 50 48 89 74 24 58",
-      0x398AE0u, 0x3983F0u },
-    { "NetGameSendReliable",
-      "48 89 5C 24 18 56 57 41 56 48 83 EC 70 83 3D ?? ?? ?? ?? 00 4C 8B F2 48 8B F1 74 36 48 8B 0D ?? "
-      "?? ?? ?? 48 8D 94 24 98 00 00 00 48 8B 01 FF 90",
-      0xB36280u, 0xB35950u },
-    { "NetGameReceiveReliable",
-      "40 55 53 56 57 41 56 41 57 48 8D 6C 24 D1 48 81 EC 98 00 00 00 48 C7 45 D7 FE FF FF FF 48 8B 05 "
-      "?? ?? ?? ?? 48 33 C4 48 89 45 17 45 8B F9",
-      0xB367E0u, 0xB35EB0u },
-    { "NetLobbyHandleReliable",
-      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 80 7F FF FF B8 80 81 00 00 E8 ?? ?? ?? ?? 48 2B "
-      "E0 48 C7 44 24 48 FE FF FF FF 48 89 9C 24 D8 81 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 70 "
-      "80 00 00 4D 8B F8 4C 63 E2 48 8B F9 49 69 DC B8 04 00 00 48 8B B1 28 B7 00 00",
-      0x1803B20u, 0x1804720u },
-    { "StartSteamVoiceCapture",
-      "40 53 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 28 07 00 00 84 C0 0F 84 BA 00 00 "
-      "00",
-      0x1886230u, 0x1884360u },
-    { NULL, NULL, 0u, 0u }
-};
 extern const sig_entry SH_SCRIPT_API_SIGNATURES[];
 const sig_entry SH_SCRIPT_API_SIGNATURES[] = {
     { "ScriptProcessEventArgs",
