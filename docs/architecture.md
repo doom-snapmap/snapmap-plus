@@ -220,10 +220,12 @@ selection and selects the parsed map's settings; editor-to-play conversion
 selects the open map's. A locked value copy crosses to rendering at
 the blended environment's single maxViewDistance read: off returns the native
 read, on returns 200000 (the engine raises the read to at least 256 before
-writing r_zfar) and rewrites the view's `maxviewdistance` literal. That literal
-is the only parm written: the fog parms (`fogstart`, `fogend`,
-`fogstartdistance`, `fogscale`, `fogdensity` and the rest) reach the renderer as
-the engine blended them, so an unlocked map keeps every environment's own fog.
+writing r_zfar) and rewrites the view's `maxviewdistance` literal. In an active
+Object camera, the forced environment and the resolved blend target must be the
+same stock `snapmap/base` declaration to clear its distance fog. A camera FX
+preview, a mod replacing that declaration, and an explicit view override of
+`fogscale` each keep their fog. During a transition into Default the previous
+view's fog decays with the engine's blend time. Blueprint and Play keep native fog.
 The block is the view's own per-frame copy, so no declaration changes and nothing
 needs restoring. The blend writes r_zfar only when an environment resolves, so
 selecting an unlocked map also sets r_zfar to 200000 once through the engine's

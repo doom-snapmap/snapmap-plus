@@ -75,6 +75,18 @@ int sh_modserve_lookup(const char *request, sh_modserve_hit *out)
     return r;
 }
 
+int sh_modserve_replaces_resource(const char *request)
+{
+    const ms_file *f;
+    size_t len;
+    int replaced;
+    sh_modserve_read_begin();
+    f = ms_lookup_file(NULL, request);
+    replaced = f && (!f->is_restore || ms_body_of(f, &len) != NULL);
+    sh_modserve_read_end();
+    return replaced;
+}
+
 int sh_modserve_lookup_indexed(const char *request, sh_modserve_hit *out)
 {
     int r;

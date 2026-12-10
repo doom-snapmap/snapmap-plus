@@ -123,6 +123,9 @@ size_t sh_modserve_respell(unsigned char *bytes, size_t len, const char *from, c
  * either separator). Returns 1 and fills *out (when non-NULL) for a served
  * path, else 0. */
 int sh_modserve_lookup(const char *request, sh_modserve_hit *out);
+/* Whether the current scope supplies different content at a retail path.
+ * A pointer restoring that path's own bytes counts as retail. */
+int sh_modserve_replaces_resource(const char *request);
 
 /* The lookup without the map scope: what the index holds for `request` even when the open map does not list its
  * bundle. For reports (the Mods tab, sh_mods doctor), never for serving. */

@@ -6904,6 +6904,12 @@ static void test_shared_stock_dependencies(void)
         CHECK(local);
         local = local && !strcmp(hit.bundle_id, "keypack1");
         local_winners += local;
+        CHECK(!sh_modserve_lookup("generated/decls/env/snapmap/base.decl", NULL));
+        CHECK(!sh_modserve_replaces_resource("generated/decls/env/snapmap/base.decl"));
+        CHECK(sh_modserve_lookup(SHARED_MESH, &hit) && hit.is_stock && !strcmp(hit.stock_source, SHARED_MESH));
+        CHECK(!sh_modserve_replaces_resource(SHARED_MESH));
+        CHECK(sh_modserve_lookup(alias.path, &hit) && hit.is_stock && strcmp(hit.stock_source, alias.path));
+        CHECK(sh_modserve_replaces_resource(alias.path));
         CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
         CHECK(modserve_bundles_for_names_visit(object, 1, dep_visit, &seen) == 1);
         CHECK(strstr(seen.names, object[0]) && seen.bundles == 0);
@@ -6930,6 +6936,8 @@ static void test_shared_stock_dependencies(void)
         sh_modserve_scope_enable(1);
         sh_modserve_scope_set(pins, 2, 1);
         CHECK(open_text(SHARED_MESH, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CHANGED"));
+        CHECK(sh_modserve_lookup(SHARED_MESH, &hit) && !hit.is_stock);
+        CHECK(sh_modserve_replaces_resource(SHARED_MESH));
         CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
         CHECK(open_text(SHARED_MESH, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CHANGED"));
         sh_modserve_scope_set(NULL, 0, 0);

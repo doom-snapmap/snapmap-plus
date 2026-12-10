@@ -63,13 +63,13 @@ Distance toggle on the Snapmap+ tab. Off is the unmodified game: each
 environment keeps its own far clip and fog, so modules, Set Environment and
 Player Set Environment nodes and campaign environments decide them. On sets
 the far clip to 200000, the largest the game accepts (not an infinite one), in
-the editor (every camera, Blueprint included) and in Play, and changes nothing
-else: the far clip is the one value it writes each frame, so every Environment
-FX keeps its own fog, colour, maximum opacity and lighting exactly as DOOM
-blends them. What used to end at a black wall is drawn, and the environment's
-fog covers it as it covers everything nearer. A module on the Default
-Environment FX (snapmap/base) draws to 60000 units in the editor, with dark fog
-from 32000, but only 8192 in Play; On gives the same far clip in both. The editor's own camera cvars are
+the editor (every camera, Blueprint included) and in Play. In Object mode it
+also clears the Default room's distance fog so you can see the far wall.
+Choosing an Environment FX previews its authored fog, colour and lighting.
+Play keeps the map's authored fog, including Set Environment effects. With the
+toggle off, a Default room uses the native 60000-unit Object-mode clip and
+darkens beyond 32000. The ordinary Default room in Play clips at 8192.
+The editor's own camera cvars are
 not touched. Apply commits the draft to the map and marks it modified: On
 is saved in the map's own Snapmap+ data (one extra section of the map file that
 the game ignores, never a map variable); Off saves nothing, so a map with
