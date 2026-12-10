@@ -693,6 +693,13 @@ static void vanilla_and_installed_pass_through(void)
     CHECK(!sh_modpublished_holding());
 }
 
+static int legacy_stock(const char *name, char hash[65])
+{
+    if (strcmp(name, "campaign/relay")) return 0;
+    strcpy_s(hash, 65, HASH_B);
+    return 1;
+}
+
 static void unrecognized_parse_is_still_gated(void)
 {
     printf("-- a parse whose return address another detour changed is still gated by its map object\n");
@@ -706,6 +713,31 @@ static void unrecognized_parse_is_still_gated(void)
     tick_until_idle();
     CHECK(F.asks == 0 && F.fetch_calls == 1);
     CHECK(F.resumes == 1 && F.resume_hook == SH_MODPUB_BROWSER_PLAY && !strcmp(F.resume_text, PINNED_MAP));
+
+    /* The editor prepared an unpinned local stock unit. A later public gate trusts only the map's rows. */
+    {
+        const char *texts[] = {"{\"inherit\":\"campaign/relay\"}",
+            "{\"inherit\":\"campaign/relay\"" MEMBER("{\"mod\":\"snapmap-plus\",\"uses\":[\"stock-content\"]}") "}"};
+        for (int i = 0; i < 2; i++) {
+            sh_modmanifest_list current = {0};
+            reset();
+            sh_modmanifest_set_stock(legacy_stock, NULL);
+            parse(SH_MODPUB_PARSE_OTHER, texts[i], MAP);
+            CHECK(sh_modmanifest_current(&current) == 1 && sh_modmanifest_row_is_stock(&current.rows[0]));
+            sh_modmanifest_list_free(&current);
+            CHECK(sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 1);
+            CHECK(!sh_modpublished_holding() && F.fetch_calls == 0 && !sh_modmanifest_current(&current));
+            sh_modmanifest_list_free(&current);
+            sh_modmanifest_set_stock(NULL, NULL);
+        }
+    }
+    /* A public gate cannot establish the origin of retained rows when the map text was unavailable. */
+    reset();
+    use_units();
+    sh_modmanifest_prepare_load(PINNED_MAP, strlen(PINNED_MAP));
+    sh_modpublished_parse_seen(SH_MODPUB_PARSE_OTHER, NULL, MAP, 1);
+    CHECK(!sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpublished_holding() && F.fetch_calls == 0);
 
     /* A legacy local row behind a foreign hook must reparse in published scope, even with a same-salt folder. */
     reset();
@@ -925,6 +957,15 @@ static void one_notice_queue(void)
         tick(3);
         CHECK(F.asks == 3 && !strcmp(F.last_ask, big2));
     }
+    {
+        char long_notice[512] = "The map was not loaded. ";
+        while (strlen(long_notice) < 350) strcat_s(long_notice, sizeof long_notice, "caf\xc3\xa9 ");
+        sh_modpublished_notice(long_notice);
+        F.answer = 1;
+        tick(3);
+        CHECK(strlen(F.last_ask) <= 255 && strstr(F.last_ask, "The map was not loaded.") == F.last_ask);
+        CHECK(strstr(F.last_ask, "caf\xc3\xa9... See the console for details.") != NULL);
+    }
     /* P2-9: a notice kept past the busy-tick limit is raised when the game can ask. */
     reset();
     F.can_ask_after = 1000;
@@ -1035,7 +1076,7 @@ static void fetch_failure_drops(void)
     tick_until_idle();
     tick(2);
     CHECK(F.rescans == 1 && F.resumes == 0 && F.activations == 0 && F.drop_ui == 1);
-    CHECK(!strcmp(F.last_ask, "Eternal Demons was downloaded but cannot be used. The map was not loaded."));
+    CHECK(!strcmp(F.last_ask, "Eternal Demons could not be used. The map was not loaded."));
 }
 
 static void second_load_abandons(void)
@@ -1325,6 +1366,21 @@ static void download_progress(void)
     CHECK(F.resumes == 1);
 
     /* a long mod name is cut with "..." so the line never wraps */
+    /* Stock-only and mixed rows use local preparation copy while the stock unit is current. */
+    {
+        const char *cases[] = {
+            "{\"entities\":[]" MEMBER("{\"mod\":\"snapmap-plus\",\"units\":{\"campaign/relay\":\"" HASH_A "\"}}") "}",
+            "{\"entities\":[]" MEMBER("{\"mod\":\"snapmap-plus\",\"units\":{\"campaign/relay\":\"" HASH_A "\"}},"
+                                      "{\"mod\":\"" SALT_A "\",\"units\":{\"imp\":\"" HASH_B "\"}}") "}"};
+        for (int i = 0; i < 2; i++) {
+            progress_line_for(cases[i]);
+            tick(1);
+            wait_progress_sent();
+            tick(1);
+            CHECK(!strcmp(F.last_progress, "Preparing DOOM campaign content...") && F.asks == 0);
+            finish_gated_fetch();
+        }
+    }
     progress_line_for(PINNED_LONG);
     F.prog_set = 1;
     F.prog_done = 84ull << 20;

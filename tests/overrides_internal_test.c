@@ -262,6 +262,12 @@ static void test_builtin_defaults_without_user_files(void)
     {
         char out[64];
         const char *own = "decltree/renderprog/slime.decl", *real = "decls/renderprogs/includes/vertex.inc";
+        CHECK(!strcmp(sh_overrides_include_request("/includes/vertex.inc", out, sizeof out), real));
+        CHECK(!strcmp(sh_overrides_include_request("/decls/renderprogs/includes/vertex.inc", out, sizeof out), real));
+        CHECK(!strcmp(sh_overrides_include_request("/water.inc", out, sizeof out), "decls/renderprogs/water.inc"));
+        CHECK(sh_overrides_include_request("//server/file.inc", out, sizeof out) != out);
+        CHECK(sh_overrides_include_request("/includes/../outside.inc", out, sizeof out) != out);
+        CHECK(sh_overrides_include_request("/image/file.bimage", out, sizeof out) != out);
         CHECK(!strcmp(sh_overrides_include_request("decltree/renderprog/includes/vertex.inc", out, sizeof out), real));
         CHECK(!strcmp(sh_overrides_include_request("DeclTree\\renderProg\\water.inc", out, sizeof out),
                       "decls/renderprogs/water.inc"));

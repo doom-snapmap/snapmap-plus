@@ -492,15 +492,25 @@ func writeRecordAtomic(path string, data []byte) error {
 	return err
 }
 
-// registerInstalledURLHandler points snapmapplus:// at the installed copy of snapmap-plus.exe. A failure is a
-// warning: the install itself has succeeded.
-func registerInstalledURLHandler() {
-	exe := installedExePath()
+// A remote install passes only the path selfInstall accepted. Recheck its bytes after overlay installation.
+func registerInstalledURLHandler(exe string) {
 	if exe == "" {
 		return
 	}
+	if e := verifiedCopyEntry(exe); e.SHA256 != "" {
+		registerVerifiedURLHandler(exe, e.SHA256)
+	}
+}
+
+func registerVerifiedURLHandler(exe, digest string) {
 	if err := registerURLHandler(exe); err != nil {
 		ui.Warn("couldn't register snapmapplus:// links (%v); the website's Subscribe button will not open Snapmap+", err)
+		return
+	}
+	if err := updateStateAt(filepath.Dir(exe), func(r *installRecord) {
+		r.URLHandler = &urlHandlerTarget{Name: filepath.Base(exe), SHA256: digest}
+	}); err != nil {
+		ui.Warn("couldn't record the snapmapplus:// link handler for uninstall (%v)", err)
 	}
 }
 
@@ -508,34 +518,25 @@ func registerInstalledURLHandler() {
 // the installed copy in app data; otherwise --local did not install a stable executable, so registering
 // a missing, temporary, or older pre-1.0 binary would break links.
 func registerLocalURLHandler() {
-	exe := installedExePath()
+	dir := appDataDir()
 	running, err := executablePath()
-	if err == nil && exe != "" && sameFile(running, exe) {
-		if err := registerURLHandler(exe); err != nil {
-			ui.Warn("couldn't register snapmapplus:// links (%v); the website's Subscribe button will not open Snapmap+", err)
+	if dir != "" && err == nil {
+		for _, name := range []string{filepath.Base(running), selfExeAsset} {
+			exe, err := filepath.Abs(filepath.Join(dir, name))
+			if err != nil || !executableName(name) || !isRegular(exe) {
+				continue
+			}
+			if !plainPath(exe) || !sameFile(running, exe) {
+				break
+			}
+			if sum, err := fileSHA256(exe); err == nil {
+				registerVerifiedURLHandler(exe, sum)
+				return
+			}
+			break
 		}
-		return
 	}
 	ui.Skip("snapmapplus:// links were not registered (--local does not install a stable snapmap-plus.exe).")
-}
-
-// installedExePath is the absolute path of the copy of snapmap-plus.exe in the data folder, or "" when there
-// is none.
-func installedExePath() string {
-	dir := appDataDir()
-	if dir == "" {
-		return ""
-	}
-	names := []string{selfExeAsset}
-	if running, err := executablePath(); err == nil && executableName(filepath.Base(running)) {
-		names = append([]string{filepath.Base(running)}, names...)
-	}
-	for _, name := range names {
-		if p, err := filepath.Abs(filepath.Join(dir, name)); err == nil && isRegular(p) {
-			return p
-		}
-	}
-	return ""
 }
 
 // urlCommandFor is the registered open command for exe.
@@ -543,33 +544,51 @@ func urlCommandFor(exe string) string {
 	return `"` + exe + `" url "%1"`
 }
 
-// urlCommandExe is the executable a registered open command runs.
+// Only the exact command shape Snapmap+ writes is ours to remove.
 func urlCommandExe(command string) string {
-	command = strings.TrimSpace(command)
-	if strings.HasPrefix(command, `"`) {
-		if end := strings.Index(command[1:], `"`); end >= 0 {
-			return command[1 : 1+end]
-		}
-		return ""
+	path, quoted := strings.CutPrefix(command, `"`)
+	path, args := strings.CutSuffix(path, `" url "%1"`)
+	if quoted && args && !strings.Contains(path, `"`) && filepath.IsAbs(path) {
+		return path
 	}
-	if i := strings.IndexAny(command, " \t"); i >= 0 {
-		return command[:i]
-	}
-	return command
+	return ""
 }
 
-// ourURLCommand reports whether a registered command runs a snapmap-plus.exe of this installation: one in
-// the data folder, or the running image.
 func ourURLCommand(command string) bool {
 	exe := urlCommandExe(command)
 	if exe == "" {
 		return false
 	}
-	if dir := appDataDir(); dir != "" && samePath(filepath.Dir(exe), dir) {
+	if running, err := executablePath(); err == nil && samePath(running, exe) && sameFile(running, exe) {
 		return true
 	}
-	running, err := executablePath()
-	return err == nil && (samePath(running, exe) || sameFile(running, exe))
+	dir := appDataDir()
+	if dir == "" {
+		return false
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil || !samePath(filepath.Dir(exe), dir) || !executableName(filepath.Base(exe)) {
+		return false
+	}
+	rec, err := loadStateAt(dir)
+	if err != nil {
+		return false
+	}
+	if target := rec.URLHandler; target != nil {
+		if !strings.EqualFold(filepath.Base(exe), target.Name) {
+			return false
+		}
+		if ownsExecutable(exe, target.SHA256) {
+			return true
+		}
+	}
+	// Older records and self-updates can prove the current bytes through the executable manifest.
+	for name, e := range rec.Executables {
+		if strings.EqualFold(name, filepath.Base(exe)) && ownsExecutable(exe, e.SHA256) {
+			return true
+		}
+	}
+	return false
 }
 
 // unregisterInstalledURLHandler removes the snapmapplus:// registration while it still runs our copy.

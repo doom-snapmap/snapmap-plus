@@ -473,8 +473,8 @@ static const ov_baked_decl_t *find_baked(const char *name)
 /* A render program parsed through its registered source (decltree/renderprog/<folder>/<name>.decl: a registration
  * re-parses in place a program the engine already holds, as after a Play) names its relative #include files from
  * the source's folder. The engine maps only a program's generated spellings to decls/renderprogs, where the files
- * are, whatever folder the program is in, so a program compiled from its text (OpenGL, when it has no cooked
- * binary) does not find them and its parse is an engine error. Such a name is opened as the file it means, whoever
+ * are. A program parsed under its bare logical name has an empty folder: the same join produces /<file>.inc.
+ * Either renderer can parse source. Such a name is opened as the file it means, whoever
  * provides it: a bundle or the game. The folder is the one of the program source this thread read last, which the
  * engine reads before it parses the program. */
 static __declspec(thread) char t_program_folder[MAX_PATH];      /* "" or "<folder>/", as the source was named */
@@ -483,6 +483,16 @@ const char *sh_overrides_include_request(const char *name, char *out, size_t cap
 {
     const char *rel = sh_path_after_prefix(name, "decltree/renderprog/"), *in;
     size_t n, folder = 0, i;
+    if (name && sh_path_fold(*name) == '/' && sh_path_fold(name[1]) != '/') {
+        /* A bare shader's quoted include. Leave other rooted file requests to the engine. */
+        in = name + 1;
+        n = strlen(in);
+        if (n > 4 && sh_path_eq(in + n - 4, ".inc") && !strstr(in, "..") && !strchr(in, ':')) {
+            if (sh_path_after_prefix(in, "decls/renderprogs/")) return in;
+            if (out && cap && _snprintf_s(out, cap, _TRUNCATE, "decls/renderprogs/%s", in) >= 0) return out;
+        }
+        return name;
+    }
     if (!rel || !*rel || !out || !cap) return name;
     n = strlen(rel);
     if (n >= 5 && sh_path_eq(rel + n - 5, ".decl")) {      /* a program's own source */

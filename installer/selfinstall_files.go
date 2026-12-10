@@ -68,11 +68,18 @@ func installSelfCopy(src, dst string) error {
 	if !executableName(name) || !plainPath(dst) {
 		return fmt.Errorf("Snapmap+ will not write its copy to %s because the path goes through a link", dst)
 	}
+	if !plainPath(src) || !isRegular(src) {
+		return fmt.Errorf("cannot copy %s: the source must be a regular file on a path without links", src)
+	}
+	digest, err := fileSHA256(src)
+	if err != nil {
+		return err
+	}
 	rec, err := loadExecutableRecord(dir)
 	if err != nil {
 		return err
 	}
-	if identicalFiles(src, dst) {
+	if ownsExecutable(dst, digest) {
 		// Identical bytes are adopted even when no record names this copy.
 	} else if _, err := os.Lstat(dst); os.IsNotExist(err) {
 		if err := copyMissingFile(src, dst); err != nil {
@@ -85,13 +92,10 @@ func installSelfCopy(src, dst string) error {
 	} else {
 		return fmt.Errorf("kept %s: it is not the copy Snapmap+ placed there", dst)
 	}
-	if !identicalFiles(src, dst) {
+	if !ownsExecutable(dst, digest) {
 		return fmt.Errorf("the copy written to %s does not match the original and was not used", dst)
 	}
-	rec[name], err = fileSHA256(dst)
-	if err != nil {
-		return err
-	}
+	rec[name] = digest
 	return saveExecutableRecord(dir, rec)
 }
 

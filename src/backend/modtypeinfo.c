@@ -528,16 +528,27 @@ static const void *ti_missing_key(void *cache, const void *key)
 static void *ti_get_detour(void *cache, void **out, void *entity)
 {
     const void *key = NULL;
-    void *tree;
-    if (entity && !ti_rd_ptr((const unsigned char *)entity + ENTITY_KEY_OFF, (void **)&key)) key = NULL;
-    if (ti_missing_key(cache, key) && (tree = ti_resolve(key)) != NULL) {
-        /* The game's own hit path runs on a cache that holds only this type. */
-        unsigned char view[SH_TYPEINFO_VIEW_BYTES];
-        sh_typeinfo_view_fill(view, key, tree);
-        InterlockedIncrement(&g_served);
-        return g_get(view, out, entity);
+    void *tree, *result;
+    sh_process_heap_scope scope;
+    if (ti_on_main() != 1) return g_get(cache, out, entity);
+    if (!sh_process_heap_enter(&g_heap, &scope)) {
+        if (out) *out = NULL;
+        return out;
     }
-    return g_get(cache, out, entity);
+    __try {
+        unsigned char view[SH_TYPEINFO_VIEW_BYTES];
+        if (entity && !ti_rd_ptr((const unsigned char *)entity + ENTITY_KEY_OFF, (void **)&key)) key = NULL;
+        if (ti_missing_key(cache, key) && (tree = ti_resolve(key)) != NULL) {
+            sh_typeinfo_view_fill(view, key, tree);
+            InterlockedIncrement(&g_served);
+            cache = view;
+        }
+        /* A miss in either cache may construct a native entity definition. */
+        result = g_get(cache, out, entity);
+    } __finally {
+        if (!sh_process_heap_leave(&scope)) ti_log("MODS: typeinfo: native Get heap scope did not balance");
+    }
+    return result;
 }
 
 static void *ti_lookup_detour(void *cache, void **keyp)

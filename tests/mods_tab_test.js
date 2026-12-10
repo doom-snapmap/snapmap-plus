@@ -1432,6 +1432,28 @@ test('the Files modal: the folder tree with the salt in its paths, one glyph per
   assert.equal(h.nodes.modsFilesModal.style.display, 'none');
   assert.equal(activeElement, h.nodes.modsFilesBtn);
 });
+test('a built mesh shows the model name supplied by the backend for copying', () => {
+  const folders = clone(FOLDERS);
+  const mesh = 'meshes/models/cabinet.bmodel';
+  const modelName = 'cooked/model/mods/other123/models/cabinet.bmodel';
+  folders['alex.r2-imp'].files.push({path: mesh, kind: 'binary', class: 'add', modelName});
+  const h = harness({store: standIn(v4, folders)});
+  h.ui.show();
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsFilesBtn.click();
+  h.ui.selectFile(mesh);
+  const pane = h.nodes.modsFilesHost.all('mf-file')[0];
+  const label = pane.tags('label')[0], field = label.tags('input')[0];
+  assert.equal(label.textContent, 'Model name');
+  assert.equal(field.readOnly, true);
+  assert.equal(field.value, modelName);
+  let selected = false;
+  field.select = () => { selected = true; };
+  field.dispatch('focus');
+  assert.equal(selected, true);
+  h.ui.selectFile(IMP);
+  assert.equal(h.nodes.modsFilesHost.all('mf-file')[0].tags('input').length, 0);
+});
 test('the Files view: Open in editor hands a file of the folder to the system', () => {
   const h = harness({store: standIn(v4, FOLDERS)});
   h.ui.show();

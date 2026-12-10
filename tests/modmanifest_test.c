@@ -462,6 +462,22 @@ static void placed_names(void)
     CHECK(has_imp && has_skin && has_cap && has_vis && has_module && !has_other && !has_key);
     sh_modmanifest_names_free(names, n);
 
+    /* Detaching an inline actor changes its inherit. Its nested resource names still belong to the map. */
+    {
+        static const char actor[] = "{\"entities\":[{\"entityDef\":{\"className\":\"idAI2\","
+            "\"inherit\":\"snapmaps/unknown\",\"state\":{\"edit\":{\"actorConstants\":{"
+            "\"animWeb\":\"actors/imp_web\",\"attacks\":[{\"projectile\":\"projectiles/imp_fireball\"}]}}}}}]}";
+        int unknown = 0, web = 0, shot = 0;
+        n = sh_modmanifest_placed_names(actor, sizeof actor - 1, &names, &failed);
+        for (i = 0; i < n; ++i) {
+            unknown |= !strcmp(names[i], "snapmaps/unknown");
+            web |= !strcmp(names[i], "actors/imp_web");
+            shot |= !strcmp(names[i], "projectiles/imp_fireball");
+        }
+        CHECK(!failed && n == 3 && unknown && web && shot);
+        sh_modmanifest_names_free(names, n);
+    }
+
     /* Case-insensitive dedupe and escaped values. */
     {
         static const char dup[] = "{\"a\":[{\"inherit\":\"X/Y\"},{\"inherit\":\"x/y\"},{\"inherit\":\"q\\/r\"},"
@@ -843,7 +859,7 @@ static void stock_entry(void)
         /* Loaded, the published units are what it plays with, whatever this computer's game gives. */
         sh_modmanifest_set_content(stock_content_step);
         g_stock_fail = 1;
-        sh_modmanifest_prepare_load(written, wlen);
+        sh_modmanifest_prepare_load_from(written, wlen, 0);
         g_stock_fail = 0;
         CHECK(g_stock_content.count == 1 && sh_modmanifest_row_is_stock(&g_stock_content.rows[0]) &&
               !strcmp(g_stock_content.rows[0].build, stock.build));
@@ -863,6 +879,8 @@ static void stock_entry(void)
     }
     /* A local map's load: its stock row from the names it places, in the content step and the current rows. */
     sh_modmanifest_list_free(&g_stock_content);
+    sh_modmanifest_prepare_load_from(thing, sizeof thing - 1, 0);
+    CHECK(g_stock_content.count == 0);
     sh_modmanifest_prepare_load(thing, sizeof thing - 1);
     CHECK(g_stock_content.count == 1 && !strcmp(g_stock_content.rows[0].build, stock.build));
     CHECK(sh_modmanifest_current(&cur));
@@ -884,6 +902,9 @@ static void stock_entry(void)
             if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = ed.rows[i].unit_count == 1;
         CHECK(found && g_stock_ready_calls == 1);
         sh_modmanifest_list_free(&ed);
+        g_stock_fail = 1;
+        CHECK(sh_modmanifest_rows_for(one, 1, &ed) < 0 && ed.count == 0);
+        g_stock_fail = 0;
     }
     sh_modmanifest_set_content(NULL);
     sh_modmanifest_list_free(&g_stock_content);
@@ -919,13 +940,13 @@ static void load_step(void)
 
     /* A map without rows: the engine's bytes, activation with nothing, the manifest forgotten. */
     g_restart_on_activation = 1;
-    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, &rows, 0) == 0);
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, &rows, 0, 1) == 0);
     sh_modmanifest_prepare_load(written, wlen);
     char *reason = NULL;
     CHECK(sh_modmanifest_load_refusal(&reason) && reason && !strcmp(reason, SH_MODSERVE_RIG_RESTART));
     free(reason);
     sh_modmanifest_load_notes_flush(0);
-    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, NULL, 0) == 1);
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, NULL, 0, 1) == 1);
     g_restart_on_activation = 0;
     g_activate_calls = 0;
     sh_modmanifest_prepare_load(MAP, sizeof MAP - 1);

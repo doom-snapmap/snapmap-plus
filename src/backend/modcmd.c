@@ -204,14 +204,15 @@ static int mc_assign_salt(const char *verb, const char *folder)
     return r;
 }
 
-static void mc_build(const char *folder_in)
+static int mc_build(const char *folder_in)
 {
     sh_mb_resolver r;
     sh_mb_bundle b;
     mc_stock stock = { 0, 0 };
     char *cause = NULL;
     const char *folder = folder_in;
-    if (!mc_assign_salt("build", folder)) return;
+    int rescan = 0;
+    if (!mc_assign_salt("build", folder)) return 0;
     mc_line("MODS: build %s: reading the mod folder", folder);
     r.stock = mc_stock_exists;
     r.stock_context = &stock;
@@ -231,10 +232,10 @@ static void mc_build(const char *folder_in)
         free(cause);
         if (mc_in_store(folder)) {
             sh_ms_note_build_failure(folder, sh_mb_first_cause(&b));
-            mc_rescan("build");
+            rescan = 1;
         }
         sh_mb_free(&b);
-        return;
+        return rescan;
     }
     mc_line("MODS: build %s: %s, %zu file(s), %llu byte(s) hashed", folder, mc_name(&b, folder), b.file_count,
             b.total_size);
@@ -247,14 +248,15 @@ static void mc_build(const char *folder_in)
         mc_line("MODS: build %s: build saved", folder);
         if (mc_in_store(folder)) {
             sh_ms_note_build(folder, &b);
-            mc_rescan("build");
+            rescan = 1;
         }
     }
     free(cause);
     sh_mb_free(&b);
+    return rescan;
 }
 
-static void mc_install_one(const char *folder, int rescan)
+static int mc_install_one(const char *folder)
 {
     sh_mb_resolver r;
     sh_ms_install_stats st;
@@ -279,29 +281,29 @@ static void mc_install_one(const char *folder, int rescan)
     if (!ok) mc_line("MODS: install %s: refused: %s", folder, cause ? cause : "out of memory");
     else {
         mc_line("MODS: install %s: installed and verified as mods\\%s", folder, name);
-        if (rescan) mc_rescan("install");
     }
     free(name);
     free(cause);
     sh_mb_free(&b);
+    return ok;
 }
 
 /* `sh_mods install "<folder>"`: a mod folder installs as before; a folder
  * without mod.json installs every mod folder found below it, with one rescan. */
-static void mc_install(const char *folder)
+static int mc_install(const char *folder)
 {
     char **mods = NULL;
     size_t count = 0, i, done = 0;
-    if (sh_ms_folder_is_mod(folder)) { mc_install_one(folder, 1); return; }
+    if (sh_ms_folder_is_mod(folder)) return mc_install_one(folder);
     if (!sh_ms_find_mods(folder, &mods, &count) || !count) {
         mc_line("MODS: install %s: refused: no mod.json in it or in any folder below it", folder);
         sh_ms_find_free(mods, count);
-        return;
+        return 0;
     }
     mc_line("MODS: install %s: a folder of %zu mod(s)", folder, count);
-    for (i = 0; i < count; i++) { mc_install_one(mods[i], 0); done++; }
+    for (i = 0; i < count; i++) { (void)mc_install_one(mods[i]); done++; }
     sh_ms_find_free(mods, count);
-    if (done) mc_rescan("install");
+    return done != 0;
 }
 
 /* The rebuild rule (modlibrary.h): every folder whose tree changed since its
@@ -685,10 +687,11 @@ void h_sh_mods(idCmdArgs *a)
     } else {
         /* Every verb writes the store: it waits for a store write, an import or a
          * download in progress. */
+        int rescan;
         modlibrary_lock();
-        if (!_stricmp(verb, "build")) mc_build(folder);
-        else mc_install(folder);
-        modlibrary_unlock();
+        __try { rescan = !_stricmp(verb, "build") ? mc_build(folder) : mc_install(folder); }
+        __finally { modlibrary_unlock(); }
+        if (rescan) mc_rescan(verb);
     }
     free(arg);
     free(folder);

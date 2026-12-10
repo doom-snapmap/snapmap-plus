@@ -3380,31 +3380,35 @@ static void mu_remove_marked(const mu_model *m, unsigned char *removing, mu_remo
     size_t n = m->list.count, i;
     memset(out, 0, sizeof *out);
     modlibrary_lock();
-    for (i = 0; i < n; i++) {
-        const sh_ms_entry *e = &m->list.items[i];
-        char *cause = NULL;
-        int how;
-        if (!removing[i]) continue;
-        if ((how = sh_ms_delete_mod_folder(e->folder, &cause)) == 0) {
-            out->failed++;
-            if (!out->first_fail) out->first_fail = _strdup(cause ? cause : "");
-            removing[i] = 0;
-            mu_log("remove %s: the folder could not be deleted: %s", e->name, cause ? cause : "");
+    __try {
+        for (i = 0; i < n; i++) {
+            const sh_ms_entry *e = &m->list.items[i];
+            char *cause = NULL;
+            int how;
+            if (!removing[i]) continue;
+            if ((how = sh_ms_delete_mod_folder(e->folder, &cause)) == 0) {
+                out->failed++;
+                if (!out->first_fail) out->first_fail = _strdup(cause ? cause : "");
+                removing[i] = 0;
+                mu_log("remove %s: the folder could not be deleted: %s", e->name, cause ? cause : "");
+                free(cause);
+                continue;
+            }
+            out->removed++;
+            out->freed += e->bundle.total_size;
+            free(out->deleted);
+            out->deleted = _strdup(mu_leaf(e->folder));
+            if (how == SH_MS_DELETED) {
+                if (!out->outright++) out->outright_why = _strdup(cause ? cause : "");
+                mu_log("remove %s: mods\\%s deleted outright; the Recycle Bin could not take it (%s)", e->name, mu_leaf(e->folder),
+                       cause ? cause : "");
+            } else {
+                mu_log("remove %s: mods\\%s moved to the Recycle Bin", e->name, mu_leaf(e->folder));
+            }
             free(cause);
-            continue;
         }
-        out->removed++;
-        out->freed += e->bundle.total_size;
-        free(out->deleted);
-        out->deleted = _strdup(mu_leaf(e->folder));
-        if (how == SH_MS_DELETED) {
-            if (!out->outright++) out->outright_why = _strdup(cause ? cause : "");
-            mu_log("remove %s: mods\\%s deleted outright; the Recycle Bin could not take it (%s)", e->name, mu_leaf(e->folder),
-                   cause ? cause : "");
-        } else {
-            mu_log("remove %s: mods\\%s moved to the Recycle Bin", e->name, mu_leaf(e->folder));
-        }
-        free(cause);
+    } __finally {
+        modlibrary_unlock();
     }
     if (out->removed) {
         sh_modserve_refresh rf;
@@ -3412,7 +3416,6 @@ static void mu_remove_marked(const mu_model *m, unsigned char *removing, mu_remo
         if (mu_rescan(&rf, why, sizeof why) < 0) mu_log("uninstall: %s", why);
         sh_cache_sweep_async();   /* a mod uninstalled: the content cache is swept */
     }
-    modlibrary_unlock();
 }
 
 /* ---- the open map: removal of one mod, and uninstall */
@@ -4642,6 +4645,8 @@ static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long lo
     if (!first) mu_putn(b, ",", 1);
     mu_putn(b, "{", 1);
     mu_kstr(b, "path", path, 1);
+    if (f && sh_ma_static_model_alias(f->request))
+        mu_kstr(b, "modelName", f->request, 0);
     mu_knum(b, "size", size, 0);
     mu_kstr(b, "kind", mu_text_kind(path) ? "text" : "binary", 0);
     mu_kstr(b, "class", descriptor ? "descriptor" : f ? mu_class_name(f) : "", 0);

@@ -2413,3 +2413,76 @@ char *sh_dt_classify(const char *element, size_t len, const char *stock, size_t 
     } else free(said.p);
     return dt_done(&o, NULL);
 }
+
+/* A derived native decl can override just one inspector in an inherited item[N]. */
+static int dt_sheet_length(sh_dt_node *list, int fallback)
+{
+    sh_dt_node *n = sh_dt_child(list, "num");
+    int value = 0;
+    size_t i;
+    if (!n) return fallback;
+    if (n->block || !n->val_n) return -1;
+    for (i = 0; i < n->val_n; ++i) {
+        if (n->val[i] < '0' || n->val[i] > '9' || value > (INT_MAX - 9) / 10) return -1;
+        value = 10 * value + n->val[i] - '0';
+    }
+    return value;
+}
+
+static int dt_sheet_materialize(sh_dt *t, sh_dt_node *out, sh_dt_node *local, sh_dt_node *parent, int page_list)
+{
+    int count = dt_sheet_length(local, dt_sheet_length(parent, 0)), i;
+    if (count < 0 || count > (local ? local->nkids : 0) + (parent ? parent->nkids : 0)) return 0;
+    if (!out) return 0;
+    {
+        char n[32];
+        snprintf(n, sizeof n, "%d", count);
+        if (!sh_dt_assign_scalar(t, out, "num", n)) return 0;
+    }
+    out->list = 1;
+    for (i = 0; i < count; ++i) {
+        char key[32];
+        sh_dt_node *base, *own, *dst;
+        int pass, j;
+        snprintf(key, sizeof key, "item[%d]", i);
+        base = sh_dt_child(parent, key);
+        own = sh_dt_child(local, key);
+        dst = sh_dt_member(t, key, 1);
+        if (!dst || !sh_dt_append(t, out, dst)) return 0;
+        for (pass = 0; pass < 2; ++pass) {
+            sh_dt_node *src = pass ? own : base;
+            for (j = 0; src && j < src->nkids; ++j) {
+                sh_dt_node *field = src->kids[j];
+                char *name = sh_textf("%.*s", (int)field->key_n, field->key);
+                int skip;
+                if (!name) return 0;
+                skip = (!pass && sh_dt_child(own, name)) || (page_list && !_stricmp(name, "properties"));
+                free(name);
+                if (!skip && !sh_dt_copy_child(t, dst, field)) return 0;
+            }
+        }
+        if (page_list) {
+            sh_dt_node *bp = sh_dt_child(base, "properties"), *op = sh_dt_child(own, "properties");
+            if ((bp || op) && !dt_sheet_materialize(t, sh_dt_ensure_block(t, dst, "properties"), op, bp, 0)) return 0;
+        }
+    }
+    return 1;
+}
+
+int sh_editor_sheets_inherit(sh_dt *tree, const sh_dt *parent)
+{
+    sh_dt_node *src = sh_dt_at(sh_dt_root((sh_dt *)parent), "edit/propertySheets"), *edit, *own, *merged;
+    int i;
+    if (!src) return 0;
+    edit = sh_dt_ensure_block(tree, sh_dt_root(tree), "edit");
+    if (!edit) return -1;
+    own = sh_dt_child(edit, "propertySheets");
+    if (!own) return sh_dt_copy_child(tree, edit, src) ? 1 : -1;
+    merged = sh_dt_member(tree, "propertySheets", 1);
+    if (!merged || !dt_sheet_materialize(tree, merged, own, src, 1)) return -1;
+    for (i = 0; i < edit->nkids; ++i) if (edit->kids[i] == own) {
+        edit->kids[i] = merged;
+        return 1;
+    }
+    return -1;
+}

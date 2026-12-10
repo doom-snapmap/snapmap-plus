@@ -54,16 +54,16 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: Build and publish
+  build:
+    name: Build release binaries
     needs: [validate, ci]
     # Pin the runner family and MSVC toolset; /Brepro removes PE timestamps.
     # Other runner dependencies can still change, so verify reproducibility separately.
     runs-on: windows-2022
     permissions:
-      contents: write       # create, fill and publish the GitHub Release
-      id-token: write       # OIDC token used to sign the build-provenance attestation
-      attestations: write   # record the provenance attestation for the published artifacts
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     env:
       # Both DLL build scripts read this toolset version. If the runner removes it,
       # select a supported version from the build error and validate the new output.
@@ -73,14 +73,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read this release's notes
-        shell: bash
-        run: |
-          # The parser writes UTF-8 itself to avoid shell-redirection encoding differences, and
-          # refuses an entry that still needs writing.
-          set -euo pipefail
-          python tools/changelog.py --section "$TAG" --out notes.md
-          cat notes.md
+      - name: Test the signature verifier
+        shell: pwsh
+        run: .\tests\verify_signatures_test.ps1
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -102,7 +97,112 @@ jobs:
           go test ./...; if ($LASTEXITCODE -ne 0) { throw "go test failed" }
           .\build.ps1 -Version $env:TAG -Out ..\build\snapmap-plus.exe
           if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+      - name: Zip the debug symbols (maintainer artifact)
+        shell: pwsh
+        run: |
+          $syms = @("build\XINPUT1_4.pdb", "build\XINPUT1_4.map",
+                    "build\webview\snapmap-plus-ui.pdb", "build\webview\snapmap-plus-ui.map")
+          foreach ($s in $syms) { if (-not (Test-Path $s)) { throw "missing symbol artifact: $s" } }
+          Compress-Archive -DestinationPath build\snapmap-plus-symbols.zip -Path $syms
+      - name: Upload the release build
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-build-${{ github.run_attempt }}
+          path: |
+            build/XINPUT1_4.dll
+            build/webview/snapmap-plus-ui.dll
+            build/snapmap-plus.exe
+            build/snapmap-plus-symbols.zip
+          if-no-files-found: error
+          retention-days: 1
 
+  package:
+    name: Sign, verify and package
+    needs: build
+    runs-on: windows-2022
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write       # exchange this environment's OIDC token for an Azure CLI session
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Check the signing configuration
+        id: signing
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_REQUIRED: ${{ vars.AZURE_SIGNING_REQUIRED }}
+        run: |
+          $inputs = 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+                    'AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_SIGNING_PROFILE'
+          $provided = @($inputs | Where-Object { [Environment]::GetEnvironmentVariable($_) })
+          $missing = @($inputs | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          $required = $env:AZURE_SIGNING_REQUIRED
+          if ($required -and $required -notin 'true', 'false') {
+            throw 'AZURE_SIGNING_REQUIRED must be true or false when set.'
+          }
+          if ($missing.Count -eq 0) {
+            'enabled=true' >> $env:GITHUB_OUTPUT
+          } elseif ($provided.Count -or $required -eq 'true') {
+            throw "Release signing is incomplete. Missing: $($missing -join ', ')"
+          } else {
+            Write-Output '::warning::Release signing is unconfigured. Publishing unsigned binaries.'
+            'enabled=false' >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # An empty selector downloads all artifacts. Reject a missing producer ID.
+          artifact-ids: ${{ needs.build.outputs.artifact-id || 'missing-build-id' }}
+          path: build
+      - name: Log in to Azure with OIDC
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the two DLLs and the installer
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: |-
+            ${{ github.workspace }}\build\XINPUT1_4.dll
+            ${{ github.workspace }}\build\webview\snapmap-plus-ui.dll
+            ${{ github.workspace }}\build\snapmap-plus.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          # The Azure CLI session above is the only credential available to the signing client.
+          exclude-azure-cli-credential: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify the embedded release signatures
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          EXPECTED_SUBJECT: ${{ vars.AZURE_SIGNING_SUBJECT }}
+        run: .\tools\verify_signatures.ps1 -ExpectedSubject $env:EXPECTED_SUBJECT
       - name: Package and check the overlay
         shell: pwsh
         run: |
@@ -117,23 +217,50 @@ jobs:
           # Bundle the April 2024 pair and the manifest; publish the installer separately.
           Compress-Archive -Force -DestinationPath snapmap-plus-bundle.zip `
             -Path dist\XINPUT1_4.dll, dist\snapmap-plus, dist\MANIFEST.sha256
-      - name: Zip the debug symbols (maintainer artifact)
-        shell: pwsh
+      - name: Upload the packaged release
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-packaged-${{ github.run_attempt }}
+          path: |
+            snapmap-plus-bundle.zip
+            dist/snapmap-plus.exe
+            build/snapmap-plus-symbols.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Attest and publish
+    needs: package
+    runs-on: windows-2022
+    permissions:
+      contents: write
+      id-token: write       # provenance only; this job has no signing environment
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id || 'missing-package-id' }}
+          # Keep downloaded files separate from the checked-out release scripts.
+          path: release-assets
+      - name: Read this release's notes
+        shell: bash
         run: |
-          # Publish PDB/MAP files separately for crash symbolization. Keep them out
-          # of dist and MANIFEST.sha256 so the installer does not deploy them.
-          $ErrorActionPreference = 'Stop'
-          $syms = @("build\XINPUT1_4.pdb", "build\XINPUT1_4.map",
-                    "build\webview\snapmap-plus-ui.pdb", "build\webview\snapmap-plus-ui.map")
-          foreach ($s in $syms) { if (-not (Test-Path $s)) { throw "missing symbol artifact: $s" } }
-          Compress-Archive -Force -DestinationPath snapmap-plus-symbols.zip -Path $syms
+          set -euo pipefail
+          python tools/changelog.py --section "$TAG" --out notes.md
+          cat notes.md
       - name: Attest build provenance (the published artifacts)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           # Attest the downloadable bundle and installer.
           subject-path: |
-            snapmap-plus-bundle.zip
-            dist/snapmap-plus.exe
+            release-assets/snapmap-plus-bundle.zip
+            release-assets/dist/snapmap-plus.exe
       - name: Create the release as a draft and upload every asset
         shell: bash
         env:
@@ -145,7 +272,8 @@ jobs:
           case "$TAG" in *-*) kind=(--prerelease) ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${kind[@]}" \
             --title "$TAG" --notes-file notes.md \
-            snapmap-plus-bundle.zip dist/snapmap-plus.exe installer/install.ps1 snapmap-plus-symbols.zip
+            release-assets/snapmap-plus-bundle.zip release-assets/dist/snapmap-plus.exe \
+            installer/install.ps1 release-assets/build/snapmap-plus-symbols.zip
       - name: Read every asset back and compare it
         shell: bash
         env:
@@ -154,7 +282,8 @@ jobs:
           set -euo pipefail
           mkdir verify
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
-          for f in snapmap-plus-bundle.zip dist/snapmap-plus.exe installer/install.ps1 snapmap-plus-symbols.zip; do
+          for f in release-assets/snapmap-plus-bundle.zip release-assets/dist/snapmap-plus.exe \
+                   installer/install.ps1 release-assets/build/snapmap-plus-symbols.zip; do
             want=$(sha256sum "$f" | cut -d' ' -f1)
             got=$(sha256sum "verify/$(basename "$f")" | cut -d' ' -f1)
             if [ "$want" != "$got" ]; then

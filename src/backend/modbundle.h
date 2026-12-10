@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           30
+#define SH_MB_RULES           36
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -51,6 +51,11 @@ typedef struct sh_mb_stock_ptr {
  * when SnapMap offers the name (or no archive holds it). 1 with *out (sh_mb_stock_ptrs_free), 0 with *why
  * (malloc'd): the installed game cannot be read, or out of memory. */
 int  sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why);
+/* The all-type walk used through rules 35, only for reproducing an already pinned manifest. */
+int  sh_mb_stock_closure_legacy(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why);
+/* Qualify an explicitly typed edit field when its value is also a native placement name. */
+void sh_mb_stock_field(const char *field, size_t length, int list, const char *value,
+                       void (*take)(void *, char *), void *context);
 void sh_mb_stock_ptrs_free(sh_mb_stock_ptr *p, size_t count);
 #define SH_MB_BUILD_MANIFEST  ".build\\manifest.json"
 #define SH_MB_BLOCK_KEY       "snapmap-plus"   /* the source descriptor's identity */
@@ -204,6 +209,16 @@ int sh_mb_text_same(const unsigned char *a, size_t an, const unsigned char *b, s
 /* Existence of one lower-cased request path: 1 present, 0 absent, -1 cannot
  * tell (reader unavailable). */
 typedef int (*sh_mb_exists_fn)(void *context, const char *request);
+
+/* Bind bare use-component references on an owned entity. The builder proves the local provider;
+ * serving uses the concrete dependencies recorded by that build. An unchanged text returns NULL in out. */
+typedef int (*sh_mb_component_fn)(void *context, const char *bare, const char *qualified);
+int sh_mb_bind_use_components(const char *salt, const char *text, size_t len, sh_mb_component_fn bind, void *context,
+                              char **out, size_t *out_len, int *has_bare);
+int sh_mb_is_use_component(const char *type);
+/* 1 when every concrete use-component class lacks this stock name, 0 if present or
+ * the catalogue is unavailable, -1 on allocation failure. */
+int sh_mb_stock_use_component_absent(const char *name);
 
 typedef struct sh_mb_resolver {
     sh_mb_exists_fn stock;       /* the player's installed game archives; may be NULL */
@@ -587,7 +602,8 @@ int  sh_mb_editor_only(const sh_mb_bundle *bundle);
 char *sh_mb_model_key(const char *name);
 /* Every request a model reference may be served under, in resolve order: cooked/model/<stem>.bmodel, then
  * generated/model/<stem>.bmodel (the md6 collision models ship only there). Returns the count (0 when `name` is
- * not a model reference; a .bmodel path is its own request); each is malloc'd (sh_mb_requests_free). */
+ * not a model reference). A short mods/.../*.bmodel name resolves to its authored cooked mesh.
+ * Each key is malloc'd (sh_mb_requests_free). */
 int  sh_mb_model_keys(const char *name, char *out[], int max);
 
 /* Game files several mods commonly edit: the product

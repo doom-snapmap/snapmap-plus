@@ -17,7 +17,7 @@ static int no_metadata_logs,unlocked_logs,stored_logs,off_logs;
 void backend_log(const char *s)
 {
     if(strstr(s,"no valid map rendering metadata"))no_metadata_logs++;
-    if(strstr(s,"unlocked view distance; far clip 200000, environment fog unchanged"))unlocked_logs++;
+    if(strstr(s,"unlocked view distance; far clip 200000"))unlocked_logs++;
     if(strstr(s,"Unlock View Distance on for this map"))stored_logs++;
     if(strstr(s,"Unlock View Distance off for this map"))off_logs++;
 }
@@ -36,6 +36,12 @@ static unsigned char set_cvar(void *cvar,const char *text,unsigned char force)
 }
 static float zfar_value(void){return *(float*)(zfar+0x34);}
 static unsigned char resources[10][16];
+static int authored_base;
+int sh_modserve_replaces_resource(const char *request)
+{
+    assert(!strcmp(request,"generated/decls/env/snapmap/base.decl"));
+    return authored_base;
+}
 static void *lookup(void *op){return resources[*(unsigned short*)((unsigned char*)op+2)];}
 static float get_float(void *b,void *d,uintptr_t c)
 {(void)d;(void)c;return (*(float**)((unsigned char*)b+24))[4];}
@@ -67,7 +73,9 @@ static void parse_map(const char *value,int broken)
 }
 static int synthetic_main(void)
 {
-    unsigned char saved[0x770]={0},edit[0x800]={0},block[48]={0},ops[FOG_OPS*8]={0};
+    static unsigned char editor[0x23620];
+    unsigned char saved[0x770]={0},edit[0x800]={0},view[0xd50]={0},ops[FOG_OPS*8]={0};
+    unsigned char *block=view+0x8a8, target[16]={0};
     const char *names[FOG_OPS]={"unrelated","maxviewdistance","fogcolor","fogscale","fogend","fogstart",
         "fogdensity","fogmaxopacity","heightfogscale","fogstartdistance"};
     float values[FOG_VALUES];sh_map_render settings;int game=1,i;
@@ -99,6 +107,42 @@ static int synthetic_main(void)
     assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
     fresh_block(values);values[4]=8192;
     assert(render_clip(block,NULL,0)==SH_RENDER_MAX_DISTANCE);unlocked_block(values);
+    /* A forced Default target in the open Object view. The same numbers in a
+     * different decl, an explicit override, Blueprint and Play keep native fog. */
+    g_editor=editor; editor[9]=1; *(int*)(editor+0x23618)=2;
+    *(int*)(editor+0x170+0x268)=2;
+    *(void**)(view+0x858)=target; *(void**)(view+0xcf0)=target; view[0xd04]=1;
+    *(const char**)(target+8)="snapmap/base";
+    fresh_block(values);render_clip(block,NULL,0);
+    for(i=0;i<FOG_VALUES;i++)
+        assert(values[i]==(i/4==1?SH_RENDER_MAX_DISTANCE:i/4==3?0.0f:(float)(i+42)));
+    *(const char**)(target+8)="fixture/inherits_base";
+    fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);
+    *(const char**)(target+8)="snapmap/base";
+    editor[9]=0;fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);editor[9]=1;
+    *(int*)(editor+0x170+0x268)=0;
+    fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);
+    *(int*)(editor+0x170+0x268)=2;
+    editor[0x170+0xcc]=8;*(void**)(editor+0x170+0x278)=target;
+    fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);
+    *(void**)(editor+0x170+0x278)=NULL;
+    authored_base=1;fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);authored_base=0;
+    *(void**)(view+0xd10)=ops+3*8;*(int*)(view+0xd18)=1;
+    fresh_block(values);render_clip(block,NULL,0);unlocked_block(values);
+    *(int*)(view+0xd18)=0;
+    {
+        float previous[FOG_VALUES]={0};
+        previous[4]=0.125f; /* get_float test double reads lane four. */
+        *(float**)(view+0x878+24)=previous;
+        *(int*)(view+0x8e0)=2500;*(float*)(view+0x868)=2;*(float*)(view+0x86c)=1;
+        fresh_block(values);render_clip(block,NULL,0);assert(values[12]==0.0625f);
+        *(int*)(view+0x8e0)=1000;
+        render_clip(block,NULL,0);assert(values[12]==0.0f);
+    }
+    sh_map_render_select(NULL);
+    fresh_block(values);render_clip(block,NULL,0);unchanged(values);
+    sh_map_render_loaded(saved);
+    g_editor=NULL;
     /* Outside SnapMap nothing changes, fog included. */
     fresh_block(values);game=0;assert(render_clip(block,NULL,0)==46);game=1;unchanged(values);
     /* A fresh map (no variable) is off: the blend's own value and fog. */

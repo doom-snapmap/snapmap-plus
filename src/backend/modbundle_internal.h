@@ -98,7 +98,7 @@ typedef struct mb_decl_type { const char *folder, *type; } mb_decl_type;
 typedef struct mb_tok { int kind; const char *p; size_t n; } mb_tok;
 enum { TK_END, TK_WORD, TK_STR, TK_LBRACE, TK_RBRACE, TK_EQ, TK_SEMI, TK_COMMA, TK_GROUP };
 
-typedef struct mb_need_ctx { sh_mb_file *file; int oom; const sh_mb_bundle *bundle; } mb_need_ctx;
+typedef struct mb_need_ctx { sh_mb_file *file; int oom; sh_mb_bundle *bundle; } mb_need_ctx;
 
 typedef struct mb_walk {
     sh_mb_bundle *b;
@@ -191,6 +191,7 @@ const char *mb_req_value(const mpj *v, const char *name, char *num, size_t num_c
 char *mb_requirements(const mpj *req, char **cause);
 int mb_set_shadows(sh_mb_bundle *b, const mpj *arr);
 const sh_mb_stock_ops *mb_stock(void);
+const char *mb_entity_field_type(const char *field, size_t length, int list, size_t index);
 char *mb_path_dup(const char *s, size_t n);
 int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int building);
 void mb_walk_file(mb_walk *w, const char *child, unsigned long long size);
@@ -219,6 +220,10 @@ void mb_names_free(mb_names *s);
 void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absent_own);
 void mb_report(sh_mb_bundle *b);
 void mb_optional_need(void *context, const char *type, const char *value, size_t len);
+int mb_inspector_exists(const sh_mb_bundle *b, const sh_mb_resolver *r, const char *name);
+const sh_mb_file *mb_file_at(const sh_mb_bundle *b, const char *request);
+typedef struct mb_component_lookup { const mb_req_index *own; const sh_mb_resolver *resolver; } mb_component_lookup;
+int mb_bind_local_component(void *context, const char *bare, const char *qualified);
 int mb_cooked_material_needs(sh_mb_bundle *b, size_t i, const wchar_t *root);
 int mb_model_needs(sh_mb_bundle *b, size_t file, const sh_mb_resolver *r, const wchar_t *root);
 void mb_close_campaign(sh_mb_bundle *b, const sh_mb_resolver *r, const wchar_t *root);

@@ -129,8 +129,9 @@ static void make_bmodel_v(buf *b, const char *material, unsigned grid, unsigned 
         for (unsigned y = 0; y < grid; ++y)
             for (unsigned x = 0; x < grid; ++x) {
                 unsigned a = y * (grid + 1) + x, c = a + grid + 1;
-                b_be16(b, a); b_be16(b, a + 1); b_be16(b, c);
-                b_be16(b, a + 1); b_be16(b, c + 1); b_be16(b, c);
+                /* Stock render meshes wind clockwise around their outward +Z normals. */
+                b_be16(b, a); b_be16(b, c); b_be16(b, a + 1);
+                b_be16(b, a + 1); b_be16(b, c); b_be16(b, c + 1);
             }
         b_zero(b, 32);
     }
@@ -217,7 +218,7 @@ static void make_md6mesh(buf *b)
         b_vert(b, 0, 0, 0, 0, 0, 0, 0, j0);
         b_vert(b, 10, 0, 10, 1, 0, 0, 0, j1);
         b_vert(b, 0, 10, 10, 0, 1, 0, 127, j2);
-        b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+        b_be16(b, 0); b_be16(b, 2); b_be16(b, 1);
         b_be32(b, 0); b_be32(b, 2); b_be32(b, 0); b_u8(b, 0); b_be32(b, 0);
     }
     b_be32(b, 2);
@@ -1046,6 +1047,13 @@ static void check_glb(void)
         free(px);
     }
     CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
+    /* First-use compaction emits triangle 0,1,2 in the first three position slots.
+     * Its geometric normal must point out of the authored +Z face. */
+    if (bin && bl >= 9 * sizeof(float)) {
+        float v[9];
+        memcpy(v, bin, sizeof v);
+        CHECK((v[3] - v[0]) * (v[7] - v[1]) - (v[4] - v[1]) * (v[6] - v[0]) > 0);
+    } else CHECK(0);
     {
         char want[64];
         _snprintf_s(want, sizeof want, _TRUNCATE, "\"buffers\":[{\"byteLength\":%zu}]", bl);
@@ -1073,9 +1081,19 @@ static void check_glb(void)
     CHECK(has(js, "\"extras\":{\"doomAttachTag\":true,\"joint\":\"child\"}"));
     CHECK(has(js, "\"skins\":[{\"name\":\"md6/test/assets/mesh/rig.md6skl\",\"inverseBindMatrices\":"));
     CHECK(has(js, "\"count\":2,\"type\":\"MAT4\""));
-    if (bin && bl >= 128) {
+    /* Locate the inverse bind matrices through their accessor. Images may follow geometry. */
+    const char *matrix = js ? strstr(js, "\"type\":\"MAT4\"") : NULL;
+    while (matrix && matrix > js && *matrix != '{') --matrix;
+    long long view_id = jint(matrix, "bufferView");
+    const char *view = js ? strstr(js, "\"bufferViews\":[") : NULL;
+    for (long long i = 0; view && i < view_id; i++) {
+        view = strchr(view, '}');
+        if (view) view++;
+    }
+    long long offset = jint(view, "byteOffset");
+    if (bin && view_id >= 0 && offset >= 0 && bl >= 128 && (size_t)offset <= bl - 128) {
         float m[32];
-        memcpy(m, bin + bl - 128, 128);
+        memcpy(m, bin + offset, 128);
         CHECK(m[0] == 1 && m[5] == 1 && m[10] == 1 && m[15] == 1 && m[12] == 0 && m[14] == 0);
         CHECK(m[16 + 14] == -10.0f && m[16 + 12] == 0 && m[16 + 15] == 1);
     } else CHECK(!"inverse binds");
@@ -1184,6 +1202,150 @@ static void check_glb(void)
     }
 }
 
+static int large_level_texture(const char *material, unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h)
+{
+    (void)max_edge;
+    if (strcmp(material, "models/test/gore")) return 0;
+    *w = *h = 128;
+    *rgba = malloc(*w * *h * 4u);
+    if (!*rgba) return -1;
+    uint32_t state = 17;
+    for (unsigned i = 0; i < *w * *h * 4u; i++) {
+        state = state * 1664525u + 1013904223u;
+        (*rgba)[i] = (unsigned char)(state >> 24);
+    }
+    return 1;
+}
+
+typedef struct progress_counts {
+    unsigned assets, materials, writing;
+} progress_counts;
+
+static void record_progress(void *user, enum sh_export_phase phase, unsigned done, unsigned total)
+{
+    progress_counts *counts = user;
+    if (phase == SH_EXPORT_ASSETS) {
+        CHECK(total == 4 && done == 1 + counts->assets);
+        counts->assets++;
+    } else if (phase == SH_EXPORT_MATERIALS) {
+        CHECK(total == 2 && done == counts->materials);
+        counts->materials++;
+    } else {
+        CHECK(phase == SH_EXPORT_WRITING && !done && !total);
+        counts->writing++;
+    }
+}
+
+static void check_export_progress(void)
+{
+    progress_counts counts = {0};
+    sh_assets_progress_call call = {0};
+    char args[MAX_PATH * 4];
+    call.notify = record_progress;
+    call.user = &counts;
+    call.base.args = args;
+    call.base.op = SH_ASSETS_EXPORT_TRACKED;
+    call.base.kind = SH_ASSET_MODEL;
+    call.base.name = "zion/test/rig.md6";
+    call.base.action = "glb";
+    sprintf_s(args, sizeof args, "{\"path\":\"%s/progress.glb\"}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.materials == 3 && counts.writing == 1 && !counts.assets);
+    sh_iface_text_free(call.base.out);
+    memset(&counts, 0, sizeof counts);
+    call.base.action = "obj";
+    sprintf_s(args, sizeof args, "{\"path\":\"%s/progress-obj\"}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.materials == 3 && counts.writing == 1 && !counts.assets);
+    sh_iface_text_free(call.base.out);
+    call.base.op = SH_ASSETS_EXPORT_FOLDER_TRACKED;
+    call.base.kind = SH_ASSET_ENTITYDEF;
+    call.base.name = "";
+    call.base.action = "raw";
+    sprintf_s(args, sizeof args, "{\"dir\":\"%s/progress\",\"start\":1,\"count\":2}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.assets == 3);
+    sh_iface_text_free(call.base.out);
+}
+
+static void check_large_glb(void)
+{
+    const char *model = "zion/test/rig.md6", *rel = "level/nested/rig.glb";
+    int ok = 0;
+    size_t n = 0, bl = 0;
+    const unsigned char *bin;
+    sh_asset_export_set_vt_reader(large_level_texture);
+    char *reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(ok && has(reply, "\"count\":1") && !has(reply, "textureFolder"));
+    sh_iface_text_free(reply);
+    unsigned char *glb = read_out(rel, &n);
+    char *json = glb ? glb_parse(glb, n, &bin, &bl) : NULL;
+    CHECK(json && has(json, "\"source\":1") && !has(json, "\"uri\":"));
+    free(json); free(glb);
+    CHECK(n > 32768);
+
+    /* JSON and padding must count toward the limit, even when the binary chunk fits. */
+    sh_asset_export_test_glb_limit((uint32_t)n - 4);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    char folder_name[80] = {0};
+    const char *folder_at = reply ? strstr(reply, "\"textureFolder\":\"") : NULL;
+    if (folder_at) sscanf_s(folder_at + strlen("\"textureFolder\":\""), "%79[^\" ]", folder_name, (unsigned)sizeof folder_name);
+    CHECK(ok && !strncmp(folder_name, "textures-", 9) && strlen(folder_name) == 73 && has(reply, "\"count\":3"));
+    sh_iface_text_free(reply);
+    size_t external_len = 0;
+    glb = read_out(rel, &external_len);
+    json = glb ? glb_parse(glb, external_len, &bin, &bl) : NULL;
+    CHECK(json && external_len < n && has(json, "\"source\":1") && !has(json, "\"mimeType\":\"image/png\""));
+    for (unsigned i = 0; i < 2; i++) {
+        char path[160], uri[100];
+        sprintf_s(uri, sizeof uri, "%s/%u.png", folder_name, i);
+        CHECK(has(json, uri));
+        sprintf_s(path, sizeof path, "level/nested/%s", uri);
+        size_t bytes = 0;
+        unsigned char *png = read_out(path, &bytes);
+        unsigned w, h;
+        int channels;
+        unsigned char *pixels = png ? png_decode(png, bytes, &w, &h, &channels) : NULL;
+        CHECK(pixels && w == (i ? 128u : 8u) && h == w && channels == 4);
+        free(pixels); free(png);
+    }
+    free(json);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(ok && has(reply, folder_name));
+    sh_iface_text_free(reply);
+    /* An edited companion must never be silently reused or overwritten. */
+    char relative_png[160];
+    wchar_t full_png[MAX_PATH];
+    sprintf_s(relative_png, sizeof relative_png, "level/nested/%s/0.png", folder_name);
+    out_path(relative_png, full_png, _countof(full_png));
+    FILE *edited = NULL;
+    if (!_wfopen_s(&edited, full_png, L"wb")) {
+        fputs("user edit", edited);
+        fclose(edited);
+        reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+        char versioned[96];
+        sprintf_s(versioned, sizeof versioned, "%s-2", folder_name);
+        CHECK(ok && has(reply, versioned));
+        sh_iface_text_free(reply);
+        size_t edited_length = 0;
+        unsigned char *bytes = read_out(relative_png, &edited_length);
+        CHECK(bytes && edited_length == 9 && !memcmp(bytes, "user edit", 9));
+        free(bytes);
+    } else CHECK(0);
+    free(glb);
+    glb = read_out(rel, &external_len);
+    sh_asset_export_test_glb_limit(1);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(!ok && has(reply, "geometry and metadata"));
+    sh_iface_text_free(reply);
+    size_t prior_len = 0;
+    unsigned char *prior = read_out(rel, &prior_len);
+    CHECK(prior && glb && prior_len == external_len && !memcmp(prior, glb, prior_len));
+    free(prior); free(glb);
+    sh_asset_export_test_glb_limit(UINT32_MAX);
+    sh_asset_export_set_vt_reader(NULL);
+}
+
 static void check_obj(void)
 {
     int ok;
@@ -1194,7 +1356,7 @@ static void check_obj(void)
     char *obj = (char *)read_out("objdir/box.lwo.obj", &n), *mtl = (char *)read_out("objdir/box.lwo.mtl", &n);
     CHECK(has(obj, "mtllib box.lwo.mtl\no models/test/box.lwo\n"));
     CHECK(has(obj, "\nv 1 0 -0\n") || has(obj, "\nv 1 0 0\n"));
-    CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 "));
+    CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 2/2/2 3/3/3\n"));
     CHECK(has(mtl, "newmtl models/test/boxmat\n") && has(mtl, "map_Kd textures/models/test/boxmat.png\n"));
     free(obj); free(mtl);
     unsigned w, h;
@@ -1207,7 +1369,7 @@ static void check_obj(void)
     CHECK(ok);
     sh_iface_text_free(o);
     obj = (char *)read_out("objrig/rig.obj", &n);
-    CHECK(has(obj, "o md6/test/assets/mesh/rig.md6mesh\n") && has(obj, "\ng body\nusemtl models/test/skinmat\n") &&
+    CHECK(has(obj, "o md6/test/assets/mesh/rig.md6mesh\n") && has(obj, "\ng body\nusemtl models/test/skinmat\nf 1/1/1 2/2/2 3/3/3\n") &&
           has(obj, "\ng gore_a\nusemtl models/test/gore\n"));
     free(obj);
 }
@@ -1806,6 +1968,8 @@ int main(int argc, char **argv)
     write_model_fixtures();
     check_plans();
     check_glb();
+    check_large_glb();
+    check_export_progress();
     check_obj();
     check_png();
     check_vt();

@@ -29,6 +29,28 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
 | `rules/<rule>/` | a [map rule](#map-rules): the mod's folders again (`native/`, `scripts/`, `decls/` and the rest) and a `rule.json`, for changes a mapper turns on | |
 
+### Static props
+
+For a mesh saved as `meshes/props/chair.bmodel`, use that path in the mod's
+`renderModelInfo.model`. In the SnapMap editor, open the mod's Files view,
+select the mesh, and copy **Model name** into the placed prop's model field.
+The map then carries the mesh and its referenced material and images into Play.
+
+The mesh supplies the UV coordinates and a material name for each surface.
+A surface exported as `textures/common/missing_material` displays DOOM's pink
+missing-material texture. Give the surface a material when exporting, or set
+`renderModelInfo.customMaterial` on the prop. For an unlit image on ordinary
+UVs, place the cooked image in `images/` and use this material in `materials/`.
+
+```text
+{
+    stageprogram textureonly
+    texturemap "images/chair.tga"
+}
+```
+
+This example reads `images/chair.bimage`.
+
 ### Shaders
 
 Snapmap+ serves all DOOM campaign and SnapMap shaders automatically and ignores leftover shader/renderprog files in
@@ -42,7 +64,7 @@ An articulated figure can name a custom collision shape with `model custom( "col
 Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.
 
 Snapmap+ keeps the permanent ID in `mod.json` and writes build information to `.build/manifest.json`.
-You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod’s files.
+You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod's files.
 
 After editing a mod's files, press **Refresh** to build your changes. Opening the Mods tab displays the current library. Placing or removing a modded object updates **This map** automatically. You can browse Toybox previews without asking Snapmap+ to rebuild anything.
 
@@ -50,25 +72,25 @@ Building the example crate produces this layout in the data folder.
 
 ```text
 snapmap-plus/
-├── mods/
-│   ├── snapmap-plus.json
-│   └── spark-crate/
-│       ├── mod.json
-│       ├── entities/
-│       ├── effects/
-│       ├── editor/
-│       │   ├── toybox.json
-│       │   └── strings/en.json
-│       ├── scripts/
-│       └── .build/
-│           └── manifest.json
-└── cache/
-    ├── served/
-    └── content/
-        ├── units/
-        ├── files/
-        ├── served/
-        └── partial/
++-- mods/
+|   +-- snapmap-plus.json
+|   \-- spark-crate/
+|       +-- mod.json
+|       +-- entities/
+|       +-- effects/
+|       +-- editor/
+|       |   +-- toybox.json
+|       |   \-- strings/en.json
+|       +-- scripts/
+|       \-- .build/
+|           \-- manifest.json
+\-- cache/
+    +-- served/
+    \-- content/
+        +-- units/
+        +-- files/
+        +-- served/
+        \-- partial/
 ```
 
 The shared `mods/snapmap-plus.json` records local mod identities and publishing history. Snapmap+ maintains it.
@@ -288,7 +310,7 @@ The selected single always spawns its actor. Stock encounters, waves and directo
 A map's AI Filter offers up to eleven distinct port classes. Additional ports share a class, preferring a port with
 the same stock stand-in. The filter, class modifiers and type-based score then follow the shared class.
 
-Selecting a Toybox demon in **Entities → Entity State** opens its placed encounter. The panel shows the class,
+Selecting a Toybox demon in **Entities -> Entity State** opens its placed encounter. The panel shows the class,
 the definition it inherits and the values changed on that placement. To read the demon's shared actor definition,
 open its file under `entities/` in the Mods tab. The same rule applies to pickups. An unmodified pickup can show
 an empty `edit` block and still inherit its model and interaction.
@@ -296,8 +318,8 @@ an empty `edit` block and still inherit its model and interaction.
 For a boss bar, select the demon in a Miniboss Event and enable **Show On HUD** and **Show Health Bar**.
 Set Point of Interest wired to the placed encounter marks its living demon. Clear Point of Interest removes the marker.
 
-To place a demon or other actor definition directly, select it under **Gameplay & Logic → Entity defs** in the Assets
-tab and click **Place in map**, or select an Unknown in **Entities → Entity State**, set **Inherit** to the full
+To place a demon or other actor definition directly, select it under **Gameplay & Logic -> Entity defs** in the Assets
+tab and click **Place in map**, or select an Unknown in **Entities -> Entity State**, set **Inherit** to the full
 definition name (such as `ai/demon/baron_coop` for the stock Baron, a campaign definition, or
 `mods/zjpq12lo/ai/demon/tyrant` for the Eternal Demons Tyrant), set **Classname** to its class (`idAI2` for demons), and
 click **Save**. Position and orientation are enough. The actor definition
@@ -314,6 +336,22 @@ inline reference names.
 **Clear Point of Interest** or **Kill** through an **AI Proxy**.
 
 ## Map rules
+
+For a pickup, point the entity's `useableComponentDecl` at the component that handles
+the pickup. For example, `decls/propitem/<name>` selects an item in your mod.
+The item's `inventoryDecl` selects the weapon or other inventory declaration it gives.
+A stock weapon with no SnapMap family can share a Player Loadout with other weapons.
+Use the full authoring path for a custom Toybox inspector as well. A missing inspector
+produces a build diagnostic naming the tile and inspector. A generated tile can omit
+the affected property when the other properties can keep their inherited positions.
+The stock weapon tile points to a spawner. Use its `renderModelToUse` field for
+the world model. If the tile places an `idProp2` pickup directly, its preview
+can read the pickup's `renderModelInfo.model`. The builder corrects that path
+in a copied spawner template when it can resolve the prop and its model.
+The direct pickup stores its pickup style at `lootStyle`. When adapting a
+spawner sheet, the builder moves the matching control there and names each
+spawner-only setting it omits. To expose respawn delays or a user filter,
+place the spawner that owns those settings.
 
 Everything a mod holds belongs to one of four scopes. The build sorts it; you choose only where a change lives.
 
@@ -463,16 +501,20 @@ The build's campaign closure decides it, the same walk that finds what a mod bor
 content when it reaches at least one file that only the campaign's archive holds, as any kind a map's entity can name
 (an entity, a material, a model and its collision mesh, an animation, a particle and its static mesh, an effect, a sound,
 an image, a movie, or a gameplay or prop component declaration), together with every such file and skipped campaign Wwise
-sound bank those files need in turn. A name SnapMap's own archive holds is not stock content, and neither is a name
-under `mods/`.
+sound bank those files need in turn. Placing a native room, pickup, or loadout choice uses the game's definition.
+An explicit model or material on that placement gets its own dependency check, including when its logical name
+also names a native entity. A resident model can still require campaign files. Names under `mods/` belong to the mod.
 
-- **Save.** The map's Snapmap+ entry says `"uses":["stock-content"]`. A save names no unit for it.
+- **Save and export.** The editable map records `"uses":["stock-content"]`. Its ZIP export pins the campaign units
+  and carries their manifests. A map with campaign content alone also gets its companion ZIP.
 - **Publish.** Each stock name gets one unit: no file, each DOOM file it reaches as a pointer by path and SHA-256 at its
   own path, and the two settings. The published copy's entry names them, `"units":{"<stock name>":"<unit hash>"}`, and
   the publish claims them with the map's other units before the item exists (Claim First).
 - **Play.** The editor, its Play and a published map's Play serve stock content the same way: the map's units (a local
-  map's made from its names on this computer) are composed and served as a mod's are. Each pointer is checked against
-  the player's own file by its hash. When a player's DOOM files differ, only that object is replaced by a stand-in, the
+  map's made from its names on this computer) are composed and served as a mod's are. A published map with no stock
+  units opens directly. For a pinned stock unit, the player's DOOM archives can reproduce its manifest by hash,
+  including the earlier placement recipe. If the exact pin cannot be reproduced, a portable export or the store can
+  supply its original manifest. Each pointer is checked against the player's own file by its hash. When a player's DOOM files differ, only that object is replaced by a stand-in, the
   rest of the map plays, and the map says "This map is playing without the <object> from DOOM campaign content, which
   needs a different version of DOOM's own files."
 

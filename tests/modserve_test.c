@@ -6,6 +6,7 @@
 #include "../src/backend/editor_sheets.h"
 #include "map_cvars.h"
 #include "heap_out.h"
+#include "../src/backend/render_reload.h"
 #include "cache_paths.h"
 #include <windows.h>
 #include <stdint.h>
@@ -518,6 +519,57 @@ static void test_empty_index(void)
     }
 }
 
+/* Probe locks without blocking if a failed callback kept one. */
+static void check_lock_released(SRWLOCK *lock)
+{
+    if (!TryAcquireSRWLockExclusive(lock)) {
+        fputs("modserve_test: callback kept a lock after unwinding\n", stderr);
+        exit(1);
+    }
+    ReleaseSRWLockExclusive(lock);
+}
+
+#define TEST_CALLBACK_EXCEPTION 0xe0000042u
+
+static char *throw_build_cause(const char *folder)
+{
+    (void)folder;
+    RaiseException(TEST_CALLBACK_EXCEPTION, 0, 0, NULL);
+    return NULL;
+}
+
+static void throw_report_line(void *context, const char *line)
+{
+    (void)context;
+    (void)line;
+    RaiseException(TEST_CALLBACK_EXCEPTION, 0, 0, NULL);
+}
+
+static void test_callback_lock_cleanup(void)
+{
+    extern SRWLOCK g_build_lock, g_scope_lock;
+    extern volatile LONG g_readers;
+    LONG readers = g_readers;
+    int caught = 0;
+    sh_modserve_set_build_cause(throw_build_cause);
+    __try { (void)sh_modserve_index_build(g_root); }
+    __except (GetExceptionCode() == TEST_CALLBACK_EXCEPTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        caught = 1;
+    }
+    sh_modserve_set_build_cause(NULL);
+    CHECK(caught);
+    check_lock_released(&g_build_lock);
+    CHECK(!sh_modserve_active());   /* The previous empty index is still published. */
+    caught = 0;
+    __try { (void)sh_modserve_registry_report(throw_report_line, NULL); }
+    __except (GetExceptionCode() == TEST_CALLBACK_EXCEPTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        caught = 1;
+    }
+    CHECK(caught && g_readers == readers);
+    check_lock_released(&g_scope_lock);
+    CHECK(sh_modserve_index_build(g_root) == 6);
+}
+
 static int repair_loaded_unknown(void *context, const char *request)
 {
     char text[2048];
@@ -570,6 +622,16 @@ static void test_index_and_isolation(void)
     CHECK(log_has("bundle 'davex000' skipped: not built: md6Def mesh missing"));
     CHECK(log_has("bundle 'erinns00' skipped: 'generated/decls/entitydef/monster/sneaky.decl' is outside this mod's own files and is not a game file it changes"));
     CHECK(log_has("bundle 'unbuilt' skipped: not built yet"));
+    {
+        char *names = sh_modserve_mod_inherits();
+        CHECK(names && strstr(names, "mods/alexpink/imp\n") && !strstr(names, "mods/carolbro/") &&
+              !strstr(names, "mods/davex000/") && !strstr(names, "mods/alexpink/skin"));
+        free(names);
+        CHECK(!sh_modserve_inherit_available("mods/davex000/a", 0));
+        CHECK(!sh_modserve_inherit_available("mods/carolbro/only", 0));
+        CHECK(!sh_modserve_inherit_available("mods/alexpink/skin", 0));
+        CHECK(sh_modserve_inherit_available("snapmaps/unknown", 0));
+    }
     CHECK(log_has("bundle 'hanksnd0' skipped: 'sound/soundbanks/pc/other_fx.bnk' is outside this mod's own files and is not a game file it changes"));
     CHECK(!log_has("bundle 'gailsnd0' skipped"));
     CHECK(log_count("skipped:") == 5);   /* one line per skipped bundle */
@@ -773,8 +835,8 @@ static void test_plan(void)
     CHECK(step_index(&p, "entityDef", "mods/alexpink/fireball") < 0);   /* gameplay only */
     CHECK(step_index(&p, "entityDef", "monster/imp") < 0);   /* shadows are never registered */
     for (i = 0; i < p.count; ++i) CHECK(_stricmp(p.steps[i].type, "baseModel"));   /* raw: no step */
-    /* The editor plan keeps every step for the session. */
-    CHECK(p.steps[sedef].persist == 1 && p.steps[ent].persist == 1 && p.steps[md6].persist == 1);
+    /* Rows require a session hold. Their named dependencies can load at map lifetime. */
+    CHECK(p.steps[sedef].persist == 1 && p.steps[ent].persist == 2 && p.steps[md6].persist == 2);
     CHECK(!strcmp(p.steps[md6].reg_path, "md6def/mods/alexpink/imp.md6.decl"));
     CHECK(p.steps[bsedef].blocked && strstr(p.steps[bsedef].blocked, "mods/bobskins/missing.md6"));
     CHECK(!p.steps[bthing].blocked && !p.steps[sedef].blocked);
@@ -3015,7 +3077,8 @@ static void test_editor_closure(void)
     sh_modserve_test_reset_registration();
     /* Boot: the editor pass registers the row and its closure; a map uses the mod. */
     CHECK(sh_modserve_plan_editor(&p) == 3);
-    for (i = 0; i < p.count; ++i) CHECK(p.steps[i].persist == 1);
+    for (i = 0; i < p.count; ++i)
+        CHECK(p.steps[i].persist == (!_stricmp(p.steps[i].type, "snapEditorEntityDef") ? 1 : 2));
     CHECK(sh_modserve_plan_run(&p, &g_fake, "editor") == 3);
     sh_modserve_plan_free(&p);
     h[0] = hash64('c', hash);
@@ -3110,7 +3173,8 @@ static void test_editor_closure(void)
     CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 0);
     sh_modserve_plan_mark_registered(&p);
     CHECK(p.steps[step_index(&p, "snapEditorEntityDef", "mods/clmod000/tile")].ready == 1);
-    CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 3);
+    CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 4);
+    CHECK(strstr(g_refs, "fx:fx/titan_hell_switch<mods/clmod000/tile;"));
     CHECK(strstr(g_refs, "md6Def:mods/clmod000/editor_preview/tile.md6<mods/clmod000/tile;") &&
           strstr(g_refs, "md6Def:zion/objects/props_char/keycard_blue.md6<mods/clmod000/tile;") &&
           strstr(g_refs, "material:textures/guis/snapmaps/entity_icons/cl<mods/clmod000/tile;"));
@@ -4099,6 +4163,9 @@ static void test_refused_dependency(void)
           strstr(text, "snapmaps/unknown") && strstr(text, "idPlaceableSnapAIEncounter") && !strstr(text, "encounterToSpawn"));
     CHECK(sh_modserve_root_lacks("isolated", mod[6].pname) == SH_MODMANIFEST_LOCAL_REFUSED);
     CHECK(sh_modserve_root_lacks("isolated", mod[2].pname) == SH_MODMANIFEST_LOCAL_REFUSED);
+    CHECK(!sh_modserve_inherit_decl(mod[2].pname));
+    CHECK(!sh_modserve_inherit_available(mod[2].pname, 0) && !sh_modserve_inherit_available(mod[6].pname, 0));
+    CHECK(sh_modserve_inherit_available(mod[4].pname, 1));
     CHECK(!sh_modserve_root_lacks("isolated", mod[4].pname));
     /* The open map now supplies the refused direct placement from a composition of zero units. */
     make_refused_supplement(content, supplement);
@@ -4108,6 +4175,12 @@ static void test_refused_dependency(void)
     CHECK(sh_modserve_bundle_scope(supplement, &scope_info) && scope_info.listed && scope_info.in_place);
     CHECK(open_text(mod[2].path, text, sizeof text) == 1 && !strcmp(text, SH_MODSERVE_STANDIN_CLASS("idAI2")));
     CHECK(open_text(row_request, text, sizeof text) == 1 && strstr(text, "mods/isolated/arachnotron"));
+    {
+        char *names = sh_modserve_mod_inherits();
+        CHECK(names && strstr(names, mod[4].pname) && !strstr(names, mod[2].pname));
+        free(names);
+        CHECK(!sh_modserve_inherit_available(mod[2].pname, 1));
+    }
     g_calls[0] = 0;
     CHECK(sh_modserve_plan_bundles(rows, 3, &p, &unknown) > 0 && !unknown);
     (void)sh_modserve_plan_run(&p, &ops, "supplement");
@@ -4132,6 +4205,12 @@ static void test_refused_dependency(void)
     CHECK(!sh_modserve_probe_claims(mod[2].path));
     rows[0] = pinned;
     (void)sh_modserve_scope_set(rows, 2, 1);
+    CHECK(sh_modserve_inherit_available(mod[2].pname, 1));
+    {
+        sh_dt *t = sh_modserve_inherit_decl(mod[2].pname);
+        CHECK(t && sh_dt_child(sh_dt_root(t), "class"));
+        sh_dt_free(t);
+    }
     CHECK(sh_modserve_lookup(mod[0].path, NULL) && sh_modserve_lookup(mod[2].path, NULL) && sh_modserve_lookup(neighbor[1].path, NULL));
     check_actor_play("mods/isolated/arachnotron", "idAI2", 0);
     rows[0] = hash;
@@ -4650,6 +4729,8 @@ static void test_scope(void)
      * editor-time content serve. */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_scope_enabled() && !sh_modserve_scope_map_open() && sh_modserve_scope_relevant());
+    CHECK(sh_modserve_inherit_available("mods/nnames00/thing", 0));
+    CHECK(!sh_modserve_inherit_available("mods/nnames00/thing", 1));
     CHECK(!sh_modserve_lookup(SC_COOP, NULL) && !sh_modserve_lookup(SC_IMAGE, NULL) && !sh_modserve_lookup(SC_ROWDEF, NULL));
     CHECK(!sh_modserve_lookup(SC_DECL, NULL));
     CHECK(sh_modserve_lookup_indexed(SC_COOP, NULL) == 1);
@@ -6023,6 +6104,15 @@ static void test_resource_lock(void)
     ents[0] = (fake_res *)&nr[0]; ents[1] = (fake_res *)&nr[1];
     la.name = "anim"; la.next = NULL; la.entries = ents; la.count = 2;
     sh_modserve_set_resource_lock(&g_fake_lock_slot);
+    {
+        char original[] = "first";
+        nr[0].name = original;
+        char *snapshot = sh_modserve_resource_names(&la);
+        strcpy_s(original, sizeof original, "next");
+        CHECK(snapshot && !strcmp(snapshot, "first\nb\n"));
+        free(snapshot);
+        nr[0].name = "a";
+    }
     g_cb_calls = g_held_in_cb = 0;
     CHECK(sh_modserve_resource_each(&head, NULL, ad_lock_cb, NULL) == 1 && g_cb_calls == 2 && g_held_in_cb == 0);
     {
@@ -6087,7 +6177,11 @@ static void test_row_served(void)
     row.names = names;
     row.name_count = 2;
     /* No folder of the salt: missing. */
+    sh_modmanifest_list placed = { &row, 1 };
+    const char *unrelated[] = { "snapmaps/unknown" };
     CHECK(sh_modserve_index_build(root) >= 0);
+    CHECK(!sh_modserve_paste_ready(&placed, (const char *const *)names, 1));
+    CHECK(sh_modserve_paste_ready(&placed, unrelated, 1));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING);
     CHECK(!strcmp(cause, "This map uses a mod that is not installed."));
     CHECK(HO(cause, sh_modserve_row_served_for(&row, "prefab", HO_P(0))) == SH_MODSERVE_ROW_MISSING &&
@@ -6097,6 +6191,7 @@ static void test_row_served(void)
     g_bundle_name = "Hell Guards";
     make_bundle(root, "localhel", "localhel", 'd', NULL, HG, 2, NULL);
     CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_paste_ready(&placed, (const char *const *)names, 2));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_SERVED && !cause[0]);
 
     /* Recreated with the same salt and paths but new bytes (a new hash): the player's own map saved before the
@@ -6128,6 +6223,8 @@ static void test_row_served(void)
     mkdirs(root);
     make_bundle(root, "localhel", "localhel", 'd', NULL, HG + 1, 1, NULL);
     CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_paste_ready(&placed, (const char *const *)names + 1, 1));
+    CHECK(!sh_modserve_paste_ready(&placed, (const char *const *)names, 2));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_INCOMPLETE);
     /* Named under the mod, never by its salt. */
     CHECK(!strcmp(cause, "Hell Guards is installed but does not provide "
@@ -6268,7 +6365,11 @@ static void test_composition_overlay(void)
     };
     static const fx_file local[] = {
         { "generated/decls/entitydef/mods/dcompos1/x.decl", "LOCAL-X", -1, "entityDef", "mods/dcompos1/x", NULL, 'e' },
-        { "generated/decls/entitydef/mods/dcompos1/y.decl", "LOCAL-Y", -1, "entityDef", "mods/dcompos1/y", NULL, 'e' },
+        { "generated/decls/entitydef/mods/dcompos1/y.decl", "LOCAL-Y", -1, "entityDef", "mods/dcompos1/y",
+          "[{\"type\":\"skeleton\",\"name\":\"md6/mesh/y.md6skl\"}]", 'e' },
+        { "generated/skeleton/md6/mesh/y.bmd6skl", NULL, 0, "skeleton", "md6/mesh/y.md6skl", NULL, 'e' },
+        { "generated/decls/snapeditorentitydef/mods/dcompos1/y.decl", "ROW-Y", -1, "snapEditorEntityDef",
+          "mods/dcompos1/y", "[{\"type\":\"entityDef\",\"name\":\"mods/dcompos1/y\"}]", 'e' },
     };
     printf("-- the installed version of a composition's salt serves the names the composition lacks, in the editor only\n");
     strcpy_s(top, sizeof top, g_root);
@@ -6279,7 +6380,9 @@ static void test_composition_overlay(void)
     mkdirs(served);
     g_bundle_extra = NULL;
     make_bundle(served, CHASH, "dcompos1", 'd', NULL, comp, 1, NULL);
-    make_bundle(root, "dcompos1", "dcompos1", 'e', NULL, local, 2, NULL);
+    g_fx_restore = local[2].path;
+    make_bundle(root, "dcompos1", "dcompos1", 'e', NULL, local, _countof(local), NULL);
+    g_fx_restore = NULL;
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_index_build(root) == 2);
     list[0] = CHASH;
@@ -6288,11 +6391,13 @@ static void test_composition_overlay(void)
     /* The editor: the composition's own path is the composition's; the extra name is the installed version's. */
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "COMPOSED"));
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/y.decl", text, sizeof text) && !strcmp(text, "LOCAL-Y"));
+    CHECK(sh_modserve_lookup(local[2].path, NULL));
     CHECK(sh_modserve_bundle_scope(RHASH, &si) && si.inert && si.names_live && !si.shadows_live && !si.requirements_live);
     /* Play: the installed version serves nothing. */
     CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "COMPOSED"));
     CHECK(!open_text("generated/decls/entitydef/mods/dcompos1/y.decl", text, sizeof text));
+    CHECK(!sh_modserve_lookup(local[2].path, NULL));
     CHECK(sh_modserve_bundle_scope(RHASH, &si) && si.inert && !si.names_live);
     (void)sh_modserve_scope_mode(was_mode);
     (void)sh_modserve_scope_set(NULL, 0, 0);
@@ -6484,17 +6589,17 @@ static void test_direct_actor_rows(void)
     check_actor_play("ai/demon/baron_coop","idAI2",0);
     check_actor_play("snapmaps/unknown","idAI2",0);
     CHECK(g_direct_offers == 1 && sh_modserve_actor_enabled(g_direct_test_row));
-    CHECK(sh_modserve_direct_actor_rows(map,sizeof map-1,direct_test_exists,direct_test_admit)==0 && g_direct_offers==1);
+    CHECK(sh_modserve_direct_actor_rows(map,sizeof map-1,direct_test_exists,direct_test_admit)==0 && g_direct_offers==2);
     g_direct_covered=1;
     CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && !sh_modserve_actor_enabled(g_direct_test_row));
     g_direct_covered=0;
-    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==2);
+    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==3);
     sh_modserve_scope_set(NULL,0,1);
     CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && !sh_modserve_has_actor_rows());
     CHECK(!sh_modserve_iterator_uses("mods/route999/wanderer") && !sh_modserve_iterator_uses("mods/route999/has_tile"));
     CHECK(!sh_modserve_iterator_uses("mods/route999/thing"));
     sh_modserve_scope_set(hashes,1,1);
-    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==3);
+    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==4);
     CHECK(sh_modserve_direct_actor_rows("{}",2,direct_test_exists,direct_test_admit)==1 && !sh_modserve_has_actor_rows());
     CHECK(!sh_modserve_actor_enabled(g_direct_test_row));
     CHECK(sh_modserve_restore_actor_rows(direct_test_exists,direct_test_admit)==1 && sh_modserve_actor_enabled(g_direct_test_row));
@@ -6734,6 +6839,32 @@ static void test_enemy_behavior(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static void test_custom_static_model(void)
+{
+    const char *binary = "mods/propmesh/models/crate.bmodel";
+    const char *cooked = "cooked/model/mods/propmesh/models/crate.bmodel";
+    const char *placements[] = {binary, "mods/propmesh/models/crate.lwo", cooked};
+    const fx_file mesh = {cooked, "CRATE", -1, "model", cooked, NULL, '1'};
+    char root[MAX_PATH], bytes[16];
+    sh_modserve_hit hit;
+    snprintf(root, sizeof root, "%s\\..\\custom-static\\mods", g_root);
+    make_bundle(root, "propmesh", "propmesh", 'a', NULL, &mesh, 1, NULL);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_lookup(binary, &hit) == 1 && !strcmp(hit.bundle_id, "propmesh"));
+    CHECK(open_text(binary, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));
+    CHECK(open_text(cooked, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));
+    CHECK(sh_modserve_lookup("mods/othermod/models/crate.bmodel", &hit) == 0);
+    for (size_t i = 0; i < _countof(placements); ++i) {
+        dep_seen seen = {0};
+        CHECK(sh_modserve_static_model_same(cooked, placements[i]));
+        CHECK(sh_modserve_root_carries("propmesh", placements[i]) == 1);
+        CHECK(modserve_bundles_for_names_visit(&placements[i], 1, dep_visit, &seen) == 1 &&
+              strstr(seen.names, placements[i]));
+    }
+    CHECK(!sh_modserve_static_model_same(cooked, "mods/othermod/models/crate.bmodel"));
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 static void test_shared_stock_dependencies(void)
 {
 #define SHARED_MESH "cooked/model/models/props/card.bmodel"
@@ -6773,6 +6904,12 @@ static void test_shared_stock_dependencies(void)
         CHECK(local);
         local = local && !strcmp(hit.bundle_id, "keypack1");
         local_winners += local;
+        CHECK(!sh_modserve_lookup("generated/decls/env/snapmap/base.decl", NULL));
+        CHECK(!sh_modserve_replaces_resource("generated/decls/env/snapmap/base.decl"));
+        CHECK(sh_modserve_lookup(SHARED_MESH, &hit) && hit.is_stock && !strcmp(hit.stock_source, SHARED_MESH));
+        CHECK(!sh_modserve_replaces_resource(SHARED_MESH));
+        CHECK(sh_modserve_lookup(alias.path, &hit) && hit.is_stock && strcmp(hit.stock_source, alias.path));
+        CHECK(sh_modserve_replaces_resource(alias.path));
         CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
         CHECK(modserve_bundles_for_names_visit(object, 1, dep_visit, &seen) == 1);
         CHECK(strstr(seen.names, object[0]) && seen.bundles == 0);
@@ -6799,6 +6936,8 @@ static void test_shared_stock_dependencies(void)
         sh_modserve_scope_enable(1);
         sh_modserve_scope_set(pins, 2, 1);
         CHECK(open_text(SHARED_MESH, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CHANGED"));
+        CHECK(sh_modserve_lookup(SHARED_MESH, &hit) && !hit.is_stock);
+        CHECK(sh_modserve_replaces_resource(SHARED_MESH));
         CHECK(modserve_bundles_for_names(object, 1, out, 3) == 1 && !strcmp(out[0], owner));
         CHECK(open_text(SHARED_MESH, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CHANGED"));
         sh_modserve_scope_set(NULL, 0, 0);
@@ -7654,11 +7793,43 @@ static void test_load_attribution(void)
         CHECK(!sh_modserve_keepable(&gore) && sh_modserve_keep(&gore) == 0 && gore.level == 1);
         CHECK(sh_modserve_left_to_map(left, sizeof left) == 2 && strstr(left, "right_bloody.md6skl"));
         {
+            static kh_res preloaded;
+            kh_list source_list = {0};
+            preloaded.list = &source_list;
+            source_list.cls = "idMD6Anim";
+            preloaded.level = 1;
+            CHECK(sh_modserve_temporary_load_moves(&preloaded, 2, 0));
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 0, 1));
+            source_list.cls = "idDeclMD6";
+            CHECK(sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 0));
+            preloaded.level = 2;
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            source_list.cls = "idImage";
+            preloaded.level = 1;
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            preloaded.list = NULL;
+            preloaded.name = "ai/demon/cyberdemon";
+            preloaded.level = 1;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 0) && preloaded.level == 1);
+            CHECK(sh_modserve_palette_reference(&preloaded, 1) && preloaded.level == 4);
+            CHECK(sh_modserve_palette_reference(&preloaded, 0));
+            preloaded.state = 2;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 0) && !sh_modserve_palette_reference(&preloaded, 1));
+            preloaded.state = 0;
+            preloaded.level = 2;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 1) && preloaded.level == 2);
+            CHECK(sh_modserve_left_to_map(NULL, 0) == 1);
             static kh_res plain;
             plain.name = "models/plain"; plain.level = 1;
             CHECK(sh_modserve_keepable(&plain) && sh_modserve_keep(&plain) == 1 && plain.level == 4 &&
                   sh_modserve_kept_has(&plain));
             CHECK(sh_modserve_keep(&plain) == 1 && plain.level == 4 && sh_modserve_left_to_map(NULL, 0) == 0);
+            plain.level = 2;
+            depth = sh_modserve_attrib_enter(&plain, 0, &kept);
+            sh_modserve_attrib_leave(depth);
+            CHECK(!sh_modserve_attrib_keep(&plain) && !sh_modserve_keep(&plain) && plain.level == 2);
+            CHECK(sh_modserve_left_to_map(NULL, 0) == 2);
         }
         /* The holds by name and a pass's lookups leave it too. */
         sh_modserve_lookups_open();
@@ -8537,6 +8708,7 @@ static void test_editor_blacklist_preview_permissions(void)
     char root[MAX_PATH], seen[1024] = "";
 
     printf("-- editor blacklist preview permissions and boot preview surface reload\n");
+    int was_on = sh_modserve_scope_enabled(), was_mode = sh_modserve_scope_mode_get();
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s_blpreview", g_root);
     mkdirs(root);
 
@@ -8563,8 +8735,48 @@ static void test_editor_blacklist_preview_permissions(void)
     CHECK(strstr(seen, "baseModel:generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model;") != NULL);
     CHECK(strstr(seen, "image:generated/image/models/monsters/spidermastermind/brain_damage.bimage;") != NULL);
 
+    sh_modserve_scope_enable(1);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!sh_modserve_lookup(f_preview[4].path, NULL));
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 0);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 2);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    (void)sh_modserve_scope_mode(was_mode);
+    sh_modserve_scope_enable(was_on);
+
     remove_tree(root);
     CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
+static int render_joins;
+static sh_render_system *last_renderer;
+static void test_render_join(sh_render_system *renderer, unsigned char a, unsigned char b, unsigned char c)
+{
+    CHECK(a == 0 && b == 0 && c == 0);
+    render_joins++;
+    last_renderer = renderer;
+}
+
+static void test_render_reload_batch(void)
+{
+    sh_render_sync_fn table[17] = { 0 };
+    sh_render_system renderer = { table }, *slot = NULL;
+    int pass = 0;
+    table[16] = test_render_join;
+    CHECK(!sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(!render_joins && pass < 0);
+    slot = &renderer;
+    pass = 0;
+    CHECK(!sh_render_reload_ready(&pass, -1, &slot));
+    CHECK(!sh_render_reload_ready(&pass, 0, &slot));
+    CHECK(!render_joins && pass == 0);
+    CHECK(sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(render_joins == 1 && last_renderer == &renderer);
+    pass = 0;
+    CHECK(sh_render_reload_ready(&pass, 1, &slot) && render_joins == 2);
 }
 
 int main(void)
@@ -8572,9 +8784,11 @@ int main(void)
     char top[MAX_PATH];
     char *slash;
     build_fixture();
+    test_render_reload_batch();
     test_index_listeners();
     test_empty_index();
     test_early_defaults();
+    test_callback_lock_cleanup();
     test_product_hashed_served();
 
     test_index_and_isolation();
@@ -8650,6 +8864,7 @@ int main(void)
     test_bank_stems();
     test_namespace_maps();
     test_index_retire();
+    test_custom_static_model();
     test_shared_stock_dependencies();
     test_store_root_utf8();
     test_placed_captions();

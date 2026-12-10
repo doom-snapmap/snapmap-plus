@@ -144,7 +144,12 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 		if len(key) > 5 && strings.EqualFold(key[:5], "#str_") {
 			key = key[5:]
 		}
-		return strings.TrimPrefix(strings.TrimPrefix(key, "mods/"+n.id+"/"), n.id+"_")
+		for _, prefix := range []string{"mods/" + n.id + "/", n.id + "_"} {
+			if len(key) >= len(prefix) && strings.EqualFold(key[:len(prefix)], prefix) {
+				key = key[len(prefix):]
+			}
+		}
+		return key
 	}
 	wholeKey := func(key string) bool {
 		return len(key) > 1 && key[0] == '#' && !(len(key) >= 5 && strings.EqualFold(key[:5], "#str_")) &&
@@ -155,7 +160,7 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 		table, _ := raw.(map[string]any)
 		for key := range table {
 			if !wholeKey(key) {
-				defined[shortName(key)] = true
+				defined[strings.ToLower(shortName(key))] = true
 			}
 		}
 	}
@@ -182,7 +187,7 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 			if !earlierKey.MatchString(next) {
 				trimmed := strings.TrimSpace(next)
 				// Keep significant padding when the unpadded key is separately defined, including in another language.
-				if trimmed == "" || !defined[trimmed] {
+				if trimmed == "" || !defined[strings.ToLower(trimmed)] {
 					next = trimmed
 				}
 				next = earlierBadKey.ReplaceAllString(next, "_")
@@ -192,7 +197,11 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 				delete(table, key)
 				continue
 			}
-			n.keys[key] = next
+			name := key
+			if len(name) > 5 && strings.EqualFold(name[:5], "#str_") {
+				name = name[5:]
+			}
+			n.keys[strings.ToLower(name)] = next
 			if key == next {
 				continue
 			}

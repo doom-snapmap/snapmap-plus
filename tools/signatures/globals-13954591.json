@@ -1,6 +1,17 @@
 {
  "_doc": "Build 13954591 updates for engine_globals_table.gen.h: replacement anchors for the eight 2018 anchors that no longer match, and every global's Vulkan/OpenGL RVA. Each value was verified by at least two independent confirmations per renderer. Apply with gen_globals_table.py --update.",
  "globals": {
+  "render_system_slot": {
+   "anchor": "48 8B D8 48 8B 0D ?? ?? ?? ?? 4C 8B 11 45 33 C9 45 33 C0 33 D2 41 FF 92 80 00 00 00",
+   "disp_slot": 6,
+   "disp_tail": 0,
+   "delta": 0,
+   "vk_rva": "0x35ea2b8",
+   "gl_rva": "0x3632158",
+   "vk_site": "0x159ef30",
+   "gl_site": "0x159ffa0",
+   "note": "idRenderSystemLocal pointer read in Frame immediately before SyncWithRender with all three flags clear"
+  },
   "cmd_system_slot": {
    "vk_rva": "0x2f451c0",
    "gl_rva": "0x2f8d1c0"

@@ -22,6 +22,7 @@
 #include "iface_engine.h"
 #include <float.h>
 #include "signatures.h"
+#include "process_heap_scope.h"
 #include "fly_to.h"
 #include "patch.h"
 #include "engine_globals.h"
@@ -29,6 +30,8 @@
 #include "overrides.h"
 #include "config.h"
 #include "backend_log.h"
+#include "../common/wide_path.h"
+#include "../fault_shield/shield_module.h"
 #include "rawmap.h"
 #include "editor_frame.h"
 #ifndef SH_APPLY_ENGINE_TESTING
@@ -96,18 +99,6 @@
 #define PASTE_PREFAB_ENTCAP_OFF   0x209e4   /* = editor+0x209a8+0x3c -> that idList's capacity (s32) */
 #define PASTE_PREFAB_ENTPTR_OFF   0x209d8   /* = editor+0x209a8+0x30 -> that idList's buffer ptr */
 
-/* Prefabs are staged under process-heap scope so their allocations survive map teardown; every successful push
- * is paired with a pop. PushHeap/PopHeap use the engine main-thread gate: off-main pushes have no effect and the
- * allocator defaults to the process heap. */
-#define MEMLOCAL_SCOPE_DEPTH  0xc4      /* idMemLocal +0xC4 -> heap-scope stack depth (ids at +0x44) */
-/* Heap helpers resolve by signature first, then by these build RVAs; idMemLocal comes from its getter. */
-#define MEMLOCAL_GET_RVA      SH_RVA(0x31D4A0u, 0x31D020u)   /* idMemLocal *(void) -- the magic-static accessor */
-#define MEMLOCAL_PUSHHEAP_RVA SH_RVA(0x3217A0u, 0x3213E0u)   /* void(this, int heapId) */
-#define MEMLOCAL_POPHEAP_RVA  SH_RVA(0x321770u, 0x3213B0u)   /* void(this) -- fatals on underflow */
-#define MEMLOCAL_HEAP_GLOBAL  0     /* 0 global/process, 1 persist, 2 map */
-typedef void *(*memlocal_get_fn)(void);
-typedef void (*memlocal_pushheap_fn)(void *self, int heapId);
-typedef void (*memlocal_popheap_fn)(void *self);
 #define PREFAB_BLOB_STRIDE        0x1b0     /* per-entity blob stride inside that buffer */
 /* Prefab blob teardown reads the idStr at +0x168. */
 #define PREFAB_BLOB_NAMESTR_OFF   0x168
@@ -319,64 +310,7 @@ static int ae_on_main_thread(void)
     return (mt == GetCurrentThreadId()) ? 1 : 0;
 }
 
-/* Heap helpers resolve once, by signature first and then by build RVA. */
-static memlocal_get_fn      g_memlocal_get   = NULL;
-static memlocal_pushheap_fn g_memlocal_push  = NULL;
-static memlocal_popheap_fn  g_memlocal_pop   = NULL;
-
-/* Reject function pointers outside the host image; this does not verify build identity. */
-static size_t g_doom_module_span = 0;
-
-static void ae_init_module_span(void)
-{
-    if (g_doom_module_span || !g_doom_base) return;
-    g_doom_module_span = sh_pe_image_size(g_doom_base);
-}
-
-static int ae_in_doom_module(const void *p)
-{
-    if (!p || !g_doom_base) return 0;
-    ae_init_module_span();
-    if (!g_doom_module_span) return 0;          /* Unknown image range: decline the call. */
-    const unsigned char *b = (const unsigned char *)p;
-    return (b >= g_doom_base) && (b < g_doom_base + g_doom_module_span);
-}
-
-/* The idMemLocal object comes from idMemLocal::Get, never an instance RVA. */
-static void *ae_memlocal(void)
-{
-    if (!g_memlocal_get || !ae_in_doom_module((const void *)g_memlocal_get)) return NULL;
-    void *self = NULL;
-    __try { self = g_memlocal_get(); } __except (EXCEPTION_EXECUTE_HANDLER) { self = NULL; }
-    return self;
-}
-
-/* Pushes the process-heap scope; returns 1 when the caller must pop it. why: 0 pushed, 1 no instance, 2 push fn
- * unresolved, 3 push fn outside the DOOM module, 4 faulted. */
-static int ae_push_heap_global_why(int *why)
-{
-    *why = 1;
-    void *self = ae_memlocal();
-    if (!self) return 0;
-    if (!g_memlocal_push) { *why = 2; return 0; }
-    if (!ae_in_doom_module((const void *)g_memlocal_push)) { *why = 3; return 0; }
-    __try {
-        g_memlocal_push(self, MEMLOCAL_HEAP_GLOBAL);
-        *why = 0;
-        return 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { *why = 4; return 0; }
-}
-
-static int ae_push_heap_global(void) { int why = 0; return ae_push_heap_global_why(&why); }
-
-/* LOAD-BEARING (pairs with ae_push_heap_global) -- must never be inside a diagnostic gate. */
-static void ae_pop_heap(void)
-{
-    void *self = ae_memlocal();
-    if (!self || !g_memlocal_pop) return;
-    if (!ae_in_doom_module((const void *)g_memlocal_pop)) return;
-    __try { g_memlocal_pop(self); } __except (EXCEPTION_EXECUTE_HANDLER) { }
-}
+static sh_process_heap_api g_editor_heap;
 
 /* One cross-thread call at a time, run after a native frame by sh_apply_prefab_poll_play. */
 #define AE_MC_EMPTY    0
@@ -390,13 +324,59 @@ static sh_main_call_fn    g_mc_fn;
 static void              *g_mc_ctx;
 static int                g_mc_result;
 
+typedef struct ae_callback_fault {
+    DWORD status;
+    const void *instruction;
+} ae_callback_fault;
+
+static int ae_capture_callback_fault(EXCEPTION_POINTERS *exception, ae_callback_fault *fault)
+{
+    fault->status = exception->ExceptionRecord->ExceptionCode;
+    fault->instruction = exception->ExceptionRecord->ExceptionAddress;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void ae_callback_location(const void *address, wchar_t *path, char *out, size_t cap)
+{
+    char module[MAX_PATH];
+    uintptr_t rva;
+    if (path && shield_module_at(address, path, SH_WPATH_MAX, module, sizeof module, &rva))
+        _snprintf_s(out, cap, _TRUNCATE, "%s+0x%zx", module, (size_t)rva);
+    else
+        _snprintf_s(out, cap, _TRUNCATE, "%p", address);
+}
+
+static void ae_log_callback_fault(sh_main_call_fn fn, const ae_callback_fault *fault)
+{
+    wchar_t *path = malloc(SH_WPATH_MAX * sizeof *path);
+    char pc[MAX_PATH + 32], callback[MAX_PATH + 32], line[2 * MAX_PATH + 160];
+    ae_callback_location(fault->instruction, path, pc, sizeof pc);
+    ae_callback_location((const void *)fn, path, callback, sizeof callback);
+    free(path);
+    _snprintf_s(line, sizeof line, _TRUNCATE,
+                "APPLY: main-thread callback fault status=0x%08lx instruction=%s callback=%s",
+                fault->status, pc, callback);
+    backend_log(line);
+}
+
 /* Process-heap scope matches the heap these calls used when they ran off-main. */
 static int ae_main_call_invoke(sh_main_call_fn fn, void *ctx)
 {
     int r = 0;
-    int pushed = ae_push_heap_global();
-    __try { r = fn(ctx); } __except (EXCEPTION_EXECUTE_HANDLER) { r = 0; }
-    if (pushed) ae_pop_heap();
+    ae_callback_fault fault = {0};
+    sh_process_heap_scope heap;
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
+    __try {
+        __try { r = fn(ctx); }
+        __except (ae_capture_callback_fault(GetExceptionInformation(), &fault)) {
+            ae_log_callback_fault(fn, &fault);
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&heap)) {
+            backend_log("APPLY: main-thread callback heap scope did not balance");
+            r = 0;
+        }
+    }
     return r;
 }
 
@@ -750,16 +730,17 @@ static int ae_deserialize_to_obj(const char *text, void *dstObj, const char *typ
 static int ae_deshare_slot(void **cell)
 {
     void *ent = NULL, *se = NULL;
-    int refs = 0, pushed;
+    sh_process_heap_scope heap;
+    int refs = 0;
     if (!cell || !sh_read_ptr(cell, &ent) || !ent) return 0;
     if (!g_deshare) return 1;
     if (!ae_read_u32_safe((const uint8_t *)ent, &refs)) return 0;
     if (refs == 1) return 1;
     /* The private copy (holder, record and text) must outlive the map: on the main thread the allocator otherwise
      * inherits map lifetime, the Play transition frees it, and the next Play build reads freed text. */
-    pushed = ae_push_heap_global();
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
     __try { se = g_deshare(cell); } __except (EXCEPTION_EXECUTE_HANDLER) { se = NULL; }
-    if (pushed) ae_pop_heap();
+    if (!sh_process_heap_leave(&heap)) return 0;
     if (!se || !sh_read_ptr(cell, &ent) || !ent || se != (void *)((uint8_t *)ent + 8)) return 0;
     return 1;
 }
@@ -788,6 +769,8 @@ static int ae_commit_entity_text(int id, void *defsub, const char *text)
     memset(tmpDef, 0, sizeof tmpDef);   /* Clear scratch before construction so untouched fields are deterministic. */
     int def_ctored = 0, applied = 0;
     (void)id;
+    sh_process_heap_scope heap;
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
     __try {
         g_def_ctor(tmpDef); def_ctored = 1;
 
@@ -800,7 +783,6 @@ static int ae_commit_entity_text(int id, void *defsub, const char *text)
              * otherwise inherits map lifetime; the push is balanced in __finally.
              * Assign non-empty class/inherit onto defsub first, then strip unmodified inherited leaves
              * before DeclSourceRebuild so wire-target and entity_edit never freeze inherited defaults. */
-            int commit_pushed = ae_push_heap_global();
             char *own_copy = NULL;
             __try {
                 sh_apply_engine_note_edit();
@@ -830,7 +812,6 @@ static int ae_commit_entity_text(int id, void *defsub, const char *text)
                     g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, (const char *)inhPtr);
             } __finally {
                 free(own_copy);
-                if (commit_pushed) ae_pop_heap();
             }
 
 
@@ -840,6 +821,7 @@ static int ae_commit_entity_text(int id, void *defsub, const char *text)
         applied = 0;
     }
     if (def_ctored) { __try { g_def_dtor(tmpDef); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+    if (!sh_process_heap_leave(&heap)) applied = 0;
     return applied;
 }
 
@@ -1067,6 +1049,8 @@ int sh_apply_engine_commit_record(void *record, const char *json)
     uint8_t tmpDef[TEMP_DEF_SIZE];
     memset(tmpDef, 0, sizeof tmpDef);
     int def_ctored = 0, applied = 0;
+    sh_process_heap_scope heap;
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
     __try {
         g_def_ctor(tmpDef); def_ctored = 1;
         if (ae_deserialize_to_obj(json, tmpDef, "idSnapEntity")) {
@@ -1074,22 +1058,18 @@ int sh_apply_engine_commit_record(void *record, const char *json)
             const char *cls = *(const char * const *)(tmpDef + TDEF_CLASS_OFF);
             const char *inh = *(const char * const *)(tmpDef + TDEF_INHERIT_OFF);
             if (src && cls && *cls && inh && *inh) {
-                int pushed = ae_push_heap_global();
-                __try {
-                    g_idstr_assign((uint8_t *)record + DEFSUB_CLASS_OFF, cls);
-                    g_decl_rebuild(record, src, 1);
-                    g_idstr_assign((uint8_t *)record + DEFSUB_CLASS_OFF, cls);
-                    g_idstr_assign((uint8_t *)record + DEFSUB_INHERIT_OFF, inh);
-                    applied = 1;
-                } __finally {
-                    if (pushed) ae_pop_heap();
-                }
+                g_idstr_assign((uint8_t *)record + DEFSUB_CLASS_OFF, cls);
+                g_decl_rebuild(record, src, 1);
+                g_idstr_assign((uint8_t *)record + DEFSUB_CLASS_OFF, cls);
+                g_idstr_assign((uint8_t *)record + DEFSUB_INHERIT_OFF, inh);
+                applied = 1;
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         applied = 0;
     }
     if (def_ctored) { __try { g_def_dtor(tmpDef); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+    if (!sh_process_heap_leave(&heap)) applied = 0;
     return applied;
 }
 
@@ -1221,16 +1201,14 @@ static int ae_mkcmd_one(const char *prefab_text)
         }
     }
     /* Staged contents are allocated under process-heap scope so they survive Play; a successful push is always popped. */
-    int pushWhy = 0;
-    int pushed = ae_push_heap_global_why(&pushWhy);
-    (void)pushWhy;
-
+    sh_process_heap_scope heap;
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
     int ok = 0;
     __try {
         if (g_prefab_ctor) { __try { g_prefab_ctor(staging); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
         ok = ae_deserialize_to_obj(prefab_text, staging, "idSnapEntityPrefab");
     } __finally {
-        if (pushed) ae_pop_heap();
+        if (!sh_process_heap_leave(&heap)) ok = 0;
     }
 
     /* Track our staged count for the allocation-lifetime watchdog. */
@@ -1258,73 +1236,60 @@ static int ae_mkcmd_one(const char *prefab_text)
  * _world.bmodel and Campaign materials never cache a defaulted magenta idMaterial on
  * initial Place in map. Armed via sh_modserve_prefab_files so sh_modscope_prefab_finished
  * cleanly reconciles map scope on placement or Esc cancel. */
-static void ae_prepare_paste_content(const char *prefab_text)
+static int ae_prepare_paste_content(const char *prefab_text)
 {
-    sh_modmanifest_list rows;
+    sh_modmanifest_list rows = {0};
     char **pnames = NULL, **mnames = NULL;
-    size_t pcount = 0, mcount = 0, plen;
-    int failed = 0;
-    const char **all = NULL;
+    char (*hashes)[65] = NULL;
+    const char **all = NULL, **listing = NULL;
+    size_t pcount, mcount = 0, plen, i;
+    int failed = 0, nh, changed, ok = 0;
 
-    if (!prefab_text || !prefab_text[0]) return;
+    if (!prefab_text || !prefab_text[0]) return 0;
     plen = strlen(prefab_text);
-    memset(&rows, 0, sizeof rows);
     pcount = sh_modmanifest_placed_names(prefab_text, plen, &pnames, &failed);
-    if (failed || pcount == 0) {
-        sh_modmanifest_names_free(pnames, pcount);
-        return;
-    }
-    /* with what the undo history holds, as the listing this one replaces (modscope.h) */
-    if (sh_modscope_live_names(&mnames, &mcount) < 0) {
-        mnames = NULL;
-        mcount = 0;
-    }
+    if (failed) goto done;
+    if (!pcount) { ok = 1; goto done; }
+    if (sh_modscope_live_names(&mnames, &mcount) < 0) goto done;
     all = (const char **)calloc(mcount + pcount, sizeof *all);
-    if (all) {
-        size_t i, total = 0;
-        for (i = 0; i < mcount; i++) all[total++] = mnames[i];
-        for (i = 0; i < pcount; i++) all[total++] = pnames[i];
-        if (sh_modmanifest_rows_for(all, total, &rows) >= 0 && rows.count > 0) {
-            char (*hashes)[65] = NULL;
-            int nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
-            if (nh > 0 && hashes) {
-                if (sh_modserve_scope_enabled()) {
-                    const char **hptrs = (const char **)calloc((size_t)nh, sizeof *hptrs);
-                    if (hptrs) {
-                        int hi, changed;
-                        for (hi = 0; hi < nh; hi++) hptrs[hi] = hashes[hi];
-                        /* The map's own listing comes back when the paste lands or is cancelled
-                         * (sh_modscope_prefab_finished): these rows are the ones a save would write, in which a
-                         * mod the map pins has already moved to the installed version without its notice. */
-                        (void)sh_modserve_scope_prefab_keep();
-                        changed = sh_modserve_scope_set(hptrs, nh, 1);
-                        sh_modserve_prefab_files((const char (*)[65])hashes, nh);
-                        /* Before the paste is staged: the cursor-held preview parses its definition and
-                         * loads its model and materials at once, so every listed build is registered
-                         * first, whichever path listed it (sh_modserve_scope_activation_owed). */
-                        if (changed > 0 || sh_modserve_scope_activation_owed())
-                            (void)sh_modserve_scope_activate("place in map");
-                        free((void *)hptrs);
-                    }
-                } else {
-                    (void)sh_modmanifest_activate(&rows);
-                }
-            }
-            free(hashes);
-            sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);
-        }
-        sh_modmanifest_list_free(&rows);
-        free((void *)all);
-    }
+    if (!all) goto done;
+    for (i = 0; i < mcount; i++) all[i] = mnames[i];
+    for (i = 0; i < pcount; i++) all[mcount + i] = pnames[i];
+    if (sh_modmanifest_rows_for(all, mcount + pcount, &rows) < 0) goto done;
+    nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
+    if (nh < 0) goto done;
+    if (nh && sh_modserve_scope_enabled()) {
+        listing = (const char **)calloc((size_t)nh, sizeof *listing);
+        if (!listing) goto done;
+        for (int h = 0; h < nh; h++) listing[h] = hashes[h];
+        (void)sh_modserve_scope_prefab_keep();
+        changed = sh_modserve_scope_set(listing, nh, 1);
+        sh_modserve_prefab_files((const char (*)[65])hashes, nh);
+        if (changed < 0 || ((changed || sh_modserve_scope_activation_owed()) &&
+                            sh_modserve_scope_activate("place in map") < 0)) goto done;
+    } else if (nh && sh_modmanifest_activate(&rows) < 0) goto done;
+    if (!sh_modserve_paste_ready(&rows, (const char *const *)pnames, pcount)) goto done;
+    sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);
+    ok = 1;
+done:
+    free(listing);
+    free(hashes);
+    free(all);
+    sh_modmanifest_list_free(&rows);
     sh_modmanifest_names_free(mnames, mcount);
     sh_modmanifest_names_free(pnames, pcount);
+    return ok;
 }
 #endif
 
 static int ae_mkcmd_instantiate(const char *prefab_text)
 {
 #ifndef SH_APPLY_ENGINE_TESTING
-    ae_prepare_paste_content(prefab_text);
+    if (!ae_prepare_paste_content(prefab_text)) {
+        g_place_why = "required content for this placement could not be prepared";
+        backend_log("APPLY place: required content unavailable before native paste");
+        return AE_PASTE_FAILED;
+    }
 #endif
     g_place_why = "the editor could not read the prefab file (re-save it or pick another)";
     if (!ae_mkcmd_one(prefab_text)) return AE_PASTE_FAILED;
@@ -3286,7 +3251,7 @@ void sh_apply_engine_refresh_entity(int id)
     uint32_t count = 0;
     float saved_xform[12];
     int have_xform = 0;
-    int r_pushed;
+    sh_process_heap_scope heap;
     if (!g_refresh_entity_from_def || ae_on_main_thread() != 1) return;
     if (!ae_entity_array(&array, &count)) return;
     ent = ae_entity_ptr(array, count, id);
@@ -3300,7 +3265,7 @@ void sh_apply_engine_refresh_entity(int id)
         memcpy(saved_xform, se + ENT_TRANSFORM_OFF, sizeof saved_xform);
         have_xform = 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { have_xform = 0; }
-    r_pushed = ae_push_heap_global();
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return;
     __try {
         const uint8_t *ed;
         g_refresh_entity_from_def(se, NULL);
@@ -3340,7 +3305,7 @@ void sh_apply_engine_refresh_entity(int id)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("APPLY refresh: live entity refresh faulted (entity saved; reload map to view)");
     }
-    if (r_pushed) ae_pop_heap();
+    if (!sh_process_heap_leave(&heap)) backend_log("APPLY refresh: process heap scope did not balance");
 #endif
 }
 
@@ -3388,7 +3353,7 @@ void sh_apply_engine_relink_block(void *block, int custom_freed)
     uint32_t count = 0, id;
     uint8_t *se;
     float saved_xform[12];
-    int pushed;
+    sh_process_heap_scope heap;
     if (!block || !g_refresh_entity_from_def || ae_on_main_thread() != 1) return;
     se = (uint8_t *)block + ENT_VALID_OFF;
     if (custom_freed) {
@@ -3407,14 +3372,14 @@ void sh_apply_engine_relink_block(void *block, int custom_freed)
     /* Only history holds it: the same read as sh_apply_engine_refresh_entity, keeping the block's transform,
      * with nothing of the open map's to mark. */
     if (!sh_safe_read(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform)) return;
-    pushed = ae_push_heap_global();
+    if (!sh_process_heap_enter(&g_editor_heap, &heap)) return;
     __try {
         g_refresh_entity_from_def(se, NULL);
         memcpy(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("APPLY refresh: an entity of the undo history could not read its definition again");
     }
-    if (pushed) ae_pop_heap();
+    if (!sh_process_heap_leave(&heap)) backend_log("APPLY relink: process heap scope did not balance");
 #endif
 }
 
@@ -4125,13 +4090,7 @@ int sh_apply_engine_install(const sig_result *results, size_t n, const uint8_t *
                                                                   module_base, PREFAB_CTOR_RVA, "prefab ctor");
         g_prefab_populate = (prefab_populate_fn)ae_pick_engine_fn(results, n, "PrefabPopulate",
                                                                   module_base, PREFAB_POPULATE_RVA, "prefab populate");
-        /* Resolve heap-scope helpers; callers also reject addresses outside the host image. */
-        g_memlocal_get  = (memlocal_get_fn)     ae_pick_engine_fn(results, n, "MemLocalGet",
-                                                                  module_base, MEMLOCAL_GET_RVA, "idMemLocal get");
-        g_memlocal_push = (memlocal_pushheap_fn)ae_pick_engine_fn(results, n, "MemLocalPushHeap",
-                                                                  module_base, MEMLOCAL_PUSHHEAP_RVA, "idMemLocal PushHeap");
-        g_memlocal_pop  = (memlocal_popheap_fn) ae_pick_engine_fn(results, n, "MemLocalPopHeap",
-                                                                  module_base, MEMLOCAL_POPHEAP_RVA, "idMemLocal PopHeap");
+        (void)sh_process_heap_bind(&g_editor_heap, results, n, module_base);
         g_prefab_dtor     = (prefab_dtor_fn)    ae_pick_engine_fn(results, n, "PrefabDtor",
                                                                   module_base, PREFAB_DTOR_RVA, "prefab dtor");
         g_deshare         = (ent_deshare_fn)    ae_pick_engine_fn(results, n, "EntityDeshare",

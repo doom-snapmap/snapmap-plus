@@ -51,6 +51,8 @@ typedef int (*deser_fn_t)(const char *json, void *out_map);
 
 static deser_fn_t g_deser_orig = NULL;   /* the trampoline -> the real engine DeserializeFromJson */
 static const unsigned char *local_read_return, *local_parse_return;
+static void (*g_boot_wait)(void);
+void sh_rawmap_set_boot_wait(void (*wait)(void)) { g_boot_wait = wait; }
 static __declspec(thread) struct { const char *text; int length; char slot[21]; } local_read;
 
 static int calls(const unsigned char *p, const void *target)
@@ -77,6 +79,7 @@ void sh_rawmap_local_read(const void *caller, const char *slot, const void *nati
     local_read.text = NULL;
     if (status || !local_read_return || caller != local_read_return || !native_text || !slot ||
         strnlen(slot, 21) != 20 || strspn(slot, "0123456789abcdefABCDEF") != 20) return;
+    if (g_boot_wait) g_boot_wait();
     const unsigned char *s = native_text;
     local_read.length = *(const int *)(s + 8);
     memcpy(local_read.slot, slot, sizeof local_read.slot);
@@ -125,9 +128,8 @@ static char *find_account_for_slot(const char *slot)
     return found;
 }
 
-static char *local_copy_for_parse(const void *caller, const char *text, int kind)
+static char *local_copy_for_parse(const char *text)
 {
-    if (!take_local_read(caller, text, kind)) return NULL;
     wchar_t *profile = sh_saved_map_profile();
     const wchar_t *leaf = profile ? wcsrchr(profile, L'\\') : NULL;
     char *account = leaf ? sh_mb_utf8(leaf + 1) : NULL;
@@ -437,10 +439,10 @@ static int unread_rows_refused(const char *json, const sh_carrier_span *mods, sh
 }
 
 /* Apply the rows already checked for this parse. */
-static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows, int editor)
+static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows, int editor, int local)
 {
     __try {
-        if (sh_modmanifest_load_rows(json, len, rows, 0)) return 1;
+        if (sh_modmanifest_load_rows(json, len, rows, 0, local)) return 1;
         if (editor) (void)sh_modscope_launch_refused("map open");
         sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
         return 0;
@@ -691,7 +693,7 @@ static void carrier_describe_guarded(const sh_carrier_view *view)
 /* Prepare the chosen JSON before native parsing: refuse a map in an earlier shape (*refused set, NULL
  * returned), else rebuild navigation state, read the "snapmap-plus" member's data and strip the member last.
  * Returns an owned process-heap buffer or NULL to use the original. */
-static char *prepare_map_buffer(const char *json, int *refused, char **published)
+static char *prepare_map_buffer(const char *json, int *refused, char **published, int local_editor_read)
 {
     sh_carrier_view view;
     sh_modmanifest_list rows = {0};
@@ -713,10 +715,14 @@ static char *prepare_map_buffer(const char *json, int *refused, char **published
             return NULL;
         }
     }
+    if (local_editor_read) sh_modmanifest_restore_editor_pins(&rows);
     carrier_describe_guarded(&view);
     sh_navmesh_build_from_map(json, len, &view.nav);
     sh_nav_bake_set_map(json, len);
-    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL, g_parse_kind == SH_MODPUB_PARSE_OTHER)) {
+    /* Both My Maps Play and Edit read through the local slot reader, including older saves without units.
+     * A stock-content uses word describes the map. Only the local read or rawmap reload proves its origin. */
+    int editor = g_parse_kind == SH_MODPUB_PARSE_OTHER;
+    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL, editor, local_editor_read)) {
         sh_modmanifest_list_free(&rows);
         *refused = 1;
         return NULL;
@@ -818,6 +824,7 @@ int sh_rawmap_prepare_reload(char **why)
     char *text;
     int held, importing = 0, rc;
 
+    if (g_boot_wait) g_boot_wait();
     if (why) *why = NULL;
     prepared_drop();
     path = resolve_source_path();
@@ -873,6 +880,7 @@ int sh_rawmap_prepare_reload(char **why)
         missing = 0;
     }
     if (missing) {
+        int stock_only = rows.count == 1 && sh_modmanifest_row_is_stock(&rows.rows[0]);
         char *sentence;
         line = sh_textf("RAWMAP: open held -- %s names %u mod(s) that are not installed",
                         path, (unsigned)missing);
@@ -883,8 +891,12 @@ int sh_rawmap_prepare_reload(char **why)
         /* Its resume parses these bytes (a ZIP is not imported again). */
         if (held > 0) held_keep(text, len, path);
         else HeapFree(GetProcessHeap(), 0, text);
-        sentence = sh_textf(held > 0 ? "%s needs %u mod(s) you do not have; the game is checking whether it can download them"
-                                     : "%s needs %u mod(s) you do not have, so it was not opened", name, (unsigned)missing);
+        if (stock_only)
+            sentence = sh_textf(held > 0 ? "Checking the campaign content for %s." :
+                                           "The campaign content for %s could not be prepared.", name);
+        else
+            sentence = sh_textf(held > 0 ? "%s needs %u mod(s) you do not have; the game is checking whether it can download them"
+                                         : "%s needs %u mod(s) you do not have, so it was not opened", name, (unsigned)missing);
         RAWMAP_DIAG(0, held > 0 ? "held" : "refused", path, 0, rawmap_s(sentence), len, (int)missing);
         free(path);
         if (why) *why = sentence;
@@ -943,7 +955,7 @@ int sh_rawmap_reopen_after_mods(char **note)
 }
 
 /* Parse the chosen bytes after preparation and record the map's render settings. */
-static int deser_prepared(const char *json, void *out_map)
+static int deser_prepared(const char *json, void *out_map, int local_editor_read)
 {
     char *prepared = NULL, *published = NULL;
     int refused = 0;
@@ -951,10 +963,13 @@ static int deser_prepared(const char *json, void *out_map)
      * build of its salt. */
     sh_modmanifest_set_editor_load(g_parse_kind == SH_MODPUB_PARSE_OTHER);
     sh_cache_published_probe(g_parse_kind != SH_MODPUB_PARSE_OTHER);
-    prepared = prepare_map_buffer(json, &refused, &published);
+    __try {
+        prepared = prepare_map_buffer(json, &refused, &published, local_editor_read);
+    } __finally {
+        sh_cache_published_probe(0);
+        sh_modmanifest_set_editor_load(0);
+    }
     if (published) json = published;
-    sh_cache_published_probe(0);
-    sh_modmanifest_set_editor_load(0);
     if (refused) {
         /* The engine never parses it: the open map keeps its settings and the gates see a failed parse. The
          * map is sound, so the engine's "damaged" notice and replace offer are dismissed. */
@@ -1013,7 +1028,7 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
         backend_log(line ? line : "RAWMAP: opening the rawmap");
         free(line);
         /* The checked text stays held until the reload ends, so a second parse in the same LoadMap sees it. */
-        rc = deser_prepared(g_prepared, out_map);
+        rc = deser_prepared(g_prepared, out_map, 1);
         if (rc) {
             /* The open map came from a rawmap, which is what the branch answer keys off. */
             open_borrow_reset();
@@ -1022,13 +1037,14 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
         }
         return rc;
     }
-    char *copy = local_copy_for_parse(caller, json, g_parse_kind);
+    int local = take_local_read(caller, json, g_parse_kind);
+    char *copy = local ? local_copy_for_parse(json) : NULL;
     int result;
     if (!copy) {
-        result = deser_prepared(json, out_map);
+        result = deser_prepared(json, out_map, local);
     } else {
         __try {
-            result = deser_prepared(copy, out_map);
+            result = deser_prepared(copy, out_map, local);
         } __finally {
             free(copy);
         }
@@ -1470,7 +1486,7 @@ static unsigned rawmap_mods_of(const char *data, size_t len)
     unsigned rejected = 0, n;
     memset(&rows, 0, sizeof rows);
     sh_modmanifest_read(data, len, &rows, &rejected);
-    n = (unsigned)rows.count;
+    n = (unsigned)sh_modmanifest_content_count(&rows);
     sh_modmanifest_list_free(&rows);
     return n;
 }
@@ -2213,7 +2229,7 @@ static unsigned char sh_ser_detour(void *map, void *out_idstr, unsigned char com
             memset(&rows, 0, sizeof rows);
             __try { sh_modmanifest_read(saved, (size_t)saved_len, &rows, &rejected); }
             __except (EXCEPTION_EXECUTE_HANDLER) { memset(&rows, 0, sizeof rows); }
-            InterlockedExchange(&g_saved_rows, (LONG)rows.count);
+            InterlockedExchange(&g_saved_rows, (LONG)sh_modmanifest_content_count(&rows));
             InterlockedExchange(&g_saved_rows_generation, (LONG)sh_rawmap_load_generation());
             sh_modmanifest_list_free(&rows);
             if (g_save_observer) g_save_observer(saved, (size_t)saved_len);

@@ -71,6 +71,13 @@ static int ma_ends(const char *s, size_t n, const char *e)
     return n >= k && _strnicmp(s + n - k, e, k) == 0;
 }
 
+const char *sh_ma_static_model_alias(const char *request)
+{
+    if (!request || !ma_starts(request, "cooked/model/mods/") || !ma_ends(request, strlen(request), ".bmodel"))
+        return NULL;
+    return request + sizeof("cooked/model/") - 1;
+}
+
 static char *ma_lower(const char *s)
 {
     char *o = sh_text(s ? s : ""), *p;
@@ -560,7 +567,7 @@ static int ma_rewrite(const char *salt, const char *t, size_t len, sh_ma_key_fn 
     while (i < len) {
         unsigned char c = (unsigned char)t[i];
         int start = i == 0 || !ma_name_char((unsigned char)t[i - 1]);
-        if (start && c == '#' && i + 5 < len && !strncmp(t + i, "#str_", 5) && own_key) {
+        if (start && c == '#' && i + 5 < len && !_strnicmp(t + i, "#str_", 5) && own_key) {
             size_t k = i + 5;
             while (k < len && ma_key_char((unsigned char)t[k])) k++;
             if (k > i + 5 && own_key(ctx, t + i + 5, k - i - 5)) {
@@ -796,7 +803,12 @@ static void ma_keys_cb(void *vctx, const char *s, size_t n, int is_key, int is_s
     c->nkeys++;
 }
 
-static int ma_str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int ma_str_cmp(const void *a, const void *b)
+{
+    const char *left = *(char *const *)a, *right = *(char *const *)b;
+    int order = _stricmp(left, right);
+    return order ? order : strcmp(left, right);
+}
 
 int sh_ma_string_keys(const char *text, size_t len, sh_ma_game_key_fn is_game_key, char ***keys, size_t *count)
 {
@@ -812,7 +824,7 @@ int sh_ma_string_keys(const char *text, size_t len, sh_ma_game_key_fn is_game_ke
     if (c.oom) { sh_ma_keys_free(c.keys, c.nkeys); return 0; }
     if (c.nkeys) qsort(c.keys, c.nkeys, sizeof *c.keys, ma_str_cmp);
     for (i = 0; i < c.nkeys; ++i) {
-        if (w && !strcmp(c.keys[w - 1], c.keys[i])) { free(c.keys[i]); continue; }
+        if (w && !_stricmp(c.keys[w - 1], c.keys[i])) { free(c.keys[i]); continue; }
         c.keys[w++] = c.keys[i];
     }
     *keys = c.keys;
@@ -878,7 +890,7 @@ int sh_ma_keys_has(void *ctx, const char *key, size_t n)
     hi = k->count;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
-        int c = strncmp(k->keys[mid], key, n);
+        int c = _strnicmp(k->keys[mid], key, n);
         if (c == 0 && k->keys[mid][n] != 0) c = 1;
         if (c == 0) return 1;
         if (c < 0) lo = mid + 1; else hi = mid;

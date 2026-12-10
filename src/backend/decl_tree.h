@@ -42,6 +42,8 @@ char *sh_dt_enemy_behavior(const char *salt, const char *entitydef, sh_dt_enemy_
 char *sh_dt_scripted_enemy_route(int route_kind, const char *text, size_t len, size_t *out_len);
 /* Read the placed entity and caption tag of a Toybox row. Each returned string is caller-owned. */
 void sh_dt_tile_fields(const char *text, size_t len, char **entity, char **tag);
+/* Materialize a derived editor tile's sparse property sheets against its native parent. */
+int sh_editor_sheets_inherit(sh_dt *tree, const sh_dt *parent);
 void sh_dt_remove_child(sh_dt_node *parent, int index);
 /* Allocate a detached block or scalar, then attach it to its containing tree. */
 sh_dt_node *sh_dt_member(sh_dt *t, const char *key, int block);

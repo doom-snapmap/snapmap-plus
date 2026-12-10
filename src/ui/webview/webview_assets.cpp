@@ -318,20 +318,12 @@ void ui_material_dims(const std::wstring &json)
     sh_webview_json::get_string(json, L"name", name);
     std::string n8 = sh_webview_json::to_utf8(name);
     if (n8.empty()) return;
+    UiAssetJob job;
     int r[4] = { 0, 0, 0, 0 };
     if (g_iface && g_iface->vtbl && g_iface->vtbl->material_rect &&
         g_iface->vtbl->material_rect(g_iface, n8.c_str(), r) && r[2] > 0 && r[3] > 0) {
-        std::wstring m = L"{\"kind\":\"materialDimsResult\",\"name\":\"";
-        m += sh_webview_json::escape_wide(n8.c_str());
-        m += L"\",\"ok\":true,\"data\":{\"width\":";
-        m += std::to_wstring(r[2]);
-        m += L",\"height\":";
-        m += std::to_wstring(r[3]);
-        m += L"}}";
-        ui_post_json(m.c_str());
-        return;
+        job.args = "{\"atlasWidth\":" + std::to_string(r[2]) + ",\"atlasHeight\":" + std::to_string(r[3]) + "}";
     }
-    UiAssetJob job;
     job.op = SH_ASSETS_INSPECT;
     job.custom_reply = UI_ASSET_REPLY_MAT_DIMS;
     job.kind = kind;

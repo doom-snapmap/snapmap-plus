@@ -11,8 +11,8 @@ func TestEarlierSnapshotBuildFieldsAndDistinctStringKeys(t *testing.T) {
 	data := t.TempDir()
 	src, dst := filepath.Join(data, "old"), filepath.Join(data, "new")
 	writeF(t, filepath.Join(src, "bundle.json"), `{"format":1,"id":"old.id","shadows":["generated/decls/entitydef/player/coop.decl"],"legacy":{"source":"overrides","layout":"C","keyForm":"overrides"},"requirements":{"cvars":{"r_example":"1"}},"strings":{"en":{"Label":"Plain","Label  ":"Padded","Solo ":"Alone"},"fr":{"Label  ":"Autre"}},"example":"#str_Label  "}`)
-	writeF(t, filepath.Join(src, "assets/generated/decls/entitydef/player/coop.decl"), `{ edit = { title = "#str_Label  "; plain = "#str_Label"; } }`)
-	writeF(t, filepath.Join(src, "assets/mods/old.id/scripts/main.lua"), `local value = '#str_Label  '`)
+	writeF(t, filepath.Join(src, "assets/generated/decls/entitydef/player/coop.decl"), `{ edit = { title = "#str_Label  "; plain = "#STR_lABEL"; } }`)
+	writeF(t, filepath.Join(src, "assets/mods/old.id/scripts/main.lua"), `local value = '#STR_lAbEl  '`)
 	salt, err := translateEarlierMod(src, dst)
 	if err != nil {
 		t.Fatal(err)

@@ -29,6 +29,9 @@
 #define SH_MR_WPN_BIT_FIRST 16
 #define SH_MR_WPN_BIT_LAST  30
 #define SH_MR_WPN_EXT_TAG   0x40000000u
+/* A mixed editor filter names a set in the current registry. Stock bits occupy the low 16. */
+#define SH_MR_WPN_FILTER_TAG 0x20000000u
+#define SH_MR_WPN_IS_FILTER(v) (((unsigned)(v) & 0xe0000000u) == SH_MR_WPN_FILTER_TAG)
 #define SH_MR_WPN_EXT_MIN   1u
 #define SH_MR_WPN_EXT_MAX   16383u
 #define SH_MR_WPN_EXT_VALUE(id) (SH_MR_WPN_EXT_TAG | ((unsigned)(id) << 16))
@@ -157,6 +160,17 @@ typedef struct sh_mr_weapon_family {
     int      shared;           /* 1 when >16383 custom families forced ID sharing */
 } sh_mr_weapon_family;
 
+typedef struct sh_mr_weapon_filter {
+    unsigned stock;
+    unsigned *families;
+    int count;
+} sh_mr_weapon_filter;
+
+int sh_mr_weapon_filter_contains(const sh_mr_weapon_filter *filter, unsigned family);
+/* When the declaration leaves snapWeaponFamily to its parent or constructor,
+ * return that parent name (empty for the constructor). The caller frees it. */
+char *sh_mr_weapon_family_parent(const char *text, size_t len);
+
 typedef struct sh_mr_result {
     char **text;               /* per target: malloc'd generated text, or NULL (the game's file serves) */
     size_t *len;
@@ -165,6 +179,7 @@ typedef struct sh_mr_result {
     int body_clips, body_aliases;   /* the player body's totals when it is generated */
     sh_mr_entry *entries; int nentries;
     sh_mr_weapon_family *weapon_families; int nweapon_families;
+    sh_mr_weapon_filter *weapon_filters; int nweapon_filters;
     sh_mr_rewrite *rewrites; int nrewrites;
     sh_mr_single *singles; int nsingles;  /* exact actors of single encounters sharing a class */
     sh_mr_clash *clashes; int nclashes;

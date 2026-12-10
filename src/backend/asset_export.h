@@ -40,6 +40,9 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
 /* asset_stage_media.c: the compressing PNG writer (1 grey or 4 RGBA channels), up to SH_ASSET_PNG_MAX_RAW bytes
  * of filtered rows. Returns malloc'd bytes or NULL. */
 #define SH_ASSET_PNG_MAX_RAW (512u * 1024u * 1024u)
+#ifdef SH_ASSET_EXPORT_TESTING
+void sh_asset_export_test_glb_limit(uint32_t limit);
+#endif
 unsigned char *sh_asset_png_encode(const unsigned char *px, unsigned w, unsigned h, int channels, size_t *out_len);
 
 /* asset_stage_media.c: the image an icon (its first material-valued field), font (its glyph atlas) or Flash movie

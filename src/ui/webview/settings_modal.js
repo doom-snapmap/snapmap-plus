@@ -60,7 +60,7 @@
     {
       key: '__map.render_unlocked',
       label: 'Unlock View Distance',
-      description: 'Raises the far clip to its maximum in the editor and Play. Environment fog is unchanged. Saved with this map.',
+      description: 'See farther in the editor and Play. Clears Default room fog in Object mode. Authored fog stays visible. Saved with this map.',
       group: 'World & Rendering',
       type: 'bool',
       defaultValue: false

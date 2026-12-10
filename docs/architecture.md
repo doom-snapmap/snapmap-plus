@@ -220,10 +220,12 @@ selection and selects the parsed map's settings; editor-to-play conversion
 selects the open map's. A locked value copy crosses to rendering at
 the blended environment's single maxViewDistance read: off returns the native
 read, on returns 200000 (the engine raises the read to at least 256 before
-writing r_zfar) and rewrites the view's `maxviewdistance` literal. That literal
-is the only parm written: the fog parms (`fogstart`, `fogend`,
-`fogstartdistance`, `fogscale`, `fogdensity` and the rest) reach the renderer as
-the engine blended them, so an unlocked map keeps every environment's own fog.
+writing r_zfar) and rewrites the view's `maxviewdistance` literal. In an active
+Object camera, the forced environment and the resolved blend target must be the
+same stock `snapmap/base` declaration to clear its distance fog. A camera FX
+preview, a mod replacing that declaration, and an explicit view override of
+`fogscale` each keep their fog. During a transition into Default the previous
+view's fog decays with the engine's blend time. Blueprint and Play keep native fog.
 The block is the view's own per-frame copy, so no declaration changes and nothing
 needs restoring. The blend writes r_zfar only when an environment resolves, so
 selecting an unlocked map also sets r_zfar to 200000 once through the engine's
@@ -392,6 +394,14 @@ The window's Save, SnapStack's `bsin`/`bscls`/`bsincls`, the one-field slots and
 `apply_engine.c` all go through it. The editor draws an entity from its row and its definition together,
 which is why no step before the last one may redraw it.
 
+Entity State takes private Inherit names from the serving index. A mod can supply a choice
+before its first placement. Saving the new Inherit requires the map scope to have activated
+its provider. Withdrawn definitions and stand-ins do not supply choices.
+Studio reads the class of a private definition from the selected build and follows its parents.
+It copies live registry names under the resource lock before sorting the picker. A definition
+rebuild requires a verified process heap. A refusal before rebuilding restores the previous
+pair. An incomplete rebuild reports the failure before committing or redrawing the entity.
+
 Text crosses the interface as owned strings, never in a buffer the caller sized:
 every slot that hands text or bytes to the window returns it, or stores it in
 its call record, allocated by the backend from the process heap and sized to
@@ -423,6 +433,12 @@ through `run_on_main`. The backend runs the call after the next native frame
 while the worker waits. A call that has not started when its wait expires is
 withdrawn and never runs. A started call borrows the worker's data, so the
 worker waits for it to finish; the main thread never waits on the worker.
+
+A main-thread callback that raises a structured exception reports its status and
+the module and offset of both the fault and the callback. The dispatcher restores
+the process heap before releasing the caller. The mod store releases its write lock
+before requesting a refresh on the main thread. A failed index build releases its
+build lock and keeps the previously published index available.
 
 Navigation and staging maintenance run after a successful native engine
 frame on DOOM's verified main thread. Recovery suppresses that pass. The frontend
@@ -611,6 +627,12 @@ engine root:
 | `decls/<type>/` (`.decl`; not a type with a folder of its own) | `generated/decls/<type>/mods/<salt>/<rest>` |
 | `native/<request>` | `<request>` (DOOM's own path for a file the mod changes; refused under `mods/`) |
 
+A static prop in `meshes/props/chair.bmodel` has one stored mesh. A placement can name
+`mods/<salt>/props/chair.lwo`, `mods/<salt>/props/chair.bmodel`, or the full cooked request.
+The static-model loader opens the short binary name literally. The request index serves it as an
+alias of the cooked mesh, under the same map scope. Placement attribution and dependency resolution
+use the same cooked file. Stock brush models keep their literal `maps/.../*.bmodel` paths.
+
 A file in a top-level folder that is none of the mod's (`assets/` and `game/` included) is refused per file with one
 of two sentences (`sh_ma_outside_cause`): "<path> is in none of the mod's folders, and DOOM has no file at that path"
 with the folders and an example for each, or, when DOOM holds that path, "<path> is DOOM's own file, outside native/"
@@ -630,7 +652,7 @@ name ending `.md6mesh` or `.md6skl` become `md6/mods/<salt>/<rest>`, `collision/
 `mods/<salt>/<rest>`. Every other name is the game's and is left as written; `native:<name>` is written `<name>` (the
 installed archives hold 452 names under `effects/` and one under `particles/`, and none under the other prefixes),
 and so is the quoted name of `native("...")`, the Graphics SDK's other spelling of a DOOM name (`ma_in_native_call`).
-`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. The builder loads
+`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. Migration, build and serving match the key without regard to case, as DOOM does. The builder loads
 `editor/strings/<locale>.json` into its internal descriptor. A key of a `strings`
 language object is read in every form an author writes it (`sh_strkey_author`, `strkeys.h`): `#str_<name>` and
 `<name>` are one key; `#<name>` with any other prefix is a whole key of the game's table. The engine form
@@ -850,24 +872,22 @@ These backend files share the work:
   `sh_mb_spirv_request`'s names (split names included), and every
   permutation `generated/renderprogs/permutations/<name>_<mask>.decl` the
   installed indexes list (`sh_modstock_list`) with its own `.bin` and
-  SPIR-V. The decl's text is scanned for `#include "<path>"` lines
-  (`mb_scan_includes`): an include only `gameresources` holds below
-  `decls/renderprogs/` (`slime.inc` of `slime`, `water.inc` of `newwater`)
-  comes along as a pointer, with what it includes in turn, because OpenGL
-  compiles the program from the decl's text and stops on an include it
-  cannot open; the 33 includes SnapMap's archive holds add nothing. The
-  engine names a relative include from the folder of the script it is
-  parsing and maps only a program's generated spellings
-  (`generated/decls/renderProg`, `generated/renderprogs`) to
-  `decls/renderprogs`. A registration re-parses in place a program the
-  engine already holds (after a Play the kept materials have recreated it),
-  under its registered source's name `decltree/renderprog/<folder>/<name>.decl`,
-  so OpenGL then asked for `decltree/renderprog/<folder>/includes/vertex.inc`
-  and raised a level 6 engine error for each such program, the product's own
-  `snapmapplus/particles/uberparticles` at every OpenGL boot included. The
-  provider opens such a name as the file it means
-  (`sh_overrides_include_request`: `decls/renderprogs/<file>`, the folder of
-  the program source the thread read last taken off), whoever provides it.
+  SPIR-V. Under bundle rules 34, each shader source records its own include
+  and `$renderParm` dependencies. A unit sliced from a model keeps the
+  program's parameters even when the installed mod supplies the program.
+  The archive supplies the 33 SnapMap includes. A campaign-only include
+  such as `slime.inc` or `water.inc` travels as a stock pointer.
+  Material decal diffuse, bump and specular maps resolve in
+  `generated/decalatlas/`, including when an ordinary image shares the name.
+
+  OpenGL and Vulkan can both parse program source. They join a relative
+  include to the directory of the script being parsed. For a bare program
+  name the join produces a rooted request such as `/includes/vertex.inc`.
+  For a registered declaration it can produce
+  `decltree/renderprog/<folder>/includes/vertex.inc`. The provider resolves
+  both forms under `decls/renderprogs/` before looking up the file. A rooted
+  request that already includes that directory keeps it once, as in
+  `/decls/renderprogs/global.inc` during OpenGL startup.
   This reproduces the full program closure across all 488
   `gameresources` and 435 `snap_gameresources` programs of 13954591 (59
   are campaign-only, `newwater` among them). A program served without its
@@ -888,7 +908,11 @@ These backend files share the work:
   surface or brought by the closure) the builder reads the mesh's skeleton
   name from the bundle's own copy, else the installed one SnapMap loads
   first, and records the skeleton and the default clip as needs beside the
-  mesh when something holds them. These are names: SnapMap's stock adds no
+  mesh when something holds them. An `inherit` inside the md6Def's `init`
+  block adds the parent declaration to this walk, including when the child
+  supplies its own materials. Only a scoped file provider can trigger a raw
+  preview reload. The editor's preview blacklist permission ends at Play.
+  These are names: SnapMap's stock adds no
   pointer, a campaign-only skeleton or clip becomes one. The derived
   pointers are recomputed every build, never carried forward: the product
   block lists them in `stock` with
@@ -1271,6 +1295,25 @@ The player side of the same rule: a row is served only by an installed build
 (`sh_modserve_row_served_for`), so a build a map names is installed like any
 other (an install drops nothing).
 
+The build follows the reflected declaration types for pickup use components and their
+inventory items. For an earlier migrated entity with a bare component name, a unique
+provider in the same mod supplies it when the stock and global lookups are empty.
+The serving index uses the resulting dependency to spell the name the same way.
+For a direct pickup adapted from a spawner, the tile compiler merges inherited
+property sheets before checking bindings. The reflected class fields identify
+spawner-only controls and the shared pickup-style enum at its direct-prop path.
+Weapon family allocation also covers changes to stock weapon declarations and the
+editor's weapon component inspectors. The registry resolves tokens per contributing
+mod before merging edits so that map rule selection still governs the weapon change.
+An editor filter containing stock and custom families compiles to one numeric value.
+The current registry holds its stock bits and exact custom IDs for the palette predicate.
+The Loadout picker compares the inventory declarations in the other occupied slots.
+A weapon with family NONE conflicts only with another copy of the same inventory weapon.
+The slot editor uses the same rule when the native editor removes apparent duplicates.
+When a weapon reload gives an omitted family all sixteen stock bits, the backend
+restores the family it inherits from its parent or the root constructor's NONE.
+It checks the effective declaration first so an explicit mask keeps its value.
+
 `mods\snapmap-plus.json` is the product's one record:
 `map-claims`, `map-pending` (both `modclaim.c`, see [Publishing a map with
 mods](#publishing-a-map-with-mods)), `links` and `salts`, each section
@@ -1373,9 +1416,11 @@ in-game rescan's. The thread waits until the startup install has released the
 store (`sh_ms_boot_release`, at the end of the install in `dllmain.c`): the
 install takes the store itself (the publish launch reads the claim queue and
 the claims), and a build holding it delayed the startup by the build's length.
-While it builds, the thread hands the store to any operation waiting for it
-between two folders, so an editor map open in that time waits one folder's
-build at most; only the index rebuild at its end touches serving.
+While it builds, the thread hands the store to waiting operations between folders.
+A verified local save read, an explicit rawmap reload and the main thread's
+first editor palette build wait for startup and publication of the boot scan.
+They wait on a separate condition while holding neither the store nor the
+index build lock.
 
 A bundle file may be a stock pointer instead of carried bytes: the
 file kind `stock`, `{"needs", "path", "provides", "request", "stock":
@@ -1521,8 +1566,8 @@ read after a rebuild find a mod's names. The player's own document of earlier re
 is built, so it already carries bundle strings. Every later index build
 (`sh_mods rescan`, an install, a fetched bundle) requests a
 refresh that re-reads the layers and re-sorts the table on the main thread: at
-once when the build ran there, otherwise through the apply call slot or at the
-next editor palette build or map activation. A pass first gathers every row
+once when the build ran there, otherwise at a main-thread declaration read,
+editor palette build or map activation. A pass first gathers every row
 and plans the whole change (update a row it owns in place, adopt an existing
 game row keeping its original record, append a new one, retire one no layer
 supplies any more, restoring an adopted row's record) with all its memory;
@@ -4441,6 +4486,9 @@ new `md6Def`) find it; running it before the loads gives a new decl that
 inherits a shadow the bundle's values. A shadow the engine has not parsed yet is
 left to the provider. Each file is settled once; a rescan keeps the mark while
 the bytes are unchanged, also when the open landed in the table it replaced.
+For a rebound editor entity declaration, the pass follows the native parent pointers of already-parsed
+editor rows and reloads their descendants in inheritance order. This includes stock children whose
+source files have no mod provider. The same walk runs after a refresh changes a parent.
 The pass logs `MODS: reparsed <n> <type> decl(s) the engine parsed before the
 serving index (...)` per type and one summary line.
 
@@ -4463,6 +4511,12 @@ withdrawn and the decl is parsed once more from the game's bytes, and an
 animWeb shadow whose models the engine cannot find is withdrawn before its
 re-parse, since the re-parse would free the stock web's nodes and rebuild
 nothing.
+
+Before changing an already loaded declaration, model or image, the main thread
+joins the render backend through the same `SyncWithRender` call as the game
+frame. The reload pass joins on its first in-place write. A later pass makes
+its own check. Rendering can otherwise read a material while its image
+bindings are being rebuilt. A missing render system defers the write.
 
 What an in-place reload or re-parse of a held resource creates must live as
 long as that resource. Reloading a held model resolves its materials again, and
@@ -4718,6 +4772,11 @@ a shadow of a stock name, so a name under the mod's own salt is game
 content). Both walk loops skip a cleared entry, so no template is made or
 demanded for such a name; the list keeps its count, which the walk compares
 with the manager's to notice a template that loaded more entityDefs.
+
+In Play, a declared mod may serve only its placed objects and their dependencies.
+The template walk checks each known private entity against that scope, including
+when a portable composition supplies it. A retained editor entity whose provider
+was withdrawn therefore never starts a template parse.
 
 Requirements: only a declared bundle's apply, in the editor, in Play and with
 no map open (`ms_scope_compute`); every other bundle's are not accepted
@@ -5540,6 +5599,13 @@ loads only where those mods are installed: a placed entity whose mod is absent
 makes SnapMap's own validator throw the player out with "map corruption". So a
 rawmap is never handed to the engine while a mod it names is missing.
 
+For a local editor save, rawmap load, or portable map or prefab export, an
+incomplete pin can be rebuilt from one validated installed mod with the same
+salt. Every named unit root must exist and its files must resolve before the
+row takes the replacement hashes. A complete pin keeps its original contents.
+An older pin containing only the support unit already represents map-wide use.
+Published and lobby reads keep the author's recorded hashes.
+
 Loading. `sh_modpub_rawmap_missing` reads the rows and counts those the asset
 rule does not find served (missing or incomplete). The editor reload, which
 both **File > Load Rawmap...** and `sh_rawmaps load` use, checks on its own
@@ -5994,6 +6060,23 @@ game without it cannot load. Each save records the features in
 `sh_modmanifest_list.uses`. A resized Grid Room uses `module-sizes`, a Blocking
 Box marked for AI navigation uses `navigation`, and a stock actor placed by
 name uses `direct-actors` if its declaration needs a Snapmap+ editor row.
+The editor can preview or activate the actor before registering that row.
+Row admission retains the resolved entity definition, its parents and referenced
+use components on the process heap. It checks the prepared text and repeats
+the check when reusing the row. A map-heap declaration cannot back a persistent
+row because Play clears that heap before rebuilding the placed entities.
+During a hot rescan the loader can reload an editor dependency in the
+process heap. A successfully loaded dependency may also stay at map
+lifetime. A parsed MD6 declaration can stay for the session only when its
+model and parent declaration can stay with it. An entity definition with
+unexpanded inheritance has the same requirement for its parent.
+
+Entity State walks unexpanded entity definitions to the first expanded
+ancestor or the root. It overlays each definition's edit fields in
+inheritance order before comparing the old and new parents. This lets a
+direct reparent adopt the new defaults and a detached actor keep its own
+differing values. An unloaded definition is read from its selected mod or
+the installed game archives.
 For example, a map using only the last feature carries
 `{"mod":"snapmap-plus","name":"Snapmap+","uses":["direct-actors"]}`.
 This entry requires no download. Saving after removing the last such feature
@@ -6592,6 +6675,12 @@ with blend shapes and collision polygons, and share those decoders with `asset_e
 (`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) to write raw bytes, PNGs, PBR channel
 sets, textured/animated glTF 2.0 `.glb`, `.obj` + `.mtl`, PCM16 `.wav`, and UTF-8 `.decl`
 files to a user-chosen destination (`dialogs.asset_export`).
+GLB export stages each resolved base-color PNG beside the destination and counts the
+padded chunks before writing. Models that fit the 32-bit GLB length embed their images.
+Larger texture sets use relative image URIs in a sibling folder. Geometry that exceeds
+the format limit on its own produces an export error.
+The model stage indexes animation webs by their declared model slots on the first clip-list request.
+Mesh previews can load independently. State paths label each choice and are available to copy. Pose requests use the clip file.
 
 ## Editor selection boxes
 
@@ -6677,6 +6766,18 @@ neither detour is installed, the engine behaves as it ships and one `RELINK:` li
 
 ## Module prefabs
 
+A room prefab resolves the placed entities' campaign assets through the map stock-unit builder.
+The carrier records those units under `snapmap-plus` with `uses: ["stock-content"]`.
+Local map reads and rawmap opens derive campaign units from placed names. Published reads and lobby retries use the
+snapshot's declared units. At a public completion with an unrecognized parser caller, the gate reads the declaration
+again before freezing legacy local rows. The composition records the manifest root behind each verified stock unit
+and checks it against the pin even when the root itself is resident and every pointer names a dependency.
+For a missing stock manifest the shared row loader rebuilds the current and, when needed, earlier recipe from the
+installed game. Only an exact hash match enters the cache. Portable archives and store metadata can recover older pins.
+Place combines those roots with the open map's campaign content. Export carries the units in the ZIP.
+The library list reads the metadata already on disk. Details can resolve missing campaign units from an older
+scene. Object-prefab creation writes the serialized selection and its content metadata in one file replacement.
+
 `module_prefab.c` saves the selected Blueprint modules as an `idSnapMap` file,
 with the summary and mod rows in its `snapmap-plus` block (one file, see
 [Prefabs that name mods](#prefabs-that-name-mods)), and places one by stripping
@@ -6734,14 +6835,15 @@ The fault shield handles selected, understood engine faults. It does not make
 arbitrary native calls safe. Expected recoveries, nonterminal notices and fatal
 records have different meanings; a captured record alone does not prove survival.
 
-The Class-B redirect turns a fault into the engine's `Error(6)`. Only
-`idCommonLocal::Frame`'s idException catch receives it, and that catch is a full
+The Class-B redirect turns a fault into the engine's `Error(6)`. A declaration
+parser can catch that error locally and continue. When it reaches
+`idCommonLocal::Frame`'s idException catch, that catch performs a full
 teardown run inside the catch funclet, outside Frame's try: it syncs the renderer
 and calls CancelMapChange, which unloads the game and loads `game/shell_map`.
 `redirect_policy.h` therefore declines the redirect, and leaves the fault to the
 fatal handlers and their crash report, when the fault is off the engine main
-thread; when an earlier redirect is still being recovered in the same Frame
-call, where a second throw reaches the game-loop catch that ends the process;
+thread; when an earlier redirect was recorded in the same Frame call (including
+a call in which a declaration parser already caught the first error);
 and when the faulting stack does not unwind to Frame. An input the shield
 cannot read keeps the earlier behaviour. The decision is logged as a `declined`
 shield line with its stack.
@@ -6781,7 +6883,10 @@ What the player reads after a recovery is one fixed sentence,
 returned you to the menu. Unsaved changes to this map were lost." It is the text
 of the `Error(6)` the redirect raises, so the engine's own error dialog shows it,
 and the crash record carries it; the fault's code and address go to
-`shield_faults.log` only. When the fault leaves the editor open, `recovery_tick`
+`shield_faults.log` only. A redirect records its frame. A main-thread map
+cancellation must complete in that frame before the shield schedules an editor
+exit. A parser that catches the error and continues cannot schedule an exit by
+itself. If the editor is still active after the confirmed cancellation, `recovery_tick`
 drives the editor's own exit to the map browser and answers its exit prompt Yes,
 which is what the sentence says.
 

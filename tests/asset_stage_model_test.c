@@ -420,12 +420,20 @@ static const char *MD6DEF =
     "\tmeshKits {\n\t\tGore 1 {\n\t\t\t\"gore_a\" = \"gore_b\"\n\t\t}\n\t}\n"
     "\taliases {\n\t\talias {\n\t\t\tname \"idle\"\n\t\t\tanim \"md6/test/motion/idle.md6anim\"\n\t\t}\n"
     "\t\talias {\n\t\t\tname \"gone\"\n\t\t\tanim \"md6/test/motion/gone.md6anim\"\n\t\t}\n"
+    "\t\talias {\n\t\t\tname \"travel/walk\"\n\t\t\tanim \"md6/test/motion/walk.md6anim\"\n\t\t}\n"
     "\t\talias {\n\t\t\tname \"idle_again\" // the same clip twice\n\t\t\tanim \"md6/test/motion/idle.md6anim\"\n\t\t}\n\t}\n"
     "\tprops {\n\t\tprop \"_info\" {\n\t\t\ttag \"muzzle\" {\n\t\t\t\ttrans ( 1 2 3 )\n\t\t\t\trot ( 0 0 0.7071068 0.7071068 )\n"
     "\t\t\t\tparent \"child\"\n\t\t\t}\n\t\t}\n\t}\n}\n";
 static const char *SKINS = "{\n\tred {\n\t\t\"models/test/skinmat\" \"models/test/red\"\n\t}\n"
                            "\tblue {\n\t\t\"a\" \"b\"\n\t\t\"c\" \"d\"\n\t}\n}\n";
-static const char *ANIMWEB = "{\n\tprops {\n\t\tmodelInfos {\n\t\t\t\"zion/test/rig.md6\" \"\"\n\t\t}\n\t}\n}\n";
+#define REST_TREE "blendTrees {\n tree {\n modelIndex 0\n anims { alias { name \"md6/test/motion/idle.md6anim\" } }\n }\n }\n"
+static const char *ANIMWEB =
+    "{\n props { modelInfos {\n \"zion/test/rig.md6\" \"\"\n \"other/model.md6\" \"\"\n } }\n"
+    "subWebs { subWeb \"base\" {\n node \"rest\" {\n" REST_TREE "}\n"
+    "subWebs { subWeb \"head\" { node \"still\" {\n" REST_TREE "} } }\n"
+    "node \"other\" { blendTrees { tree {\n modelIndex 1\n anims { alias { name \"md6/test/motion/idle.md6anim\" } }\n } } }\n"
+    "} }\n}";
+#undef REST_TREE
 static const char *FIGURE = "{\nsettings {\n\tmodel \"zion/test/rig.md6\"\n\tskin \"\"\n}\n}\n";
 
 static void write_fixtures(void)
@@ -476,16 +484,28 @@ static void write_fixtures(void)
     add_row("anim", "md6/other/motion/run.md6anim", anim.p, anim.n);
     add_text("md6Def", "zion/test/rig.md6", MD6DEF);
     add_text("skins", "md6/test/assets/mesh/rig", SKINS);
-    add_text("animWeb", "zion/test", ANIMWEB);
+    add_text("animWeb", "unrelated/fixture", ANIMWEB);
+    add_text("animWeb", "unrelated/broken", "{\nprops { modelInfos { \"zion/test/rig.md6\" \"\" } }\nsubWebs {");
+    add_text("md6Def", "other/noweb.md6", MD6DEF);
+    add_text("md6Def", "other/partial.md6", MD6DEF);
+    add_text("animWeb", "unrelated/partial", "{\nprops { modelInfos { \"other/partial.md6\" \"\" } }\nsubWebs {");
     add_text("articulatedFigure", "af/test", FIGURE);
     add_text("material", "models/test/boxmat", "{\n\tdiffusemap \"textures/test/box\"\n\tbumpmap \"textures/test/box_n\"\n}\n");
     add_text("material", "models/test/vtonly", "{\n\tusevirtualmapping 1\n\tbumpmap \"_default\"\n}\n");
     add_row("image", "textures/test/box", img.p, img.n);
+    add_text("material", "models/test/mixedcase", "{\n DeCaLbUmPmAp \"fullScaleBias test/normal.tga\"\n}\n");
+    add_text("material", "models/test/spec", "{\n decalspecularmap test/specular\n}\n");
+    add_text("material", "decals/test/ordinary",
+             "{\n/*\ndecaldiffusemap test/image\n*/\n// decalBumpMap test/normal\n"
+             "nickname \"decalBumpMap\"\nscalar decalSpecularMap 1\ndecalBumpMap \"\"\n"
+             "other {\n decalSpecularMap test/spec\n}\n}\n");
+    add_row("decalatlas", "fullscalebias test/normal.tga", img.p, img.n);
     CHECK(write_file(L"snap_gameresources.resources", g_res.p, g_res.n));
     write_index(L"snap_gameresources.index", g_rows, g_nrows);
-    row_t none = { "material", "campaign/none", 0, 1 };
-    CHECK(write_file(L"gameresources.resources", "x", 1));
-    write_index(L"gameresources.index", &none, 1);
+    g_nrows = 0; g_res.n = 0;
+    add_text("material", "models/test/boxmat", "{\n decalDiffuseMap test/campaign_cloud\n}\n");
+    CHECK(write_file(L"gameresources.resources", g_res.p, g_res.n));
+    write_index(L"gameresources.index", g_rows, g_nrows);
     free(lwo.p); free(big.p); free(bcm.p); free(skl.p); free(mesh.p); free(anim.p); free(img.p); free(part.p); free(old.p); free(dm.p);
     free(v19.p); free(mega.p); free(bcm_poly.p); free(blend.p); free(anim25.p);
 }
@@ -687,18 +707,18 @@ static void check_md6(void)
     CHECK(json_has(out, "\"mesh\":\"md6/test/assets/mesh/rig.md6mesh\""));
     CHECK(json_has(out, "\"skeleton\":\"md6/test/assets/mesh/rig.md6skl\""));
     CHECK(json_has(out, "\"skins\":\"md6/test/assets/mesh/rig\""));
-    CHECK(json_has(out, "\"animWeb\":\"zion/test\""));
+    CHECK(!json_has(out, "\"animWeb\"")); /* mesh preview does not scan the web catalog */
     CHECK(json_has(out, "\"skinned\":true"));
     CHECK(json_int(out, "vertexCount") == 3 && json_int(out, "hiddenSurfaces") == 1);
     CHECK(json_has(out, "\"name\":\"gore_a\",\"material\":\"models/test/gore\",\"first\":3,\"count\":0,\"hidden\":true"));
     CHECK(json_int(out, "jointCount") == 2 && json_has(out, "\"joints\":[\"origin\",\"child\"]"));
     CHECK(json_has(out, "\"parents\":[-1,0]"));
     CHECK(json_has(out, "\"name\":\"muzzle\",\"parent\":\"child\",\"prop\":\"_info\",\"trans\":[1,2,3],\"rot\":[0,0,0.707107,0.707107]"));
-    CHECK(json_int(out, "clipCount") == 2);
+    CHECK(json_int(out, "clipCount") == 3);
     CHECK(json_has(out, "\"variants\":[{\"name\":\"red\",\"index\":0,\"pairs\":[") && json_has(out, "{\"name\":\"blue\",\"index\":1,\"pairs\":["));   /* the skin remaps ride with the mesh */
     CHECK(json_has(out, "{\"type\":\"skeleton\",\"path\":\"md6/test/assets/mesh/rig.md6skl\""));
     CHECK(json_has(out, "{\"type\":\"skin\",\"path\":\"md6/test/assets/mesh/rig\""));
-    CHECK(json_has(out, "{\"type\":\"animation\",\"path\":\"zion/test\""));
+
     unsigned char *j = NULL, *w = NULL, *bind = NULL;
     /* The mesh's per-vertex joints are base64; the rig's joint names are an array. */
     CHECK(json_b64(out, "joints", &j) == 24);
@@ -722,9 +742,28 @@ static void check_md6(void)
 
     out = inspect(SH_ASSET_MODEL, "zion/test/rig.md6", "anims", NULL, &ok);
     CHECK(ok);
-    CHECK(json_has(out, "\"clips\":[{\"name\":\"idle\",\"anim\":\"md6/test/motion/idle.md6anim\"}]"));
-    CHECK(json_int(out, "clipCount") == 1 && json_int(out, "missingClips") == 1);
+    CHECK(json_has(out, "\"clips\":[{\"name\":\"idle\",\"anim\":\"md6/test/motion/idle.md6anim\",\"paths\":[\"/base/rest\",\"/base/head/still\"]}"));
+    CHECK(json_has(out, "{\"name\":\"travel/walk\",\"anim\":\"md6/test/motion/walk.md6anim\"}"));
+    CHECK(json_int(out, "clipCount") == 2 && json_int(out, "missingClips") == 1);
     CHECK(json_has(out, "\"variants\":[{\"name\":\"red\",\"index\":0}"));
+    sh_iface_text_free(out);
+
+    out = inspect(SH_ASSET_ANIMATION, "unrelated/fixture", "anims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"paths\":[\"/base/rest\",\"/base/head/still\"]"));
+    CHECK(!json_has(out, "/base/other"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MODEL, "zion/test/rig_variant.md6", "anims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"paths\":[\"/base/rest\",\"/base/head/still\"]"));
+    sh_iface_text_free(out);
+
+    out = inspect(SH_ASSET_MODEL, "other/noweb.md6", "anims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"name\":\"idle\",\"anim\":\"md6/test/motion/idle.md6anim\"}"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MODEL, "other/partial.md6", "anims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"name\":\"idle\",\"anim\":\"md6/test/motion/idle.md6anim\"}"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_ANIMATION, "unrelated/broken", "anims", NULL, &ok);
+    CHECK(!ok && json_has(out, "clip paths could not be read"));
     sh_iface_text_free(out);
 
     out = inspect(SH_ASSET_SKIN, "md6/test/assets/mesh/rig", "mesh", NULL, &ok);
@@ -744,7 +783,7 @@ static void check_md6(void)
     out = inspect(SH_ASSET_SKELETON, "af/test", "mesh", NULL, &ok);
     CHECK(ok && json_has(out, "\"md6\":\"zion/test/rig.md6\"") && json_has(out, "{\"type\":\"model\",\"path\":\"zion/test/rig.md6\""));
     sh_iface_text_free(out);
-    out = inspect(SH_ASSET_ANIMATION, "zion/test", "mesh", NULL, &ok);
+    out = inspect(SH_ASSET_ANIMATION, "unrelated/fixture", "mesh", NULL, &ok);
     CHECK(ok && json_has(out, "\"md6\":\"zion/test/rig.md6\"") && json_has(out, "\"format\":\"md6\""));
     sh_iface_text_free(out);
 
@@ -814,6 +853,29 @@ static void check_pose(void)
     sh_iface_text_free(out);
 }
 
+static void check_material_dims(void)
+{
+    static const struct {
+        int kind;
+        const char *name, *args;
+        int projectable, width, height;
+    } cases[] = {
+        { SH_ASSET_MATERIAL | SH_ASSET_FLAG_SNAPMAP, "models/test/boxmat", NULL, 0, 8, 8 },
+        { SH_ASSET_MATERIAL | SH_ASSET_FLAG_CAMPAIGN, "models/test/boxmat", NULL, 1, 0, 0 },
+        { SH_ASSET_MATERIAL, "models/test/mixedcase", NULL, 1, 8, 8 },
+        { SH_ASSET_MATERIAL, "models/test/spec", "{\"atlasWidth\":64,\"atlasHeight\":128}", 1, 64, 128 },
+        { SH_ASSET_MATERIAL, "decals/test/ordinary", NULL, 0, 0, 0 },
+        { SH_ASSET_VTONLY, "atlas/only", "{\"atlasWidth\":32,\"atlasHeight\":16}", 0, 32, 16 }
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        int ok;
+        char *out = inspect(cases[i].kind, cases[i].name, "material_dims", cases[i].args, &ok);
+        CHECK(ok && json_has(out, cases[i].projectable ? "\"projectable\":true" : "\"projectable\":false"));
+        CHECK(json_int(out, "width") == cases[i].width && json_int(out, "height") == cases[i].height);
+        sh_iface_text_free(out);
+    }
+}
+
 static void check_material_tex(void)
 {
     int ok;
@@ -874,8 +936,30 @@ static void check_installed(const char *doom)
     LARGE_INTEGER f, t0, t1;
     QueryPerformanceFrequency(&f);
 
+    char *out = inspect(SH_ASSET_MATERIAL | SH_ASSET_FLAG_SNAPMAP, "decals/lettering/font_01_a", "material_dims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"projectable\":true") && json_int(out, "width") == 128 && json_int(out, "height") == 128);
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MATERIAL | SH_ASSET_FLAG_CAMPAIGN, "decals/damage/chunk_1", "material_dims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"projectable\":true") && json_int(out, "width") == 1024 && json_int(out, "height") == 1024);
+    sh_iface_text_free(out);
+    for (int pass = 0; pass < 2; pass++) {
+        const char *guide = "zion/characters/humans/male/base/bfg_tour_guide.md6";
+        LARGE_INTEGER mesh_done;
+        QueryPerformanceCounter(&t0);
+        out = inspect(SH_ASSET_MODEL, guide, "mesh", NULL, &ok);
+        CHECK(ok && json_int(out, "vertexCount") > 0);
+        sh_iface_text_free(out);
+        QueryPerformanceCounter(&mesh_done);
+        out = inspect(SH_ASSET_MODEL, guide, "anims", NULL, &ok);
+        QueryPerformanceCounter(&t1);
+        CHECK(ok && json_has(out, "\"animWeb\":\"zion/characters/male/bfg_tour_guide\""));
+        CHECK(json_has(out, "\"name\":\"tour_guide/demons\",\"anim\":\"md6/cineractive/maps/bfg_division/uac_spokesperson/demons/demons.md6anim\",\"paths\":[\"/announcements/demons\""));
+        printf("installed tour_guide %s: mesh %.1f ms, clips %.1f ms\n", pass ? "warm" : "cold web index",
+               (mesh_done.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart, (t1.QuadPart - mesh_done.QuadPart) * 1000.0 / f.QuadPart);
+        sh_iface_text_free(out);
+    }
     QueryPerformanceCounter(&t0);
-    char *out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/imp/base/imp.md6", "mesh", NULL, &ok);
+    out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/imp/base/imp.md6", "mesh", NULL, &ok);
     QueryPerformanceCounter(&t1);
     CHECK(ok);
     CHECK(json_has(out, "\"mesh\":\"md6/characters/monsters/imp/base/assets/mesh/imp.md6mesh\""));
@@ -1042,6 +1126,7 @@ int main(int argc, char **argv)
     check_md6();
     check_pose();
     check_material_tex();
+    check_material_dims();
     sh_imgpreview_shutdown();
 
     remove_file(L"snap_gameresources.resources");

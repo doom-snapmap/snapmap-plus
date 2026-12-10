@@ -111,8 +111,11 @@ static int in_editor(void)
         && *(volatile int32_t *)(ed + ED_STATE) != 0;
 }
 
-void recovery_arm(void)
+void recovery_map_cancelled(void)
 {
+    /* An inner parser may handle the error and continue loading. Only a completed
+     * cancellation in the recorded frame can request a later editor exit. */
+    if (recovery_redirected_this_frame() != 1) return;
     if (InterlockedExchange(&g_armed, 1) == 0) { g_state = 1; g_frames = 0; g_heap_warned = 0; }
 }
 
@@ -371,8 +374,8 @@ static int64_t frame_detour(void *self)
     damaged_notice_tick();       /* then say why the map did not open */
     recovery_tick();             /* advance a pending editor-exit recovery */
     InterlockedIncrement(&g_frame_seq);
-    result = orig_frame(self);
-    InterlockedIncrement(&g_frame_seq);
+    __try { result = orig_frame(self); }
+    __finally { InterlockedIncrement(&g_frame_seq); }
     if (!InterlockedCompareExchange(&g_armed, 0, 0)) sh_apply_prefab_poll_play();
     sh_commands_main_frame();    /* the first frame registers the console commands */
     sh_player_cheats_frame();    /* a cheat turned on survives the player's spawn */

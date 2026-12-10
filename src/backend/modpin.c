@@ -231,10 +231,11 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
     const mpn_memo *m;
     int found;
     AcquireSRWLockShared(&g_memo_lock);
-    m = mpn_find(build, name);
-    found = m != NULL;
-    if (m) for (const char *p = m->banks; *p; p += strlen(p) + 1) visit(context, p);
-    ReleaseSRWLockShared(&g_memo_lock);
+    __try {
+        m = mpn_find(build, name);
+        found = m != NULL;
+        if (m) for (const char *p = m->banks; *p; p += strlen(p) + 1) visit(context, p);
+    } __finally { ReleaseSRWLockShared(&g_memo_lock); }
     return found;
 }
 
@@ -525,10 +526,60 @@ static int mpn_pinned_needs_rules(const sh_modmanifest_row *row)
 {
     size_t i;
     if (!row || !row->pinned) return 0;
-    if (row->uses_map && !mpn_row_has_unit_root(row, SH_UNIT_ROOT_MAP)) return 1;
+    if (sh_modmanifest_row_needs_map_unit(row)) return 1;
     for (i = 0; i < row->rule_count; i++)
         if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) return 1;
     return 0;
+}
+
+/* A pin can outlive the unit files on this machine. Prepare a replacement from one
+ * installed build only if it proves every original root and all the bytes are here.
+ * Editor reads and portable exports may use the replacement. Published reads keep
+ * their snapshot. A failed attempt leaves the input row available for download. */
+int sh_modpin_restore_installed(sh_modmanifest_row *row)
+{
+    sh_modmanifest_row local = {0};
+    sh_mb_bundle b = {0};
+    sh_unit_env env = {g_game, g_game_ctx};
+    sh_unit *units = NULL;
+    const char **hashes = NULL;
+    char *folder = NULL, *why = NULL;
+    size_t i, count;
+    int restored = 0;
+    if (!row || !row->pinned || row->unavailable || !row->unit_count ||
+        !_stricmp(row->salt, SH_MODMANIFEST_STOCK_SALT) || !_stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) return 0;
+    count = row->unit_count;
+    for (i = 0; i < count; ++i)
+        if (sh_cache_unit_state(row->units[i], NULL, NULL, NULL) != 1) break;
+    if (i == count) return 0;
+
+    strcpy_s(local.salt, sizeof local.salt, row->salt);
+    strcpy_s(local.build, sizeof local.build, SH_MODMANIFEST_LOCAL_BUILD);
+    folder = mpn_folder(&local);
+    if (!folder || !sh_mb_load_folder(folder, &b) || !b.validated || _stricmp(b.id, row->salt)) goto done;
+    units = (sh_unit *)calloc(count, sizeof *units);
+    hashes = (const char **)calloc(count, sizeof *hashes);
+    if (!units || !hashes || !sh_unit_of_many(&b, folder, (const char *const *)row->roots, count,
+                                               &env, units, &why)) goto done;
+    for (i = 0; i < count; ++i) {
+        if (units[i].absent_root || !units[i].root || strcmp(units[i].root, row->roots[i])) goto done;
+        hashes[i] = units[i].hash;
+    }
+    for (i = 0; i < count; ++i) {
+        if (!mpn_store(&units[i], NULL) || sh_cache_unit_state(hashes[i], NULL, NULL, NULL) != 1) goto done;
+    }
+    if (!sh_modmanifest_row_pin(row, (const char *const *)row->roots, hashes, count)) goto done;
+    row->size = mpn_bytes(units, count);
+    mpn_logf("MODS: pin: restored %zu unit(s) of %s from the installed build", count, row->salt);
+    restored = 1;
+done:
+    for (i = 0; units && i < count; ++i) sh_unit_free(&units[i]);
+    free(units);
+    free((void *)hashes);
+    free(folder);
+    free(why);
+    sh_mb_free(&b);
+    return restored;
 }
 
 /* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's support unit,
@@ -551,7 +602,10 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     }
     append_rules = row->pinned != 0;
     memset(&b, 0, sizeof b);
-    folder = mpn_folder(row);
+    sh_modmanifest_row local = {0};
+    strcpy_s(local.salt, sizeof local.salt, row->salt);
+    strcpy_s(local.build, sizeof local.build, SH_MODMANIFEST_LOCAL_BUILD);
+    folder = mpn_folder(append_rules ? &local : row);
     if (!folder || !sh_mb_load_folder(folder, &b) || !b.validated || _stricmp(b.id, row->salt)) {
         char *reason = sh_textf("%s is not on this computer as a built mod", sh_modmanifest_row_name(row)[0] ?
                                 sh_modmanifest_row_name(row) : row->salt);
@@ -566,7 +620,7 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     if (append_rules) {
         all = (const char **)calloc(row->rule_count + 2, sizeof *all);
         if (all) {
-            if (row->uses_map && !mpn_row_has_unit_root(row, SH_UNIT_ROOT_MAP)) all[cap++] = SH_UNIT_ROOT_MAP;
+            if (sh_modmanifest_row_needs_map_unit(row)) all[cap++] = SH_UNIT_ROOT_MAP;
             for (i = 0; i < row->rule_count; i++)
                 if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) all[cap++] = row->rules[i];
         }
@@ -736,6 +790,7 @@ done:
 int sh_modpin_row(sh_modmanifest_row *row, const char *map_json, size_t len, const char *content_root,
                   sh_modpin_row_result *out)
 {
+    if (!content_root) (void)sh_modpin_restore_installed(row);
     return mpn_pin_row(row, map_json, len, content_root, out, 0);
 }
 
@@ -861,8 +916,11 @@ int sh_modpin_rows(sh_modmanifest_list *rows, const char *map_json, size_t len, 
     for (i = 0; i < rows->count; i++) {
         sh_modpin_row_result r;
         int s;
-        if (!_stricmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT) ||
-            (rows->rows[i].pinned && !mpn_pinned_needs_rules(&rows->rows[i]))) continue;
+        if (!_stricmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT)) continue;
+        if (rows->rows[i].pinned && !mpn_pinned_needs_rules(&rows->rows[i])) {
+            if (!content_root && sh_modpin_restore_installed(&rows->rows[i])) pinned++;
+            continue;
+        }
         memset(&r, 0, sizeof r);
         s = sh_modpin_row(&rows->rows[i], map_json, len, content_root, &r);
         if (s < 0) {

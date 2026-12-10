@@ -8,7 +8,7 @@
 extern const char SHIELD_RECOVERED_TEXT[];
 
 int  recovery_install(void);   /* install the Frame detour; return 1 on success */
-void recovery_arm(void);       /* the VEH calls this after surviving a bad-load fault */
+void recovery_map_cancelled(void); /* a main-thread map cancellation completed */
 /* The VEH notes each Error(6) redirect; recovery_redirected_this_frame() is then 1
  * until that idCommonLocal::Frame call returns, 0 otherwise, -1 without the hook. */
 void recovery_note_redirect(void);

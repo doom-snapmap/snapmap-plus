@@ -227,8 +227,11 @@ func (o *vanillaOwners) unavailable(kind, name string) (bool, error) {
 	switch kind {
 	case "model":
 		return !kinds["model"] && !kinds["md6def"], nil
-	case "inventory":
-		return !kinds["weapon"] && !kinds["throwable"] && !kinds["ammo"] && !kinds["inventoryitem"] && !kinds["propitem"] && !kinds["inventory"], nil
+	}
+	for _, concrete := range earlierDeclFamilies[kind] {
+		if kinds[concrete] {
+			return false, nil
+		}
 	}
 	return !kinds[strings.ToLower(kind)], nil
 }
@@ -311,7 +314,7 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		strings.EqualFold(baseKey, "subWeb") || strings.EqualFold(container, "animWebs"):
 		kind = "animweb"
 	case strings.EqualFold(baseKey, "inventoryItemDecl") || strings.EqualFold(baseKey, "inventoryDecl") ||
-		strings.EqualFold(baseKey, "useableComponentDecl") || strings.EqualFold(baseKey, "weaponDecl") ||
+		strings.EqualFold(baseKey, "weaponDecl") ||
 		strings.EqualFold(baseKey, "ammoDecl") || strings.EqualFold(baseKey, "throwableDecl") ||
 		strings.EqualFold(container, "weapons"):
 		kind = "inventory"

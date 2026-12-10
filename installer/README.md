@@ -117,8 +117,10 @@ files back, and it names each file it skipped.
 
 Every downloaded release asset must match the size and `sha256:` digest GitHub
 publishes for it; a short, failed or altered download is refused and its temporary
-files are removed before anything is installed or replaced. The bundle's files are
-then checked against its `MANIFEST.sha256`.
+files are removed before anything is installed or replaced. A release ZIP may
+contain up to 64 entries and expand to 256 MiB in total. Each path in
+`MANIFEST.sha256` must be unique and stay inside the bundle. The installer
+then checks each listed file against its recorded digest.
 
 For testing, `SNAPMAP_PLUS_API_BASE` replaces `https://api.github.com` with a local
 mock of the Releases API. Only a loopback URL (`127.0.0.1`, `localhost` or `[::1]`)
@@ -131,10 +133,12 @@ mock, including corrupt, mismatched and interrupted downloads, and
 
 Install and update register the `snapmapplus://` scheme for the current user
 (`HKCU\Software\Classes\snapmapplus`, no administrator needed), whose open
-command is `"<data folder>\snapmap-plus.exe" url "%1"`. Registration repeats on
-every install and a failure is only a warning. Uninstall removes the key only
-while its command still runs a `snapmap-plus.exe` from the data folder (or the
-running one), so another program's registration is left alone.
+command is `"<data folder>\snapmap-plus.exe" url "%1"`. A release install
+registers the stable copy it verified. If another program's file occupies that
+path, its file and the existing registration are preserved. A local install
+can register its running executable when it is already at the stable location.
+Uninstall removes the key only while the command matches the recorded executable
+and its bytes, or the currently running installer.
 
 `snapmap-plus url "<link>"` accepts exactly `snapmapplus://subscribe/<id>`,
 with one optional trailing `/`, where `<id>` is a lowercase letter and seven
@@ -223,6 +227,7 @@ After any install, update or migration:
   `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, `backups`, and the
   `pinned.json` file when present), and the saved GitHub `token` when present.
   Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
+  Migration matches string references to catalog keys regardless of capitalization.
   [Updating earlier maps, prefabs and mods](#updating-earlier-mods-maps-and-prefabs)
   Empty `override-backups`, `package-cache` and `package-staging` folders are
   removed; one that holds files is kept and listed.
@@ -326,7 +331,10 @@ the first; uninstall the first folder before installing into another.
 
 The installer creates the current prefabs folder. Current installer state and
 the saved token live under `%LOCALAPPDATA%\snapmap-plus`. The installer checks
-for WebView2 and offers Microsoft's runtime bootstrapper when needed. See
+for WebView2 and offers Microsoft's runtime bootstrapper when needed. Windows
+must validate its Authenticode signature and identify Microsoft Corporation as
+the signer before setup runs. If verification fails, the installer prints the
+manual runtime installation link. See
 [packaging](../docs/packaging.md) for the installed file contract.
 
 ## Updating earlier mods, maps and prefabs
@@ -355,6 +363,13 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    `.unused/`, which a build never enters, and the summary says so: the mod
    builds as it worked, and nothing the author had is lost. Shader files stay where they are; a build ignores
    them.
+   For example, DOOM reads ribbon declarations from `generated/decls/ribbon/`.
+   Migration preserves a file from `generated/ribbon/` under `.unused/` so the
+   author can recover the original bytes.
+   A later install recovers a material an earlier migration put under
+   `.unused/generated/material/mods/<old-id>/` when that ID belongs to the current
+   editable mod. An existing material takes precedence and a differing copy is
+   reported and kept in place.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.

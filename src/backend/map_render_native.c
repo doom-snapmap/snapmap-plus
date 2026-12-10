@@ -3,6 +3,7 @@
 #include "engine_build.h"
 #include "map_render.h"
 #include "map_settings.h"
+#include "modserve.h"
 #include "editor_zoom.h"
 #include "engine_globals.h"
 #include "patch.h"
@@ -16,6 +17,7 @@ typedef void *(*parm_decl_fn)(void *);
 static parm_float_fn g_float;
 static parm_decl_fn g_decl;
 static const int *g_game_type;
+static const unsigned char *g_editor;
 static SRWLOCK g_lock=SRWLOCK_INIT;
 static sh_map_render g_runtime;
 static int g_ready;
@@ -70,7 +72,7 @@ static void publish(const sh_map_render *settings,int valid,int quiet)
     if(unlocked)force_far_clip();
     if(quiet)return;
     backend_log(valid?(unlocked?
-        "RENDER: selected this map's unlocked view distance; far clip 200000, environment fog unchanged":
+        "RENDER: selected this map's unlocked view distance; far clip 200000":
         "RENDER: selected this map's original module environments"):
         "RENDER: no valid map rendering metadata; native environment retained");
 }
@@ -95,29 +97,79 @@ void sh_map_render_select(const sh_map_render *settings)
     publish(settings,settings&&sh_map_render_valid(settings),0);
 }
 
-/* Overwrite every literal op of the named render parm in a blended block (ops +0, count +8, values +24 as 16-byte
- * vectors, value count +32). The block is the view's own copy, rebuilt every frame from the target's ops and values
- * (VK FUN_1415b8260 / GL FUN_1415b9110), so shared declarations are never changed. Callers guard with __try. */
-static int write_literals(void *block,const char *parm,float value)
+/* The view owns its blend state (+0x858), start snapshot (+0x878), output (+0x8a8)
+ * and authored parm overrides (+0xd10). Use the actual forced and resolved targets.
+ * The camera's explicit FX preview and mode 4's selected FX are authored sources. */
+static int editor_default_view(const unsigned char *view)
+{
+    const unsigned char *target, *camera;
+    const char *name;
+    int mode;
+    if (!g_editor || !g_editor[9] || *(const int *)(g_editor + 0x23618) != 2)
+        return 0;
+    camera = g_editor + 0x170;
+    mode = *(const int *)(camera + 0x268);
+    if (mode < 2 || mode > 3 ||
+        ((camera[0xcc] & 8) && *(void *const *)(camera + 0x278)))
+        return 0;
+    target = *(const unsigned char *const *)(view + 0x858);
+    if (!target || !view[0xd04] || view[0x8ec] ||
+        target != *(const unsigned char *const *)(view + 0xcf0))
+        return 0;
+    name = *(const char *const *)(target + 8);
+    return name && !strcmp(name, "snapmap/base") &&
+           !sh_modserve_replaces_resource("generated/decls/env/snapmap/base.decl");
+}
+
+static int view_overrides_parm(const unsigned char *block, short id)
+{
+    const unsigned char *ops = *(const unsigned char *const *)block;
+    int count = *(const int *)(block + 8);
+    if (count < 0 || (count && !ops)) return 1;
+    for (int i = 0; i < count; i++)
+        if (*(const short *)(ops + (size_t)i * 8 + 2) == id) return 1;
+    return 0;
+}
+
+/* On entry to a new environment DOOM snapshots the last displayed block. Keep
+ * its fog contribution while blending toward a clear Default. The engine treats
+ * a clock reset as a completed blend. An explicit fog override wins at any weight. */
+static float default_fog_scale(unsigned char *view, void *fog_decl)
+{
+    float now = (float)*(int *)(view + 0x8e0) * 0.001f;
+    float start = *(float *)(view + 0x868), duration = *(float *)(view + 0x86c);
+    if (now >= start && duration > 0 && now < start + duration)
+        return g_float(view + 0x878, fog_decl, 0) * (1.0f - (now - start) / duration);
+    return 0;
+}
+
+/* The block is the view's own copy, rebuilt every frame. The op and its 16-byte
+ * value share an index. Only literal ops have a value to overwrite. */
+static void write_view_literals(void *block,float distance)
 {
     unsigned char *b=(unsigned char*)block,*ops=*(unsigned char**)b;
-    float *values=*(float**)(b+24);int i,j,n=*(int*)(b+8),written=0;
-    if(n<0||n>4096||n>*(int*)(b+32)||!ops||!values)return 0;
+    unsigned char *view=b-0x8a8;
+    float *values=*(float**)(b+24);int i,j,n=*(int*)(b+8);
+    int clear_default = editor_default_view(view);
+    if(n<0||n>4096||n>*(int*)(b+32)||!ops||!values)return;
     for(i=0;i<n;i++) {
-        void *resource;const char *name;
+        void *resource;const char *name;float value;
         if((*(unsigned short*)(ops+(size_t)i*8)&31)!=0)continue;
         resource=g_decl(ops+(size_t)i*8);if(!resource)continue;
         /* The resource registry canonicalizes declaration names to lowercase. */
         name=*(const char**)((unsigned char*)resource+8);
-        if(name&&!strcmp(name,parm)){for(j=0;j<4;j++)values[(size_t)i*4+j]=value;written++;}
+        if(name&&!strcmp(name,SH_RENDER_DISTANCE_PARM)) value=distance;
+        else if(clear_default && name && !strcmp(name,"fogscale") &&
+                !view_overrides_parm(view+0xd10,*(short*)(ops+(size_t)i*8+2)))
+            value=default_fog_scale(view,resource);
+        else continue;
+        for(j=0;j<4;j++)values[(size_t)i*4+j]=value;
     }
-    return written;
 }
 
 /* Reads the blended environment's maxViewDistance after every environment source has been merged; the engine raises
  * the result to at least 256 and writes it to r_zfar. With Unlock View Distance on it returns the maximum and
- * overwrites that one parm in the block; off, it returns the engine's own read. No other parm of the block is
- * written, so the environment's fog reaches the renderer exactly as the engine blended it. */
+ * updates the view's distance and Default editor preview. Off returns the engine's own read. */
 static float render_clip_value(void *block,void *decl,uintptr_t context)
 {
     sh_map_render settings;int ready;float native;
@@ -127,7 +179,7 @@ static float render_clip_value(void *block,void *decl,uintptr_t context)
     if(!ready||!sh_map_render_unlocked(&settings))return g_float(block,decl,context);
     native=g_float(block,decl,context);
     __try {
-        write_literals(block,SH_RENDER_DISTANCE_PARM,sh_map_render_distance(&settings));
+        write_view_literals(block,sh_map_render_distance(&settings));
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         if(!InterlockedExchange(&g_faulted,1))backend_log("RENDER: environment override disabled after an engine exception");
         return native;
@@ -187,7 +239,8 @@ int sh_map_render_install(const sig_result *results,size_t count,const uint8_t *
             if(name&&!strcmp(name,"com_gameType"))g_game_type=(const int*)((unsigned char*)vars[i]+0x30);
             else if(name&&!strcmp(name,"r_zfar"))g_zfar=vars[i];
         }
-        if(!g_game_type)return 0;
+        g_editor=(const unsigned char*)glb_resolve(base,"editor_singleton",NULL);
+        if(!g_game_type||!g_editor)return 0;
         /* Without the setter or r_zfar only frames with no environment keep their previous far clip. */
         if(set&&g_zfar)g_set=(cvar_set_fn)set->addr;
         else backend_log("RENDER: r_zfar setter unavailable; frames without an environment keep their previous far clip");

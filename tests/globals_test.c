@@ -156,6 +156,21 @@ int main(int argc, char **argv)
         }
     }
 
+    /* The signed Frame call reads renderSystem and dispatches SyncWithRender at slot 16. */
+    if (pinned) {
+        uint32_t got = rva_of(base, "render_system_slot", &bad);
+        uint32_t expected = identity->vulkan ? 0x35EA2B8u : 0x3632158u;
+        uint32_t vtable = identity->vulkan ? 0x28230A8u : 0x283CE90u;
+        uint32_t barrier = identity->vulkan ? 0x1900BC0u : 0x18F9AE0u;
+        const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+        uint64_t entry = 0;
+        if (vtable + 17 * sizeof(entry) <= image_sz) memcpy(&entry, base + vtable + 16 * sizeof(entry), sizeof entry);
+        if (got != expected || entry != nt->OptionalHeader.ImageBase + barrier) {
+            printf("BAD render synchronization slot or method\n");
+            bad++;
+        }
+    }
+
     /* Layout invariants of build 13954591; they run in both modes. */
     check_adjacent(base, "cmd_system_slot",      "cvar_system_slot",     0x10, &bad);
     check_adjacent(base, "main_thread_id",       "load_state",           (uint32_t)-4, &bad);

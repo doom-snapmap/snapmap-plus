@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "asset_export.h"
+#include "asset_glb_storage.h"
 #include "asset_inspect.h"
 #include "imgpreview.h"
 
@@ -41,6 +42,7 @@ typedef struct xbuf { unsigned char *p; size_t n, cap; int oom; } xbuf;
 static void xb_put(xbuf *b, const void *s, size_t n)
 {
     if (b->oom || !n) return;
+    if (n > SIZE_MAX - b->n) { b->oom = 1; return; }
     if (b->n + n > b->cap) {
         size_t cap = b->cap ? b->cap : 4096;
         while (cap < b->n + n) { if (cap > ((size_t)-1) / 2) { b->oom = 1; return; } cap *= 2; }
@@ -332,9 +334,17 @@ typedef struct xctx {
     wchar_t root[EXPORT_PATH_MAX];   /* the chosen folder */
     sh_text_buf files;               /* the JSON array body of the files written */
     int nfiles;
+    const sh_assets_progress_call *progress;
+    char glb_companion[96];
     char *why;
     size_t why_cap;
 } xctx;
+
+static void export_progress(xctx *c, enum sh_export_phase phase, unsigned done, unsigned total)
+{
+    if (c->progress && c->progress->notify)
+        c->progress->notify(c->progress->user, phase, done, total);
+}
 
 static void note_file(xctx *c, const wchar_t *full)
 {
@@ -482,10 +492,18 @@ static void decl_name(const char *name, char *out, size_t cap)
 
 /* ===================================================================================== glTF 2.0 binary */
 
+#ifdef SH_ASSET_EXPORT_TESTING
+static uint32_t glb_file_limit = UINT32_MAX;
+void sh_asset_export_test_glb_limit(uint32_t limit) { glb_file_limit = limit; }
+#define GLB_FILE_LIMIT glb_file_limit
+#else
+#define GLB_FILE_LIMIT UINT32_MAX
+#endif
+
 typedef struct gltf {
     sh_text_buf js;           /* the JSON body built piecewise */
     sh_text_buf acc, views, meshes, nodes, mats, imgs, texs, anims;
-    int nacc, nviews, nmeshes, nnodes, nmats, nimgs, ntexs, nanims;
+    int nacc, nviews, nmeshes, nnodes, nmats, ntexs, nanims;
     int has_pages_sampler;
     xbuf bin;
 } gltf;
@@ -1021,13 +1039,55 @@ static void tb_vec(sh_text_buf *t, const char *key, const float *v, int n)
     sh_text_append(t, "]", 1);
 }
 
+static void gl_document(gltf *g, const sh_export_model *m, int ns, int nj, const int *mesh_of,
+                        int first_mesh_node, int first_joint, int a_ibm, uint64_t bin_len)
+{
+    g->js.n = 0;
+    sh_text_append_str(&g->js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"SnapMap+ Asset Workbench\"},\"scene\":0,\"scenes\":[{\"name\":");
+    sh_asset_json_string(&g->js, m->name);
+    sh_text_append_str(&g->js, ",\"nodes\":[0");
+    if (m->skinned) for (int s = 0, node = first_mesh_node; s < ns; s++) if (mesh_of[s] >= 0) tb_printf(&g->js, ",%d", node++);
+    sh_text_append_str(&g->js, "]}],\"nodes\":[");
+    sh_text_append(&g->js, g->nodes.p ? g->nodes.p : "", g->nodes.n);
+    sh_text_append(&g->js, "]", 1);
+    if (g->nmeshes) { sh_text_append_str(&g->js, ",\"meshes\":["); sh_text_append(&g->js, g->meshes.p, g->meshes.n); sh_text_append(&g->js, "]", 1); }
+    if (g->nmats) { sh_text_append_str(&g->js, ",\"materials\":["); sh_text_append(&g->js, g->mats.p, g->mats.n); sh_text_append(&g->js, "]", 1); }
+    if (g->ntexs) {
+        sh_text_append_str(&g->js, ",\"textures\":["); sh_text_append(&g->js, g->texs.p, g->texs.n); sh_text_append(&g->js, "]", 1);
+        sh_text_append_str(&g->js, ",\"images\":["); sh_text_append(&g->js, g->imgs.p, g->imgs.n); sh_text_append(&g->js, "]", 1);
+        sh_text_append_str(&g->js, ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}");
+        if (g->has_pages_sampler) sh_text_append_str(&g->js, ",{\"magFilter\":9729,\"minFilter\":9729,\"wrapS\":33071,\"wrapT\":33071}");
+        sh_text_append(&g->js, "]", 1);
+    }
+    if (m->skinned) {
+        sh_text_append_str(&g->js, ",\"skins\":[{\"name\":");
+        sh_asset_json_string(&g->js, m->skeleton[0] ? m->skeleton : m->name);
+        tb_printf(&g->js, ",\"inverseBindMatrices\":%d,\"skeleton\":0,\"joints\":[", a_ibm);
+        for (int j = 0; j < nj; j++) tb_printf(&g->js, j ? ",%d" : "%d", first_joint + j);
+        sh_text_append_str(&g->js, "]}]");
+    }
+    if (g->nanims) { sh_text_append_str(&g->js, ",\"animations\":["); sh_text_append(&g->js, g->anims.p, g->anims.n); sh_text_append(&g->js, "]", 1); }
+    if (g->nacc) { sh_text_append_str(&g->js, ",\"accessors\":["); sh_text_append(&g->js, g->acc.p, g->acc.n); sh_text_append(&g->js, "]", 1); }
+    if (g->nviews) { sh_text_append_str(&g->js, ",\"bufferViews\":["); sh_text_append(&g->js, g->views.p, g->views.n); sh_text_append(&g->js, "]", 1); }
+    if (bin_len) tb_printf(&g->js, ",\"buffers\":[{\"byteLength\":%llu}]", (unsigned long long)bin_len);
+    sh_text_append(&g->js, "}", 1);
+    while (!g->js.oom && g->js.n % 4) sh_text_append(&g->js, " ", 1);
+}
+
 /* The whole .glb: root node (the canonical name, turned Z-up to Y-up), one node per surface, the joint tree with
  * the attach tags under their joints, breakable pieces with convex hulls, one skin, materials with embedded
  * baseColor PNG textures (.bimage, VMTR or repacked .pages atlas) and glTF animations. */
-static int build_glb(const sh_export_model *m, int flags, unsigned char **out, size_t *out_len, char *why, size_t why_cap)
+static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *rel_name)
 {
-    gltf g;
-    memset(&g, 0, sizeof g);
+    gltf g = {0};
+    sh_glb_images images = {0};
+    wchar_t target[EXPORT_PATH_MAX * 2];
+    char safe[EXPORT_PATH_MAX];
+    if (!sh_asset_export_safe_relpath(rel_name, safe, sizeof safe) ||
+        !join_path(c->root, safe, target, _countof(target)))
+        return sh_asset_fail(c->why, c->why_cap, "The model export path is too long.");
+    make_parent_dirs(target);
+    const char *error = "There was not enough memory to write this model.";
     int ns = (int)m->ns, nj = (int)m->nj, nt = (int)m->ntags, np = (int)m->npieces, nmat = 0;
     int *mesh_of = (int *)calloc(ns ? ns : 1, sizeof *mesh_of);
     int *piece_mesh = (int *)malloc((size_t)(np ? np : 1) * sizeof *piece_mesh);
@@ -1042,6 +1102,7 @@ static int build_glb(const sh_export_model *m, int flags, unsigned char **out, s
     int *tag_joint = (int *)malloc((size_t)(nt ? nt : 1) * sizeof(int));
     int ok = mesh_of && piece_mesh && mat_names && mat_tex && pages && has_pages && kids && world && done && ibm && tag_joint;
 
+    if (!ok || !sh_glb_images_init(&images, target, (unsigned)ns)) goto fail;
     /* Collect distinct materials in surface order and resolve any landPageFile (.pages) atlases up front so
      * gl_surfaces can repack their UVs into [0, 1]^2. */
     for (int s = 0; ok && s < ns; s++) {
@@ -1187,9 +1248,10 @@ static int build_glb(const sh_export_model *m, int flags, unsigned char **out, s
         sh_text_append_str(&g.nodes, "}}");
     }
 
-    /* Embed baseColor PNG textures (pages atlas, .bimage albedo, or VMTR) BEFORE inverseBindMatrices. */
+    /* Stage resolved base-color PNGs once, without retaining them all in memory. */
     if (m->prim == 4 && m->uv) {
         for (int i = 0; i < nmat; i++) {
+            export_progress(c, SH_EXPORT_MATERIALS, (unsigned)i, (unsigned)nmat);
             unsigned char *rgba = NULL, *png = NULL;
             unsigned tw = 0, th = 0;
             size_t png_len = 0;
@@ -1205,23 +1267,26 @@ static int build_glb(const sh_export_model *m, int flags, unsigned char **out, s
             if (rgba && tw && th) {
                 png = sh_asset_png_encode(rgba, tw, th, 4, &png_len);
                 if (own_rgba) free(rgba);
-                if (png && png_len && g.bin.n + png_len < (1536u * 1024u * 1024u)) {
-                    int bv = gl_view(&g, png, png_len, 0);
-                    if (g.nimgs++) sh_text_append(&g.imgs, ",", 1);
-                    tb_printf(&g.imgs, "{\"bufferView\":%d,\"mimeType\":\"image/png\",\"name\":", bv);
-                    sh_asset_json_string(&g.imgs, mat_names[i]);
-                    sh_text_append(&g.imgs, "}", 1);
-                    if (g.ntexs++) sh_text_append(&g.texs, ",", 1);
-                    if (sampler == 1) g.has_pages_sampler = 1;
-                    tb_printf(&g.texs, "{\"sampler\":%d,\"source\":%d}", sampler, g.nimgs - 1);
-                    mat_tex[i] = g.ntexs - 1;
+                if (!png) {
+                    error = "A resolved model texture could not be encoded as PNG.";
+                    goto fail;
                 }
+                int staged = sh_glb_stage_png(&images, png, png_len);
                 free(png);
+                if (!staged) {
+                    error = "A model texture could not be staged in the chosen folder.";
+                    goto fail;
+                }
+                if (g.ntexs) sh_text_append(&g.texs, ",", 1);
+                if (sampler == 1) g.has_pages_sampler = 1;
+                tb_printf(&g.texs, "{\"sampler\":%d,\"source\":%d}", sampler, g.ntexs);
+                mat_tex[i] = g.ntexs++;
             }
         }
     }
 
-    /* Embed glTF animations BEFORE inverseBindMatrices so IBM remains at the end of bin. */
+    if (m->prim == 4 && m->uv && nmat) export_progress(c, SH_EXPORT_MATERIALS, (unsigned)nmat, (unsigned)nmat);
+    /* Animation and skin accessors share the geometry buffer. */
     if (m->nanims && m->anims && nj > 0) {
         for (uint32_t ai = 0; ai < m->nanims; ++ai) {
             const sh_export_anim *a = &m->anims[ai];
@@ -1274,67 +1339,78 @@ static int build_glb(const sh_export_model *m, int flags, unsigned char **out, s
         }
     }
 
-    /* assemble */
     xb_pad(&g.bin, 4, 0);
-    sh_text_append_str(&g.js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"SnapMap+ Asset Workbench\"},\"scene\":0,\"scenes\":[{\"name\":");
-    sh_asset_json_string(&g.js, m->name);
-    sh_text_append_str(&g.js, ",\"nodes\":[0");
-    if (m->skinned) for (int s = 0, node = first_mesh_node; s < ns; s++) if (mesh_of[s] >= 0) tb_printf(&g.js, ",%d", node++);
-    sh_text_append_str(&g.js, "]}],\"nodes\":[");
-    sh_text_append(&g.js, g.nodes.p ? g.nodes.p : "", g.nodes.n);
-    sh_text_append(&g.js, "]", 1);
-    if (g.nmeshes) { sh_text_append_str(&g.js, ",\"meshes\":["); sh_text_append(&g.js, g.meshes.p, g.meshes.n); sh_text_append(&g.js, "]", 1); }
-    if (g.nmats) { sh_text_append_str(&g.js, ",\"materials\":["); sh_text_append(&g.js, g.mats.p, g.mats.n); sh_text_append(&g.js, "]", 1); }
-    if (g.ntexs) {
-        sh_text_append_str(&g.js, ",\"textures\":["); sh_text_append(&g.js, g.texs.p, g.texs.n); sh_text_append(&g.js, "]", 1);
-        sh_text_append_str(&g.js, ",\"images\":["); sh_text_append(&g.js, g.imgs.p, g.imgs.n); sh_text_append(&g.js, "]", 1);
-        sh_text_append_str(&g.js, ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}");
-        if (g.has_pages_sampler) sh_text_append_str(&g.js, ",{\"magFilter\":9729,\"minFilter\":9729,\"wrapS\":33071,\"wrapT\":33071}");
-        sh_text_append(&g.js, "]", 1);
-    }
-    if (m->skinned) {
-        sh_text_append_str(&g.js, ",\"skins\":[{\"name\":");
-        sh_asset_json_string(&g.js, m->skeleton[0] ? m->skeleton : m->name);
-        tb_printf(&g.js, ",\"inverseBindMatrices\":%d,\"skeleton\":0,\"joints\":[", a_ibm);
-        for (int j = 0; j < nj; j++) tb_printf(&g.js, j ? ",%d" : "%d", first_joint + j);
-        sh_text_append_str(&g.js, "]}]");
-    }
-    if (g.nanims) { sh_text_append_str(&g.js, ",\"animations\":["); sh_text_append(&g.js, g.anims.p, g.anims.n); sh_text_append(&g.js, "]", 1); }
-    if (g.nacc) { sh_text_append_str(&g.js, ",\"accessors\":["); sh_text_append(&g.js, g.acc.p, g.acc.n); sh_text_append(&g.js, "]", 1); }
-    if (g.nviews) { sh_text_append_str(&g.js, ",\"bufferViews\":["); sh_text_append(&g.js, g.views.p, g.views.n); sh_text_append(&g.js, "]", 1); }
-    if (g.bin.n) tb_printf(&g.js, ",\"buffers\":[{\"byteLength\":%zu}]", g.bin.n);
-    sh_text_append(&g.js, "}", 1);
-    while (!g.js.oom && g.js.n % 4) sh_text_append(&g.js, " ", 1);
-    if (g.js.oom || g.acc.oom || g.views.oom || g.meshes.oom || g.nodes.oom || g.mats.oom || g.imgs.oom || g.texs.oom || g.anims.oom || g.bin.oom) goto fail;
-    {
-        size_t total = 12 + 8 + g.js.n + (g.bin.n ? 8 + g.bin.n : 0);
-        if (total > 0xFFFFFFFFu) {
-            for (int i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
-            gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
-            free(kids); free(world); free(done); free(ibm); free(tag_joint);
-            return sh_asset_fail(why, why_cap, "This model is too large for one glTF binary file.");
+    uint64_t limit = GLB_FILE_LIMIT;
+    int embed = g.bin.n + images.padded_size <= limit;
+    size_t geom_views = g.views.n;
+    int geom_count = g.nviews;
+    for (;;) {
+        /* Size both the padded chunks and their headers. JSON can itself push a
+         * nearly-full embedded file over the limit, requiring a second layout. */
+        uint64_t bin_len = g.bin.n;
+        if (!embed && !sh_glb_companion_name(&images)) {
+            error = "The model's companion texture folder could not be prepared.";
+            goto fail;
         }
-        unsigned char *o = (unsigned char *)malloc(total);
-        if (!o) goto fail;
-        uint32_t hdr[5] = { 0x46546C67u, 2u, (uint32_t)total, (uint32_t)g.js.n, 0x4E4F534Au };
-        memcpy(o, hdr, 20);
-        memcpy(o + 20, g.js.p, g.js.n);
-        if (g.bin.n) {
-            uint32_t bh[2] = { (uint32_t)g.bin.n, 0x004E4942u };
-            memcpy(o + 20 + g.js.n, bh, 8);
-            memcpy(o + 28 + g.js.n, g.bin.p, g.bin.n);
+        g.views.n = geom_views;
+        g.nviews = geom_count;
+        g.imgs.n = 0;
+        for (int mat = 0; mat < nmat; mat++) {
+            int id = mat_tex[mat];
+            if (id < 0) continue;
+            if (id) sh_text_append(&g.imgs, ",", 1);
+            if (embed) {
+                size_t len = images.lengths[id];
+                if (g.nviews) sh_text_append(&g.views, ",", 1);
+                tb_printf(&g.views, "{\"buffer\":0,\"byteOffset\":%llu,\"byteLength\":%zu}",
+                          (unsigned long long)bin_len, len);
+                tb_printf(&g.imgs, "{\"bufferView\":%d,\"mimeType\":\"image/png\",\"name\":", g.nviews++);
+                bin_len += ((uint64_t)len + 3u) & ~(uint64_t)3u;
+            } else {
+                tb_printf(&g.imgs, "{\"uri\":\"%s/%d.png\",\"name\":", images.companion, id);
+            }
+            sh_asset_json_string(&g.imgs, mat_names[mat]);
+            sh_text_append(&g.imgs, "}", 1);
         }
-        *out = o; *out_len = total;
+        gl_document(&g, m, ns, nj, mesh_of, first_mesh_node, first_joint, a_ibm, bin_len);
+        if (g.js.oom || g.acc.oom || g.views.oom || g.meshes.oom || g.nodes.oom || g.mats.oom ||
+            g.imgs.oom || g.texs.oom || g.anims.oom || g.bin.oom) goto fail;
+        uint64_t total = 20 + (uint64_t)g.js.n + (bin_len ? 8 + bin_len : 0);
+        if (total <= limit) break;
+        if (!embed || !images.count) {
+            error = "The model geometry and metadata alone exceed the GLB file-size limit.";
+            goto fail;
+        }
+        embed = 0;
     }
-    for (int i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
-    gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
-    free(kids); free(world); free(done); free(ibm); free(tag_joint);
-    return 1;
+    export_progress(c, SH_EXPORT_WRITING, 0, 0);
+    if (!sh_glb_publish(&images, g.js.p, g.js.n, g.bin.p, g.bin.n, embed)) {
+        error = "Windows could not publish the complete GLB and its textures in the chosen folder.";
+        goto fail;
+    }
+    note_file(c, target);
+    if (!embed) {
+        strcpy_s(c->glb_companion, sizeof c->glb_companion, images.companion);
+        wchar_t *slash = wcsrchr(target, L'\\');
+        if (slash) {
+            for (unsigned i = 0; i < images.count; i++) {
+                wchar_t file[4096];
+                _snwprintf_s(file, _countof(file), _TRUNCATE, L"%.*ls%hs\\%u.png",
+                             (int)(slash + 1 - target), target, images.companion, i);
+                note_file(c, file);
+            }
+        }
+    }
+    ok = 1;
+    goto cleanup;
 fail:
+    ok = sh_asset_fail(c->why, c->why_cap, "%s", error);
+cleanup:
+    sh_glb_images_free(&images);
     for (int i = 0; i < nmat; i++) if (has_pages && has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
     gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
     free(kids); free(world); free(done); free(ibm); free(tag_joint);
-    return sh_asset_fail(why, why_cap, "There was not enough memory to write this model.");
+    return ok;
 }
 
 /* ===================================================================================== Wavefront OBJ */
@@ -1459,6 +1535,7 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     /* .mtl: one entry per distinct material, with its albedo (or repacked .pages atlas) when it decodes */
     tb_printf(&mt, "# materials of %s\n", m->name);
     for (uint32_t i = 0; i < nmat; i++) {
+        export_progress(c, SH_EXPORT_MATERIALS, i, nmat);
         const char *mat = mat_names[i];
         sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat);
         sh_text_append_str(&mt, "\nKd 0.8 0.8 0.8\nKs 0 0 0\nd 1\nillum 1\n");
@@ -1482,8 +1559,10 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         }
         if (own_rgba) free(rgba);
     }
+    if (nmat) export_progress(c, SH_EXPORT_MATERIALS, nmat, nmat);
     for (uint32_t i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
     free(mat_names); free(pages); free(has_pages);
+    export_progress(c, SH_EXPORT_WRITING, 0, 0);
     int ok = !o.oom && !mt.oom;
     if (!ok) sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
     if (ok) { _snprintf_s(file, sizeof file, _TRUNCATE, "%s.obj", mtl_leaf); ok = sh_asset_export_safe_relpath(file, rel, sizeof rel) && put_file(c, rel, o.p, o.n); }
@@ -1647,17 +1726,11 @@ static int export_channels(xctx *c, int kind, const char *name, const char *stem
 static int export_model(xctx *c, int kind, const char *name, const char *format, const char *rel_name)
 {
     sh_export_model m;
-    unsigned char *glb = NULL;
-    size_t len = 0;
     int r = sh_asset_model_export(kind, name, &m, c->why, c->why_cap);
     if (r != 1) return r;
     int ok;
     if (fmt_is(format, "obj")) ok = write_obj(c, &m, rel_name, kind_flags(kind));
-    else {
-        ok = build_glb(&m, kind_flags(kind), &glb, &len, c->why, c->why_cap);
-        if (ok) ok = put_named(c, rel_name, glb, len);
-        free(glb);
-    }
+    else ok = write_glb(c, &m, kind_flags(kind), rel_name);
     sh_asset_model_export_free(&m);
     return ok;
 }
@@ -1770,6 +1843,7 @@ int sh_asset_export_one(const sh_assets_call *call, sh_text_buf *out, char *why,
     xctx c;
     memset(&c, 0, sizeof c);
     c.why = why; c.why_cap = why_cap;
+    if (call->op == SH_ASSETS_EXPORT_TRACKED) c.progress = (const sh_assets_progress_call *)call;
     char leaf[EXPORT_NAME_MAX];
     if (format_is_folder(format)) {
         if (!root_path(path, c.root, EXPORT_PATH_MAX)) return sh_asset_fail(why, why_cap, "That folder is not a place the export can write to.");
@@ -1794,6 +1868,10 @@ int sh_asset_export_one(const sh_assets_call *call, sh_text_buf *out, char *why,
     sh_asset_json_string(out, call->name);
     sh_text_append_str(out, ",\"path\":");
     sh_asset_json_string(out, path);
+    if (c.glb_companion[0]) {
+        sh_text_append_str(out, ",\"textureFolder\":");
+        sh_asset_json_string(out, c.glb_companion);
+    }
     tb_printf(out, ",\"count\":%d,\"files\":[", c.nfiles);
     sh_text_append(out, c.files.p ? c.files.p : "", c.files.n);
     sh_text_append_str(out, "]}");
@@ -1917,6 +1995,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
     xctx c;
     memset(&c, 0, sizeof c);
     if (!root_path(dir, c.root, EXPORT_PATH_MAX)) { names_free(&names); return sh_asset_fail(why, why_cap, "That folder is not a place the export can write to."); }
+    if (call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED) c.progress = (const sh_assets_progress_call *)call;
     char item_why[SH_ASSETS_WHY_MAX];
     c.why = item_why; c.why_cap = sizeof item_why;
     sh_text_buf errs = {0};
@@ -1925,6 +2004,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
     if ((size_t)start > total) start = (long long)total;
     if (end > total) end = total;
     for (size_t i = (size_t)start; i < end; i++) {
+        export_progress(&c, SH_EXPORT_ASSETS, (unsigned)i, (unsigned)total);
         const char *name = names.v[i];
         sh_imgpreview_record rec;
         char rel[EXPORT_NAME_MAX];
@@ -1968,6 +2048,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
             }
         }
     }
+    if (end > (size_t)start) export_progress(&c, SH_EXPORT_ASSETS, (unsigned)end, (unsigned)total);
     names_free(&names);
     tb_printf(out, "{\"total\":%zu,\"start\":%lld,\"next\":%zu,\"exported\":%d,\"skipped\":%d,\"failed\":%d,\"outDir\":",
               total, start, end, exported, skipped, failed);

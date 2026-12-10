@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // repoSlug is the GitHub "owner/repo" the installer downloads releases from.
@@ -88,35 +89,59 @@ func acquireBundle(f flags) (*bundle, func(), error) {
 
 // loadBundle validates every manifest-listed file before installation starts.
 func loadBundle(root string) (*bundle, error) {
-	f, err := os.Open(filepath.Join(root, "MANIFEST.sha256"))
+	missingManifest := fmt.Errorf("%q isn't a Snapmap+ build folder (no MANIFEST.sha256) -- point --local at a dist/ folder built by package.ps1", root)
+	dir, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, fmt.Errorf("%q isn't a Snapmap+ build folder (no MANIFEST.sha256) -- point --local at a dist/ folder built by package.ps1", root)
+		return nil, missingManifest
+	}
+	defer dir.Close()
+	f, err := dir.Open("MANIFEST.sha256")
+	if err != nil {
+		return nil, missingManifest
 	}
 	defer f.Close()
 
 	var entries []manifestEntry
+	seen := make(map[string]bool)
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimLeftFunc(sc.Text(), unicode.IsSpace)
 		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		sep := strings.IndexFunc(line, unicode.IsSpace)
+		if sep < 0 {
 			return nil, fmt.Errorf("the build's MANIFEST is malformed (%q) -- re-download or rebuild with package.ps1", line)
 		}
+		rel, err := bundlePath(strings.TrimLeftFunc(line[sep:], unicode.IsSpace))
+		if err != nil {
+			return nil, fmt.Errorf("the build's MANIFEST contains %w", err)
+		}
+		key := strings.Map(foldBundleRune, rel)
+		if seen[key] {
+			return nil, fmt.Errorf("the build's MANIFEST lists %q more than once", rel)
+		}
+		seen[key] = true
 		entries = append(entries, manifestEntry{
-			rel:    filepath.FromSlash(fields[1]),
-			sha256: strings.ToLower(fields[0]),
+			rel:    rel,
+			sha256: strings.ToLower(line[:sep]),
 		})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("couldn't read the build's MANIFEST: %w", err)
 	}
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("%q has an empty MANIFEST -- the build looks incomplete", root)
 	}
 	for _, e := range entries {
-		got, err := fileSHA256(filepath.Join(root, e.rel))
+		member, err := dir.Open(e.rel)
 		if err != nil {
-			return nil, fmt.Errorf("the build is incomplete -- %s is missing. Rebuild with package.ps1, or re-download", e.rel)
+			return nil, fmt.Errorf("the build is incomplete -- couldn't open %s in the bundle (%w). Rebuild with package.ps1, or re-download", e.rel, err)
+		}
+		got, err := readerSHA256(member)
+		member.Close()
+		if err != nil {
+			return nil, fmt.Errorf("couldn't read %s in the bundle: %w", e.rel, err)
 		}
 		if got != e.sha256 {
 			return nil, fmt.Errorf("integrity check failed on %s (hash mismatch) -- the download may be corrupted or tampered. Try again", e.rel)
@@ -125,14 +150,46 @@ func loadBundle(root string) (*bundle, error) {
 	return &bundle{root: root, files: entries}, nil
 }
 
+// package.ps1 writes backslashes in manifests; ZIP tools also emit slash-separated names.
+func bundlePath(name string) (string, error) {
+	slashed := strings.ReplaceAll(name, `\`, "/")
+	rel, err := filepath.Localize(slashed)
+	if err != nil || strings.ContainsAny(slashed, `:<>"|?*`) {
+		return "", fmt.Errorf("an unsafe file path (%q)", name)
+	}
+	for part := range strings.SplitSeq(slashed, "/") {
+		// Win32 can discard trailing dots and spaces from a path component.
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return "", fmt.Errorf("an unsafe file path (%q)", name)
+		}
+	}
+	return rel, nil
+}
+
+// Pick the smallest rune in each EqualFold class so duplicate checks also
+// catch Unicode names with more than two case variants.
+func foldBundleRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
+}
+
 func fileSHA256(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	return readerSHA256(f)
+}
+
+func readerSHA256(r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, r); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -464,7 +521,7 @@ func cmdSetToken(args []string) error {
 	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
 		return fmt.Errorf("usage: snapmap-plus set-token <github-token>")
 	}
-	if err := selfInstall(false); err != nil { // a tester's first command -> keep a stable copy of snapmap-plus.exe
+	if _, err := selfInstall(false); err != nil { // a tester's first command -> keep a stable copy of snapmap-plus.exe
 		ui.Warn("%v", err)
 	}
 	p, err := tokenPath()
@@ -568,42 +625,83 @@ func headerFor(r ghRelease, installed string) releaseHeader {
 	}
 }
 
-// unzip extracts src into dest, guarding against zip-slip path traversal.
+// A release contains two DLLs and their manifest. Allow room for larger releases
+// while bounding both the number of filesystem entries and their combined size.
+const (
+	maxBundleEntries = 64
+	maxBundleBytes   = 256 << 20
+)
+
+func checkBundleLimits(files []*zip.File) error {
+	if len(files) > maxBundleEntries {
+		return fmt.Errorf("the bundle exceeds the limit of %d ZIP entries", maxBundleEntries)
+	}
+	remaining := uint64(maxBundleBytes)
+	for _, zf := range files {
+		if zf.UncompressedSize64 > remaining {
+			return fmt.Errorf("the extracted bundle exceeds the limit of %d MiB", maxBundleBytes>>20)
+		}
+		remaining -= zf.UncompressedSize64
+	}
+	return nil
+}
+
+// unzip extracts a downloaded release into its temporary staging directory.
 func unzip(src, dest string) error {
 	r, err := zip.OpenReader(src)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	prefix := filepath.Clean(dest) + string(os.PathSeparator)
+	if err := checkBundleLimits(r.File); err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
 	for _, zf := range r.File {
-		target := filepath.Join(dest, filepath.FromSlash(zf.Name))
-		if !strings.HasPrefix(target, prefix) {
-			return fmt.Errorf("the download contains an unsafe file path (%s) and was refused -- run the command again; if it repeats, report it", zf.Name)
+		name := zf.Name
+		if zf.FileInfo().IsDir() {
+			name = strings.TrimSuffix(strings.ReplaceAll(name, `\`, "/"), "/")
+		}
+		target, err := bundlePath(name)
+		if err != nil {
+			return fmt.Errorf("the download contains %w", err)
 		}
 		if zf.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := dir.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := dir.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
 		rc, err := zf.Open()
 		if err != nil {
 			return err
 		}
-		out, err := os.Create(target)
+		out, err := dir.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, rc)
-		out.Close()
-		rc.Close()
-		if copyErr != nil {
-			return copyErr
+		// Bound writes by the checked size, then read through EOF for the ZIP checksum.
+		_, copyErr := io.CopyN(out, rc, int64(zf.UncompressedSize64))
+		if copyErr == nil {
+			_, endErr := io.CopyN(io.Discard, rc, 1)
+			switch endErr {
+			case io.EOF:
+			case nil:
+				copyErr = fmt.Errorf("the bundle entry %q exceeds its declared size", name)
+			default:
+				copyErr = endErr
+			}
+		}
+		if err := errors.Join(copyErr, out.Close(), rc.Close()); err != nil {
+			return err
 		}
 	}
 	return nil

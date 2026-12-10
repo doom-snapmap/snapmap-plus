@@ -77,9 +77,10 @@ static int ui_prefab_grab_status(sh_prefab_grab_info *info)
 
 static int ui_module_prefab_seh(sh_module_prefab_call *call)
 {
-    if (!SH_IFACE_HAS_SLOT(g_iface, module_prefab)) return 0;
+    int failed = call->op == SH_MODULE_PREFAB_MODS_RECORD ? -1 : 0;
+    if (!SH_IFACE_HAS_SLOT(g_iface, module_prefab)) return failed;
     __try { return g_iface->vtbl->module_prefab(g_iface, call); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return failed; }
 }
 
 int ui_module_prefab_call(sh_module_prefab_call *call, std::string *out)
@@ -159,6 +160,7 @@ static int ui_recycle_file(const char *path)
 static std::string ui_prefab_view(const char *path, const std::string *text, int *source = nullptr, std::string *fileType = nullptr)
 {
     std::string tail, out;
+    const bool details = text != nullptr;
     bool is_tail = false;
     if (!text) {
         FILE *fp = ui_open(path, L"rb");
@@ -181,14 +183,19 @@ static std::string ui_prefab_view(const char *path, const std::string *text, int
     if (fileType) *fileType = sh_prefab_host::top_type_of_tail(text->data(), text->size());
     sh_module_prefab_call call;
     memset(&call, 0, sizeof call);
-    call.op = SH_MODULE_PREFAB_META_READ;
+    call.op = details ? SH_MODULE_PREFAB_META_INSPECT : SH_MODULE_PREFAB_META_READ;
     call.text = text->c_str();
     call.text_len = text->size();
     call.tail = is_tail ? 1 : 0;
     call.path = path;
     int r = ui_module_prefab_call(&call, &out);
+    if (details && r == 0 && out.empty()) {
+        /* A backend predating full inspection can still read the stored metadata. */
+        call.op = SH_MODULE_PREFAB_META_READ;
+        r = ui_module_prefab_call(&call, &out);
+    }
     if (source) *source = r;
-    return r <= 0 ? std::string() : out;
+    return r < 0 ? std::string() : out;
 }
 
 /* True when the prefab's details are in its own file (or it has none), so renaming or recycling that one
@@ -302,34 +309,18 @@ static int ui_apply_create_prefab(const std::string &name)
             return 3;
         }
     }
-    {
-        size_t before = (size_t)n;
-        n = (int)sh_prefab_block_strip_comments(&buf[0], before);
-        buf.resize((size_t)n);
-        ui_logp("create-prefab: comments removed, %lu byte(s) -> %lu",
-                    (unsigned long)before, (unsigned long)n);
-    }
-    FILE *fp = ui_open(path.c_str(), L"wb");
-    if (!fp) { ui_log("create-prefab: ABORT (the file could not be opened for writing)"); return -1; }
-    size_t wrote = fwrite(buf.data(), 1, (size_t)n, fp);
-    if (fclose(fp) != 0 || wrote != (size_t)n) {
-        DeleteFileW(ui_wpath(path.c_str()).c_str());
-        ui_logf("create-prefab: ABORT (short write: %lu byte(s) written); the partial file was removed", (unsigned long)wrote);
+    sh_module_prefab_call call = {};
+    call.op = SH_MODULE_PREFAB_MODS_RECORD;
+    call.text = buf.c_str();
+    call.text_len = buf.size();
+    call.path = path.c_str();
+    int rows = ui_module_prefab_call(&call);
+    if (rows < 0) {
+        ui_log("create-prefab: could not save the selection with its required content");
         return 6;
     }
-    ui_log("create-prefab: WROTE file ok");
-    result = 1;
-    {
-        sh_module_prefab_call call;
-        memset(&call, 0, sizeof call);
-        call.op = SH_MODULE_PREFAB_MODS_RECORD;
-        call.text = buf.c_str();
-        call.text_len = (size_t)n;
-        call.path = path.c_str();
-        int r = ui_module_prefab_call(&call);
-        ui_logf("create-prefab: mods recorded in the file's block=%lu", (unsigned long)(r > 0 ? r : 0));
-    }
-    return result;
+    ui_logf("create-prefab: saved selection with %d required content row(s)", rows);
+    return 1;
 }
 
 void ui_exec_create_prefab(const std::string &name)

@@ -10,6 +10,10 @@
 #include <string.h>
 #include <stdlib.h>
 #include "modserve.h"
+#include "decl_descendants.h"
+#include "render_reload.h"
+#include "modlibrary.h"
+#include "modregistry.h"
 #include "direct_actor.h"
 #include "direct_actor_iter.h"
 #include "script/script_api_game.h"
@@ -18,6 +22,7 @@
 #include "modbundle.h"
 #include "overrides.h"
 #include "modstock.h"
+#include "weapon_family.h"
 #include "signatures.h"
 #include "patch.h"
 #include "hook.h"
@@ -47,6 +52,7 @@
 
 /* Offsets (build 13954591): idResource +0x28 lifetime, +0x2c state (bit 0 failed/default, bit 1 unloaded);
  * sedef +0x08 name, +0x1c8 resolved entityDef; palette +0x10 entries, +0x18 count, stride 0x6f0. */
+#define ED_ACTIVE_OFF       0x09      /* editor_set_active's byte: clear during SnapMap Play */
 #define RES_LIFETIME_OFF    0x28
 #define RES_STATE_OFF       0x2c
 #define SEDEF_NAME_OFF      0x08
@@ -97,6 +103,7 @@ static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
 static const uint8_t *g_main_thread_at;
+static sh_render_system *const *g_render_system;
 static const void *g_res_head;        /* decl_resource_head: the resource list-of-lists (watermark) */
 static probe_fn g_probe_orig;
 static sig_result g_probe_sig;
@@ -148,6 +155,15 @@ static int me_on_main(void)
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     if (!id) return -1;
     return id == GetCurrentThreadId() ? 1 : 0;
+}
+
+static int me_render_reload_ready(int *batch, const char *work)
+{
+    if (*batch) return *batch > 0; /* All visitors in this pass run synchronously on the same thread. */
+    int ready = sh_render_reload_ready(batch, me_on_main(), g_render_system);
+    if (ready) me_log("render backend synchronized before %s", work);
+    else me_log("%s deferred: render synchronization unavailable", work);
+    return ready;
 }
 
 static void me_error_text(char *out, size_t cap)
@@ -360,12 +376,14 @@ static void op_refusal(void *context, char *out, size_t cap)
     if (out && cap) strncpy_s(out, cap, g_refusal, _TRUNCATE);
 }
 
+static int me_palette_entity(const unsigned char *row, const char *expected, int retain);
+
 static int op_load(void *context, const char *type, const char *name, int persist,
                    unsigned *out_state, unsigned *out_lifetime)
 {
     char before[ERROR_TEXT_MAX];
     int ok = 0;
-    (void)context;
+    int one_load = 0;
     *out_state = *out_lifetime = 0;
     g_refusal[0] = 0;
     me_error_text(before, sizeof before);
@@ -382,6 +400,9 @@ static int op_load(void *context, const char *type, const char *name, int persis
             /* DeclFind loads a name the probe admits on demand: a parse it
              * already refused is not run a second time. */
             int refused = me_refused(before, type, name);
+            *out_lifetime = lifetime;
+            *out_state = state;
+            if (!refused && persist == 1 && !sh_modserve_keepable(d)) return 0;
             /* A permanent decl: parsed here it would bind to decls this map
              * pass created at level 1 and keep them after the purge (the menu
              * collectibles' unlockModels). out_* carry the levels before. */
@@ -390,13 +411,20 @@ static int op_load(void *context, const char *type, const char *name, int persis
                 *out_lifetime = lifetime;
                 return SH_MODSERVE_LOAD_LEFT;
             }
-            if (!refused && !(state & 1)) {
+            /* Reusing a ready map-owned dependency requires no load. An in-place
+             * parse can reuse its old string buffers even in process heap 0.
+             * Re-running it would attribute those buffers to the wrong heap.
+             * A pending dependency still gets its first parse in this scope. */
+            int ready_map_dependency = persist == 2 && !(state & 3) && !sh_modserve_keepable(d);
+            if (!refused && !(state & 1) && !ready_map_dependency) {
+                if (!(state & 2) && !me_render_reload_ready(context ? (int *)context : &one_load, "plan reload")) return 0;
                 /* A new identity with no consumers takes the native source load once, at the persistent level,
                  * as timeline_tile.c does; only a step that keeps its decl joins the kept set first. */
-                *(unsigned *)(d + RES_LIFETIME_OFF) = 4;
-                if (persist) sh_modserve_kept_add(d);
+                if (lifetime != 2) *(unsigned *)(d + RES_LIFETIME_OFF) = 4;
+                if (persist && lifetime != 2) sh_modserve_kept_add(d);
                 d[RES_STATE_OFF] = (unsigned char)(state & ~2);
-                g_generic_load(decl);
+                __try { g_generic_load(decl); }
+                __finally { *(unsigned *)(d + RES_LIFETIME_OFF) = lifetime; }
                 state = d[RES_STATE_OFF];
                 refused = me_refused(before, type, name);
             }
@@ -404,12 +432,12 @@ static int op_load(void *context, const char *type, const char *name, int persis
              * everything else returns to the engine's own level (1), which the
              * next map unload purges. */
             *(unsigned *)(d + RES_LIFETIME_OFF) = lifetime;
-            if (persist) (void)sh_modserve_keep(d);
             *out_state = state;
+            if (!refused && persist && !sh_modserve_keep(d) && persist == 1) return 0;
             *out_lifetime = *(unsigned *)(d + RES_LIFETIME_OFF);
             ok = refused ? SH_MODSERVE_LOAD_REFUSED : (state & 3) == 0;
-            if (ok == 1 && !_stricmp(type, "snapEditorEntityDef") && !*(void **)(d + SEDEF_ENTITYDEF_OFF)) {
-                me_log("sedef '%s' resolved no entityDef (sedef+0x1c8 is NULL); palette admission would reject it", name);
+            if (ok == 1 && !_stricmp(type, "snapEditorEntityDef") && !me_palette_entity(d, NULL, 1)) {
+                me_log("editor row '%s' has no session-held entity definition", name);
                 ok = 0;
             }
         }
@@ -526,6 +554,9 @@ static int op_find_supplied_model(void *context, const char *name)
     return found == 1 && op_decl_found(context, "md6Def", name) == 1;
 }
 
+#define ME_LIST_TYPE  0x08
+#define ME_LIST_CLASS 0x10
+#define ME_LIST_NEXT  0x18
 #define ME_LIST_ENTRIES 0x20
 #define ME_LIST_COUNT   0x28
 #define ME_RES_NAME     0x08
@@ -692,12 +723,72 @@ int sh_modserve_engine_decl_live(const char *type, const void *obj, unsigned *st
     return found;
 }
 
+/* useableComponentDecl names a concrete subclass of propUseComponent. Use
+ * pure lookup during inspection and only parse registered sources on admission. */
+static void *me_use_component(const char *name, int retain)
+{
+    unsigned char *list = g_res_head ? *(unsigned char *const *)g_res_head : NULL;
+    for (unsigned i = 0; list && i < 4096; i++, list = *(unsigned char *const *)(list + ME_LIST_NEXT)) {
+        const char *type = *(const char *const *)(list + ME_LIST_TYPE);
+        if (!type || !sh_mb_is_use_component(type)) continue;
+        void *resource = g_pure_decl(list, name);
+        if (retain && (resource || g_source(list, name))) resource = g_decl(list, name, 0);
+        if (resource) return resource;
+    }
+    return NULL;
+}
+
+/* A row can find an already parsed actor. Neither the creation watermark nor
+ * the row's own lifetime proves that actor's text or parents survive Play. */
+static int me_palette_entity(const unsigned char *row, const char *expected, int retain)
+{
+    unsigned char *d = *(unsigned char *const *)(row + SEDEF_ENTITYDEF_OFF);
+    unsigned char *manager = me_manager("entityDef");
+    unsigned state;
+    if (!manager || !g_pure_decl || sh_modserve_engine_decl_live("entityDef", d, &state) != 1) return 0;
+    if (expected && g_pure_decl(manager, expected) != d) return 0;
+    int remaining = *(const int *)(manager + ME_LIST_COUNT);
+    while (d && remaining-- > 0) {
+        const char *parent = *(const char *const *)(d + 0x58);
+        const char *text = *(const char *const *)(d + 0x140);
+        int length = *(const int *)(d + 0x138);
+        const char *heap = sh_apply_engine_block_heap_name(d);
+        const char *text_heap = (const void *)text == d + 0x14c ? heap : sh_apply_engine_block_heap_name(text);
+        /* The entityDef manager owns pooled records. Their addresses need not
+         * start an allocator block. The constructor's lifetime and the load
+         * heap classify the record; a separately allocated string has its
+         * own allocator header. An inline string shares the record's life. */
+        int inline_text = (const void *)text == d + 0x14c;
+        if (length < 0 || !strncmp(heap, "MAP", 3) ||
+            (length && !inline_text && strncmp(text_heap, "PROCESS", 7) && strncmp(text_heap, "PERSIST", 7)) ||
+            !sh_modserve_palette_reference(d, retain)) {
+            me_log("palette entity '%s': lifetime %u, object %s, prepared text %s (%d chars)",
+                   *(const char *const *)(d + ME_RES_NAME), *(const unsigned *)(d + RES_LIFETIME_OFF),
+                   heap, text_heap, length);
+            return 0;
+        }
+        if (length) {
+            char component[1024];
+            if (sh_modregistry_decl_string(text, (size_t)length, "useableComponentDecl", component, sizeof component) &&
+                component[0]) {
+                void *prop = me_use_component(component, retain);
+                if (!sh_modserve_palette_reference(prop, retain)) {
+                    me_log("palette entity '%s': unresolved useableComponentDecl '%s'",
+                           *(const char *const *)(d + ME_RES_NAME), component);
+                    return 0;
+                }
+            }
+        }
+        if (!parent || !*parent) return 1;
+        d = g_pure_decl(manager, parent);
+        if (!d) me_log("palette entity: unresolved parent '%s'", parent);
+    }
+    return 0;
+}
+
 /* Every resource of every list (decl_resource_head; list +0x08 type, +0x10
  * class, +0x18 next, +0x20 entries, +0x28 count), copied under the resource
  * lock; the caller works on the copy after it is released. */
-#define ME_LIST_TYPE  0x08
-#define ME_LIST_CLASS 0x10
-#define ME_LIST_NEXT  0x18
 typedef struct me_held { const char *type, *cls, *name; void *obj; unsigned lifetime; unsigned char state; } me_held;
 typedef struct me_held_set { me_held *v; int n, cap, lists, ok; } me_held_set;
 
@@ -972,7 +1063,8 @@ static int me_in_play(void);
  * default stays at the engine's level and is named. */
 typedef struct me_held_load {
     me_closure keeper;
-    int loaded, reloaded, failed, faulted, skipped;
+    int render_sync;
+    int loaded, reloaded, failed, faulted, skipped, map_owned;
     char first[400], bad[300];
 } me_held_load;
 
@@ -990,6 +1082,7 @@ static int me_held_one(void *context, const char *name, void *resource)
     me_error_text(before, sizeof before);
     __try {
         unsigned char *d = (unsigned char *)resource;
+        if (d && *(const unsigned *)(d + RES_LIFETIME_OFF) == 2) { r->map_owned++; return 1; }
         if (!d) {
             list = sh_modserve_resource_list(g_res_head, SH_MODSERVE_HELD_MODEL_TYPE);
             if (!list || !g_materialize) { r->skipped++; return 1; }
@@ -1001,6 +1094,7 @@ static int me_held_one(void *context, const char *name, void *resource)
         } else {
             /* Loaded again in place: the failed, unloaded and default bits
              * cleared first, as op_load does for a new identity. */
+            if (!me_render_reload_ready(&r->render_sync, "held model reload")) { r->failed++; return 0; }
             d[RES_STATE_OFF] = (unsigned char)(d[RES_STATE_OFF] & ~7);
             g_generic_load(d);
         }
@@ -1061,7 +1155,8 @@ static int me_hold_models(const char *phase, int *raised)
     else if (r.skipped)
         me_log("%s: %d model(s) kept decls hold not loaded: the resource find-or-load is unavailable on this build; "
                "they are loaded per map", phase, r.skipped);
-    if (n > r.skipped)
+    if (r.map_owned) me_log("%s: %d model(s) constructed on the map heap left to the map", phase, r.map_owned);
+    if (n > r.skipped + r.map_owned)
         me_log("%s: %d model(s) kept decls hold loaded for the session while their bundles serve them (%d new, %d "
                "loaded again: a default or a map heap's; %d still a default, %d faulted)%s%s%s%s%s", phase,
                r.loaded + r.reloaded, r.loaded, r.reloaded, r.failed, r.faulted, r.first[0] ? ": " : "", r.first,
@@ -1165,10 +1260,13 @@ static void me_reload_ungated(const char *phase, int in_heap);
 static int me_run_plan(sh_modserve_plan *plan, const char *phase)
 {
     sh_process_heap_scope heap = { 0 };
+    sh_modserve_engine_ops ops = g_ops;
+    int render_sync = 0;
+    ops.context = &render_sync;
     int ready = -1;
     if (!sh_process_heap_enter(&g_heap, &heap)) { me_log("%s: process heap scope unavailable; nothing registered", phase); return -1; }
     g_reparse_phase = phase;
-    __try { ready = sh_modserve_plan_run(plan, &g_ops, phase); }
+    __try { ready = sh_modserve_plan_run(plan, &ops, phase); }
     __finally {
         if (!sh_process_heap_leave(&heap)) { me_log("%s: process heap scope did not balance", phase); ready = -1; }
     }
@@ -1191,7 +1289,8 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
         int n = sh_modserve_plan_split(plan, &kept, &rest);
         if (n > 0) {
             me_closure c;
-            int ra = -1, rb = 0, part = g_refresh_part, preview_scope = me_bind_blacklist_scope();
+            int ra = -1, rb = 0, part = g_refresh_part;
+            int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
             me_closure_begin(&c);
             __try {
                 if (preview_scope) t_editor_preview_pass = 1;
@@ -1376,9 +1475,12 @@ static void me_load_hook(void *res)
     if (me_on_main() != 1) { g_load_orig(res); return; }
     heap = me_heap_now();
     memset(&scope, 0, sizeof scope);
-    if (sh_modserve_kept_load_moves(res, heap)) {
+    int held = sh_modserve_kept_load_moves(res, heap);
+    int editor = g_editor && g_editor[ED_ACTIVE_OFF];
+    if (held || (g_editor_pass_done && (editor || me_in_play() == 1) &&
+                 sh_modserve_temporary_load_moves(res, heap, editor))) {
         moved = sh_process_heap_enter(&g_heap, &scope);
-        me_kept_load_note(res, moved);
+        if (held) me_kept_load_note(res, moved);
         if (moved) heap = 0;
     }
     depth = sh_modserve_attrib_enter(res, heap, &kept);
@@ -1396,7 +1498,7 @@ static void me_ensure_load(void)
     sh_modserve_stats st;
     if (g_load_orig || !g_load_sig_ok) return;
     sh_modserve_get_stats(&st);
-    if (!st.files && !sh_modserve_has_actor_rows()) return;
+    if (!g_editor_pass_done && !st.files && !sh_modserve_has_actor_rows()) return;
     tramp = sh_prepare_detour_sig(&g_load_sig, (void *)me_load_hook, LOAD_STOLEN);
     if (!tramp) {
         me_log("resource load detour refused; what kept objects load is kept only by name");
@@ -1468,24 +1570,12 @@ static void *me_clean(const sig_result *r, size_t n, const char *name)
     return NULL;
 }
 
-/* Bundle strings (strids.c) follow the published index: a table published on the main thread refreshes them at
- * once; one published elsewhere asks the main thread through the apply call slot, and when the slot is busy the
- * request stays pending for the next editor or map pass. */
-static int me_strings_main(void *context)
-{
-    (void)context;
-    return sh_strids_refresh_pending() != 0;
-}
-
+/* Main-thread resource reads, editor and map passes drain pending string updates. */
 static void me_index_changed(void)
 {
-    sh_run_on_main_fn run = NULL;
-    int result = 0;
     sh_companions_refresh();   /* the companion table follows the index at the next gate or owner spawn */
     sh_strids_request_refresh();
-    if (me_on_main() == 1) { (void)sh_strids_refresh_pending(); return; }
-    sh_apply_engine_get_run_on_main(&run);
-    if (run) (void)run(NULL, me_strings_main, NULL, 1500, &result);
+    if (me_on_main() == 1) (void)sh_strids_refresh_pending();
 }
 
 static void me_console_line(const char *line) { sh_printf("%s\n", line); }
@@ -1522,6 +1612,7 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
     sh_strids_set_language_reader(me_language);
     g_last_error = (const char *)glb_resolve(module_base, "last_error_msg", NULL);
     g_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
+    g_render_system = (sh_render_system *const *)glb_resolve(module_base, "render_system_slot", NULL);
     g_res_head = (const void *)glb_resolve(module_base, "decl_resource_head", NULL);
     g_editor = (const unsigned char *)glb_resolve(module_base, "editor_singleton", NULL);
     /* The resource lock: every list walk here and in modserve.c holds it. */
@@ -1578,11 +1669,27 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
  * (sh_modserve_each_unopened_shadow): each parsed one is loaded again as op_load does for a new identity, so the
  * load reads the bundle's bytes; an unparsed one is left for the provider. Main thread, inside process heap 0. */
 typedef struct me_reparse {
+    int render_sync;
     sh_modledger_tally tally;   /* per type, for the log (copies the type: dependents pass a stack buffer) */
     double parse_ms;
     int reparsed, through_provider, failed, faulted, pending, skipped, restored;
     int surfaces;               /* surfaces offered and left alone (sh_modserve_is_surface) */
+    const void **editor_roots;  /* parsed editor rows rebound in this batch */
+    size_t root_count, root_cap;
+    int inherited;              /* reparsing because the native parent changed */
 } me_reparse;
+
+static void me_editor_root(me_reparse *r, const void *row)
+{
+    if (r->root_count == r->root_cap) {
+        size_t cap = r->root_cap ? 2 * r->root_cap : 16;
+        const void **v = realloc(r->editor_roots, cap * sizeof *v);
+        if (!v) { r->failed++; me_log("could not retain a rebound editor declaration"); return; }
+        r->editor_roots = v;
+        r->root_cap = cap;
+    }
+    r->editor_roots[r->root_count++] = row;
+}
 
 /* Every in-place load keeps the resource's lifetime: ResourceGenericLoad's failure path reconstructs the object
  * (ResourceReconstruct, VK 0x1416c67f0) and idResource's constructor (VK 0x1416c5580) writes level 1 or 2, so a
@@ -1596,6 +1703,35 @@ static void me_load_in_place(unsigned char *d, const char *what, const char *typ
         me_log("%s: %s '%s' kept at lifetime %u (the load left %u)", what, type, name, was, left);
 }
 
+/* Reloading a held weapon can expand an omitted family to every named stock bit.
+ * A fresh declaration inherits the parent's family or starts at NONE. Preserve an
+ * explicit all-bits value and recover only the omitted field from the effective text. */
+static void me_weapon_family_after_reload(unsigned char *decl, const char *request)
+{
+    uint32_t *family = (uint32_t *)(decl + SH_WF_DECL_FAMILY_OFF);
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    if (*family != UINT16_MAX) return;
+    int served = sh_modserve_open(request, &bytes, &len);
+    if (served < 0) return;
+    if (!served) {
+        char sha[SH_MB_HASH_HEX + 1];
+        unsigned long long size;
+        if (sh_modstock_identify(request, sha, &size) != SH_MB_STOCK_OK ||
+            sh_modstock_read(request, sha, &bytes, &len) != SH_MB_STOCK_OK) return;
+    }
+    char *parent = sh_mr_weapon_family_parent((const char *)bytes, len);
+    HeapFree(GetProcessHeap(), 0, bytes);
+    if (parent) {
+        void *base = NULL;
+        unsigned state = 0;
+        if (!*parent) *family = UINT32_MAX;
+        else if (me_decl_held("weapon", parent, 0, &base, &state, NULL) == 1 && !(state & 3))
+            *family = *(const uint32_t *)((const unsigned char *)base + SH_WF_DECL_FAMILY_OFF);
+        free(parent);
+    }
+}
+
 static int me_reparse_one(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
 {
     me_reparse *r = (me_reparse *)context;
@@ -1603,7 +1739,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
     int result = 0;
     /* An unchanged surface still needs the SDK route if the engine parsed its original graph during startup. */
     int product_route = sh_overrides_enemy_route_pending(request);
-    if (request && !product_route && sh_modserve_is_surface(request)) { r->surfaces++; return 1; }
+    if (request && !r->inherited && !product_route && sh_modserve_is_surface(request)) { r->surfaces++; return 1; }
     me_error_text(before, sizeof before);
     __try {
         void *decl = NULL;
@@ -1616,7 +1752,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         /* A permanent decl served the game's own bytes: a re-parse would only
          * rebind it to decls a pass may have created at level 1, which the
          * next map unload frees under it (the menu collectibles' unlockModels). */
-        if (lifetime == 4 && !product_route && sh_modserve_is_restore(request) == 1) {
+        if (lifetime == 4 && !r->inherited && !product_route && sh_modserve_is_restore(request) == 1) {
             me_log("reparse: %s '%s' (%s) left as the game parsed it: permanent, and its bundle serves the game's own "
                    "bytes", type, name, bundle_id);
             return 1;
@@ -1636,6 +1772,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         free(model);
         {
             int refused;
+            if (!me_render_reload_ready(&r->render_sync, "decl reparse")) return 0;
             /* Its default tree follows the bytes it is parsed from: the build the open map serves. */
             sh_modtypeinfo_decl_changed(type, name);
             double started = me_now_ms();
@@ -1643,6 +1780,8 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
             r->parse_ms += me_now_ms() - started;
             state = d[RES_STATE_OFF];
             refused = me_refused(before, type, name);
+            if (!refused && !(state & 3) && !_stricmp(type, "weapon"))
+                me_weapon_family_after_reload(d, request);
             r->reparsed++;
             (void)sh_modledger_tally_add(&r->tally, type, name);
             if (sh_modserve_open_count(request) > 0) r->through_provider++;
@@ -1666,6 +1805,8 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
                 free(why);
                 why = NULL;
             }
+            if (!r->inherited && !(d[RES_STATE_OFF] & 3) && !_stricmp(type, "snapEditorEntityDef"))
+                me_editor_root(r, d);
         }
         result = 1;
     } __except (me_fault_filter(GetExceptionCode())) {
@@ -1674,6 +1815,81 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         result = 1;   /* not offered again */
     }
     return result;
+}
+
+typedef struct me_editor_tree {
+    sh_decl_parent_row *rows;
+    size_t count, cap;
+    int oom;
+    me_reparse *batch;
+} me_editor_tree;
+
+static int me_editor_list(const char *class_name, void *context)
+{
+    (void)context;
+    return class_name && !_stricmp(class_name, "idDeclSnapEditorEntity");
+}
+
+static void me_editor_collect(void *context, const char *class_name, void *resource, const char *name)
+{
+    me_editor_tree *t = context;
+    const unsigned char *d = resource;
+    (void)class_name;
+    (void)name;
+    if (t->oom || (d[RES_STATE_OFF] & 3)) return;
+    if (t->count == t->cap) {
+        size_t cap = t->cap ? 2 * t->cap : 128;
+        sh_decl_parent_row *v = realloc(t->rows, cap * sizeof *v);
+        if (!v) { t->oom = 1; return; }
+        t->rows = v;
+        t->cap = cap;
+    }
+    /* idDeclSnapEditorEntity derives from idDeclTypeInfo. Its parsed parent is at +0x58
+     * in both 13954591 renderers. The type's own Parse resolves it in the same registry. */
+    t->rows[t->count++] = (sh_decl_parent_row){d, *(const void *const *)(d + 0x58)};
+}
+
+static void me_editor_child(void *context, size_t index)
+{
+    me_editor_tree *t = context;
+    const unsigned char *d = t->rows[index].resource;
+    const char *name = *(const char *const *)(d + ME_RES_NAME);
+    char *request = sh_textf("generated/decls/snapeditorentitydef/%s.decl", name);
+    if (request) {
+        (void)me_reparse_one(t->batch, "snapEditorEntityDef", name, request, "changed editor parent");
+        free(request);
+    } else t->oom = 1;
+}
+
+/* Native Parse copies inherited properties into each row. A stock row can already be
+ * parsed before the mod index is published and never appear in that index at all. */
+static void me_editor_children(me_reparse *r, const char *phase)
+{
+    me_editor_tree tree = {0};
+    me_closure keeper;
+    int own = !g_mark_depth;
+    if (!r->root_count) return;
+    tree.batch = r;
+    int before = r->reparsed;
+    if (own) me_closure_begin(&keeper);
+    r->inherited = 1;
+    __try {
+        if (!sh_modserve_resource_each(g_res_head, me_editor_list, me_editor_collect, &tree) ||
+            tree.oom || !sh_decl_reload_descendants(tree.rows, tree.count, r->editor_roots, r->root_count,
+                                                     me_editor_child, &tree) || tree.oom) {
+            r->failed++;
+            me_log("%s: could not refresh all parsed editor descendants", phase);
+        }
+    } __finally {
+        r->inherited = 0;
+        free(tree.rows);
+        free(r->editor_roots);
+        r->editor_roots = NULL;
+        r->root_count = r->root_cap = 0;
+        if (own) me_closure_end(&keeper, phase, "editor descendants");
+    }
+    if (r->reparsed > before)
+        me_log("%s: reparsed %d held editor descendant(s) after their parents changed", phase, r->reparsed - before);
 }
 
 static int me_reparse_default(void *context, const char *request)
@@ -1702,6 +1918,7 @@ static void me_reparse_early(const char *phase, int in_heap)
         if (!strcmp(phase, "editor"))
             offered += sh_overrides_repair_defaults(me_reparse_default, &r, &r.through_provider);
         offered += sh_modserve_each_unopened_shadow(me_reparse_one, &r);
+        me_editor_children(&r, phase);
     }
     __finally {
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: early-decl re-parse heap scope did not balance", phase);
@@ -1725,6 +1942,7 @@ static void me_reparse_early(const char *phase, int in_heap)
 #define ME_RAW_SMODEL 3   /* a static model: the "model" list (idStaticModel) */
 typedef struct me_raw_name { const char *name, *request; int kind, hit, done; } me_raw_name;
 typedef struct me_raw {
+    int render_sync;
     me_raw_name *names; int n, cap;
     double load_ms;
     int reloaded, models, images, anims, failed, faulted;
@@ -1766,12 +1984,6 @@ static int me_raw_collect(void *context, const char *type, const char *name, con
         r->n++;
     }
     return 0;
-}
-
-static int me_raw_settle(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
-{
-    (void)context; (void)type; (void)name; (void)request; (void)bundle_id;
-    return 1;
 }
 
 static int me_raw_settle_done(void *context, const char *type, const char *name, const char *request,
@@ -1859,10 +2071,17 @@ static void me_raw_one(void *context, const char *list_class, void *resource, co
         __try {
             if (d[RES_STATE_OFF] & 2) return;   /* not loaded: its next load sees the live gates and bytes */
             if (kind == ME_RAW_ANIM && !me_anim_ready(r, d, &r->names[i])) return;
+            if (!me_render_reload_ready(&r->render_sync, "raw resource reload")) return;
             double start = me_now_ms();
+            /* Retry the real source even if the previous load installed MakeDefault. */
+            d[RES_STATE_OFF] &= (unsigned char)~4;
             __try { me_load_in_place(d, "reload", list_class, name); }
             __finally { r->load_ms += me_now_ms() - start; }
-            if (d[RES_STATE_OFF] & 1) r->failed++;
+            if (d[RES_STATE_OFF] & 5) {
+                r->failed++;
+                me_log("reload: %s '%s' failed or defaulted", list_class, name);
+                return;
+            }
             r->reloaded++;
             r->names[i].done = 1;
             if (r->names[i].request) (void)sh_modledger_bind(r->names[i].request, d);
@@ -1965,13 +2184,15 @@ static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_sur
         if (own) me_closure_end(&keeper, phase, "gated reload");
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: gated reload heap scope did not balance", phase);
     }
-    (void)sh_modserve_each_ungated_raw_preview(preview_surfaces ? me_raw_settle_done : me_raw_settle, &r,
-                                               preview_surfaces);
+    /* Unheld resources will load under the current gates. A failed resource still needs a successful reload. */
+    if (!preview_surfaces)
+        for (int i = 0; i < r.n; ++i) if (!r.names[i].hit) r.names[i].done = 1;
+    (void)sh_modserve_each_ungated_raw_preview(me_raw_settle_done, &r, preview_surfaces);
     if (!preview_surfaces || r.reloaded || r.failed || r.faulted)
         me_log("%s: reloaded %d model(s) and %d image(s) loaded before their bundles' requirements were live in %.1f ms "
                "(%.1f ms in native loads; %d failed, %d faulted; %d of %d not held)%s%s%s", phase, r.models, r.images,
                me_now_ms() - t0, r.load_ms, r.failed,
-               r.faulted, r.n - r.reloaded - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
+               r.faulted, r.n - r.reloaded - r.failed - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
                r.reloaded > 0 && strlen(r.first) + 40 >= sizeof r.first ? ", ..." : "");
     free(r.names);
 }
@@ -1984,7 +2205,6 @@ static void me_reload_ungated(const char *phase, int in_heap)
 /* Applies what a rescan changed (sh_modserve_each_refresh): changed or gone-shadow decls the engine holds parsed
  * are re-parsed with me_reparse_one, and changed models and images it holds loaded are reloaded in place with
  * me_raw_one. Main thread, inside process heap 0; never during Play (the next pass applies it). */
-#define ED_ACTIVE_OFF       0x09      /* editor_set_active's byte: clear during SnapMap Play */
 
 /* `sh_mods rescan` prints every refresh line to the console as well. */
 static int g_refresh_echo;
@@ -2040,10 +2260,11 @@ static int me_refresh_visit(void *context, const sh_modserve_refresh_item *it)
     if (it->kind == SH_MODSERVE_RF_DECL) {
         int before = c->decls.reparsed + c->decls.faulted;
         (void)me_reparse_one(&c->decls, it->type, it->name, it->request, it->bundle_id);
+        if (c->decls.render_sync < 0) return 0;
         if (c->decls.reparsed + c->decls.faulted == before) c->not_held++;   /* its next parse reads the current bytes */
         return 1;
     }
-    if (c->stage) return 1;
+    if (c->stage) return c->raw.render_sync >= 0;  /* Retry the batch if the renderer was unavailable. */
     /* Raw resources: the ledger says whether the bytes the engine was given under this name differ from the bytes
      * served. (Decls keep the marks alone: a child is marked for its parent's change, not its own.) */
     switch (me_ledger_decision(it)) {
@@ -2087,6 +2308,7 @@ static void me_refresh_apply_part(const char *phase, int in_heap, sh_modserve_re
             (void)sh_modserve_resource_each(g_res_head, me_raw_list_needed, me_raw_one, &c.raw);
             c.dependents = me_anim_dependents(&c.raw, &c.decls);
         }
+        me_editor_children(&c.decls, phase);
     } __finally {
         if (own) {
             double started = me_now_ms();
@@ -2152,7 +2374,7 @@ static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh
     if (g_mark_depth) { me_refresh_apply_part(phase, in_heap, out, g_refresh_part); return; }
     if (g_bound && me_on_main() == 1 && sh_modserve_refresh_editor_pending() > 0) {
         me_closure c;
-        int preview_scope = me_bind_blacklist_scope();
+        int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
         me_closure_begin(&c);
         __try {
             if (preview_scope) t_editor_preview_pass = 1;
@@ -2567,7 +2789,8 @@ static void me_keep_ref(void *context, const char *type, const char *name, const
             g_generic_load(decl);
             k->loaded++;
         }
-        if (*(unsigned *)((unsigned char *)decl + RES_LIFETIME_OFF) == 1) {
+        unsigned level = *(unsigned *)((unsigned char *)decl + RES_LIFETIME_OFF);
+        if (level == 1) {
             /* Created before the watermark (by an open map's own load, say): what its parse created is not new to
              * it and stays at the engine's level. A row names an md6Def by name only (the editor finds it at
              * entity Init, VK FUN_14123b340 / GL FUN_14123a7e0, without creating it), so it is left whole at
@@ -2594,7 +2817,11 @@ static void me_keep_ref(void *context, const char *type, const char *name, const
                 me_log("editor: %s '%s' kept for the session (editor row '%s' points at it); it was created at level 1 "
                        "before this pass, so what its parse created is kept by the names its file needs", type, name, row);
             else me_log("editor: %s '%s' kept for the session (editor row '%s' points at it)", type, name, row);
-        } else k->permanent++;
+        } else if (level == 4 && sh_modserve_keepable(decl)) k->permanent++;
+        else {
+            k->left++;
+            me_log("editor: %s '%s' has lifetime %u and cannot be kept for row '%s'", type, name, level, row);
+        }
     } __except (me_fault_filter(GetExceptionCode())) { me_log_fault("keep", type, name, before); }
 }
 
@@ -2718,6 +2945,7 @@ static void me_pass_prelude(const char *phase)
 void sh_modserve_palette_before_build(void)
 {
     int first = !InterlockedExchange(&g_editor_pass_done, 1), todo = 0;
+    if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
     g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
     InterlockedExchange(&g_palette_wanted, 0);
     me_pass_prelude("editor");
@@ -2855,7 +3083,7 @@ static void me_palette_check(void)
     static const char *const cls[] = { "none", "process heap", "persistent heap", "MAP heap", "released memory", "unknown header" };
     unsigned char *palette = (unsigned char *)sh_timeline_tile_palette();
     void *entries = NULL;
-    int count = 0, i, f, c, listed = 0, rows_bad = 0, rec_bad = 0, sorts = 0, unscoped = 0, guarded = 0;
+    int count = 0, i, f, c, listed = 0, rows_bad = 0, rec_bad = 0, targets_bad = 0, sorts = 0, unscoped = 0, guarded = 0;
     unsigned inline_n = 0, by_class[6] = { 0 };
     char why[96], line[400];
     if (!palette || !sh_read_ptr(palette + PAL_ENTRIES_OFF, &entries) || !sh_read_i32(palette + PAL_COUNT_OFF, &count) ||
@@ -2877,6 +3105,12 @@ static void me_palette_check(void)
         int row_bad = 0;
         if (sh_read_ptr(entry, &sedef) && sedef && sh_read_ptr((unsigned char *)sedef + SEDEF_NAME_OFF, &name) && name)
             sedef_name = (const char *)name;
+        if (sedef && (sh_modserve_is_mod_sedef(sedef_name) ||
+                      !_strnicmp(sedef_name, SH_DIRECT_ACTOR_ID, sizeof SH_DIRECT_ACTOR_ID - 1)) &&
+            !me_palette_entity(sedef, NULL, 0)) {
+            ++targets_bad;
+            row_bad = 1;
+        }
         for (f = 0; f < PAL_STR_FIELDS; ++f) {
             const unsigned char *s = entry + me_pal_str_off[f];
             void *data = NULL;
@@ -2922,8 +3156,8 @@ static void me_palette_check(void)
     }
     _snprintf_s(line, sizeof line, _TRUNCATE,
                 "palette check: strings: %u inline, %u process heap, %u persistent heap, %u MAP heap, %u released, %u unknown; "
-                "%d row(s) with a string or record outside the process heap (%d records)%s",
-                inline_n, by_class[1], by_class[2], by_class[3], by_class[4], by_class[5], rows_bad, rec_bad,
+                "%d unsafe row(s), %d records, %d entity definition targets%s",
+                inline_n, by_class[1], by_class[2], by_class[3], by_class[4], by_class[5], rows_bad, rec_bad, targets_bad,
                 rows_bad ? "; the next Play build would read them after the map heap is freed" : "");
     sh_printf("sh_mods %s\n", line);
     me_log("%s", line);
@@ -3043,19 +3277,20 @@ static int pal_has_actor(const char *actor)
     CRITICAL_SECTION *lock;
     __try { manager = me_manager("snapEditorEntityDef"); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     if (!manager) return 0;
+    void *wanted = NULL;
+    if (me_decl_held("entityDef", actor, 0, &wanted, NULL, NULL) != 1) return 0;
     lock = me_lock();
     __try {
         const unsigned char *const *items = *(const unsigned char *const *const *)(manager + ME_LIST_ENTRIES);
         int count = *(const int *)(manager + ME_LIST_COUNT);
         for (int i = 0; items && i < count && count <= PAL_MAX && !found; ++i) {
             const unsigned char *d = items[i], *target;
-            const char *row, *name;
+            const char *row;
             if (!d || *(const void *const *)(d + ME_RES_LIST) != manager || d[RES_STATE_OFF] & 3) continue;
             row = *(const char *const *)(d + SEDEF_NAME_OFF);
             target = *(const unsigned char *const *)(d + SEDEF_ENTITYDEF_OFF);
             if (!row || !target || !_strnicmp(row,SH_DIRECT_ACTOR_ID,sizeof(SH_DIRECT_ACTOR_ID)-1)) continue;
-            name = *(const char *const *)(target + ME_RES_NAME);
-            if (!name || _stricmp(actor, name)) continue;
+            if (target != wanted) continue;
             if (!_strnicmp(row,"mods/",5)) {
                 char *request = sh_textf("generated/decls/snapeditorentitydef/%s.decl",row);
                 found = request && sh_modserve_lookup(request, NULL);
@@ -3074,16 +3309,38 @@ static int pal_admit_actor(const char *actor, const char *row)
     unsigned state = 0, lifetime = 0;
     int loaded = 0;
     sh_process_heap_scope heap = {0};
-    me_closure kept;
+    me_closure kept = {0};
+    void *sedef = NULL;
     me_ensure_probe();
     if (!sh_process_heap_enter(&g_heap, &heap)) return 0;
-    me_closure_begin(&kept);
     __try {
         snprintf(path, sizeof path, "snapeditorentitydef/%s.decl", row);
-        if (op_source_registered(NULL, type, row) == 1 || op_register_file(NULL, type, row, path))
-            loaded = op_load(NULL, type, row, 1, &state, &lifetime) == 1;
+        if (sh_modserve_actor_enabled(row) && me_decl_held(type, row, 0, &sedef, &state, &lifetime) == 1 &&
+            lifetime == 4 && !(state & 3) && me_palette_entity(sedef, actor, 0)) loaded = 1;
+        else {
+            me_closure_begin(&kept);
+            if (op_source_registered(NULL, type, row) == 1 || op_register_file(NULL, type, row, path)) {
+                loaded = op_load(NULL, type, row, 1, &state, &lifetime) == 1 &&
+                         me_decl_held(type, row, 0, &sedef, NULL, NULL) == 1 && me_palette_entity(sedef, actor, 0);
+            }
+        }
+        if (loaded) {
+            char request[192], fx[1024];
+            size_t length = 0;
+            snprintf(request, sizeof request, "generated/decls/%s", path);
+            unsigned char *bytes = me_peek(request, &length);
+            if (!bytes) loaded = 0;
+            else {
+                if (sh_modregistry_decl_string((const char *)bytes, length, "fxDecl", fx, sizeof fx) && fx[0]) {
+                    void *list = me_manager("fx");
+                    unsigned char *effect = list ? g_decl(list, fx, 0) : NULL;
+                    loaded = sh_modserve_palette_reference(effect, 1);
+                }
+                HeapFree(GetProcessHeap(), 0, bytes);
+            }
+        }
     } __finally {
-        me_closure_end(&kept, "direct actor", "editor row references");
+        if (kept.counted) me_closure_end(&kept, "direct actor", "editor row references");
         if (!sh_process_heap_leave(&heap)) loaded = 0;
     }
     me_log("direct actor: %s editor identity for '%s'", loaded ? "registered" : "could not register", actor);
@@ -3147,19 +3404,20 @@ const void *sh_modserve_find_actor_sedef(const char *actor)
     if (!actor || !*actor) return NULL;
     __try { manager = me_manager("snapEditorEntityDef"); } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
     if (!manager) return NULL;
+    void *wanted = NULL;
+    if (me_decl_held("entityDef", actor, 0, &wanted, NULL, NULL) != 1) return NULL;
     lock = me_lock();
     __try {
         const unsigned char *const *items = *(const unsigned char *const *const *)(manager + ME_LIST_ENTRIES);
         int count = *(const int *)(manager + ME_LIST_COUNT);
         for (int i = 0; items && i < count && count <= PAL_MAX && !found_stock; ++i) {
             const unsigned char *d = items[i], *target;
-            const char *row, *name;
+            const char *row;
             if (!d || *(const void *const *)(d + ME_RES_LIST) != manager || d[RES_STATE_OFF] & 3) continue;
             row = *(const char *const *)(d + SEDEF_NAME_OFF);
             target = *(const unsigned char *const *)(d + SEDEF_ENTITYDEF_OFF);
             if (!row || !target) continue;
-            name = *(const char *const *)(target + ME_RES_NAME);
-            if (!name || _stricmp(actor, name)) continue;
+            if (target != wanted) continue;
             if (!_strnicmp(row, SH_DIRECT_ACTOR_ID, sizeof(SH_DIRECT_ACTOR_ID) - 1)) {
                 if (!found_direct && sh_modserve_actor_enabled(row)) found_direct = d;
             } else if (!_strnicmp(row, "mods/", 5)) {
@@ -3311,6 +3569,7 @@ static void me_ledger_sweep(const char *phase)
         }
         free(name);
         if (raw.anims) (void)me_anim_dependents(&raw, &decls);
+        me_editor_children(&decls, phase);
     } __finally {
         if (!sh_process_heap_leave(&heap)) me_log("%s: ledger: heap scope did not balance", phase);
     }
@@ -3344,7 +3603,11 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     if (main == 1) sh_modvt_request_sync();
     /* A map without manifest rows: nothing to do, nothing logged. */
     if (n <= 0 || !bundle_hashes) { if (main == 1) me_activated_set(NULL, 0); return 0; }
-    if (main != 1) { me_log("activation refused: not on the main thread"); return -1; }
+    if (main != 1) {
+        me_log(main < 0 ? "activation refused: main thread identity unavailable" :
+                          "activation refused: not on the main thread");
+        return -1;
+    }
     if (!g_bound) { me_log("activation refused: decl registry unavailable"); return -1; }
     return me_activate_bundles(bundle_hashes, n, "map", 1);
 }

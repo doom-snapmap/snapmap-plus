@@ -225,6 +225,18 @@ static int pm_preserve_pins(sh_modmanifest_list *list)
     return ok;
 }
 
+/* Campaign-only names are served by the installed game through the same units as a saved map. */
+static int pm_add_stock(sh_modmanifest_list *rows, const char *const *names, size_t count)
+{
+    sh_modmanifest_row stock;
+    int got = sh_modmanifest_stock_row(names, count, &stock);
+    if (got > 0) {
+        got = sh_modmanifest_list_add(rows, &stock) ? 1 : -1;
+        sh_modmanifest_row_free(&stock);
+    }
+    return got;
+}
+
 int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *out)
 {
     char **names = NULL, *engine;
@@ -242,6 +254,7 @@ int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *ou
     free(engine);
     if (failed) return -1;
     if (count) modserve_bundles_for_names_visit((const char *const *)names, count, pm_visit, &c);
+    if (!c.failed && pm_add_stock(&c.list, (const char *const *)names, count) < 0) c.failed = 1;
     sh_modmanifest_names_free(names, count);
     if (c.failed || !pm_preserve_pins(&c.list)) { sh_modmanifest_list_free(&c.list); return -1; }
     pm_names(&c.list);
@@ -276,28 +289,16 @@ static int pm_view_rows(const char *view, size_t len, sh_modmanifest_list *out, 
             return SH_PREFAB_ROWS_EARLIER;
         }
     }
-    for (i = 0; i < arr->n; i++) {
-        sh_modmanifest_row row;
-        char err[160];
-        size_t tl = 0;
-        char *text;
-        if (!arr->items[i] || arr->items[i]->type != MPJ_OBJ) {
-            if (strict) { mpj_free(root); return -1; }
-            continue;
-        }
-        text = mpj_dump(arr->items[i], &tl);
-        if (text && sh_modmanifest_parse_value(text, tl, &row, err, sizeof err)) {
-            sh_modmanifest_row *have = pm_find(out, row.salt, row.build);
-            if (!have && !sh_modmanifest_list_add(out, &row) && strict) {
-                sh_modmanifest_row_free(&row); free(text); mpj_free(root); return -1;
-            }
-            if (have) {
-                size_t k;
-                for (k = 0; k < row.name_count; k++) (void)sh_modmanifest_row_add_name(have, row.names[k]);
-            }
-            sh_modmanifest_row_free(&row);
-        } else if (strict) { free(text); mpj_free(root); return -1; }
-        free(text);
+    size_t length = 0;
+    char *array = mpj_dump(arr, &length);
+    unsigned rejected = 0;
+    sh_carrier_span span = {1, 0, length};
+    if (array) sh_modmanifest_read_member(array, &span, out, &rejected);
+    free(array);
+    if (!length || (rejected && strict)) {
+        sh_modmanifest_list_free(out);
+        mpj_free(root);
+        return -1;
     }
     mpj_free(root);
     return (int)out->count;
@@ -308,27 +309,28 @@ int sh_prefab_mods_view_rows(const char *view, size_t len, sh_modmanifest_list *
     return pm_view_rows(view, len, out, 0);
 }
 
+static mpj *pm_rows_array(const sh_modmanifest_list *rows)
+{
+    size_t len = 0;
+    char *text = sh_modmanifest_format_rows(rows, &len);
+    mpj *arr = text ? mpj_parse(text, len) : NULL;
+    free(text);
+    return arr;
+}
+
 char *sh_prefab_mods_view_set(const char *view, size_t len, const sh_modmanifest_list *rows, size_t *out_len)
 {
     static const char FRESH[] = "{\"desc\":\"\",\"tags\":[]}";
     mpj *root, *arr;
     char *out;
-    size_t i;
     if (out_len) *out_len = 0;
     if (!view || !len) { view = FRESH; len = sizeof FRESH - 1; }
     root = mpj_parse(view, len);
     if (!root || root->type != MPJ_OBJ) { mpj_free(root); return NULL; }
-    if (!rows || !rows->count) (void)mpj_drop(root, SH_PREFAB_MODS_KEY);
+    if (!rows || (!rows->count && !rows->uses)) (void)mpj_drop(root, SH_PREFAB_MODS_KEY);
     else {
-        arr = mpj_new(MPJ_ARR);
+        arr = pm_rows_array(rows);
         if (!arr) { mpj_free(root); return NULL; }
-        for (i = 0; i < rows->count; i++) {
-            size_t vl = 0;
-            char *v = sh_modmanifest_format_value(&rows->rows[i], &vl);
-            mpj *node = v ? mpj_parse(v, vl) : NULL;
-            free(v);
-            if (!node || !mpj_push(arr, node)) { mpj_free(arr); mpj_free(root); return NULL; }
-        }
         if (!mpj_set(root, SH_PREFAB_MODS_KEY, arr)) { mpj_free(root); return NULL; }
     }
     out = mpj_dump(root, out_len);
@@ -542,21 +544,6 @@ static int pm_view_own_key(const char *key)
            !strcmp(key, "description") || !strcmp(key, "format") || !strcmp(key, "summary");
 }
 
-static mpj *pm_rows_array(const sh_modmanifest_list *rows)
-{
-    mpj *arr = mpj_new(MPJ_ARR);
-    size_t i;
-    if (!arr) return NULL;
-    for (i = 0; rows && i < rows->count; i++) {
-        size_t vl = 0;
-        char *v = sh_modmanifest_format_value(&rows->rows[i], &vl);
-        mpj *node = v ? mpj_parse(v, vl) : NULL;
-        free(v);
-        if (!node || !mpj_push(arr, node)) { mpj_free(arr); return NULL; }
-    }
-    return arr;
-}
-
 /* The rows of a view as the block carries them: each one a row reads is written as the row writer gives it; an
  * entry that does not read as a row is kept as it stands. NULL when out of memory. */
 static mpj *pm_rows_current(const mpj *mods)
@@ -685,6 +672,25 @@ char *sh_prefab_mods_view_of(const char *text, size_t len, int tail, const char 
     return NULL;
 }
 
+/* Earlier format-3 prefabs omitted the campaign row. Recover only that row from the engine
+ * text. An existing pin always wins, including when the local library has since changed. */
+static int pm_missing_stock(const char *text, size_t len, sh_modmanifest_list *rows)
+{
+    size_t count, elen = 0;
+    char **names = NULL;
+    int failed = 0, result;
+    if (!sh_modmanifest_stock_bound()) return 0;
+    for (size_t i = 0; i < rows->count; i++)
+        if (sh_modmanifest_row_is_stock(&rows->rows[i])) return 0;
+    char *engine = sh_prefab_mods_strip_copy(text, len, &elen);
+    if (!engine) return -1;
+    count = sh_modmanifest_placed_names(engine, elen, &names, &failed);
+    free(engine);
+    result = failed ? -1 : pm_add_stock(rows, (const char *const *)names, count);
+    sh_modmanifest_names_free(names, count);
+    return result;
+}
+
 int sh_prefab_mods_rows_of(const char *text, size_t len, const char *path, sh_modmanifest_list *out)
 {
     size_t vlen = 0;
@@ -694,7 +700,11 @@ int sh_prefab_mods_rows_of(const char *text, size_t len, const char *path, sh_mo
     if (source == SH_PREFAB_META_EARLIER) { free(view); return SH_PREFAB_ROWS_EARLIER; }
     n = sh_prefab_mods_view_rows(view, vlen, out);
     free(view);
-    return n;
+    if (n >= 0 && pm_missing_stock(text, len, out) < 0) {
+        sh_modmanifest_list_free(out);
+        return -1;
+    }
+    return n < 0 ? n : (int)out->count;
 }
 
 char *sh_prefab_mods_embed(const char *text, size_t len, const char *view, size_t view_len,
@@ -743,11 +753,10 @@ int sh_prefab_mods_record(const char *text, size_t len, const char *path, char *
     if (!path || !path[0] || !text || !len) return -1;
     engine = sh_prefab_mods_strip_copy(text, len, &elen);
     if (!engine) return -1;
-    /* The file Create writes is plain JSON (the host removes the serializer's
-     * comments before it writes; a text that still has them loses them in the copy). */
+    /* The serialized selection and its dependencies are written together as plain JSON. */
     n = sh_prefab_mods_closure(engine, elen, &rows);
     if (n < 0) {
-        pm_logf("PREFABS: %s: the prefab's mods could not be read; the file is left as the engine wrote it", path);
+        pm_logf("PREFABS: %s: the prefab's required content could not be read", path);
         free(engine);
         return -1;
     }
@@ -779,7 +788,7 @@ char *sh_prefab_mods_module_file(const char *prefab, size_t len, const char *sum
     if (view_out) *view_out = NULL;
     n = sh_prefab_mods_closure(prefab, len, &rows);
     if (count) *count = n < 0 ? 0 : n;
-    if (n < 0) memset(&rows, 0, sizeof rows);   /* recorded as naming none, as a map's save would */
+    if (n < 0) return NULL;
     out = sh_prefab_mods_embed(prefab, len, summary, summary ? strlen(summary) : 0, &rows, out_len);
     sh_modmanifest_list_free(&rows);
     if (out && view_out) *view_out = pm_view_in(out, out_len ? *out_len : strlen(out));
@@ -1038,6 +1047,13 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
             if (!strcmp(cur.rows[c].build, p->build)) same = 1;
             else { other = 1; other_idx = c; cur_pinned = cur.rows[c].pinned; }
         }
+        if (other && !same && sh_modmanifest_row_is_stock(p)) {
+            sh_modmanifest_row joined = {0};
+            if (!sh_modmanifest_stock_union(&cur.rows[other_idx], p, &joined)) { r = -1; break; }
+            r = sh_modmanifest_list_add(&use, &joined) ? 1 : -1;
+            sh_modmanifest_row_free(&joined);
+            continue;
+        }
         if (other && !same) {
             /* one version per map: the map's version takes the prefab's objects only when it carries them all */
             int carries = 1;
@@ -1100,7 +1116,15 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
         }
         sh_cache_on_load(&use, names, n);
         if (!pm_palette(text, len, &use, all, cause)) { r = -1; goto done; }
-        for (i = 0; i < use.count && r > 0; i++) if (sh_modmanifest_current_add_row(&use.rows[i]) < 0) r = -1;
+        for (i = 0; i < use.count && r > 0; i++) {
+            const sh_modmanifest_row *row = &use.rows[i];
+            if (sh_modmanifest_row_is_stock(row)) {
+                int replaced = sh_modmanifest_current_replace_pinned(row->salt, row);
+                if (replaced < 0) r = -1;
+                if (replaced) continue;
+            }
+            if (sh_modmanifest_current_add_row(row) < 0) r = -1;
+        }
         if (r > 0) {
             (void)sh_modscope_refresh("prefab");
             pm_logf("PREFABS: %u row(s) of the prefab's own content joined the map", (unsigned)use.count);
@@ -1284,11 +1308,20 @@ int sh_prefab_mods_export(const char *prefab_path, const char *name, const char 
     x.view = view;
     x.view_len = vlen;
     x.rewrite = source != SH_PREFAB_META_BLOCK;
-    if (n <= 0) {
-        /* No block: the mods its entities and modules use. */
+    if (!n) {
+        /* An unrecorded prefab can still name a mod or campaign asset. */
+        n = sh_prefab_mods_closure(text, len, &rows);
+        if (n > 0) x.rewrite = 1;
+    } else if (n > 0) {
+        n = pm_missing_stock(text, len, &rows);
+        if (n > 0) x.rewrite = 1;
+    }
+    if (n < 0) {
+        pm_msg(msg, "Prefab %s was not exported: its required content could not be read.", nm);
         sh_modmanifest_list_free(&rows);
-        if (sh_prefab_mods_closure(text, len, &rows) < 0) memset(&rows, 0, sizeof rows);
-        if (rows.count) x.rewrite = 1;
+        free(text);
+        free(view);
+        return -1;
     }
     ok = modexport_write_prefab(nm, text, len, &rows, pm_export_text, &x, zip_utf8, &st, &cause);
     if (ok) {
@@ -1356,6 +1389,7 @@ static int pm_import_rows(void *ctx, const char *prefab, size_t len, sh_modmanif
     int n, k;
     n = sh_prefab_mods_rows_of(prefab, len, NULL, rows);
     if (n == SH_PREFAB_ROWS_EARLIER) return -2;
+    if (n < 0) return -1;
     if (c->given && *c->given && sh_prefab_mods_valid_name(*c->given)) given = sh_text(*c->given);
     if (!given && (given = pm_file_stem(c->src)) != NULL && !sh_prefab_mods_valid_name(given)) { free(given); given = NULL; }
     if (!given && !(given = sh_text("Imported prefab"))) { c->refused = PM_IMPORT_UNWRITTEN; return -1; }
@@ -1516,9 +1550,20 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
         free(view);
         return n;
     }
-    case SH_MODULE_PREFAB_META_READ: {
+    case SH_MODULE_PREFAB_META_READ:
+    case SH_MODULE_PREFAB_META_INSPECT: {
         int source = SH_PREFAB_META_NONE;
         char *view = sh_prefab_mods_view_of(call->text, call->text_len, call->tail, call->path, &source, NULL);
+        if (call->op == SH_MODULE_PREFAB_META_INSPECT && !call->tail &&
+            source != SH_PREFAB_META_EARLIER && sh_modmanifest_stock_bound()) {
+            sh_modmanifest_list rows;
+            int n = sh_prefab_mods_view_rows(view, view ? strlen(view) : 0, &rows);
+            if (n >= 0 && pm_missing_stock(call->text, call->text_len, &rows) > 0) {
+                char *with_stock = sh_prefab_mods_view_set(view, view ? strlen(view) : 0, &rows, NULL);
+                if (with_stock) { free(view); view = with_stock; }
+            }
+            sh_modmanifest_list_free(&rows);
+        }
         pm_out(call, view ? view : "");
         free(view);
         return source;
@@ -1550,6 +1595,10 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
             if (line) pm_print(line);
             free(line);
             pm_out(call, SH_PREFAB_EARLIER_TEXT);
+            return SH_PREFAB_MODS_REFUSED;
+        }
+        if (n < 0) {
+            pm_out(call, "This prefab's required content could not be read.");
             return SH_PREFAB_MODS_REFUSED;
         }
         /* Native prefab JSON can contain comments; the copy has none. Check the same entities the editor will place. */

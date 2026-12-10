@@ -1029,6 +1029,26 @@ typedef struct mc_row {
     int notice;                        /* the absent objects wait for the notice */
 } mc_row;
 
+/* A pinned stock manifest can be reproduced from the player's own archives. All row consumers use the same
+ * exact-hash rule before trying a portable archive or the store. A different unit never replaces the pin. */
+static void mc_load_row_unit(mc_unit *unit, const mc_row *row, size_t i)
+{
+    const char *hash = row->units[i];
+    sh_unit generated = {0};
+    char *why = NULL;
+    mc_unit_load(unit, hash);
+    if (unit->state != -1 || strcmp(row->salt, SH_MODMANIFEST_STOCK_SALT) || !row->roots || !row->roots[i]) return;
+    if (sh_unit_stock_for_pin(row->roots[i], hash, &generated, &why)) {
+        if (sh_cache_put_manifest(hash, generated.manifest, generated.manifest_len)) {
+            mc_unit_free(unit);
+            mc_unit_load(unit, hash);
+            mc_logf("MODS: stock: reproduced pinned %s (%s) from installed archives", row->roots[i], hash);
+        } else mc_logf("MODS: stock: could not store the reproduced manifest for %s", row->roots[i]);
+    } else mc_logf("MODS: stock: could not reproduce pin %s for %s: %s", hash, row->roots[i], why ? why : "unknown");
+    sh_unit_free(&generated);
+    free(why);
+}
+
 static mc_row *g_rows;
 static size_t g_nrows;
 
@@ -2171,6 +2191,8 @@ static int mc_safe_rel_path(const char *s)
     return 1;
 }
 
+static int mc_stock_entity(const mc_unit *u, const char *root);
+
 /* The sidecar beside a composition: what it holds. */
 static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, int complete,
                       const char *generation, const mpj *prior_shapes)
@@ -2193,7 +2215,24 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
         sh_text_append_str(&t, field);
         first = 0;
     }
-    sh_text_append_str(&t, "],\"absent\":[");
+    sh_text_append_str(&t, "]");
+    if (!strcmp(r->salt, SH_MODMANIFEST_STOCK_SALT)) {
+        sh_text_append_str(&t, ",\"stockRoots\":{");
+        first = 1;
+        for (i = 0; i < r->n; i++) {
+            int standin = units[i].state == -3 && units[i].root && !_stricmp(units[i].root, r->roots[i]) &&
+                          mc_stock_entity(&units[i], units[i].root);
+            if (!units[i].root || (units[i].state != 1 && !standin)) continue;
+            if (!first) sh_text_append_str(&t, ",");
+            mc_append_json_str(&t, units[i].hash);
+            sh_text_append_str(&t, ":{\"name\":");
+            mc_append_json_str(&t, units[i].root);
+            sh_text_append_str(&t, standin ? ",\"standin\":true}" : "}");
+            first = 0;
+        }
+        sh_text_append_str(&t, "}");
+    }
+    sh_text_append_str(&t, ",\"absent\":[");
     first = 1;
     for (i = 0; i < r->n; i++) {
         if (units[i].state == 1) continue;
@@ -2595,7 +2634,8 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     here = initial != NULL;
     had_complete = here && mpj_get(initial, "complete")->b;
     int check_modules = snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]");
-    if (here && had_complete && !check_modules) { ok = 1; goto record; }
+    stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
+    if (here && had_complete && !check_modules && !stock) { ok = 1; goto record; }
     if (here && !had_complete && mode == MC_PUBLISHED_PROBE &&
         (!(snapshot.n || snapshot.unavailable) || mc_view_has_bundle(chash, initial))) {
         if ((!snapshot.unavailable && !check_modules) || mc_side_shapes_same(initial, &snapshot)) {
@@ -2621,7 +2661,6 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         mode = MC_LOAD;
     }
 
-    stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
     {
         int reuse = preloaded_units && *preloaded_units && preloaded_n == snapshot.n &&
                     !(mode == MC_PUBLISHED_PROBE && !had_complete);
@@ -2643,11 +2682,15 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
                 strcpy_s(units[i].hash, sizeof units[i].hash, snapshot.units[i]);
                 units[i].state = -1;
             } else if (!reuse) {
-                mc_unit_load(&units[i], snapshot.units[i]);
+                mc_load_row_unit(&units[i], &snapshot, i);
             }
             if (units[i].state == 1 && !mc_product_ok(&units[i])) units[i].state = -2;
             /* A stock unit is DOOM's own files: one whose files differ on this computer stands in, the others play. */
-            if (units[i].state == 1 && stock && !mc_game_ok(&units[i])) units[i].state = -3;
+            if (units[i].state == 1 && stock) {
+                if (!units[i].kind || strcmp(units[i].kind, "stock") || !units[i].root || !*units[i].root || units[i].nfiles)
+                    units[i].state = -2;
+                else if (!mc_game_ok(&units[i])) units[i].state = -3;
+            }
             if (units[i].state == 1) { manifests[nm] = units[i].bytes; lens[nm] = units[i].len; nm++; continue; }
             complete = 0;
             units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : units[i].state == -3 ? SH_CACHE_ABSENT_GAME :
@@ -2659,7 +2702,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
      * stands in. */
     if (!snapshot.n || snapshot.unavailable) complete = 0;
     if (mode != MC_PREFAB) mc_module_marks(units, snapshot.n, snapshot.salt, snapshot.modules);
-    if (here && had_complete) { complete = ok = 1; goto record; }
+    if (here && had_complete && (complete || !stock)) { complete = ok = 1; goto record; }
     if (mode == MC_PREFAB && !complete) {
         /* A prefab is placed whole or not at all: no stand-ins. The cause is the fetch's (sh_cache_prepare_prefab). */
         for (i = 0; i < snapshot.n; i++) if (units[i].state != 1) {
@@ -2820,7 +2863,11 @@ publish:
     mc_logf("MODS: content: prepared %s.v-%s", chash, generation);
     AcquireSRWLockExclusive(&g_disk);
     current = mc_composition_info(chash);
-    if (current && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
+    /* Another writer wins. A stale stock view we just checked may be replaced with its actual state. */
+    int stale_stock = stock && had_complete && !complete && current &&
+                      mpj_get(initial, "generation") && mpj_get(initial, "generation")->type == MPJ_STR &&
+                      mpj_str_is(mpj_get(current, "generation"), mpj_get(initial, "generation")->text);
+    if (current && !stale_stock && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
         ReleaseSRWLockExclusive(&g_disk);
         mc_view_drop(chash, generation);
         viewed = 0;
@@ -3358,17 +3405,29 @@ static int mc_game_ok(const mc_unit *u)
 {
     mpj *m = mpj_parse(u->bytes, u->len);
     const mpj *game = m ? mpj_get(m, "game") : NULL;
-    int i, ok = 1;
+    int stock = u->kind && !strcmp(u->kind, "stock");
+    int i, ok = !stock || (game && game->type == MPJ_ARR && game->n > 0);
     for (i = 0; ok && game && game->type == MPJ_ARR && i < game->n; i++) {
         const mpj *p = mpj_get(game->items[i], "path"), *s = mpj_get(game->items[i], "sha256"), *src = mpj_get(game->items[i], "source");
         unsigned long long size = 0;
+        if (stock) {
+            const mpj *at = mpj_get(game->items[i], "at");
+            if (!p || p->type != MPJ_STR || !s || s->type != MPJ_STR || !mc_hex64(s->text) ||
+                !src || src->type != MPJ_STR || !at || at->type != MPJ_STR ||
+                strncmp(at->text, SH_MA_NATIVE, sizeof SH_MA_NATIVE - 1) ||
+                strcmp(at->text + sizeof SH_MA_NATIVE - 1, p->text)) { ok = 0; break; }
+        }
         if (!p || p->type != MPJ_STR || !s || s->type != MPJ_STR) continue;
         if (src && src->type == MPJ_STR && !sh_cache_pointer_checked(src->text)) continue;   /* the product's own */
         {
             char *cause = NULL;
             int v = sh_mb_stock_verify(p->text, s->text, &size, p->text, &cause);
             free(cause);
-            if (v == SH_MB_STOCK_ABSENT || v == SH_MB_STOCK_MISMATCH) ok = 0;   /* unreadable: the composition says */
+            if ((stock && v != SH_MB_STOCK_OK) || v == SH_MB_STOCK_ABSENT || v == SH_MB_STOCK_MISMATCH) {
+                if (stock) mc_logf("MODS: stock: %s in %s failed archive verification (expected %s, status %d)",
+                                   p->text, src->text, s->text, v);
+                ok = 0;
+            }
         }
     }
     mpj_free(m);
@@ -4353,7 +4412,7 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     all_units = (mc_unit *)calloc(snapshot->n, sizeof *all_units);
     if (!all_units) { code = MODNET_E_NOMEM; goto done; }
     for (i = 0; i < snapshot->n; i++) {
-        mc_unit_load(&all_units[i], snapshot->units[i]);
+        mc_load_row_unit(&all_units[i], snapshot, i);
         if (all_units[i].state != 1) ntodo++;
     }
     if (!ntodo) goto handoff;
@@ -4457,6 +4516,11 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     /* Validate every incomplete unit's manifest identically to sh_cache_fetch_unit before downloading payload bytes. */
     stock = !strcmp(snapshot->salt, SH_MODMANIFEST_STOCK_SALT);
     for (i = 0; i < snapshot->n; i++) {
+        if (stock && all_units[i].state >= 0 && (!all_units[i].kind || strcmp(all_units[i].kind, "stock") ||
+            !all_units[i].root || !*all_units[i].root || all_units[i].nfiles)) {
+            all_units[i].state = -2;
+            causes[i] = SH_CACHE_ABSENT_NEWER;
+        }
         if (causes[i] || all_units[i].state == 1) continue;
         if (all_units[i].state == -2 || (all_units[i].state >= 0 && !mc_product_ok(&all_units[i]))) {
             causes[i] = SH_CACHE_ABSENT_NEWER;
@@ -4742,7 +4806,10 @@ void sh_cache_on_load(const sh_modmanifest_list *rows, char *const *placed, size
         int built = 0;
         if (!rows->rows[i].pinned) continue;
         /* Cheap when nothing changed; a stand-in composition whose units are all here now is composed in full. */
-        enum mc_compose_mode mode = t_published_probe && rows->rows[i].unit_count ? MC_PUBLISHED_PROBE : MC_LOAD;
+        /* Stock pins can be answered entirely from DOOM on the first read, including offline launches
+         * with no native completion to resume. Third-party metadata stays on its existing worker path. */
+        enum mc_compose_mode mode = t_published_probe && rows->rows[i].unit_count && !sh_modmanifest_row_is_stock(&rows->rows[i])
+                                  ? MC_PUBLISHED_PROBE : MC_LOAD;
         if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, mode) && built) made++;
         free(why);
     }

@@ -314,6 +314,8 @@ static void install_features(const sig_result *results, size_t db)
     /* Map loading: rawmaps and the map carrier (mods, map settings) run inside
      * the DeserializeFromJson detour. */
     void *deser = sig_pointer(results, db, "DeserializeFromJson");
+    sh_ms_boot_begin();
+    sh_rawmap_set_boot_wait(sh_ms_boot_wait_for_map);
     need(sh_rawmap_swap_install(deser), "map loads cannot be intercepted",
          SH_FEATURE_RAWMAPS, SH_FEATURE_MODS, SH_FEATURE_MAP_SETTINGS);
     /* Answer "is the open map a branch?" for a swapped map, so the engine's own Save asks for
@@ -438,6 +440,8 @@ static void install_features(const sig_result *results, size_t db)
         sh_cache_set_resolver(&boot_r);
         sh_cache_set_rescan(sh_modserve_index_rescan);
         sh_modmanifest_set_content(boot_on_load);
+        sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
+        sh_modmanifest_set_stock_field(sh_mb_stock_field);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
         {

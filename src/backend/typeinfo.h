@@ -36,10 +36,8 @@ const char *sh_typeinfo_inherit_base(const char *inheritName, char *buf, size_t 
 /* Copy inherited renderModelInfo.model from resolved entityDef text. Return 1
  * on a hit. Uses read-only lookup, with no load, creation, rendering, or GPU call. */
 int sh_typeinfo_inherit_model(const char *inheritName, char *buf, size_t cap);
-/* Copy the prepared text of the entityDef `inheritName` (its inherit chain
- * merged root first) into buf. Returns its length, or 0 when the decl is not
- * found, has no text, or does not fit. */
-size_t sh_typeinfo_inherit_text(const char *inheritName, char *buf, size_t cap);
+/* Owned copy of the prepared entityDef text (its inherit chain merged root first). Free with free. */
+char *sh_typeinfo_inherit_text(const char *inheritName, size_t *length);
 
 /* Collect the live class names, borrowed from engine-owned static strings,
  * into *out (malloc'd, sized to them). Return the count, including partial
@@ -54,10 +52,8 @@ typedef struct sh_ti_record { const char *name; const char *super; } sh_ti_recor
  * if neither is available or memory runs out. */
 int sh_typeinfo_collect_records(sh_ti_record **out);
 
-/* Collect borrowed names from the loaded entityDef registry without creating
- * declarations, into *out (malloc'd). Return the count, or -1 when the manager
- * is unavailable or memory runs out. */
-int sh_typeinfo_collect_inherits(const char ***out);
+/* Snapshot loaded entityDef names without creating declarations. Free the newline-separated result with free. */
+char *sh_typeinfo_loaded_inherits(void);
 
 /* A packed name list for the interface (snapmap_plus_iface.h): each name and its NUL, then an empty name, as
  * growing owned text. put returns 0 when memory runs out; finish hands the list and count to *out and *out_count

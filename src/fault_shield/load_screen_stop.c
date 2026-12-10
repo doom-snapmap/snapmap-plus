@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "load_screen_stop.h"
+#include "recovery.h"
 #include "fault_record.h"
 #include "../backend/hook.h"
 #include "../backend/engine_globals.h"
@@ -59,6 +60,8 @@ static void sh_cancel_map_change_detour(void *common, uint8_t arg)
         g_level_load_completed((void *)g_load_screen);
     }
     g_orig_cancel(common, arg);
+    if (g_main_tid && *(const volatile uint32_t *)g_main_tid == GetCurrentThreadId())
+        recovery_map_cancelled();
 }
 
 static uintptr_t clean_address(const sig_result *results, size_t count, const char *name)

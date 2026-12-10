@@ -398,25 +398,49 @@ func TestSubscribeLinkNetworkFailure(t *testing.T) {
 }
 
 func TestURLCommandOwnership(t *testing.T) {
-	data := t.TempDir()
-	t.Setenv("LOCALAPPDATA", data)
-	ours := filepath.Join(data, "snapmap-plus", "snapmap-plus.exe")
+	r := newUpdateRig(t, "v1.0.0")
+	ours := filepath.Join(r.data, selfExeAsset)
 	if got := urlCommandExe(urlCommandFor(ours)); got != ours {
 		t.Fatalf("urlCommandExe = %q", got)
 	}
+	if !ourURLCommand(urlCommandFor(r.exe)) {
+		t.Fatal("running executable was not recognized")
+	}
+	if err := installSelfCopy(r.exe, ours); err != nil {
+		t.Fatal(err)
+	}
 	if !ourURLCommand(urlCommandFor(ours)) {
-		t.Fatal("our own command was not recognized")
+		t.Fatal("a stable copy from an older install record was not recognized")
 	}
-	if ourURLCommand(`"C:\Other\tool.exe" url "%1"`) || ourURLCommand(``) || ourURLCommand(`"unterminated`) {
-		t.Fatal("another program's command was claimed")
+	registerInstalledURLHandler(ours)
+	renamed := filepath.Join(r.data, "renamed.exe")
+	if err := installSelfCopy(r.exe, renamed); err != nil {
+		t.Fatal(err)
 	}
-	if installedExePath() != "" {
-		t.Fatal("a missing copy was registered")
+	for _, cmd := range []string{
+		urlCommandFor(filepath.Join(r.data, "other.exe")), urlCommandFor(filepath.Join(r.tmp, selfExeAsset)),
+		urlCommandFor(renamed), `"` + ours + `" install "%1"`, urlCommandFor(ours) + " --other", "", `"unterminated`,
+	} {
+		if ourURLCommand(cmd) {
+			t.Errorf("claimed foreign command %q", cmd)
+		}
 	}
-	writeF(t, ours, "exe")
-	if got := installedExePath(); !samePath(got, ours) || !filepath.IsAbs(got) {
-		t.Fatalf("installedExePath = %q", got)
+	writeF(t, r.exe, "updated installer")
+	if err := installSelfCopy(r.exe, ours); err != nil {
+		t.Fatal(err)
 	}
+	if !ourURLCommand(urlCommandFor(ours)) {
+		t.Fatal("an updated stable copy was not recognized")
+	}
+	writeF(t, ours, "replacement")
+	noteCopyVersion(ours, "v1.0.1")
+	if ourURLCommand(urlCommandFor(ours)) {
+		t.Fatal("a replacement executable was claimed from its stale ownership record")
+	}
+	savedReg := registerURLHandler
+	registerURLHandler = func(string) error { t.Fatal("registered a changed file"); return nil }
+	t.Cleanup(func() { registerURLHandler = savedReg })
+	registerInstalledURLHandler(ours)
 }
 
 func TestCmdURLSurfacesErrorsViaDialog(t *testing.T) {
@@ -530,7 +554,7 @@ func TestLocalInstallURLHandlerRegistration(t *testing.T) {
 	})
 
 	t.Run("running_from_installed_copy_registers_it", func(t *testing.T) {
-		_, doom, dist, data := setupLocal(t)
+		tmp, doom, dist, data := setupLocal(t)
 		installedExe := filepath.Join(data, selfExeAsset)
 		writeF(t, installedExe, "installed binary")
 		executablePath = func() (string, error) { return installedExe, nil }
@@ -542,6 +566,18 @@ func TestLocalInstallURLHandlerRegistration(t *testing.T) {
 		}
 		if len(registered) != 1 || !samePath(registered[0], installedExe) {
 			t.Fatalf("registered = %q, want %q", registered, installedExe)
+		}
+		running := filepath.Join(tmp, "bin", selfExeAsset)
+		writeF(t, running, "another copy of the installer")
+		executablePath = func() (string, error) { return running, nil }
+		if !ourURLCommand(urlCommandFor(installedExe)) {
+			t.Fatal("another installer could not recognize the local install's handler")
+		}
+		if err := cmdUninstall(flags{yes: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readF(t, installedExe); got != "installed binary" {
+			t.Fatalf("uninstall touched the manually placed executable: %q", got)
 		}
 	})
 }

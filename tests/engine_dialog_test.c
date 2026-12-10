@@ -60,6 +60,7 @@ static int failed;
     }                                                                           \
 } while (0)
 
+void sh_printf(const char *fmt, ...) { (void)fmt; }
 void backend_log(const char *message) { (void)message; }
 
 /* The engine's shell slot, as engine_globals.c would resolve it. */
@@ -476,6 +477,16 @@ int main(void)
         oversized[sizeof oversized - 1] = '\0';
         CHECK(sh_engine_dialog_ask(0x6Du, 1u, oversized) == 0);
         CHECK(g_add_calls == 0);
+        CHECK(sh_engine_dialog_ask(0x29, 0, oversized) > 0 && !strcmp(g_last_text, "See the console for details."));
+        reset();
+        oversized[255] = 0;
+        CHECK(sh_engine_dialog_ask(0x29, 0, oversized) > 0 && strlen(g_last_text) == 255);
+        reset();
+        oversized[221] = ' ';
+        memcpy(oversized + 222, "\xc3\xa9", 2);
+        oversized[255] = 'x'; oversized[256] = 0;
+        CHECK(sh_engine_dialog_ask(0x29, 0, oversized) > 0 && strlen(g_last_text) <= 255 &&
+              strstr(g_last_text, "... See the console for details."));
     }
 
     /* A raise that queues no descriptor must fail instead of returning a ticket. */

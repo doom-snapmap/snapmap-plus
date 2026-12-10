@@ -776,6 +776,7 @@ var modsTab = (function () {
     var where = str(f.container), why = obj(f.why);
     return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls, game: bool(f.game),
             container: has(FILE_SOURCES, where) ? where : '', inFolder: f.inFolder !== false, cause: str(f.cause),
+            modelName: typeof f.modelName === 'string' ? f.modelName : '',
             /* what a map must place for the file to travel with it, and the files that lead to it */
             why: why ? {root: str(why.root), roots: num(why.roots),
                         via: arr(why.via).map(function (p) { return str(p).replace(/\\/g, '/'); }).filter(function (p) { return p.length > 0; })} : null};
@@ -2288,6 +2289,18 @@ var modsTab = (function () {
         meta.appendChild(s);
       });
       head.appendChild(meta);
+      if (f.modelName) {
+        var model = el('label', 'ident-sub mf-hint');
+        model.appendChild(el('span', '', 'Model name'));
+        var field = el('input', '');
+        field.type = 'text';
+        field.readOnly = true;
+        field.value = f.modelName;
+        field.title = 'Use this name in renderModelInfo.model';
+        field.addEventListener('focus', function () { field.select(); });
+        model.appendChild(field);
+        head.appendChild(model);
+      }
       /* The view is read-only: Open in editor hands a safe text or asset file of the folder to the system's editor. */
       if (f.inFolder && canOpenInEditor(f.path)) {
         var ed = el('button', 'btn mf-open', 'Open in editor');
@@ -2459,7 +2472,7 @@ var modsTab = (function () {
       syncScriptPoll();
       if (contentDue && windowVisible && sl.visible) askContent();
       /* The page's other parts that read the mods (the Entities tab's script labels, the Settings modal's Mods page). */
-      if (env.changed) env.changed();
+      if (env.changed) env.changed(model.gen);
       storageChanged();
     }
     function onResult(d) {

@@ -357,6 +357,9 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
 #define SH_MODULE_PREFAB_PLACE_MODULE 14
 /* Schedule a background cache sweep after prefab files were deleted (any thread). */
 #define SH_MODULE_PREFAB_SWEEP        15
+/* META_READ for the selected prefab's full text. Its view includes any recoverable campaign units,
+ * including when the file has no block. The return value still identifies the on-disk source. */
+#define SH_MODULE_PREFAB_META_INSPECT 16
 typedef struct sh_module_prefab_call {
     int         op;
     const char *path;        /* SAVE, MODS_RECORD, META_WRITE, EXPORT: prefab file; IMPORT: prefabs folder */
@@ -516,6 +519,8 @@ typedef int (*sh_settings_fn)(struct sh_iface *self, sh_settings_call *call);
  * frontend takes from a Windows Save or Folder dialog the player answered. */
 #define SH_ASSETS_EXPORT        4   /* one asset: action = format, args {"path","variant"?} */
 #define SH_ASSETS_EXPORT_FOLDER 5   /* a folder slice: name = prefix, action = "converted"|"raw", args {"dir","start","count"} */
+#define SH_ASSETS_EXPORT_TRACKED        6   /* same requests, with sh_assets_progress_call storage */
+#define SH_ASSETS_EXPORT_FOLDER_TRACKED 7
 typedef struct sh_assets_call {
     int         op;      /* SH_ASSETS_* */
     int         kind;    /* DECL_TEXT, INSPECT, EXPORT*: the listed kind and source flag */
@@ -525,6 +530,14 @@ typedef struct sh_assets_call {
     const char *args;    /* INSPECT, EXPORT*: one JSON object, or NULL for {} */
     char       *out;     /* owned interface text, see above */
 } sh_assets_call;
+enum sh_export_phase { SH_EXPORT_ASSETS, SH_EXPORT_MATERIALS, SH_EXPORT_WRITING };
+/* Optional synchronous notifications on the export worker. Only the tracked ops read this tail. */
+typedef void (*sh_export_progress_fn)(void *user, enum sh_export_phase phase, unsigned done, unsigned total);
+typedef struct sh_assets_progress_call {
+    sh_assets_call base;
+    sh_export_progress_fn notify;
+    void *user;
+} sh_assets_progress_call;
 typedef int (*sh_assets_fn)(struct sh_iface *self, sh_assets_call *call);
 
 /* The preview model (*out_model, owned, with SH_PREFAB_DEFAULT_MODEL) and renderModelInfo.scale for an entityDef

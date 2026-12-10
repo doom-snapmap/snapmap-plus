@@ -58,7 +58,8 @@ static int ui_mods_slot(sh_mods_call *call, std::string *out = nullptr)
 static int ui_mods_main_call(void *ctx)
 {
     UiModsMain *m = (UiModsMain *)ctx;
-    m->rc = ui_mods_slot_seh(&m->call);
+    /* The main-thread dispatcher owns fault reporting and heap cleanup. */
+    m->rc = SH_IFACE_HAS_SLOT(g_iface, mods) ? g_iface->vtbl->mods(g_iface, &m->call) : 0;
     return 1;
 }
 

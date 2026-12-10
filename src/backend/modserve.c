@@ -75,6 +75,18 @@ int sh_modserve_lookup(const char *request, sh_modserve_hit *out)
     return r;
 }
 
+int sh_modserve_replaces_resource(const char *request)
+{
+    const ms_file *f;
+    size_t len;
+    int replaced;
+    sh_modserve_read_begin();
+    f = ms_lookup_file(NULL, request);
+    replaced = f && (!f->is_restore || ms_body_of(f, &len) != NULL);
+    sh_modserve_read_end();
+    return replaced;
+}
+
 int sh_modserve_lookup_indexed(const char *request, sh_modserve_hit *out)
 {
     int r;
@@ -82,6 +94,75 @@ int sh_modserve_lookup_indexed(const char *request, sh_modserve_hit *out)
     r = ms_lookup_hit(request, out, 0);
     InterlockedDecrement(&g_readers);
     return r;
+}
+
+/* A held declaration can outlive its provider. Only the selected build's real entityDef is editable.
+ * Cached compositions participate when their map selects them. */
+static const ms_file *ms_editable_inherit(const ms_index *x, int winner, int require_listed)
+{
+    const ms_file *f;
+    const ms_bundle *b;
+    int pick;
+    if (winner < 0 || !x->files[winner].served || (pick = ms_scoped(x, winner)) < 0) return NULL;
+    f = &x->files[pick];
+    b = &x->bundles[f->bundle];
+    if (!b->admitted || f->withdrawn || f->actor_standin || !ms_is_type(f->ptype, "entityDef") ||
+        !f->pname || _strnicmp(f->pname, "mods/", 5)) return NULL;
+    if (b->rank < 0 && (!b->root_build || (require_listed && sh_modserve_scope_enabled()))) return NULL;
+    return f;
+}
+
+sh_dt *sh_modserve_inherit_decl(const char *name)
+{
+    const ms_index *x;
+    const ms_file *f;
+    sh_dt *tree = NULL;
+    if (!name || _strnicmp(name, "mods/", 5)) return NULL;
+    sh_modserve_read_begin();
+    x = g_index;
+    f = x ? ms_editable_inherit(x, ms_provider(x, "entityDef", name), 0) : NULL;
+    if (f) {
+        size_t len = 0;
+        unsigned char *owned = NULL;
+        const unsigned char *bytes = ms_body_of(f, &len);
+        if (!bytes) bytes = owned = ms_file_raw(f, &len);
+        if (bytes) tree = sh_dt_parse((const char *)bytes, len, NULL, 0);
+        if (owned) HeapFree(GetProcessHeap(), 0, owned);
+    }
+    sh_modserve_read_end();
+    return tree;
+}
+
+int sh_modserve_inherit_available(const char *name, int require_listed)
+{
+    const ms_index *x;
+    int ok;
+    if (!name || _strnicmp(name, "mods/", 5)) return 1;
+    sh_modserve_read_begin();
+    x = g_index;
+    ok = x && ms_editable_inherit(x, ms_provider(x, "entityDef", name), require_listed) != NULL;
+    sh_modserve_read_end();
+    return ok;
+}
+
+char *sh_modserve_mod_inherits(void)
+{
+    const ms_index *x;
+    ms_text names = {0};
+    sh_modserve_read_begin();
+    x = g_index;
+    for (int i = 0; x && i < x->nfiles && !names.oom; ++i) {
+        const ms_file *f = &x->files[i];
+        if (!ms_is_type(f->ptype, "entityDef")) continue;
+        const ms_file *provider = ms_editable_inherit(x, i, 0);
+        if (provider) {
+            ms_text_put(&names, provider->pname, strlen(provider->pname));
+            ms_text_put(&names, "\n", 1);
+        }
+    }
+    sh_modserve_read_end();
+    if (names.oom) { free(names.p); return NULL; }
+    return names.p;
 }
 
 /* The bytes of one indexed file (process heap), or NULL: a stock pointer's installed bytes, else the file at
@@ -514,7 +595,8 @@ int sh_modserve_actor_enabled(const char *id)
     int enabled;
     if (!id || _strnicmp(id, SH_DIRECT_ACTOR_ID, sizeof(SH_DIRECT_ACTOR_ID) - 1)) return 0;
     AcquireSRWLockShared(&g_actor_lock);
-    enabled = ms_actor_id(id, 0) != NULL;
+    const ms_actor_row *row = ms_actor_id(id, 0);
+    enabled = row && row->ready;
     ReleaseSRWLockShared(&g_actor_lock);
     return enabled;
 }
@@ -907,17 +989,20 @@ static int ms_actor_apply(ms_actor_row *list, int (*covered)(const char *), int 
     old = g_actor_rows;
     for (ms_actor_row *r = old; r; r = r->next) {
         ms_actor_row *newer = ms_actor_find(list, r->actor);
-        if (newer && newer->active) newer->ready = r->active && r->ready;
-        else if (r->active) changed = 1;
+        if (newer && newer->active && r->ready && !strcmp(r->text, newer->text)) newer->ready = 1;
+        else if (r->ready) changed = 1;
     }
     g_actor_rows = list;
     InterlockedExchange(&g_actor_count, active);
     InterlockedExchange(&g_actor_preview, preview);
     ReleaseSRWLockExclusive(&g_actor_lock);
     ms_actor_free(old);
-    for (ms_actor_row *r = list; r; r = r->next) if (r->active && !r->ready) {
-        r->ready = admit(r->actor, r->row) == 1;
-        if (r->ready) changed = 1;
+    for (ms_actor_row *r = list; r; r = r->next) if (r->active) {
+        int ready = admit(r->actor, r->row) == 1;
+        AcquireSRWLockExclusive(&g_actor_lock);
+        if (r->ready != ready) changed = 1;
+        r->ready = ready;
+        ReleaseSRWLockExclusive(&g_actor_lock);
     }
     return changed;
 }
@@ -1526,13 +1611,34 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
         sh_modserve_read_end();
         return SH_MODSERVE_ROW_MISSING;
     }
+    /* A stock root may be resident. Its unit proves which name and archive pointers were composed. */
+    if (sh_modmanifest_row_is_stock(row)) {
+        const ms_bundle *b = &x->bundles[declared];
+        for (k = 0; k < row->unit_count; k++) {
+            for (i = 0; i < b->nstock_roots; i++)
+                if (!strcmp(row->units[k], b->stock_roots[i].unit) &&
+                    !_stricmp(row->roots[k], b->stock_roots[i].name) &&
+                    (!b->stock_roots[i].standin || !strcmp(what, "map"))) break;
+            if (i == b->nstock_roots) break;
+        }
+        if (!row->pinned || !row->unit_count || k != row->unit_count) {
+            ms_set_cause(cause, "The campaign files for %s could not be prepared for this %s.",
+                         k < row->unit_count ? row->roots[k] : "this content", what);
+            sh_modserve_read_end();
+            return SH_MODSERVE_ROW_INCOMPLETE;
+        }
+    }
     for (k = 0; k < row->name_count; ++k) {
         char *lower;
         int found;
         if (!row->names || !row->names[k] || !row->names[k][0]) continue;
         if (!(lower = _strdup(row->names[k]))) { absent++; continue; }
         ms_lower(lower);
-        found = ms_bundle_carries(x, declared, lower) || ms_row_name_resolves(x, lower);
+        if (sh_modmanifest_row_is_stock(row)) {
+            size_t at = 0;
+            while (at < row->unit_count && _stricmp(lower, row->roots[at])) at++;
+            found = at < row->unit_count;
+        } else found = ms_bundle_carries(x, declared, lower) || ms_row_name_resolves(x, lower);
         free(lower);
         if (found) continue;
         if (absent < 3) {
@@ -1563,6 +1669,25 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
 int sh_modserve_row_served(const sh_modmanifest_row *row, char **cause)
 {
     return sh_modserve_row_served_for(row, "map", cause);
+}
+
+int sh_modserve_paste_ready(const sh_modmanifest_list *rows, const char *const *names, size_t count)
+{
+    for (size_t i = 0; rows && i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        for (size_t j = 0; j < row->name_count; j++) {
+            for (size_t k = 0; k < count; k++) {
+                if (!_stricmp(row->names[j], names[k])) {
+                    sh_modmanifest_row placed = *row;
+                    placed.names = &row->names[j];
+                    placed.name_count = 1;
+                    if (sh_modserve_row_served_for(&placed, "placement", NULL) != SH_MODSERVE_ROW_SERVED) return 0;
+                    break;
+                }
+            }
+        }
+    }
+    return 1;
 }
 
 /* A served file, as the open map serves its path: the build the map declares
@@ -2025,10 +2150,8 @@ int sh_modserve_each_ungated_raw_preview(sh_modserve_unopened_fn fn, void *conte
             continue;
         is_img = !_stricmp(f->ptype, "image");
         eff = ms_scoped(x, i);
-        if (eff < 0) {
-            if (!preview_surfaces || !ms_surface(f)) continue;
-            eff = i;
-        }
+        /* A reload reads through the same scoped provider as the original load. */
+        if (eff < 0) continue;
         ef = (ms_file *)&x->files[eff];
         if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0)) continue;
         if (preview_surfaces && ms_surface(ef))

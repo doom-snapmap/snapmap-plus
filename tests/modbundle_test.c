@@ -89,7 +89,9 @@ static void test_names(void)
     char cause[256];
     CHECK(HO(cause, sh_mb_check_request("generated/decls/entitydef/mods/a/b.decl", HO_P(0))));
     CHECK(HO(cause, sh_mb_check_request("maps/my room/a.bmodel", HO_P(0))));
+    CHECK(HO(cause, sh_mb_check_request("native/generated/decls/material/models/mapobjects/prop/hell/soulcube_[mesh_(2)].decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("generated/../x.decl", HO_P(0))) && strstr(cause, "traversal"));
+    CHECK(HO(cause, sh_mb_check_request("generated/decls/unlockable/challenges/pvp/can't_fight_the_power_challenge.decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("./x.decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("/x.decl", HO_P(0))) && strstr(cause, "absolute"));
     /* A non-ASCII file name: the file and its character, in words (plain_reason.h). */
@@ -163,6 +165,9 @@ static void test_editor_time(void)
     CHECK(HOS(key, sh_mb_model_key("models/foo/bar.ase")) && !strcmp(key, "cooked/model/models/foo/bar.bmodel"));
     CHECK(HOS(key, sh_mb_model_key("cooked/model/models/foo/bar.bmodel")) &&
           !strcmp(key, "cooked/model/models/foo/bar.bmodel"));
+    CHECK(HOS(key, sh_mb_model_key("Mods/" SALT "/Models/Crate.BMODEL")) &&
+          !strcmp(key, "cooked/model/mods/" SALT "/models/crate.bmodel"));
+    CHECK(HOS(key, sh_mb_model_key("maps/modules/example.bmodel")) && !strcmp(key, "maps/modules/example.bmodel"));
     CHECK(!HOS(key, sh_mb_model_key("md6/monsters/imp/imp.md6")));
     CHECK(!HOS(key, sh_mb_model_key("snapmaps/props/thing")));
     CHECK(!HOS(key, sh_mb_model_key("")));
@@ -254,6 +259,23 @@ static void test_need_requests(void)
        "cooked/model/md6/mods/local.hell_guard/characters/monsters/talisman_guard/base/assets/collision/killfront_chest_punches.bmodel",
        "generated/model/md6/mods/local.hell_guard/characters/monsters/talisman_guard/base/assets/collision/killfront_chest_punches.bmodel");
     nr("model", "maps/modules/x/y.bmodel", 1, "maps/modules/x/y.bmodel", NULL);
+    nr("model", "mods/" SALT "/red-crate.lwo", 2, "cooked/model/mods/" SALT "/red_crate.bmodel",
+       "cooked/model/mods/" SALT "/red-crate.bmodel");
+    nr("model", "cooked/model/mods/" SALT "/models/crate.bmodel", 1, "cooked/model/mods/" SALT "/models/crate.bmodel", NULL);
+    nr("cm", "mods/" SALT "/models/crate.bmodel", 1, "generated/cm/mods/" SALT "/models/crate.bcm", NULL);
+    nr("cm", "cooked/model/mods/" SALT "/models/crate.bmodel", 1, "generated/cm/mods/" SALT "/models/crate.bcm", NULL);
+    nr("cm", "maps/modules/x/y.bmodel", 1, "maps/modules/x/y.bcm", NULL);
+    {
+        const char *name = "mods/" SALT "/models/crate.bmodel";
+        const char *mesh = "cooked/model/mods/" SALT "/models/crate.bmodel";
+        char *keys[2] = {0};
+        int n = sh_mb_model_keys(name, keys, 2);
+        CHECK((n > 0 && !strcmp(keys[0], mesh)) || (n > 1 && !strcmp(keys[1], mesh)));
+        sh_mb_requests_free(keys, n);
+        n = sh_mb_need_requests("model", name, keys, 2);
+        CHECK((n > 0 && !strcmp(keys[0], mesh)) || (n > 1 && !strcmp(keys[1], mesh)));
+        sh_mb_requests_free(keys, n);
+    }
     nr("md6Def", "mods/alexrimp/imp_copy.md6", 1, "generated/decls/md6def/mods/alexrimp/imp_copy.md6.decl", NULL);
     nr("renderProg", "skinvmtr", 1, "generated/decls/renderprog/skinvmtr.decl", NULL);
     nr("material", "maps/game/sp/intro/intro/mega.decl", 1, "maps/game/sp/intro/intro/mega.decl", NULL);
@@ -286,6 +308,12 @@ static void test_scan(void)
     /* A stock parent is not a need. */
     sh_mb_scan_needs("entityDef", (const unsigned char *)"{ inherit = \"ai/demon/imp\"; }", 29, collect, got);
     CHECK(got[0] == 0);
+    {
+        const char *rig = "{ init { inherit \"k/parent.md6\" mesh \"k/child.md6mesh\" }"
+                          " other { inherit \"k/ignored.md6\" } }";
+        sh_mb_scan_needs("md6Def", (const unsigned char *)rig, strlen(rig), collect, got);
+        CHECK(!strcmp(got, "md6Def=k/parent.md6;baseModel=k/child.md6mesh;"));
+    }
     got[0] = 0;
     sh_mb_scan_needs("material", (const unsigned char *)mat, strlen(mat), collect, got);
     CHECK(!strcmp(got, "image=mods/a/d.tga;image=mods/a/n.tga;renderProg=skinvmtr;image=mods/a/m.tga;"));
@@ -301,6 +329,16 @@ static void test_scan(void)
         CHECK(sh_mb_need_requests("lightatlas", "mods/a/project.tga", &file, 1) == 1 &&
               file && !strcmp(file, "generated/lightatlas/mods/a/project.bimage"));
         free(file);
+    }
+    {
+        const char *decal = "{ decalDiffuseMap \"fullScaleBias decals/sign.tga\"\n"
+                            "decalBumpMap decals/sign_n.tga\ndecalSpecularMap \"textures/shared.tga\" }";
+        got[0] = 0;
+        sh_mb_scan_needs("material", (const unsigned char *)decal, strlen(decal), collect, got);
+        CHECK(!strcmp(got, "decalatlas=fullScaleBias decals/sign.tga;decalatlas=decals/sign_n.tga;"
+                           "decalatlas=textures/shared.tga;"));
+        nr("decalatlas", "fullScaleBias decals/sign.tga", 1, "generated/decalatlas/fullscalebias_decals/sign.bimage", NULL);
+        nr("decalatlas", "textures/shared.tga$bc7", 1, "generated/decalatlas/textures/shared.tga$bc7.bimage", NULL);
     }
     /* a material writing layerparms unquoted is a need all the same */
     {
@@ -417,6 +455,7 @@ static const char *const STOCK[] = {
     "cooked/anim/md6/characters/monsters/imp/base/motion/combat/idle.bmd6anim",
     "generated/decls/entitydef/monster/imp.decl",
     "generated/decls/md6def/monster/imp.md6.decl",
+    "generated/decls/md6def/player/mp/tp_body_mp.md6.decl",
     "generated/decls/weapon/weapon/zion/player/sp/pistol.decl",
     "generated/decls/weapon/weapon/zion/player/sp/chainsaw.decl",
     "generated/decls/animweb/player/fp_hands_mp.decl",
@@ -586,6 +625,30 @@ static void test_fixture(const char *fixture, const char *tmp, int write_golden)
     sh_mb_free(&b);
 }
 
+typedef struct manifest_reader {
+    const char *folder;
+    const char *expected;
+    HANDLE started;
+    volatile LONG stop;
+    int failed;
+} manifest_reader;
+
+/* A Mods-tab read can observe the unbuilt folder or the committed build. */
+static DWORD WINAPI read_during_first_build(void *arg)
+{
+    manifest_reader *r = (manifest_reader *)arg;
+    do {
+        sh_mb_bundle b;
+        int loaded = sh_mb_load_folder(r->folder, &b);
+        if (loaded ? strcmp(b.hash, r->expected) != 0 : strcmp(sh_mb_first_cause(&b), "not built yet") != 0)
+            r->failed = 1;
+        sh_mb_free(&b);
+        SetEvent(r->started);
+        Sleep(1);
+    } while (!InterlockedCompareExchange(&r->stop, 0, 0));
+    return 0;
+}
+
 /* "built" is the first successful build of the salt in the folder; a failed
  * build writes only format, salt, rules, built, tree and cause, and serves
  * nothing until fixed; the block records the tree hash. */
@@ -604,7 +667,15 @@ static void test_built_and_failed(const char *fixture, const char *tmp)
     CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
     strcpy_s(hash1, sizeof hash1, b.hash);
     built1 = b.built;
+    manifest_reader reader = {folder, hash1, CreateEventW(NULL, TRUE, FALSE, NULL), 0, 0};
+    HANDLE thread = reader.started ? CreateThread(NULL, 0, read_during_first_build, &reader, 0, NULL) : NULL;
+    CHECK(thread && WaitForSingleObject(reader.started, 10000) == WAIT_OBJECT_0);
     CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    InterlockedExchange(&reader.stop, 1);
+    if (thread) { WaitForSingleObject(thread, INFINITE); CloseHandle(thread); }
+    if (reader.started) CloseHandle(reader.started);
+    CHECK(!reader.failed && sh_mb_load_folder(folder, &again) && !strcmp(again.hash, hash1));
+    sh_mb_free(&again);
     sh_mb_free(&b);
     CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash1) && b.built == built1 && !strcmp(b.prev_hash, hash1));
     sh_mb_free(&b);
@@ -1982,6 +2053,49 @@ static void test_native_and_spelled(const char *tmp)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_pickup_references(const char *tmp)
+{
+    static const sh_mb_stock_ops ops = { NULL, fake_match, fake_identify, fake_verify, fake_read, fake_container_snap };
+    char folder[MAX_PATH];
+    snprintf(folder, sizeof folder, "%s\\pickup", tmp);
+    mt_write(folder, "mod.json", "{\"name\":\"Pickup\"}");
+    mt_write(folder, "decls\\weapon\\inventory\\own.decl", "{ edit = {} }");
+    mt_write(folder, "decls\\propitem\\pickup\\item.decl", "{ edit = { inventoryDecl = \"decls/weapon/inventory/own\"; } }");
+    mt_write(folder, "entities\\prop.decl", "{ class = \"idProp2\"; }");
+    mt_write(folder, "entities\\placed.decl", "{ inherit = \"entities/prop\"; edit = { useableComponentDecl = \"pickup/item\";"
+             " renderModelInfo = { model = \"monster/imp.md6\"; } } }");
+    mt_write(folder, "editor\\tiles.json", "{\"tiles\":{\"weapons/test\":{\"entity\":\"entities/placed\","
+             "\"template\":\"editor/templates/placed.decl\"}}}");
+    mt_write(folder, "decls\\snapeditorentitydef\\pickup_base.decl", "{ edit = { propertySheets = { num = 1; item[0] = {"
+             " properties = { num = 3; item[0] = { path = \"filter\"; } item[1] = { path = \"lootData.lootStyle\"; }"
+             " item[2] = { path = \"useableComponentDecl\"; } } } } } }");
+    mt_write(folder, "editor\\templates\\placed.decl", "{ inherit = \"decls/snapeditorentitydef/pickup_base\";"
+             " edit = { renderInfo = { alternateRenderModelPath = \"renderModelToUse\"; }"
+             " propertySheets = { item[0] = { properties = { "
+             "num = 4; item[3] = { inspector = \"missing_picker\"; } } } } } }");
+    sh_mb_set_stock_ops(&ops);
+    sh_mb_bundle b;
+    int built = sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b);
+    if (!built) fprintf(stderr, "pickup fixture: %s\n", sh_mb_first_cause(&b));
+    CHECK(built);
+    CHECK(has_warning(&b, "missing_picker"));
+    CHECK(has_warning(&b, "placed prop's renderModelInfo.model"));
+    CHECK(has_warning(&b, "omits the spawner property filter"));
+    CHECK(has_warning(&b, "stores the spawner property lootData.lootStyle at lootStyle"));
+    CHECK(!has_warning(&b, "omits the spawner property useableComponentDecl"));
+    const sh_mb_file *entity = find_file(&b, "generated/decls/entitydef/mods/" SALT "/placed.decl");
+    const sh_mb_file *prop = find_file(&b, "generated/decls/propitem/mods/" SALT "/pickup/item.decl");
+    CHECK(entity && has_need(entity, "propItem", "mods/" SALT "/pickup/item"));
+    CHECK(prop && has_need(prop, "weapon", "mods/" SALT "/inventory/own"));
+    sh_mb_free(&b);
+    mt_write(folder, "editor\\templates\\placed.decl", "{ inherit = \"decls/snapeditorentitydef/pickup_base\"; edit = {} }");
+    CHECK(sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b));
+    CHECK(has_warning(&b, "omits the spawner property filter"));
+    CHECK(has_warning(&b, "stores the spawner property lootData.lootStyle at lootStyle"));
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+}
+
 static void cache_path(const char *folder, char *out, size_t cap)
 {
     _snprintf_s(out, cap, _TRUNCATE, "%s\\.build\\files.cache", folder);
@@ -2760,6 +2874,7 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     static const char megafoliage_decl[] =
         "{\r\n\tstageprogram\t\"outsideUniqueTransFoliage\"\r\n\ttransmap\t\"maps/intro/foliage.tga\"\r\n}\r\n";
     static const unsigned char foliage_img[] = "FOLIAGE-BIMAGE-BYTES";
+    static const char foliage_prog[] = "{\r\n parms { $foliagetint }\r\n // $commentOnly\r\n}";
     unsigned char world_bmodel[16384], local_bmodel[16384];
     unsigned char prog_vk[2048], prog_gl[2048], prog_vs[64], prog_fs[64];
     unsigned char perm_vk[2048], perm_gl[2048], perm_vs[64], perm_fs[64];
@@ -2779,8 +2894,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     char folder[MAX_PATH];
 
     g_wm_count = 0;
-    prog_vk_n = rp_bin(prog_vk, RP_DECL, 0, 0xB68800ADu);
-    prog_gl_n = rp_bin(prog_gl, RP_DECL, 0, 0xB68800ADu);
+    prog_vk_n = rp_bin(prog_vk, foliage_prog, 0, 0xB68800ADu);
+    prog_gl_n = rp_bin(prog_gl, foliage_prog, 0, 0xB68800ADu);
     prog_vs_n = rp_spv(prog_vs, RP_VS, 4, 0, 0);
     prog_fs_n = rp_spv(prog_fs, RP_FS, 4, 0, 0);
     perm_vk_n = rp_bin(perm_vk, RP_PERM, 0, 0xB68800ADu);
@@ -2807,7 +2922,9 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     wm_add_entry("maps/game/sp/intro/intro/megafoliagetrans.decl", megafoliage_decl, sizeof megafoliage_decl - 1,
                  "gameresources");
     wm_add_entry("generated/image/maps/intro/foliage.bimage", foliage_img, sizeof foliage_img - 1, "gameresources");
-    wm_add_entry("generated/decls/renderprog/outsideuniquetransfoliage.decl", RP_DECL, strlen(RP_DECL),
+    wm_add_entry("generated/decls/renderparm/foliagetint.decl", "{ Vec4 }", 8, "gameresources");
+    wm_add_entry("generated/decls/renderparm/commentonly.decl", "{ Vec4 }", 8, "gameresources");
+    wm_add_entry("generated/decls/renderprog/outsideuniquetransfoliage.decl", foliage_prog, sizeof foliage_prog - 1,
                  "gameresources");
     wm_add_entry("generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin", prog_vk, prog_vk_n,
                  "gameresources");
@@ -2829,7 +2946,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
      *    materials, and pulls in Campaign renderProg outsideUniqueTransFoliage + all Vulkan/OpenGL binaries. */
     CHECK(sh_mb_stock_closure("maps/game/sp/intro/intro/_combo/_world.bmodel", &ptrs, &pcount, &why));
     if (why) fprintf(stderr, "  world stock_closure failed: %s\n", why);
-    CHECK(pcount == 15);
+    CHECK(pcount == 16);
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/renderparm/foliagetint.decl"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/_combo/_world.bmodel"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/mega.decl"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/megatrans.decl"));
@@ -2905,7 +3023,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
         CHECK(f && !f->is_decl && !f->stock && f->shadowed && f->cls == SH_MB_CLASS_REPLACE && !f->edited &&
               !strcmp(f->ptype, "material"));
 
-        CHECK(find_file(&b, "generated/decls/renderprog/outsideuniquetransfoliage.decl") != NULL);
+        f = find_file(&b, "generated/decls/renderprog/outsideuniquetransfoliage.decl");
+        CHECK(f && has_need(f, "renderParm", "foliagetint") && !has_need(f, "renderParm", "commentOnly"));
         CHECK(find_file(&b, "generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin") != NULL);
         CHECK(find_file(&b, perm_vspv_req) != NULL);
         sh_mb_free(&b);
@@ -3156,6 +3275,24 @@ static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
         wm_add_entry("cooked/anim/md6/monsters/pain/twitch/additive/gut.bmd6anim",
                      stub_bin, sizeof stub_bin - 1, "gameresources");
 
+        wm_add_entry("generated/decls/entitydef/coop/pickup/test_native.decl",
+                     camp_demon, sizeof camp_demon - 1, "snap_gameresources");
+        CHECK(sh_mb_stock_closure("coop/pickup/test_native", &ptrs, &pcount, &why));
+        CHECK(!pcount && !ptrs && !why);
+
+        /* Native trigger editorVars use a material from gameresources. Selecting the material as an asset
+         * still needs it, while placing the ordinary trigger needs no campaign unit. */
+        static const char trigger_def[] = "{\n editorVars { material = \"textures/common/trigger\"; }\n}\n";
+        static const char trigger_mat[] = "generated/decls/material/textures/common/trigger.decl";
+        wm_add_entry("generated/decls/entitydef/snapmaps/triggers/box/box.decl",
+                     trigger_def, sizeof trigger_def - 1, "snap_gameresources");
+        wm_add_entry(trigger_mat, "{}", 2, "gameresources");
+        CHECK(sh_mb_stock_closure("snapmaps/triggers/box/box", &ptrs, &pcount, &why));
+        CHECK(!pcount && !ptrs && !why);
+        CHECK(sh_mb_stock_closure("textures/common/trigger", &ptrs, &pcount, &why));
+        CHECK(pcount == 1 && stock_ptrs_have(ptrs, pcount, trigger_mat) && !why);
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+
         CHECK(sh_mb_stock_closure("ai/demon/shared_boss", &ptrs, &pcount, &why));
         CHECK(pcount == 2 &&
               stock_ptrs_have(ptrs, pcount, "generated/decls/entitydef/ai/demon/shared_boss.decl") &&
@@ -3241,6 +3378,7 @@ int main(int argc, char **argv)
     test_refusals(full, tmp);
     test_classes(full, tmp);
     test_native_and_spelled(tmp);
+    test_pickup_references(tmp);
     test_rekey();
     test_registries(full, tmp);
     test_rumble(full, tmp);

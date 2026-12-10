@@ -30,6 +30,8 @@
 #include "../src/backend/modnet.h"
 #include "../src/common/snapmap_plus_iface.h"
 #include "mod_test_util.h"
+#include "mod_stock_fixture.h"
+#include "../src/backend/modstock.h"
 
 /* The slot's answer (owned interface text) into the test's buffer, whole or the test ends. */
 static int pm_slot(sh_module_prefab_call *call, char *out, size_t cap)
@@ -577,11 +579,10 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         CHECK(!strcmp(block_of(text, len), "{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[]}"));
         CHECK(sh_prefab_mods_rows_of(text, len, NULL, &rows) == 0);
         free(text);
-        /* A text that is not JSON is left as the engine wrote it. */
-        CHECK(put_file(p2, "{\"entities\":["));
+        /* An invalid replacement preserves the previous complete file. */
         CHECK(sh_prefab_mods_record("{\"entities\":[", 13, p2, NULL) == -1);
         text = slurp(p2, &len);
-        CHECK(text && !strcmp(text, "{\"entities\":["));
+        CHECK(text && strstr(block_of(text, len), "\"mods\":[]"));
         free(text);
         DeleteFileA(p2);
     }
@@ -2415,6 +2416,162 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
     free(zip_door);
 }
 
+static void campaign_content(const char *tmp, const char *lib, const char *store)
+{
+    static const char model[] = "models/mapobjects/exterior/dish.lwo";
+    static const char binary[] = "cooked/model/models/mapobjects/exterior/dish.bmodel";
+    static const unsigned char mesh[] = "fixture mesh";
+    static const char shared[] = "snap/relay";
+    static const char material[] = "generated/decls/material/snap/relay.decl";
+    static const entry game[] = {{binary, mesh, sizeof mesh, 0, 0}, {material, "{}", 2, 0, 0}};
+    static const entry snap[] = {{"generated/decls/material/snap/standard.decl", mesh, sizeof mesh, 0, 0},
+                                 {"generated/decls/entitydef/snap/relay.decl", "{}", 2, 0, 0}};
+    static const char room[] =
+        "{\"~type\":\"idSnapMap\",\"instances\":[],\"entities\":["
+        "{\"entityDef\":{\"inherit\":\"snapmaps/unknown\",\"state\":{\"edit\":{\"renderModelInfo\":{"
+        "\"model\":\"models/mapobjects/exterior/dish.lwo\"}}}}},"
+        "{\"entityDef\":{\"inherit\":\"mods/testdoor/door\"}}]}";
+    char install[MAX_PATH * 2], path[MAX_PATH * 2], zip[MAX_PATH * 2], imported[MAX_PATH * 2];
+    char *file, *view = NULL, *status, *msg = NULL, *name = NULL;
+    char unit[65] = "";
+    sh_modmanifest_list rows = {0};
+    size_t len = 0, missing = 0;
+    int count = 0;
+    _snprintf_s(install, sizeof install, _TRUNCATE, "%s\\retail", tmp);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Relay.json", lib);
+    _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\Relay.zip", tmp);
+    _snprintf_s(imported, sizeof imported, _TRUNCATE, "%s\\relay-imports", tmp);
+    write_container(install, "gameresources", game, sizeof game / sizeof *game);
+    write_container(install, "snap_gameresources", snap, sizeof snap / sizeof *snap);
+    sh_modstock_set_install(install);
+    sh_modstock_register();
+    sh_modmanifest_set_stock_field(sh_mb_stock_field);
+    sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
+    use_store(store);
+    {
+        /* The same logical name identifies a native placement and an explicitly selected campaign material. */
+        const char *cases[] = {"{\"inherit\":\"snap/relay\"}",
+            "{\"inherit\":\"snap/relay\",\"edit\":{\"customMaterial\":\"snap/relay\"}}",
+            "{\"inherit\":\"snap/relay\",\"edit\":{\"customMaterial\":\"generated/decls/material/snap/relay.decl\"}}"};
+        for (int i = 0; i < 3; i++) {
+            sh_modmanifest_row row = {0};
+            char **names = NULL;
+            int failed = 0;
+            size_t n = sh_modmanifest_placed_names(cases[i], strlen(cases[i]), &names, &failed);
+            CHECK(!failed && n == (i ? 2 : 1));
+            CHECK(sh_modmanifest_stock_row((const char *const *)names, n, &row) == (i != 0));
+            if (i) CHECK(row.unit_count == 1 && !strcmp(row.roots[0], material));
+            else CHECK(n && !strcmp(names[0], shared));
+            sh_modmanifest_names_free(names, n);
+            sh_modmanifest_row_free(&row);
+        }
+    }
+    {
+        sh_module_prefab_call call = {0};
+        char out[4096];
+        call.text = room;
+        call.text_len = sizeof room - 1;
+        call.op = SH_MODULE_PREFAB_META_READ;
+        CHECK(pm_slot(&call, out, sizeof out) == SH_PREFAB_META_NONE && !out[0]);
+        call.op = SH_MODULE_PREFAB_META_INSPECT;
+        CHECK(pm_slot(&call, out, sizeof out) == SH_PREFAB_META_NONE && strstr(out, "stock-content"));
+    }
+    file = sh_prefab_mods_module_file(room, strlen(room), "{}", &len, &view, &count);
+    CHECK(file && count == 2 && strstr(file, "\"uses\":[\"stock-content\"]") && !strstr(file, SH_MODMANIFEST_STOCK_SALT));
+    CHECK(view && sh_prefab_mods_view_rows(view, strlen(view), &rows) == 2);
+    CHECK(rows.count == 2 && sh_modmanifest_row_is_stock(&rows.rows[1]) &&
+          rows.rows[1].pinned && rows.rows[1].unit_count == 1 && !strcmp(rows.rows[1].roots[0], model));
+    if (rows.count == 2 && rows.rows[1].unit_count) strcpy_s(unit, sizeof unit, rows.rows[1].units[0]);
+    status = sh_prefab_mods_status_json(&rows, &missing);
+    CHECK(status && !missing && strstr(status, "\"id\":\"DOOM campaign content\""));
+    free(status);
+    size_t mlen;
+    char *manifest = sh_cache_manifest(unit, &mlen);
+    CHECK(manifest && strstr(manifest, binary) && strstr(manifest, "\"files\":[]") && strstr(manifest, "\"source\":\"gameresources\""));
+    free(manifest);
+    sh_modmanifest_list_free(&rows);
+    free(view); free(file);
+
+    /* A local save carries only the stock-content use. The exported snapshot pins the actual unit. */
+    {
+        const char *local = "{\"~type\":\"idSnapMap\",\"entities\":[{\"inherit\":\"snapmaps/unknown\","
+            "\"edit\":{\"model\":\"models/mapobjects/exterior/dish.lwo\"}}],"
+            "\"snapmap-plus\":{\"mods\":[{\"mod\":\"snapmap-plus\",\"uses\":[\"stock-content\"]}]}}";
+        modexport_stats st = {0};
+        unsigned rejected = 0;
+        CHECK(modexport_write(local, strlen(local), zip, &st, &msg));
+        CHECK(st.bundles == 1 && st.bundles_installed == 1 && !st.files);
+        free(msg); msg = NULL;
+        file = modexport_read(zip, &len, &st, &msg);
+        CHECK(file && sh_modmanifest_read(file, len, &rows, &rejected) == 0 && !rejected);
+        CHECK(rows.count == 1 && rows.rows[0].unit_count == 1 && !strcmp(rows.rows[0].units[0], unit));
+        sh_modmanifest_list_free(&rows);
+        free(msg); msg = NULL;
+        free(file);
+    }
+
+    /* A pre-fix prefab that already has a mod row gets its missing campaign unit on export. */
+    static const char old_view[] = "{\"mods\":[{\"mod\":\"testdoor\",\"local\":true,\"roots\":[\"mods/testdoor/door\"]}]}";
+    file = sh_prefab_mods_embed(room, strlen(room), old_view, sizeof old_view - 1, NULL, &len);
+    CHECK(file && sh_prefab_mods_write_file(path, file, len));
+    free(file);
+    CHECK(sh_prefab_mods_export(path, "Relay", zip, &msg) == 1);
+    free(msg); msg = NULL;
+    CHECK(zip_count(zip, "units/") == 2 && zip_count(zip, "files/") == 1);
+    CHECK(sh_prefab_mods_import(zip, imported, &name, &msg) == 1);
+    free(msg); free(name);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Relay.json", imported);
+    file = slurp(path, &len);
+    CHECK(file && sh_prefab_mods_rows_of(file, len, path, &rows) == 2);
+    CHECK(rows.count == 2 && rows.rows[0].pinned && rows.rows[1].unit_count == 1 &&
+          !strcmp(rows.rows[1].units[0], unit));
+    if (rows.count == 2 && rows.rows[1].pinned) {
+        /* Both spellings resolve to the same mesh. A map already using the cooked
+         * spelling keeps its pin while the prefab adds the authored spelling's unit. */
+        const char *map_names[] = {binary};
+        sh_modmanifest_row existing = {0};
+        sh_modmanifest_list incoming = {0}, current = {0};
+        CHECK(sh_modmanifest_stock_row(map_names, 1, &existing) == 1);
+        sh_modmanifest_prepare_load("{}", 2);
+        CHECK(sh_modmanifest_current_add_row(&existing) == 1);
+        CHECK(sh_modmanifest_list_add(&incoming, &rows.rows[1]));
+        sh_cache_set_rescan(sh_modserve_index_rescan);
+        sh_prefab_mods_bind(&PM_OPS_NO_PINNED);
+        CHECK(sh_prefab_mods_resolve_main(room, sizeof room - 1, &incoming, "Relay", NULL, &msg) == SH_PREFAB_MODS_PLACE);
+        free(msg); msg = NULL;
+        sh_cache_stock_ready(&incoming);
+        CHECK(sh_modserve_index_rescan() >= 0);
+        CHECK(sh_modserve_row_served_for(&incoming.rows[0], "map", NULL) == SH_MODSERVE_ROW_SERVED);
+        {
+            sh_modmanifest_row wrong = incoming.rows[0];
+            char *other_root = "snap/other";
+            char *other_hash = existing.units[0];
+            wrong.roots = &other_root;
+            CHECK(sh_modserve_row_served_for(&wrong, "map", NULL) == SH_MODSERVE_ROW_INCOMPLETE);
+            wrong.roots = incoming.rows[0].roots;
+            wrong.units = &other_hash;
+            CHECK(sh_modserve_row_served_for(&wrong, "prefab", NULL) == SH_MODSERVE_ROW_INCOMPLETE);
+        }
+        CHECK(sh_modmanifest_current(&current) == 1 && current.count == 1 && current.rows[0].unit_count == 2);
+        if (current.count == 1 && current.rows[0].unit_count == 2) {
+            CHECK(!strcmp(current.rows[0].roots[0], binary) && !strcmp(current.rows[0].units[0], existing.units[0]));
+            CHECK(!strcmp(current.rows[0].roots[1], model) && !strcmp(current.rows[0].units[1], unit));
+        }
+        sh_modmanifest_list_free(&current);
+        sh_modmanifest_row_free(&existing);
+        sh_modmanifest_list_free(&incoming);
+        sh_modmanifest_prepare_load("{}", 2);
+        sh_cache_set_rescan(NULL);
+        sh_prefab_mods_bind(&PM_OPS);
+    }
+    sh_modmanifest_list_free(&rows);
+    free(file);
+    sh_modmanifest_set_stock_field(NULL);
+    sh_modmanifest_set_stock(NULL, NULL);
+    sh_mb_set_stock_ops(NULL);
+    sh_modstock_reset();
+}
+
 static void pinned_row_provides_and_conflict(void)
 {
     static const char PINNED_MODULE[] =
@@ -2477,6 +2634,7 @@ int main(int argc, char **argv)
     published_map_follows_rebuild(tmp, storeA);
     rebuilt_folder_unit_is_here(tmp, storeA);
     copy_a_demon_whose_binary_spells(tmp, storeA);
+    campaign_content(tmp, libA, storeA);
 
     sh_cache_set_mods_root(NULL);
     sh_ms_set_root(NULL);

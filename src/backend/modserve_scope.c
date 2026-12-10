@@ -474,8 +474,12 @@ static int ms_sv_class(const ms_file *f)
 static int ms_sv_allows(const ms_index *x, int file)
 {
     const ms_file *f = &x->files[file];
+    const ms_bundle *b = &x->bundles[f->bundle];
+    LONG sv = InterlockedCompareExchange((volatile LONG *)&b->sv, 0, 0);
     if (InterlockedCompareExchange((volatile LONG *)&f->view_off, 0, 0)) return 0;   /* outside its row's Play view */
-    return (InterlockedCompareExchange((volatile LONG *)&x->bundles[f->bundle].sv, 0, 0) & ms_sv_class(f)) != 0;
+    if ((sv & MS_SV_NEW) && f->is_restore && b->inert &&
+        x->files[f->alt_of >= 0 ? f->alt_of : file].editor_dependency) return 1;
+    return (sv & ms_sv_class(f)) != 0;
 }
 
 /* Apply the views to the listing (g_scope_lock held, the bundles' ranks set): a declared root build with a view
@@ -595,6 +599,8 @@ typedef struct ms_reg_memo {
     unsigned standin[32];                 /* per spawn-type bit assigned to a ported demon: the stock bits it stands in for */
     int nsingles;
     sh_mr_single *singles;
+    sh_mr_weapon_filter *weapon_filters;
+    int nweapon_filters;
     int npins;                            /* the types it gave, to pin on a save (sh_modserve_spawn_pins) */
     const char **pin_salt, **pin_slot;
     struct ms_reg_memo *next;
@@ -679,19 +685,22 @@ int sh_modserve_scope_set_rules(const char *const *salts, const char *const *rul
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockExclusive(&g_scope_lock);
-    ms_scope_rules_clear();
-    g_scope_rules_set = 1;
-    if (n > 0 && (g_scope_rules = (ms_scope_rules *)calloc((size_t)n, sizeof *g_scope_rules)) != NULL)
-        for (i = 0; salts && rules && i < n; ++i) {
-            ms_scope_rules *r = &g_scope_rules[g_scope_nrules];
-            if (!salts[i] || !rules[i] || !rules[i][0] || strlen(salts[i]) >= sizeof r->salt) continue;
-            strcpy_s(r->salt, sizeof r->salt, salts[i]);
-            if (!(r->rules = _strdup(rules[i]))) continue;
-            g_scope_nrules++;
-        }
-    if (recompute && x) changed = ms_scope_compute(x, 1);
-    ReleaseSRWLockExclusive(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        ms_scope_rules_clear();
+        g_scope_rules_set = 1;
+        if (n > 0 && (g_scope_rules = (ms_scope_rules *)calloc((size_t)n, sizeof *g_scope_rules)) != NULL)
+            for (i = 0; salts && rules && i < n; ++i) {
+                ms_scope_rules *r = &g_scope_rules[g_scope_nrules];
+                if (!salts[i] || !rules[i] || !rules[i][0] || strlen(salts[i]) >= sizeof r->salt) continue;
+                strcpy_s(r->salt, sizeof r->salt, salts[i]);
+                if (!(r->rules = _strdup(rules[i]))) continue;
+                g_scope_nrules++;
+            }
+        if (recompute && x) changed = ms_scope_compute(x, 1);
+    } __finally {
+        ReleaseSRWLockExclusive(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return changed;
 }
 
@@ -886,11 +895,18 @@ static int ms_registry_grown_weapons(ms_index *x)
             if (!wep_name[0]) continue;
 
             wf = ms_bundle_find_decl(x, b, "weapon", wep_name);
-            if (!wf || (!wf->served && wf->alt_of < 0)) continue;
-            for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wf->pname);
+            if (!wf) {
+                char *request = NULL, sha[SH_MB_HASH_HEX + 1];
+                unsigned long long size;
+                if (!sh_mb_need_requests("weapon", wep_name, &request, 1)) continue;
+                int shipped = sh_mb_stock_identify(request, sha, &size) == SH_MB_STOCK_OK;
+                free(request);
+                if (!shipped) continue;
+            }
+            for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wep_name);
             if (held) continue;
 
-            if ((wt = ms_reg_text(wf, &wlen)) != NULL) {
+            if (wf && (wt = ms_reg_text(wf, &wlen)) != NULL) {
                 if (!disp[0]) (void)sh_modregistry_decl_string(wt, wlen, "displayName", disp, sizeof disp);
                 if (!desc[0]) (void)sh_modregistry_decl_string(wt, wlen, "description", desc, sizeof desc);
                 if (!ent_pinata[0]) {
@@ -903,12 +919,12 @@ static int ms_registry_grown_weapons(ms_index *x)
             }
             if (!ent_pinata[0]) strncpy_s(ent_pinata, sizeof ent_pinata, ent_static, _TRUNCATE);
             if (!ms_grow((void **)&list, &cap, n + 1, sizeof *list)) { free(list); return 0; }
-            list[n].weapon = wf->pname;
-            list[n].display_name = disp[0] ? ms_strdup(x, disp) : wf->pname;
+            list[n].weapon = wf ? wf->pname : ms_strdup(x, wep_name);
+            list[n].display_name = disp[0] ? ms_strdup(x, disp) : list[n].weapon;
             list[n].description = desc[0] ? ms_strdup(x, desc) : "";
             list[n].entity_static = ms_strdup(x, ent_static);
             list[n].entity_pinata = ms_strdup(x, ent_pinata);
-            if (!list[n].display_name || !list[n].description || !list[n].entity_static || !list[n].entity_pinata) {
+            if (!list[n].weapon || !list[n].display_name || !list[n].description || !list[n].entity_static || !list[n].entity_pinata) {
                 free(list);
                 return 0;
             }
@@ -945,9 +961,12 @@ static int ms_registry_files(ms_index *x)
         if (b->edits)
             (void)sh_dt_edits_files(b->edits, b->edits_len, ms_req_list_add, &l);
         if (ms_bundle_has_hands_subwebs(b)) any_hs = 1;
-        for (k = b->first_file; !any_wpn && k < b->first_file + b->file_count; ++k) {
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
             if (f->served && !f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) any_wpn = 1;
+            if (!b->place && f->is_shadow && !f->is_restore &&
+                ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))
+                ms_req_list_add(&l, f->request, NULL);
         }
     }
     if (any_hs) {
@@ -1050,8 +1069,8 @@ static void ms_registry_relevant(ms_index *x)
         b->reg_relevant = b->edits != NULL || ms_bundle_has_hands_subwebs(b);
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
-            if (!f->edit && !f->is_shadow &&
-                (ms_is_type(f->ptype, "weapon") || ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
+            if (!f->is_restore && ((!f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) ||
+                ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
                 b->has_weapon_decls = 1;
                 x->has_weapon_decls = 1;
                 b->reg_relevant = 1;
@@ -1188,11 +1207,13 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         /* A shadow at a registry's name: its diff against the game's text is its edits (declared bundles only). The
          * file is a whole copy the build did not derive edits from, so its scope is the file's: a map rule's file the
          * map does not turn on is withdrawn by the row's rule view and never reaches here. */
-        for (k = b->first_file; declared && k < b->first_file + b->file_count; ++k) {
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
-            int q;
-            if (!f->served || f->edit || !f->registry_of) continue;
-            q = f->registry_of - 1 - x->reg_first;
+            int inspector = f->is_shadow && ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity");
+            int provider = inspector && f->alt_of >= 0 ? f->alt_of : k;
+            if (inspector ? (!grow || b->place || f->is_restore) : !declared) continue;
+            if (!x->files[provider].served || f->edit || !x->files[provider].registry_of) continue;
+            int q = x->files[provider].registry_of - 1 - x->reg_first;
             if (q < 0 || q >= x->reg_count || !tg[q].text) continue;
             {
                 size_t len = 0;
@@ -1234,7 +1255,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 derived[i] = both;
             } else free(both);
         }
-        if (declared && derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
+        if (derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
         if (want_decls || b->has_weapon_decls) {
             decls[i] = (sh_mr_decl *)calloc((size_t)(b->file_count ? b->file_count : 1), sizeof **decls);
             if (!decls[i]) goto done;
@@ -1273,6 +1294,19 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
     memset(m, 0, sizeof *m);
     m->sig = sig;
     m->nsources = n;
+    if (r.nweapon_filters) {
+        m->weapon_filters = ms_alloc(x, (size_t)r.nweapon_filters * sizeof *m->weapon_filters);
+        if (!m->weapon_filters) { m = NULL; goto done; }
+        for (i = 0; i < r.nweapon_filters; i++) {
+            sh_mr_weapon_filter *copy = &m->weapon_filters[i];
+            *copy = r.weapon_filters[i];
+            size_t bytes = (size_t)copy->count * sizeof *copy->families;
+            copy->families = ms_alloc(x, bytes);
+            if (!copy->families) { m = NULL; goto done; }
+            memcpy(copy->families, r.weapon_filters[i].families, bytes);
+        }
+        m->nweapon_filters = r.nweapon_filters;
+    }
     for (i = 0; i < r.nentries; ++i) {
         unsigned bit = r.entries[i].bit;
         int b;
@@ -1484,6 +1518,17 @@ static void ms_spawn_type_members(void)
     else ms_log("registry: spawnAIType_t takes no member for ported demons' types (it holds them already, or its record is not writable)");
 }
 
+int sh_modserve_weapon_filter_contains(unsigned handle, unsigned family)
+{
+    unsigned index = handle - SH_MR_WPN_FILTER_TAG;
+    InterlockedIncrement(&g_readers);
+    ms_index *x = g_index;
+    const ms_reg_memo *m = x ? (const ms_reg_memo *)InterlockedCompareExchangePointer((PVOID volatile *)&x->reg_cur, NULL, NULL) : NULL;
+    int match = m && index < (unsigned)m->nweapon_filters && sh_mr_weapon_filter_contains(&m->weapon_filters[index], family);
+    InterlockedDecrement(&g_readers);
+    return match;
+}
+
 char *sh_modserve_shared_actor(const char *encounter)
 {
     char *actor = NULL;
@@ -1512,13 +1557,16 @@ int sh_modserve_spawn_pins(void (*fn)(void *context, const char *salt, const cha
     const ms_reg_memo *m;
     int i, n = 0;
     AcquireSRWLockShared(&g_build_lock);
-    x = g_index;
-    m = x ? x->reg_cur : NULL;
-    for (i = 0; m && i < m->npins; ++i) {
-        if (fn) fn(context, m->pin_salt[i], m->pin_slot[i]);
-        n++;
+    __try {
+        x = g_index;
+        m = x ? x->reg_cur : NULL;
+        for (i = 0; m && i < m->npins; ++i) {
+            if (fn) fn(context, m->pin_salt[i], m->pin_slot[i]);
+            n++;
+        }
+    } __finally {
+        ReleaseSRWLockShared(&g_build_lock);
     }
-    ReleaseSRWLockShared(&g_build_lock);
     return n;
 }
 
@@ -1532,7 +1580,7 @@ static int ms_registry_compute(ms_index *x, int on)
     int n = 0, i;
     /* The pickers grow in the editor only: in Play (the editor's, or a launched map) no undeclared mod serves, so
      * a list naming its encounters would name decls nothing serves; the game's lists serve there. */
-    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
+    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
                                                              InterlockedCompareExchange(&g_scope_play, 0, 0));
     uint64_t sig = (1469598103934665603ull ^ x->refusal_revision) * 1099511628211ull ^ (uint64_t)grow;
     if (!x->reg_count && !x->has_weapon_decls) {
@@ -1666,9 +1714,8 @@ int ms_scope_compute(ms_index *x, int mark)
             for (k = 0; k < x->nbundles && !inert; ++k)
                 if (k != i && rank[k] >= 0 && rank[i] < 0 && !strcmp(x->bundles[k].id, b->id)) {
                     inert = 1;
-                    /* In the editor, the root build of a salt the map names by units (its composition) serves
-                     * the names the units do not carry, so the Toybox shows the local version's objects; the
-                     * units win on every path they carry. */
+                    /* Local Toybox entries also need the stock files their units did not bring.
+                     * The declared composition still wins on every request it carries. */
                     overlay = !play && b->root_build && x->bundles[k].place &&
                               !strcmp(x->bundles[k].place, SH_MODSERVE_CONTENT);
                 }
@@ -1939,21 +1986,24 @@ int sh_modserve_editor_preferences_changed(void)
     int changed = 0;
     AcquireSRWLockExclusive(&g_build_lock);
     AcquireSRWLockExclusive(&g_scope_lock);
-    ms_index *x = g_index;
-    for (int i = 0; x && i < x->nlayouts; i++) {
-        ms_layout_row *row = &x->layouts[i];
-        if (!row->nsheets) continue;
-        uint64_t key = sh_editor_sheets_preferences_key(row->sheets, row->nsheets);
-        if (key == row->preferences) continue;
-        row->preferences = key;
-        changed += ml_select_row(x, row, g_scope_on != 0, g_scope_open && g_scope_play, 1);
+    __try {
+        ms_index *x = g_index;
+        for (int i = 0; x && i < x->nlayouts; i++) {
+            ms_layout_row *row = &x->layouts[i];
+            if (!row->nsheets) continue;
+            uint64_t key = sh_editor_sheets_preferences_key(row->sheets, row->nsheets);
+            if (key == row->preferences) continue;
+            row->preferences = key;
+            changed += ml_select_row(x, row, g_scope_on != 0, g_scope_open && g_scope_play, 1);
+        }
+        if (changed) {
+            if (x->diff.changed_rows < changed) x->diff.changed_rows = changed;
+            InterlockedExchange(&x->expanded, 0);
+        }
+    } __finally {
+        ReleaseSRWLockExclusive(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
     }
-    if (changed) {
-        if (x->diff.changed_rows < changed) x->diff.changed_rows = changed;
-        InterlockedExchange(&x->expanded, 0);
-    }
-    ReleaseSRWLockExclusive(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
     return changed;
 }
 
@@ -1979,9 +2029,12 @@ void sh_modserve_scope_enable(int on)
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockShared(&g_scope_lock);
-    (void)ms_scope_compute(x, 1);
-    ReleaseSRWLockShared(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        (void)ms_scope_compute(x, 1);
+    } __finally {
+        ReleaseSRWLockShared(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
 }
 
 int sh_modserve_scope_enabled(void) { return InterlockedCompareExchange(&g_scope_on, 0, 0) != 0; }
@@ -2025,12 +2078,15 @@ int sh_modserve_prefab_files(const char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int
     }
     AcquireSRWLockExclusive(&g_build_lock);
     AcquireSRWLockExclusive(&g_scope_lock);
-    free(g_prefab_hashes);
-    g_prefab_hashes = copy;
-    InterlockedExchange(&g_prefab_count, count);
-    (void)ms_scope_compute((ms_index *)g_index, 1);
-    ReleaseSRWLockExclusive(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        free(g_prefab_hashes);
+        g_prefab_hashes = copy;
+        InterlockedExchange(&g_prefab_count, count);
+        (void)ms_scope_compute((ms_index *)g_index, 1);
+    } __finally {
+        ReleaseSRWLockExclusive(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return 1;
 }
 
@@ -2095,15 +2151,18 @@ int sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open)
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockExclusive(&g_scope_lock);
-    if (!map_open) ms_prefab_kept_drop();       /* the map it was the listing of is closed */
-    g_scope_n = 0;
-    for (i = 0; hashes && i < nhashes; ++i) ms_scope_add_hash(hashes[i]);
-    InterlockedExchange(&g_scope_open, map_open ? 1 : 0);
-    if (!map_open) InterlockedExchange(&g_scope_play, 0);
-    if (!map_open) { ms_scope_choices_clear(); ms_scope_rules_clear(); }   /* choices and rules belong to the open map */
-    changed = ms_scope_compute(x, 1);
-    ReleaseSRWLockExclusive(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        if (!map_open) ms_prefab_kept_drop();       /* the map it was the listing of is closed */
+        g_scope_n = 0;
+        for (i = 0; hashes && i < nhashes; ++i) ms_scope_add_hash(hashes[i]);
+        InterlockedExchange(&g_scope_open, map_open ? 1 : 0);
+        if (!map_open) InterlockedExchange(&g_scope_play, 0);
+        if (!map_open) { ms_scope_choices_clear(); ms_scope_rules_clear(); }   /* choices and rules belong to the open map */
+        changed = ms_scope_compute(x, 1);
+    } __finally {
+        ReleaseSRWLockExclusive(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return changed;
 }
 
@@ -2114,19 +2173,22 @@ int sh_modserve_scope_set_choices(const char *const *slots, const char *const *k
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockExclusive(&g_scope_lock);
-    ms_scope_choices_clear();                              /* counts the change */
-    if (n > 0 && (g_scope_choice = (ms_scope_choice *)calloc((size_t)n, sizeof *g_scope_choice)) != NULL)
-        for (i = 0; slots && keys && i < n; ++i) {
-            ms_scope_choice *c = &g_scope_choice[g_scope_nchoice];
-            if (!slots[i] || !keys[i] || !slots[i][0] || !keys[i][0]) continue;
-            c->slot = _strdup(slots[i]);
-            c->key = _strdup(keys[i]);
-            if (!c->slot || !c->key) { free(c->slot); free(c->key); c->slot = c->key = NULL; continue; }
-            g_scope_nchoice++;
-        }
-    if (recompute && x) changed = ms_scope_compute(x, 1);
-    ReleaseSRWLockExclusive(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        ms_scope_choices_clear();                              /* counts the change */
+        if (n > 0 && (g_scope_choice = (ms_scope_choice *)calloc((size_t)n, sizeof *g_scope_choice)) != NULL)
+            for (i = 0; slots && keys && i < n; ++i) {
+                ms_scope_choice *c = &g_scope_choice[g_scope_nchoice];
+                if (!slots[i] || !keys[i] || !slots[i][0] || !keys[i][0]) continue;
+                c->slot = _strdup(slots[i]);
+                c->key = _strdup(keys[i]);
+                if (!c->slot || !c->key) { free(c->slot); free(c->key); c->slot = c->key = NULL; continue; }
+                g_scope_nchoice++;
+            }
+        if (recompute && x) changed = ms_scope_compute(x, 1);
+    } __finally {
+        ReleaseSRWLockExclusive(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return changed;
 }
 
@@ -2139,43 +2201,46 @@ int sh_modserve_registry_report(sh_modserve_line_fn fn, void *context)
     sh_modserve_read_begin();
     x = g_index;
     AcquireSRWLockShared(&g_scope_lock);
-    m = x ? (const ms_reg_memo *)x->reg_cur : NULL;
-    if (!x || !x->reg_count) fn(context, "registries: no index");
-    else {
-        for (i = 0; i < x->reg_count; ++i) {
-            const ms_file *f = &x->files[x->reg_first + i];
-            const ms_body *b = m ? m->body[i] : NULL;
-            if (b)
-                ms_say(fn, context, "registry %s: generated, %zu bytes%s", f->request, b->len,
-                       f->registry_keyed ? "" : " (a bundle still carries this file; the generated text serves)");
-            else
-                ms_say(fn, context, "registry %s: the game's own file", f->request);
-            n++;
-        }
-        for (i = 0; m && i < m->nlines; ++i) {
-            ms_say(fn, context, "registry: %s", m->lines[i]);
-            n++;
-        }
-        {
-            int k;
-            for (k = 0; k < x->nfiles; ++k) {
-                const ms_file *f = &x->files[k];
-                const ms_bundle *b;
-                if (!f->edit || !x->bundles[f->bundle].admitted) continue;
-                b = &x->bundles[f->bundle];
-                ms_say(fn, context, "registry edits %s: %s edits it; its copy is never "
-                            "served, its edits apply in maps that declare it", f->request, ms_label(b));
+    __try {
+        m = x ? (const ms_reg_memo *)x->reg_cur : NULL;
+        if (!x || !x->reg_count) fn(context, "registries: no index");
+        else {
+            for (i = 0; i < x->reg_count; ++i) {
+                const ms_file *f = &x->files[x->reg_first + i];
+                const ms_body *b = m ? m->body[i] : NULL;
+                if (b)
+                    ms_say(fn, context, "registry %s: generated, %zu bytes%s", f->request, b->len,
+                           f->registry_keyed ? "" : " (a bundle still carries this file; the generated text serves)");
+                else
+                    ms_say(fn, context, "registry %s: the game's own file", f->request);
+                n++;
+            }
+            for (i = 0; m && i < m->nlines; ++i) {
+                ms_say(fn, context, "registry: %s", m->lines[i]);
+                n++;
+            }
+            {
+                int k;
+                for (k = 0; k < x->nfiles; ++k) {
+                    const ms_file *f = &x->files[k];
+                    const ms_bundle *b;
+                    if (!f->edit || !x->bundles[f->bundle].admitted) continue;
+                    b = &x->bundles[f->bundle];
+                    ms_say(fn, context, "registry edits %s: %s edits it; its copy is never "
+                                "served, its edits apply in maps that declare it", f->request, ms_label(b));
+                    n++;
+                }
+            }
+            for (i = 0; i < g_scope_nchoice; ++i) {
+                ms_say(fn, context, "registry choice: %s -> %s", g_scope_choice[i].slot,
+                            g_scope_choice[i].key);
                 n++;
             }
         }
-        for (i = 0; i < g_scope_nchoice; ++i) {
-            ms_say(fn, context, "registry choice: %s -> %s", g_scope_choice[i].slot,
-                        g_scope_choice[i].key);
-            n++;
-        }
+    } __finally {
+        ReleaseSRWLockShared(&g_scope_lock);
+        sh_modserve_read_end();
     }
-    ReleaseSRWLockShared(&g_scope_lock);
-    sh_modserve_read_end();
     return n;
 }
 
@@ -2187,9 +2252,12 @@ int sh_modserve_scope_mode(int mode)
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockShared(&g_scope_lock);
-    if (InterlockedExchange(&g_scope_play, want) != want) changed = ms_scope_compute(x, 1);
-    ReleaseSRWLockShared(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        if (InterlockedExchange(&g_scope_play, want) != want) changed = ms_scope_compute(x, 1);
+    } __finally {
+        ReleaseSRWLockShared(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return changed;
 }
 
@@ -2217,7 +2285,14 @@ int sh_modserve_level_hides(const char *name)
                 const ms_bundle *b = &x->bundles[i];
                 if (!b->admitted || !b->id || strlen(b->id) != n || _strnicmp(b->id, salt, n)) continue;
                 if (InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) >= 0) {
-                    hidden = (x->refusals || x->has_actor_standins) && ms_actor_unavailable(x, ms_provider(x, "entityDef", name));
+                    /* A declared mod may serve only a subset in Play. The editor's
+                     * retained entityDef must have a provider in that subset before
+                     * the level can template it and resolve its backing assets. */
+                    int provider = ms_provider(x, "entityDef", name);
+                    hidden = provider >= 0 &&
+                             ((sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY &&
+                               !x->files[provider].is_shadow && ms_scoped(x, provider) < 0) ||
+                              ms_actor_unavailable(x, provider));
                     break;
                 }
                 hidden = 1;
@@ -2491,22 +2566,25 @@ int sh_modserve_closure_misses(const char *salt, sh_modserve_miss_fn fn, void *c
     InterlockedIncrement(&g_readers);
     x = g_index;
     AcquireSRWLockShared(&g_miss_lock);
-    for (i = 0; i < g_nmisses; ++i) {
-        const ms_miss *m = &g_misses[i];
-        sh_modserve_miss out;
-        if (salt && _stricmp(salt, m->salt)) continue;
-        if (ms_bundle_by_hash(x, m->hash, 0) < 0) continue;   /* that build is gone: the mod was built again */
-        out.salt = m->salt;
-        out.hash = m->hash;
-        out.mod = m->mod;
-        out.folder = m->folder;
-        out.file = m->file;
-        out.request = m->request;
-        if (fn) fn(context, &out);
-        seen++;
+    __try {
+        for (i = 0; i < g_nmisses; ++i) {
+            const ms_miss *m = &g_misses[i];
+            sh_modserve_miss out;
+            if (salt && _stricmp(salt, m->salt)) continue;
+            if (ms_bundle_by_hash(x, m->hash, 0) < 0) continue;   /* that build is gone: the mod was built again */
+            out.salt = m->salt;
+            out.hash = m->hash;
+            out.mod = m->mod;
+            out.folder = m->folder;
+            out.file = m->file;
+            out.request = m->request;
+            if (fn) fn(context, &out);
+            seen++;
+        }
+    } __finally {
+        ReleaseSRWLockShared(&g_miss_lock);
+        InterlockedDecrement(&g_readers);
     }
-    ReleaseSRWLockShared(&g_miss_lock);
-    InterlockedDecrement(&g_readers);
     return seen;
 }
 
@@ -2554,9 +2632,11 @@ int sh_modserve_scope_source(int when)
         AcquireSRWLockExclusive(&g_build_lock);
         x = (ms_index *)g_index;
         AcquireSRWLockShared(&g_scope_lock);
-        r = ms_scope_compute(x, 1);
-        ReleaseSRWLockShared(&g_scope_lock);
-        ReleaseSRWLockExclusive(&g_build_lock);
+        __try { r = ms_scope_compute(x, 1); }
+        __finally {
+            ReleaseSRWLockShared(&g_scope_lock);
+            ReleaseSRWLockExclusive(&g_build_lock);
+        }
     }
     return r;
 }
@@ -2890,7 +2970,7 @@ static int ms_own_keys(const ms_bundle *b, sh_ma_keys *out)
     if (!sh_ma_string_keys(b->extra, strlen(b->extra), NULL, &all, &n)) return 0;
     sl = strlen(b->id);
     for (i = 0; i < n; ++i) {
-        if (!strncmp(all[i], b->id, sl) && all[i][sl] == '_' && all[i][sl + 1]) {
+        if (!_strnicmp(all[i], b->id, sl) && all[i][sl] == '_' && all[i][sl + 1]) {
             memmove(all[i], all[i] + sl + 1, strlen(all[i] + sl + 1) + 1);
             all[w++] = all[i];
         } else free(all[i]);
@@ -2986,6 +3066,21 @@ void sh_modserve_placed_labels(const char *const *names, size_t count, char **ti
 /* Every decl a mod carries (its own and its edits of the game's), served as the engine names its names
  * (modauthor.h): the rewritten bytes go under cache\served\files\ by their hash, as a renamed bank's decls do, so
  * every open, the ledger and the bank rename after this see the engine's text. A stock pointer is the game's own. */
+typedef struct ms_component_needs { const ms_index *index; const ms_file *file; } ms_component_needs;
+
+static int ms_bind_component(void *context, const char *bare, const char *qualified)
+{
+    const ms_component_needs *refs = context;
+    int found = 0;
+    for (int i = 0; i < refs->file->need_count; i++) {
+        const ms_need *need = &refs->index->needs[refs->file->need_first + i];
+        if (!sh_mb_is_use_component(need->type)) continue;
+        if (!_stricmp(need->name, bare)) return 0;
+        if (!_stricmp(need->name, qualified)) found = 1;
+    }
+    return found ? sh_mb_stock_use_component_absent(bare) : 0;
+}
+
 static int ms_engine_names(ms_index *x)
 {
     ms_caption_catalog *catalogs = calloc(x->nbundles ? x->nbundles : 1, sizeof *catalogs);
@@ -3010,7 +3105,18 @@ static int ms_engine_names(ms_index *x)
             if (!bytes) continue;
             if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&
                 !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) ok = 0;
-            text = sh_ma_text(b->id, (const char *)bytes, len, sh_ma_keys_has, &keys, &tl);
+            char *bound = NULL;
+            size_t bound_len = len;
+            if (f->need_count && ms_is_type(f->ptype, "entityDef") && !_strnicmp(f->pname, ns, strlen(ns))) {
+                ms_component_needs refs = { x, f };
+                if (!sh_mb_bind_use_components(b->id, (const char *)bytes, len, ms_bind_component, &refs,
+                                               &bound, &bound_len, NULL)) {
+                    HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break;
+                }
+            }
+            text = sh_ma_text(b->id, bound ? bound : (const char *)bytes, bound_len, sh_ma_keys_has, &keys, &tl);
+            if (!text && tl == (size_t)-1) { free(bound); HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break; }
+            if (!text && bound) { text = bound; tl = bound_len; } else free(bound);
             ms_record_parent(f, bytes, len);
             HeapFree(GetProcessHeap(), 0, bytes);
             if (!text) continue;
@@ -3179,24 +3285,14 @@ static void ms_bank_stems(ms_index *x)
     }
 }
 
-int sh_modserve_index_build(const char *mods_root)
+static int ms_build_index_locked(ms_index *x, const char *mods_root)
 {
-    ms_index *x, *old;
+    ms_index *old;
     double t0 = ms_now_ms();
     int i;
-    if (!mods_root) return -1;
-    AcquireSRWLockExclusive(&g_build_lock);
-    x = (ms_index *)calloc(1, sizeof *x);
-    if (x) {
-        x->root = _strdup(mods_root);
-        x->cache = sh_mod_cache_dir(mods_root);
-    }
-    if (!x || !x->root || !x->cache) {
-        ms_index_free(x);
-        ReleaseSRWLockExclusive(&g_build_lock);
-        ms_log("index refused: out of memory");
-        return -1;
-    }
+    x->root = _strdup(mods_root);
+    x->cache = sh_mod_cache_dir(mods_root);
+    if (!x->root || !x->cache) return 0;
     if (!g_last_root || strcmp(g_last_root, mods_root)) {
         char *last = _strdup(mods_root);
         if (last) { free(g_last_root); g_last_root = last; }
@@ -3209,10 +3305,7 @@ int sh_modserve_index_build(const char *mods_root)
     ms_mark_edits(x);
     if (!names_ready || !ms_resolve(x) || !ms_registry_files(x) || !ml_build(x) || !ms_build_tables(x) ||
         !ms_prepare_holds(x)) {
-        ReleaseSRWLockExclusive(&g_build_lock);
-        ms_log("index refused: out of memory; the previous table stays");
-        ms_index_free(x);
-        return -1;
+        return 0;
     }
     ms_resolve_needs(x);
     ms_mark_actor_standins(x);
@@ -3262,8 +3355,8 @@ int sh_modserve_index_build(const char *mods_root)
     /* The new table's map scope, from the current listing, before carry-over and the diff
      * compare composed/rewritten/layout scope_body bytes. */
     AcquireSRWLockShared(&g_scope_lock);
-    (void)ms_scope_compute(x, 0);
-    ReleaseSRWLockShared(&g_scope_lock);
+    __try { (void)ms_scope_compute(x, 0); }
+    __finally { ReleaseSRWLockShared(&g_scope_lock); }
     /* Previously registered decls and open/reparse state keep their state across a rescan. */
     if (old) {
         for (i = 0; i < x->nfiles; ++i) {
@@ -3317,12 +3410,40 @@ int sh_modserve_index_build(const char *mods_root)
     InterlockedIncrement(&g_skeleton_revision);
     if (!old || x->diff.added_rows || x->diff.changed_rows || x->diff.gone_rows)
         InterlockedIncrement(&g_row_revision);
-    ReleaseSRWLockExclusive(&g_build_lock);
-    ms_log("index built in %.1f ms (%d bundles, %d files)%s%s", x->build_ms, x->admitted, x->served_files,
-           x->nbundles > x->admitted ? "; skipped bundles are listed above" : "",
-           x->conflicts ? "; conflicts are listed above" : "");
+    return 1;
+}
+
+int sh_modserve_index_build(const char *mods_root)
+{
+    ms_index *x;
+    int built = 0, admitted, skipped, conflicts, files;
+    double build_ms;
+    if (!mods_root) return -1;
+    x = (ms_index *)calloc(1, sizeof *x);
+    if (!x) { ms_log("index refused: out of memory"); return -1; }
+    AcquireSRWLockExclusive(&g_build_lock);
+    __try {
+        built = ms_build_index_locked(x, mods_root);
+        if (built) {
+            admitted = x->admitted;
+            skipped = x->nbundles - admitted;
+            files = x->served_files;
+            conflicts = x->conflicts;
+            build_ms = x->build_ms;
+        }
+    } __finally {
+        ReleaseSRWLockExclusive(&g_build_lock);
+        if (!built) ms_index_free(x);
+    }
+    if (!built) {
+        ms_log("index refused: out of memory; the previous table stays");
+        return -1;
+    }
+    ms_log("index built in %.1f ms (%d bundles, %d files)%s%s", build_ms, admitted, files,
+           skipped ? "; skipped bundles are listed above" : "",
+           conflicts ? "; conflicts are listed above" : "");
     { sh_modserve_index_link *l; for (l = g_index_links; l; l = l->next) if (l->fn) l->fn(); }
-    return x->admitted;
+    return admitted;
 }
 
 void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_fn fn)

@@ -5,6 +5,13 @@ JavaScript are embedded at build time and rendered by the system WebView2
 runtime. The native host owns the window, message bridge and UI thread; engine
 operations use the interface in `src/common/snapmap_plus_iface.h`.
 
+Studio enables the WebView2 DevTools shortcuts only in a diagnostic build with a valid
+profile `devtools-port`. Editing and navigation use the normal WebView2 shortcuts.
+
+The Model Workbench's animation selector shows the selected model's animWeb state paths.
+**Copy path** copies the selected state, or the clip alias or filename stem when no state
+names it. Multiple states can play the same clip.
+
 ## Source layout
 
 | File | Responsibility |
@@ -129,7 +136,15 @@ and logic declarations), falling back to the built-in `decl` stage (syntax-highl
 the first 256 bytes in hex for a binary row). Per-stage preferences persist in `assets.stage_prefs`.
 Single-asset and folder-batch export run through `asset_export.c` on the `assets` slot (raw archive
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
-remember their destination in `dialogs.asset_export`. Requests use
+remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
+front faces, so the exterior is visible with backface culling enabled in Blender. A GLB embeds
+its base-color images when the complete file fits the format's 32-bit length field. For larger
+exports, Studio saves the images in an accompanying `textures-...` folder and links them from
+the GLB. Keep that folder beside the model when moving or sharing the export.
+After the destination is chosen, the Workbench shows export progress. Model exports count
+materials as they are processed. Folder exports count assets, with material counts for the
+current model. The bar switches to an activity indicator for stages with no known total.
+Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
 `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
@@ -157,9 +172,15 @@ The tree keeps the real asset type and path on each visible leaf, including soun
 Favorites. The inspector uses that pair for the image preview and dimensions, sound
 audition and bank, or geometry and collision details. **Apply to selection** names
 the target and explains any class restriction. **Place in map** lists the available
-entity variants and becomes the primary action when Apply is unavailable. A variant
+entity variants and becomes the primary action when Apply is unavailable.
+Placement prepares the content used by the new entity before the model appears
+at the cursor. If a required mod or stock resource cannot be prepared, the editor
+reports the failed placement. A variant
 that needs saying what it makes carries one muted line under its title in the
 **Create as** list (`AB_NEW` `why`: a material's Blocking volume and Projected decal).
+Projected decal and Apply to a selected decal stamp use the same material check. The cooked
+material must declare a decal diffuse, bump, or specular map. Folder names and preview dimensions
+do not determine eligibility. Both actions write the stamp's `edit.material`.
 An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
 so the last control's options are never cut off at the pane's edge.
 Material placement shares the inspector's Custom Material or Virtual Mapping
@@ -791,6 +812,10 @@ description, and `noticeRoom`, how many characters of the mapper's own descripti
 (`{slot, kind, what, providers: [{id: salt, name, value?}], chosen, serving}`; `kind` is `decl`, `binary`,
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).
+
+For a built static mesh in a mod's namespace, the Files view shows **Model name**. Selecting
+the field highlights the full cooked request for copying into `renderModelInfo.model`. The
+backend supplies it as `modelName` on that file in the `modFiles` response.
 
 The Files view's `modFiles` answer carries `whyKnown` and, per file of the mod's build, `why`:
 `{root, roots, via}`. `root` is what a map must place for the file to travel with it (an object's file

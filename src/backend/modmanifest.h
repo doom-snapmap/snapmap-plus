@@ -64,6 +64,8 @@ typedef struct sh_modmanifest_row {
     int local_broken;
 } sh_modmanifest_row;
 
+int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row);
+
 #define SH_MODMANIFEST_LOCAL_LACKS 2
 #define SH_MODMANIFEST_LOCAL_REFUSED 3
 #define SH_MODMANIFEST_LOCAL_STALE 4
@@ -112,9 +114,15 @@ static __inline int sh_modmanifest_row_is_stock(const sh_modmanifest_row *row)
 typedef int (*sh_modmanifest_stock_fn)(const char *name, char unit[SH_MODMANIFEST_HASH_CAP]);
 /* After a stock row is made outside a load (the editor's listing, a publish): the content cache composes it. */
 typedef void (*sh_modmanifest_stock_ready_fn)(const struct sh_modmanifest_list *rows);
+typedef void (*sh_modmanifest_stock_field_fn)(const char *, size_t, int, const char *, void (*)(void *, char *), void *);
+void sh_modmanifest_set_stock_field(sh_modmanifest_stock_field_fn qualify);
 void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready);
 /* 1 while a stock unit step is bound: a placed DOOM name can list content with no mod installed. */
 int sh_modmanifest_stock_bound(void);
+/* Count local stock-content uses as one dependency even before its units are pinned. */
+size_t sh_modmanifest_content_count(const sh_modmanifest_list *list);
+/* Derive an absent stock row from an authored map for local load or export. Existing pins are authoritative. */
+int sh_modmanifest_derive_stock(const char *json, size_t length, sh_modmanifest_list *list);
 /* What a map text uses of Snapmap+ itself, as its save would record it (SH_MODMANIFEST_USES_*): the bound uses step,
  * the direct actors and its stock content. With a mod row or any of these the map needs Snapmap+ (its audience). */
 unsigned sh_modmanifest_uses_of(const char *json, size_t length);
@@ -185,6 +193,11 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
 size_t sh_modmanifest_read(const char *json, size_t length, sh_modmanifest_list *out,
                            unsigned *rejected);
 
+/* The shared carrier's "mods" array, including the product's stock units. Free with free(). */
+char *sh_modmanifest_format_rows(const sh_modmanifest_list *rows, size_t *len);
+/* A composition of two stock rows. An existing map keeps its unit for any root present in both. */
+int sh_modmanifest_stock_union(const sh_modmanifest_row *map, const sh_modmanifest_row *incoming, sh_modmanifest_row *out);
+
 /* Put one row per entry of `rows` as the member's "mods" part (map_carrier.h). Returns an owned process-heap buffer
  * (HeapFree), or NULL with the reason in err; with count 0 it only removes the part (NULL when there was none). */
 char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest_list *rows,
@@ -211,8 +224,9 @@ int sh_modmanifest_activate(const sh_modmanifest_list *rows);
 /* Freeze old local rows at the published read boundary. 1 changed, 0 already pinned, -1 on failure. */
 int sh_modmanifest_freeze_local_rows(sh_modmanifest_list *rows, const char *json, size_t len);
 void sh_modmanifest_prepare_load(const char *json, size_t length);
+void sh_modmanifest_prepare_load_from(const char *json, size_t length, int local);
 /* Takes the checked rows on success. On refusal the caller keeps the rows and skips the native parse. */
-int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected);
+int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected, int local);
 size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods, sh_modmanifest_list *out,
                                   unsigned *rejected);
 
@@ -266,6 +280,8 @@ typedef int (*sh_modmanifest_substitute_fn)(const sh_modmanifest_row *row, char 
                                             int placed, char **why);
 void sh_modmanifest_set_substitute(sh_modmanifest_substitute_fn substitute);
 void sh_modmanifest_set_editor_load(int editor);
+void sh_modmanifest_set_restore_pin(int (*fn)(sh_modmanifest_row *row));
+void sh_modmanifest_restore_editor_pins(sh_modmanifest_list *rows);
 /* The cause sentences found for rows nothing serves ("MODS: map: <salt>: <sentence>") are held until the gate has
  * decided. Say 0 drops them (a gate that took the parse says its own cause), 1 logs them (an editor parse); a new load
  * replaces them. Returns the number logged or dropped. */

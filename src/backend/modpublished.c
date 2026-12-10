@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "modpublished.h"
+#include "engine_dialog.h"
 #include "modcache.h"
 #include "modunit.h"     /* sh_unit_root_is_object: which of a row's roots the map places */
 #include "modscope.h"
@@ -34,11 +35,7 @@
 #define PUB_WORKER_TICKS    600     /* wait for an active foreground worker job to finish (~10 s at 60 Hz) */
 #define PUB_PROGRESS_MS     2000ull
 #define PUB_SEEN_MAX        16
-/* The engine's dialog holds 255 bytes of text (engine_dialog.c); a longer notice is said whole on the console and
- * the dialog says so (pub_poll_notice). */
-#define PUB_TEXT_CAP        256
-#define PUB_DIALOG_OVER     "This message is longer than the 255 bytes the game's dialog holds (the game's limit); " \
-                            "it is on the console."
+#define PUB_TEXT_CAP        SH_DIALOG_TEXT_CAP
 
 enum { PUB_DIALOG_PENDING = 0, PUB_DIALOG_ACCEPTED = 1 };
 enum { HOLD_IDLE = 0, HOLD_BEGUN, HOLD_FETCHING };
@@ -465,7 +462,10 @@ static void pub_notice(const char *text)
     char *copy;
     if (!text || !text[0]) return;
     if (g_notice && strlen(g_notice) + 1 + strlen(text) <= PUB_NOTICE_JOIN_CAP) copy = sh_textf("%s %s", g_notice, text);
-    else copy = sh_text(text);
+    else {
+        if (g_notice) pub_print(g_notice);
+        copy = sh_text(text);
+    }
     if (!copy) return;
     free(g_notice);
     g_notice = copy;
@@ -826,6 +826,23 @@ static int pub_freeze_unclassified(pub_record *record, int hook, void *owner)
     int changed;
     char *text, *copy = NULL;
     if (record->kind != SH_MODPUB_PARSE_OTHER) return 1;
+    if (record->rows.count && !record->text) goto refuse;
+    /* An unclassified parse can have prepared editor rows. Freeze the rows in the published bytes:
+     * an inferred stock composition must never acquire a pin just because the public gate saw it. */
+    if (record->text) {
+        sh_modmanifest_list declared = {0};
+        unsigned rejected = 0;
+        sh_modmanifest_read(record->text, record->length, &declared, &rejected);
+        if (rejected) {
+            sh_modmanifest_list_free(&declared);
+            goto refuse;
+        }
+        if (declared.count != record->rows.count) {
+            sh_modmanifest_prepare_load_from(record->text, record->length, 0);
+        }
+        sh_modmanifest_list_free(&record->rows);
+        record->rows = declared;
+    }
     changed = sh_modmanifest_freeze_local_rows(&record->rows, record->text, record->length);
     if (!changed) return 1;
     if (changed > 0 && record->text) {
@@ -839,10 +856,11 @@ static int pub_freeze_unclassified(pub_record *record, int hook, void *owner)
         free(record->text);
         record->text = copy;
         record->length = strlen(copy);
-        sh_modmanifest_prepare_load(copy, record->length);
+        sh_modmanifest_prepare_load_from(copy, record->length, 0);
         /* The native map object was parsed in the old local scope. Only a fresh parse can launch it. */
         if (pub_is_completion(hook)) return 2;
     }
+refuse:
     pub_launch_refused(hook);
     pub_leave_lobby(NULL, hook, owner);
     pub_notice("This published map could not be read safely. Open it again from the map browser.");
@@ -1092,11 +1110,10 @@ static void pub_poll_notice(void)
         if (g_notice_waited > PUB_RAISE_TICKS) g_notice_waited = PUB_RAISE_TICKS + 1;
         return;
     }
-    /* The game's dialog holds 255 bytes: a longer notice is said whole on the
-     * console, and the dialog says so. */
-    if (strlen(g_notice) >= PUB_TEXT_CAP) pub_print(g_notice);
-    g_notice_ticket = g_ops.ask ? g_ops.ask(g_ops.context, PUB_GDM_ID, PUB_BUTTONS_ACCEPT,
-                                            strlen(g_notice) < PUB_TEXT_CAP ? g_notice : PUB_DIALOG_OVER) : 0;
+    char shown[PUB_TEXT_CAP];
+    if (strlen(g_notice) >= sizeof shown) pub_print(g_notice);
+    sh_dialog_notice_text(shown, g_notice);
+    g_notice_ticket = g_ops.ask ? g_ops.ask(g_ops.context, PUB_GDM_ID, PUB_BUTTONS_ACCEPT, shown) : 0;
     if (!g_notice_ticket) pub_log("MODS: the notice dialog would not raise");
     g_notice_screen = g_notice_ticket ? screen : 0;
     pub_notice_clear();
@@ -1173,8 +1190,13 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
             now >= h->fetch_at && now - h->fetch_at < PUB_PROGRESS_GRACE_MS)
             return;
         h->progress_at = now;
-        line = pub_progress_text(pub_thing(h->hook), job->names[current], current, job->count, done, total);
-        shown = pub_progress_short(job->names[current], job->count, done, total);
+        if (!strcmp(job->salts[current], SH_MODMANIFEST_STOCK_SALT)) {
+            line = sh_text("Preparing campaign content from your DOOM files.");
+            shown = sh_text("Preparing DOOM campaign content...");
+        } else {
+            line = pub_progress_text(pub_thing(h->hook), job->names[current], current, job->count, done, total);
+            shown = pub_progress_short(job->names[current], job->count, done, total);
+        }
         if (line && shown) {
             if (h->progress_shown && (total > 0 || done > 0)) pub_print(line);
             if (g_ops.progress && h->hook != SH_MODPUB_EDITOR_OPEN) g_ops.progress(g_ops.context, h->hook, h->owner, shown);
@@ -1243,7 +1265,7 @@ static void pub_start_fetch(void)
         return;
     }
     h->waited = 0;
-    pub_logf("MODS: downloading %u mod(s) for '%s'", (unsigned)job->count, h->id && h->id[0] ? h->id : "local map");
+    pub_logf("MODS: preparing %u content row(s) for '%s'", (unsigned)job->count, h->id && h->id[0] ? h->id : "local map");
 }
 
 
@@ -1351,9 +1373,9 @@ static int pub_joiner_content_whole(pub_hold *h)
             static const char lead[] = "This map is playing without ";
             char *line = said && !strncmp(said, lead, sizeof lead - 1)
                        ? sh_textf("You left the lobby: this map cannot be played without %s", said + sizeof lead - 1) : NULL;
-            if (!line || strlen(line) >= PUB_TEXT_CAP) {
+            if (!line) {
                 free(line);
-                line = sh_text("Some of this map's mod content could not be downloaded, and the match cannot be played "
+                line = sh_text("Some of this map's required content could not be prepared, and the match cannot be played "
                                "without it. You left the lobby so the match is not held up; join it again later.");
             }
             if (said) pub_logf("MODS: lobby join: %s", said);
@@ -1418,10 +1440,20 @@ static void pub_finish(void)
                      g_ops.content_complete ? g_ops.content_complete(g_ops.context, row) :
                      !(row->unavailable || (has_causes && mask != 0));
         title = sh_modmanifest_row_name(row)[0] ? row->name : "The mod";
-        if (downloaded) {
-            line = sh_textf("%s was downloaded but cannot be used.%s%s %s",
+        if (sh_modmanifest_row_is_stock(row)) {
+            const char *detail = has_causes && (mask & (1u << SH_CACHE_ABSENT_GAME)) ?
+                "Your DOOM files differ from those required by this map." :
+                has_causes && (mask & (1u << SH_CACHE_ABSENT_NOT_IN_STORE)) ?
+                "A campaign content manifest is missing from this computer and the mod store." :
+                has_causes && (mask & ((1u << SH_CACHE_ABSENT_OFFLINE) | (1u << SH_CACHE_ABSENT_UNREACHABLE))) ?
+                "Your DOOM files could not reproduce this map's campaign content, and its original manifest is unavailable offline." : cause;
+            line = sh_textf("%s %s", pub_not_done(h->hook), detail && detail[0] ? detail :
+                            "The required campaign content could not be prepared from your DOOM files.");
+            pub_drop(line ? line : "The campaign content could not be prepared.", "campaign content unavailable");
+        } else if (downloaded) {
+            line = sh_textf("%s could not be used.%s%s %s",
                             title, cause && cause[0] ? " " : "", pub_s(cause), pub_not_done(h->hook));
-            pub_drop(line ? line : "A mod was downloaded but cannot be used.", "a fetched row is not served");
+            pub_drop(line ? line : "A mod could not be used.", "a fetched row is not served");
         } else {
             if (row->unavailable ||
                 (has_causes && (mask & ((1u << SH_CACHE_ABSENT_UNPUBLISHED) | (1u << SH_CACHE_ABSENT_NOT_IN_STORE)))))
@@ -1602,6 +1634,7 @@ size_t sh_modpub_rawmap_missing(const char *text, size_t length, sh_modmanifest_
     sh_modmanifest_read(text, length, rows, &rejected);
     /* A pinned row's units are fetched into the content cache only when the cache knows the row, so a rawmap's rows
      * are noted here, before its hold, as a load notes them before they resolve. */
+    sh_modmanifest_restore_editor_pins(rows);
     sh_modmanifest_content_for(text, length, rows);
     missing = 0;
     for (size_t i = 0; i < rows->count; i++)
@@ -2444,7 +2477,7 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
         /* The launch boundary held a map whose parse already ran: its map is
          * in the cache. Bring the manifest's scope and activation up as that
          * parse would have with the mods installed, then launch. */
-        __try { sh_modmanifest_prepare_load(r->text, r->length); }
+        __try { sh_modmanifest_prepare_load_from(r->text, r->length, 0); }
         __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: the held launch's manifest step faulted"); }
     }
     if (r && r->hook == SH_MODPUB_LOBBY_LAUNCH)

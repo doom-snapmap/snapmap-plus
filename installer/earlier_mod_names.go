@@ -71,6 +71,14 @@ func earlierAuthorPath(id, request string) (string, error) {
 			}
 		}
 	}
+	// Some earlier mods placed an owned declaration one directory above decls/.
+	// Its type, namespace and extension still identify its author folder.
+	if rest, ok := strings.CutPrefix(r, "generated/"); ok {
+		kind, rel, _ := strings.Cut(rest, "/")
+		if earlierDecls[kind] != "" && strings.HasPrefix(rel, own) && strings.HasSuffix(rel, ".decl") {
+			r = "generated/decls/" + rest
+		}
+	}
 	if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
 		kind, rest, _ := strings.Cut(rest, "/")
 		if inner, ok := strings.CutPrefix(rest, own); ok && strings.HasSuffix(inner, ".decl") {
@@ -114,8 +122,8 @@ func earlierAuthorPath(id, request string) (string, error) {
 	return "native/" + r, nil
 }
 
-var earlierNameToken = regexp.MustCompile(`(?:#str_|native:)?[A-Za-z0-9_.$/+@~-]+`)
-var earlierQuotedKey = regexp.MustCompile(`"#str_[^"\r\n]*"|'#str_[^'\r\n]*'`)
+var earlierNameToken = regexp.MustCompile(`(?:(?i:#str_)|native:)?[A-Za-z0-9_.$/+@~-]+`)
+var earlierQuotedKey = regexp.MustCompile(`(?i)"#str_[^"\r\n]*"|'#str_[^'\r\n]*'`)
 var earlierKey = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 var earlierAuthorPrefix = regexp.MustCompile(`^(?:materials|effects|environments|particles|entities|images|animations|collision|movies|scripts|map-modules|virtual-textures|programs|meshes|sounds)/.+|^decls/[^/]+/.+`)
 var earlierLookKey = regexp.MustCompile(`(?im)^([ \t]*)look([ \t]+(?:layered|particle)\b)`)
@@ -182,14 +190,14 @@ func (n earlierModNames) add(request, author string) {
 }
 
 func (n earlierModNames) stringReferences(text string) string {
-	if strings.HasPrefix(text, "#str_") {
-		if next := n.keys[text[5:]]; next != "" {
+	if len(text) > 5 && strings.EqualFold(text[:5], "#str_") {
+		if next := n.keys[strings.ToLower(text[5:])]; next != "" {
 			return "#str_" + next
 		}
 	}
 	return earlierQuotedKey.ReplaceAllStringFunc(text, func(s string) string {
-		if key := n.keys[s[6:len(s)-1]]; key != "" {
-			return s[:6] + key + s[len(s)-1:]
+		if key := n.keys[strings.ToLower(s[6:len(s)-1])]; key != "" {
+			return s[:1] + "#str_" + key + s[len(s)-1:]
 		}
 		return s
 	})
@@ -198,8 +206,8 @@ func (n earlierModNames) stringReferences(text string) string {
 func (n earlierModNames) authorText(text string) string {
 	own := "mods/" + n.id + "/"
 	return earlierNameToken.ReplaceAllStringFunc(n.stringReferences(text), func(token string) string {
-		if strings.HasPrefix(token, "#str_") {
-			if key, ok := n.keys[token[5:]]; ok {
+		if len(token) >= 5 && strings.EqualFold(token[:5], "#str_") {
+			if key, ok := n.keys[strings.ToLower(token[5:])]; ok {
 				return "#str_" + key
 			}
 			return token

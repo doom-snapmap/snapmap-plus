@@ -14,6 +14,7 @@ int sh_rawmap_swap_install(void *deser_fn);
 
 /* Pair successful reads from the local model with their subsequent parse. The original read stays intact. */
 int sh_rawmap_bind_local_reads(const unsigned char *site, const void *read, const void *parse);
+void sh_rawmap_set_boot_wait(void (*wait)(void));
 void sh_rawmap_local_read(const void *caller, const char *slot, const void *native_text, int status);
 
 /* Every path here is a malloc'd string (free) from the process heap, safe on the game's threads.

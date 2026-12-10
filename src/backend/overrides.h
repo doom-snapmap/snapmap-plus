@@ -32,7 +32,7 @@ int sh_overrides_install(const uint8_t *module_base,
  * process-heap buffer the caller frees. Needs a prior hook call to have captured the provider object. */
 unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_len);
 
-/* The request a render program's #include file is opened as: decls/renderprogs/<file> for a name under
+/* The request a render program's #include file is opened as: decls/renderprogs/<file> for /<file>.inc or a name under
  * decltree/renderprog/ that is not a program's own .decl (written to `out`), otherwise `name` itself. <file> is
  * the name after the folder of the program source this thread asked about last, when the name is in that folder. */
 const char *sh_overrides_include_request(const char *name, char *out, size_t cap);

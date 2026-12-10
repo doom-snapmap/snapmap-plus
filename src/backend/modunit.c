@@ -2299,7 +2299,7 @@ static void uw_manifest(uw *w, sh_unit *u)
 
 /* ------------------------------------------------------------ stock content ---- */
 
-int sh_unit_stock(const char *name, sh_unit *out, char **why)
+static int unit_stock_make(const char *name, sh_unit *out, char **why, int historical)
 {
     sh_mb_stock_ptr *p = NULL;
     size_t n = 0, i;
@@ -2307,7 +2307,8 @@ int sh_unit_stock(const char *name, sh_unit *out, char **why)
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
     if (!name || !name[0] || !out) { if (why) *why = sh_text("no name was given"); return 0; }
-    if (!sh_mb_stock_closure(name, &p, &n, why)) return 0;
+    if (!(historical ? sh_mb_stock_closure_legacy(name, &p, &n, why) : sh_mb_stock_closure(name, &p, &n, why)))
+        return 0;
     out->kind = SH_UNIT_STOCK;
     if (!(out->root = sh_text(name))) { sh_mb_stock_ptrs_free(p, n); goto oom; }
     /* No file is carried: each DOOM file is the player's own, checked by its hash, at its own path below native/ so
@@ -2346,6 +2347,27 @@ oom:
     sh_unit_free(out);
     memset(out, 0, sizeof *out);
     if (why) { free(*why); *why = sh_text("out of memory"); }
+    return 0;
+}
+
+int sh_unit_stock(const char *name, sh_unit *out, char **why)
+{
+    return unit_stock_make(name, out, why, 0);
+}
+
+/* Recreate only the exact published bytes. An old manifest from a ZIP or store may still match when neither
+ * locally reproducible recipe does. */
+int sh_unit_stock_for_pin(const char *name, const char *pin, sh_unit *out, char **why)
+{
+    for (int historical = 0; historical <= 1; historical++) {
+        if (!unit_stock_make(name, out, why, historical)) return 0;
+        if (!out->empty && !strcmp(out->hash, pin)) return 1;
+        if (historical && why) {
+            *why = out->empty ? sh_textf("the installed archives supply no campaign unit for %s", name) :
+                sh_textf("the installed archives give %s unit %s, expected %s", name, out->hash, pin);
+        }
+        sh_unit_free(out);
+    }
     return 0;
 }
 

@@ -123,10 +123,21 @@ size_t sh_modserve_respell(unsigned char *bytes, size_t len, const char *from, c
  * either separator). Returns 1 and fills *out (when non-NULL) for a served
  * path, else 0. */
 int sh_modserve_lookup(const char *request, sh_modserve_hit *out);
+/* Whether the current scope supplies different content at a retail path.
+ * A pointer restoring that path's own bytes counts as retail. */
+int sh_modserve_replaces_resource(const char *request);
 
 /* The lookup without the map scope: what the index holds for `request` even when the open map does not list its
  * bundle. For reports (the Mods tab, sh_mods doctor), never for serving. */
 int sh_modserve_lookup_indexed(const char *request, sh_modserve_hit *out);
+
+/* Private entityDef choices for Entity State. The newline-separated list is owned by the caller (free).
+ * Before a new inherit is parsed, require_listed also checks that placement activated its mod. */
+char *sh_modserve_mod_inherits(void);
+int sh_modserve_inherit_available(const char *name, int require_listed);
+/* Inspect the selected private provider's declaration before the engine loads it. Caller uses sh_dt_free. */
+struct sh_dt;
+struct sh_dt *sh_modserve_inherit_decl(const char *name);
 
 /* 1 when an admitted bundle serves `module_name` (maps/modules/...decl, any
  * case) as a snapModule decl: the name a saved map's moduleName holds and the
@@ -169,8 +180,8 @@ typedef struct sh_modserve_step {
     const char *reg_path;    /* DeclRegisterFile source, e.g. "md6def/mods/.../imp.md6.decl" */
     const char *bundle_id;
     int         rank;        /* SH_MODSERVE_RANK_* */
-    int         persist;     /* 1: keep through map purges (lifetime 4), every editor-plan step; 2: an editor-closure
-                                decl of another plan (ms_mark_editor_closure), unless the engine holds it permanently */
+    int         persist;     /* 1: required session lifetime for a palette row. 2: keep an editor dependency when
+                                its storage and borrowed references can survive a purge. 0: native lifetime. */
     int         shadow;      /* always 0: shadows are served by the provider, never planned */
     const char *blocked;     /* NULL, or the first cause (static or index-owned text) */
     int         file;        /* index-internal file number */
@@ -292,7 +303,7 @@ int sh_modserve_plan_unvisited(const sh_modserve_plan *plan);
  * kept for the session (lifetime 4), but a decl it names that was created after boot sits at level 1, so the next
  * map unload frees it under the row (AV in the animator's node set-up, VK 0x14170a5d3). For every ready row of
  * the plan, calls `fn` once per reference: eventInfo animWebDecl (animWeb), renderInfo renderModelName ending
- * ".md6" (md6Def), previewImage (material). Returns the number of calls. */
+ * ".md6" (md6Def), previewImage (material), fxDecl (fx). Returns the number of calls. */
 typedef void (*sh_modserve_ref_fn)(void *context, const char *type, const char *name, const char *row);
 int sh_modserve_editor_refs(const sh_modserve_plan *plan, sh_modserve_ref_fn fn, void *context);
 
@@ -395,6 +406,8 @@ typedef struct sh_modserve_attrib {
  * 0 left at the engine's level). Main thread. */
 int  sh_modserve_keepable(const void *resource);
 int  sh_modserve_keep(void *resource);
+/* Validate a resolved, loaded editor reference; admission also keeps a preloaded target. */
+int  sh_modserve_palette_reference(void *resource, int retain);
 void sh_modserve_kept_add(const void *resource);
 int  sh_modserve_kept_has(const void *resource);
 int  sh_modserve_attrib_note(const void *parent, const void *child);
@@ -414,6 +427,7 @@ unsigned sh_modserve_left_to_map(char *names, size_t cap);
  * re-parse in place, a load the engine repeats) with a map's heap selected, and that load's allocations would be
  * released with the heap while the object stays listed. 1 when the load of `resource` with `heap` selected must run
  * in process heap 0 instead: it is kept, at level 4, and `heap` is a map's (> 0). */
+int  sh_modserve_temporary_load_moves(const void *resource, int heap, int editor);
 int  sh_modserve_kept_load_moves(const void *resource, int heap);
 int  sh_modserve_attrib_close(const void *head_slot, int forget, sh_modserve_attrib *out);
 /* Tests: forget everything. */
@@ -653,6 +667,7 @@ int  sh_modserve_level_hides(const char *name);
 unsigned sh_modserve_spawn_type_standin(unsigned type);
 /* The exact actor of a single encounter whose class is shared, malloc'd; NULL for a native type draw. */
 char *sh_modserve_shared_actor(const char *encounter);
+int sh_modserve_weapon_filter_contains(unsigned handle, unsigned family);
 
 /* The ported demons' types the current listing gave, as the map pins them
  * (modregistry.h SH_MR_PIN): fn(salt, slot) per type. Returns the count. */
@@ -749,6 +764,10 @@ struct sh_modmanifest_row;
 int sh_modserve_row_served(const struct sh_modmanifest_row *row, char **cause);
 
 int sh_modserve_row_served_for(const struct sh_modmanifest_row *row, const char *subject, char **cause);
+
+/* Check the names this paste needs against the map's composed rows before native staging. */
+struct sh_modmanifest_list;
+int sh_modserve_paste_ready(const struct sh_modmanifest_list *rows, const char *const *names, size_t count);
 
 /* The build that serves a row (the row resolver above). 1 with *out filled, 0 when none (the row is missing and a
  * hold fetches it). `id` is the salt. */
@@ -1020,6 +1039,8 @@ int sh_modserve_resource_each(const void *head_slot, sh_modserve_list_filter inc
  * pointer every list add, remove and find takes (13954591: VK RVA 0x5D79238, GL 0x467E8B8). Every walk of the lists
  * here holds it while it reads the entry arrays. NULL (the default) walks without it. */
 void sh_modserve_set_resource_lock(void *lock);
+/* Copy a single resource list's names under the engine lock. Free the newline-separated result with free. */
+char *sh_modserve_resource_names(const void *list);
 
 /* How many times the provider served `request` from the published table. */
 long sh_modserve_open_count(const char *request);

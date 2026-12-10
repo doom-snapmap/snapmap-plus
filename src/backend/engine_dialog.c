@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "backend_log.h"
+#include "commands.h"
 #include "engine_dialog.h"
 #include "hook.h"
 #include "engine_globals.h"
@@ -72,7 +73,7 @@ static volatile LONG g_answer = -1;
 /* One dialog is tracked with a monotonic ticket so stale callers cannot poll a later occupant of the slot. */
 static volatile LONG g_ticket;
 static volatile LONG g_pending_id = -1;
-static char          g_pending_key[256];
+static char          g_pending_key[SH_DIALOG_TEXT_CAP];
 static volatile LONG g_injected;
 
 static int ed_read_int(const void *base, unsigned offset, int *out);
@@ -330,9 +331,13 @@ int sh_engine_dialog_ask(unsigned gdm_id, unsigned button_set, const char *text)
         }
     }
 
-    /* The descriptor's inline idStr is 256 bytes, copied by value. */
-    if (strlen(text) >= sizeof(g_pending_key)) return 0;
-    strcpy_s(g_pending_key, sizeof(g_pending_key), text);
+    /* The product retains up to 255 bytes of custom text for the native descriptor. */
+    if (strlen(text) >= sizeof g_pending_key) {
+        backend_log(text);
+        sh_printf("%s\n", text);
+        if (button_set != 0) return 0;   /* An affirmative decision needs the complete question. */
+    }
+    sh_dialog_notice_text(g_pending_key, text);
     InterlockedExchange(&g_injected, 0);
     InterlockedExchange(&g_answer, -1);
     InterlockedExchange(&g_pending_id, (LONG)gdm_id);
