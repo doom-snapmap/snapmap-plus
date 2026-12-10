@@ -66,21 +66,21 @@ int sh_ce_in_chain(const void *carrier, const void *model, sh_ce_parent_fn paren
 
 enum sh_ce_site { SH_CE_SITE_WINDOW, SH_CE_SITE_TYPE, SH_CE_SITE_TYPE2, SH_CE_SITE_COUNT };
 
-/* One event lookup: its masked pattern at its recorded RVA, and the table query its first call (an E8 at
- * call_offset, the last byte of the pattern) must reach. The two filtered lookups share one pattern and the query
- * tells them apart. */
+/* One event lookup (src/sdk/sigs/backend/clip_events.json): its masked pattern at its recorded RVA, and the table
+ * query its first call (an E8 at call_offset, the last byte of the pattern) must reach, the entry's call check.
+ * The two filtered lookups share one pattern and the query tells them apart. sh_sig_resolve_id(base, fn, &r)
+ * resolves one in an image: SIG_CHANGED when its bytes or its first call's target are not the recorded ones. */
 typedef struct sh_ce_site_sig {
-    sig_entry fn;
+    sh_sig_id fn;
     size_t    call_offset;
-    sig_entry query;
+    sh_sig_id query;
     size_t    stolen;         /* the detour window: whole, position-independent instructions */
 } sh_ce_site_sig;
-extern const sh_ce_site_sig SH_CE_SITES[SH_CE_SITE_COUNT];
-
-/* Resolves one site in an image (a mapped module or an image laid out by RVA): SIG_OK with out->addr the lookup;
- * SIG_CHANGED when its bytes or its first call's target are not the recorded ones; SIG_NOT_FOUND when the
- * renderer has no RVA. */
-sig_status sh_ce_site_resolve(const uint8_t *module_base, const sh_ce_site_sig *s, sig_result *out);
+static const sh_ce_site_sig SH_CE_SITES[SH_CE_SITE_COUNT] = {
+    { SH_SIG_Md6EventsInWindow, 0xB3, SH_SIG_Md6EventsQueryWindow, SH_SIG_STEAL_Md6EventsInWindow },
+    { SH_SIG_Md6EventsOfType,   0xC3, SH_SIG_Md6EventsQueryType,   SH_SIG_STEAL_Md6EventsOfType },
+    { SH_SIG_Md6EventsOfType2,  0xC3, SH_SIG_Md6EventsQueryType2,  SH_SIG_STEAL_Md6EventsOfType2 },
+};
 
 /* Boot: resolves the three lookups and prepares their detours without committing them. Returns 0 (feature off)
  * when a lookup is not the one recorded for this executable. */

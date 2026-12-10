@@ -125,9 +125,9 @@ int sh_clip_events_install(const uint8_t *module_base)
     if (g_ready) return 1;
     for (i = 0; i < SH_CE_SITE_COUNT; i++) {
         sig_result r;
-        if (sh_ce_site_resolve(module_base, &SH_CE_SITES[i], &r) != SIG_OK || !r.addr) {
+        if (sh_sig_resolve_id(module_base, SH_CE_SITES[i].fn, &r) != SIG_OK || !r.addr) {
             char *why = sh_textf("the game function they need (%s) was not found in this executable",
-                                 SH_CE_SITES[i].fn.name);
+                                 sh_sig_name(SH_CE_SITES[i].fn));
             sh_feature_off(SH_FEATURE_CLIP_EVENTS, why ? why : "a game function they need was not found");
             sh_md6_log("MODS: clip-events: unavailable: %s (%s)", why ? why : "a lookup did not resolve",
                    sig_status_reason(r.status));
@@ -140,7 +140,7 @@ int sh_clip_events_install(const uint8_t *module_base)
         g_tramp[i] = hook_prepare(target[i], detours[i], SH_CE_SITES[i].stolen);
         if (!g_tramp[i]) {
             int k;
-            sh_md6_log("MODS: clip-events: unavailable: %s could not be detoured (%s)", SH_CE_SITES[i].fn.name,
+            sh_md6_log("MODS: clip-events: unavailable: %s could not be detoured (%s)", sh_sig_name(SH_CE_SITES[i].fn),
                    hook_last_failure());
             for (k = 0; k < i; k++) if (hook_unpatch(g_tramp[k])) g_tramp[k] = NULL;
             sh_feature_off(SH_FEATURE_CLIP_EVENTS, "a game function they need could not be detoured");
@@ -165,7 +165,7 @@ static int ce_commit(void)
     for (i = 0; i < SH_CE_SITE_COUNT; i++) {
         if (hook_commit(g_tramp[i]) == B2_PATCH_OK) continue;
         sh_md6_log("MODS: clip-events: %s could not be detoured (the patch was refused); clips play without the events "
-               "their mods add", SH_CE_SITES[i].fn.name);
+               "their mods add", sh_sig_name(SH_CE_SITES[i].fn));
         while (--i >= 0) (void)hook_unpatch(g_tramp[i]);
         g_ready = 0;
         sh_feature_off(SH_FEATURE_CLIP_EVENTS, "a game function they need could not be detoured");

@@ -748,21 +748,22 @@ static DWORD WINAPI bootstrap_thread(LPVOID p)
     sh_user_dirs_ensure();
     sh_config_init(); /* nonfatal: the service retains defaults and status flags on failure */
 
-    /* Every signature at its recorded RVA: a few hundred byte compares. */
-    size_t total = sig_db_count();
-    size_t db = total < SIG_RESULTS_MAX ? total : SIG_RESULTS_MAX;
-    static sig_result results[SIG_RESULTS_MAX];
+    /* Every signature at its recorded RVA, once (src/sdk/sigs): one short byte compare each. A signature that
+     * fails turns off only the code that needs it. */
+    size_t total = 0, db = SH_SIG_COUNT;
+    const sig_result *results = sh_sig_results();
     LARGE_INTEGER freq, t0, t1;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
-    size_t resolved = sig_resolve_all(g_doom_base, results, db);
+    size_t resolved = sh_sigs_resolve(g_doom_base);
     QueryPerformanceCounter(&t1);
     unsigned long resolve_us = (unsigned long)((t1.QuadPart - t0.QuadPart) * 1000000 / freq.QuadPart);
+    for (size_t i = 0; i < db; i++) total += !sh_sig_other_renderer(&SH_SIGNATURES[i], &results[i]);
     _snprintf_s(line, sizeof line, _TRUNCATE, "signatures: %zu/%zu at their recorded addresses (%lu us)",
                 resolved, total, resolve_us);
     backend_log(line);
     for (size_t i = 0; i < db; i++) {
-        if (results[i].status == SIG_OK) continue;
+        if (results[i].status == SIG_OK || sh_sig_other_renderer(&SH_SIGNATURES[i], &results[i])) continue;
         _snprintf_s(line, sizeof line, _TRUNCATE, "signature %s: %s", results[i].name,
                     sig_status_reason(results[i].status));
         backend_log(line);

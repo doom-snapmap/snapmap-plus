@@ -34,10 +34,8 @@ static uint8_t *image_open(const char *path, const sh_build_identity **identity)
 static const uint8_t *image_site(const uint8_t *base, const sig_result *results, size_t n, const char *name, int vulkan)
 {
     const sig_result *r = sig_lookup(results, n, name);
-    const sig_entry *e = NULL;
-    size_t i;
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name)) { e = &BACKEND_ENGINE_SIGNATURES[i]; break; }
+    sh_sig_id id = sh_sig_find(name);
+    const sig_entry *e = id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
     IMG_CHECK(e != NULL && r != NULL);
     if (!e || !r) return NULL;
     IMG_CHECK(r->status == SIG_OK && r->rva == (vulkan ? e->rva_vk : e->rva_gl));

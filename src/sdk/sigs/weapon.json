@@ -1,0 +1,414 @@
+{
+  "doc": [
+    "Build 13954591 dual-renderer signatures for",
+    "scripted weapons, 1P idHands action/state/submesh/muzzle seams, and",
+    "inventory/ammo lookup (verified unique on DOOMx64vk.exe and DOOMx64.exe)."
+  ],
+  "signatures": [
+    {
+      "name": "PlayerSelectWeapon",
+      "pattern": "48 89 6C 24 18 56 41 56 41 57 48 83 EC 30 45 0F B6 F9",
+      "rva_vk": "0xE44330",
+      "rva_gl": "0xE43810"
+    },
+    {
+      "name": "PlayerUpdateWeapon",
+      "pattern": "40 55 53 57 48 8D AC 24 F0 FB FF FF",
+      "rva_vk": "0xE46970",
+      "rva_gl": "0xE45E50"
+    },
+    {
+      "name": "WeaponInitForFire",
+      "pattern": [
+        "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 B1 48 81 EC C0 00 00",
+        "00 48 C7 45 AF FE FF FF FF"
+      ],
+      "rva_vk": "0xF18530",
+      "rva_gl": "0xF179A0"
+    },
+    {
+      "name": "HandsSetPendingAction",
+      "pattern": [
+        "48 89 5C 24 10 44 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 83 EC",
+        "60 41 8B D9 45 8B F8 4C 8B E2 48 8B F1 44 3B 89 E0 02 01 00 0F 85"
+      ],
+      "rva_vk": "0xD69660",
+      "rva_gl": "0xD68D60"
+    },
+    {
+      "name": "HandsPlayCustomAnim",
+      "pattern": [
+        "48 83 EC 38 44 89 44 24 20 44 8B CA 41 B8 23 34 00 00 48 8D 15 ?? ?? ??",
+        "01 E8 F2 35 00 00 48 83 C4 38 C3"
+      ],
+      "rva_vk": "0xD650D0",
+      "rva_gl": "0xD647D0"
+    },
+    {
+      "name": "HandsClearPendingAction",
+      "pattern": [
+        "40 53 55 56 48 83 EC 40 83 3D ?? ?? ?? ?? 00 41 8B F0 48 8B EA 48 8B D9",
+        "0F 84 FA 00 00 00 83 B9 E0 02 01 00 00 0F 84 ED 00 00 00 0F B7 81 AC 36"
+      ],
+      "rva_vk": "0xD5BF60",
+      "rva_gl": "0xD5B660"
+    },
+    {
+      "name": "HandsGetState",
+      "pattern": [
+        "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 0F B7 81 AC 36 00 00 0F B6",
+        "F2 48 8B F9 66 83 F8 FF 75 15 B8 12 00 00 00"
+      ],
+      "rva_vk": "0xD60C70",
+      "rva_gl": "0xD60380"
+    },
+    {
+      "name": "HandsSelectWeapon",
+      "pattern": [
+        "48 8B C4 57 48 81 EC 90 00 00 00 48 C7 40 98 FE FF FF FF 48 89 58 08 48",
+        "89 68 10 48 89 70 20 41 0F B6 E9 49 8B F8 48 8B D9 4D 85 C0 75 07 32 C0"
+      ],
+      "rva_vk": "0xD677B0",
+      "rva_gl": "0xD66EB0"
+    },
+    {
+      "name": "HandsShowHideItemMesh",
+      "pattern": [
+        "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 F1 49 8B F8 83 EA",
+        "01 74 20 83 EA 01 74 12 83 FA 01 74 04 33 C9 EB 19 48 81 C1 78 C6 00 00"
+      ],
+      "rva_vk": "0xD6AB00",
+      "rva_gl": "0xD6A200"
+    },
+    {
+      "name": "ModelGetMeshIndex",
+      "pattern": [
+        "48 89 6C 24 18 56 48 83 EC 20 48 8B 81 90 0E 00 00 48 8B EA 48 8B 70 60",
+        "48 85 F6 75 0E 83 C8 FF 48 8B 6C 24 40 48 83 C4 20 5E C3"
+      ],
+      "rva_vk": "0x15EDF50",
+      "rva_gl": "0x15EF150"
+    },
+    {
+      "name": "HandsItemGetMuzzlePos",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83",
+        "EC 30 8B 41 30 4C 8B F2 48 8D 51 34 49 8B F9 49 8B E8 48 8B F1 3B 02 75"
+      ],
+      "rva_vk": "0xD8A510",
+      "rva_gl": "0xD89C10"
+    },
+    {
+      "name": "HandsWebChangeState",
+      "pattern": [
+        "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 48 8B D9 41",
+        "8B F1 48 8B 89 10 03 00 00 49 8B F8 48 8B EA 48 85 C9 74 38 48 8D 54 24"
+      ],
+      "rva_vk": "0x16FEE30",
+      "rva_gl": "0x16FF8A0"
+    },
+    {
+      "name": "InventoryFindByDecl",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83",
+        "EC 20 33 FF 48 8B EA 4C 8B F1 39 79 08 7E 57 8B F7 0F 1F 80 00 00 00 00"
+      ],
+      "rva_vk": "0xEECFB0",
+      "rva_gl": "0xEEC560"
+    },
+    {
+      "name": "InventoryGetItem",
+      "doc": "inventory item by index (the inventory list, index)",
+      "pattern": [
+        "48 83 EC 28 85 D2 78 4F 3B 51 08 7D 4A 48 89 5C 24 20 48 63 DA 48 C1 E3",
+        "05 48 03 19 8B 03 48 8D 53 04 3B 02 75 1B 3D FE FF FF 01 74 1C 48 83 7B",
+        "08 00 75 15 48 83 3D ?? ?? ?? ?? 00 74 0B 48 8B D3 48 8B CB E8 ?? ?? ??",
+        "FF 48 8B 43 08"
+      ],
+      "rva_vk": "0xEEDC50",
+      "rva_gl": "0xEED200"
+    },
+    {
+      "name": "WeaponGetAmmoItem",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20",
+        "8B 41 08 33 FF 48 8B EA 4C 8B F9 85 C0 7E 7B 33 F6 45 33 F6 0F 1F 40 00"
+      ],
+      "rva_vk": "0xEED760",
+      "rva_gl": "0xEECD10"
+    },
+    {
+      "name": "PlayerGetZoomFraction",
+      "pattern": [
+        "48 89 5C 24 10 57 48 83 EC 40 48 8B 01 BA 02 00 00 00 48 8B F9 FF 90 78",
+        "06 00 00 48 8B C8 E8 ?? ?? ?? ?? 48 8B D8 48 85 C0 0F 84 C1 00 00 00 48",
+        "8B C8 E8 ?? ?? ?? ?? 85 C0 0F 84 B1 00 00 00"
+      ],
+      "rva_vk": "0xE421E0",
+      "rva_gl": "0xE416C0"
+    },
+    {
+      "name": "PlayerClearZoom",
+      "pattern": [
+        "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 80 A3 46 CE 00 00",
+        "FD BA 01 00 00 00 C6 83 C8 CE 00 00 00 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF",
+        "90 20 02 00 00 89 83 CC CE 00 00 BA 02 00 00 00"
+      ],
+      "rva_vk": "0xE43CD0",
+      "rva_gl": "0xE431B0"
+    },
+    {
+      "name": "HandsShouldPlayIntroBringup",
+      "pattern": [
+        "48 89 74 24 10 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 48 8B FA 48 8B F1 74",
+        "0D 32 C0 48 8B 74 24 38"
+      ],
+      "rva_vk": "0xD6A620",
+      "rva_gl": "0xD69D20"
+    },
+    {
+      "name": "GiveItemDoAction",
+      "pattern": [
+        "48 89 6C 24 20 56 48 83 EC 20 48 8B F1 48 8B EA 48 8B 0D ?? ?? ?? ?? E8",
+        "?? ?? 9B FF 84 C0 0F 85 A7 00 00 00 8B 86 F8 03 00 00 48 89 7C 24 38 33"
+      ],
+      "rva_vk": "0x9DF500",
+      "rva_gl": "0x9DE7F0"
+    },
+    {
+      "name": "UseableItemGiveInventory",
+      "pattern": [
+        "48 89 54 24 10 48 89 4C 24 08 53 41 56 41 57 48 81 EC A0 00 00 00 80 79",
+        "28 00 4D 8B F0 48 8B DA 4C 8B F9"
+      ],
+      "rva_vk": "0x9AEE50",
+      "rva_gl": "0x9AE110"
+    },
+    {
+      "name": "WeaponGetClipSize",
+      "pattern": [
+        "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 8B F2 48",
+        "8B D9 8B 91 D4 08 00 00"
+      ],
+      "rva_vk": "0xF134C0",
+      "rva_gl": "0xF12970"
+    },
+    {
+      "name": "WeaponReloadForFireMode",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 63 F2 49",
+        "8B E8 48 8B D9 48 8D 3C B1 83 BF 00 09 00 00 03"
+      ],
+      "rva_vk": "0xF20BC0",
+      "rva_gl": "0xF20030"
+    },
+    {
+      "name": "WeaponGetAmmoPerReload",
+      "pattern": [
+        "41 57 48 83 EC 20 4C 63 81 D4 08 00 00 4C 8B F9 41 83 F8 01 77 16 49 69",
+        "D0 90 01 00 00 8B 84 0A 2C 19 00 00"
+      ],
+      "rva_vk": "0xF11790",
+      "rva_gl": "0xF10C40"
+    },
+    {
+      "name": "WeaponTracerManagerAdd",
+      "pattern": [
+        "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 54 41 55 41 56 41 57",
+        "48 81 EC A0 00 00 00 44 8B BC 24 28 01 00 00 48 8B D9 48 8B 09"
+      ],
+      "rva_vk": "0x1862470",
+      "rva_gl": "0x1863630",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "RenderModelTracersAdd",
+      "pattern": [
+        "48 83 EC 28 83 3D ?? ?? ?? ?? 00 4C 8B DA 0F 85 10 02 00 00 44 8B 91 9C",
+        "0E 00 00 41 8B C2 2B 81 AC 0E 00 00"
+      ],
+      "rva_vk": "0x1857EB0",
+      "rva_gl": "0x1858E10",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 14, "relocates": "0x4" }
+      ]
+    },
+    {
+      "name": "UseableWeaponComponentVtable",
+      "pattern": [
+        "48 8D 05 ?? ?? ?? ?? 48 89 03 C6 83 28 01 00 00 00 C7 83 2C 01 00 00 01",
+        "00 00 00 48 8B C3 48 83 C4 30 5B C3"
+      ],
+      "rva_vk": "0x145B272",
+      "rva_gl": "0x145B302"
+    },
+    {
+      "name": "HandsCanZoom",
+      "pattern": [
+        "40 53 48 83 EC 20 0F B7 81 AC 36 00 00 48 8B D9 66 83 F8 FF 0F 84 7E 01",
+        "00 00 4C 8B 81 58 35 00 00"
+      ],
+      "rva_vk": "0xD63DC0",
+      "rva_gl": "0xD634C0",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "PlayerWeaponSpread",
+      "pattern": [
+        "48 89 5C 24 08 57 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B F9 48 63 DA 0F",
+        "85 91 00 00 00 83 FB 01 0F 87 88 00 00 00"
+      ],
+      "rva_vk": "0xE41910",
+      "rva_gl": "0xE40DF0",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 17, "relocates": "0xA" }
+      ]
+    },
+    {
+      "name": "UpdatePlayerWeaponSpread",
+      "pattern": [
+        "48 8B C4 53 56 41 57 48 81 EC E0 00 00 00 48 89 68 10 BA 02 00 00 00 48",
+        "89 78 18 4C 8B F9 4C 89 60 20"
+      ],
+      "rva_vk": "0xE400B0",
+      "rva_gl": "0xE3F590",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "HandsSelectWeaponInstantly",
+      "pattern": "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 60 40 32 F6 49",
+      "rva_vk": "0xD67940",
+      "rva_gl": "0xD67040"
+    },
+    {
+      "name": "PlayerOnWeaponSelected",
+      "pattern": "48 85 D2 74 7A 48 89 74 24 10 57 48 83 EC 20 83 3D ?? ?? ??",
+      "rva_vk": "0xE430A0",
+      "rva_gl": "0xE42580"
+    },
+    {
+      "name": "PlayerApplyWeaponCustomization",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 8B B9 58 B4",
+        "00 00 45 33 D2 41 0F B6"
+      ],
+      "rva_vk": "0xDBD3F0",
+      "rva_gl": "0xDBCBE0",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "HandsSwitchOnEmpty",
+      "pattern": [
+        "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B C8 48 8B 10 FF 92 B8 00",
+        "00 00 48 8B 50 48"
+      ],
+      "rva_vk": "0xD5AFB0",
+      "rva_gl": "0xD5A6B0"
+    },
+    {
+      "name": "HandsQueueReload",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 8B DA 48 8B F9 74 07",
+      "rva_vk": "0xD65A80",
+      "rva_gl": "0xD65180"
+    },
+    {
+      "name": "PlayerUpdateWeaponReserveCall",
+      "pattern": [
+        "E8 ?? ?? ?? ?? 48 85 C0 74 10 48 8B 10 48 8B C8 FF 92 90 00 00 00 85 C0",
+        "75 3E"
+      ],
+      "rva_vk": "0xE47126",
+      "rva_gl": "0xE46606"
+    },
+    {
+      "name": "CookNodeLength",
+      "pattern": [
+        "48 89 5C 24 10 48 89 6C 24 18 66 44 89 4C 24 20 41 56 48 83 EC 50 41 8B",
+        "E8 44 8B F2 4C 8B 84 24 80 00 00 00 48 8D 54 24 60 48 8B D9 48 8B 89 10",
+        "03 00 00 E8 ?? ?? ?? ?? 66 83 7C 24 60 FF 75 32 4C 8B 83 10 03 00 00 48",
+        "8D 0D ?? ?? ?? ?? 48 8B 94 24 80 00 00 00 4D 8B 40 08 E8 ?? ?? ?? ?? 32",
+        "C0 48 8B 5C 24 68 48 8B 6C 24 70 48 83 C4 50 41 5E C3 4C 8B 84 24 88 00",
+        "00 00 48 8D 54 24 40 48 8B 8B 10 03 00 00 E8 ?? ?? ?? ?? 0F B7 44 24 40",
+        "66 83 F8 FF 75 3A 4C 8B 8B 10 03 00 00 48 8D 0D ?? ?? ?? ?? 4C 8B 84 24",
+        "80 00 00 00 48 8B 94 24 88 00 00 00 4D 8B 49 08 E8 ?? ?? ?? ?? 32 C0 48",
+        "8B 5C 24 68 48 8B 6C 24 70 48 83 C4 50 41 5E C3 48 8B 8C 24 98 00 00 00"
+      ],
+      "rva_vk": "0x1705BD0",
+      "rva_gl": "0x1706640"
+    },
+    {
+      "name": "HandsInitCookDuration",
+      "pattern": "E8 ?? ?? ?? ?? 84 C0 74 21 66 0F 6E 4C 24 54 0F 5B C9 66 0F 6E 44 24 58",
+      "rva_vk": "0xD61E0F",
+      "rva_gl": "0xD6150F"
+    },
+    {
+      "name": "AnimWebSubWebIndex",
+      "pattern": [
+        "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B E8 48 8B FA 48 8B F1",
+        "4D 85 C0"
+      ],
+      "rva_vk": "0x16E27C0",
+      "rva_gl": "0x16E31D0"
+    },
+    {
+      "name": "AnimWebStateIndex",
+      "pattern": [
+        "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B E8 48 8B F2 48 8B F9",
+        "4D 85 C0"
+      ],
+      "rva_vk": "0x16E2650",
+      "rva_gl": "0x16E3060"
+    },
+    {
+      "name": "AnimWebLocalNode",
+      "pattern": "48 83 EC 08 4C 8B D2 66 41 83 F8 FF 7E 10 66 41 83 F9 FF",
+      "rva_vk": "0x16E1B20",
+      "rva_gl": "0x16E2530"
+    },
+    {
+      "name": "PlayerHudUpdateHudInfo",
+      "pattern": "48 89 4C 24 08 56 41 55 41 56 48 83 EC 60 4C 8D B1 50 06 00 00",
+      "rva_vk": "0xE02F10",
+      "rva_gl": "0xE023D0",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "WeaponSelectQuickFlip",
+      "pattern": [
+        "48 89 5C 24 10 56 48 83 EC 20 48 8B 41 18 48 8B F2 48 8B D9 48 85 C0 75",
+        "19"
+      ],
+      "rva_vk": "0xC5BD90",
+      "rva_gl": "0xC5B680",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "AmmoItemGetMaxCount",
+      "pattern": "40 56 48 83 EC 30 48 8B F1 E8 ?? ?? ?? ?? 48 85 C0",
+      "rva_vk": "0xEF3D80",
+      "rva_gl": "0xEF3200",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 14, "relocates": "0x9" }
+      ]
+    },
+    {
+      "name": "LevelStatsFindOrAddWeapon",
+      "pattern": "48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 48 85 D2",
+      "rva_vk": "0xCA70F0",
+      "rva_gl": "0xCA67E0"
+    }
+  ]
+}

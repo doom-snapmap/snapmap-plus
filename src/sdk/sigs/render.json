@@ -1,0 +1,202 @@
+{
+  "doc": [
+    "The private signatures of the mod-script combat calls and of the damage, pain and",
+    "projectile hooks, plus the enum-table finder, in the order of enum sh_combat_sig. Kept apart so",
+    "tests/script_combat_sigs_test.c links them without the engine side.",
+    "",
+    "Build 13954591; each pattern is the only match in each executable (VK / GL addresses):",
+    "  CombatDamageApply     0x1403F9C40 / 0x1403F9120  idAI2::Damage_Apply(ai, record); detoured, 14-byte window",
+    "  CombatSetPain         0x140748710 / 0x140748020  SetPainReaction(ai, painType, ms); detoured, 15 bytes",
+    "  CombatProjLaunch      0x140F3A380 / 0x140F39840  idProjectile::Launch; stores the owner at +0x4788",
+    "  CombatRadiusDamage    0x1403A21E0 / 0x1403A1AF0  RadiusDamage, the ae_radiusDamage handler's call",
+    "  CombatEntStartFx      0x14082C270 / 0x14082B430  idEntity StartFX(entity, condition, extraCondition)",
+    "  CombatEntStopFx       0x14082D1D0 / 0x14082C390  idEntity StopFX(entity, condition, extraCondition)",
+    "  CombatPlayerDamage    0x140DC3880 / 0x140DC30A0  idPlayer::Damage, slot 130 of the player's vtable",
+    "  CombatFxActionStop    0x1416EEEF0 / 0x1416EF870  idFXManager's stop of one action; detoured, 16 bytes",
+    "  CombatFxActionRequest 0x1416ECC80 / 0x1416ED600  idFXManager's request of one action; detoured, 19 bytes",
+    "  CombatAiDamage        0x140424D30 / 0x140423B90  idAI2's Damage, slot 130 of idAI2's vtable"
+  ],
+  "signatures": [
+    {
+      "name": "CombatDamageApply",
+      "doc": "idAI2::Damage_Apply(ai, record): detoured",
+      "pattern": "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 98 F7 FF FF",
+      "rva_vk": "0x3F9C40",
+      "rva_gl": "0x3F9120"
+    },
+    {
+      "name": "CombatSetPain",
+      "doc": "idAI2 SetPainReaction(ai, reaction, ms): detoured",
+      "pattern": "4C 8B DC 45 89 43 18 57 48 81 EC 70 04 00 00 49 89 73 E0",
+      "rva_vk": "0x748710",
+      "rva_gl": "0x748020"
+    },
+    {
+      "name": "CombatProjLaunch",
+      "doc": "idProjectile::Launch(projectile, owner, origin, axis, ...): detoured",
+      "pattern": [
+        "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 98 48 81 EC 68",
+        "01 00 00 48 C7 45 E8 FE FF FF FF"
+      ],
+      "rva_vk": "0xF3A380",
+      "rva_gl": "0xF39840"
+    },
+    {
+      "name": "CombatRadiusDamage",
+      "doc": "idGameLocal::RadiusDamage wrapper: called",
+      "pattern": "48 83 EC 68 F3 0F 10 05 ?? ?? ?? ?? 48 8B 84 24 A8 00 00 00",
+      "rva_vk": "0x3A21E0",
+      "rva_gl": "0x3A1AF0"
+    },
+    {
+      "name": "CombatEntStartFx",
+      "doc": "idEntity StartFX(entity, condition, extra): called",
+      "pattern": [
+        "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 0F B6 81 EA 03 00 00 41 8B",
+        "F8 F6 D0 8B F2 48 8B D9 A8 01 74 34 48 8B 0D ?? ?? ?? ?? 48 8D 54 24 40"
+      ],
+      "rva_vk": "0x82C270",
+      "rva_gl": "0x82B430"
+    },
+    {
+      "name": "CombatEntStopFx",
+      "doc": "idEntity StopFX(entity, condition, extra): called",
+      "pattern": [
+        "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B D9 41 8B F8 48 8B 0D",
+        "?? ?? ?? ?? 8B F2 41 B8 01 00 00 00 48 8D 54 24 40 48 8B 01 FF 90 10 08",
+        "00 00 48 8D 4B 30 C6 44 24 20 00 44 8B CF 44 8B C6 8B 10 E8 ?? ?? ?? ??",
+        "48 8B 5C 24 48 48 8B 74 24 50 48 83 C4 30 5F C3 CC CC CC CC CC CC CC CC",
+        "48 8B C4 55 56 57 48 81 EC 80 00 00 00 48 C7 40 98 FE FF FF FF"
+      ],
+      "rva_vk": "0x82D1D0",
+      "rva_gl": "0x82C390"
+    },
+    {
+      "name": "CombatPlayerDamage",
+      "doc": "idPlayer::Damage(player, inflictor, attacker, parms, scale, dir, hit): called",
+      "pattern": [
+        "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 18 F2 FF FF 48 81",
+        "EC A8 0E 00 00 48 C7 45 E0 FE FF FF FF 0F 29 70 A8 0F 29 78 98 44 0F 29",
+        "40 88"
+      ],
+      "rva_vk": "0xDC3880",
+      "rva_gl": "0xDC30A0"
+    },
+    {
+      "name": "CombatFxActionStop",
+      "doc": "idFXManager's stop of one action (manager, index, time, immediate, recycle): detoured",
+      "pattern": [
+        "40 53 55 56 57 41 55 41 57 48 81 EC 88 00 00 00 48 8B 41 18 45 0F B6 F9",
+        "48 63 FA 41 8B F0 48 69 DF 28 01 00 00 48 69 EF 70 05 00 00 4C 8B E9 48",
+        "89 7C 24 40"
+      ],
+      "rva_vk": "0x16EEEF0",
+      "rva_gl": "0x16EF870"
+    },
+    {
+      "name": "CombatFxActionRequest",
+      "doc": "idFXManager's request of one action (manager, index, six more): detoured",
+      "pattern": [
+        "40 55 53 56 57 41 55 41 56 41 57 48 8D AC 24 70 FF FF FF 48 81 EC 90 01",
+        "00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 D0 4C 8B AD 00 01 00 00 4D",
+        "8B F8 48 63 C2 4D 8B F1 48 69 F8 70 05 00 00"
+      ],
+      "rva_vk": "0x16ECC80",
+      "rva_gl": "0x16ED600"
+    },
+    {
+      "name": "CombatAiDamage",
+      "doc": "idAI2's Damage (slot SH_COMBAT_DAMAGE_VSLOT, calls the idAI2 body): compared",
+      "pattern": [
+        "48 83 EC 48 48 8B 84 24 80 00 00 00 F3 0F 10 44 24 70 C7 44 24 38 01 00",
+        "00 00 48 89 44 24 30 48 8B 44 24 78 48 89 44 24 28 F3 0F 11 44 24 20 E8",
+        "?? ?? ?? ?? 48 83 C4 48 C3"
+      ],
+      "rva_vk": "0x424D30",
+      "rva_gl": "0x423B90"
+    },
+    {
+      "name": "ScriptAiRagdollEvent",
+      "doc": "idAI2's own startRagdoll event call",
+      "pattern": [
+        "4C 8D 05 ?? ?? ?? ?? 48 8B D1 E8 ?? ?? ?? ?? B8 03 00 00 00 48 83 C4 38",
+        "5E 5B C3 48 89 6C 24 58"
+      ],
+      "rva_vk": "0x3DFB26",
+      "rva_gl": "0x3DF026"
+    },
+    {
+      "name": "CombatAiDamageBody",
+      "doc": "idAI2::Damage body (pre-calculate entry): detoured",
+      "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 28 E6 FF FF",
+      "rva_vk": "0x3F8C40",
+      "rva_gl": "0x3F8120"
+    },
+    {
+      "name": "CombatResolveBaseDamageDecl",
+      "doc": "ResolveBaseDamageDecl (SnapMap/MP aiThreatOverrideDamageDecl +0x670)",
+      "pattern": "48 85 D2 74 0C 48 8B 82 70 06 00 00 48 85 C0 75 03 48 8B C2 C3",
+      "rva_vk": "0x439840",
+      "rva_gl": "0x4387B0"
+    },
+    {
+      "name": "CombatProjCollide",
+      "doc": "idProjectile::Collide: detoured (RIP-load at +0x0B)",
+      "pattern": [
+        "41 55 41 56 48 81 EC F8 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84",
+        "24 80 00 00 00 83 B9 50"
+      ],
+      "rva_vk": "0xF35D00",
+      "rva_gl": "0xF351C0"
+    },
+    {
+      "name": "CombatAiEmpStunEnter",
+      "doc": "idAI2 EMP stun enter helper (sets stun temp-memory and enters stun_loop)",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 40 0F B6 FA 48 8B D9",
+      "rva_vk": "0x42F920",
+      "rva_gl": "0x42EBC0"
+    },
+    {
+      "name": "CombatAiEmpClearMem",
+      "doc": "idAI2 EMP temp-memory clear helper",
+      "pattern": "4C 8B DC 57 48 83 EC 70 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 8B C0",
+      "rva_vk": "0x40FB30",
+      "rva_gl": "0x40EED0"
+    },
+    {
+      "name": "CombatAiEmpExit",
+      "doc": "idAI2 EMP stun exit helper",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 30 80 B9 E1 AA 02 00 00",
+      "rva_vk": "0x40E5F0",
+      "rva_gl": "0x40D990"
+    },
+    {
+      "name": "CombatDecalAdd",
+      "doc": "idRenderModelDecal::AddDecal (vtable slot 8, +0x40)",
+      "pattern": "40 55 56 57 41 56 41 57 48 83 EC 60 48 8B 05",
+      "rva_vk": "0x15F16C0",
+      "rva_gl": "0x15F2950"
+    },
+    {
+      "name": "CombatDeferredAddDecal",
+      "doc": "idDeferredDecalManager::AddDecalFromPoint",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 50 83 3D ?? ?? ?? ?? 00 49 8B F9",
+      "rva_vk": "0x17C4FD0",
+      "rva_gl": "0x17C6090"
+    },
+    {
+      "name": "CombatFireAddBurning",
+      "doc": "idFireManager::AddBurningEntity",
+      "pattern": "48 89 5C 24 18 56 57 41 54 41 56 41 57 48 83 EC 30 33 FF",
+      "rva_vk": "0xCB55E0",
+      "rva_gl": "0xCB4C10"
+    },
+    {
+      "name": "CombatFireRemoveBurning",
+      "doc": "idFireManager::RemoveBurningEntity",
+      "pattern": "48 89 6C 24 18 56 57 41 57 48 83 EC 20 8B 79 50",
+      "rva_vk": "0xCB5D20",
+      "rva_gl": "0xCB5350"
+    }
+  ]
+}

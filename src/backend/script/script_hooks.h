@@ -93,28 +93,18 @@ enum sh_script_sig {
     SH_SCRIPT_SIG_COUNT
 };
 
-/* The private signature table (NULL-terminated, enum order). */
+/* The private signature table (NULL-terminated, enum order), generated from src/sdk/sigs/core.json. */
 extern const sig_entry SH_SCRIPT_SIGNATURES[];
 
-/* A signature whose bytes repeat in a sibling function differing only in the callback name it loads at
- * lea_offset (`lea rdx,[rip+disp32]`): resolved when exactly one match loads `callback`. */
-typedef struct sh_script_named_sig {
-    sig_entry sig;
-    size_t lea_offset;
-    const char *callback;
-} sh_script_named_sig;
-extern const sh_script_named_sig SH_SCRIPT_ANIM_NOTIFY_SIGNATURE;
+/* ScriptOnAnimNotify (src/sdk/sigs/core.json) repeats in a sibling dispatcher that differs only in the callback
+ * name it loads at +0x4C; its "checks" entry accepts it only when that lea names "OnAnimNotify". */
 
-/* Resolve a named signature over the image's executable sections (a mapped module or an RVA-laid image):
- * SIG_OK, SIG_NOT_FOUND, SIG_AMBIGUOUS, SIG_BAD_PATTERN or SIG_BAD_MODULE. */
-sig_status sh_script_resolve_named(const uint8_t *module_base, const sh_script_named_sig *s, sig_result *out);
-
-/* Detour windows (whole, position-independent instructions). */
-#define SH_SCRIPT_TICK_STOLEN          15
-#define SH_SCRIPT_ON_DAMAGE_STOLEN     15
-#define SH_SCRIPT_ON_ANIM_STOLEN       15
-#define SH_SCRIPT_KILLED_STOLEN        21
-#define SH_SCRIPT_RELAY_STOLEN         16
+/* Detour windows (whole, position-independent instructions): the "detours" of src/sdk/sigs/core.json. */
+#define SH_SCRIPT_TICK_STOLEN          SH_SIG_STEAL_ScriptTick
+#define SH_SCRIPT_ON_DAMAGE_STOLEN     SH_SIG_STEAL_ScriptOnDamage
+#define SH_SCRIPT_ON_ANIM_STOLEN       SH_SIG_STEAL_ScriptOnAnimNotify
+#define SH_SCRIPT_KILLED_STOLEN        SH_SIG_STEAL_ScriptKilled
+#define SH_SCRIPT_RELAY_STOLEN         SH_SIG_STEAL_ScriptRelayDoAction
 static const uint8_t k_script_tick_prologue[SH_SCRIPT_TICK_STOLEN] = {
     0x40, 0x57,                                      /* push rdi                      */
     0x48, 0x83, 0xEC, 0x40,                          /* sub  rsp,0x40                 */

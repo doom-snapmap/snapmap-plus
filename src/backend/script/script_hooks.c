@@ -1479,13 +1479,9 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
     } else {
         hooks_log("Mod scripts: the actor's next-damage ragdoll event is unavailable on this build");
     }
-    static const sig_entry af_start = {
-        "ScriptAfStart", "40 57 48 83 EC 20 80 B9 59 01 00 00 00 48 8B F9 0F 84 34 02 00 00 "
-        "48 8B 81 A8 00 00 00 48 85 C0 74 0A 80 78 30 00", 0x165ABE0u, 0x165B7A0u
-    };
     combat_hook_set(CH_AF_START,"ragdoll gravity",
-                    sig_resolve_one(module_base,&af_start,&s)==SIG_OK ? s.addr : 0,
-                    (void *)af_start_detour,16);
+                    sh_sig_resolve_id(module_base, SH_SIG_ScriptAfStart, &s) == SIG_OK ? s.addr : 0,
+                    (void *)af_start_detour, SH_SIG_STEAL_ScriptAfStart);
     if (g_damage_tls == TLS_OUT_OF_INDEXES) g_damage_tls = TlsAlloc();
     combat_hook_set(CH_ON_DAMAGE, "damage", (uintptr_t)own(r, SH_SCRIPT_SIG_ON_DAMAGE), (void *)on_damage_detour,
                     SH_SCRIPT_ON_DAMAGE_STOLEN);
@@ -1493,7 +1489,7 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
                     SH_SCRIPT_KILLED_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_ANIM_NOTIFY, "animation notify",
-                    sh_script_resolve_named(module_base, &SH_SCRIPT_ANIM_NOTIFY_SIGNATURE, &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_ScriptOnAnimNotify, &s) == SIG_OK ? s.addr : 0,
                     (void *)anim_notify_detour, SH_SCRIPT_ON_ANIM_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_DAMAGE_APPLY, "damage details",

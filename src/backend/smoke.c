@@ -146,23 +146,13 @@ int sh_smoke_run(const uint8_t *doom_base, const sig_result *results, size_t cou
 {
     char line[256];
 
-
-    size_t total = sig_db_count();
-    size_t ok = 0;
-    /* Refuse an undersized results array instead of silently omitting signatures. */
-    if (total > count) {
-        char over[160];
-        _snprintf_s(over, sizeof over, _TRUNCATE,
-            "startup: signature table overflow, %zu entries but only %zu result slots; raise "
-            "SIG_RESULTS_MAX. The last %zu signature(s) were NOT resolved.",
-            total, count, total - count);
-        backend_log(over);
-        total = count;
-    }
-
-    for (size_t i = 0; i < total; i++) {
+    size_t total = 0, ok = 0;
+    /* Every signature of this renderer. */
+    for (size_t i = 0; i < count && i < SH_SIG_COUNT; i++) {
+        if (sh_sig_other_renderer(&SH_SIGNATURES[i], &results[i])) continue;
+        total++;
         if (results[i].status == SIG_OK) ok++;
-        else log_sig_failure_diag(doom_base, &BACKEND_ENGINE_SIGNATURES[i], results[i].status);
+        else log_sig_failure_diag(doom_base, &SH_SIGNATURES[i], results[i].status);
     }
 
     int detour_ok = 1;

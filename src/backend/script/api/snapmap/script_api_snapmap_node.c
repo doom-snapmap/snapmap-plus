@@ -1329,20 +1329,7 @@ int sh_script_node_api_register(void)
     return 1;
 }
 
-/* Build 13954591; each pattern is the only match in each executable (tests/script_node_test.c):
- *   NodeFireOutput  VK 0x140A09AD0  GL 0x140A08CC0  FireOutput(entity, event, activator)
- *   NodeVarChanged  VK 0x140891C60  GL 0x140890BA0  the logic manager's variable-changed(manager, type, index) */
-const sig_entry SH_SCRIPT_NODE_SIGNATURES[] = {
-    { "NodeFireOutput",
-      "4C 89 44 24 18 89 54 24 10 48 83 EC 28 4C 8D 44 24 40 48 8D 54 24 38 E8 ?? ?? ?? ?? 48 83 C4 28 C3",
-      0xA09AD0u, 0xA08CC0u },
-    { "NodeVarChanged",
-      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 99 80 7E 00 00 8B F2 8B 03 48 8D 53 04 41 8B F8 "
-      "3B 02 75 1B 3D FE FF FF 01 74 1C 48 83 7B 08 00 75 15 48 83 3D ?? ?? ?? ?? 00 74 0B 48 8B D3 48 8B CB "
-      "E8 ?? ?? ?? ?? 48 8B 4B 08 44 8B C7 8B D6",
-      0x891C60u, 0x890BA0u },
-    { NULL, NULL, 0, 0 }
-};
+/* NodeFireOutput and NodeVarChanged are in src/sdk/sigs/snapmap.json. */
 
 /* Relay DoAction's first 16 bytes, position-independent on both renderers: mov [rsp+8],rbx; push rdi; sub rsp,0x20;
  * mov rbx,rcx; mov rdi,rdx. */

@@ -563,89 +563,26 @@ static unsigned char sh_isbranch_detour(void *editor)
     return g_isbranch_orig ? g_isbranch_orig(editor) : 0;
 }
 
-/* idSnapEditorLocal::IsBranchMap. Two functions in the image share its shape around a different tag
- * check, so the match is the one whose callee (the E8 call at +0x10) loads the "map:branch" literal. */
-#define ISBRANCH_STOLEN 14   /* through `test rcx,rcx`, before the short jump at +0x0E */
-
-static int callee_names_branch(const unsigned char *site)
-{
-    __try {
-        const unsigned char *callee, *p;
-        int i;
-
-        if (site[0x10] != 0xE8) return 0;
-        callee = site + 0x15 + *(const int *)(site + 0x11);
-
-        for (i = 0; i < 0x40; i++) {
-            if (callee[i] == 0x48 && callee[i + 1] == 0x8D && callee[i + 2] == 0x15) {
-                p = callee + i + 7 + *(const int *)(callee + i + 3);
-                return strncmp((const char *)p, "map:branch", 11) == 0;
-            }
-        }
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-}
-
-/* The 39-byte body, with only the call displacement wildcarded. The shared resolver refuses an
- * ambiguous pattern and returns no address, and this one matches twice by design, so the scan is
- * here where both candidates can be told apart. */
-static const unsigned char ISBRANCH_PAT[] = {
-    0x48,0x83,0xEC,0x28, 0x48,0x8B,0x89,0xC8,0x04,0x02,0x00, 0x48,0x85,0xC9, 0x74,0x10,
-    0xE8,0x00,0x00,0x00,0x00, 0x84,0xC0, 0x74,0x07, 0xB0,0x01, 0x48,0x83,0xC4,0x28,0xC3,
-    0x32,0xC0, 0x48,0x83,0xC4,0x28,0xC3
-};
-#define ISBRANCH_WILD_AT 17   /* the four rel32 bytes, which differ between builds */
-
-static void *find_is_branch_map(const unsigned char *base)
-{
-    __try {
-        const IMAGE_NT_HEADERS64 *nt = sh_pe_headers(base);
-        const IMAGE_SECTION_HEADER *sec;
-        unsigned i, k;
-
-        if (!nt) return NULL;
-        sec = IMAGE_FIRST_SECTION(nt);
-
-        for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            const unsigned char *p;
-            size_t n;
-            if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-            p = base + sec[i].VirtualAddress;
-            n = sec[i].Misc.VirtualSize;
-            if (n < sizeof ISBRANCH_PAT) continue;
-            for (k = 0; k + sizeof ISBRANCH_PAT <= n; k++) {
-                unsigned j;
-                if (p[k] != ISBRANCH_PAT[0]) continue;
-                for (j = 0; j < sizeof ISBRANCH_PAT; j++) {
-                    if (j >= ISBRANCH_WILD_AT && j < ISBRANCH_WILD_AT + 4) continue;
-                    if (p[k + j] != ISBRANCH_PAT[j]) break;
-                }
-                /* Both candidates match the bytes; only one calls the map:branch check. */
-                if (j == sizeof ISBRANCH_PAT && callee_names_branch(p + k)) return (void *)(p + k);
-            }
-        }
-        return NULL;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return NULL;
-    }
-}
-
+/* idSnapEditorLocal::IsBranchMap, src/sdk/sigs/backend/engine.json. Two functions in the image share its shape
+ * around a different tag check; the entry's check accepts the one whose callee (the E8 at +0x10) loads the
+ * "map:branch" literal. The window runs through test rcx,rcx, before the short jump at +0x0E. */
 int sh_rawmap_branch_install(const unsigned char *module_base)
 {
     void *is_branch_fn, *tramp;
 
     if (g_isbranch_orig != NULL) return hook_is_installed((void *)g_isbranch_orig);
 
-    is_branch_fn = find_is_branch_map(module_base);
+    {
+        sig_result r;
+        is_branch_fn = sh_sig_resolve_id(module_base, SH_SIG_IsBranchMap, &r) == SIG_OK ? (void *)r.addr : NULL;
+    }
     if (is_branch_fn == NULL) {
         backend_log("RAWMAP: branch answer SKIPPED -- IsBranchMap not found; rawmaps open only with "
                     "'sh_rawmaps overwrite on' on this build");
         return 0;
     }
 
-    tramp = hook_prepare(is_branch_fn, (void *)sh_isbranch_detour, ISBRANCH_STOLEN);
+    tramp = hook_prepare(is_branch_fn, (void *)sh_isbranch_detour, SH_SIG_STEAL_IsBranchMap);
     if (tramp == NULL) {
         backend_log("RAWMAP: branch answer FAIL -- trampoline preparation failed");
         return 0;
