@@ -397,6 +397,25 @@ void sh_script_game_signal_seen(void *ent, const char *event, void *activator)
     sh_script_signal_post(event, self, activator ? sh_script_api_handle_of(activator) : 0);
 }
 
+int sh_script_game_signal_number(const char *key)
+{
+    int number;
+    if (!key || !OP(signal_number)) return -2;
+    number = g_ops.signal_number(key);
+    return number >= 0 ? number : -1;
+}
+
+int sh_script_game_signal_fire(void *ent, int number, void *activator)
+{
+    return ent && number >= 0 && OP(signal_fire) && g_ops.signal_fire(ent, number, activator) ? 1 : 0;
+}
+
+int sh_script_game_map_setting(const char *salt, const char *key)
+{
+    if (!salt || !key || !OP(map_setting)) return -1;
+    return g_ops.map_setting(salt, key) ? 1 : 0;
+}
+
 /* e:signal(event[, activator]) */
 static int l_signal(lua_State *L)
 {
@@ -413,11 +432,11 @@ static int l_signal(lua_State *L)
     if (!OP(signal_number) || !OP(signal_fire))
         return sh_script_refuse(L, "\"signal\" is unavailable: SnapMap's events could not be reached in this session");
     if (!(key = signal_key(name))) return sh_script_refuse(L, "\"signal\" could not run: there was not enough memory");
-    number = g_ops.signal_number(key);
+    number = sh_script_game_signal_number(key);
     free(key);
     if (number < 0) return sh_script_refuse(L, "\"signal\" found no SnapMap event named %s in the game", name);
     if (!ent) { lua_pushnil(L); return 1; }
-    lua_pushboolean(L, g_ops.signal_fire(ent, number, by));
+    lua_pushboolean(L, sh_script_game_signal_fire(ent, number, by));
     return 1;
 }
 
@@ -555,7 +574,7 @@ static int l_map_setting(lua_State *L)
 {
     const char *key = sh_script_api_check_text(L, 1, "map_setting", "the setting ID", SH_SCRIPT_TEXT_ANY);
     if (lua_gettop(L) != 1) return sh_script_refuse(L, "map_setting takes one setting ID");
-    lua_pushboolean(L, OP(map_setting) && g_ops.map_setting(sh_script_salt(L), key));
+    lua_pushboolean(L, sh_script_game_map_setting(sh_script_salt(L), key) == 1);
     return 1;
 }
 

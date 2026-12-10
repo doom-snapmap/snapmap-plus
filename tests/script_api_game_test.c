@@ -372,6 +372,20 @@ static void test_signals(void)
             "\"on.signal\" found no SnapMap event named door_opened in the game");
     refused("api = 1\non.signal('ai_killed')\n", "\"on.signal\" needs a function as its second value, got nothing");
     refused("api = 1\nent(0):signal('ai_killed', 'me')\n", "\"signal\" needs the activator as an entity, got text");
+
+    /* the exports the snapmap module calls */
+    CHECK(sh_script_game_signal_number("trigger_touched") == 53);
+    CHECK(sh_script_game_signal_number("door_opened") == -1);
+    CHECK(sh_script_game_signal_number(NULL) == -2);
+    g_signals[0] = 0;
+    CHECK(sh_script_game_signal_fire(&g_other, 2, &g_own) == 1 && has(g_signals, "other:2:own;"));
+    CHECK(sh_script_game_signal_fire(NULL, 2, NULL) == 0 && sh_script_game_signal_fire(&g_own, -1, NULL) == 0);
+    CHECK(sh_script_game_map_setting(SALT, "other") == 1 && sh_script_game_map_setting(SALT, "night") == 0);
+    CHECK(sh_script_game_map_setting(NULL, "other") == -1);
+    sh_script_api_game_set(NULL);
+    CHECK(sh_script_game_signal_number("ai_killed") == -2 && sh_script_game_map_setting(SALT, "other") == -1);
+    CHECK(sh_script_game_signal_fire(&g_own, 2, NULL) == 0);
+    sh_script_api_game_set(&k_gops);
 }
 
 static int req_set(void *context, const char *name, const char *value)
