@@ -89,7 +89,9 @@ static void test_names(void)
     char cause[256];
     CHECK(HO(cause, sh_mb_check_request("generated/decls/entitydef/mods/a/b.decl", HO_P(0))));
     CHECK(HO(cause, sh_mb_check_request("maps/my room/a.bmodel", HO_P(0))));
+    CHECK(HO(cause, sh_mb_check_request("native/generated/decls/material/models/mapobjects/prop/hell/soulcube_[mesh_(2)].decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("generated/../x.decl", HO_P(0))) && strstr(cause, "traversal"));
+    CHECK(HO(cause, sh_mb_check_request("generated/decls/unlockable/challenges/pvp/can't_fight_the_power_challenge.decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("./x.decl", HO_P(0))));
     CHECK(!HO(cause, sh_mb_check_request("/x.decl", HO_P(0))) && strstr(cause, "absolute"));
     /* A non-ASCII file name: the file and its character, in words (plain_reason.h). */
@@ -286,6 +288,12 @@ static void test_scan(void)
     /* A stock parent is not a need. */
     sh_mb_scan_needs("entityDef", (const unsigned char *)"{ inherit = \"ai/demon/imp\"; }", 29, collect, got);
     CHECK(got[0] == 0);
+    {
+        const char *rig = "{ init { inherit \"k/parent.md6\" mesh \"k/child.md6mesh\" }"
+                          " other { inherit \"k/ignored.md6\" } }";
+        sh_mb_scan_needs("md6Def", (const unsigned char *)rig, strlen(rig), collect, got);
+        CHECK(!strcmp(got, "md6Def=k/parent.md6;baseModel=k/child.md6mesh;"));
+    }
     got[0] = 0;
     sh_mb_scan_needs("material", (const unsigned char *)mat, strlen(mat), collect, got);
     CHECK(!strcmp(got, "image=mods/a/d.tga;image=mods/a/n.tga;renderProg=skinvmtr;image=mods/a/m.tga;"));
@@ -417,6 +425,7 @@ static const char *const STOCK[] = {
     "cooked/anim/md6/characters/monsters/imp/base/motion/combat/idle.bmd6anim",
     "generated/decls/entitydef/monster/imp.decl",
     "generated/decls/md6def/monster/imp.md6.decl",
+    "generated/decls/md6def/player/mp/tp_body_mp.md6.decl",
     "generated/decls/weapon/weapon/zion/player/sp/pistol.decl",
     "generated/decls/weapon/weapon/zion/player/sp/chainsaw.decl",
     "generated/decls/animweb/player/fp_hands_mp.decl",

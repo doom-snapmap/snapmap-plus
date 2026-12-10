@@ -248,7 +248,8 @@ on their files. A map whose mods need Snapmap+ features records the version it n
 - A mod's models are kept whole. For every model a mod serves, the build reads the skeleton name
   from the model's mesh and records that skeleton and its default animation beside the mesh, so
   the game keeps all three for the session together and never finds a model whose skeleton was
-  released.
+  released. This also covers a model that inherits its mesh from another model.
+  Entering Play only reloads preview models whose files the active map can serve.
 - Installed mods are served after the product's own files and before the game's archives. A mod's
   editor rows appear in the palette when the editor is first opened, and a Refresh or install
   adds, changes or removes them in the open editor (`sh_mods palette rebuild` does the same by

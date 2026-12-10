@@ -1191,7 +1191,8 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
         int n = sh_modserve_plan_split(plan, &kept, &rest);
         if (n > 0) {
             me_closure c;
-            int ra = -1, rb = 0, part = g_refresh_part, preview_scope = me_bind_blacklist_scope();
+            int ra = -1, rb = 0, part = g_refresh_part;
+            int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
             me_closure_begin(&c);
             __try {
                 if (preview_scope) t_editor_preview_pass = 1;
@@ -1768,12 +1769,6 @@ static int me_raw_collect(void *context, const char *type, const char *name, con
     return 0;
 }
 
-static int me_raw_settle(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
-{
-    (void)context; (void)type; (void)name; (void)request; (void)bundle_id;
-    return 1;
-}
-
 static int me_raw_settle_done(void *context, const char *type, const char *name, const char *request,
                               const char *bundle_id)
 {
@@ -1860,9 +1855,15 @@ static void me_raw_one(void *context, const char *list_class, void *resource, co
             if (d[RES_STATE_OFF] & 2) return;   /* not loaded: its next load sees the live gates and bytes */
             if (kind == ME_RAW_ANIM && !me_anim_ready(r, d, &r->names[i])) return;
             double start = me_now_ms();
+            /* Retry the real source even if the previous load installed MakeDefault. */
+            d[RES_STATE_OFF] &= (unsigned char)~4;
             __try { me_load_in_place(d, "reload", list_class, name); }
             __finally { r->load_ms += me_now_ms() - start; }
-            if (d[RES_STATE_OFF] & 1) r->failed++;
+            if (d[RES_STATE_OFF] & 5) {
+                r->failed++;
+                me_log("reload: %s '%s' failed or defaulted", list_class, name);
+                return;
+            }
             r->reloaded++;
             r->names[i].done = 1;
             if (r->names[i].request) (void)sh_modledger_bind(r->names[i].request, d);
@@ -1965,13 +1966,15 @@ static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_sur
         if (own) me_closure_end(&keeper, phase, "gated reload");
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: gated reload heap scope did not balance", phase);
     }
-    (void)sh_modserve_each_ungated_raw_preview(preview_surfaces ? me_raw_settle_done : me_raw_settle, &r,
-                                               preview_surfaces);
+    /* Unheld resources will load under the current gates. A failed resource still needs a successful reload. */
+    if (!preview_surfaces)
+        for (int i = 0; i < r.n; ++i) if (!r.names[i].hit) r.names[i].done = 1;
+    (void)sh_modserve_each_ungated_raw_preview(me_raw_settle_done, &r, preview_surfaces);
     if (!preview_surfaces || r.reloaded || r.failed || r.faulted)
         me_log("%s: reloaded %d model(s) and %d image(s) loaded before their bundles' requirements were live in %.1f ms "
                "(%.1f ms in native loads; %d failed, %d faulted; %d of %d not held)%s%s%s", phase, r.models, r.images,
                me_now_ms() - t0, r.load_ms, r.failed,
-               r.faulted, r.n - r.reloaded - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
+               r.faulted, r.n - r.reloaded - r.failed - r.faulted, r.n, r.first[0] ? ": " : "", r.first,
                r.reloaded > 0 && strlen(r.first) + 40 >= sizeof r.first ? ", ..." : "");
     free(r.names);
 }
@@ -2152,7 +2155,7 @@ static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh
     if (g_mark_depth) { me_refresh_apply_part(phase, in_heap, out, g_refresh_part); return; }
     if (g_bound && me_on_main() == 1 && sh_modserve_refresh_editor_pending() > 0) {
         me_closure c;
-        int preview_scope = me_bind_blacklist_scope();
+        int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
         me_closure_begin(&c);
         __try {
             if (preview_scope) t_editor_preview_pass = 1;

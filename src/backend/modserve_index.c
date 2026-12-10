@@ -2640,26 +2640,31 @@ void ms_mark_editor_closure(ms_index *x)
     if (!x->nfiles) return;
     queue = (int *)malloc(sizeof(int) * (size_t)x->nfiles);
     if (!queue) return;
-    for (i = 0; i < x->nfiles; ++i) {
-        const ms_file *f = &x->files[i];
-        int w = f->served ? i : f->alt_of;
-        if (w >= 0 && w != i && strcmp(x->bundles[x->files[w].bundle].id, x->bundles[f->bundle].id)) w = -1;
-        if (w < 0 || x->files[w].editor_closure || !x->bundles[f->bundle].admitted ||
-            !(f->is_sedef || x->bundles[f->bundle].has_rows))
-            continue;
-        x->files[w].editor_closure = 1;
-        queue[nq++] = w;
-    }
-    while (qh < nq) {
-        const ms_file *w = &x->files[queue[qh++]];
-        for (a = -1; a < w->alt_count; ++a) {
-            const ms_file *f = a < 0 ? w : &x->files[x->alts[w->alt_first + a]];
-            if (f != w && strcmp(x->bundles[f->bundle].id, x->bundles[w->bundle].id)) continue;
-            for (k = 0; k < f->need_count; ++k) {
-                int p = x->needs[f->need_first + k].file;
-                if (p < 0 || x->files[p].editor_closure || !x->files[p].served) continue;
-                x->files[p].editor_closure = 1;
-                queue[nq++] = p;
+    /* Walk the rows first. Only their actual graph can supply stock files beside a pinned slice.
+     * Then keep the remaining files in row-bearing bundles for the existing lifetime contract. */
+    for (int rows_only = 1; rows_only >= 0; --rows_only) {
+        for (i = 0; i < x->nfiles; ++i) {
+            const ms_file *f = &x->files[i];
+            int w = f->served ? i : f->alt_of;
+            if (w < 0 || x->files[w].editor_closure || !x->bundles[f->bundle].admitted ||
+                !(f->is_sedef || (!rows_only && x->bundles[f->bundle].has_rows))) continue;
+            if (w != i && strcmp(x->bundles[x->files[w].bundle].id, x->bundles[f->bundle].id)) continue;
+            x->files[w].editor_closure = 1;
+            queue[nq++] = w;
+        }
+        while (qh < nq) {
+            const ms_file *w = &x->files[queue[qh++]];
+            for (a = -1; a < w->alt_count; ++a) {
+                const ms_file *f = a < 0 ? w : &x->files[x->alts[w->alt_first + a]];
+                if (f != w && strcmp(x->bundles[f->bundle].id, x->bundles[w->bundle].id)) continue;
+                for (k = 0; k < f->need_count; ++k) {
+                    int p = x->needs[f->need_first + k].file;
+                    if (p < 0 || !x->files[p].served) continue;
+                    if (rows_only) x->files[p].editor_dependency = 1;
+                    if (x->files[p].editor_closure) continue;
+                    x->files[p].editor_closure = 1;
+                    queue[nq++] = p;
+                }
             }
         }
     }

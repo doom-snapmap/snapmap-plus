@@ -750,6 +750,10 @@ int sh_modserve_row_served(const struct sh_modmanifest_row *row, char **cause);
 
 int sh_modserve_row_served_for(const struct sh_modmanifest_row *row, const char *subject, char **cause);
 
+/* Check the names this paste needs against the map's composed rows before native staging. */
+struct sh_modmanifest_list;
+int sh_modserve_paste_ready(const struct sh_modmanifest_list *rows, const char *const *names, size_t count);
+
 /* The build that serves a row (the row resolver above). 1 with *out filled, 0 when none (the row is missing and a
  * hold fetches it). `id` is the salt. */
 typedef struct sh_modserve_bundle_ref {

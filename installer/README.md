@@ -362,6 +362,9 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    `.unused/`, which a build never enters, and the summary says so: the mod
    builds as it worked, and nothing the author had is lost. Shader files stay where they are; a build ignores
    them.
+   For example, DOOM reads ribbon declarations from `generated/decls/ribbon/`.
+   Migration preserves a file from `generated/ribbon/` under `.unused/` so the
+   author can recover the original bytes.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.

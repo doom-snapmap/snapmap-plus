@@ -90,12 +90,12 @@ static __inline char *sh_reason(int kind, long code, const char *subject, unsign
         /* The allowed set is modbundle.c mb_path_char's. */
         if (ch[0] && cp >= 0x80)
             return sh_textf("%s has the character '%s' (U+%04lX) in its name; the game reads only ASCII file names "
-                            "(letters, digits, spaces and . _ - $ + @ ~ ( )), so rename it", what, ch, cp);
+                            "(letters, digits, spaces and . _ - $ + @ ~ ( ) [ ] '), so rename it", what, ch, cp);
         if (ch[0])
             return sh_textf("%s has the character '%s' (U+%04lX) in its name, which the game does not accept; file "
-                            "names use letters, digits, spaces and . _ - $ + @ ~ ( ), so rename it", what, ch, cp);
+                            "names use letters, digits, spaces and . _ - $ + @ ~ ( ) [ ] ', so rename it", what, ch, cp);
         return sh_textf("%s has a control character (U+%04lX) in its name; file names use letters, digits, spaces "
-                        "and . _ - $ + @ ~ ( ), so rename it", what, cp);
+                        "and . _ - $ + @ ~ ( ) [ ] ', so rename it", what, cp);
     }
     for (i = 0; i < sizeof SH_REASON_TABLE / sizeof SH_REASON_TABLE[0]; i++) {
         const sh_reason_row *r = &SH_REASON_TABLE[i];

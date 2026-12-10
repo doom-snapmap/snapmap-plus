@@ -884,6 +884,9 @@ static void stock_entry(void)
             if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = ed.rows[i].unit_count == 1;
         CHECK(found && g_stock_ready_calls == 1);
         sh_modmanifest_list_free(&ed);
+        g_stock_fail = 1;
+        CHECK(sh_modmanifest_rows_for(one, 1, &ed) < 0 && ed.count == 0);
+        g_stock_fail = 0;
     }
     sh_modmanifest_set_content(NULL);
     sh_modmanifest_list_free(&g_stock_content);

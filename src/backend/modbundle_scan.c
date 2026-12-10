@@ -509,7 +509,7 @@ const char *sh_mb_decl_type(const char *folder, size_t folder_len)
 static int mb_path_char(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-           (c && strchr("._-$+@~() ", c) != NULL);
+           (c && strchr("._-$+@~()[]' ", c) != NULL);
 }
 
 /* Set *cause (when cause is not NULL) to the formatted sentence, replacing
@@ -2166,6 +2166,11 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         return;
     }
     if (!quoted) return;
+    if (sc->is_md6 && sc->depth == 2 && mb_ieq_n(parent, parent_n, "init") &&
+        mb_ieq_n(k, kn, "inherit")) {
+        sc->fn(sc->ctx, "md6Def", v, vn);
+        return;
+    }
     if (sc->depth == 1 && mb_ieq_n(k, kn, "inherit")) {
         if (vn > 5 && mb_ieq_n(v, 5, "mods/")) sc->fn(sc->ctx, sc->decl_type, v, vn);
         else if (sc->optional) sc->optional(sc->ctx, sc->decl_type, v, vn);

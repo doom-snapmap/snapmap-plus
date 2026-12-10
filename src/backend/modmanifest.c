@@ -3240,7 +3240,9 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
     mm_save_order(&ctx.list);
     /* The map's stock content as its names give it now (the map's own units while they are the same names); a new
      * one is composed at once, so the editor serves what the author just placed. */
-    if (mm_stock_refresh(&ctx.list, names, count, 1) > 0) {
+    int stock = mm_stock_refresh(&ctx.list, names, count, 1);
+    if (stock < 0) { sh_modmanifest_list_free(&ctx.list); return -1; }
+    if (stock > 0) {
         sh_modmanifest_stock_ready_fn ready = g_stock_ready;
         sh_modmanifest_list cur;
         int at = mm_stock_at(&ctx.list), was;

@@ -474,8 +474,12 @@ static int ms_sv_class(const ms_file *f)
 static int ms_sv_allows(const ms_index *x, int file)
 {
     const ms_file *f = &x->files[file];
+    const ms_bundle *b = &x->bundles[f->bundle];
+    LONG sv = InterlockedCompareExchange((volatile LONG *)&b->sv, 0, 0);
     if (InterlockedCompareExchange((volatile LONG *)&f->view_off, 0, 0)) return 0;   /* outside its row's Play view */
-    return (InterlockedCompareExchange((volatile LONG *)&x->bundles[f->bundle].sv, 0, 0) & ms_sv_class(f)) != 0;
+    if ((sv & MS_SV_NEW) && f->is_restore && b->inert &&
+        x->files[f->alt_of >= 0 ? f->alt_of : file].editor_dependency) return 1;
+    return (sv & ms_sv_class(f)) != 0;
 }
 
 /* Apply the views to the listing (g_scope_lock held, the bundles' ranks set): a declared root build with a view
@@ -1666,9 +1670,8 @@ int ms_scope_compute(ms_index *x, int mark)
             for (k = 0; k < x->nbundles && !inert; ++k)
                 if (k != i && rank[k] >= 0 && rank[i] < 0 && !strcmp(x->bundles[k].id, b->id)) {
                     inert = 1;
-                    /* In the editor, the root build of a salt the map names by units (its composition) serves
-                     * the names the units do not carry, so the Toybox shows the local version's objects; the
-                     * units win on every path they carry. */
+                    /* Local Toybox entries also need the stock files their units did not bring.
+                     * The declared composition still wins on every request it carries. */
                     overlay = !play && b->root_build && x->bundles[k].place &&
                               !strcmp(x->bundles[k].place, SH_MODSERVE_CONTENT);
                 }

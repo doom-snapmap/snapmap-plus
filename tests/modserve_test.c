@@ -6087,7 +6087,11 @@ static void test_row_served(void)
     row.names = names;
     row.name_count = 2;
     /* No folder of the salt: missing. */
+    sh_modmanifest_list placed = { &row, 1 };
+    const char *unrelated[] = { "snapmaps/unknown" };
     CHECK(sh_modserve_index_build(root) >= 0);
+    CHECK(!sh_modserve_paste_ready(&placed, (const char *const *)names, 1));
+    CHECK(sh_modserve_paste_ready(&placed, unrelated, 1));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING);
     CHECK(!strcmp(cause, "This map uses a mod that is not installed."));
     CHECK(HO(cause, sh_modserve_row_served_for(&row, "prefab", HO_P(0))) == SH_MODSERVE_ROW_MISSING &&
@@ -6097,6 +6101,7 @@ static void test_row_served(void)
     g_bundle_name = "Hell Guards";
     make_bundle(root, "localhel", "localhel", 'd', NULL, HG, 2, NULL);
     CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_paste_ready(&placed, (const char *const *)names, 2));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_SERVED && !cause[0]);
 
     /* Recreated with the same salt and paths but new bytes (a new hash): the player's own map saved before the
@@ -6128,6 +6133,8 @@ static void test_row_served(void)
     mkdirs(root);
     make_bundle(root, "localhel", "localhel", 'd', NULL, HG + 1, 1, NULL);
     CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_paste_ready(&placed, (const char *const *)names + 1, 1));
+    CHECK(!sh_modserve_paste_ready(&placed, (const char *const *)names, 2));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_INCOMPLETE);
     /* Named under the mod, never by its salt. */
     CHECK(!strcmp(cause, "Hell Guards is installed but does not provide "
@@ -6268,7 +6275,11 @@ static void test_composition_overlay(void)
     };
     static const fx_file local[] = {
         { "generated/decls/entitydef/mods/dcompos1/x.decl", "LOCAL-X", -1, "entityDef", "mods/dcompos1/x", NULL, 'e' },
-        { "generated/decls/entitydef/mods/dcompos1/y.decl", "LOCAL-Y", -1, "entityDef", "mods/dcompos1/y", NULL, 'e' },
+        { "generated/decls/entitydef/mods/dcompos1/y.decl", "LOCAL-Y", -1, "entityDef", "mods/dcompos1/y",
+          "[{\"type\":\"skeleton\",\"name\":\"md6/mesh/y.md6skl\"}]", 'e' },
+        { "generated/skeleton/md6/mesh/y.bmd6skl", NULL, 0, "skeleton", "md6/mesh/y.md6skl", NULL, 'e' },
+        { "generated/decls/snapeditorentitydef/mods/dcompos1/y.decl", "ROW-Y", -1, "snapEditorEntityDef",
+          "mods/dcompos1/y", "[{\"type\":\"entityDef\",\"name\":\"mods/dcompos1/y\"}]", 'e' },
     };
     printf("-- the installed version of a composition's salt serves the names the composition lacks, in the editor only\n");
     strcpy_s(top, sizeof top, g_root);
@@ -6279,7 +6290,9 @@ static void test_composition_overlay(void)
     mkdirs(served);
     g_bundle_extra = NULL;
     make_bundle(served, CHASH, "dcompos1", 'd', NULL, comp, 1, NULL);
-    make_bundle(root, "dcompos1", "dcompos1", 'e', NULL, local, 2, NULL);
+    g_fx_restore = local[2].path;
+    make_bundle(root, "dcompos1", "dcompos1", 'e', NULL, local, _countof(local), NULL);
+    g_fx_restore = NULL;
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_index_build(root) == 2);
     list[0] = CHASH;
@@ -6288,11 +6301,13 @@ static void test_composition_overlay(void)
     /* The editor: the composition's own path is the composition's; the extra name is the installed version's. */
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "COMPOSED"));
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/y.decl", text, sizeof text) && !strcmp(text, "LOCAL-Y"));
+    CHECK(sh_modserve_lookup(local[2].path, NULL));
     CHECK(sh_modserve_bundle_scope(RHASH, &si) && si.inert && si.names_live && !si.shadows_live && !si.requirements_live);
     /* Play: the installed version serves nothing. */
     CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "COMPOSED"));
     CHECK(!open_text("generated/decls/entitydef/mods/dcompos1/y.decl", text, sizeof text));
+    CHECK(!sh_modserve_lookup(local[2].path, NULL));
     CHECK(sh_modserve_bundle_scope(RHASH, &si) && si.inert && !si.names_live);
     (void)sh_modserve_scope_mode(was_mode);
     (void)sh_modserve_scope_set(NULL, 0, 0);
@@ -8537,6 +8552,7 @@ static void test_editor_blacklist_preview_permissions(void)
     char root[MAX_PATH], seen[1024] = "";
 
     printf("-- editor blacklist preview permissions and boot preview surface reload\n");
+    int was_on = sh_modserve_scope_enabled(), was_mode = sh_modserve_scope_mode_get();
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s_blpreview", g_root);
     mkdirs(root);
 
@@ -8562,6 +8578,17 @@ static void test_editor_blacklist_preview_permissions(void)
     CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 2);
     CHECK(strstr(seen, "baseModel:generated/basemodel/md6/characters/monsters/spider_mastermind/base/assets/mesh/spider_mastermind.bmd6model;") != NULL);
     CHECK(strstr(seen, "image:generated/image/models/monsters/spidermastermind/brain_damage.bimage;") != NULL);
+
+    sh_modserve_scope_enable(1);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!sh_modserve_lookup(f_preview[4].path, NULL));
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 0);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_each_ungated_raw_preview(collect_preview_raw, seen, 1) == 2);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    (void)sh_modserve_scope_mode(was_mode);
+    sh_modserve_scope_enable(was_on);
 
     remove_tree(root);
     CHECK(sh_modserve_index_build(g_root) >= 6);

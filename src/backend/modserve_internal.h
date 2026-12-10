@@ -91,6 +91,7 @@ typedef struct ms_file {
     volatile LONG refresh_gen;            /* 0 changed; N: inherits (N levels up) from a changed or gone decl */
     volatile LONG refresh_new;            /* a new gameplay decl of a registered mod: register it now */
     int editor_closure;                   /* an editor row, or a served file a row needs at any depth (ms_mark_editor_closure) */
+    int editor_dependency;                /* named by an actual dependency edge in that closure */
     /* Map scope: the other providers of a path several admitted bundles
      * provide, in winner order (x->alts), so the file that serves the path is
      * chosen per map from the bundles the open map declares (ms_scope_compute). */

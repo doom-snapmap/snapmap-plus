@@ -1565,6 +1565,30 @@ int sh_modserve_row_served(const sh_modmanifest_row *row, char **cause)
     return sh_modserve_row_served_for(row, "map", cause);
 }
 
+int sh_modserve_paste_ready(const sh_modmanifest_list *rows, const char *const *names, size_t count)
+{
+    for (size_t i = 0; rows && i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        for (size_t j = 0; j < row->name_count; j++) {
+            for (size_t k = 0; k < count; k++) {
+                if (!_stricmp(row->names[j], names[k])) {
+                    /* A stock unit may carry only the dependencies of a SnapMap-resident root. */
+                    if (sh_modmanifest_row_is_stock(row)) {
+                        if (sh_modserve_bundle_state(row->build, NULL) != 1) return 0;
+                        break;
+                    }
+                    sh_modmanifest_row placed = *row;
+                    placed.names = &row->names[j];
+                    placed.name_count = 1;
+                    if (sh_modserve_row_served_for(&placed, "placement", NULL) != SH_MODSERVE_ROW_SERVED) return 0;
+                    break;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
 /* A served file, as the open map serves its path: the build the map declares
  * among several of one salt (ms_scope_compute), else the static winner. */
 static int ms_scoped_or(const ms_index *x, int f)
@@ -2025,10 +2049,8 @@ int sh_modserve_each_ungated_raw_preview(sh_modserve_unopened_fn fn, void *conte
             continue;
         is_img = !_stricmp(f->ptype, "image");
         eff = ms_scoped(x, i);
-        if (eff < 0) {
-            if (!preview_surfaces || !ms_surface(f)) continue;
-            eff = i;
-        }
+        /* A reload reads through the same scoped provider as the original load. */
+        if (eff < 0) continue;
         ef = (ms_file *)&x->files[eff];
         if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0)) continue;
         if (preview_surfaces && ms_surface(ef))

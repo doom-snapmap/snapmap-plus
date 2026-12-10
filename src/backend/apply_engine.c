@@ -1258,73 +1258,60 @@ static int ae_mkcmd_one(const char *prefab_text)
  * _world.bmodel and Campaign materials never cache a defaulted magenta idMaterial on
  * initial Place in map. Armed via sh_modserve_prefab_files so sh_modscope_prefab_finished
  * cleanly reconciles map scope on placement or Esc cancel. */
-static void ae_prepare_paste_content(const char *prefab_text)
+static int ae_prepare_paste_content(const char *prefab_text)
 {
-    sh_modmanifest_list rows;
+    sh_modmanifest_list rows = {0};
     char **pnames = NULL, **mnames = NULL;
-    size_t pcount = 0, mcount = 0, plen;
-    int failed = 0;
-    const char **all = NULL;
+    char (*hashes)[65] = NULL;
+    const char **all = NULL, **listing = NULL;
+    size_t pcount, mcount = 0, plen, i;
+    int failed = 0, nh, changed, ok = 0;
 
-    if (!prefab_text || !prefab_text[0]) return;
+    if (!prefab_text || !prefab_text[0]) return 0;
     plen = strlen(prefab_text);
-    memset(&rows, 0, sizeof rows);
     pcount = sh_modmanifest_placed_names(prefab_text, plen, &pnames, &failed);
-    if (failed || pcount == 0) {
-        sh_modmanifest_names_free(pnames, pcount);
-        return;
-    }
-    /* with what the undo history holds, as the listing this one replaces (modscope.h) */
-    if (sh_modscope_live_names(&mnames, &mcount) < 0) {
-        mnames = NULL;
-        mcount = 0;
-    }
+    if (failed) goto done;
+    if (!pcount) { ok = 1; goto done; }
+    if (sh_modscope_live_names(&mnames, &mcount) < 0) goto done;
     all = (const char **)calloc(mcount + pcount, sizeof *all);
-    if (all) {
-        size_t i, total = 0;
-        for (i = 0; i < mcount; i++) all[total++] = mnames[i];
-        for (i = 0; i < pcount; i++) all[total++] = pnames[i];
-        if (sh_modmanifest_rows_for(all, total, &rows) >= 0 && rows.count > 0) {
-            char (*hashes)[65] = NULL;
-            int nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
-            if (nh > 0 && hashes) {
-                if (sh_modserve_scope_enabled()) {
-                    const char **hptrs = (const char **)calloc((size_t)nh, sizeof *hptrs);
-                    if (hptrs) {
-                        int hi, changed;
-                        for (hi = 0; hi < nh; hi++) hptrs[hi] = hashes[hi];
-                        /* The map's own listing comes back when the paste lands or is cancelled
-                         * (sh_modscope_prefab_finished): these rows are the ones a save would write, in which a
-                         * mod the map pins has already moved to the installed version without its notice. */
-                        (void)sh_modserve_scope_prefab_keep();
-                        changed = sh_modserve_scope_set(hptrs, nh, 1);
-                        sh_modserve_prefab_files((const char (*)[65])hashes, nh);
-                        /* Before the paste is staged: the cursor-held preview parses its definition and
-                         * loads its model and materials at once, so every listed build is registered
-                         * first, whichever path listed it (sh_modserve_scope_activation_owed). */
-                        if (changed > 0 || sh_modserve_scope_activation_owed())
-                            (void)sh_modserve_scope_activate("place in map");
-                        free((void *)hptrs);
-                    }
-                } else {
-                    (void)sh_modmanifest_activate(&rows);
-                }
-            }
-            free(hashes);
-            sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);
-        }
-        sh_modmanifest_list_free(&rows);
-        free((void *)all);
-    }
+    if (!all) goto done;
+    for (i = 0; i < mcount; i++) all[i] = mnames[i];
+    for (i = 0; i < pcount; i++) all[mcount + i] = pnames[i];
+    if (sh_modmanifest_rows_for(all, mcount + pcount, &rows) < 0) goto done;
+    nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
+    if (nh < 0) goto done;
+    if (nh && sh_modserve_scope_enabled()) {
+        listing = (const char **)calloc((size_t)nh, sizeof *listing);
+        if (!listing) goto done;
+        for (int h = 0; h < nh; h++) listing[h] = hashes[h];
+        (void)sh_modserve_scope_prefab_keep();
+        changed = sh_modserve_scope_set(listing, nh, 1);
+        sh_modserve_prefab_files((const char (*)[65])hashes, nh);
+        if (changed < 0 || ((changed || sh_modserve_scope_activation_owed()) &&
+                            sh_modserve_scope_activate("place in map") < 0)) goto done;
+    } else if (nh && sh_modmanifest_activate(&rows) < 0) goto done;
+    if (!sh_modserve_paste_ready(&rows, (const char *const *)pnames, pcount)) goto done;
+    sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);
+    ok = 1;
+done:
+    free(listing);
+    free(hashes);
+    free(all);
+    sh_modmanifest_list_free(&rows);
     sh_modmanifest_names_free(mnames, mcount);
     sh_modmanifest_names_free(pnames, pcount);
+    return ok;
 }
 #endif
 
 static int ae_mkcmd_instantiate(const char *prefab_text)
 {
 #ifndef SH_APPLY_ENGINE_TESTING
-    ae_prepare_paste_content(prefab_text);
+    if (!ae_prepare_paste_content(prefab_text)) {
+        g_place_why = "required content for this placement could not be prepared";
+        backend_log("APPLY place: required content unavailable before native paste");
+        return AE_PASTE_FAILED;
+    }
 #endif
     g_place_why = "the editor could not read the prefab file (re-save it or pick another)";
     if (!ae_mkcmd_one(prefab_text)) return AE_PASTE_FAILED;

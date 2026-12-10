@@ -888,7 +888,11 @@ These backend files share the work:
   surface or brought by the closure) the builder reads the mesh's skeleton
   name from the bundle's own copy, else the installed one SnapMap loads
   first, and records the skeleton and the default clip as needs beside the
-  mesh when something holds them. These are names: SnapMap's stock adds no
+  mesh when something holds them. An `inherit` inside the md6Def's `init`
+  block adds the parent declaration to this walk, including when the child
+  supplies its own materials. Only a scoped file provider can trigger a raw
+  preview reload. The editor's preview blacklist permission ends at Play.
+  These are names: SnapMap's stock adds no
   pointer, a campaign-only skeleton or clip becomes one. The derived
   pointers are recomputed every build, never carried forward: the product
   block lists them in `stock` with

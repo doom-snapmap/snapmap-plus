@@ -157,7 +157,10 @@ The tree keeps the real asset type and path on each visible leaf, including soun
 Favorites. The inspector uses that pair for the image preview and dimensions, sound
 audition and bank, or geometry and collision details. **Apply to selection** names
 the target and explains any class restriction. **Place in map** lists the available
-entity variants and becomes the primary action when Apply is unavailable. A variant
+entity variants and becomes the primary action when Apply is unavailable.
+Placement prepares the content used by the new entity before the model appears
+at the cursor. If a required mod or stock resource cannot be prepared, the editor
+reports the failed placement. A variant
 that needs saying what it makes carries one muted line under its title in the
 **Create as** list (`AB_NEW` `why`: a material's Blocking volume and Projected decal).
 An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
