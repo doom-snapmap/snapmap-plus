@@ -67,6 +67,14 @@ int sh_script_game_cvar_recover(const char *journal);
 void sh_script_game_cvar_recover_poll(void);
 #endif
 
+/* The SnapMap event number of `key` (lower case, without snap_event_), -1 when the game has none, -2 when SnapMap's
+ * events cannot be reached. */
+int sh_script_game_signal_number(const char *key);
+/* Fires event `number` on `ent` with `activator` (may be NULL): 1 when it ran. */
+int sh_script_game_signal_fire(void *ent, int number, void *activator);
+/* 1 when the map's setting `key` is on for the mod with `salt`, 0 when off; -1 when map settings cannot be reached. */
+int sh_script_game_map_setting(const char *salt, const char *key);
+
 /* The detour's report, and a test's: `ent` fired SnapMap event `number`. */
 void sh_script_game_signal_seen(void *ent, const char *event, void *activator);
 
