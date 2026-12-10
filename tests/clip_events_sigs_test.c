@@ -1,4 +1,4 @@
-/* clip_events_sigs_test.c -- the engine sites clip events detours (src/backend/clip_events_sigs.c, clip_events.c) on
+/* clip_events_sigs_test.c -- the engine sites clip events detours (src/sdk/sigs/backend/clip_events.json, clip_events.c) on
  * each build 13954591 executable named on the command line: each event lookup resolves at its recorded RVA with its
  * first call reaching its own table query, and every query pattern is unique (the filtered pair's shared pattern
  * matches exactly those two, each refused at the other's RVA). After the first query the lookup loads the parent at
@@ -105,21 +105,23 @@ static void check_image(const char *path)
 
     for (i = 0; i < SH_CE_SITE_COUNT; i++) {
         const sh_ce_site_sig *s = &SH_CE_SITES[i];
-        uint32_t rva = vk ? s->fn.rva_vk : s->fn.rva_gl, qrva = vk ? s->query.rva_vk : s->query.rva_gl;
+        const sig_entry *fn = &SH_SIGNATURES[s->fn], *query = &SH_SIGNATURES[s->query];
+        uint32_t rva = vk ? fn->rva_vk : fn->rva_gl, qrva = vk ? query->rva_vk : query->rva_gl;
         uint32_t at, second, mcall, w = 0;
         sig_result r;
         unsigned flags = 0;
-        CHECK(sh_ce_site_resolve(base, s, &r) == SIG_OK && r.rva == rva);
+        CHECK(sh_sig_resolve_id(base, s->fn, &r) == SIG_OK && r.rva == rva);
         CHECK(call_target(base, rva + (uint32_t)s->call_offset) == qrva);
         /* the query is the only one of its pattern */
-        n = scan(base, s->query.pattern, hits, 4);
+        n = scan(base, query->pattern, hits, 4);
         CHECK(n == 1 && hits[0] == qrva);
         /* the lookup's pattern: the window lookup alone; the filtered pair, both of them */
-        n = scan(base, s->fn.pattern, hits, 4);
+        n = scan(base, fn->pattern, hits, 4);
         if (i == SH_CE_SITE_WINDOW) CHECK(n == 1 && hits[0] == rva);
         else {
-            uint32_t a = vk ? SH_CE_SITES[SH_CE_SITE_TYPE].fn.rva_vk : SH_CE_SITES[SH_CE_SITE_TYPE].fn.rva_gl;
-            uint32_t b = vk ? SH_CE_SITES[SH_CE_SITE_TYPE2].fn.rva_vk : SH_CE_SITES[SH_CE_SITE_TYPE2].fn.rva_gl;
+            const sig_entry *ta = &SH_SIGNATURES[SH_CE_SITES[SH_CE_SITE_TYPE].fn];
+            const sig_entry *tb = &SH_SIGNATURES[SH_CE_SITES[SH_CE_SITE_TYPE2].fn];
+            uint32_t a = vk ? ta->rva_vk : ta->rva_gl, b = vk ? tb->rva_vk : tb->rva_gl;
             CHECK(n == 2 && ((hits[0] == a && hits[1] == b) || (hits[0] == b && hits[1] == a)));
         }
         /* the walk: parent at +0x98 right after the first query, the same query on it, then the merge */
@@ -141,19 +143,21 @@ static void check_image(const char *path)
             w += (uint32_t)len;
         }
         CHECK(w == s->stolen);
-        printf("  %-18s rva=0x%X query=0x%X window=%u merge=0x%X\n", s->fn.name, rva, qrva, (unsigned)s->stolen, merge);
+        printf("  %-18s rva=0x%X query=0x%X window=%u merge=0x%X\n", fn->name, rva, qrva, (unsigned)s->stolen, merge);
     }
-    /* each filtered lookup checked at the other's address is refused */
+    /* each filtered lookup checked at the other's address is refused: its table check (the call at +0xC3 reaches
+     * its own query) tells the two apart */
     {
-        sh_ce_site_sig swapped = SH_CE_SITES[SH_CE_SITE_TYPE];
+        sh_sig_id type = SH_CE_SITES[SH_CE_SITE_TYPE].fn, type2 = SH_CE_SITES[SH_CE_SITE_TYPE2].fn;
+        sig_entry swapped = SH_SIGNATURES[type];
         sig_result r;
-        swapped.fn.rva_vk = SH_CE_SITES[SH_CE_SITE_TYPE2].fn.rva_vk;
-        swapped.fn.rva_gl = SH_CE_SITES[SH_CE_SITE_TYPE2].fn.rva_gl;
-        CHECK(sh_ce_site_resolve(base, &swapped, &r) == SIG_CHANGED && !r.addr);
-        swapped = SH_CE_SITES[SH_CE_SITE_TYPE2];
-        swapped.fn.rva_vk = SH_CE_SITES[SH_CE_SITE_TYPE].fn.rva_vk;
-        swapped.fn.rva_gl = SH_CE_SITES[SH_CE_SITE_TYPE].fn.rva_gl;
-        CHECK(sh_ce_site_resolve(base, &swapped, &r) == SIG_CHANGED && !r.addr);
+        swapped.rva_vk = SH_SIGNATURES[type2].rva_vk;
+        swapped.rva_gl = SH_SIGNATURES[type2].rva_gl;
+        CHECK(sh_sig_resolve_as(base, &swapped, type, &r) == SIG_CHANGED && !r.addr);
+        swapped = SH_SIGNATURES[type2];
+        swapped.rva_vk = SH_SIGNATURES[type].rva_vk;
+        swapped.rva_gl = SH_SIGNATURES[type].rva_gl;
+        CHECK(sh_sig_resolve_as(base, &swapped, type2, &r) == SIG_CHANGED && !r.addr);
     }
     free(base);
 }

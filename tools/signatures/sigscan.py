@@ -1,8 +1,8 @@
 """Scan every engine byte pattern Snapmap+ ships against DOOM executables.
 
-Mirrors the native resolver (src/backend/signatures.c, engine_globals.c): masked
-patterns are matched over every executable section, the longest fixed run is the
-anchor, and only a unique match counts.
+An independent cross-check of the native one (tests/sig_test.c): masked patterns
+are matched over every executable section, the longest fixed run is the anchor,
+and only a unique match counts.
 
 Snapmap+ supports one build, the April 2024 update (Steam build 13954591). Its two
 executables (identified by the SHA-256 table in src/backend/host_image.c) must give
@@ -11,9 +11,11 @@ every global anchor must decode to its recorded RVA. Any other image -- for exam
 the 2018 executables -- is scanned as an optional cross-check: uniqueness is
 reported, but it does not affect the exit status.
 
-Covered: every BACKEND_ENGINE_SIGNATURES row (the fault shield's included), the
-OpenGL-only helper, the companion and scene-spawn tables, and every global anchor in engine_globals_table.gen.h. The rawmap
-branch answer's candidates are found by rawmap.c itself and are not covered.
+Covered: every entry of the signature tables (src/sdk/sigs/**/*.json) and every
+global anchor in engine_globals_table.gen.h. An entry with no RVA for a renderer
+(null) must match nowhere in that renderer's executable. An entry whose pattern
+also matches elsewhere passes here when it declares "checks" and the recorded RVA
+is among its matches (KEPT_BY_CHECKS); tests/sig_test.c applies the checks.
 At run time the backend checks each function pattern only at its recorded RVA;
 this scan is what proves that RVA is the pattern's one match.
 
@@ -31,62 +33,6 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def strip_comments(s):
-    out = []
-    i, n = 0, len(s)
-    while i < n:
-        if s.startswith('/*', i):
-            j = s.find('*/', i + 2)
-            i = (j + 2) if j >= 0 else n
-        elif s.startswith('//', i):
-            j = s.find('\n', i)
-            i = j if j >= 0 else n
-        elif s[i] == '"':
-            j = i + 1
-            while j < n and s[j] != '"':
-                j += 2 if s[j] == '\\' else 1
-            out.append(s[i:j + 1])
-            i = j + 1
-        else:
-            out.append(s[i])
-            i += 1
-    return ''.join(out)
-
-
-STR = r'((?:"[^"]*"\s*)+)'
-NUM = r'(0x[0-9A-Fa-f]+|\d+)u?'
-
-
-def cat(strings):
-    return ''.join(re.findall(r'"([^"]*)"', strings))
-
-
-def parse_table(path, symbol):
-    """Rows of a NULL-terminated sig_entry array: (name, pattern, rva_vk, rva_gl)."""
-    src = open(path, encoding='utf-8', errors='replace').read()
-    head = re.search(re.escape(symbol) + r'\[\]\s*=\s*\{', src)
-    if not head:
-        raise SystemExit('%s: table %s not found' % (path, symbol))
-    body = strip_comments(src[head.end():].split('\n};', 1)[0])
-    row = re.compile(r'\{\s*' + STR + r',\s*' + STR + r',\s*' + NUM + r',\s*' + NUM + r'\s*,?\s*\}')
-    rows = [(cat(m.group(1)), cat(m.group(2)), int(m.group(3), 0), int(m.group(4), 0))
-            for m in row.finditer(body)]
-    declared = len(re.findall(r'\{\s*"', body))
-    if len(rows) != declared:
-        raise SystemExit('%s: parsed %d of %d %s rows; refusing a partial scan'
-                         % (path, len(rows), declared, symbol))
-    return rows
-
-
-def parse_constant_entry(path, symbol):
-    """A single `const sig_entry SYMBOL = { "name", "pattern", rva_vk, rva_gl };`."""
-    src = strip_comments(open(path, encoding='utf-8', errors='replace').read())
-    m = re.search(re.escape(symbol) + r'\s*=\s*\{\s*' + STR + r',\s*' + STR + r',\s*' + NUM + r',\s*' + NUM, src)
-    if not m:
-        raise SystemExit('%s: %s not found' % (path, symbol))
-    return (cat(m.group(1)), cat(m.group(2)), int(m.group(3), 0), int(m.group(4), 0))
 
 
 def parse_globals(path):
@@ -205,17 +151,19 @@ def scan_image(img, build, sig_rows, globals_rows):
     supported = build is not None
     is_gl = (build[0] == 0) if build else 'DOOMx64.exe' in os.path.basename(img.path)
     rows = []
-    for table, name, pattern, rva_vk, rva_gl in sig_rows:
+    for table, name, pattern, rva_vk, rva_gl, checked in sig_rows:
         known = (rva_gl if is_gl else rva_vk) if supported else 0
         hits = img.rva_hits(pattern)
         row = dict(table=table, name=name, known_rva=hex(known), hits=[hex(h) for h in hits or []])
-        if name == 'NavRenderTargetGL' and not is_gl:
-            # OpenGL-only helper: it must be absent from Vulkan images.
-            row['status'] = 'OK' if hits == [] else 'PRESENT_ON_VULKAN'
+        if supported and not known:
+            # The other renderer's function: it must be absent from this executable.
+            row['status'] = 'OK' if hits == [] else 'PRESENT_ON_OTHER_RENDERER'
         else:
             row['status'] = status_of(hits)
             if row['status'] == 'OK' and known and hits[0] != known:
                 row['status'] = 'RVA_MISMATCH'
+            elif row['status'] == 'AMBIGUOUS' and checked and known in hits:
+                row['status'] = 'KEPT_BY_CHECKS'
         rows.append(row)
 
     grows = []
@@ -240,16 +188,30 @@ def scan_image(img, build, sig_rows, globals_rows):
     return rows, grows
 
 
+def parse_signature_tables(root):
+    """Every entry of src/sdk/sigs/**/*.json: (table, name, pattern, rva_vk, rva_gl, has checks), 0 for a null RVA."""
+    sigs = os.path.join(root, 'src', 'sdk', 'sigs')
+    rows = []
+    for folder, _, files in sorted(os.walk(sigs)):
+        for name in sorted(files):
+            if not name.endswith('.json'):
+                continue
+            path = os.path.join(folder, name)
+            table = os.path.relpath(path, sigs).replace(os.sep, '/')
+            with open(path, encoding='utf-8') as f:
+                doc = json.load(f)
+            for e in doc['signatures']:
+                pattern = ' '.join(e['pattern']) if isinstance(e['pattern'], list) else e['pattern']
+                rva = [int(e[k], 16) if e[k] else 0 for k in ('rva_vk', 'rva_gl')]
+                rows.append((table, e['name'], pattern, rva[0], rva[1], bool(e.get('checks'))))
+    if not rows:
+        raise SystemExit('%s: no signature tables' % sigs)
+    return rows
+
+
 def load_sources(root):
     backend = os.path.join(root, 'src', 'backend')
-    sig_rows = [('backend',) + r for r in parse_table(os.path.join(backend, 'signatures.c'),
-                                                     'BACKEND_ENGINE_SIGNATURES')]
-    sig_rows.append(('backend',) + parse_constant_entry(os.path.join(backend, 'signatures.c'),
-                                                        'NAV_RENDER_TARGET_GL_SIGNATURE'))
-    sig_rows += [('companion',) + r for r in parse_table(os.path.join(backend, 'companion_sigs.c'),
-                                                        'SH_COMPANION_SIGNATURES')]
-    sig_rows += [('scene',) + r for r in parse_table(os.path.join(backend, 'modscene_sigs.c'),
-                                                    'SH_MODSCENE_SPAWN_SIGNATURES')]
+    sig_rows = parse_signature_tables(root)
     globals_rows = parse_globals(os.path.join(backend, 'engine_globals_table.gen.h'))
     builds = parse_known_builds(os.path.join(backend, 'host_image.c'))
     return sig_rows, globals_rows, builds
@@ -271,16 +233,17 @@ def main(argv=None):
         build = builds.get(img.sha256)
         rows, grows = scan_image(img, build, sig_rows, globals_rows)
         label = build[1] if build else 'not a supported executable (cross-check only)'
-        bad = [r for r in rows + grows if r['status'] != 'OK']
+        good = ('OK', 'KEPT_BY_CHECKS')
+        bad = [r for r in rows + grows if r['status'] not in good]
         if build:
             failed += len(bad)
         results[path] = dict(sha256=img.sha256, build=label, signatures=rows, globals=grows)
         print('\n=== %s [%s] ===' % (path, label))
         print('signatures: %d/%d OK   globals: %d/%d OK'
-              % (sum(r['status'] == 'OK' for r in rows), len(rows),
+              % (sum(r['status'] in good for r in rows), len(rows),
                  sum(r['status'] == 'OK' for r in grows), len(grows)))
         for r in bad:
-            print('  %-17s %-9s %-30s hits=%s recorded=%s' % (
+            print('  %-17s %-24s %-30s hits=%s recorded=%s' % (
                 r['status'], r.get('table', 'global'), r['name'], r.get('hits', r.get('rva')),
                 r.get('known_rva', r.get('recorded_rva'))))
     if args.json:

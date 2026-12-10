@@ -1004,11 +1004,7 @@ int sh_vanilla_fixes_check_gamemode_site(const uint8_t *fn)
 
 /* Vulkan-only: vulkan_pipelines.bin entry loader (FUN_141897bc0). Keeps *(entry+8)=0 so the caller skips
  * absent campaign/MP renderProgs while suppressing the 31 stale cache-entry warnings. */
-static const sig_entry VF_SIG_VK_PIPELINE_READ = {
-    "VfVkPipelineRead",
-    "40 53 55 56 57 41 56 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 8B 05",
-    0x1897BC0u, 0x0u
-};
+#define VF_SIG_VK_PIPELINE_READ SH_SIGNATURES[SH_SIG_VfVkPipelineRead]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_VK_PIPE_CHK_OFF  0x76u
 #define VF_VK_PIPE_CALL_OFF 0x86u
 #define VF_VK_PIPE_JMP_OFF  0x8Bu
@@ -1034,18 +1030,10 @@ static int vf_check_vk_pipeline_site(const uint8_t *fn)
 
 /* idDeclUpgrade::Touch and ::Release iterate all upgrade modifiers and call GetModifiedDecl(op, &val)
  * without checking op == 4 (MOD_OP_SET_DECL), logging "Invalid Op Type!" for numeric modifiers. */
-static const sig_entry VF_SIG_UPGRADE_TOUCH = {
-    "VfUpgradeTouch",
-    "48 85 D2 0F 84 66 01 00 00 48 89 54 24 10 53 48 83 EC 30 48 89 6C 24 40",
-    0x6F0890u, 0x6EFCF0u
-};
+#define VF_SIG_UPGRADE_TOUCH SH_SIGNATURES[SH_SIG_VfUpgradeTouch]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_UPG_TOUCH_OFF 0xF8u
 
-static const sig_entry VF_SIG_UPGRADE_RELEASE = {
-    "VfUpgradeRelease",
-    "48 85 D2 0F 84 F1 00 00 00 48 89 54 24 10 56 48 83 EC 20 48 89 5C 24 30",
-    0x6F0A00u, 0x6EFE60u
-};
+#define VF_SIG_UPGRADE_RELEASE SH_SIGNATURES[SH_SIG_VfUpgradeRelease]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_UPG_REL_OFF 0x87u
 
 static int vf_check_upgrade_touch_site(const uint8_t *fn)
@@ -1087,11 +1075,7 @@ static int vf_check_upgrade_release_site(const uint8_t *fn)
 }
 
 /* idGameLocal::LoadMap leftover dev cmdSystem->AppendCommandText("sys_dumpMemory"). */
-static const sig_entry VF_SIG_LOADMAP_DUMPMEM = {
-    "VfLoadMapDumpMem",
-    "48 8B 0D ?? ?? ?? ?? 48 8B 01 48 8D 15 ?? ?? ?? ?? FF 50 48 F3 0F 10 0D",
-    0x39E82Fu, 0x39E13Fu
-};
+#define VF_SIG_LOADMAP_DUMPMEM SH_SIGNATURES[SH_SIG_VfLoadMapDumpMem]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_DUMPMEM_CALL_OFF 0x11u
 
 static int vf_check_loadmap_dumpmem_site(const uint8_t *site)
@@ -1109,11 +1093,7 @@ static int vf_check_loadmap_dumpmem_site(const uint8_t *site)
 }
 
 /* SnapMap editor SWF preloader unconditionally requests deleted snapmaps/radial_menu and radial_menu_old. */
-static const sig_entry VF_SIG_EDITOR_SWF_PRELOAD = {
-    "VfEditorSwfPreload",
-    "48 83 EC 28 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ??",
-    0x12723E0u, 0x1271990u
-};
+#define VF_SIG_EDITOR_SWF_PRELOAD SH_SIGNATURES[SH_SIG_VfEditorSwfPreload]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_SWF_PRELOAD_RADIAL1_OFF 0x23u
 #define VF_SWF_PRELOAD_RADIAL2_OFF 0x2Fu
 
@@ -1131,11 +1111,7 @@ static int vf_check_editor_swf_preload_site(const uint8_t *fn)
 
 /* idThreatSensorVisualComponent::Initialize warns when threatSensorVisualEntityDef == NULL on non-MP
  * players (such as shell_map's player_0), even though those player entityDefs intentionally have none. */
-static const sig_entry VF_SIG_THREAT_SENSOR_INIT = {
-    "VfThreatSensorInit",
-    "40 55 56 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 98 00 00 00",
-    0x6CD030u, 0x6CC3C0u
-};
+#define VF_SIG_THREAT_SENSOR_INIT SH_SIGNATURES[SH_SIG_VfThreatSensorInit]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_THREAT_CHK_OFF  0x64u
 #define VF_THREAT_CALL_OFF 0x79u
 
@@ -1157,11 +1133,7 @@ static int vf_check_threat_sensor_site(const uint8_t *fn)
 
 /* idSWFTextInstance font lookup logs 20 warnings per Play for 3 legacy font names in stock MP HUD SWFs
  * ('venacti rg', 'zero threes', 'uniwars rg') absent from the engine's hardcoded 13-font table. */
-static const sig_entry VF_SIG_SWF_FONT_LOOKUP = {
-    "VfSwfFontLookup",
-    "40 53 48 83 EC 20 48 8B 41 20 48 8B D9 48 85 C0 0F 84 99 00 00 00 0F B7 50 14",
-    0x17510A0u, 0x1752200u
-};
+#define VF_SIG_SWF_FONT_LOOKUP SH_SIGNATURES[SH_SIG_VfSwfFontLookup]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_SWF_FONT_CHK_OFF 0x83u
 #define VF_SWF_FONT_JNZ_OFF 0x8Au
 
@@ -1237,79 +1209,45 @@ int sh_vanilla_fixes_is_stock_missing_foliage(const char *path)
 }
 
 typedef struct vf_lea_call_site {
-    sig_entry sig;
+    sh_sig_id sig;     /* src/sdk/sigs/backend/vanilla_fixes.json */
     uint32_t  lea_off; /* offset of 7-byte LEA RCX,[rip+disp32] immediately before 5-byte E8 rel32 */
 } vf_lea_call_site;
 
 /* Pure stock dev/noise print calls: verified on both DOOMx64vk.exe and DOOMx64.exe. */
 static const vf_lea_call_site g_vf_nop_call_sites[] = {
     /* Razer Chroma SDK success message printed via Warning() ("Found DLL methods!"). */
-    { { "VfChromaDllFound",
-        "4C 8B DC 57 48 83 EC 60 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 89 6B 18 49 89 73 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B E9 49 8D",
-        0x6AE290u, 0x6AD4E0u }, 0x92Bu },
+    { SH_SIG_VfChromaDllFound, 0x92Bu },
     /* idResource::~idResource staticResource warning fired 16x when boot intro Bink videos unload. */
-    { { "VfStaticResDtor1",
-        "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83 79 28 04 75 11 48 8B",
-        0x16C55F0u, 0x16C62E0u }, 0x26u },
-    { { "VfStaticResDtor2",
-        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B FA 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83",
-        0x16C5640u, 0x16C6330u }, 0x2Du },
+    { SH_SIG_VfStaticResDtor1, 0x26u },
+    { SH_SIG_VfStaticResDtor2, 0x2Du },
     /* FXManager "Client got ahead of FX serialization" printed 17x for stock demons on SnapMap Play. */
-    { { "VfFxClientAhead",
-        "44 88 4C 24 20 48 89 4C 24 08 53 56 57 41 56 41 57 48 83 EC",
-        0x16EC5D0u, 0x16ECF50u }, 0x44Fu },
+    { SH_SIG_VfFxClientAhead, 0x44Fu },
     /* idEnvironmentSuit no-health-decl warning on shell_map player_0 (preserves health=0 init). */
-    { { "VfEnvSuitNoHealth",
-        "40 53 48 83 EC 20 48 8B 41 30 48 8B D9 48 8B 88 10 03 00 00",
-        0xB89230u, 0xB88430u }, 0x7Bu },
+    { SH_SIG_VfEnvSuitNoHealth, 0x7Bu },
     /* CAN'T FIND idInfluenceSpawnSettings warning on SnapMap / shell_map (preserves default spawn). */
-    { { "VfInfluenceMissing",
-        "40 53 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B D9 74 7D 48 8B",
-        0xE83720u, 0xE82BE0u }, 0x3Bu },
+    { SH_SIG_VfInfluenceMissing, 0x3Bu },
     /* idAmbientLighting::LoadAmbientLighting missing monolithic DynamicSnapMap.ambientsh warning. */
-    { { "VfAmbientShMissing",
-        "40 57 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 C0 40 00 00 48 8B 05 ??",
-        0x18A1F20u, 0x18983E0u }, 0x12Fu },
+    { SH_SIG_VfAmbientShMissing, 0x12Fu },
     /* PVS loader "failed to open maps/game/shell_map/shell_map.pvs" (preserves bad-version error). */
-    { { "VfPvsOpenFailed",
-        "41 56 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 B8 40 00 00 48 89 B4 24 C0 40 00 00 48 89 BC 24 C8 40 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 40 00 00 48 8B F1 E8 E6 F0 FF FF 48 8D 56 28 48 8D",
-        0x16656F0u, 0x1666270u }, 0x1D9u },
+    { SH_SIG_VfPvsOpenFailed, 0x1D9u },
     /* Missing idBecomeDemonPropSpawner warning on SnapMap maps without a placed Demon Rune spawner. */
-    { { "VfBecomeDemonSpawner",
-        "48 8B C4 57 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 18 48 89 70 20 4C 8B F9 48",
-        0x8BFE20u, 0x8BEEB0u }, 0x325u },
+    { SH_SIG_VfBecomeDemonSpawner, 0x325u },
     /* idHands::Reset "hands webAnimator decl null" printed on shell_map and initial Play spawn. */
-    { { "VfHandsResetNull",
-        "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 40 FE FF FF FF 48 89 9C 24 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A8 00 00 00 45 0F B6 F1 44 88 44 24 30 44",
-        0xD65EB0u, 0xD655B0u }, 0x741u },
+    { SH_SIG_VfHandsResetNull, 0x741u },
     /* SWF PlaySound "No sound world" printed when snap_scoreboard initializes before sound world. */
-    { { "VfSwfNoSound1",
-        "40 53 48 83 EC 20 48 8B 99 38 05 00 00 44 8B D2 4C 8B C9 48",
-        0x16192D0u, 0x161A5E0u }, 0x1Bu },
-    { { "VfSwfNoSound2",
-        "48 89 6C 24 20 57 41 56 41 57 48 83 EC 40 80 B9 B4 01 00 00",
-        0x1619690u, 0x161A9A0u }, 0x49u },
+    { SH_SIG_VfSwfNoSound1, 0x1Bu },
+    { SH_SIG_VfSwfNoSound2, 0x49u },
     /* Empty-name " is an invalid traversal entity for late addition" during palette scan. */
-    { { "VfTraversalInvalid",
-        "48 8D 0D ?? ?? ?? 01 E8 ?? ?? 0E FF 48 8B 4D 3F 48 33 CC E8",
-        0x11A343Eu, 0x11A266Eu }, 0x0u },
+    { SH_SIG_VfTraversalInvalid, 0x0u },
 };
 
 /* RestartRenderThread early-return dev message: tail-jump E9 Printf at +0x22 -> RET. */
-static const sig_entry VF_SIG_RESTART_RENDER = {
-    "VfRestartRenderUnsync",
-    "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
-    0x1900730u, 0x18F9670u
-};
+#define VF_SIG_RESTART_RENDER SH_SIGNATURES[SH_SIG_VfRestartRenderUnsync]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_RESTART_RENDER_LEA_OFF 0x15u
 #define VF_RESTART_RENDER_JMP_OFF 0x22u
 
 /* _vmtr_dlc1..5.vmtr loader loop probes unshipped _vmtr_dlc5.vmtr (iVar3 < 6 -> iVar3 < 5). */
-static const sig_entry VF_SIG_VMTR_LOAD_LOOP = {
-    "VfVmtrLoadLoop",
-    "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 70 18 48 8B 05 ?? ?? ?? ?? 48",
-    0x193FB80u, 0x1934540u
-};
+#define VF_SIG_VMTR_LOAD_LOOP SH_SIGNATURES[SH_SIG_VfVmtrLoadLoop]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_VMTR_LOOP_CMP_OFF 0x119u
 #define VF_VMTR_LOOP_IMM_OFF 0x11Bu
 
@@ -1325,24 +1263,12 @@ enum {
 };
 
 static const vf_lea_call_site g_vf_relay_sites[VF_RELAY_COUNT] = {
-    { { "VfCmdExecToken",
-        "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
-        0x2985D0u, 0x298830u }, 0x14Fu },
-    { { "VfSwfFileNotFound",
-        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 45 98 FE FF FF FF 48",
-        0x19C77A0u, 0x19BBBC0u }, 0x6Bu },
-    { { "VfGiveItemDup",
-        "48 8B C4 44 89 48 20 48 89 50 10 48 89 48 08 55 53 56 57 41",
-        0xEEE720u, 0xEEDCD0u }, 0x41Du },
-    { { "VfDupEntPalette",
-        "48 89 6C 24 20 57 48 83 EC 20 BD 01 00 00 00 48 8B F9 39 69",
-        0x11A9E00u, 0x11A8EF0u }, 0xACu },
-    { { "VfFoliageOpen",
-        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC E0 00 00 00 48 C7 45 9F FE FF FF FF 48 89 9C 24 30 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 17 4C 8B F1 48 8D 4D B7 E8 ?? ??",
-        0x1A2FB70u, 0x1A4B930u }, 0x80u },
-    { { "VfEditorNullEntDef",
-        "48 83 EC 28 48 83 B9 C8 01 00 00 00 48 8B D1 75 17 48 8B 51",
-        0x1159300u, 0x11584F0u }, 0x15u },
+    { SH_SIG_VfCmdExecToken, 0x14Fu },
+    { SH_SIG_VfSwfFileNotFound, 0x6Bu },
+    { SH_SIG_VfGiveItemDup, 0x41Du },
+    { SH_SIG_VfDupEntPalette, 0xACu },
+    { SH_SIG_VfFoliageOpen, 0x80u },
+    { SH_SIG_VfEditorNullEntDef, 0x15u },
 };
 
 static int vf_check_lea_call_site(const uint8_t *fn, uint32_t lea_off)
@@ -1403,12 +1329,12 @@ int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan
         !vf_check_vmtr_loop_site((const uint8_t *)r.addr)) return 0;
 
     for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
-        if (sig_resolve_one(module_base, &g_vf_nop_call_sites[i].sig, &r) != SIG_OK ||
+        if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_nop_call_sites[i].sig], &r) != SIG_OK ||
             !vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_nop_call_sites[i].lea_off))
             return 0;
     }
     for (i = 0; i < VF_RELAY_COUNT; i++) {
-        if (sig_resolve_one(module_base, &g_vf_relay_sites[i].sig, &r) != SIG_OK ||
+        if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_relay_sites[i].sig], &r) != SIG_OK ||
             !vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_relay_sites[i].lea_off))
             return 0;
     }
@@ -1504,7 +1430,7 @@ static int vf_install_relays(const uint8_t *module_base)
         sig_result r;
         uint8_t *call_p;
         int32_t disp = 0;
-        if (sig_resolve_one(module_base, &g_vf_relay_sites[i].sig, &r) != SIG_OK) continue;
+        if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_relay_sites[i].sig], &r) != SIG_OK) continue;
         if (!vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_relay_sites[i].lea_off)) continue;
         call_p = (uint8_t *)r.addr + g_vf_relay_sites[i].lea_off + 7u;
         if (!sh_safe_read(call_p, orig_calls[i], 5u) || orig_calls[i][0] != 0xE8) continue;
@@ -1710,7 +1636,7 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
      *     dtor, FX client ahead, shell_map envSuit/PVS, SnapMap ambientsh/influence/demonSpawner,
      *     hands reset null, scoreboard SWF no sound world, empty traversal entity). */
     for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
-        if (sig_resolve_one(module_base, &g_vf_nop_call_sites[i].sig, &r) == SIG_OK &&
+        if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_nop_call_sites[i].sig], &r) == SIG_OK &&
             vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_nop_call_sites[i].lea_off) &&
             vf_nop_site((uint8_t *)r.addr + g_vf_nop_call_sites[i].lea_off + 7u, 5u,
                         &g_vf_nop_call_patches[i])) {

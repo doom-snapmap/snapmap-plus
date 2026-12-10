@@ -24,7 +24,7 @@ int main(void)
     CHECK(r != NULL && n > 1);
     if (!r) return 1;
     for (i = 0; i < n; i++) {
-        r[i].name = BACKEND_ENGINE_SIGNATURES[i].name;
+        r[i].name = SH_SIGNATURES[i].name;
         r[i].status = SIG_OK;
     }
     CHECK(sh_smoke_run(image, r, n, 5) == 1);

@@ -1,0 +1,42 @@
+{
+  "doc": [
+    "The private signatures of companion_engine.c.",
+    "Kept apart so the two-image test (tests/companion_sig_test.c) links the",
+    "table without the engine side. Order matches companion_engine.c's enum."
+  ],
+  "signatures": [
+    {
+      "name": "CompanionCallSpawn",
+      "doc": "idClass::CallSpawn: push rbx; GetType; walk the type chain",
+      "pattern": [
+        "40 53 48 83 EC 40 48 8B 01 48 8B D9 FF 10 48 8B D3 48 8D 4C 24 20 4C 8B",
+        "C0 E8"
+      ],
+      "rva_vk": "0x1583A00",
+      "rva_gl": "0x1584A90",
+      "detours": [
+        { "in": "backend/companion_engine.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "CompanionAddTarget",
+      "doc": "idEntity::AddTarget(entity): grow targets (+0x3F0), set the last idEntityPtr",
+      "pattern": [
+        "48 89 5C 24 10 57 48 83 EC 20 48 8D 99 F0 03 00 00 48 8B FA 8B 43 0C 48",
+        "89 5C 24 30 39 43 08 75 ?? 48 8B CB E8 ?? ?? ?? ??"
+      ],
+      "rva_vk": "0x818210",
+      "rva_gl": "0x817340"
+    },
+    {
+      "name": "CompanionSpawnEntityDef",
+      "doc": "game vtable +0x450: worker(gm, decl, num, id, arg5, 1, 4), then the idEntity cast",
+      "pattern": [
+        "48 83 EC 48 8B 44 24 70 C7 44 24 30 04 00 00 00 C6 44 24 28 01 89 44 24",
+        "20 E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 83 C4 48 C3"
+      ],
+      "rva_vk": "0x3BCFF0",
+      "rva_gl": "0x3BC950"
+    }
+  ]
+}

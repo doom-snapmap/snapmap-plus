@@ -1,0 +1,240 @@
+{
+  "doc": [],
+  "signatures": [
+    {
+      "name": "VfVkPipelineRead",
+      "doc": "Vulkan-only: vulkan_pipelines.bin entry loader (FUN_141897bc0). Keeps *(entry+8)=0 so the caller skips absent campaign/MP renderProgs while suppressing the 31 stale cache-entry warnings.",
+      "pattern": [
+        "40 53 55 56 57 41 56 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 8B 05 ??",
+        "?? ?? ?? 48 33 C4 48 89 44 24 58 41 0F B6 E8"
+      ],
+      "rva_vk": "0x1897BC0",
+      "rva_gl": null
+    },
+    {
+      "name": "VfUpgradeTouch",
+      "doc": "idDeclUpgrade::Touch and ::Release iterate all upgrade modifiers and call GetModifiedDecl(op, &val) without checking op == 4 (MOD_OP_SET_DECL), logging \"Invalid Op Type!\" for numeric modifiers.",
+      "pattern": "48 85 D2 0F 84 66 01 00 00 48 89 54 24 10 53 48 83 EC 30 48 89 6C 24 40",
+      "rva_vk": "0x6F0890",
+      "rva_gl": "0x6EFCF0"
+    },
+    {
+      "name": "VfUpgradeRelease",
+      "pattern": "48 85 D2 0F 84 F1 00 00 00 48 89 54 24 10 56 48 83 EC 20 48 89 5C 24 30",
+      "rva_vk": "0x6F0A00",
+      "rva_gl": "0x6EFE60"
+    },
+    {
+      "name": "VfLoadMapDumpMem",
+      "doc": "idGameLocal::LoadMap leftover dev cmdSystem->AppendCommandText(\"sys_dumpMemory\").",
+      "pattern": "48 8B 0D ?? ?? ?? ?? 48 8B 01 48 8D 15 ?? ?? ?? ?? FF 50 48 F3 0F 10 0D",
+      "rva_vk": "0x39E82F",
+      "rva_gl": "0x39E13F"
+    },
+    {
+      "name": "VfEditorSwfPreload",
+      "doc": "SnapMap editor SWF preloader unconditionally requests deleted snapmaps/radial_menu and radial_menu_old.",
+      "pattern": [
+        "48 83 EC 28 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8",
+        "?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8",
+        "?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8",
+        "?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 83 C4 28"
+      ],
+      "rva_vk": "0x12723E0",
+      "rva_gl": "0x1271990"
+    },
+    {
+      "name": "VfThreatSensorInit",
+      "doc": "idThreatSensorVisualComponent::Initialize warns when threatSensorVisualEntityDef == NULL on non-MP players (such as shell_map's player_0), even though those player entityDefs intentionally have none.",
+      "pattern": [
+        "40 55 56 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 98 00 00",
+        "00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 68 49 8B D8"
+      ],
+      "rva_vk": "0x6CD030",
+      "rva_gl": "0x6CC3C0"
+    },
+    {
+      "name": "VfSwfFontLookup",
+      "doc": "idSWFTextInstance font lookup logs 20 warnings per Play for 3 legacy font names in stock MP HUD SWFs ('venacti rg', 'zero threes', 'uniwars rg') absent from the engine's hardcoded 13-font table.",
+      "pattern": [
+        "40 53 48 83 EC 20 48 8B 41 20 48 8B D9 48 85 C0 0F 84 99 00 00 00 0F B7",
+        "50 14"
+      ],
+      "rva_vk": "0x17510A0",
+      "rva_gl": "0x1752200"
+    },
+    {
+      "name": "VfChromaDllFound",
+      "doc": "Pure stock dev/noise print calls: verified on both DOOMx64vk.exe and DOOMx64.exe. Razer Chroma SDK success message printed via Warning() (\"Found DLL methods!\").",
+      "pattern": [
+        "4C 8B DC 57 48 83 EC 60 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 89 6B 18",
+        "49 89 73 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B E9 49 8D"
+      ],
+      "rva_vk": "0x6AE290",
+      "rva_gl": "0x6AD4E0"
+    },
+    {
+      "name": "VfStaticResDtor1",
+      "doc": "idResource::~idResource staticResource warning fired 16x when boot intro Bink videos unload.",
+      "pattern": [
+        "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ??",
+        "01 48 89 01 83 79 28 04 75 11 48 8B"
+      ],
+      "rva_vk": "0x16C55F0",
+      "rva_gl": "0x16C62E0"
+    },
+    {
+      "name": "VfStaticResDtor2",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B FA 48 8B",
+        "D9 48 8D 05 ?? ?? ?? 01 48 89 01 83"
+      ],
+      "rva_vk": "0x16C5640",
+      "rva_gl": "0x16C6330"
+    },
+    {
+      "name": "VfFxClientAhead",
+      "doc": "FXManager \"Client got ahead of FX serialization\" printed 17x for stock demons on SnapMap Play.",
+      "pattern": "44 88 4C 24 20 48 89 4C 24 08 53 56 57 41 56 41 57 48 83 EC",
+      "rva_vk": "0x16EC5D0",
+      "rva_gl": "0x16ECF50"
+    },
+    {
+      "name": "VfEnvSuitNoHealth",
+      "doc": "idEnvironmentSuit no-health-decl warning on shell_map player_0 (preserves health=0 init).",
+      "pattern": "40 53 48 83 EC 20 48 8B 41 30 48 8B D9 48 8B 88 10 03 00 00",
+      "rva_vk": "0xB89230",
+      "rva_gl": "0xB88430"
+    },
+    {
+      "name": "VfInfluenceMissing",
+      "doc": "CAN'T FIND idInfluenceSpawnSettings warning on SnapMap / shell_map (preserves default spawn).",
+      "pattern": "40 53 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B D9 74 7D 48 8B",
+      "rva_vk": "0xE83720",
+      "rva_gl": "0xE82BE0"
+    },
+    {
+      "name": "VfAmbientShMissing",
+      "doc": "idAmbientLighting::LoadAmbientLighting missing monolithic DynamicSnapMap.ambientsh warning.",
+      "pattern": [
+        "40 57 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF",
+        "48 89 9C 24 C0 40 00 00 48 8B 05 ??"
+      ],
+      "rva_vk": "0x18A1F20",
+      "rva_gl": "0x18983E0"
+    },
+    {
+      "name": "VfPvsOpenFailed",
+      "doc": "PVS loader \"failed to open maps/game/shell_map/shell_map.pvs\" (preserves bad-version error).",
+      "pattern": [
+        "41 56 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF",
+        "48 89 9C 24 B8 40 00 00 48 89 B4 24 C0 40 00 00 48 89 BC 24 C8 40 00 00",
+        "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 40 00 00 48 8B F1 E8 E6 F0",
+        "FF FF 48 8D 56 28 48 8D"
+      ],
+      "rva_vk": "0x16656F0",
+      "rva_gl": "0x1666270"
+    },
+    {
+      "name": "VfBecomeDemonSpawner",
+      "doc": "Missing idBecomeDemonPropSpawner warning on SnapMap maps without a placed Demon Rune spawner.",
+      "pattern": [
+        "48 8B C4 57 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08",
+        "48 89 68 18 48 89 70 20 4C 8B F9 48"
+      ],
+      "rva_vk": "0x8BFE20",
+      "rva_gl": "0x8BEEB0"
+    },
+    {
+      "name": "VfHandsResetNull",
+      "doc": "idHands::Reset \"hands webAnimator decl null\" printed on shell_map and initial Play spawn.",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 40",
+        "FE FF FF FF 48 89 9C 24 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89",
+        "84 24 A8 00 00 00 45 0F B6 F1 44 88 44 24 30 44"
+      ],
+      "rva_vk": "0xD65EB0",
+      "rva_gl": "0xD655B0"
+    },
+    {
+      "name": "VfSwfNoSound1",
+      "doc": "SWF PlaySound \"No sound world\" printed when snap_scoreboard initializes before sound world.",
+      "pattern": "40 53 48 83 EC 20 48 8B 99 38 05 00 00 44 8B D2 4C 8B C9 48",
+      "rva_vk": "0x16192D0",
+      "rva_gl": "0x161A5E0"
+    },
+    {
+      "name": "VfSwfNoSound2",
+      "pattern": "48 89 6C 24 20 57 41 56 41 57 48 83 EC 40 80 B9 B4 01 00 00",
+      "rva_vk": "0x1619690",
+      "rva_gl": "0x161A9A0"
+    },
+    {
+      "name": "VfTraversalInvalid",
+      "doc": "Empty-name \" is an invalid traversal entity for late addition\" during palette scan.",
+      "pattern": "48 8D 0D ?? ?? ?? 01 E8 ?? ?? 0E FF 48 8B 4D 3F 48 33 CC E8",
+      "rva_vk": "0x11A343E",
+      "rva_gl": "0x11A266E"
+    },
+    {
+      "name": "VfRestartRenderUnsync",
+      "doc": "RestartRenderThread early-return dev message: tail-jump E9 Printf at +0x22 -> RET.",
+      "pattern": "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
+      "rva_vk": "0x1900730",
+      "rva_gl": "0x18F9670"
+    },
+    {
+      "name": "VfVmtrLoadLoop",
+      "doc": "_vmtr_dlc1..5.vmtr loader loop probes unshipped _vmtr_dlc5.vmtr (iVar3 < 6 -> iVar3 < 5).",
+      "pattern": [
+        "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10",
+        "48 89 70 18 48 8B 05 ?? ?? ?? ?? 48"
+      ],
+      "rva_vk": "0x193FB80",
+      "rva_gl": "0x1934540"
+    },
+    {
+      "name": "VfCmdExecToken",
+      "pattern": "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
+      "rva_vk": "0x2985D0",
+      "rva_gl": "0x298830"
+    },
+    {
+      "name": "VfSwfFileNotFound",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0",
+        "01 00 00 48 C7 45 98 FE FF FF FF 48"
+      ],
+      "rva_vk": "0x19C77A0",
+      "rva_gl": "0x19BBBC0"
+    },
+    {
+      "name": "VfGiveItemDup",
+      "pattern": "48 8B C4 44 89 48 20 48 89 50 10 48 89 48 08 55 53 56 57 41",
+      "rva_vk": "0xEEE720",
+      "rva_gl": "0xEEDCD0"
+    },
+    {
+      "name": "VfDupEntPalette",
+      "pattern": "48 89 6C 24 20 57 48 83 EC 20 BD 01 00 00 00 48 8B F9 39 69",
+      "rva_vk": "0x11A9E00",
+      "rva_gl": "0x11A8EF0"
+    },
+    {
+      "name": "VfFoliageOpen",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC E0 00 00 00",
+        "48 C7 45 9F FE FF FF FF 48 89 9C 24 30 01 00 00 48 8B 05 ?? ?? ?? ?? 48",
+        "33 C4 48 89 45 17 4C 8B F1 48 8D 4D B7 E8 ?? ??"
+      ],
+      "rva_vk": "0x1A2FB70",
+      "rva_gl": "0x1A4B930"
+    },
+    {
+      "name": "VfEditorNullEntDef",
+      "pattern": "48 83 EC 28 48 83 B9 C8 01 00 00 00 48 8B D1 75 17 48 8B 51",
+      "rva_vk": "0x1159300",
+      "rva_gl": "0x11584F0"
+    }
+  ]
+}

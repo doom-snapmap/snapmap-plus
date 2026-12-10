@@ -1785,8 +1785,8 @@ static int synthetic_main(void)
     return g_failed ? 1 : 0;
 }
 
-/* The rawmap bind checks the DLL runs, on the shipped executable: the IsBranchMap scan (its pattern plus the callee
- * that names "map:branch", callee_names_branch) and the live-serialize bind, which decodes the idStr constructor and
+/* The rawmap bind checks the DLL runs, on the shipped executable: the IsBranchMap signature (its pattern plus its check
+ * that the callee names "map:branch", src/sdk/sigs/backend/engine.json) and the live-serialize bind, which decodes the idStr constructor and
  * destructor from the two CALLs in SnapMapAddBranchTag (decode_rel32_call at ADDTAG_CALL_IDSTR_CTOR/_DTOR). */
 static void check_image(const char *path)
 {
@@ -1810,14 +1810,13 @@ static void check_image(const char *path)
     }
     {
         uint32_t size = ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.SizeOfImage;
-        const unsigned char *is_branch = (const unsigned char *)find_is_branch_map(base);
+        const uint8_t *is_branch = image_site(base, results, n, "IsBranchMap", identity->vulkan);
         const uint8_t *to_json = image_site(base, results, n, "EditorMapToJson", identity->vulkan);
         const uint8_t *tag = image_site(base, results, n, "SnapMapAddBranchTag", identity->vulkan);
         const uint8_t *ctor = image_site(base, results, n, "IdStrCtor", identity->vulkan);
         const uint8_t *dtor = image_site(base, results, n, "IdStrDtor", identity->vulkan);
         printf("  IsBranchMap found at rva 0x%X\n", is_branch ? (unsigned)(is_branch - base) : 0u);
         IMG_CHECK(is_branch != NULL && is_branch > base && is_branch < base + size);
-        IMG_CHECK(is_branch != NULL && callee_names_branch(is_branch));
         if (to_json && tag && ctor && dtor) {
             IMG_CHECK(sh_rawmap_set_live_serialize((void *)to_json, (void *)tag) == 1);
             printf("  idStr ctor rva 0x%X, dtor rva 0x%X (live serialize %s)\n",

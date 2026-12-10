@@ -164,23 +164,20 @@ static void sv_filtered(void *store)
 int sh_saved_views_install(const uint8_t *base)
 {
     static LONG started;
-    static const sig_entry targets[] = {
-        {"SavedViewBind","40 53 55 56 57 48 81 EC 38 07 00 00 48 C7 44 24 20 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 07 00 00 49 8B E9 49 8B F8",0x12020d0,0x12014a0},
-        {"SavedViewCopy","40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24 50 48 8B F2 48 8B D9 33 FF 48 89 39 48 39 3A 74 51",0x119b890,0x119aac0},
-        {"SavedViewAssign","40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24 50 48 8B F2 48 8B F9 33 DB 48 39 1A 74 4E",0x119ba50,0x119ac80},
-        {"SavedViewDestroy","48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B F1 48 89 01 8B FA 48 81 C1 30 01 00 00",0x1563640,0x1564920},
-        {"SavedViewFilter","4C 8B DC 56 48 83 EC 50 8B 81 48 01 00 00 48 8B F1 FF C8 33 C9 48 98 48 89 44 24 68 48 89 4C 24 60 48 85 C0",0x1200ff0,0x12003c0},
+    static const sh_sig_id targets[] = {   /* src/sdk/sigs/backend/saved_views.json */
+        SH_SIG_SavedViewBind, SH_SIG_SavedViewCopy, SH_SIG_SavedViewAssign, SH_SIG_SavedViewDestroy, SH_SIG_SavedViewFilter
     };
     void *detours[] = {(void *)sv_bound, (void *)sv_copied, (void *)sv_assigned,
                        (void *)sv_destroyed, (void *)sv_filtered};
-    const size_t stolen[] = {21,15,15,15,14};
+    const size_t stolen[] = {SH_SIG_STEAL_SavedViewBind, SH_SIG_STEAL_SavedViewCopy, SH_SIG_STEAL_SavedViewAssign,
+                             SH_SIG_STEAL_SavedViewDestroy, SH_SIG_STEAL_SavedViewFilter};
     void *tramp[5] = {0};
     unsigned i;
     if (InterlockedCompareExchange(&started,1,0)) return sv_ready != 0;
     InitializeCriticalSection(&sv_lock);
     for (i = 0; i < 5; i++) {
         sig_result r;
-        if (sig_resolve_one(base,&targets[i],&r) != SIG_OK) goto fail;
+        if (sh_sig_resolve_id(base,targets[i],&r) != SIG_OK) goto fail;
         tramp[i] = hook_prepare((void *)r.addr,detours[i],stolen[i]);
         if (!tramp[i]) goto fail;
     }

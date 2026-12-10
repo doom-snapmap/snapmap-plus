@@ -8,7 +8,7 @@ param(
                            "cvars.c", "commands.c", "commands_decode.c", "cmd_lists.c", "clipboard.c",
                            "config.c", "config_json.c",
                            "entity.c", "cheatkeep.c", "typeinfo.c", "preview.c", "megapreview.c", "archive_index.c", "imgpreview.c", "asset_inspect.c", "asset_export.c", "prefabpreview.c", "soundpreview.c", "bcn.c", "patch.c", "x64_len.c", "target_any.c", "wiring_cleandirect.c", "swf_textedit.c", "ui_bridge.c",
-                           "iface_engine.c", "editor_placed_names.c", "editor_delete.c", "editor_undo.c", "apply_engine.c", "prefab_grab.c", "entity_bounds.c", "fly_to.c", "module_prefab.c", "module_prefab_map.c", "prefab_mods.c", "prefab_block.c", "timeline_tile.c", "direct_actor_iter.c", "modserve.c", "modserve_index.c", "modserve_scope.c", "modserve_plan.c", "map_cvars.c", "modregistry.c", "modregistry_choices.c", "modserve_engine.c", "modtypeinfo.c", "modledger.c", "modswf.c", "modsound.c", "modsound_view.c", "modsound_scope.c", "modhud.c", "modhud_scene.c", "modscene_place.c", "modscene_decl.c", "modcontent.c", "modscene_sigs.c", "modpublished.c", "modlobby.c", "modpublish.c", "modpub_sites.c", "modunit.c", "modpin.c", "modclaim.c", "modcache.c", "modworkshop.c", "modkey.c", "event_registry.c", "budget_table.c", "mp_json.c", "../common/snapmap_plus_iface.c",
+                           "iface_engine.c", "editor_placed_names.c", "editor_delete.c", "editor_undo.c", "apply_engine.c", "prefab_grab.c", "entity_bounds.c", "fly_to.c", "module_prefab.c", "module_prefab_map.c", "prefab_mods.c", "prefab_block.c", "timeline_tile.c", "direct_actor_iter.c", "modserve.c", "modserve_index.c", "modserve_scope.c", "modserve_plan.c", "map_cvars.c", "modregistry.c", "modregistry_choices.c", "modserve_engine.c", "modtypeinfo.c", "modledger.c", "modswf.c", "modsound.c", "modsound_view.c", "modsound_scope.c", "modhud.c", "modhud_scene.c", "modscene_place.c", "modscene_decl.c", "modcontent.c", "modpublished.c", "modlobby.c", "modpublish.c", "modpub_sites.c", "modunit.c", "modpin.c", "modclaim.c", "modcache.c", "modworkshop.c", "modkey.c", "event_registry.c", "budget_table.c", "mp_json.c", "../common/snapmap_plus_iface.c",
                            "../common/log_rotate.c",
                            # The backend owns the SnapStack command handlers and stores.
                            "snapstack.c", "json_patch.c",
@@ -35,29 +35,29 @@ param(
                            "boot_pacing.c", "saved_views.c",
                            "ribbonmotion.c", "ribbonmotion_math.c",
                            # Mod bundles, the local mods store, the sh_mods command and the Mods tab.
-                           "modbundle.c", "modbundle_scan.c", "modbundle_closure.c", "modbundle_cache.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "modenemy.c", "sdk_archetypes.c", "sdk_logic_node.c", "sdk_weapon.c", "sdk_speech.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemesh_uv.c", "particlemotion_sim.c", "particlemotion_planes.c", "particlemotion_sigs.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "cachewrites_sigs.c", "entity_relink.c", "entity_relink_rule.c", "entity_relink_sigs.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "clip_events_sigs.c", "attach_tags.c", "attach_tags_rule.c", "attach_tags_sigs.c", "hands_subweb.c", "level_templates.c", "level_templates_rule.c", "level_templates_sigs.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "kill_score_sigs.c", "weapon_family.c", "weapon_family_rule.c", "weapon_family_sigs.c", "sync_clock.c", "sync_clock_rule.c", "sync_clock_sigs.c", "phase_sync.c", "phase_sync_rule.c", "phase_sync_sigs.c", "pose_driver.c", "pose_driver_rule.c", "pose_driver_sigs.c", "modlibrary.c", "modcmd.c", "modscope.c", "modui.c", "modmap.c",
+                           "modbundle.c", "modbundle_scan.c", "modbundle_closure.c", "modbundle_cache.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "modenemy.c", "sdk_archetypes.c", "sdk_logic_node.c", "sdk_weapon.c", "sdk_speech.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemesh_uv.c", "particlemotion_sim.c", "particlemotion_planes.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "entity_relink.c", "entity_relink_rule.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "attach_tags.c", "attach_tags_rule.c", "hands_subweb.c", "level_templates.c", "level_templates_rule.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "weapon_family.c", "weapon_family_rule.c", "sync_clock.c", "sync_clock_rule.c", "phase_sync.c", "phase_sync_rule.c", "pose_driver.c", "pose_driver_rule.c", "modlibrary.c", "modcmd.c", "modscope.c", "modui.c", "modmap.c",
                            # The mod store client (WinHTTP), upload/download, the rawmap ZIP export and the ZIP form.
                            "modnet.c", "modexport.c", "modzip.c",
                            # Mod virtual-texture families, and the sh_vt diagnostic.
                            "modvt.c", "modvt_resident.c", "vt_harness.c",
                            # Owner-bound companions a mod declares for its tiles.
-                           "companion.c", "companion_sigs.c", "companion_engine.c",
+                           "companion.c", "companion_engine.c",
                            # Mod scripts: the sandboxed Lua runtime and the vendored Lua 5.4 core
                            # (lstrlib.c is compiled only through script_lstrlib.c).
                            "script/script_runtime.c", "script/script_api_table.gen.c", "script/script_api_policy.gen.c", "script/script_reason.c", "script/script_compile.c", "script/script_lib_base.c", "script/script_sdk_lua.c", "script/script_lstrlib.c",
                            # Mod scripts' engine side: the frame hook, map gates, entity handles and queues,
                            # the served folders' file source and the sh_scripts console command.
-                           "script/script_hooks.c", "script/script_sigs.c", "script/script_queue.c", "script/script_handles.c",
+                           "script/script_hooks.c", "script/script_queue.c", "script/script_handles.c",
                            "script/script_source.c", "script/script_console.c",
                            # Classes a mod's script supplies to the game's AI state machines.
-                           "script/script_fsm.c", "script/script_fsm_sigs.c",
+                           "script/script_fsm.c",
                            # Mod scripts: the shared call layer, any field of any entity by name, every engine event,
                            # SnapMap event, cvar and decl, and the event bus. The domain modules under script/api/
                            # are found below, not listed here.
-                           "script/script_api_common.c", "script/script_api_sigs.c",
+                           "script/script_api_common.c",
                            "script/script_reflect.c", "script/script_api_reflect.c",
                            "script/script_api_game.c",
-                           "script/script_event_bus.c", "script/script_event_bus_sigs.c",
+                           "script/script_event_bus.c",
                            "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
                            "../third_party/lua/lapi.c", "../third_party/lua/lauxlib.c", "../third_party/lua/lbaselib.c", "../third_party/lua/lcode.c", "../third_party/lua/lcorolib.c", "../third_party/lua/lctype.c", "../third_party/lua/ldebug.c", "../third_party/lua/ldo.c", "../third_party/lua/ldump.c", "../third_party/lua/lfunc.c", "../third_party/lua/lgc.c", "../third_party/lua/llex.c", "../third_party/lua/lmathlib.c", "../third_party/lua/lmem.c", "../third_party/lua/lobject.c", "../third_party/lua/lopcodes.c", "../third_party/lua/lparser.c", "../third_party/lua/lstate.c", "../third_party/lua/lstring.c", "../third_party/lua/ltable.c", "../third_party/lua/ltablib.c", "../third_party/lua/ltm.c", "../third_party/lua/lundump.c", "../third_party/lua/lutf8lib.c", "../third_party/lua/lvm.c", "../third_party/lua/lzio.c"),
     [string]$Out = "XINPUT1_4.dll",
@@ -91,6 +91,15 @@ if ($node) {
     if ($LASTEXITCODE -ne 0) { throw "the script API's generated files do not match src\sdk\api: run node tools\gen_script_api.js and commit the result" }
 } else {
     Write-Host "[build] node not found: the script API's generated files were not checked against src\sdk\api"
+}
+
+# The engine signature tables are generated from src\sdk\sigs (tools\signatures\gen_signatures.js); a stale table
+# or a lookup of a signature no table defines stops the build.
+if ($node) {
+    & $node.Source (Join-Path (Split-Path -Parent (Split-Path -Parent $here)) "tools\signatures\gen_signatures.js") --check
+    if ($LASTEXITCODE -ne 0) { throw "the signature tables do not match src\sdk\sigs: run node tools\signatures\gen_signatures.js and commit the result" }
+} else {
+    Write-Host "[build] node not found: the signature tables were not checked against src\sdk\sigs"
 }
 
 # Accepts comma-separated source names as well as a PowerShell array.

@@ -1,7 +1,7 @@
-/* script_sigs_test.c -- the engine sites the mod-script hooks depend on (script_sigs.c, script_hooks.c), checked on
+/* script_sigs_test.c -- the engine sites the mod-script hooks depend on (src/sdk/sigs/core.json, script_hooks.c), checked on
  * each build 13954591 executable given on the command line: every private signature resolves to one match at its
- * recorded RVA; the OnAnimNotify dispatcher's bytes match two functions and the callback-name check picks the recorded
- * one; each detour window is whole instructions with no RIP-relative operand or relative branch; the tick's only direct
+ * recorded RVA; the OnAnimNotify dispatcher's bytes match two functions and its table check (the callback name its
+ * lea loads) keeps the recorded one; each detour window is whole instructions with no RIP-relative operand or relative branch; the tick's only direct
  * caller is idGameLocal::RunFrame (vtable slot +0x08); idGameLocal vtable +0x7F0 is the spawn-id lookup and +0x7F8 the
  * lookup plus the idEntity cast; the main_thread_id and load_screen globals resolve. One process per image (-Doom /
  * -DoomAlt in run-tests.ps1) because glb_resolve caches the first image's globals. */
@@ -90,26 +90,26 @@ static void check_image(const char *path)
         printf("  %-22s rva=0x%X\n", e->name, r.rva);
     }
 
-    /* OnAnimNotify: the plain pattern is ambiguous (OnMoverNotify shares it);
-     * the callback name settles it. */
+    /* OnAnimNotify: the plain pattern is ambiguous (OnMoverNotify shares it); the entry's check, the lea at +0x4C
+     * naming "OnAnimNotify", settles it. */
     {
-        const sh_script_named_sig *s = &SH_SCRIPT_ANIM_NOTIFY_SIGNATURE;
-        sh_script_named_sig mover = *s;
+        const sig_entry *e = &SH_SIGNATURES[SH_SIG_ScriptOnAnimNotify];
+        sig_entry mover = *e;
         sig_result r;
-        CHECK(sig_scan_one(base, &s->sig, &r) == SIG_AMBIGUOUS);
-        CHECK(sh_script_resolve_named(base, s, &r) == SIG_OK);
-        CHECK(r.rva == (vk ? s->sig.rva_vk : s->sig.rva_gl));
-        printf("  %-22s rva=0x%X (by its callback name)\n", s->sig.name, r.rva);
+        CHECK(sig_scan_one(base, e, &r) == SIG_AMBIGUOUS);
+        CHECK(sh_sig_resolve_id(base, SH_SIG_ScriptOnAnimNotify, &r) == SIG_OK);
+        CHECK(r.rva == (vk ? e->rva_vk : e->rva_gl));
+        printf("  %-22s rva=0x%X (by its callback name)\n", e->name, r.rva);
         if (r.status == SIG_OK) {
             unsigned flags = 0;
             CHECK(sh_x64_stolen_boundary(base + r.rva, 64, 14, 48, &flags) == SH_SCRIPT_ON_ANIM_STOLEN);
             CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);
         }
-        mover.callback = "OnMoverNotify";
-        CHECK(sh_script_resolve_named(base, &mover, &r) == SIG_OK);
-        CHECK(r.rva == (vk ? 0x828990u : 0x827B50u));
-        mover.callback = "NoSuchCallback";
-        CHECK(sh_script_resolve_named(base, &mover, &r) == SIG_NOT_FOUND);
+        /* At OnMoverNotify the bytes match too, and the check refuses it. */
+        mover.rva_vk = 0x828990u;
+        mover.rva_gl = 0x827B50u;
+        CHECK(sig_resolve_one(base, &mover, &r) == SIG_OK);
+        CHECK(sh_sig_resolve_as(base, &mover, SH_SIG_ScriptOnAnimNotify, &r) == SIG_CHANGED && !r.addr);
     }
 
     /* Detour windows: whole, position-independent instructions. */

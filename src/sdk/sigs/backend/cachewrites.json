@@ -1,0 +1,20 @@
+{
+  "doc": [
+    "The signature of the engine's atomic write, kept apart from the engine side."
+  ],
+  "signatures": [
+    {
+      "name": "AtomicWrite",
+      "doc": "AtomicWrite(path relative to the base path or absolute, path type, buffer, length): writes a temp file beside the target and renames it into place.",
+      "pattern": [
+        "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 58 BE FF FF B8 A8 42",
+        "00 00 E8"
+      ],
+      "rva_vk": "0x2A03E0",
+      "rva_gl": "0x2A05A0",
+      "detours": [
+        { "in": "backend/cachewrites.c", "steal": 21 }
+      ]
+    }
+  ]
+}

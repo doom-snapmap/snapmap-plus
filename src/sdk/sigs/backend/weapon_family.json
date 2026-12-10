@@ -1,0 +1,42 @@
+{
+  "doc": [
+    "Build 13954591 dual-renderer signatures for the three",
+    "SnapMap editor snapWeaponFamily readers (verified unique and detour-safe on",
+    "both DOOMx64vk.exe and DOOMx64.exe)."
+  ],
+  "signatures": [
+    {
+      "name": "PaletteWeaponFamilyFilter",
+      "doc": "Hook A: EntityPalette weapon-family filter predicate (VK 0x11a9a10 / GL 0x11a8b00). Stolen window: 19 bytes, position-independent (REPLAYS).",
+      "pattern": "48 8B C4 57 48 81 EC C0 00 00 00 48 C7 40 B8 FE FF FF FF",
+      "rva_vk": "0x11A9A10",
+      "rva_gl": "0x11A8B00",
+      "detours": [
+        { "in": "backend/weapon_family.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "LoadoutExclusionBuilder",
+      "doc": "Hook B: idWeaponContextListController loadout exclusion-mask builder (VK 0x11576d0 / GL 0x11568c0). Stolen window: 14 bytes, position-independent (REPLAYS).",
+      "pattern": [
+        "48 89 5C 24 20 41 56 48 83 EC 20 45 33 F6 48 89 6C 24 30 48 8B D9 48 89",
+        "7C 24 40"
+      ],
+      "rva_vk": "0x11576D0",
+      "rva_gl": "0x11568C0",
+      "detours": [
+        { "in": "backend/weapon_family.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "LoadoutDuplicateEvict",
+      "doc": "Hook C: idWeaponContextListController slot 13 duplicate-family eviction (VK 0x1157480 / GL 0x1156670). Stolen window: 18 bytes with one relative call (E8) at offset 13.",
+      "pattern": "48 89 5C 24 18 55 48 83 EC 20 48 8B D9 E8",
+      "rva_vk": "0x1157480",
+      "rva_gl": "0x1156670",
+      "detours": [
+        { "in": "backend/weapon_family.c", "steal": 18, "relocates": "0xD" }
+      ]
+    }
+  ]
+}

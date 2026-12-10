@@ -1,0 +1,311 @@
+{
+  "doc": [
+    "Transitional: the per-feature arrays code indexed before src/sdk/sigs, in their old order, generated from the",
+    "tables so that code keeps building until it uses SH_SIG_<Name>. Remove a table once nothing names it."
+  ],
+  "tables": {
+    "SH_AI_SIGNATURES": [
+      "AiIsRunningScript",
+      "AiGetAwareness",
+      "AiEntityPtrGet",
+      "AiPathSite",
+      "AiRecoilPlay",
+      "AiNextPull",
+      "AiAimFocusSite",
+      "AiPainStringSite",
+      "AiThreatRow",
+      "AiPathLength",
+      "AiAnimOfProp",
+      "AiAnimDelta",
+      "AiWeaponInSlot",
+      "InventoryGetItem",
+      "AiMoveTransition",
+      "AiMuzzleTest",
+      "AiClearMove",
+      "AiFireThink",
+      "AiIdleAction",
+      "AiCheckPull",
+      "AiLaserAdd",
+      "AiLaserRemove",
+      "AiLaserState",
+      "AiFootTable",
+      "AiCmdSetWait",
+      "AiMoveStage",
+      "AiGoreInitSite",
+      "AiShowWound",
+      "AiMeshHideSite",
+      "AiPainStart",
+      "AiRigEntry",
+      "AiRigRun",
+      "AiRigBlock",
+      "AiRigEval",
+      "AiRigSolve",
+      "AiRigSite",
+      "AiFkReference",
+      "AiWebLeaf",
+      "AiWebForceState",
+      "AiWebUpdate",
+      "AiBreakableGore",
+      "AiBreakableBreak",
+      "AiFxPhysPlace",
+      "AiWeaponUse",
+      "AiDamageWound",
+      "AiWebScalarSet",
+      "AiUpdateRelations",
+      "AiBestRelation",
+      "AiFsmMove",
+      "AiGameTime",
+      "AiResetMotionCorrection",
+      "AnimatedSphereContact"
+    ],
+    "SH_ATTACH_TAGS_SIGNATURES": [
+      "TagInfoLookup"
+    ],
+    "SH_AUDIO_SIGNATURES": [
+      "AkGetIDFromString",
+      "AkPostEvent",
+      "AkStopPlayingID",
+      "AkStopAll",
+      "AkSetRTPCValue",
+      "AkSetState",
+      "AkSetSwitch",
+      "AkRegisterGameObj",
+      "AkUnregisterGameObj",
+      "AkSetPosition",
+      "AkAudioInputExecCall",
+      "AkLoadBankSync"
+    ],
+    "SH_BIND_SIGNATURES": [
+      "BindEntity",
+      "BindToJointShort",
+      "BindToTag",
+      "UnbindEntity",
+      "EntitySetOpacity",
+      "ModelSetParmVec4",
+      "RenderEntityUpdate"
+    ],
+    "SH_CACHEWRITES_SIGNATURES": [
+      "AtomicWrite"
+    ],
+    "SH_CAMERA_SIGNATURES": [
+      "PlayerCalcRenderView",
+      "RenderViewSetFOV",
+      "PlayerPresent3PBody",
+      "AnimatedEntityPresent",
+      "PlayerUpdate3PAnim",
+      "PlayerEnableFPHands",
+      "PlayerSetControl",
+      "PlayerReleaseControl",
+      "PlayerResetControl",
+      "PlayerViewFadeTo",
+      "PlayerViewFadeLetterbox"
+    ],
+    "SH_COMBAT_SIGNATURES": [
+      "CombatDamageApply",
+      "CombatSetPain",
+      "CombatProjLaunch",
+      "CombatRadiusDamage",
+      "CombatEntStartFx",
+      "CombatEntStopFx",
+      "CombatPlayerDamage",
+      "CombatFxActionStop",
+      "CombatFxActionRequest",
+      "CombatAiDamage",
+      "ScriptAiRagdollEvent",
+      "ModelSetParmVec4",
+      "CombatAiDamageBody",
+      "CombatResolveBaseDamageDecl",
+      "CombatProjCollide",
+      "CombatAiEmpStunEnter",
+      "CombatAiEmpClearMem",
+      "CombatAiEmpExit",
+      "CombatDecalAdd",
+      "CombatDeferredAddDecal",
+      "CombatFireAddBurning",
+      "CombatFireRemoveBurning"
+    ],
+    "SH_COMPANION_SIGNATURES": [
+      "CompanionCallSpawn",
+      "BindEntity",
+      "CompanionAddTarget",
+      "CompanionSpawnEntityDef",
+      "ScriptIsClient"
+    ],
+    "SH_ENTITY_RELINK_SIGNATURES": [
+      "ResourcePurgeLevels",
+      "SnapEditorOnActivate"
+    ],
+    "SH_EVENT_BUS_SIGNATURES": [
+      "ProcessEventArgPtr"
+    ],
+    "SH_HUD_SIGNATURES": [
+      "RenderOverlays",
+      "DebugHudRender",
+      "GuiDrawStretchPic",
+      "GuiDrawSmallStringExt",
+      "GuiDrawStretchPicQuad",
+      "GuiAllocTris",
+      "GuiDrawSmallChar",
+      "FontGetGlyphInfo",
+      "PlayerHudInternalUpdate",
+      "PlayerHudRestoreState",
+      "PlayerIsInGameMenuActive",
+      "PlayerShouldShowCursor"
+    ],
+    "SH_KILL_SCORE_SIGNATURES": [
+      "SnapPlayerScoreByType",
+      "SnapAIScoreLookup"
+    ],
+    "SH_LEVEL_TEMPLATES_SIGNATURES": [
+      "SnapshotTemplateWalk",
+      "SnapshotTemplateReWalk"
+    ],
+    "SH_MODSCENE_SPAWN_SIGNATURES": [
+      "SceneCreateEntity",
+      "SceneFinishSpawn",
+      "SceneSyncStart"
+    ],
+    "SH_NET_SIGNATURES": [
+      "NetLobbySendToPeers",
+      "NetLobbySendToUser",
+      "NetLobbyQueueReliable",
+      "NetPlayerPeerMask",
+      "NetGameIsServer",
+      "NetGameSendReliable",
+      "NetGameReceiveReliable",
+      "NetLobbyHandleReliable",
+      "StartSteamVoiceCapture"
+    ],
+    "SH_PARTICLEMOTION_SIGNATURES": [
+      "ParticleWriteVerts",
+      "ParticleOrigin",
+      "ParticleContext"
+    ],
+    "SH_PHASE_SYNC_SIGNATURES": [
+      "AnimAddSyncLeaf"
+    ],
+    "SH_PLAYER_SIGNATURES": [
+      "PlayerFilterUserCmd",
+      "PhysicsPlayerEval",
+      "PhysicsSetLinVel",
+      "PhysicsSetGravity",
+      "PhysicsApplyImpulse",
+      "PlayThirdPersonAnim",
+      "HandleThirdPersonAnim",
+      "Apply3PAnimDeltas",
+      "Set3PAnimDeltaFlags",
+      "AlignedEntityAlign",
+      "AlignedEntityStopAnim",
+      "Md6LookupAnimAlias",
+      "PlayerUpdateWeaponKick"
+    ],
+    "SH_POSE_DRIVER_SIGNATURES": [
+      "EvaluateJob",
+      "FinalizePose",
+      "ApplyJointMods",
+      "CompileAnimGraph",
+      "SetNormalizedPhase"
+    ],
+    "SH_SCRIPT_API_SIGNATURES": [
+      "ScriptProcessEventArgs",
+      "ScriptPostEventArgs",
+      "ScriptEventArgClear",
+      "ScriptEventArgEntity",
+      "ScriptTraceQuery",
+      "ScriptDifficulty",
+      "TagInfoLookup",
+      "ScriptTagWorld",
+      "ScriptAfDeleteConstraint",
+      "ScriptSetFactionName",
+      "ScriptClipTouchingBounds",
+      "ScriptTimeReset",
+      "ScriptTimeSetScale",
+      "ScriptTimeGetScale",
+      "ScriptTimeStartSlowMotion",
+      "ScriptTimeExitSlowMotion"
+    ],
+    "SH_SCRIPT_NODE_SIGNATURES": [
+      "NodeFireOutput",
+      "NodeVarChanged"
+    ],
+    "SH_SCRIPT_SIGNATURES": [
+      "ScriptTick",
+      "ScriptSpawnIdLookup",
+      "ScriptIsClient",
+      "ScriptOnDamage",
+      "ScriptKilled",
+      "ScriptRelayDoAction"
+    ],
+    "SH_SNAPMAP_SIGNATURES": [
+      "AiLinkToEncounter",
+      "SnapMapRunAction",
+      "SnapStringParamEvaluate",
+      "TimelineStart",
+      "TimelineReset",
+      "TimelineGetElapsedTime",
+      "EntityBecomeActive",
+      "EntityBecomeInactive",
+      "LogicFireDoAction",
+      "ListenerSimpleFire",
+      "TimelineUpdate"
+    ],
+    "SH_SYNC_CLOCK_SIGNATURES": [
+      "AnimReanchor"
+    ],
+    "SH_WEAPON_FAMILY_SIGNATURES": [
+      "PaletteWeaponFamilyFilter",
+      "LoadoutExclusionBuilder",
+      "LoadoutDuplicateEvict"
+    ],
+    "SH_WEAPON_SIGNATURES": [
+      "PlayerSelectWeapon",
+      "PlayerUpdateWeapon",
+      "WeaponInitForFire",
+      "HandsSetPendingAction",
+      "HandsPlayCustomAnim",
+      "HandsClearPendingAction",
+      "HandsGetState",
+      "HandsSelectWeapon",
+      "HandsShowHideItemMesh",
+      "ModelGetMeshIndex",
+      "HandsItemGetMuzzlePos",
+      "HandsWebChangeState",
+      "InventoryFindByDecl",
+      "InventoryGetItem",
+      "WeaponGetAmmoItem",
+      "PlayerGetZoomFraction",
+      "PlayerClearZoom",
+      "HandsShouldPlayIntroBringup",
+      "GiveItemDoAction",
+      "UseableItemGiveInventory",
+      "WeaponGetClipSize",
+      "WeaponReloadForFireMode",
+      "WeaponGetAmmoPerReload",
+      "WeaponTracerManagerAdd",
+      "RenderModelTracersAdd",
+      "UseableWeaponComponentVtable",
+      "HandsCanZoom",
+      "PlayerWeaponSpread",
+      "UpdatePlayerWeaponSpread",
+      "HandsSelectWeaponInstantly",
+      "PlayerOnWeaponSelected",
+      "PlayerApplyWeaponCustomization",
+      "HandsSwitchOnEmpty",
+      "HandsQueueReload",
+      "PlayerUpdateWeaponReserveCall",
+      "CookNodeLength",
+      "HandsInitCookDuration",
+      "AnimWebSubWebIndex",
+      "AnimWebStateIndex",
+      "AnimWebLocalNode",
+      "PlayerHudUpdateHudInfo",
+      "WeaponSelectQuickFlip",
+      "AmmoItemGetMaxCount",
+      "LevelStatsFindOrAddWeapon"
+    ]
+  },
+  "single": {
+    "NAV_RENDER_TARGET_GL_SIGNATURE": "NavRenderTargetGL",
+    "SH_SCRIPT_FSM_SIGNATURE": "TypeInfoByName"
+  }
+}

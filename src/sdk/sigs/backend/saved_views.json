@@ -1,0 +1,65 @@
+{
+  "doc": [],
+  "signatures": [
+    {
+      "name": "SavedViewBind",
+      "pattern": [
+        "40 53 55 56 57 48 81 EC 38 07 00 00 48 C7 44 24 20 FE FF FF FF 48 8B 05",
+        "?? ?? ?? ?? 48 33 C4 48 89 84 24 20 07 00 00 49 8B E9 49 8B F8"
+      ],
+      "rva_vk": "0x12020D0",
+      "rva_gl": "0x12014A0",
+      "detours": [
+        { "in": "backend/saved_views.c", "steal": 21 }
+      ]
+    },
+    {
+      "name": "SavedViewCopy",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24",
+        "50 48 8B F2 48 8B D9 33 FF 48 89 39 48 39 3A 74 51"
+      ],
+      "rva_vk": "0x119B890",
+      "rva_gl": "0x119AAC0",
+      "detours": [
+        { "in": "backend/saved_views.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "SavedViewAssign",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24",
+        "50 48 8B F2 48 8B F9 33 DB 48 39 1A 74 4E"
+      ],
+      "rva_vk": "0x119BA50",
+      "rva_gl": "0x119AC80",
+      "detours": [
+        { "in": "backend/saved_views.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "SavedViewDestroy",
+      "pattern": [
+        "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B",
+        "F1 48 89 01 8B FA 48 81 C1 30 01 00 00"
+      ],
+      "rva_vk": "0x1563640",
+      "rva_gl": "0x1564920",
+      "detours": [
+        { "in": "backend/saved_views.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "SavedViewFilter",
+      "pattern": [
+        "4C 8B DC 56 48 83 EC 50 8B 81 48 01 00 00 48 8B F1 FF C8 33 C9 48 98 48",
+        "89 44 24 68 48 89 4C 24 60 48 85 C0"
+      ],
+      "rva_vk": "0x1200FF0",
+      "rva_gl": "0x12003C0",
+      "detours": [
+        { "in": "backend/saved_views.c", "steal": 14 }
+      ]
+    }
+  ]
+}
