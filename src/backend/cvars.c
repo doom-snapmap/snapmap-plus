@@ -207,15 +207,9 @@ int sh_cvars_install(void *cvar_register, const void *module_base)
     name_hash_fn hashfn = NULL;
     if (module_base) {
         /* Resolve the engine hash from the shared signature database. */
-        for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
-            if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, "NameHash") != 0) continue;
-            sig_result one;
-            sig_status st = sig_resolve_one((const uint8_t *)module_base,
-                                            &BACKEND_ENGINE_SIGNATURES[i], &one);
-            if (st == SIG_OK)
-                hashfn = (name_hash_fn)one.addr;
-            break;
-        }
+        sig_result one;
+        if (sh_sig_resolve_id((const uint8_t *)module_base, SH_SIG_NameHash, &one) == SIG_OK)
+            hashfn = (name_hash_fn)one.addr;
     }
 
     int inserted = 0, full_skips = 0, faults = 0;

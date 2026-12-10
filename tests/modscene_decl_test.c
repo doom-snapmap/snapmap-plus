@@ -275,11 +275,13 @@ static void test_image(const char *path)
     printf("image %s: %s\n", path, id ? id->label : "unsupported");
     if (!id) { free(base); return; }
     gl = !id->vulkan;
-    for (i = 0; SH_MODSCENE_SPAWN_SIGNATURES[i].name; i++, n++) {
-        uint32_t known = gl ? SH_MODSCENE_SPAWN_SIGNATURES[i].rva_gl : SH_MODSCENE_SPAWN_SIGNATURES[i].rva_vk;
-        sig_status st = sig_resolve_one(base, &SH_MODSCENE_SPAWN_SIGNATURES[i], &r[i]);
+    for (i = 0; i < 3; i++, n++) {
+        static const sh_sig_id ids[3] = { SH_SIG_SceneCreateEntity, SH_SIG_SceneFinishSpawn, SH_SIG_SceneSyncStart };
+        const sig_entry *e = &SH_SIGNATURES[ids[i]];
+        uint32_t known = gl ? e->rva_gl : e->rva_vk;
+        sig_status st = sh_sig_resolve_id(base, ids[i], &r[i]);
         int good = st == SIG_OK && r[i].rva == known;
-        printf("%s %-20s resolved=0x%-8x known=0x%x\n", good ? "OK " : "BAD", SH_MODSCENE_SPAWN_SIGNATURES[i].name,
+        printf("%s %-20s resolved=0x%-8x known=0x%x\n", good ? "OK " : "BAD", e->name,
                r[i].rva, known);
         CHECK(good);
         if (!good) bad++;

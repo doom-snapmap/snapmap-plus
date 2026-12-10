@@ -27,8 +27,6 @@ enum sh_weapon_family_sig {
     SH_WF_SIG_COUNT          = 3
 };
 
-extern const sig_entry SH_WEAPON_FAMILY_SIGNATURES[];
-
 /* Verified build 13954591 detour windows (both VK and GL). */
 #define SH_WF_FILTER_STOLEN     19
 #define SH_WF_EXCL_STOLEN       14

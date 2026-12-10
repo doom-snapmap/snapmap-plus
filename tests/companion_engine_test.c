@@ -30,10 +30,9 @@ void backend_log(const char *message)
 }
 
 
-const sig_entry SH_COMPANION_SIGNATURES[] = { { NULL } };
-const sig_entry SH_MODSCENE_SPAWN_SIGNATURES[] = { { NULL } };
-sig_status sig_resolve_one(const uint8_t *module_base, const sig_entry *sig, sig_result *out)
-{ (void)module_base; (void)sig; (void)out; return (sig_status)1; }
+sig_status sh_sig_resolve_id(const uint8_t *module_base, sh_sig_id id, sig_result *out)
+{ (void)module_base; (void)id; (void)out; return (sig_status)1; }
+const char *sh_sig_name(sh_sig_id id) { (void)id; return "(stub)"; }
 void *hook_prepare(void *target, void *detour, size_t stolen)
 {
     return allow_test_arm && detour == (void *)callspawn_detour && stolen == SH_CALLSPAWN_STOLEN ? target : NULL;

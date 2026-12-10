@@ -87,24 +87,6 @@ int  sh_script_audio_set_pcm_callbacks(void *execute_fn, void *format_fn, void *
 int sh_script_audio_install(const uint8_t *module_base);
 #endif
 
-enum sh_audio_sig {
-    SH_AUDIO_SIG_GET_ID,
-    SH_AUDIO_SIG_POST_EVENT,
-    SH_AUDIO_SIG_STOP_PLAYING,
-    SH_AUDIO_SIG_STOP_ALL,
-    SH_AUDIO_SIG_SET_RTPC,
-    SH_AUDIO_SIG_SET_STATE,
-    SH_AUDIO_SIG_SET_SWITCH,
-    SH_AUDIO_SIG_REGISTER_OBJ,
-    SH_AUDIO_SIG_UNREGISTER_OBJ,
-    SH_AUDIO_SIG_SET_POSITION,
-    SH_AUDIO_SIG_PCM_EXEC_CALLSITE,
-    SH_AUDIO_SIG_LOAD_BANK_SYNC,
-    SH_AUDIO_SIG_COUNT
-};
-
-extern const sig_entry SH_AUDIO_SIGNATURES[];
-
 #ifdef __cplusplus
 }
 #endif

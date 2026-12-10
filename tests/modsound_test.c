@@ -977,17 +977,13 @@ static const expect GL = { 0x1A123F0u, 0x1A12AD0u, 0x1A12E10u, 0x16895F0u, 0x4EE
 
 static uint32_t resolve(const uint8_t *base, const char *name, int vulkan)
 {
-    size_t i;
+    sh_sig_id id = sh_sig_find(name);
+    const sig_entry *e = id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
     sig_result r;
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++) {
-        const sig_entry *e = &BACKEND_ENGINE_SIGNATURES[i];
-        if (strcmp(e->name, name)) continue;
-        if (sig_resolve_one(base, e, &r) != SIG_OK) { printf("  %s did not resolve uniquely\n", name); return 0; }
-        CHECK(r.rva == (vulkan ? e->rva_vk : e->rva_gl));
-        return r.rva;
-    }
-    printf("  %s is not in the signature table\n", name);
-    return 0;
+    if (!e) { printf("  %s is not in the signature table\n", name); return 0; }
+    if (sig_resolve_one(base, e, &r) != SIG_OK) { printf("  %s did not resolve uniquely\n", name); return 0; }
+    CHECK(r.rva == (vulkan ? e->rva_vk : e->rva_gl));
+    return r.rva;
 }
 
 static void test_image(const char *path)

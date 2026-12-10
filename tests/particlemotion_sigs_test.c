@@ -73,7 +73,8 @@ static void check_image(const char *path)
     vk = identity->vulkan;
     printf("image %s: %s\n", path, identity->label);
     for (i = 0; i < 3; i++) {
-        const sig_entry *s = &SH_PARTICLEMOTION_SIGNATURES[i];
+        static const sh_sig_id ids[3] = { SH_SIG_ParticleWriteVerts, SH_SIG_ParticleOrigin, SH_SIG_ParticleContext };
+        const sig_entry *s = &SH_SIGNATURES[ids[i]];
         sig_result r;
         uint32_t hit = 0;
         rva[i] = vk ? s->rva_vk : s->rva_gl;
@@ -81,7 +82,6 @@ static void check_image(const char *path)
         CHECK(scan(base, s->pattern, &hit) == 1 && hit == rva[i]);
         printf("  %-20s rva=0x%X\n", s->name, rva[i]);
     }
-    CHECK(SH_PARTICLEMOTION_SIGNATURES[3].name == NULL);
     /* the writer's first call is the origin function */
     for (at = rva[0]; at < rva[0] + 0x100 && !first_call; ) {
         unsigned flags = 0;

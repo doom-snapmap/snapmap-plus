@@ -122,24 +122,6 @@ void     sh_script_player_sync_client_mods(void);
 int sh_script_player_install(const uint8_t *module_base);
 #endif
 
-enum sh_player_sig {
-    SH_PLAYER_SIG_FILTER_USERCMD,
-    SH_PLAYER_SIG_PHYSICS_EVALUATE,
-    SH_PLAYER_SIG_SET_LIN_VEL,
-    SH_PLAYER_SIG_SET_GRAVITY,
-    SH_PLAYER_SIG_APPLY_IMPULSE,
-    SH_PLAYER_SIG_PLAY_3P_ANIM,
-    SH_PLAYER_SIG_HANDLE_3P_ANIM,
-    SH_PLAYER_SIG_APPLY_3P_DELTAS,
-    SH_PLAYER_SIG_SET_3P_DELTA_FLAGS,
-    SH_PLAYER_SIG_ALIGNED_ALIGN,
-    SH_PLAYER_SIG_ALIGNED_STOP_ANIM,
-    SH_PLAYER_SIG_MD6_LOOKUP_ALIAS,
-    SH_PLAYER_SIG_UPDATE_WEAPON_KICK,
-    SH_PLAYER_SIG_COUNT
-};
-extern const sig_entry SH_PLAYER_SIGNATURES[];
-
 /* Verified build 13954591 detour windows (both renderers). */
 #define SH_PLAYER_FILTER_CMD_STOLEN         15
 #define SH_PLAYER_EVAL_STOLEN               18

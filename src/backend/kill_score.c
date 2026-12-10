@@ -46,7 +46,7 @@ static int lookup_install(const uint8_t *module_base)
 {
     sig_result r;
     if (g_lookup_tramp) return 1;
-    if (sig_resolve_one(module_base, &SH_KILL_SCORE_SIGNATURES[SH_KS_LOOKUP], &r) != SIG_OK || !r.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_SnapAIScoreLookup, &r) != SIG_OK || !r.addr) {
         ks_log("MODS: kill score: the snapAIScore lookup was not found in this executable (%s); a ported demon's "
                "kill scores 0 in the challenge score", sig_status_reason(r.status));
         return 0;
@@ -74,7 +74,7 @@ int sh_kill_score_install(const uint8_t *module_base)
     sig_result r;
     (void)lookup_install(module_base);
     if (g_tramp) return 1;
-    if (sig_resolve_one(module_base, &SH_KILL_SCORE_SIGNATURES[0], &r) != SIG_OK || !r.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_SnapPlayerScoreByType, &r) != SIG_OK || !r.addr) {
         ks_log("MODS: kill score: unavailable: the Player Score switch was not found in this executable (%s); a ported "
                "demon's kill scores 0 in the map's Player Score", sig_status_reason(r.status));
         return 0;

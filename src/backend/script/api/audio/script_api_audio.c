@@ -1120,37 +1120,37 @@ int sh_script_audio_install(const uint8_t *module_base)
     sig_result r;
     int ok = 0;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_GET_ID], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkGetIDFromString, &r) == SIG_OK) {
         g_ak_get_id = (ak_get_id_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_POST_EVENT], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkPostEvent, &r) == SIG_OK) {
         g_ak_post_event = (ak_post_event_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_STOP_PLAYING], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkStopPlayingID, &r) == SIG_OK) {
         g_ak_stop_playing = (ak_stop_playing_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_STOP_ALL], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkStopAll, &r) == SIG_OK) {
         g_ak_stop_all = (ak_stop_all_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_SET_RTPC], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkSetRTPCValue, &r) == SIG_OK) {
         g_ak_set_rtpc = (ak_set_rtpc_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_SET_STATE], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkSetState, &r) == SIG_OK) {
         g_ak_set_state = (ak_set_state_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_SET_SWITCH], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkSetSwitch, &r) == SIG_OK) {
         g_ak_set_switch = (ak_set_switch_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_REGISTER_OBJ], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkRegisterGameObj, &r) == SIG_OK) {
         g_ak_reg_obj = (ak_reg_obj_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_UNREGISTER_OBJ], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkUnregisterGameObj, &r) == SIG_OK) {
         g_ak_unreg_obj = (ak_unreg_obj_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_SET_POSITION], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkSetPosition, &r) == SIG_OK) {
         g_ak_set_pos = (ak_set_pos_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_PCM_EXEC_CALLSITE], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkAudioInputExecCall, &r) == SIG_OK) {
         const uint8_t *site = (const uint8_t *)r.addr + 3; /* FF 15 <disp32> */
         if (site[0] == 0xFF && site[1] == 0x15) {
             int32_t disp = 0;
@@ -1159,7 +1159,7 @@ int sh_script_audio_install(const uint8_t *module_base)
             ok++;
         }
     }
-    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_LOAD_BANK_SYNC], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AkLoadBankSync, &r) == SIG_OK) {
         const uint8_t *fn = (const uint8_t *)r.addr;
         const uint8_t *mgr_site = fn + SH_AUDIO_LOADBANK_MGR_OFF;
         const uint8_t *cb_site  = fn + SH_AUDIO_LOADBANK_CB_OFF;

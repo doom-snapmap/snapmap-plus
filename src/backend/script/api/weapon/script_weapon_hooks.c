@@ -3355,11 +3355,11 @@ int sh_script_weapon_install_cook_duration(const uint8_t *module_base)
     int32_t displacement;
     const uint8_t *call;
     if (g_cook_length) return hook_is_installed((void *)g_cook_length);
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_COOK_NODE_LENGTH], &length) != SIG_OK ||
-        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_COOK_CALL], &site) != SIG_OK ||
-        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_SUBWEB_INDEX], &sub) != SIG_OK ||
-        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_STATE_INDEX], &state) != SIG_OK ||
-        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_NODE_INDEX], &node) != SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CookNodeLength, &length) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_HandsInitCookDuration, &site) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_AnimWebSubWebIndex, &sub) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_AnimWebStateIndex, &state) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_AnimWebLocalNode, &node) != SIG_OK)
         return 0;
     call = (const uint8_t *)site.addr;
     memcpy(&displacement, call + 1, sizeof displacement);
@@ -3397,7 +3397,7 @@ int sh_script_weapon_install_level_stats_growth(const uint8_t *module_base)
     if (g_orig_level_stats_find_or_add)
         return hook_is_installed((void *)g_orig_level_stats_find_or_add);
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD], &r) != SIG_OK || !r.addr)
+    if (sh_sig_resolve_id(module_base, SH_SIG_LevelStatsFindOrAddWeapon, &r) != SIG_OK || !r.addr)
         return 0;
     if (!sh_weapon_decode_level_stats_resize((const uint8_t *)r.addr, &resize_addr) || !resize_addr)
         return 0;
@@ -3417,52 +3417,52 @@ int sh_script_weapon_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_SELECT_WEAPON], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerSelectWeapon, &r) == SIG_OK)
         g_fn_select = (select_weap_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INIT_FOR_FIRE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponInitForFire, &r) == SIG_OK)
         g_fn_init_for_fire = (init_for_fire_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsSetPendingAction, &r) == SIG_OK)
         g_fn_hands_set_action = (hands_set_action_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_PLAY_CUSTOM_ANIM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsPlayCustomAnim, &r) == SIG_OK)
         g_fn_hands_play_custom = (hands_play_custom_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_CLEAR_PENDING_ACTION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsClearPendingAction, &r) == SIG_OK)
         g_fn_hands_clear_action = (hands_clear_action_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_GET_STATE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsGetState, &r) == SIG_OK)
         g_fn_hands_get_state = (hands_get_state_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SELECT_WEAPON], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsSelectWeapon, &r) == SIG_OK)
         g_fn_hands_select_weapon = (hands_select_weapon_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsShowHideItemMesh, &r) == SIG_OK)
         g_fn_hands_show_hide_mesh = (hands_show_hide_mesh_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_MODEL_GET_MESH_INDEX], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_ModelGetMeshIndex, &r) == SIG_OK)
         g_fn_model_get_mesh_index = (model_get_mesh_index_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_ITEM_GET_MUZZLE_POS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsItemGetMuzzlePos, &r) == SIG_OK)
         g_fn_hands_item_muzzle = (hands_item_muzzle_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsWebChangeState, &r) == SIG_OK)
         g_fn_hands_web_change = (hands_web_change_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_FIND_BY_DECL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_InventoryFindByDecl, &r) == SIG_OK)
         g_fn_inv_find_by_decl = (sh_weapon_find_item_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_GET_ITEM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_InventoryGetItem, &r) == SIG_OK)
         g_fn_inv_get_item = (inv_get_item_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponGetAmmoItem, &r) == SIG_OK)
         g_fn_wep_get_ammo_item = (wep_get_ammo_item_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerGetZoomFraction, &r) == SIG_OK)
         g_fn_player_get_zoom_frac = (player_get_zoom_frac_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerClearZoom, &r) == SIG_OK)
         g_fn_player_clear_zoom = (player_clear_zoom_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SHOULD_PLAY_INTRO], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsShouldPlayIntroBringup, &r) == SIG_OK)
         g_fn_should_intro = (hands_should_intro_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GIVE_ITEM_DO_ACTION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_GiveItemDoAction, &r) == SIG_OK)
         g_fn_give_item_do_action = (give_item_do_action_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_UseableItemGiveInventory, &r) == SIG_OK)
         g_fn_useable_item_give = (useable_item_give_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SELECT_WEAPON_INSTANTLY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsSelectWeaponInstantly, &r) == SIG_OK)
         g_fn_hands_select_instantly = (hands_select_instantly_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_ON_WEAPON_SELECTED], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerOnWeaponSelected, &r) == SIG_OK)
         g_fn_player_on_weapon_selected = (player_on_weapon_selected_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_APPLY_WEAPON_CUSTOMIZATION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerApplyWeaponCustomization, &r) == SIG_OK)
         g_fn_apply_weapon_custom = (apply_weapon_custom_fn)r.addr;
 
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_UPDATE_RESERVE_CALL], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerUpdateWeaponReserveCall, &r) == SIG_OK) {
         const uint8_t *call = (const uint8_t *)r.addr;
         int32_t delta;
         if (call[0] == 0xe8) {
@@ -3471,35 +3471,35 @@ int sh_script_weapon_install(const uint8_t *module_base)
                 g_update_reserve_return = call + 5;
         }
     }
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsSwitchOnEmpty, &r) == SIG_OK)
         g_fn_switch_on_empty = (hands_switch_on_empty_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_QUEUE_RELOAD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsQueueReload, &r) == SIG_OK)
         g_fn_queue_reload = (hands_queue_reload_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GET_CLIP_SIZE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponGetClipSize, &r) == SIG_OK)
         g_fn_clip_size = (sh_weapon_clip_size_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_RELOAD_FOR_MODE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponReloadForFireMode, &r) == SIG_OK)
         g_fn_reload_for_mode = (sh_weapon_reload_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_AMMO_PER_RELOAD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponGetAmmoPerReload, &r) == SIG_OK)
         g_fn_reload_amount = (sh_weapon_reload_amount_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_TRACER_MANAGER_ADD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponTracerManagerAdd, &r) == SIG_OK)
         g_tracer_manager_target = (void *)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_RENDER_TRACER_ADD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_RenderModelTracersAdd, &r) == SIG_OK)
         g_render_tracer_target = (void *)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PICKUP_VTABLE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_UseableWeaponComponentVtable, &r) == SIG_OK)
         g_pickup_vtable = (void **)(r.addr + 7 + *(const int32_t *)(r.addr + 3));
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_CAN_ZOOM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandsCanZoom, &r) == SIG_OK)
         g_fn_hands_can_zoom = (hands_can_zoom_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_SPREAD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerWeaponSpread, &r) == SIG_OK)
         g_spread_target = (void *)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_UPDATE_SPREAD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_UpdatePlayerWeaponSpread, &r) == SIG_OK)
         g_update_spread_target = (void *)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerHudUpdateHudInfo, &r) == SIG_OK)
         g_fn_hud_update_info = (hud_update_info_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_WeaponSelectQuickFlip, &r) == SIG_OK) {
         if (decode_quick_flip_helpers((const uint8_t *)r.addr))
             g_fn_quick_flip = (quick_flip_fn)r.addr;
     }
-    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_AMMO_GET_MAX_COUNT], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_AmmoItemGetMaxCount, &r) == SIG_OK)
         g_fn_ammo_get_max_count = (ammo_get_max_fn)r.addr;
     sh_script_weapon_set_engine(&k_weap_engine);
     sh_script_weapon_register();

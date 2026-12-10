@@ -10,9 +10,8 @@
 #include <stddef.h>
 #include "signatures.h"
 
-/* NULL-terminated: [0] the template walk's first list copy, [1] the copy again after a template loaded more
+/* SnapshotTemplateWalk: the template walk's first list copy; SnapshotTemplateReWalk: the copy again after a template loaded more
  * entityDefs. Each pattern holds the E8 call to the list copy at the offset below. */
-extern const sig_entry SH_LEVEL_TEMPLATES_SIGNATURES[];
 #define SH_LT_WALK_CALL    0x1D
 #define SH_LT_REWALK_CALL  0x29
 

@@ -101,11 +101,6 @@ unsigned sh_relink_drain(sh_relink_pending *pending, const sh_relink_set *blocks
 void sh_relink_pending_clear(sh_relink_pending *pending);
 void sh_relink_pending_free(sh_relink_pending *pending);
 
-/* The signature table (entity_relink_sigs.c), declared where signatures.h is included first. */
-#ifdef BACKEND_SIGNATURES_H
-extern const sig_entry SH_ENTITY_RELINK_SIGNATURES[];   /* NULL-terminated: the purge, then OnActivate */
-#endif
-
 #define SH_RELINK_PURGE_STOLEN     15   /* push rdi; sub rsp,40h; mov qword [rsp+20h],-2 */
 #define SH_RELINK_ACTIVATE_STOLEN  19   /* mov rax,rsp; push rbp, r12, r13, r14, r15; lea rbp,[rax-0F8h] */
 

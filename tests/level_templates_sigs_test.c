@@ -92,9 +92,8 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(SH_LEVEL_TEMPLATES_SIGNATURES[2].name == NULL);
     for (i = 0; i < 2; i++) {
-        const sig_entry *s = &SH_LEVEL_TEMPLATES_SIGNATURES[i];
+        const sig_entry *s = &SH_SIGNATURES[i ? SH_SIG_SnapshotTemplateReWalk : SH_SIG_SnapshotTemplateWalk];
         uint32_t rva = identity->vulkan ? s->rva_vk : s->rva_gl;
         CHECK(sig_resolve_one(base, s, &r[i]) == SIG_OK && r[i].rva == rva);
         CHECK(scan(base, s->pattern, hits, 4) == 1 && hits[0] == rva);

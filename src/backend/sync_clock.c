@@ -215,15 +215,15 @@ int sh_sync_clock_install(const uint8_t *module_base)
 {
     sig_result own;
     if (g_ready) return 1;
-    if (sig_resolve_one(module_base, &SH_SYNC_CLOCK_SIGNATURES[0], &own) != SIG_OK || !own.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AnimReanchor, &own) != SIG_OK || !own.addr) {
         sh_feature_off(SH_FEATURE_SYNC_CLOCK, "the game function it needs was not found in this executable");
         sc_log("MODS: sync-clock: unavailable: %s was not found in this executable (%s)",
-               SH_SYNC_CLOCK_SIGNATURES[0].name, sig_status_reason(own.status));
+               sh_sig_name(SH_SIG_AnimReanchor), sig_status_reason(own.status));
         return 0;
     }
     g_tramp = hook_prepare_relative_jcc((void *)own.addr, (void *)reanchor_detour, SH_SC_STOLEN, SH_SC_JCC_OFFSET);
     if (!g_tramp) {
-        sc_log("MODS: sync-clock: unavailable: %s could not be detoured (%s)", SH_SYNC_CLOCK_SIGNATURES[0].name,
+        sc_log("MODS: sync-clock: unavailable: %s could not be detoured (%s)", sh_sig_name(SH_SIG_AnimReanchor),
                hook_last_failure());
         sh_feature_off(SH_FEATURE_SYNC_CLOCK, "the game function it needs could not be detoured");
         return 0;

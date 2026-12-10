@@ -51,21 +51,6 @@ int  sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
 int sh_script_snapmap_install(const uint8_t *module_base);
 #endif
 
-enum sh_snapmap_sig {
-    SH_SM_SIG_LINK_ENCOUNTER,
-    SH_SM_SIG_RUN_ACTION,
-    SH_SM_SIG_STRING_EVAL,
-    SH_SM_SIG_TL_START,
-    SH_SM_SIG_TL_RESET,
-    SH_SM_SIG_TL_ELAPSED,
-    SH_SM_SIG_BECOME_ACTIVE,
-    SH_SM_SIG_BECOME_INACTIVE,
-    SH_SM_SIG_LOGIC_FIRE_DOACTION,
-    SH_SM_SIG_LISTENER_FIRE,
-    SH_SM_SIG_TL_UPDATE,
-    SH_SM_SIG_COUNT
-};
-
 #define SH_SM_RUN_ACTION_STOLEN  15u
 #define SH_SM_LOGIC_FIRE_STOLEN  16u
 #define SH_SM_TL_UPDATE_STOLEN   15u
@@ -80,8 +65,6 @@ enum sh_snapmap_sig {
 #define SH_TL_EVENT_STRIDE     0xD0u
 #define SH_TL_NEXT_IDX_OFF     0x30u
 #define SH_TL_START_TIME_OFF   0x48u
-
-extern const sig_entry SH_SNAPMAP_SIGNATURES[];
 
 #ifdef __cplusplus
 }

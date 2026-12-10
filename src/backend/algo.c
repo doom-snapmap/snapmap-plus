@@ -343,10 +343,10 @@ static float sh_algo_curveeval(const void *c, float t, uint8_t mode)
     return (float)res;
 }
 
-#define ALGO_SIG_MATMUL  "AlgoMatMul"
-#define ALGO_SIG_INVERSE "AlgoInverse"
-#define ALGO_SIG_PACK    "AlgoPackRGBA"
-#define ALGO_SIG_CURVE   "AlgoCurveEval"
+#define ALGO_SIG_MATMUL  SH_SIG_AlgoMatMul
+#define ALGO_SIG_INVERSE SH_SIG_AlgoInverse
+#define ALGO_SIG_PACK    SH_SIG_AlgoPackRGBA
+#define ALGO_SIG_CURVE   SH_SIG_AlgoCurveEval
 
 /* The stolen window ends at the first decoded instruction boundary at or past the 14-byte jump. MatMul,
  * Inverse and PackRGBA never run their trampolines, so a RIP-relative operand in their window is tolerated;
@@ -364,16 +364,12 @@ static void *g_tramp_inverse = NULL;
 static void *g_tramp_pack    = NULL;
 /* g_tramp_curve is declared above sh_algo_curveeval. */
 
-/* Return a named signature result; the install gate checks its resolution status. */
-static int algo_resolve_sig(const char *name, sig_result *out)
+/* Return a signature's result; the install gate checks its resolution status. */
+static int algo_resolve_sig(sh_sig_id id, sig_result *out)
 {
-    if (g_algo_module_base == NULL || name == NULL) return 0;
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name) != 0) continue;
-        sig_resolve_one(g_algo_module_base, &BACKEND_ENGINE_SIGNATURES[i], out);
-        return 1;
-    }
-    return 0;
+    if (g_algo_module_base == NULL) return 0;
+    sh_sig_resolve_id(g_algo_module_base, id, out);
+    return 1;
 }
 
 /* Typed install targets must match each engine function ABI. */
@@ -382,15 +378,16 @@ typedef int      (*inverse_fn)(const float *, float *);
 typedef uint32_t (*pack_fn)   (const float *);
 typedef float    (*curve_fn)  (const void *, float, uint8_t);
 
-static void *algo_prepare_one(const char *name, void *hook, int replays)
+static void *algo_prepare_one(sh_sig_id id, void *hook, int replays)
 {
+    const char *name = sh_sig_name(id);
     sig_result r;
     size_t stolen = 0;
     unsigned window = 0;
-    if (!algo_resolve_sig(name, &r)) {
+    if (!algo_resolve_sig(id, &r)) {
         char line[128];
         _snprintf_s(line, sizeof line, _TRUNCATE,
-            "B2: snaphak_algo %s not in the signature DB -- cannot install", name);
+            "B2: snaphak_algo %s has no module base -- cannot install", name);
         backend_log(line);
         return NULL;
     }

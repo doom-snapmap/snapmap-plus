@@ -190,8 +190,4 @@ size_t sig_db_count(void);
 const char *sig_status_reason(sig_status status);
 const char *sig_status_name(sig_status status);
 
-/* Transitional: the product's former main table, now every signature. */
-#define BACKEND_ENGINE_SIGNATURES SH_SIGNATURES
-extern const sig_entry NAV_RENDER_TARGET_GL_SIGNATURE;
-
 #endif /* BACKEND_SIGNATURES_H */

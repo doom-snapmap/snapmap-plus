@@ -108,12 +108,11 @@ static void check_image(const char *path)
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
     for (size_t a = 0; a < sizeof ALGO / sizeof ALGO[0]; a++) {
-        const sig_entry *entry = NULL;
+        sh_sig_id id = sh_sig_find(ALGO[a].name);
+        const sig_entry *entry = id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
         sig_result r;
         unsigned flags = 0;
         size_t boundary;
-        for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-            if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, ALGO[a].name)) entry = &BACKEND_ENGINE_SIGNATURES[i];
         if (!entry) { printf("FAIL %s missing from the signature DB\n", ALGO[a].name); g_fail = 1; continue; }
         if (sig_resolve_one(base, entry, &r) != SIG_OK || !r.addr) {
             printf("FAIL %s did not resolve\n", ALGO[a].name); g_fail = 1; continue;

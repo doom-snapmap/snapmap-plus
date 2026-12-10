@@ -176,9 +176,8 @@ static void test_follows_index(void)
 
 static const sig_entry *entry_named(const char *name)
 {
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name)) return &BACKEND_ENGINE_SIGNATURES[i];
-    return NULL;
+    sh_sig_id id = sh_sig_find(name);
+    return id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
 }
 
 static void test_image(const char *path)

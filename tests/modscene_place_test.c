@@ -14,10 +14,8 @@ static int close_to(float a, float b) { return fabsf(a - b) < 1e-5f; }
 
 static const sig_entry *sig(const char *name)
 {
-    size_t i;
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name)) return &BACKEND_ENGINE_SIGNATURES[i];
-    return NULL;
+    sh_sig_id id = sh_sig_find(name);
+    return id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
 }
 
 static void check_sig(const char *name, unsigned vk, unsigned gl, const char *prologue)

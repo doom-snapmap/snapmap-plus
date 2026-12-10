@@ -11,8 +11,8 @@
 #include "backend_log.h"
 #include "apply_engine.h"
 
-#define SIG_CREATOR_BASE     "ConnectOutputCreator"   /* base-entity-source connect creator */
-#define SIG_CREATOR_OUTNODE  "WireConnectCreator1"    /* output-node-source connect creator */
+#define SIG_CREATOR_BASE     SH_SIG_ConnectOutputCreator   /* base-entity-source connect creator */
+#define SIG_CREATOR_OUTNODE  SH_SIG_WireConnectCreator1    /* output-node-source connect creator */
 #define WIRING_STOLEN        15u
 
 /* Field offsets read by WireConnectCreator0/1; recheck when porting. */
@@ -104,15 +104,11 @@ static void connect_creator_outnode_detour(void *tool, void *world, int idx)
     wcd_run(g_orig_outnode, tool, world, idx);
 }
 
-static int wcd_resolve_sig(const char *name, sig_result *out)
+static int wcd_resolve_sig(sh_sig_id id, sig_result *out)
 {
-    if (g_module_base == NULL || name == NULL) return 0;
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name) != 0) continue;
-        sig_resolve_one(g_module_base, &BACKEND_ENGINE_SIGNATURES[i], out);
-        return 1;
-    }
-    return 0;
+    if (g_module_base == NULL) return 0;
+    sh_sig_resolve_id(g_module_base, id, out);
+    return 1;
 }
 
 void sh_wiring_cleandirect_install(const uint8_t *module_base)

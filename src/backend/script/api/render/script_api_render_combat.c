@@ -3280,29 +3280,29 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
             if (sec[i].VirtualAddress + sec[i].Misc.VirtualSize > g_text_hi)
                 g_text_hi = sec[i].VirtualAddress + sec[i].Misc.VirtualSize;
         }
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RADIUS_DAMAGE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatRadiusDamage, &r) == SIG_OK)
         g_radius = (radius_fn)r.addr;
     else
         combat_off("the game's radius damage was not found in this executable, so radius_damage and explode do "
                    "nothing");
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PLAYER_DAMAGE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatPlayerDamage, &r) == SIG_OK)
         g_player_damage = (actor_damage_fn)r.addr;      /* without it a player takes the damage event */
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_DAMAGE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatAiDamage, &r) == SIG_OK)
         g_ai_damage = (actor_damage_fn)r.addr;          /* without it a demon takes the damage event */
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_ENT_START_FX], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatEntStartFx, &r) == SIG_OK)
         g_ent_start_fx = (ent_fx_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_ENT_STOP_FX], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatEntStopFx, &r) == SIG_OK)
         g_ent_stop_fx = (ent_fx_fn)r.addr;
     if (!g_ent_start_fx || !g_ent_stop_fx)
         combat_off("the game's entity effect calls were not found in this executable, so play_effect(e, condition) and "
                    "stop_effect(e, condition) do nothing on an effect entity");
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FX_ACTION_STOP], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionStop, &r) == SIG_OK)
         g_fx_stop_target = (fx_action_stop_fn)r.addr;   /* without it and the request end_effects_at_once answers false */
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FX_ACTION_REQUEST], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionRequest, &r) == SIG_OK)
         g_fx_request_target = (fx_action_request_fn)r.addr;   /* without it sound requests stay the game's */
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_MODEL_VECTOR], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_ModelSetParmVec4, &r) == SIG_OK)
         g_fx_model_vector = (void (*)(void *, void *, const float *))r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_STUN_ENTER], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatAiEmpStunEnter, &r) == SIG_OK) {
         const uint8_t *fn = (const uint8_t *)r.addr;
         g_emp_enter = (ai_emp_enter_fn)fn;
         if (fn[SH_COMBAT_EMP_MEM_KEY_LEA] == 0x48u && fn[SH_COMBAT_EMP_MEM_KEY_LEA + 1] == 0x8Du &&
@@ -3312,15 +3312,15 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
             g_emp_mem_key = (const void *const *)(fn + SH_COMBAT_EMP_MEM_KEY_LEA + 7 + disp);
         }
     }
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_CLEAR_MEM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatAiEmpClearMem, &r) == SIG_OK)
         g_emp_clear_mem = (ai_emp_clear_mem_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_EXIT], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatAiEmpExit, &r) == SIG_OK)
         g_emp_exit = (ai_emp_exit_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_DEFERRED_ADD_DECAL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatDeferredAddDecal, &r) == SIG_OK)
         g_deferred_add_decal = (deferred_add_decal_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FIRE_ADD_BURNING], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireAddBurning, &r) == SIG_OK)
         g_fire_add_burning = (fire_add_burning_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FIRE_REMOVE_BURNING], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireRemoveBurning, &r) == SIG_OK)
         g_fire_remove_burning = (fire_remove_burning_fn)r.addr;
     g_decl_anchor = (const uint8_t *)clean(results, count, "DeclRegistryAnchor");
     g_decl_register = clean(results, count, "DeclRegisterFile");

@@ -302,16 +302,8 @@ void sh_swf_textedit_install(const uint8_t *module_base)
     }
     if (module_base == NULL) { backend_log("swf-textedit: NOT armed (no module base)"); return; }
 
-    const sig_entry *sig = NULL;
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++)
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, SIG_SWF_ONKEY) == 0) {
-            sig = &BACKEND_ENGINE_SIGNATURES[i];
-            break;
-        }
-    if (sig == NULL) { backend_log("swf-textedit: NOT armed (signature missing from the DB)"); return; }
-
     sig_result r;
-    sig_resolve_one(module_base, sig, &r);
+    sh_sig_resolve_id(module_base, SH_SIG_SwfTextOnKeyCall, &r);
 
     /* Decode the interned type pointer before any patch. Without it the type
      * check cannot succeed, so leave the handler untouched. */
@@ -330,12 +322,10 @@ void sh_swf_textedit_install(const uint8_t *module_base)
     g_orig_onkey = (onkey_fn)tramp;
 
     /* Paste requires a separate assignment signature; copy can work without it. */
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, "IdStrAssignFromStr") != 0) continue;
+    {
         sig_result ra;
-        sig_status st = sig_resolve_one(module_base, &BACKEND_ENGINE_SIGNATURES[i], &ra);
-        if (st == SIG_OK) g_idstr_assign = (idstr_assign_fn)ra.addr;
-        break;
+        if (sh_sig_resolve_id(module_base, SH_SIG_IdStrAssignFromStr, &ra) == SIG_OK)
+            g_idstr_assign = (idstr_assign_fn)ra.addr;
     }
 
     if (sh_commit_detour(tramp) != B2_PATCH_OK) {

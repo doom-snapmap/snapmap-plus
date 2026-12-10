@@ -1969,19 +1969,15 @@ static idstr_assign_fn g_idstr_assign = NULL;
 
 void sh_rawmap_embed_install(const void *module_base)
 {
-    size_t i;
     if (module_base == NULL) {
         backend_log("NAV: embed-on-save DARK -- no module base to resolve the idStr assignment");
         return;
     }
     /* Resolve assignment before writing engine-owned save output. */
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
+    {
         sig_result ra;
-        sig_status st;
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, "IdStrAssignFromStr") != 0) continue;
-        st = sig_resolve_one(module_base, &BACKEND_ENGINE_SIGNATURES[i], &ra);
-        if (st == SIG_OK) g_idstr_assign = (idstr_assign_fn)ra.addr;
-        break;
+        if (sh_sig_resolve_id(module_base, SH_SIG_IdStrAssignFromStr, &ra) == SIG_OK)
+            g_idstr_assign = (idstr_assign_fn)ra.addr;
     }
     backend_log(g_idstr_assign != NULL
         ? "NAV: embed-on-save ready -- a saved map will carry its navigation"

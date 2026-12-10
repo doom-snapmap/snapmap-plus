@@ -98,9 +98,9 @@ int sh_attach_tags_install(const uint8_t *module_base)
 {
     sig_result own;
     if (g_ready) return 1;
-    if (sig_resolve_one(module_base, &SH_ATTACH_TAGS_SIGNATURES[0], &own) != SIG_OK || !own.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_TagInfoLookup, &own) != SIG_OK || !own.addr) {
         char *why = sh_textf("the game function they need (%s) was not found in this executable",
-                             SH_ATTACH_TAGS_SIGNATURES[0].name);
+                             sh_sig_name(SH_SIG_TagInfoLookup));
         sh_feature_off(SH_FEATURE_ATTACHMENT_TAGS, why ? why : "a game function they need was not found");
         sh_md6_log("MODS: attachment-tags: unavailable: %s (%s)", why ? why : "the lookup did not resolve",
                sig_status_reason(own.status));
@@ -109,7 +109,7 @@ int sh_attach_tags_install(const uint8_t *module_base)
     }
     g_tramp = hook_prepare((void *)own.addr, (void *)lookup_detour, SH_AT_STOLEN);
     if (!g_tramp) {
-        sh_md6_log("MODS: attachment-tags: unavailable: %s could not be detoured (%s)", SH_ATTACH_TAGS_SIGNATURES[0].name,
+        sh_md6_log("MODS: attachment-tags: unavailable: %s could not be detoured (%s)", sh_sig_name(SH_SIG_TagInfoLookup),
                hook_last_failure());
         sh_feature_off(SH_FEATURE_ATTACHMENT_TAGS, "a game function they need could not be detoured");
         return 0;

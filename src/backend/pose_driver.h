@@ -41,8 +41,6 @@ typedef struct sh_pose_role_keys {
     void *commands; /* anim + SH_RVA(0x408, 0x2C8) */
 } sh_pose_role_keys;
 
-extern const sig_entry SH_POSE_DRIVER_SIGNATURES[];
-
 /* Stolen prologue windows (position-independent on both VK and GL). */
 #define SH_POSE_DRIVER_EVALUATE_STOLEN  17
 #define SH_POSE_DRIVER_FINALIZE_STOLEN  18

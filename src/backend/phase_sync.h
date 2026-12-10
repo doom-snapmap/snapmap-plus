@@ -29,7 +29,6 @@ extern "C" {
 /* AnimAddSyncLeaf prologue: 15 bytes (MOV [RSP+20h],RBP; PUSH RSI; SUB RSP,30h; TEST [R8+41h],4),
  * position independent on both Vulkan and OpenGL. */
 #define SH_PS_STOLEN          15
-extern const sig_entry SH_PHASE_SYNC_SIGNATURES[];  /* NULL-terminated; [0] is AnimAddSyncLeaf */
 
 /* Pure rule: 1 when syncData[leaf_index] is in bounds of a non-NULL table, 0 otherwise. */
 int sh_ps_leaf_valid(const void *sync_list, int sync_num, int leaf_index);

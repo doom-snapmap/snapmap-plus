@@ -429,15 +429,16 @@ static void planes_frame(void)
 
 int sh_particlemotion_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
+    static const sh_sig_id k_sig[3] = { SH_SIG_ParticleWriteVerts, SH_SIG_ParticleOrigin, SH_SIG_ParticleContext };
     sig_result own[3];
     void *tramp;
     size_t i;
     (void)results; (void)count;
     if (g_write) return 1;
     for (i = 0; i < 3; i++) {
-        if (sig_resolve_one(module_base, &SH_PARTICLEMOTION_SIGNATURES[i], &own[i]) != SIG_OK) {
+        if (sh_sig_resolve_id(module_base, k_sig[i], &own[i]) != SIG_OK) {
             pm_log("PARTICLES: %s did not resolve on this executable; a stage's simulated motion is not drawn",
-                   SH_PARTICLEMOTION_SIGNATURES[i].name);
+                   sh_sig_name(k_sig[i]));
             return 0;
         }
     }

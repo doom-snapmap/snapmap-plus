@@ -324,8 +324,7 @@ int sh_nav_preview_install(const sig_result *r, size_t n)
         } else if (stolen) {
             sig_result target;
             g_world_backend_offset = 0x85280;
-            if (sig_resolve_one((const uint8_t *)GetModuleHandleW(NULL),
-                                &NAV_RENDER_TARGET_GL_SIGNATURE, &target) != SIG_OK) __leave;
+            if (sh_sig_resolve_id((const uint8_t *)GetModuleHandleW(NULL), SH_SIG_NavRenderTargetGL, &target) != SIG_OK) __leave;
             g_target = (draw_target_fn)target.addr;
         }
         if (!stolen) __leave;

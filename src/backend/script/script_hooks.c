@@ -1468,7 +1468,7 @@ note:
 static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base)
 {
     sig_result s;
-    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_RAGDOLL_EVENT], &s) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_ScriptAiRagdollEvent, &s) == SIG_OK) {
         const uint8_t *site = (const uint8_t *)s.addr;
         int32_t def_offset, call_offset;
         memcpy(&def_offset, site + 3, sizeof def_offset);
@@ -1493,27 +1493,27 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
                     (void *)anim_notify_detour, SH_SCRIPT_ON_ANIM_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_DAMAGE_APPLY, "damage details",
-                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_DAMAGE_APPLY], &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_CombatDamageApply, &s) == SIG_OK ? s.addr : 0,
                     (void *)damage_apply_detour, SH_COMBAT_DAMAGE_APPLY_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_PLAYER_DAMAGE, "player damage",
-                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PLAYER_DAMAGE], &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_CombatPlayerDamage, &s) == SIG_OK ? s.addr : 0,
                     (void *)player_damage_detour, SH_COMBAT_PLAYER_DAMAGE_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_AI_DAMAGE, "AI pre-damage",
-                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_DAMAGE_BODY], &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_CombatAiDamageBody, &s) == SIG_OK ? s.addr : 0,
                     (void *)ai_damage_detour, SH_COMBAT_AI_DAMAGE_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_SET_PAIN, "pain",
-                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_SET_PAIN], &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_CombatSetPain, &s) == SIG_OK ? s.addr : 0,
                     (void *)set_pain_detour, SH_COMBAT_SET_PAIN_STOLEN);
     s.addr = 0;
     combat_hook_set(CH_LAUNCH, "projectile launch",
-                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PROJECTILE_LAUNCH], &s) == SIG_OK ? s.addr : 0,
+                    sh_sig_resolve_id(module_base, SH_SIG_CombatProjLaunch, &s) == SIG_OK ? s.addr : 0,
                     (void *)launch_detour, SH_COMBAT_LAUNCH_STOLEN);
     s.addr = 0;
     combat_hook_set_rip_load(CH_PROJ_COLLIDE, "projectile impact",
-                             sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PROJECTILE_COLLIDE], &s) == SIG_OK ? s.addr : 0,
+                             sh_sig_resolve_id(module_base, SH_SIG_CombatProjCollide, &s) == SIG_OK ? s.addr : 0,
                              (void *)proj_collide_detour, SH_COMBAT_COLLIDE_STOLEN, SH_COMBAT_COLLIDE_RIP_LOAD);
     /* The boot check: a target missing by signature on this executable becomes a feature-registry row. */
     {
@@ -1538,15 +1538,20 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
 
 int sh_script_hooks_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
+    static const sh_sig_id k_sig[] = {
+    SH_SIG_ScriptTick, SH_SIG_ScriptSpawnIdLookup, SH_SIG_ScriptIsClient,
+    SH_SIG_ScriptOnDamage, SH_SIG_ScriptKilled, SH_SIG_ScriptRelayDoAction
+    };
+    typedef char k_sig_matches_enum[sizeof k_sig / sizeof k_sig[0] == SH_SCRIPT_SIG_COUNT ? 1 : -1];
     sig_result r[SH_SCRIPT_SIG_COUNT];
     int i;
     if (g_resolved) return 1;
     if (!module_base) return 0;
     for (i = 0; i < SH_SCRIPT_SIG_COUNT; i++) {
-        if (sig_resolve_one(module_base, &SH_SCRIPT_SIGNATURES[i], &r[i]) != SIG_OK && i <= SH_SCRIPT_SIG_IS_CLIENT) {
+        if (sh_sig_resolve_id(module_base, k_sig[i], &r[i]) != SIG_OK && i <= SH_SCRIPT_SIG_IS_CLIENT) {
             char why[160];
             _snprintf_s(why, sizeof why, _TRUNCATE, "the game function they need (%s) was not found in this "
-                        "executable", SH_SCRIPT_SIGNATURES[i].name);
+                        "executable", sh_sig_name(k_sig[i]));
             sh_feature_off(SH_FEATURE_MOD_SCRIPTS, why);
             return 0;
         }

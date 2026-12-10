@@ -80,9 +80,10 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; free(base); return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(SH_POSE_DRIVER_SIGNATURES[5].name == NULL);
     for (i = 0; i < 5; i++) {
-        const sig_entry *s = &SH_POSE_DRIVER_SIGNATURES[i];
+        static const sh_sig_id ids[5] = { SH_SIG_EvaluateJob, SH_SIG_FinalizePose, SH_SIG_ApplyJointMods,
+                                          SH_SIG_CompileAnimGraph, SH_SIG_SetNormalizedPhase };
+        const sig_entry *s = &SH_SIGNATURES[ids[i]];
         uint32_t rva = identity->vulkan ? s->rva_vk : s->rva_gl;
         uint32_t hits[4] = {0};
         sig_result r;

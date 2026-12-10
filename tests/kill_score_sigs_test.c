@@ -40,7 +40,7 @@ static void check_image(const char *path)
     wchar_t wide[MAX_PATH];
     uint8_t *base = test_image_read(path, NULL, NULL);
     const sh_build_identity *identity;
-    const sig_entry *s = &SH_KILL_SCORE_SIGNATURES[0];
+    const sig_entry *s = &SH_SIGNATURES[SH_SIG_SnapPlayerScoreByType];
     sig_result r, scan;
     uint32_t w = 0;
     int relative = 0;
@@ -49,7 +49,6 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; free(base); return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(SH_KILL_SCORE_SIGNATURES[SH_KS_LOOKUP].name != NULL && SH_KILL_SCORE_SIGNATURES[SH_KS_LOOKUP + 1].name == NULL);
     CHECK(sig_resolve_one(base, s, &r) == SIG_OK && r.rva == (identity->vulkan ? s->rva_vk : s->rva_gl));
     CHECK(sig_scan_one(base, s, &scan) == SIG_OK && scan.rva == r.rva);
     if (r.status == SIG_OK) {
@@ -73,7 +72,7 @@ static void check_image(const char *path)
                (unsigned)SH_KS_JCC_OFFSET);
     }
     {
-        const sig_entry *l = &SH_KILL_SCORE_SIGNATURES[SH_KS_LOOKUP];
+        const sig_entry *l = &SH_SIGNATURES[SH_SIG_SnapAIScoreLookup];
         sig_result lr, ls;
         uint32_t lw = 0;
         CHECK(sig_resolve_one(base, l, &lr) == SIG_OK && lr.rva == (identity->vulkan ? l->rva_vk : l->rva_gl));

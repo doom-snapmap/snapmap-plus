@@ -587,18 +587,15 @@ static void h_sh_entlist(idCmdArgs *a)
 
 /* The session devmode getter is forced to return 0, keeping its original bytes for restoration; the signature is
  * resolved and verified when the command runs. */
-#define DEVMODE_SIG_NAME   "SessionDevModeGetter"
+#define DEVMODE_SIG        SH_SIG_SessionDevModeGetter
+#define DEVMODE_SIG_NAME   sh_sig_name(DEVMODE_SIG)
 
-/* Finds a signature entry and resolves it. Returns 0 for no entry or base; callers check out->status. */
-static int resolve_sig_by_name(const char *name, sig_result *out)
+/* Resolves a signature. Returns 0 without a module base; callers check out->status. */
+static int resolve_sig(sh_sig_id id, sig_result *out)
 {
-    if (g_module_base == NULL || name == NULL) return 0;
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name != NULL; i++) {
-        if (strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name) != 0) continue;
-        sig_resolve_one(g_module_base, &BACKEND_ENGINE_SIGNATURES[i], out);
-        return 1;
-    }
-    return 0;
+    if (g_module_base == NULL) return 0;
+    sh_sig_resolve_id(g_module_base, id, out);
+    return 1;
 }
 
 
@@ -611,8 +608,8 @@ static void h_disable_devmode(idCmdArgs *a)
         return;
     }
     sig_result r;
-    if (!resolve_sig_by_name(DEVMODE_SIG_NAME, &r)) {
-        sh_printf("sh_disable_devmode: %s not in the signature DB -- cannot patch.\n", DEVMODE_SIG_NAME);
+    if (!resolve_sig(DEVMODE_SIG, &r)) {
+        sh_printf("sh_disable_devmode: %s: no module base -- cannot patch.\n", DEVMODE_SIG_NAME);
         return;
     }
 
@@ -661,7 +658,8 @@ static void h_reenable_devmode(idCmdArgs *a)
 #ifdef SH_DIAG
 /* Logs the render trace varargs to renderlog.txt through a detour that never calls the original; the detour and
  * file stay active for the process lifetime. */
-#define RENDERLOG_SIG_NAME   "RenderLogStub"
+#define RENDERLOG_SIG        SH_SIG_RenderLogStub
+#define RENDERLOG_SIG_NAME   sh_sig_name(RENDERLOG_SIG)
 #define RENDERLOG_STOLEN     14   /* hook.c writes a 14-byte FF25 abs-jmp and requires stolen>=14 */
 
 static FILE *g_renderlog_fp    = NULL;
@@ -718,8 +716,8 @@ static void h_cs_start_render_logging(idCmdArgs *a)
     sh_printf("Opening renderlog renderlog.txt\n");
 
     sig_result r;
-    if (!resolve_sig_by_name(RENDERLOG_SIG_NAME, &r)) {
-        sh_printf("cs_start_render_logging: %s not in the signature DB -- cannot hook.\n", RENDERLOG_SIG_NAME);
+    if (!resolve_sig(RENDERLOG_SIG, &r)) {
+        sh_printf("cs_start_render_logging: %s: no module base -- cannot hook.\n", RENDERLOG_SIG_NAME);
         fclose(g_renderlog_fp);
         g_renderlog_fp = NULL;
         return;
@@ -762,7 +760,7 @@ typedef void  (*bmodel_builder_fn)(void *out208, const char *input,
 static void *eng_default_idstr_ctor(void *self)
 {
     sig_result r;
-    if (!resolve_sig_by_name("DefaultIdStrCtor", &r) ||
+    if (!resolve_sig(SH_SIG_DefaultIdStrCtor, &r) ||
         r.status != SIG_OK || r.addr == 0) return NULL;
     __try { return ((default_idstr_ctor_fn)r.addr)(self); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
@@ -770,7 +768,7 @@ static void *eng_default_idstr_ctor(void *self)
 static void *eng_idstr_ctor_copy(void *self, const char *cstr)
 {
     sig_result r;
-    if (!resolve_sig_by_name("IdStrCtor", &r) ||
+    if (!resolve_sig(SH_SIG_IdStrCtor, &r) ||
         r.status != SIG_OK || r.addr == 0) return NULL;
     __try { return ((idstr_ctor2_fn)r.addr)(self, cstr); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
@@ -778,7 +776,7 @@ static void *eng_idstr_ctor_copy(void *self, const char *cstr)
 static int eng_idstr_assign(void *dstField, const char *cstr)
 {
     sig_result r;
-    if (!resolve_sig_by_name("IdStrAssign", &r) ||
+    if (!resolve_sig(SH_SIG_IdStrAssign, &r) ||
         r.status != SIG_OK || r.addr == 0) return 0;
     __try { ((idstr_assign2_fn)r.addr)(dstField, cstr); return 1; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -786,7 +784,7 @@ static int eng_idstr_assign(void *dstField, const char *cstr)
 static void eng_idstr_dtor(void *self)
 {
     sig_result r;
-    if (!resolve_sig_by_name("IdStrDtor", &r) ||
+    if (!resolve_sig(SH_SIG_IdStrDtor, &r) ||
         r.status != SIG_OK || r.addr == 0) return;
     __try { ((idstr_dtor2_fn)r.addr)(self); }
     __except (EXCEPTION_EXECUTE_HANDLER) { /* Leave failed cleanup to the process lifetime. */ }
@@ -794,7 +792,7 @@ static void eng_idstr_dtor(void *self)
 static int eng_md6_ctor(void *md6)
 {
     sig_result r;
-    if (!resolve_sig_by_name("Md6Ctor", &r) ||
+    if (!resolve_sig(SH_SIG_Md6Ctor, &r) ||
         r.status != SIG_OK || r.addr == 0) return 0;
     __try { ((md6_ctor_fn)r.addr)(md6); return 1; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -802,7 +800,7 @@ static int eng_md6_ctor(void *md6)
 static int eng_md6_setoutput(void *md6, void *output_idstr)
 {
     sig_result r;
-    if (!resolve_sig_by_name("Md6SetOutput", &r) ||
+    if (!resolve_sig(SH_SIG_Md6SetOutput, &r) ||
         r.status != SIG_OK || r.addr == 0) return 0;
     __try { ((md6_setoutput_fn)r.addr)(md6, output_idstr); return 1; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -810,7 +808,7 @@ static int eng_md6_setoutput(void *md6, void *output_idstr)
 static int eng_md6_build(void *md6)
 {
     sig_result r;
-    if (!resolve_sig_by_name("Md6Build", &r) ||
+    if (!resolve_sig(SH_SIG_Md6Build, &r) ||
         r.status != SIG_OK || r.addr == 0) return 0;
     __try { ((md6_build_fn)r.addr)(md6); return 1; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -818,7 +816,7 @@ static int eng_md6_build(void *md6)
 static int eng_bmodel_builder(void *out208, const char *input, const char *output, void *opts)
 {
     sig_result r;
-    if (!resolve_sig_by_name("BModelBuilder", &r) ||
+    if (!resolve_sig(SH_SIG_BModelBuilder, &r) ||
         r.status != SIG_OK || r.addr == 0) return 0;
     __try { ((bmodel_builder_fn)r.addr)(out208, input, output, opts); return 1; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -920,7 +918,7 @@ static void h_sh_genbmodel(idCmdArgs *a)
 static void *dr_resolve_renderworld(void)
 {
     sig_result r;
-    if (resolve_sig_by_name("RenderWorldGetter", &r) &&
+    if (resolve_sig(SH_SIG_RenderWorldGetter, &r) &&
         r.status == SIG_OK && r.addr != 0) {
         const uint8_t *slot = sh_decode_rip_slot((const uint8_t *)r.addr);
         if (slot) {

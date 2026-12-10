@@ -1928,17 +1928,17 @@ int sh_script_hud_install(const uint8_t *module_base)
 {
     sig_result r_ov, r_dr, r_sp, r_ss, r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DRAW_STRETCH_PIC], &r_sp) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawStretchPic, &r_sp) == SIG_OK)
         g_fn_stretch_pic = (draw_stretch_pic_fn)r_sp.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DRAW_SMALL_STRING], &r_ss) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawSmallStringExt, &r_ss) == SIG_OK)
         g_fn_small_str = (draw_small_str_fn)r_ss.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DRAW_STRETCH_PIC_QUAD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawStretchPicQuad, &r) == SIG_OK)
         g_fn_stretch_pic_quad = (draw_stretch_pic_quad_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_ALLOC_TRIS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_GuiAllocTris, &r) == SIG_OK)
         g_fn_alloc_tris = (alloc_tris_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_FONT_GET_GLYPH_INFO], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_FontGetGlyphInfo, &r) == SIG_OK)
         g_fn_get_glyph = (font_get_glyph_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DRAW_SMALL_CHAR], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawSmallChar, &r) == SIG_OK) {
         const uint8_t *sc = (const uint8_t *)r.addr;
         if (sc[SH_HUD_SMALLCHAR_FONT_OFF] == 0x48 && sc[SH_HUD_SMALLCHAR_FONT_OFF + 1] == 0x8B &&
             sc[SH_HUD_SMALLCHAR_FONT_OFF + 2] == 0x0D)
@@ -1955,19 +1955,19 @@ int sh_script_hud_install(const uint8_t *module_base)
             sc[SH_HUD_SMALLCHAR_SCALE_OFF + 4] == 0x0D)
             g_font_scale_addr = (float *)decode_rip32(sc + SH_HUD_SMALLCHAR_SCALE_OFF, 5, 9);
     }
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerHudInternalUpdate, &r) == SIG_OK)
         g_fn_hud_internal_update = (player_hud_update_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_PLAYER_HUD_RESTORE_STATE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerHudRestoreState, &r) == SIG_OK)
         g_fn_hud_restore_state = (player_hud_restore_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerIsInGameMenuActive, &r) == SIG_OK)
         g_fn_is_in_game_menu = (player_bool_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerShouldShowCursor, &r) == SIG_OK)
         g_fn_should_show_cursor = (player_bool_fn)r.addr;
     g_common_ptr_addr = (void **)glb_resolve(module_base, "validator_manager", NULL);
     g_shell_ptr_slot = (void **)glb_resolve(module_base, "shell_ptr_slot", NULL);
 
-    if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_RENDER_OVERLAYS], &r_ov) == SIG_OK &&
-        sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DEBUG_HUD_RENDER], &r_dr) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_RenderOverlays, &r_ov) == SIG_OK &&
+        sh_sig_resolve_id(module_base, SH_SIG_DebugHudRender, &r_dr) == SIG_OK) {
         const uint8_t *site = (const uint8_t *)r_ov.addr + SH_HUD_OVERLAYS_DEBUG_HUD_OFF;
         if (site[0] == 0x48 && site[1] == 0x8B && site[2] == 0x05) {
             int32_t disp = 0;

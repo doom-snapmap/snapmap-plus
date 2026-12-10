@@ -13,6 +13,12 @@ static int g_fail = 0;
 
 #include "image_map.h"
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_wf[] = {
+    SH_SIG_PaletteWeaponFamilyFilter, SH_SIG_LoadoutExclusionBuilder, SH_SIG_LoadoutDuplicateEvict
+};
+typedef char k_wf_matches_enum[sizeof k_wf / sizeof k_wf[0] == SH_WF_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -32,11 +38,11 @@ static void check_image(const char *path)
 
     for (i = 0; i < SH_WF_SIG_COUNT; ++i) {
         sig_result scan;
-        uint32_t want = vk ? SH_WEAPON_FAMILY_SIGNATURES[i].rva_vk : SH_WEAPON_FAMILY_SIGNATURES[i].rva_gl;
-        CHECK(sig_scan_one(base, &SH_WEAPON_FAMILY_SIGNATURES[i], &scan) == SIG_OK);
-        CHECK(sig_resolve_one(base, &SH_WEAPON_FAMILY_SIGNATURES[i], &r[i]) == SIG_OK);
+        uint32_t want = vk ? SH_SIGNATURES[k_wf[i]].rva_vk : SH_SIGNATURES[k_wf[i]].rva_gl;
+        CHECK(sig_scan_one(base, &SH_SIGNATURES[k_wf[i]], &scan) == SIG_OK);
+        CHECK(sig_resolve_one(base, &SH_SIGNATURES[k_wf[i]], &r[i]) == SIG_OK);
         CHECK(scan.rva == want && r[i].rva == want);
-        printf("  %-26s rva=0x%X\n", SH_WEAPON_FAMILY_SIGNATURES[i].name, r[i].rva);
+        printf("  %-26s rva=0x%X\n", SH_SIGNATURES[k_wf[i]].name, r[i].rva);
     }
 
     /* Hook A: 19 bytes, position-independent */

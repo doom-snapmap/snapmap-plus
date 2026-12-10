@@ -78,8 +78,8 @@ int sh_level_templates_install(const uint8_t *module_base)
     sig_result walk, rewalk;
     uintptr_t copy, again;
     if (g_tramp) return 1;
-    if (sig_resolve_one(module_base, &SH_LEVEL_TEMPLATES_SIGNATURES[0], &walk) != SIG_OK || !walk.addr ||
-        sig_resolve_one(module_base, &SH_LEVEL_TEMPLATES_SIGNATURES[1], &rewalk) != SIG_OK || !rewalk.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_SnapshotTemplateWalk, &walk) != SIG_OK || !walk.addr ||
+        sh_sig_resolve_id(module_base, SH_SIG_SnapshotTemplateReWalk, &rewalk) != SIG_OK || !rewalk.addr) {
         lt_log("MODS: scope: level templates: unavailable: the template walk was not found in this executable (%s, "
                "%s); a level load builds templates for every installed mod's entityDefs",
                sig_status_reason(walk.status), sig_status_reason(rewalk.status));

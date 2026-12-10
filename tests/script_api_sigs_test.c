@@ -33,6 +33,15 @@ static const char *rtti_name(const uint8_t *base, uint64_t image_base, uint32_t 
     return td + 0x20 < size ? (const char *)base + td + 0x10 : "";
 }
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_api[] = {
+    SH_SIG_ScriptProcessEventArgs, SH_SIG_ScriptPostEventArgs, SH_SIG_ScriptEventArgClear,
+    SH_SIG_ScriptEventArgEntity, SH_SIG_ScriptTraceQuery, SH_SIG_ScriptDifficulty, SH_SIG_TagInfoLookup,
+    SH_SIG_ScriptTagWorld, SH_SIG_ScriptAfDeleteConstraint, SH_SIG_ScriptSetFactionName,
+    SH_SIG_ScriptClipTouchingBounds, SH_SIG_ScriptTimeReset, SH_SIG_ScriptTimeSetScale, SH_SIG_ScriptTimeGetScale,
+    SH_SIG_ScriptTimeStartSlowMotion, SH_SIG_ScriptTimeExitSlowMotion
+};
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -51,8 +60,8 @@ static void check_image(const char *path)
     nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     image_base = nt->OptionalHeader.ImageBase;
 
-    for (n = 0; SH_SCRIPT_API_SIGNATURES[n].name; n++) {
-        const sig_entry *e = &SH_SCRIPT_API_SIGNATURES[n];
+    for (n = 0; n < (int)(sizeof k_api / sizeof k_api[0]); n++) {
+        const sig_entry *e = &SH_SIGNATURES[k_api[n]];
         sig_result r;
         rva[n] = 0;
         if (sig_resolve_one(base, e, &r) != SIG_OK || !r.addr) {

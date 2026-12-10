@@ -39,11 +39,9 @@ int hook_commit(void *trampoline) { (void)trampoline; g_committed++; return B2_P
 int hook_unpatch(void *trampoline) { (void)trampoline; return 1; }
 int hook_is_installed(void *trampoline) { return trampoline == g_tramp && g_committed > 0; }
 const char *hook_last_failure(void) { return ""; }
-sig_status sig_resolve_one(const uint8_t *module_base, const sig_entry *sig, sig_result *out)
-{ (void)module_base; (void)sig; memset(out, 0, sizeof *out); out->status = SIG_NOT_FOUND; return SIG_NOT_FOUND; }
 sig_status sh_sig_resolve_id(const uint8_t *module_base, sh_sig_id id, sig_result *out)
 { (void)module_base; (void)id; memset(out, 0, sizeof *out); out->status = SIG_NOT_FOUND; return SIG_NOT_FOUND; }
-const sig_entry SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_COUNT + 1];
+const char *sh_sig_name(sh_sig_id id) { (void)id; return "(stub)"; }
 uintptr_t glb_resolve(const uint8_t *base, const char *name, glb_status *status)
 { (void)base; (void)name; if (status) *status = GLB_UNKNOWN_NAME; return 0; }
 void sh_feature_off(const char *feature, const char *why) { (void)feature; (void)why; }

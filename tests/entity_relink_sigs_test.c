@@ -86,11 +86,10 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(!strcmp(SH_ENTITY_RELINK_SIGNATURES[0].name, "ResourcePurgeLevels"));
-    CHECK(!strcmp(SH_ENTITY_RELINK_SIGNATURES[1].name, "SnapEditorOnActivate"));
-    CHECK(SH_ENTITY_RELINK_SIGNATURES[2].name == NULL);
-    check_site(base, identity, &SH_ENTITY_RELINK_SIGNATURES[0], 0x1572100u, 0x1573290u, SH_RELINK_PURGE_STOLEN);
-    check_site(base, identity, &SH_ENTITY_RELINK_SIGNATURES[1], 0x1185B40u, 0x1184CA0u, SH_RELINK_ACTIVATE_STOLEN);
+    CHECK(!strcmp(sh_sig_name(SH_SIG_ResourcePurgeLevels), "ResourcePurgeLevels"));
+    CHECK(!strcmp(sh_sig_name(SH_SIG_SnapEditorOnActivate), "SnapEditorOnActivate"));
+    check_site(base, identity, &SH_SIGNATURES[SH_SIG_ResourcePurgeLevels], 0x1572100u, 0x1573290u, SH_RELINK_PURGE_STOLEN);
+    check_site(base, identity, &SH_SIGNATURES[SH_SIG_SnapEditorOnActivate], 0x1185B40u, 0x1184CA0u, SH_RELINK_ACTIVATE_STOLEN);
     free(base);
 }
 

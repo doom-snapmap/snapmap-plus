@@ -108,9 +108,9 @@ int sh_cachewrites_install(const uint8_t *module_base)
         cw_log("CACHE: the save path could not be found; the game's cache files are written in the game folder");
         return 0;
     }
-    if (sig_resolve_one(module_base, &SH_CACHEWRITES_SIGNATURES[0], &own) != SIG_OK || !own.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AtomicWrite, &own) != SIG_OK || !own.addr) {
         cw_log("CACHE: %s did not resolve on this executable; the game's cache files are written in the game "
-               "folder", SH_CACHEWRITES_SIGNATURES[0].name);
+               "folder", sh_sig_name(SH_SIG_AtomicWrite));
         return 0;
     }
     tramp = hook_prepare((void *)own.addr, (void *)write_detour, WRITE_STOLEN);

@@ -215,20 +215,13 @@ unsigned long sh_boot_pacing_process_age_ms(void)
     return b.QuadPart > a.QuadPart ? (unsigned long)((b.QuadPart - a.QuadPart) / 10000u) : 0;
 }
 
-static const char *const k_names[SH_BOOT_PACING_SIGS] = {"BootVideoLock", "BootVideoSleep", "BootReadPoll"};
+static const sh_sig_id k_sigs[SH_BOOT_PACING_SIGS] = {SH_SIG_BootVideoLock, SH_SIG_BootVideoSleep, SH_SIG_BootReadPoll};
 
 size_t sh_boot_pacing_match(const uint8_t *base, sig_result *results, size_t cap)
 {
-    size_t i, j, ok = 0;
-    for (i = 0; i < SH_BOOT_PACING_SIGS && i < cap; i++) {
-        results[i].name = k_names[i]; results[i].status = SIG_NOT_FOUND;
-        results[i].addr = 0; results[i].rva = 0;
-        for (j = 0; BACKEND_ENGINE_SIGNATURES[j].name; j++)
-            if (!strcmp(BACKEND_ENGINE_SIGNATURES[j].name, k_names[i])) {
-                if (sig_resolve_one(base, &BACKEND_ENGINE_SIGNATURES[j], &results[i]) == SIG_OK) ok++;
-                break;
-            }
-    }
+    size_t i, ok = 0;
+    for (i = 0; i < SH_BOOT_PACING_SIGS && i < cap; i++)
+        if (sh_sig_resolve_id(base, k_sigs[i], &results[i]) == SIG_OK) ok++;
     return ok;
 }
 

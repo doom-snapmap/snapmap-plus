@@ -27,23 +27,76 @@ static int g_fail = 0;
 
 #include "image_map.h"
 
-static void check_table(const uint8_t *base, int vk, const char *group,
-                        const sig_entry *tbl, int expected_count, uint32_t *out_rva)
+/* The signatures this test reads, grouped as the script API uses them; g_rva holds each one's RVA in the image. */
+static const sh_sig_id k_player[] = {
+    SH_SIG_PlayerFilterUserCmd, SH_SIG_PhysicsPlayerEval, SH_SIG_PhysicsSetLinVel, SH_SIG_PhysicsSetGravity,
+    SH_SIG_PhysicsApplyImpulse, SH_SIG_PlayThirdPersonAnim, SH_SIG_HandleThirdPersonAnim, SH_SIG_Apply3PAnimDeltas,
+    SH_SIG_Set3PAnimDeltaFlags, SH_SIG_AlignedEntityAlign, SH_SIG_AlignedEntityStopAnim, SH_SIG_Md6LookupAnimAlias,
+    SH_SIG_PlayerUpdateWeaponKick
+};
+static const sh_sig_id k_camera[] = {
+    SH_SIG_PlayerCalcRenderView, SH_SIG_RenderViewSetFOV, SH_SIG_PlayerPresent3PBody, SH_SIG_AnimatedEntityPresent,
+    SH_SIG_PlayerUpdate3PAnim, SH_SIG_PlayerEnableFPHands, SH_SIG_PlayerSetControl, SH_SIG_PlayerReleaseControl,
+    SH_SIG_PlayerResetControl, SH_SIG_PlayerViewFadeTo, SH_SIG_PlayerViewFadeLetterbox
+};
+static const sh_sig_id k_weapon[] = {
+    SH_SIG_PlayerSelectWeapon, SH_SIG_PlayerUpdateWeapon, SH_SIG_WeaponInitForFire, SH_SIG_HandsSetPendingAction,
+    SH_SIG_HandsPlayCustomAnim, SH_SIG_HandsClearPendingAction, SH_SIG_HandsGetState, SH_SIG_HandsSelectWeapon,
+    SH_SIG_HandsShowHideItemMesh, SH_SIG_ModelGetMeshIndex, SH_SIG_HandsItemGetMuzzlePos, SH_SIG_HandsWebChangeState,
+    SH_SIG_InventoryFindByDecl, SH_SIG_InventoryGetItem, SH_SIG_WeaponGetAmmoItem, SH_SIG_PlayerGetZoomFraction,
+    SH_SIG_PlayerClearZoom, SH_SIG_HandsShouldPlayIntroBringup, SH_SIG_GiveItemDoAction,
+    SH_SIG_UseableItemGiveInventory, SH_SIG_WeaponGetClipSize, SH_SIG_WeaponReloadForFireMode,
+    SH_SIG_WeaponGetAmmoPerReload, SH_SIG_WeaponTracerManagerAdd, SH_SIG_RenderModelTracersAdd,
+    SH_SIG_UseableWeaponComponentVtable, SH_SIG_HandsCanZoom, SH_SIG_PlayerWeaponSpread,
+    SH_SIG_UpdatePlayerWeaponSpread, SH_SIG_HandsSelectWeaponInstantly, SH_SIG_PlayerOnWeaponSelected,
+    SH_SIG_PlayerApplyWeaponCustomization, SH_SIG_HandsSwitchOnEmpty, SH_SIG_HandsQueueReload,
+    SH_SIG_PlayerUpdateWeaponReserveCall, SH_SIG_CookNodeLength, SH_SIG_HandsInitCookDuration,
+    SH_SIG_AnimWebSubWebIndex, SH_SIG_AnimWebStateIndex, SH_SIG_AnimWebLocalNode, SH_SIG_PlayerHudUpdateHudInfo,
+    SH_SIG_WeaponSelectQuickFlip, SH_SIG_AmmoItemGetMaxCount, SH_SIG_LevelStatsFindOrAddWeapon
+};
+static const sh_sig_id k_hud[] = {
+    SH_SIG_RenderOverlays, SH_SIG_DebugHudRender, SH_SIG_GuiDrawStretchPic, SH_SIG_GuiDrawSmallStringExt,
+    SH_SIG_GuiDrawStretchPicQuad, SH_SIG_GuiAllocTris, SH_SIG_GuiDrawSmallChar, SH_SIG_FontGetGlyphInfo,
+    SH_SIG_PlayerHudInternalUpdate, SH_SIG_PlayerHudRestoreState, SH_SIG_PlayerIsInGameMenuActive,
+    SH_SIG_PlayerShouldShowCursor
+};
+static const sh_sig_id k_audio[] = {
+    SH_SIG_AkGetIDFromString, SH_SIG_AkPostEvent, SH_SIG_AkStopPlayingID, SH_SIG_AkStopAll, SH_SIG_AkSetRTPCValue,
+    SH_SIG_AkSetState, SH_SIG_AkSetSwitch, SH_SIG_AkRegisterGameObj, SH_SIG_AkUnregisterGameObj, SH_SIG_AkSetPosition,
+    SH_SIG_AkAudioInputExecCall, SH_SIG_AkLoadBankSync
+};
+static const sh_sig_id k_snapmap[] = {
+    SH_SIG_AiLinkToEncounter, SH_SIG_SnapMapRunAction, SH_SIG_SnapStringParamEvaluate, SH_SIG_TimelineStart,
+    SH_SIG_TimelineReset, SH_SIG_TimelineGetElapsedTime, SH_SIG_EntityBecomeActive, SH_SIG_EntityBecomeInactive,
+    SH_SIG_LogicFireDoAction, SH_SIG_ListenerSimpleFire, SH_SIG_TimelineUpdate
+};
+static const sh_sig_id k_evbus[] = {
+    SH_SIG_ProcessEventArgPtr
+};
+static const sh_sig_id k_net[] = {
+    SH_SIG_NetLobbySendToPeers, SH_SIG_NetLobbySendToUser, SH_SIG_NetLobbyQueueReliable, SH_SIG_NetPlayerPeerMask,
+    SH_SIG_NetGameIsServer, SH_SIG_NetGameSendReliable, SH_SIG_NetGameReceiveReliable, SH_SIG_NetLobbyHandleReliable,
+    SH_SIG_StartSteamVoiceCapture
+};
+#define COUNT_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
+static uint32_t g_rva[SH_SIG_COUNT];
+
+static void check_ids(const uint8_t *base, int vk, const char *group, const sh_sig_id *ids, int count)
 {
     int n;
-    for (n = 0; tbl[n].name; n++) {
+    for (n = 0; n < count; n++) {
+        const sig_entry *e = &SH_SIGNATURES[ids[n]];
         sig_result r;
-        out_rva[n] = 0;
-        if (sig_resolve_one(base, &tbl[n], &r) != SIG_OK || !r.addr) {
-            printf("FAIL [%s] %s did not resolve uniquely\n", group, tbl[n].name);
+        g_rva[ids[n]] = 0;
+        if (sh_sig_resolve_id(base, ids[n], &r) != SIG_OK || !r.addr) {
+            printf("FAIL [%s] %s did not resolve uniquely\n", group, e->name);
             g_fail = 1;
             continue;
         }
-        CHECK(r.rva == (vk ? tbl[n].rva_vk : tbl[n].rva_gl));
-        out_rva[n] = r.rva;
-        printf("  [%-7s] %-26s rva=0x%X\n", group, tbl[n].name, r.rva);
+        CHECK(r.rva == (vk ? e->rva_vk : e->rva_gl));
+        g_rva[ids[n]] = r.rva;
+        printf("  [%-7s] %-26s rva=0x%X\n", group, e->name, r.rva);
     }
-    CHECK(n == expected_count);
 }
 
 static void check_clean_detour(const uint8_t *base, uint32_t rva, size_t expected_stolen, const char *name)
@@ -81,14 +134,6 @@ static void check_image(const char *path)
     uint32_t size = 0;
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
-    uint32_t r_player[SH_PLAYER_SIG_COUNT];
-    uint32_t r_cam[SH_CAM_SIG_COUNT];
-    uint32_t r_weap[SH_WEAP_SIG_COUNT];
-    uint32_t r_hud[SH_HUD_SIG_COUNT];
-    uint32_t r_audio[SH_AUDIO_SIG_COUNT];
-    uint32_t r_sm[SH_SM_SIG_COUNT];
-    uint32_t r_evbus[SH_EVBUS_SIG_COUNT];
-    uint32_t r_net[SH_NET_SIG_COUNT];
     int vk;
 
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -98,64 +143,64 @@ static void check_image(const char *path)
     vk = identity->vulkan;
     printf("image %s: %s\n", path, identity->label);
 
-    check_table(base, vk, "player",  SH_PLAYER_SIGNATURES,  SH_PLAYER_SIG_COUNT, r_player);
-    check_table(base, vk, "camera",  SH_CAMERA_SIGNATURES,  SH_CAM_SIG_COUNT,    r_cam);
-    check_table(base, vk, "weapon",  SH_WEAPON_SIGNATURES,  SH_WEAP_SIG_COUNT,   r_weap);
-    check_table(base, vk, "hud",     SH_HUD_SIGNATURES,     SH_HUD_SIG_COUNT,    r_hud);
-    check_table(base, vk, "audio",   SH_AUDIO_SIGNATURES,   SH_AUDIO_SIG_COUNT,  r_audio);
-    check_table(base, vk, "snapmap", SH_SNAPMAP_SIGNATURES, SH_SM_SIG_COUNT,     r_sm);
-    check_table(base, vk, "evbus",   SH_EVENT_BUS_SIGNATURES, SH_EVBUS_SIG_COUNT, r_evbus);
-    check_table(base, vk, "net",     SH_NET_SIGNATURES,     SH_NET_SIG_COUNT,    r_net);
+    check_ids(base, vk, "player", k_player, COUNT_OF(k_player));
+    check_ids(base, vk, "camera", k_camera, COUNT_OF(k_camera));
+    check_ids(base, vk, "weapon", k_weapon, COUNT_OF(k_weapon));
+    check_ids(base, vk, "hud", k_hud, COUNT_OF(k_hud));
+    check_ids(base, vk, "audio", k_audio, COUNT_OF(k_audio));
+    check_ids(base, vk, "snapmap", k_snapmap, COUNT_OF(k_snapmap));
+    check_ids(base, vk, "evbus", k_evbus, COUNT_OF(k_evbus));
+    check_ids(base, vk, "net", k_net, COUNT_OF(k_net));
 
     /* Detour prologue boundary checks */
-    check_clean_detour(base, r_player[SH_PLAYER_SIG_FILTER_USERCMD],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
-    check_rip_load_detour(base, r_player[SH_PLAYER_SIG_PHYSICS_EVALUATE], SH_PLAYER_EVAL_STOLEN, SH_PLAYER_EVAL_RIP_LOAD, "PlayerPhysEvaluate");
-    check_clean_detour(base, r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM],   SH_PLAYER_HANDLE_3P_STOLEN,  "HandleThirdPersonAnim");
-    check_rip_load_detour(base, r_player[SH_PLAYER_SIG_APPLY_3P_DELTAS], SH_PLAYER_APPLY_3P_DELTAS_STOLEN, SH_PLAYER_APPLY_3P_DELTAS_RIP_LOAD, "ApplyThirdPersonAnimDeltas");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerFilterUserCmd],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
+    check_rip_load_detour(base, g_rva[SH_SIG_PhysicsPlayerEval], SH_PLAYER_EVAL_STOLEN, SH_PLAYER_EVAL_RIP_LOAD, "PlayerPhysEvaluate");
+    check_clean_detour(base, g_rva[SH_SIG_HandleThirdPersonAnim],   SH_PLAYER_HANDLE_3P_STOLEN,  "HandleThirdPersonAnim");
+    check_rip_load_detour(base, g_rva[SH_SIG_Apply3PAnimDeltas], SH_PLAYER_APPLY_3P_DELTAS_STOLEN, SH_PLAYER_APPLY_3P_DELTAS_RIP_LOAD, "ApplyThirdPersonAnimDeltas");
 
     /* P1: verify HandleThirdPersonAnim reads body->thirdPersonFlags (+0x5484) into r8d before Apply3PAnimDeltas,
      * and AlignedEntityStopAnim checks body->baseAnimInfo.curAliasHandle (+0x5038) */
-    if (r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM]) {
-        const uint8_t *h3p = base + r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM];
+    if (g_rva[SH_SIG_HandleThirdPersonAnim]) {
+        const uint8_t *h3p = base + g_rva[SH_SIG_HandleThirdPersonAnim];
         CHECK(h3p[0x1A1] == 0x44 && h3p[0x1A2] == 0x8B && h3p[0x1A3] == 0x83 &&
               *(const uint32_t *)(h3p + 0x1A4) == SH_ALIGNED_3P_FLAGS_OFF);
     }
-    if (r_player[SH_PLAYER_SIG_ALIGNED_STOP_ANIM]) {
-        const uint8_t *st = base + r_player[SH_PLAYER_SIG_ALIGNED_STOP_ANIM];
+    if (g_rva[SH_SIG_AlignedEntityStopAnim]) {
+        const uint8_t *st = base + g_rva[SH_SIG_AlignedEntityStopAnim];
         CHECK(st[0x24] == 0x0F && st[0x25] == 0xB7 && st[0x26] == 0x81 &&
               *(const uint32_t *)(st + 0x27) == SH_ALIGNED_BASE_ANIM_OFF);
     }
-    check_rip_load_detour(base, r_cam[SH_CAM_SIG_CALC_RENDER_VIEW],    SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD, "CalculateRenderView");
-    check_clean_detour(base, r_cam[SH_CAM_SIG_PRESENT_3P_BODY],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
-    check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_INIT_FOR_FIRE],        SH_WEAP_INIT_FOR_FIRE_STOLEN,"WeaponInitForFire");
-    if (r_weap[SH_WEAP_SIG_HANDS_COOK_CALL] && r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH]) {
-        const uint8_t *call = base + r_weap[SH_WEAP_SIG_HANDS_COOK_CALL];
+    check_rip_load_detour(base, g_rva[SH_SIG_PlayerCalcRenderView],    SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD, "CalculateRenderView");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerPresent3PBody],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerUpdate3PAnim],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerSelectWeapon],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
+    check_clean_detour(base, g_rva[SH_SIG_WeaponInitForFire],        SH_WEAP_INIT_FOR_FIRE_STOLEN,"WeaponInitForFire");
+    if (g_rva[SH_SIG_HandsInitCookDuration] && g_rva[SH_SIG_CookNodeLength]) {
+        const uint8_t *call = base + g_rva[SH_SIG_HandsInitCookDuration];
         int32_t delta;
         memcpy(&delta, call + 1, sizeof delta);
-        CHECK(call[0] == 0xe8 && call + 5 + delta == base + r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH]);
-        check_clean_detour(base, r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH], 16, "Hands cook duration");
+        CHECK(call[0] == 0xe8 && call + 5 + delta == base + g_rva[SH_SIG_CookNodeLength]);
+        check_clean_detour(base, g_rva[SH_SIG_CookNodeLength], 16, "Hands cook duration");
     }
-    if (r_weap[SH_WEAP_SIG_UPDATE_RESERVE_CALL]) {
-        const uint8_t *call = base + r_weap[SH_WEAP_SIG_UPDATE_RESERVE_CALL];
+    if (g_rva[SH_SIG_PlayerUpdateWeaponReserveCall]) {
+        const uint8_t *call = base + g_rva[SH_SIG_PlayerUpdateWeaponReserveCall];
         int32_t delta;
         memcpy(&delta, call + 1, sizeof delta);
-        CHECK(call[0] == 0xe8 && call + 5 + delta == base + r_weap[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM]);
+        CHECK(call[0] == 0xe8 && call + 5 + delta == base + g_rva[SH_SIG_WeaponGetAmmoItem]);
     }
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM],
+    check_clean_detour(base, g_rva[SH_SIG_WeaponGetAmmoItem],
                        SH_WEAP_GET_AMMO_ITEM_STOLEN, "WeaponGetAmmoItem");
-    if (r_weap[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY]) {
-        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY];
+    if (g_rva[SH_SIG_HandsSwitchOnEmpty]) {
+        const uint8_t *entry = base + g_rva[SH_SIG_HandsSwitchOnEmpty];
         unsigned flags = 0;
         CHECK(sh_x64_stolen_boundary(entry, 64, 14, 48, &flags) == SH_WEAP_SWITCH_EMPTY_STOLEN);
         CHECK(entry[SH_WEAP_SWITCH_EMPTY_CALL_OFF] == 0xe8 && (flags & SH_X64_BRANCH_REL));
     }
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_RELOAD_FOR_MODE], SH_WEAP_RELOAD_STOLEN, "WeaponReloadForFireMode");
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO], SH_WEAP_HUD_UPDATE_STOLEN, "PlayerHudUpdateHudInfo");
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP], SH_WEAP_QUICK_FLIP_STOLEN, "WeaponSelectQuickFlip");
-    if (r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP]) {
-        const uint8_t *qf = base + r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP];
+    check_clean_detour(base, g_rva[SH_SIG_WeaponReloadForFireMode], SH_WEAP_RELOAD_STOLEN, "WeaponReloadForFireMode");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerHudUpdateHudInfo], SH_WEAP_HUD_UPDATE_STOLEN, "PlayerHudUpdateHudInfo");
+    check_clean_detour(base, g_rva[SH_SIG_WeaponSelectQuickFlip], SH_WEAP_QUICK_FLIP_STOLEN, "WeaponSelectQuickFlip");
+    if (g_rva[SH_SIG_WeaponSelectQuickFlip]) {
+        const uint8_t *qf = base + g_rva[SH_SIG_WeaponSelectQuickFlip];
         int32_t d_sel = 0;
         uint32_t sel_rva;
         CHECK(qf[SH_WEAP_QF_GET_HANDLER_CALL_OFF] == 0xE8);
@@ -165,11 +210,11 @@ static void check_image(const char *path)
         CHECK(qf[SH_WEAP_QF_GET_WEDGE_CALL_OFF] == 0xE8);
         CHECK(qf[SH_WEAP_QF_SELECT_DECL_CALL_OFF] == 0xE8);
         memcpy(&d_sel, qf + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 1, sizeof d_sel);
-        sel_rva = (uint32_t)(r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP] + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 5 + d_sel);
+        sel_rva = (uint32_t)(g_rva[SH_SIG_WeaponSelectQuickFlip] + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 5 + d_sel);
         CHECK(sel_rva == (vk ? 0xE446A0u : 0xE43B80u));
     }
-    if (r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT]) {
-        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT];
+    if (g_rva[SH_SIG_AmmoItemGetMaxCount]) {
+        const uint8_t *entry = base + g_rva[SH_SIG_AmmoItemGetMaxCount];
         unsigned flags = 0;
         int32_t d_call = 0;
         uint32_t tgt_rva;
@@ -177,38 +222,38 @@ static void check_image(const char *path)
         CHECK(entry[SH_WEAP_AMMO_MAX_CALL_OFF] == 0xE8 && (flags & SH_X64_BRANCH_REL));
         CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_LEAVES)) == 0);
         memcpy(&d_call, entry + SH_WEAP_AMMO_MAX_CALL_OFF + 1, sizeof d_call);
-        tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT] + SH_WEAP_AMMO_MAX_CALL_OFF + 5 + d_call);
+        tgt_rva = (uint32_t)(g_rva[SH_SIG_AmmoItemGetMaxCount] + SH_WEAP_AMMO_MAX_CALL_OFF + 5 + d_call);
         CHECK(tgt_rva == (vk ? 0xEF3F60u : 0xEF33E0u));
     }
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD], SH_WEAP_LEVEL_STATS_STOLEN, "LevelStatsFindOrAddWeapon");
-    if (r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD]) {
-        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD];
+    check_clean_detour(base, g_rva[SH_SIG_LevelStatsFindOrAddWeapon], SH_WEAP_LEVEL_STATS_STOLEN, "LevelStatsFindOrAddWeapon");
+    if (g_rva[SH_SIG_LevelStatsFindOrAddWeapon]) {
+        const uint8_t *entry = base + g_rva[SH_SIG_LevelStatsFindOrAddWeapon];
         int32_t d_call = 0;
         uint32_t tgt_rva;
         CHECK(entry[SH_WEAP_LEVEL_STATS_RESIZE_OFF] == 0xE8u);
         memcpy(&d_call, entry + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 1, sizeof d_call);
-        tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD] + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + d_call);
+        tgt_rva = (uint32_t)(g_rva[SH_SIG_LevelStatsFindOrAddWeapon] + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + d_call);
         CHECK(tgt_rva == (vk ? 0xCA7890u : 0xCA6F80u));
     }
-    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
-    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
-    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
-    check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
-    check_clean_detour(base, r_sm[SH_SM_SIG_LOGIC_FIRE_DOACTION],      SH_SM_LOGIC_FIRE_STOLEN,     "LogicFireDoAction");
-    check_clean_detour(base, r_sm[SH_SM_SIG_TL_UPDATE],                SH_SM_TL_UPDATE_STOLEN,      "TimelineUpdate");
-    check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
-    check_clean_detour(base, r_net[SH_NET_SIG_LOBBY_HANDLE_RELIABLE],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
-    check_rip_load_detour(base, r_net[SH_NET_SIG_START_VOICE_CAPTURE], 16, 9, "StartSteamVoiceCapture");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerHudInternalUpdate], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerIsInGameMenuActive], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
+    check_clean_detour(base, g_rva[SH_SIG_PlayerShouldShowCursor], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
+    check_clean_detour(base, g_rva[SH_SIG_SnapMapRunAction],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
+    check_clean_detour(base, g_rva[SH_SIG_LogicFireDoAction],      SH_SM_LOGIC_FIRE_STOLEN,     "LogicFireDoAction");
+    check_clean_detour(base, g_rva[SH_SIG_TimelineUpdate],                SH_SM_TL_UPDATE_STOLEN,      "TimelineUpdate");
+    check_clean_detour(base, g_rva[SH_SIG_ProcessEventArgPtr], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
+    check_clean_detour(base, g_rva[SH_SIG_NetLobbyHandleReliable],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
+    check_rip_load_detour(base, g_rva[SH_SIG_StartSteamVoiceCapture], 16, 9, "StartSteamVoiceCapture");
 
     /* RenderOverlays + 0x12A must be mov rax, [rip+disp32] loading g_debugHUD */
-    if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {
-        const uint8_t *site = base + r_hud[SH_HUD_SIG_RENDER_OVERLAYS] + SH_HUD_OVERLAYS_DEBUG_HUD_OFF;
+    if (g_rva[SH_SIG_RenderOverlays]) {
+        const uint8_t *site = base + g_rva[SH_SIG_RenderOverlays] + SH_HUD_OVERLAYS_DEBUG_HUD_OFF;
         CHECK(site[0] == 0x48 && site[1] == 0x8B && site[2] == 0x05);
     }
 
     /* GuiDrawSmallChar RIP-relative globals: g_default_font, SMALLCHAR_W, SMALLCHAR_H, g_font_scale */
-    if (r_hud[SH_HUD_SIG_DRAW_SMALL_CHAR]) {
-        uint32_t fn_rva = r_hud[SH_HUD_SIG_DRAW_SMALL_CHAR];
+    if (g_rva[SH_SIG_GuiDrawSmallChar]) {
+        uint32_t fn_rva = g_rva[SH_SIG_GuiDrawSmallChar];
         const uint8_t *sc = base + fn_rva;
         int32_t disp = 0;
         uint32_t tgt;
@@ -266,19 +311,19 @@ static void check_image(const char *path)
     }
 
     /* AkAudioInputExecCall + 3 must be call qword ptr [rip+disp32] targeting the PCM Execute slot */
-    if (r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE]) {
-        const uint8_t *site = base + r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE] + 3;
+    if (g_rva[SH_SIG_AkAudioInputExecCall]) {
+        const uint8_t *site = base + g_rva[SH_SIG_AkAudioInputExecCall] + 3;
         int32_t disp = 0;
         uint32_t target_rva;
         CHECK(site[0] == 0xFF && site[1] == 0x15);
         memcpy(&disp, site + 2, 4);
-        target_rva = (uint32_t)((r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE] + 3 + 6) + disp);
+        target_rva = (uint32_t)((g_rva[SH_SIG_AkAudioInputExecCall] + 3 + 6) + disp);
         CHECK(target_rva == (vk ? 0x7277150u : 0x5B86680u));
     }
 
     /* AkLoadBankSync: +0x1E (48 8B 0D) -> g_pBankMgr, +0x41 (48 8B 05) -> g_pDefaultBankCallback */
-    if (r_audio[SH_AUDIO_SIG_LOAD_BANK_SYNC]) {
-        uint32_t fn_rva = r_audio[SH_AUDIO_SIG_LOAD_BANK_SYNC];
+    if (g_rva[SH_SIG_AkLoadBankSync]) {
+        uint32_t fn_rva = g_rva[SH_SIG_AkLoadBankSync];
         const uint8_t *fn = base + fn_rva;
         int32_t disp = 0;
         uint32_t target_rva;
@@ -299,39 +344,29 @@ static void check_image(const char *path)
 
     /* K3: idClip::ClipModelsTouchingBounds and ResolveBaseDamageDecl on both VK and GL */
     {
-        const sig_entry *clip_sig = NULL;
+        const sig_entry *clip_sig = &SH_SIGNATURES[SH_SIG_ScriptClipTouchingBounds];
         sig_result r_clip, r_base;
-        int i;
-        for (i = 0; SH_SCRIPT_API_SIGNATURES[i].name; i++) {
-            if (!strcmp(SH_SCRIPT_API_SIGNATURES[i].name, "ScriptClipTouchingBounds")) {
-                clip_sig = &SH_SCRIPT_API_SIGNATURES[i];
-                break;
-            }
-        }
-        CHECK(clip_sig != NULL);
-        if (clip_sig) {
-            CHECK(sig_resolve_one(base, clip_sig, &r_clip) == SIG_OK && r_clip.addr != 0);
-            CHECK(r_clip.rva == (vk ? clip_sig->rva_vk : clip_sig->rva_gl));
-            printf("  [%-7s] %-26s rva=0x%X\n", "world", clip_sig->name, r_clip.rva);
-        }
-        CHECK(sig_resolve_one(base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE], &r_base) == SIG_OK
+        CHECK(sh_sig_resolve_id(base, SH_SIG_ScriptClipTouchingBounds, &r_clip) == SIG_OK && r_clip.addr != 0);
+        CHECK(r_clip.rva == (vk ? clip_sig->rva_vk : clip_sig->rva_gl));
+        printf("  [%-7s] %-26s rva=0x%X\n", "world", clip_sig->name, r_clip.rva);
+        CHECK(sh_sig_resolve_id(base, SH_SIG_CombatResolveBaseDamageDecl, &r_base) == SIG_OK
               && r_base.addr != 0);
-        CHECK(r_base.rva == (vk ? SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].rva_vk
-                                : SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].rva_gl));
+        CHECK(r_base.rva == (vk ? SH_SIGNATURES[SH_SIG_CombatResolveBaseDamageDecl].rva_vk
+                                : SH_SIGNATURES[SH_SIG_CombatResolveBaseDamageDecl].rva_gl));
         CHECK(!memcmp(base + r_base.rva + 5, "\x48\x8B\x82\x70\x06\x00\x00", 7));
         printf("  [%-7s] %-26s rva=0x%X\n", "combat",
-               SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].name, r_base.rva);
+               SH_SIGNATURES[SH_SIG_CombatResolveBaseDamageDecl].name, r_base.rva);
     }
 
     /* K1: idGameTimeManagerLocal (Reset, SetTimeScale, GetTimeScale, StartSlowMotion, ExitSlowMotion)
      * plus idGameLocal::GetTimeManager (+0x1F0 -> game + 0x49D210) and vtable slot verification on VK & GL */
     {
-        static const struct { const char *name; uint32_t vslot; } k_time_checks[] = {
-            { "ScriptTimeReset",           0x008u },
-            { "ScriptTimeSetScale",        0x050u },
-            { "ScriptTimeGetScale",        0x130u },
-            { "ScriptTimeStartSlowMotion", 0x178u },
-            { "ScriptTimeExitSlowMotion",  0x180u },
+        static const struct { sh_sig_id id; uint32_t vslot; } k_time_checks[] = {
+            { SH_SIG_ScriptTimeReset,           0x008u },
+            { SH_SIG_ScriptTimeSetScale,        0x050u },
+            { SH_SIG_ScriptTimeGetScale,        0x130u },
+            { SH_SIG_ScriptTimeStartSlowMotion, 0x178u },
+            { SH_SIG_ScriptTimeExitSlowMotion,  0x180u },
         };
         IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
         uint64_t image_base = nt->OptionalHeader.ImageBase;
@@ -345,19 +380,10 @@ static void check_image(const char *path)
         CHECK(get_tm_rva < size && !memcmp(base + get_tm_rva, "\x48\x8D\x81\x10\xD2\x49\x00\xC3", 8));
 
         for (ti = 0; ti < sizeof(k_time_checks) / sizeof(k_time_checks[0]); ti++) {
-            const sig_entry *sig = NULL;
+            const sig_entry *sig = &SH_SIGNATURES[k_time_checks[ti].id];
             sig_result r;
             uint64_t vt_va = 0;
-            int j;
-            for (j = 0; SH_SCRIPT_API_SIGNATURES[j].name; j++) {
-                if (!strcmp(SH_SCRIPT_API_SIGNATURES[j].name, k_time_checks[ti].name)) {
-                    sig = &SH_SCRIPT_API_SIGNATURES[j];
-                    break;
-                }
-            }
-            CHECK(sig != NULL);
-            if (!sig) continue;
-            CHECK(sig_resolve_one(base, sig, &r) == SIG_OK && r.addr != 0);
+            CHECK(sh_sig_resolve_id(base, k_time_checks[ti].id, &r) == SIG_OK && r.addr != 0);
             CHECK(r.rva == (vk ? sig->rva_vk : sig->rva_gl));
             memcpy(&vt_va, base + time_vt + k_time_checks[ti].vslot, 8);
             CHECK(vt_va == image_base + r.rva);
@@ -367,9 +393,9 @@ static void check_image(const char *path)
 
     /* M1: Host co-op transport RIP-relative globals (publication_session_slot, game_manager_slot,
      * validator_manager) decoded from NetPlayerPeerMask and NetLobbySendToPeers on VK and GL. */
-    if (r_net[SH_NET_SIG_PLAYER_PEER_MASK] && r_net[SH_NET_SIG_LOBBY_SEND_TO_PEERS]) {
-        uint32_t pm_rva = r_net[SH_NET_SIG_PLAYER_PEER_MASK];
-        uint32_t sp_rva = r_net[SH_NET_SIG_LOBBY_SEND_TO_PEERS];
+    if (g_rva[SH_SIG_NetPlayerPeerMask] && g_rva[SH_SIG_NetLobbySendToPeers]) {
+        uint32_t pm_rva = g_rva[SH_SIG_NetPlayerPeerMask];
+        uint32_t sp_rva = g_rva[SH_SIG_NetLobbySendToPeers];
         const uint8_t *pm = base + pm_rva;
         const uint8_t *sp = base + sp_rva;
         int32_t disp = 0;
@@ -408,8 +434,8 @@ static void check_image(const char *path)
     }
 
     /* P2: 1P idHands offsets & submesh visibility struct layout on VK & GL */
-    if (r_weap[SH_WEAP_SIG_PICKUP_VTABLE]) {
-        const uint8_t *site = base + r_weap[SH_WEAP_SIG_PICKUP_VTABLE];
+    if (g_rva[SH_SIG_UseableWeaponComponentVtable]) {
+        const uint8_t *site = base + g_rva[SH_SIG_UseableWeaponComponentVtable];
         const uint8_t *vt = site + 7 + *(const int32_t *)(site + 3);
         const uint32_t expected = vk ? 0x217F828u : 0x2199578u;
         const uint64_t *slots = (const uint64_t *)vt;
@@ -421,20 +447,20 @@ static void check_image(const char *path)
             CHECK(slots[19] == (vk ? 0x1409B4560ull : 0x1409B3820ull));
         }
     }
-    if (r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION];
+    if (g_rva[SH_SIG_HandsSetPendingAction]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_HandsSetPendingAction];
         uint32_t off = 0;
         memcpy(&off, fn + 0x28, 4);
         CHECK(off == SH_HANDS_PENDING_ACTION_OFF);
     }
-    if (r_weap[SH_WEAP_SIG_HANDS_GET_STATE]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_GET_STATE];
+    if (g_rva[SH_SIG_HandsGetState]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_HandsGetState];
         uint32_t off = 0;
         memcpy(&off, fn + 0x12, 4);
         CHECK(off == SH_HANDS_WEB_NODE_OFF);
     }
-    if (r_weap[SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH];
+    if (g_rva[SH_SIG_HandsShowHideItemMesh]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_HandsShowHideItemMesh];
         uint32_t head_off = 0, right_off = 0, left_off = 0;
         memcpy(&head_off, fn + 0x2C, 4);
         memcpy(&right_off, fn + 0x35, 4);
@@ -443,21 +469,21 @@ static void check_image(const char *path)
         CHECK(right_off == SH_HANDS_RIGHT_ITEM_OFF);
         CHECK(left_off == SH_HANDS_LEFT_ITEM_OFF);
     }
-    if (r_weap[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE];
+    if (g_rva[SH_SIG_HandsWebChangeState]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_HandsWebChangeState];
         uint32_t web_off = 0;
         memcpy(&web_off, fn + 0x1D, 4);
         CHECK(SH_HANDS_WEB_OFF + web_off == SH_HANDS_WEB_DECL_OFF);
     }
-    if (r_weap[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION];
+    if (g_rva[SH_SIG_PlayerGetZoomFraction]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_PlayerGetZoomFraction];
         uint32_t zfov_off = 0;
         CHECK(fn[0x8E] == 0x48 && fn[0x8F] == 0x8D && fn[0x90] == 0x8F);
         memcpy(&zfov_off, fn + 0x91, 4);
         CHECK(zfov_off == 0xCE74u);
     }
-    if (r_weap[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM]) {
-        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM];
+    if (g_rva[SH_SIG_PlayerClearZoom]) {
+        const uint8_t *fn = base + g_rva[SH_SIG_PlayerClearZoom];
         uint32_t flags_off = 0;
         CHECK(fn[0x12] == 0x80 && fn[0x13] == 0xA3 && fn[0x18] == 0xFD);
         memcpy(&flags_off, fn + 0x14, 4);

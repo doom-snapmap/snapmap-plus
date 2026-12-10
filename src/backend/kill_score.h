@@ -9,14 +9,12 @@
 #include <stdint.h>
 #include "signatures.h"
 
-/* NULL-terminated: the Player Score switch. Its stolen window (SH_KS_STOLEN bytes) holds one short
+/* SnapPlayerScoreByType, the Player Score switch. Its stolen window (SH_KS_STOLEN bytes) holds one short
  * conditional jump at SH_KS_JCC_OFFSET, which the hook relocates. */
-extern const sig_entry SH_KILL_SCORE_SIGNATURES[];
 #define SH_KS_STOLEN     16
 #define SH_KS_JCC_OFFSET 8
-/* [1]: the snapAIScore lookup. Its window (SH_KS_LOOKUP_STOLEN bytes: two
+/* SnapAIScoreLookup, the snapAIScore lookup. Its window (SH_KS_LOOKUP_STOLEN bytes: two
  * register saves, push rdi, sub rsp,0x20) has no relative operand. */
-#define SH_KS_LOOKUP          1
 #define SH_KS_LOOKUP_STOLEN  15
 
 /* The type the switch should read for an AI of spawn type `type`: the

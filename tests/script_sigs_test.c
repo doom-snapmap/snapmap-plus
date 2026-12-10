@@ -47,6 +47,13 @@ static uint64_t qword_at(const uint8_t *base, uint32_t rva)
     return v;
 }
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_script[] = {
+    SH_SIG_ScriptTick, SH_SIG_ScriptSpawnIdLookup, SH_SIG_ScriptIsClient, SH_SIG_ScriptOnDamage, SH_SIG_ScriptKilled,
+    SH_SIG_ScriptRelayDoAction
+};
+typedef char k_script_matches_enum[sizeof k_script / sizeof k_script[0] == SH_SCRIPT_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -73,10 +80,8 @@ static void check_image(const char *path)
     image_base = nt->OptionalHeader.ImageBase;
 
     /* Every entry of the table, in enum order, unique at its recorded RVA. */
-    for (i = 0; SH_SCRIPT_SIGNATURES[i].name; i++) {}
-    CHECK(i == SH_SCRIPT_SIG_COUNT);
     for (i = 0; i < SH_SCRIPT_SIG_COUNT; i++) {
-        const sig_entry *e = &SH_SCRIPT_SIGNATURES[i];
+        const sig_entry *e = &SH_SIGNATURES[k_script[i]];
         sig_result r;
         rva[i] = 0;
         if (sig_scan_one(base, e, &r) != SIG_OK || !r.addr) {
@@ -120,7 +125,7 @@ static void check_image(const char *path)
         if (!at) continue;
         b = sh_x64_stolen_boundary(base + at, 64, 14, 48, &flags);
         if (b != windows[i].stolen)
-            printf("  %s: first boundary at or past 14 is %u, window %u\n", SH_SCRIPT_SIGNATURES[windows[i].sig].name,
+            printf("  %s: first boundary at or past 14 is %u, window %u\n", sh_sig_name(k_script[windows[i].sig]),
                    (unsigned)b, (unsigned)windows[i].stolen);
         CHECK(b == windows[i].stolen);
         CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);

@@ -189,10 +189,9 @@ int  sh_script_node_lua_vars_set(lua_State *L);
 #include "../../../signatures.h"
 #include "../../script_hooks.h"
 
-/* The private signatures (NULL-terminated, enum order), for the two-image test. The Relay DoAction signature is
- * script_sigs.c's; its SH_SCRIPT_RELAY_STOLEN-byte detour window is compared before the hook is committed. */
+/* The node signatures' indexes: NodeFireOutput, NodeVarChanged. The Relay DoAction signature is ScriptRelayDoAction;
+ * its SH_SCRIPT_RELAY_STOLEN-byte detour window is compared before the hook is committed. */
 enum sh_script_node_sig { SH_SCRIPT_NODE_SIG_FIRE_OUTPUT, SH_SCRIPT_NODE_SIG_VAR_CHANGED, SH_SCRIPT_NODE_SIG_COUNT };
-extern const sig_entry SH_SCRIPT_NODE_SIGNATURES[];
 extern const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN];
 
 #ifndef SH_SCRIPT_PURE

@@ -270,13 +270,17 @@ static int detour_compile_anim_graph(
 
 int sh_pose_driver_install(const uint8_t *module_base)
 {
+    static const sh_sig_id k_sig[5] = {
+    SH_SIG_EvaluateJob, SH_SIG_FinalizePose, SH_SIG_ApplyJointMods,
+    SH_SIG_CompileAnimGraph, SH_SIG_SetNormalizedPhase
+    };
     sig_result res[5];
     int i;
     if (g_ready) return 1;
     for (i = 0; i < 5; i++) {
-        if (sig_resolve_one(module_base, &SH_POSE_DRIVER_SIGNATURES[i], &res[i]) != SIG_OK || !res[i].addr) {
+        if (sh_sig_resolve_id(module_base, k_sig[i], &res[i]) != SIG_OK || !res[i].addr) {
             pd_log("MODS: pose-driver: unavailable: %s was not found in this executable (%s)",
-                   SH_POSE_DRIVER_SIGNATURES[i].name, sig_status_reason(res[i].status));
+                   sh_sig_name(k_sig[i]), sig_status_reason(res[i].status));
             return 0;
         }
     }

@@ -23,10 +23,9 @@ static int g_fail = 0;
 
 static uint32_t resolve(const uint8_t *base, const char *name, int vulkan)
 {
-    const sig_entry *entry = NULL;
+    sh_sig_id id = sh_sig_find(name);
+    const sig_entry *entry = id != SH_SIG_NONE ? &SH_SIGNATURES[id] : NULL;
     sig_result r;
-    for (size_t i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, name)) entry = &BACKEND_ENGINE_SIGNATURES[i];
     if (!entry) { printf("FAIL %s missing from the signature DB\n", name); g_fail = 1; return 0; }
     if (sig_resolve_one(base, entry, &r) != SIG_OK || !r.addr) {
         printf("FAIL %s did not resolve to a unique match\n", name); g_fail = 1; return 0;
