@@ -13,8 +13,8 @@
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
 #include "script/animation_sample.h"
-#include "script/script_api_ai.h"
-#include "script/script_api_tint.h"   /* glow's default strength */
+#include "script/api/ai/script_api_ai.h"
+#include "script/api/entity/script_api_tint.h"   /* glow's default strength */
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

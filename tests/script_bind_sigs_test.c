@@ -9,7 +9,7 @@
 #include "signatures.h"
 #include "host_image.h"
 #include "x64_len.h"
-#include "script/script_api_bind.h"
+#include "script/api/physics/script_api_bind.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

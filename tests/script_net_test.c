@@ -12,7 +12,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_net.h"
+#include "script/api/net/script_api_net.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;

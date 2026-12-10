@@ -7,7 +7,7 @@
 #define SH_ENTITY_PROPERTIES_H
 
 #include <stddef.h>
-#include "script/script_node.h"
+#include "script/api/snapmap/script_node.h"
 #ifndef SH_ENTITY_PROPS_PURE
 #include "signatures.h"
 #endif

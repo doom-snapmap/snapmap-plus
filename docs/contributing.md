@@ -529,11 +529,14 @@ when the generated files are out of date.
 `src/backend/script/script_sdk_lua.c` is generated from `src/sdk/lua/*.lua`: edit the Lua file and run
 `node tools/gen_script_sdk.js` (`--check` exits 1 when the generated file is stale).
 
-Every call a mod script can make is a row of the script API table, `src/sdk/api/*.json`
-([how to add one](../src/sdk/api/README.md)). `node tools/gen_script_api.js` generates from it
-`src/backend/script/script_api_*.gen.h` and `script_api_table.gen.[ch]`, the reference between the markers in
+Every call a mod script can make is a row of the script API table, `src/sdk/api/<module>/<part>.json`
+([how to add one](../src/sdk/api/README.md)). A part's C lives in `src/backend/script/api/<module>/`.
+`node tools/gen_script_api.js` generates from the table each part's `script_api_<module>[_<part>].gen.h` beside its
+C, `src/backend/script/script_api_table.gen.[ch]`, the reference between the markers in
 [engine-api.md](engine-api.md) and the editor stubs in `src/sdk/lua/types/snapmap-plus.d.lua`: edit the row,
 run the generator and commit both. The backend build and the JavaScript tests stop on a stale file (`--check`).
+The backend build compiles every `.c` under `src/backend/script/api/` and `tests/run-tests.ps1` runs every
+`tests/script_api_<module>_<part>_test.c`, so a new part or module test needs no list edit.
 
 ## 11. Reporting security issues
 

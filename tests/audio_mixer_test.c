@@ -21,7 +21,7 @@
 #include "audio_mixer.h"
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_audio.h"
+#include "script/api/audio/script_api_audio.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

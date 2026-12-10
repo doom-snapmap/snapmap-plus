@@ -13,10 +13,10 @@
 #include "script/script_hooks.h"
 #include "script/script_source.h"
 #include "script/script_console.h"
-#include "script/script_node.h"
+#include "script/api/snapmap/script_node.h"
 #include "script/script_api_common.h"
-#include "script/script_api_ai.h"
-#include "script/script_api_combat.h"
+#include "script/api/ai/script_api_ai.h"
+#include "script/api/render/script_api_combat.h"
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

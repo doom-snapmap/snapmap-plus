@@ -12,7 +12,7 @@
 #include "animation_sample.h"
 #include "../pose_driver.h"
 #include "script_hooks.h"
-#include "script_pose.h"
+#include "api/anim/script_pose.h"
 
 static sh_script_engine g_engine;
 static int g_have_engine;
@@ -651,13 +651,13 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 #else /* the engine side */
 
 #include "script_api_reflect.h"
-#include "script_api_ai.h"
+#include "api/ai/script_api_ai.h"
 #include "../backend_log.h"
 #include "../entity.h"
 #include "../engine_build.h"
 #include "../typeinfo.h"
 #include "../modscene_decl.h"
-#include "script_hud_text.h"
+#include "api/ui/script_hud_text.h"
 
 /* The first API_SIG_COUNT are required; the rest are optional. */
 enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRACE, API_SIG_COUNT,

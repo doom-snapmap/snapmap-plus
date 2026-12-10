@@ -1,4 +1,4 @@
-/* script_api_combat_test.c -- the combat calls of mod scripts (src/backend/script/script_api_combat.c) and the
+/* script_api_combat_test.c -- the combat calls of mod scripts (src/backend/script/api/render/script_api_render_combat.c) and the
  * delivery of the hooks' damage, death, pain, animation, frame-event and projectile records, against a fake engine.
  * It covers damage, hitscan, fx, sound, tags, fire and steer, each refusal's sentence, and scripts holding
  * thousands of projectiles that later vanish. */
@@ -12,7 +12,7 @@
 #include "script/script_runtime.h"
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
-#include "script/script_api_combat.h"
+#include "script/api/render/script_api_combat.h"
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

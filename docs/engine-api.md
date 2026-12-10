@@ -98,7 +98,7 @@ The end of a map must undo every class, and the leak gate tests each one.
 | `filter` | Handlers run in order and each may change or cancel what the next one sees. |
 | `exclusive` | One handler supplies the answer: the mod the map chose for the hook is asked first, then the map's mods in the order it lists them, and the first that answers wins. |
 
-### ai
+### ai/ai
 
 Calls that give a script control of a demon: movement orders, aim, weapons, animation, pain, flight and wound display.
 
@@ -181,7 +181,39 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:relations()` | `table[]\|nil` | server | none | Returns the demon's relations to the entities it senses, with how aware it is of each. |
 | `e:off_limits()` | `boolean\|nil` | server | none | Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is. |
 
-### audio
+### ai/summon
+
+Summoning a mod's demon from another demon on its side.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:summon(definition, tag [, bind [, use_tag_axis]])` | `entity\|nil, string\|nil` | server | entity | Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint. |
+| `e:release_summon()` | `boolean` | server | entity | Unbinds a demon that summon bound to its summoner so it moves on its own. |
+
+### anim/body
+
+An entity's sync partners, open wounds and ragdoll constraints and gravity.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:sync_partner()` | `entity\|nil, entity\|string\|nil, entity\|nil` | server | none | Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill. |
+| `e:wounds_open()` | `string[]\|nil, string\|nil` | server | none | Lists the gore nodes where a demon has an open or pending wound. |
+| `e:break_constraint(name [, impulse])` | `boolean, string\|nil` | server | entity | Removes one named constraint from an entity's ragdoll so the body comes apart there. |
+| `e:ragdoll_gravity(factor)` | `boolean, string\|nil` | server | entity | Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs. |
+
+### anim/pose
+
+Sharing one demon's skeletal pose and cloth with extra render entities.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:joint_snapshot(joints)` | `table\|nil, integer\|string` | server | none | Reads the final skeletal pose of named joints of an entity. |
+| `e:animation_snapshot()` | `table\|nil` | server | none | Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf. |
+| `pose_program(cloth, joint_names, physical_joints, roles)` | `pose_program` | server | none | Compiles which source joints and cloth each render entity takes so bind_pose can drive them. |
+| `e:bind_pose(program, roles)` | `boolean\|nil, string` | server | entity | Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame. |
+| `e:unbind_pose()` | `boolean\|nil, string` | server | entity | Ends the shared pose this entity owns and releases its render entities. |
+
+### audio/audio
 
 Plays and controls the game's sound through its Wwise audio engine; every sound a script starts is stopped when the map ends.
 
@@ -209,7 +241,7 @@ Plays and controls the game's sound through its Wwise audio engine; every sound 
 | `audio.set_voice_pitch(voice_id, pitch)` | `boolean` | client | audio | Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking. |
 | `audio.is_voice_playing(voice_id)` | `boolean` | client | none | Reports whether a software-mixed voice is currently playing. |
 
-### base
+### core/base
 
 The game clock, references to DOOM's own decls, and timers and coroutines that run a script's code later.
 
@@ -227,7 +259,168 @@ The game clock, references to DOOM's own decls, and timers and coroutines that r
 | `wait([seconds])` |  | shared | time | Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error. |
 | `timer:cancel()` |  | shared | time | Cancels the work a timer is waiting to do; cancelling twice does nothing. |
 
-### bind
+### core/event_bus
+
+Universal engine event receive bus (idClass::ProcessEventArgPtr) with O(1) per-event filtering and suppression.
+
+`event_hook`: A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `event_hook:remove()` |  | server | hooks | Unregisters this on.event listener; removing twice does nothing. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.event(target, event_name, fn(entity, args, event_name))` | `boolean\|nil` false suppresses the engine event and stops later handlers; nil or true lets it proceed. | filter | server | Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution. |
+
+### core/game
+
+Calls that reach the whole game: engine and SnapMap events, console variables, map settings, decls and the entity list.
+
+`decl`: The object decl(type, name) returns, with calls to read and write one decl.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:run_event(name [, ...])` | `any` | server | entity | Runs a named engine event on the entity at once and returns its answer. |
+| `e:queue_event(name [, ...])` | `boolean\|nil` | server | entity | Queues a named engine event on the entity to run later. |
+| `e:signal(event [, activator])` | `boolean\|nil` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
+| `event_arguments(name)` | `string[]\|nil` | server | none | Lists the kinds of value an engine event takes. |
+| `console_variable(name [, value])` | `number\|string\|boolean` | server | cvar | Reads a console variable, or sets it for the rest of the map. |
+| `map_setting(id)` | `boolean` | server | none | Reads one of this mod's true-or-false map settings. |
+| `decl(type, name)` | `decl` | server | none | Looks up a decl by type and name and returns an object to read and write it. |
+| `entities()` | `entity[]` | server | none | Returns every entity in the map. |
+| `decl:get([path])` | `any` | server | none | Reads one of the decl's fields by name. |
+| `decl:set(path, value)` | `boolean` | server | decl | Writes one of the decl's fields by name; the change is put back when the map ends. |
+| `decl:fields([path])` | `table` | server | none | Lists the fields the decl (or the object at a path in it) has. |
+| `decl:name()` | `string\|nil` | server | none | Returns the decl's name. |
+| `decl:type()` | `string` | server | none | Returns the decl's type, as it was named in the call that made it. |
+
+### core/reflect
+
+Reading and writing the game's own fields by name, and its enumerations.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:get([path])` | `any` | server | none | Reads one of the entity's engine fields by name. |
+| `e:set(path, value)` | `boolean` | server | decl | Writes one of the entity's engine fields by name. |
+| `e:fields([path])` | `table\|nil` | server | none | Lists the engine fields the entity (or the object at a path in it) has. |
+| `e:class()` | `string\|nil` | server | none | Returns the name of the entity's engine class. |
+| `e:bounds()` | `vec3\|nil, vec3\|nil` | server | none | Returns the corners of the entity's bounding box, or nil when it cannot be read. |
+| `enum(name)` | `table` | server | none | Returns a game enumeration as a table from member name to number. |
+
+### core/runtime
+
+How a script registers what it handles: per-entityDef events, Script node inputs, SnapMap signals, map start and end, the hook bus and AI state-machine classes.
+
+`on`: Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
+
+`fsm`: Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `on.enemy(entitydef)` | `on` | server | hooks | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
+| `on.add(hook, key [, handler])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
+| `on.unhook(hook [, key])` |  | server | hooks | Removes the handler registered on a named hook under a key, or an event_hook from on.event. |
+| `fsm.condition(name, fn)` |  | server | hooks | Registers a condition class that a demon's state machine can test. |
+| `fsm.snippet(name, fn)` |  | server | hooks | Registers a snippet class, a piece of code a demon's state machine runs. |
+| `fsm.transition(name, fn)` |  | server | hooks | Registers a transition class that decides whether a demon's state machine moves on and by which link. |
+| `fsm.state(name, state)` |  | server | hooks | Registers a state class that a demon's state machine can enter, update and leave. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.spawn(entitydef, fn(self))` |  | notify | server | Calls the handler when an entity of the named entityDef appears in the map. |
+| `on.think(entitydef, fn(self, dt))` |  | notify | server | Calls the handler every frame for each live entity of the named entityDef. |
+| `on.remove(entitydef, fn(self))` |  | notify | server | Calls the handler after an entity of the named entityDef has left the map. |
+| `on.damage(entitydef, fn(self, hit))` |  | notify | server | Calls the handler after an entity of the named entityDef has taken damage. |
+| `on.death(entitydef, fn(self, hit))` |  | notify | server | Calls the handler when an entity of the named entityDef dies. |
+| `on.animation(entitydef, notify, fn(self))` |  | notify | server | Calls the handler when an animation of the named entityDef reaches an ae_notify row with the given text. |
+| `on.pain(entitydef, fn(self, reaction, damage, attacker))` |  | notify | server | Calls the handler when a demon of the named entityDef starts a pain reaction. |
+| `on.projectile(entitydef, fn(self, projectile, decl, origin, direction))` |  | notify | server | Calls the handler when an entity of the named entityDef launches a projectile. |
+| `on.frame_event(entitydef, command, fn(self, args))` |  | notify | server | Calls the handler when an animation of the named entityDef reaches an ae_notify row "command:a:b" with the given command. |
+| `on.hit(entitydef, fn(self, victim, hit))` |  | notify | server | Calls the handler after an entity of the named entityDef has damaged another entity. |
+| `on.wound(entitydef, fn(self, wound))` |  | notify | server | Calls the handler when a demon of the named entityDef opens a wound; it needs the game's wound display, and registering raises an error where that is unavailable. |
+| `on.input(node, fn(node, activator))` |  | notify | server | Calls the handler whenever the map triggers the Script node of that name. |
+| `on.signal(event, fn(self, activator))` |  | notify | server | Calls the handler whenever any entity of the map fires that SnapMap event. |
+| `on.map_start(fn())` |  | notify | shared | Calls the handler once, when the map's scripts start. |
+| `on.map_end(fn())` |  | notify | shared | Calls the handler once, when the map ends and before the script is shut down. |
+
+### entity/entity
+
+The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
+
+`env_area`: A box of the world lit by one of this mod's environments, as environment_area returns it.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
+| `set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
+| `environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
+| `clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
+| `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
+| `spawn(definition, position [, yaw])` | `entity\|nil` | server | entity | Spawns an entity from a definition at a position and facing, and returns it. |
+| `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
+| `local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
+| `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
+| `e:set_position(position)` |  | server | entity | Moves the entity to a position, keeping its facing. |
+| `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |
+| `e:set_yaw(yaw)` |  | server | entity | Turns the entity to face a direction in degrees around the vertical axis, keeping its position. |
+| `e:face_body(target [, blend [, min_angle]])` | `boolean` | server | entity | Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around. |
+| `e:axis()` | `table\|nil` | server | none | Returns the entity's orientation as its forward, left and up direction vectors. |
+| `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
+| `e:set_velocity(velocity)` |  | server | entity | Sets the entity's velocity. |
+| `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
+| `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
+| `e:set_health(health)` |  | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
+| `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |
+| `e:definition()` | `string\|nil` | server | none | Returns the name of the entity definition the entity was made from, as a script writes it. |
+| `e:distance(to)` | `number\|nil` | server | none | Returns the straight-line distance from the entity to a position or another entity. |
+| `e:is_player()` | `boolean` | server | none | Tells whether the entity is a player. |
+| `e:remove()` |  | server | entity | Removes the entity from the map. |
+| `e:view_angle_to(target [, from_eye])` | `number\|nil` | server | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
+| `e:animation_state(node [, via])` |  | server | entity | Asks the entity to change to an animWeb animation node, optionally passing through another node first. |
+| `e:force_animation(node [, blend])` |  | server | entity | Forces the entity into an animWeb animation node, blending over a number of seconds. |
+| `e:animation_finished()` | `boolean\|nil` | server | none | Tells whether the animation last requested with animation_state or force_animation has finished. |
+| `e:current_animation()` | `string\|nil` | server | none | Returns the animWeb node a demon is currently playing, or nil for any other entity. |
+| `e:animation_event(event)` | `boolean\|nil` | server | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
+| `e:tint(red, green, blue [, seconds])` | `boolean\|nil` | server | entity | Tints the entity's colour, fading over a number of seconds. |
+| `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
+| `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
+
+### net/net
+
+Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging and host-owned replicated variables over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.
+
+`net`: Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
+
+`net_hook`: A handle returned by net.on or net.on_var; call h:remove() to unregister the listener.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `net.realm()` | `string` | shared | none | Returns this peer's active script realm ("server" or "client"). |
+| `net.is_client()` | `boolean` | shared | none | Reports whether this machine is running as a co-op remote client. |
+| `net.is_host()` | `boolean` | shared | none | Reports whether this machine is the host (including solo play). |
+| `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
+| `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
+| `net.local_peer()` | `integer` | shared | none | Returns the local machine's lobby peer index. |
+| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the lobby peer index of a player handle. |
+| `net.show_message(target, text [, style])` | `boolean` | server | net | Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers. |
+| `net.send_transmission(target, entity)` | `boolean` | server | net | Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity. |
+| `net.send_codex(target, entity)` | `boolean` | server | net | Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity. |
+| `net.play_sound(target, speaker_id, sound_id [, flags])` | `boolean` | server | net | Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers. |
+| `net.stop_sound(target, speaker_id)` | `boolean` | server | net | Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers. |
+| `net.play_music(target, music_id [, music_type])` | `boolean` | server | net | Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers. |
+| `net.stop_music(target, music_id)` | `boolean` | server | net | Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers. |
+| `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
+| `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
+| `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
+| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
+| `net.on(channel, handler)` | `net_hook` | shared | net | Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32. |
+| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only. |
+| `net.get_var(key)` | `any` | shared | none | Reads the latest cached value of a mod-scoped replicated network variable. |
+| `net.on_var(key, handler)` | `net_hook` | shared | net | Registers a handler invoked whenever a mod-scoped replicated network variable is updated. |
+| `net_hook:remove()` |  | shared | net | Unregisters this net.on or net.on_var listener; removing twice does nothing. |
+
+### physics/bind
 
 Attaching one entity to another, reading the attachments, and the render look of an entity.
 
@@ -243,18 +436,27 @@ Attaching one entity to another, reading the attachments, and the render look of
 | `e:set_render_parm(name, x [, y [, z [, w]]])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
 | `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
 
-### body
+### physics/world
 
-An entity's sync partners, open wounds and ragdoll constraints and gravity.
+Queries of the world around the script: nearby entities, line traces, the ground, the difficulty and development notes.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:sync_partner()` | `entity\|nil, entity\|string\|nil, entity\|nil` | server | none | Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill. |
-| `e:wounds_open()` | `string[]\|nil, string\|nil` | server | none | Lists the gore nodes where a demon has an open or pending wound. |
-| `e:break_constraint(name [, impulse])` | `boolean, string\|nil` | server | entity | Removes one named constraint from an entity's ragdoll so the body comes apart there. |
-| `e:ragdoll_gravity(factor)` | `boolean, string\|nil` | server | entity | Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs. |
+| `entities_near(center, radius)` | `entity[]` | server | none | Returns the entities within a radius of a point, nearest first. |
+| `overlap_box(center, half_extents [, options])` | `entity[]` | server | none | Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box. |
+| `overlap_sphere(center, radius [, options])` | `entity[]` | server | none | Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first. |
+| `sweep_capsule(start_pos, end_pos, radius [, options])` | `table[]` | server | none | Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order. |
+| `trace(from, to [, radius [, ignore [, as]]])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. |
+| `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
+| `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |
+| `difficulty()` | `integer\|nil` | server | none | Returns the game's difficulty. |
+| `time_scale([scale])` | `number\|boolean\|nil` | server | time | Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends. |
+| `start_slow_motion(scale [, options])` | `boolean` | server | time | Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends. |
+| `stop_slow_motion([immediate])` | `boolean` | server | time | Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0. |
+| `noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
+| `note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
 
-### camera
+### player/camera
 
 The player's view: camera override, third-person body and animation, first-person hands, cinematic cameras, fades and letterbox.
 
@@ -272,7 +474,48 @@ The player's view: camera override, third-person body and animation, first-perso
 | `on.camera(key, fn(player, view))` | `table\|nil` A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler. | exclusive | client | Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing. |
 | `on.player_anim(key, fn(player, body))` | `boolean\|nil` false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run. | exclusive | client | Calls the handler before the game updates the player's third-person animation; returning false takes over that animation. |
 
-### combat
+### player/player
+
+Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.
+
+`cmd`: The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.pressed_buttons` (integer: Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button), `cmd.released_buttons` (integer: Bitmask of the buttons released on this frame; use cmd:released to test a single button), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `ply:add_impulse(impulse)` | `boolean` | server | entity | Pushes the player with a one-off impulse, changing its velocity. |
+| `ply:set_gravity(gravity)` | `boolean` | server | entity | Sets the player's gravity, as a scale factor or as a vector. |
+| `ply:water_level()` | `number` | server | none | Returns how deep the player is in water. |
+| `ply:set_water_level(level)` | `boolean` | server | entity | Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives. |
+| `ply:move_type()` | `string\|nil` | server | none | Returns the player's movement mode. |
+| `ply:set_move_type(mode)` | `boolean` | server | entity | Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error. |
+| `ply:is_crouching()` | `boolean` | server | none | Returns true while the player is crouching. |
+| `ply:is_on_ground()` | `boolean` | server | none | Returns true while the player is standing on the ground. |
+| `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
+| `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event. |
+| `ply:view_kick()` | `table\|nil` | server | none | Returns the player's active native weapon kick offsets. |
+| `ply:set_view_kick([pitch [, yaw [, roll [, fov]]]])` | `boolean` | server | entity | Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim. |
+| `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
+| `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
+| `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |
+| `ply:third_person_anim_state()` | `table\|nil` | server | none | Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player. |
+| `ply:set_body_yaw(yaw)` | `boolean` | server | entity | Decouples the player's third-person body facing yaw from the camera view direction. |
+| `ply:clear_body_yaw()` | `boolean` | server | entity | Restores the player's third-person body facing yaw to follow the camera view direction. |
+| `cmd:held(button)` | `boolean` | server | none | Returns true when the button is held in this frame's input. |
+| `cmd:pressed(button)` | `boolean` | server | none | Returns true on the rising edge when the button is newly pressed this frame. |
+| `cmd:released(button)` | `boolean` | server | none | Returns true on the falling edge when the button is released this frame. |
+| `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
+| `cmd:set(button)` |  | server | none | Presses the button in this frame's input; the short name of cmd:set_button. |
+| `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
+| `cmd:clear(button)` |  | server | none | Releases the button in this frame's input; the short name of cmd:clear_button. |
+| `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
+| `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.player_input(key, fn(player, cmd))` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
+| `on.player_move(key, fn(player, move))` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
+
+### render/combat
 
 Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
 
@@ -321,85 +564,46 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `on.kill(key, fn(victim, info))` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
 | `on.projectile_impact(key, fn(projectile, info))` |  | notify | server | Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces. |
 
-### entity
+### snapmap/node
 
-The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
+Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.
 
-`env_area`: A box of the world lit by one of this mod's environments, as environment_area returns it.
+`vars`: The map's Integer, Number, Boolean and String variables, by name.
 
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
-| `set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
-| `environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
-| `clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
-| `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
-| `spawn(definition, position [, yaw])` | `entity\|nil` | server | entity | Spawns an entity from a definition at a position and facing, and returns it. |
-| `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
-| `local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
-| `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
-| `e:set_position(position)` |  | server | entity | Moves the entity to a position, keeping its facing. |
-| `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |
-| `e:set_yaw(yaw)` |  | server | entity | Turns the entity to face a direction in degrees around the vertical axis, keeping its position. |
-| `e:face_body(target [, blend [, min_angle]])` | `boolean` | server | entity | Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around. |
-| `e:axis()` | `table\|nil` | server | none | Returns the entity's orientation as its forward, left and up direction vectors. |
-| `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
-| `e:set_velocity(velocity)` |  | server | entity | Sets the entity's velocity. |
-| `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
-| `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
-| `e:set_health(health)` |  | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
-| `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |
-| `e:definition()` | `string\|nil` | server | none | Returns the name of the entity definition the entity was made from, as a script writes it. |
-| `e:distance(to)` | `number\|nil` | server | none | Returns the straight-line distance from the entity to a position or another entity. |
-| `e:is_player()` | `boolean` | server | none | Tells whether the entity is a player. |
-| `e:remove()` |  | server | entity | Removes the entity from the map. |
-| `e:view_angle_to(target [, from_eye])` | `number\|nil` | server | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
-| `e:animation_state(node [, via])` |  | server | entity | Asks the entity to change to an animWeb animation node, optionally passing through another node first. |
-| `e:force_animation(node [, blend])` |  | server | entity | Forces the entity into an animWeb animation node, blending over a number of seconds. |
-| `e:animation_finished()` | `boolean\|nil` | server | none | Tells whether the animation last requested with animation_state or force_animation has finished. |
-| `e:current_animation()` | `string\|nil` | server | none | Returns the animWeb node a demon is currently playing, or nil for any other entity. |
-| `e:animation_event(event)` | `boolean\|nil` | server | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
-| `e:tint(red, green, blue [, seconds])` | `boolean\|nil` | server | entity | Tints the entity's colour, fading over a number of seconds. |
-| `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
-| `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
-
-### event_bus
-
-Universal engine event receive bus (idClass::ProcessEventArgPtr) with O(1) per-event filtering and suppression.
-
-`event_hook`: A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
+`node`: A Script node of the map, as returned by node(name); it only holds the name, so it can be made before the node exists. It carries `node.name` (string: The name the node was asked for, as written).
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `event_hook:remove()` |  | server | hooks | Unregisters this on.event listener; removing twice does nothing. |
+| `node(name)` | `node` | shared | none | Returns a handle for the Script nodes of the map that have this name, so the script can fire them. |
+| `vars.get(name)` | `integer\|number\|boolean\|string\|nil` | server | none | Reads a map variable. |
+| `vars.set(name, value)` | `integer\|number\|boolean\|string\|nil` | server | entity | Writes a map variable, which the map's own logic sees at once. |
+| `node:fire([activator])` | `integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
+| `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires a named output pin on a custom logic node entity so downstream wires activate. |
+| `e:node_props()` | `table` | server | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.event(target, event_name, fn(entity, args, event_name))` | `boolean\|nil` false suppresses the engine event and stops later handlers; nil or true lets it proceed. | filter | server | Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution. |
+| `on.node_input(node_type, input_pin, fn(node_ent, activator, props))` |  | notify | server | Calls the handler when a custom logic node's named input pin is triggered. |
 
-### game
+### snapmap/snapmap
 
-Calls that reach the whole game: engine and SnapMap events, console variables, map settings, decls and the entity list.
-
-`decl`: The object decl(type, name) returns, with calls to read and write one decl.
+SnapMap's own logic: intercepting action nodes, controlling Timelines and linking demons to encounters.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:run_event(name [, ...])` | `any` | server | entity | Runs a named engine event on the entity at once and returns its answer. |
-| `e:queue_event(name [, ...])` | `boolean\|nil` | server | entity | Queues a named engine event on the entity to run later. |
-| `e:signal(event [, activator])` | `boolean\|nil` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
-| `event_arguments(name)` | `string[]\|nil` | server | none | Lists the kinds of value an engine event takes. |
-| `console_variable(name [, value])` | `number\|string\|boolean` | server | cvar | Reads a console variable, or sets it for the rest of the map. |
-| `map_setting(id)` | `boolean` | server | none | Reads one of this mod's true-or-false map settings. |
-| `decl(type, name)` | `decl` | server | none | Looks up a decl by type and name and returns an object to read and write it. |
-| `entities()` | `entity[]` | server | none | Returns every entity in the map. |
-| `decl:get([path])` | `any` | server | none | Reads one of the decl's fields by name. |
-| `decl:set(path, value)` | `boolean` | server | decl | Writes one of the decl's fields by name; the change is put back when the map ends. |
-| `decl:fields([path])` | `table` | server | none | Lists the fields the decl (or the object at a path in it) has. |
-| `decl:name()` | `string\|nil` | server | none | Returns the decl's name. |
-| `decl:type()` | `string` | server | none | Returns the decl's type, as it was named in the call that made it. |
+| `ai:link_encounter(encounter)` | `boolean` | server | entity | Links a demon to a SnapMap encounter so the encounter counts it. |
+| `tl:timeline_play([activator])` | `boolean` | server | entity | Starts a Timeline from its beginning. |
+| `tl:timeline_stop()` | `boolean` | server | entity | Stops a Timeline and resets it. |
+| `tl:timeline_pause()` | `boolean` | server | entity | Pauses a running Timeline where it is. |
+| `tl:timeline_resume()` | `boolean` | server | entity | Continues a Timeline that timeline_pause paused. |
+| `tl:timeline_seek(ms)` | `boolean` | server | entity | Moves a Timeline to a point in time so playback continues from there. |
+| `tl:timeline_elapsed()` | `integer` | server | none | Returns how many milliseconds a Timeline has been playing. |
 
-### hud
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.snapmap_action(key, fn(node, activator, info))` | `boolean\|nil` false stops the node from running and stops later handlers; anything else lets it run. | filter | server | Calls the handler before every SnapMap action node runs; returning false suppresses the node. |
+
+### ui/hud
 
 Drawing over the player's view: 2D shapes, rotated images, vector geometry, text metrics, world projection, stock HUD widget hide masks, Play-mode interactive cursor, and 3D lines in the world through draw3d.
 
@@ -443,191 +647,7 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 |---|---|---|---|---|
 | `on.hud_paint(key, fn(hud))` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |
 
-### net
-
-Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging and host-owned replicated variables over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.
-
-`net`: Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
-
-`net_hook`: A handle returned by net.on or net.on_var; call h:remove() to unregister the listener.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `net.realm()` | `string` | shared | none | Returns this peer's active script realm ("server" or "client"). |
-| `net.is_client()` | `boolean` | shared | none | Reports whether this machine is running as a co-op remote client. |
-| `net.is_host()` | `boolean` | shared | none | Reports whether this machine is the host (including solo play). |
-| `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
-| `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
-| `net.local_peer()` | `integer` | shared | none | Returns the local machine's lobby peer index. |
-| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the lobby peer index of a player handle. |
-| `net.show_message(target, text [, style])` | `boolean` | server | net | Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers. |
-| `net.send_transmission(target, entity)` | `boolean` | server | net | Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity. |
-| `net.send_codex(target, entity)` | `boolean` | server | net | Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity. |
-| `net.play_sound(target, speaker_id, sound_id [, flags])` | `boolean` | server | net | Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers. |
-| `net.stop_sound(target, speaker_id)` | `boolean` | server | net | Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers. |
-| `net.play_music(target, music_id [, music_type])` | `boolean` | server | net | Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers. |
-| `net.stop_music(target, music_id)` | `boolean` | server | net | Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers. |
-| `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
-| `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
-| `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
-| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
-| `net.on(channel, handler)` | `net_hook` | shared | net | Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32. |
-| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only. |
-| `net.get_var(key)` | `any` | shared | none | Reads the latest cached value of a mod-scoped replicated network variable. |
-| `net.on_var(key, handler)` | `net_hook` | shared | net | Registers a handler invoked whenever a mod-scoped replicated network variable is updated. |
-| `net_hook:remove()` |  | shared | net | Unregisters this net.on or net.on_var listener; removing twice does nothing. |
-
-### node
-
-Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.
-
-`vars`: The map's Integer, Number, Boolean and String variables, by name.
-
-`node`: A Script node of the map, as returned by node(name); it only holds the name, so it can be made before the node exists. It carries `node.name` (string: The name the node was asked for, as written).
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `node(name)` | `node` | shared | none | Returns a handle for the Script nodes of the map that have this name, so the script can fire them. |
-| `vars.get(name)` | `integer\|number\|boolean\|string\|nil` | server | none | Reads a map variable. |
-| `vars.set(name, value)` | `integer\|number\|boolean\|string\|nil` | server | entity | Writes a map variable, which the map's own logic sees at once. |
-| `node:fire([activator])` | `integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
-| `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires a named output pin on a custom logic node entity so downstream wires activate. |
-| `e:node_props()` | `table` | server | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
-
-| Hook | Handler returns | Combines | Realm | What it does |
-|---|---|---|---|---|
-| `on.node_input(node_type, input_pin, fn(node_ent, activator, props))` |  | notify | server | Calls the handler when a custom logic node's named input pin is triggered. |
-
-### player
-
-Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.
-
-`cmd`: The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.pressed_buttons` (integer: Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button), `cmd.released_buttons` (integer: Bitmask of the buttons released on this frame; use cmd:released to test a single button), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `ply:add_impulse(impulse)` | `boolean` | server | entity | Pushes the player with a one-off impulse, changing its velocity. |
-| `ply:set_gravity(gravity)` | `boolean` | server | entity | Sets the player's gravity, as a scale factor or as a vector. |
-| `ply:water_level()` | `number` | server | none | Returns how deep the player is in water. |
-| `ply:set_water_level(level)` | `boolean` | server | entity | Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives. |
-| `ply:move_type()` | `string\|nil` | server | none | Returns the player's movement mode. |
-| `ply:set_move_type(mode)` | `boolean` | server | entity | Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error. |
-| `ply:is_crouching()` | `boolean` | server | none | Returns true while the player is crouching. |
-| `ply:is_on_ground()` | `boolean` | server | none | Returns true while the player is standing on the ground. |
-| `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
-| `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event. |
-| `ply:view_kick()` | `table\|nil` | server | none | Returns the player's active native weapon kick offsets. |
-| `ply:set_view_kick([pitch [, yaw [, roll [, fov]]]])` | `boolean` | server | entity | Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim. |
-| `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
-| `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
-| `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |
-| `ply:third_person_anim_state()` | `table\|nil` | server | none | Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player. |
-| `ply:set_body_yaw(yaw)` | `boolean` | server | entity | Decouples the player's third-person body facing yaw from the camera view direction. |
-| `ply:clear_body_yaw()` | `boolean` | server | entity | Restores the player's third-person body facing yaw to follow the camera view direction. |
-| `cmd:held(button)` | `boolean` | server | none | Returns true when the button is held in this frame's input. |
-| `cmd:pressed(button)` | `boolean` | server | none | Returns true on the rising edge when the button is newly pressed this frame. |
-| `cmd:released(button)` | `boolean` | server | none | Returns true on the falling edge when the button is released this frame. |
-| `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
-| `cmd:set(button)` |  | server | none | Presses the button in this frame's input; the short name of cmd:set_button. |
-| `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
-| `cmd:clear(button)` |  | server | none | Releases the button in this frame's input; the short name of cmd:clear_button. |
-| `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
-| `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
-
-| Hook | Handler returns | Combines | Realm | What it does |
-|---|---|---|---|---|
-| `on.player_input(key, fn(player, cmd))` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
-| `on.player_move(key, fn(player, move))` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
-
-### pose
-
-Sharing one demon's skeletal pose and cloth with extra render entities.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `e:joint_snapshot(joints)` | `table\|nil, integer\|string` | server | none | Reads the final skeletal pose of named joints of an entity. |
-| `e:animation_snapshot()` | `table\|nil` | server | none | Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf. |
-| `pose_program(cloth, joint_names, physical_joints, roles)` | `pose_program` | server | none | Compiles which source joints and cloth each render entity takes so bind_pose can drive them. |
-| `e:bind_pose(program, roles)` | `boolean\|nil, string` | server | entity | Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame. |
-| `e:unbind_pose()` | `boolean\|nil, string` | server | entity | Ends the shared pose this entity owns and releases its render entities. |
-
-### reflect
-
-Reading and writing the game's own fields by name, and its enumerations.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `e:get([path])` | `any` | server | none | Reads one of the entity's engine fields by name. |
-| `e:set(path, value)` | `boolean` | server | decl | Writes one of the entity's engine fields by name. |
-| `e:fields([path])` | `table\|nil` | server | none | Lists the engine fields the entity (or the object at a path in it) has. |
-| `e:class()` | `string\|nil` | server | none | Returns the name of the entity's engine class. |
-| `e:bounds()` | `vec3\|nil, vec3\|nil` | server | none | Returns the corners of the entity's bounding box, or nil when it cannot be read. |
-| `enum(name)` | `table` | server | none | Returns a game enumeration as a table from member name to number. |
-
-### runtime
-
-How a script registers what it handles: per-entityDef events, Script node inputs, SnapMap signals, map start and end, the hook bus and AI state-machine classes.
-
-`on`: Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
-
-`fsm`: Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `on.enemy(entitydef)` | `on` | server | hooks | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
-| `on.add(hook, key [, handler])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
-| `on.unhook(hook [, key])` |  | server | hooks | Removes the handler registered on a named hook under a key, or an event_hook from on.event. |
-| `fsm.condition(name, fn)` |  | server | hooks | Registers a condition class that a demon's state machine can test. |
-| `fsm.snippet(name, fn)` |  | server | hooks | Registers a snippet class, a piece of code a demon's state machine runs. |
-| `fsm.transition(name, fn)` |  | server | hooks | Registers a transition class that decides whether a demon's state machine moves on and by which link. |
-| `fsm.state(name, state)` |  | server | hooks | Registers a state class that a demon's state machine can enter, update and leave. |
-
-| Hook | Handler returns | Combines | Realm | What it does |
-|---|---|---|---|---|
-| `on.spawn(entitydef, fn(self))` |  | notify | server | Calls the handler when an entity of the named entityDef appears in the map. |
-| `on.think(entitydef, fn(self, dt))` |  | notify | server | Calls the handler every frame for each live entity of the named entityDef. |
-| `on.remove(entitydef, fn(self))` |  | notify | server | Calls the handler after an entity of the named entityDef has left the map. |
-| `on.damage(entitydef, fn(self, hit))` |  | notify | server | Calls the handler after an entity of the named entityDef has taken damage. |
-| `on.death(entitydef, fn(self, hit))` |  | notify | server | Calls the handler when an entity of the named entityDef dies. |
-| `on.animation(entitydef, notify, fn(self))` |  | notify | server | Calls the handler when an animation of the named entityDef reaches an ae_notify row with the given text. |
-| `on.pain(entitydef, fn(self, reaction, damage, attacker))` |  | notify | server | Calls the handler when a demon of the named entityDef starts a pain reaction. |
-| `on.projectile(entitydef, fn(self, projectile, decl, origin, direction))` |  | notify | server | Calls the handler when an entity of the named entityDef launches a projectile. |
-| `on.frame_event(entitydef, command, fn(self, args))` |  | notify | server | Calls the handler when an animation of the named entityDef reaches an ae_notify row "command:a:b" with the given command. |
-| `on.hit(entitydef, fn(self, victim, hit))` |  | notify | server | Calls the handler after an entity of the named entityDef has damaged another entity. |
-| `on.wound(entitydef, fn(self, wound))` |  | notify | server | Calls the handler when a demon of the named entityDef opens a wound; it needs the game's wound display, and registering raises an error where that is unavailable. |
-| `on.input(node, fn(node, activator))` |  | notify | server | Calls the handler whenever the map triggers the Script node of that name. |
-| `on.signal(event, fn(self, activator))` |  | notify | server | Calls the handler whenever any entity of the map fires that SnapMap event. |
-| `on.map_start(fn())` |  | notify | shared | Calls the handler once, when the map's scripts start. |
-| `on.map_end(fn())` |  | notify | shared | Calls the handler once, when the map ends and before the script is shut down. |
-
-### snapmap
-
-SnapMap's own logic: intercepting action nodes, controlling Timelines and linking demons to encounters.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `ai:link_encounter(encounter)` | `boolean` | server | entity | Links a demon to a SnapMap encounter so the encounter counts it. |
-| `tl:timeline_play([activator])` | `boolean` | server | entity | Starts a Timeline from its beginning. |
-| `tl:timeline_stop()` | `boolean` | server | entity | Stops a Timeline and resets it. |
-| `tl:timeline_pause()` | `boolean` | server | entity | Pauses a running Timeline where it is. |
-| `tl:timeline_resume()` | `boolean` | server | entity | Continues a Timeline that timeline_pause paused. |
-| `tl:timeline_seek(ms)` | `boolean` | server | entity | Moves a Timeline to a point in time so playback continues from there. |
-| `tl:timeline_elapsed()` | `integer` | server | none | Returns how many milliseconds a Timeline has been playing. |
-
-| Hook | Handler returns | Combines | Realm | What it does |
-|---|---|---|---|---|
-| `on.snapmap_action(key, fn(node, activator, info))` | `boolean\|nil` false stops the node from running and stops later handlers; anything else lets it run. | filter | server | Calls the handler before every SnapMap action node runs; returning false suppresses the node. |
-
-### summon
-
-Summoning a mod's demon from another demon on its side.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `e:summon(definition, tag [, bind [, use_tag_axis]])` | `entity\|nil, string\|nil` | server | entity | Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint. |
-| `e:release_summon()` | `boolean` | server | entity | Unbinds a demon that summon bound to its summoner so it moves on its own. |
-
-### weapon
+### weapon/weapon
 
 A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.
 
@@ -663,26 +683,6 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | `on.weapon_deploy(key, fn(player, weapon))` |  | notify | server | Calls the handler after the player has switched to a weapon. |
 | `on.weapon_holster(key, fn(player, weapon, next))` | `boolean\|nil` false blocks the weapon switch and stops later handlers; anything else lets it go ahead. | filter | server | Calls the handler before the player switches away from a weapon; returning false blocks the switch. |
 | `on.weapon_fire(key, fn(player, weapon, info))` | `boolean\|nil` false stops the weapon's own firing and later handlers; anything else lets it fire. | exclusive | server | Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own. |
-
-### world
-
-Queries of the world around the script: nearby entities, line traces, the ground, the difficulty and development notes.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `entities_near(center, radius)` | `entity[]` | server | none | Returns the entities within a radius of a point, nearest first. |
-| `overlap_box(center, half_extents [, options])` | `entity[]` | server | none | Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box. |
-| `overlap_sphere(center, radius [, options])` | `entity[]` | server | none | Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first. |
-| `sweep_capsule(start_pos, end_pos, radius [, options])` | `table[]` | server | none | Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order. |
-| `trace(from, to [, radius [, ignore [, as]]])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. |
-| `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
-| `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |
-| `difficulty()` | `integer\|nil` | server | none | Returns the game's difficulty. |
-| `time_scale([scale])` | `number\|boolean\|nil` | server | time | Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends. |
-| `start_slow_motion(scale [, options])` | `boolean` | server | time | Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends. |
-| `stop_slow_motion([immediate])` | `boolean` | server | time | Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0. |
-| `noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
-| `note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
 
 <!-- api-reference:end -->
 

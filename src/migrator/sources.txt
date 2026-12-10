@@ -26,8 +26,8 @@ backend/programs/programs_hair.c
 backend/programs/programs_layered.c
 backend/programs/programs_particles.c
 backend/raw_deflate.c
+backend/script/api/snapmap/script_node_row.c
 backend/script/script_compile.c
-backend/script/script_node_row.c
 backend/script/script_reason.c
 backend/script/script_sdk_lua.c
 backend/sdk.c

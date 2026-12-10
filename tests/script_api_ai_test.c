@@ -1,9 +1,9 @@
-/* script_api_ai_test.c -- the AI calls of mod scripts (src/backend/script/script_api_ai.c), with no engine: the runtime
+/* script_api_ai_test.c -- the AI calls of mod scripts (src/backend/script/api/ai/script_api_ai.c), with no engine: the runtime
  * runs real scripts over a fake engine that records every event sent. Covers the event catalogue against the build
  * 13954591 registry (tests/fixtures/scripts/event_registry_13954591.txt, given on the command line), what each call
  * sends and each query answers, the engine's fire control calls, the Tyrant's brain calls, and every refusal sentence. */
 #include "heap_out.h"
-#include "script/script_flight_line.h"
+#include "script/api/ai/script_flight_line.h"
 #include <windows.h>
 #include <math.h>
 #include <stdint.h>
@@ -12,7 +12,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_hooks.h"
-#include "script/script_api_ai.h"
+#include "script/api/ai/script_api_ai.h"
 #include "script/script_api_common.h"
 #include "../src/third_party/lua/lauxlib.h"
 

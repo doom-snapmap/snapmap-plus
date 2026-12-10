@@ -9,7 +9,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_bind.h"
+#include "script/api/physics/script_api_bind.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;

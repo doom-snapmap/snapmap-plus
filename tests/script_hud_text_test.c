@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../src/backend/script/script_hud_text.h"
+#include "../src/backend/script/api/ui/script_hud_text.h"
 #include "../src/backend/typeinfo.h"
 
 static unsigned char player[32], manager[32], screen[32], widget[32];

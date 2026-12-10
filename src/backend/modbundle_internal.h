@@ -37,7 +37,7 @@
 #include "backend_log.h"
 #include "sha256.h"
 #include "script/script_sdk.h"    /* the libraries a script may require without carrying them */
-#include "script/script_node.h"   /* the Script node row: its reserved paths, which mods get it */
+#include "script/api/snapmap/script_node.h"   /* the Script node row: its reserved paths, which mods get it */
 #include "store_lock.h"
 #include "text.h"
 

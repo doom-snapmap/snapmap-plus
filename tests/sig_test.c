@@ -10,7 +10,7 @@
 #include "host_image.h"
 #include "companion_engine.h"
 #include "modscene_decl.h"
-#include "script/script_api_weapon.h"
+#include "script/api/weapon/script_api_weapon.h"
 
 #include "image_map.h"
 

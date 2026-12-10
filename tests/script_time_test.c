@@ -27,7 +27,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_player.h"
+#include "script/api/player/script_api_player.h"
 #include "script/script_api_game.h"
 #include "script/script_api_reflect.h"
 #include "script/script_event_bus.h"

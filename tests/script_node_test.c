@@ -1,4 +1,4 @@
-/* script_node_test.c -- the Script node and map variables (script_node.c). Without the game: which scripts give their
+/* script_node_test.c -- the Script node and map variables (script_api_snapmap_node.c). Without the game: which scripts give their
  * mod a Script node and its generated row, the played map's node and variable names, the door example end to end
  * through the runtime, and vars.get/vars.set. With the executables: the private signatures resolve once, the Relay
  * window is whole instructions and calls FireOutput with event 8, idGameLocal vtable +0x720 returns gameLocal + 0x49C510,
@@ -17,7 +17,7 @@
 #include "script/script_runtime.h"
 #include "script/script_hooks.h"
 #include "script/script_source.h"
-#include "script/script_node.h"
+#include "script/api/snapmap/script_node.h"
 #include "script/script_walk.h"
 
 static int g_fail;

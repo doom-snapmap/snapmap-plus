@@ -4,7 +4,7 @@
  * Pure half builds standalone under SH_SCRIPT_PURE for offline unit testing
  * and micro-benchmarking.
  *
- * Lua API (registered via src/sdk/api/event_bus.json):
+ * Lua API (registered via src/sdk/api/core/event_bus.json):
  *   local h = on.event(target_or_nil, event_name, fn(entity_or_nil, args, event_name))
  *   h:remove()   -- or on.unhook(h) / on.unhook("event", h)
  *

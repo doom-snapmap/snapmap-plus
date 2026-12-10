@@ -700,9 +700,9 @@ void shs_open_libs(lua_State *L, uint64_t seed)
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_RUNS);
 }
 
-#include "script_api_base.gen.h"
+#include "script_api_core_base.gen.h"
 
 void shs_api_register_base(void)
 {
-    sh_script_api_add_rows(k_api_base, K_API_BASE_COUNT);
+    sh_script_api_add_rows(k_api_core_base, K_API_CORE_BASE_COUNT);
 }

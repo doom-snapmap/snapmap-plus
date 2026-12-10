@@ -123,7 +123,7 @@ void shs_log(shs_mod *m, const char *line);
 
 /* Open the sandboxed libraries into a new state (script_lib_base.c). */
 void shs_open_libs(lua_State *L, uint64_t seed);
-/* Add the rows of src/sdk/api/base.json (the clock, timers and native) to the API table (script_lib_base.c). */
+/* Add the rows of src/sdk/api/core/base.json (the clock, timers and native) to the API table (script_lib_base.c). */
 void shs_api_register_base(void);
 /* Load scripts/<relpath> of the mod as a text chunk and push the function;
  * on failure push the error message and return the Lua status. */

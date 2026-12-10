@@ -559,14 +559,14 @@ static int l_map_setting(lua_State *L)
     return 1;
 }
 
-#include "script_api_game.gen.h"
+#include "script_api_core_game.gen.h"
 
 void sh_script_api_game_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
-    sh_script_api_add_rows(k_api_game, K_API_GAME_COUNT);
+    sh_script_api_add_rows(k_api_core_game, K_API_CORE_GAME_COUNT);
     sh_script_api_add_opener(open_decl);
     sh_script_api_add_closer(map_ended);
     sh_script_set_signal_ops(signal_known, signals_wanted);
@@ -595,9 +595,9 @@ void sh_script_api_game_register(void)
 #define SIGNAL_ENUM         "snapListenerEvent_t"
 #define SIGNALS_MAX         256
 
-int   sh_script_node_fire_output(void *ent, int event, void *activator);   /* script_node.c */
+int   sh_script_node_fire_output(void *ent, int event, void *activator);   /* script_api_snapmap_node.c */
 void *sh_script_node_fire_address(void);
-void *sh_script_combat_decl(const char *type, const char *name);           /* script_api_combat.c */
+void *sh_script_combat_decl(const char *type, const char *name);           /* script_api_render_combat.c */
 
 typedef unsigned char (*cvar_set_fn)(void *cvar, const char *text, unsigned char force);
 typedef void (*walk_fn)(void *ent, int *event, void **activator);

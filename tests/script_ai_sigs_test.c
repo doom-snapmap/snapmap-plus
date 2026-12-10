@@ -12,7 +12,7 @@
 #include "signatures.h"
 #include "host_image.h"
 #include "x64_len.h"
-#include "script/script_api_ai.h"
+#include "script/api/ai/script_api_ai.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

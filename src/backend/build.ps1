@@ -51,32 +51,14 @@ param(
                            "script/script_source.c", "script/script_console.c",
                            # Classes a mod's script supplies to the game's AI state machines.
                            "script/script_fsm.c", "script/script_fsm_sigs.c",
-                           # Mod scripts: the entity, animation, world and time calls and their engine side.
-                           "script/script_api_common.c", "script/script_api_sigs.c", "script/script_api_entity.c", "script/script_hud_text.c", "script/script_api_world.c",
-                           # Mod scripts: the Script node (its row, the Relay hook, node():fire and vars).
-                           "script/script_pose.c", "script/cloth/cloth.c",
-                           "script/script_node.c", "script/script_node_row.c",
-                           # Mod scripts' AI calls and the demon park.
-                           "script/script_api_ai.c", "script/script_ai_state.c", "script/script_ai_hooks.c", "script/script_ai_sigs.c", "script/script_wound_spheres.c",
-                           # Mod scripts: the combat calls (damage, projectiles, effects, sounds, joints, pain).
-                           "script/script_api_combat.c", "script/script_summon.c", "script/script_combat_sigs.c",
-                           # Mod scripts: any field of any entity by name (get, set, fields, enum).
+                           # Mod scripts: the shared call layer, any field of any entity by name, every engine event,
+                           # SnapMap event, cvar and decl, and the event bus. The domain modules under script/api/
+                           # are found below, not listed here.
+                           "script/script_api_common.c", "script/script_api_sigs.c",
                            "script/script_reflect.c", "script/script_api_reflect.c",
-                           # Mod scripts: an entity's sync, its open wounds and its articulated figure.
-                           "script/script_api_body.c",
-                           # Mod scripts: every engine event, SnapMap event, cvar and decl.
                            "script/script_api_game.c",
-                           # Mod scripts: entity binding, bone/tag parenting and multipart render-parm mirroring.
-                           "script/script_api_bind.c", "script/script_bind_sigs.c",
-                           "script/script_api_player.c", "script/script_player_sigs.c",
-                           "script/script_api_camera.c", "script/script_camera_sigs.c",
-                           "script/script_api_weapon.c", "script/script_weapon_hooks.c", "script/script_weapon_sigs.c",
-                           "script/script_api_hud.c", "script/script_hud_sigs.c",
-                           "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
-                           "script/script_api_audio.c", "script/script_audio_sigs.c",
-                           "script/script_api_snapmap.c", "script/script_snapmap_sigs.c",
                            "script/script_event_bus.c", "script/script_event_bus_sigs.c",
-                           "script/script_api_net.c", "script/script_net_sigs.c",
+                           "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
                            "../third_party/lua/lapi.c", "../third_party/lua/lauxlib.c", "../third_party/lua/lbaselib.c", "../third_party/lua/lcode.c", "../third_party/lua/lcorolib.c", "../third_party/lua/lctype.c", "../third_party/lua/ldebug.c", "../third_party/lua/ldo.c", "../third_party/lua/ldump.c", "../third_party/lua/lfunc.c", "../third_party/lua/lgc.c", "../third_party/lua/llex.c", "../third_party/lua/lmathlib.c", "../third_party/lua/lmem.c", "../third_party/lua/lobject.c", "../third_party/lua/lopcodes.c", "../third_party/lua/lparser.c", "../third_party/lua/lstate.c", "../third_party/lua/lstring.c", "../third_party/lua/ltable.c", "../third_party/lua/ltablib.c", "../third_party/lua/ltm.c", "../third_party/lua/lundump.c", "../third_party/lua/lutf8lib.c", "../third_party/lua/lvm.c", "../third_party/lua/lzio.c"),
     [string]$Out = "XINPUT1_4.dll",
     # Diag adds SH_DIAG and the crash/environment logger for troubleshooting.
@@ -119,6 +101,15 @@ if ($Sources.Count -eq 1 -and $Sources[0] -match ",") { $Sources = $Sources[0].S
 if ($Sources -contains "asset_inspect.c") {
     $stageSources = @(Get-ChildItem -Path $here -Filter "asset_stage_*.c" -File | Sort-Object Name | ForEach-Object { $_.Name })
     $Sources = @($Sources | Where-Object { $_ -notlike "asset_stage_*.c" }) + $stageSources
+}
+
+# Mod scripts' domain modules: every .c under script\api\<module>\ (src/sdk/api/README.md) builds without a list
+# edit, so a domain owner adding a part never touches this script. Sorted by path for a stable link.
+if ($Sources -contains "script/script_runtime.c") {
+    $apiRoot = Join-Path $here "script\api"
+    $apiSources = @(Get-ChildItem -Path $apiRoot -Filter "*.c" -File -Recurse |
+        ForEach-Object { "script/api/" + $_.FullName.Substring($apiRoot.Length + 1).Replace('\', '/') } | Sort-Object)
+    $Sources = @($Sources | Where-Object { $_ -notlike "script/api/*" }) + $apiSources
 }
 
 # The optional logger; DllMain arms it when SH_DIAG is defined.

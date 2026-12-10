@@ -166,8 +166,8 @@ void sh_script_set_console(sh_script_line_fn fn, void *context);
 
 /* ------------------------------------------------------------- API seam */
 
-/* The script API table: one row per call a script can make, from src/sdk/api/<module>.json. tools/gen_script_api.js
- * writes each module's rows into script_api_<module>.gen.h over that module's own static functions, and the handle
+/* The script API table: one row per call a script can make, from src/sdk/api/<module>/<part>.json. tools/gen_script_api.js
+ * writes each part's rows into script_api_<module>[_<part>].gen.h over that part's own static functions, and the handle
  * kinds, namespaces and hooks into script_api_table.gen.h. Nothing else registers a call. */
 #define SH_SCRIPT_API_GLOBAL 1   /* a global function */
 #define SH_SCRIPT_API_METHOD 2   /* a call on an entity handle of the kind `where`, or of a kind descending from it */

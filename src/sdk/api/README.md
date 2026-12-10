@@ -9,8 +9,19 @@ C tables the runtime registers, the reference in `docs/engine-api.md`, the edito
 ## Contents
 
 - `schema.json`: the handle kinds, realms, teardown classes, hook compose modes and value types a row may name.
-- `<module>.json`: the rows of one C file (`source`, under `src/backend/script/`). The generator writes that
-  module's `script_api_<module>.gen.h`, which the C file includes above its register function.
+- `<module>/`: one directory per module (`core`, `entity`, `anim`, `physics`, `render`, `audio`, `ui`, `player`,
+  `weapon`, `ai`, `game`, `snapmap`, `net`). Each holds part files, `<part>.json`, and each part holds the rows of
+  one C file:
+  - A part's C is `src/backend/script/api/<module>/script_api_<module>_<part>.c`, or
+    `script_api_<module>.c` for the part named after its module. The module's other C (engine layers, signatures,
+    helpers) sits in the same directory.
+  - A `core` part instead names, as `source`, the runtime or route file under `src/backend/script/` that implements
+    it. Those files belong to the foundation, not to a domain.
+  - The generator writes the part's `script_api_<module>[_<part>].gen.h` beside its C, which includes it above its
+    register function.
+
+The backend build compiles every `.c` under `src/backend/script/api/`, and `tests/run-tests.ps1` runs every
+`tests/script_api_<module>_<part>_test.c`, so adding a part or its test edits no list.
 
 ## Working here
 
@@ -18,10 +29,14 @@ Add or change a row, write the C function it names, then run `node tools/gen_scr
 generated files with the row. `--check` exits 1 when a generated file is stale; the backend build and the tests
 run it. `--format` rewrites the JSON files in the canonical layout.
 
-A row names a C function of its module, and a function a script calls is written `static int l_<name>(lua_State *L)`.
-The generator reads the module's C file and refuses a row whose function the file does not define, and an `l_`
-function no row names. (The compiler catches the first too. It cannot catch the second: MSVC reports an unused
-static function in C++ only.) A function scripts never call keeps another prefix.
+A row names a C function of its part's C file, and a function a script calls is written
+`static int l_<name>(lua_State *L)`. The generator reads that file and refuses a row whose function the file does
+not define, and an `l_` function no row names. (The compiler catches the first too. It cannot catch the second:
+MSVC reports an unused static function in C++ only.) A function scripts never call keeps another prefix.
+
+A module test is a pure build (`SH_SCRIPT_PURE`) with a fake engine. It links the script runtime, the shared call
+layer and every C file of its module. A line `// run-tests: <sources>` in the test adds more sources, relative to
+`tests/`; `// run-tests-defs:` adds defines and `// run-tests-libs:` adds libraries.
 
 ### A row
 
