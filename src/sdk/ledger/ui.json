@@ -1,0 +1,2598 @@
+{
+ "lane": "ui",
+ "build": "13954591",
+ "generated_by": "tools.api_ledger project",
+ "rows": [
+  {
+   "id": "ui.idRenderModelGui.text",
+   "kind": "method",
+   "owner": "idRenderModelGui",
+   "name": "DrawSmallStringExt",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idRenderModelGui.AllocTris",
+   "kind": "method",
+   "owner": "idRenderModelGui",
+   "name": "AllocTris",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idPlayer.CalcRenderView",
+   "kind": "method",
+   "owner": "idPlayer",
+   "name": "CalcRenderView",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idPlayerHud.stock_widgets",
+   "kind": "method",
+   "owner": "idPlayerHud",
+   "name": "InternalUpdate",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idPlayer.cursor",
+   "kind": "method",
+   "owner": "idPlayer",
+   "name": "ShouldShowCursor",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idSWF.show_text",
+   "kind": "method",
+   "owner": "idSWFSpriteInstance",
+   "name": "DuplicateSprite",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.product.hud_ui_aliases",
+   "kind": "system",
+   "owner": "product",
+   "name": "hud_ui_aliases",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "ui.idPlayerHud.SetHudState",
+   "kind": "method",
+   "owner": "idPlayerHud",
+   "name": "SetHudState",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "set_hud_state",
+    "form": "method",
+    "on": "player",
+    "c": "l_set_hud_state",
+    "args": [
+     {
+      "name": "state",
+      "type": "enum:idPlayerHud::hudState_t",
+      "doc": "A HUD state, such as \"HUDSTATE_NONE\" or \"HUDSTATE_ALL\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the state was applied"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Switches the player's stock HUD to one of the game's HUD states until map end or the next change.",
+    "needs": [
+     "PlayerHudSetHudState"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "local p = first('player'); r = p:set_hud_state('HUDSTATE_NONE'); s = p:hud_state()",
+     "expect": "r == true and s == 'HUDSTATE_NONE'",
+     "frames": 2
+    },
+    "covers": [
+     "ui.idPlayerHud.SetHudState"
+    ]
+   }
+  },
+  {
+   "id": "ui.idPlayerHud.hudState",
+   "kind": "field",
+   "owner": "idPlayerHud",
+   "name": "hudState",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hud_state",
+    "form": "method",
+    "on": "player",
+    "c": "l_hud_state",
+    "args": [],
+    "returns": [
+     {
+      "type": "string",
+      "doc": "the HUD state's member name, such as \"HUDSTATE_ALL\""
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns the player's current stock HUD state.",
+    "binds": {
+     "field": "idPlayerHud.hudState"
+    },
+    "probe": "via ui:set_hud_state",
+    "covers": [
+     "ui.idPlayerHud.hudState"
+    ]
+   }
+  },
+  {
+   "id": "ui.idPlayerHud.AddHudNotification",
+   "kind": "method",
+   "owner": "idPlayerHud",
+   "name": "AddHudNotification",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hud_notify",
+    "form": "method",
+    "on": "player",
+    "c": "l_hud_notify",
+    "args": [
+     {
+      "name": "kind",
+      "type": "enum:hudNotificationType_t",
+      "doc": "A notification, such as \"HUDNOTIFY_SECRET\" or \"HUDNOTIFY_OBJECTIVE\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the notification was queued; false while the player's Show HUD option (g_setting_hud_show) is off"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Queues one of the game's stock HUD notifications on the player's screen.",
+    "needs": [
+     "PlayerHudAddNotification"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "local p = first('player'); r = p:hud_notify('HUDNOTIFY_SECRET')",
+     "expect": "r == true",
+     "frames": 2
+    },
+    "covers": [
+     "ui.idPlayerHud.AddHudNotification"
+    ]
+   }
+  },
+  {
+   "id": "ui.idPlayerHud.script_elements",
+   "kind": "method",
+   "owner": "idPlayerHud",
+   "name": "CreateHUDElement",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hud_element",
+    "form": "method",
+    "on": "player",
+    "c": "l_hud_element",
+    "args": [
+     {
+      "name": "name",
+      "type": "string",
+      "doc": "A name within this mod."
+     }
+    ],
+    "returns": [
+     {
+      "type": "hud_element|nil",
+      "doc": "the element, or nil when the name is in use"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Creates a retained element on the player's screen that stays until it is removed or the map ends.",
+    "binds": {
+     "event": "createHUDElement"
+    },
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "local p = first('player'); h = p:hud_element('probe'); r = h:set_text('hi'); g = h:remove()",
+     "expect": "h ~= nil and r == true and g == true",
+     "frames": 2
+    },
+    "covers": [
+     "ui.idPlayerHud.script_elements"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.movie",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "idSWF",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.movie",
+    "form": "field",
+    "c": "l_ui_movie",
+    "args": [
+     {
+      "name": "name",
+      "type": "string",
+      "doc": "The movie's name within this mod, such as \"hud/radar\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "movie|nil",
+      "doc": "the movie, inactive, or nil when the mod has no movie of that name"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Loads one of this mod's own SWF movies and returns it, inactive.",
+    "needs": [
+     "SwfCtor",
+     "SwfDtor",
+     "ResourceLookup",
+     "ResourceMaterialize"
+    ],
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); r = m ~= nil",
+     "expect": "r == true",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idSWF.movie"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.Activate",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "Activate",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "show",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_show",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the movie is active"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Activates the movie so it runs its timeline and can be drawn.",
+    "needs": [
+     "SwfActivate"
+    ],
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); r = m:show(); a = m:is_shown()",
+     "expect": "r == true and a == true",
+     "frames": 1
+    },
+    "covers": [
+     "ui.idSWF.Activate"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.Deactivate",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "Deactivate",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hide",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_hide",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the movie is inactive"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Deactivates the movie so it stops running and drawing.",
+    "needs": [
+     "SwfDeactivate"
+    ],
+    "probe": "via ui:show",
+    "covers": [
+     "ui.idSWF.Deactivate"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.Render",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "Render",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hud.movie",
+    "form": "field",
+    "c": "l_hud_movie",
+    "args": [
+     {
+      "name": "movie",
+      "type": "movie",
+      "doc": "A movie of this mod."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the movie was drawn"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Draws an active movie of this mod over the view for this frame.",
+    "needs": [
+     "SwfRender"
+    ],
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); m:show(); on.hud_paint('p', function(hud) r = hud.movie(m) end)",
+     "expect": "r == true",
+     "frames": 3
+    },
+    "covers": [
+     "ui.idSWF.Render"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWFScriptObject.Get",
+   "kind": "method",
+   "owner": "idSWFScriptObject",
+   "name": "Get",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "get",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_get",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path from _root, such as \"menu.score\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|string|boolean|nil",
+      "doc": "the value, or nil when the path names nothing"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Reads a variable of the movie by path.",
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); m:set('probe_n', 7); v = m:get('probe_n')",
+     "expect": "v == 7",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idSWFScriptObject.Get"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWFScriptObject.Set",
+   "kind": "method",
+   "owner": "idSWFScriptObject",
+   "name": "Set",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "set",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_set",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path from _root."
+     },
+     {
+      "name": "value",
+      "type": "number|string|boolean",
+      "doc": "The new value."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the value was set"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Sets a variable of the movie by path.",
+    "probe": "via ui:get",
+    "covers": [
+     "ui.idSWFScriptObject.Set"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWFScriptFunction.Call",
+   "kind": "method",
+   "owner": "idSWFScriptFunction",
+   "name": "Call",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "call",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_call",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path to the function, such as \"menu.open\"."
+     },
+     {
+      "name": "...",
+      "type": "number|string|boolean",
+      "doc": "Its arguments."
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|string|boolean|nil",
+      "doc": "the function's result"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Calls a function of the movie by path and returns its result.",
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); v = m:call('probe_add', 2, 3)",
+     "expect": "v == 5",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idSWFScriptFunction.Call"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.SetGlobal",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "SetGlobal",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "on",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_on",
+    "args": [
+     {
+      "name": "name",
+      "type": "string",
+      "doc": "The global function name the movie's ActionScript calls."
+     },
+     {
+      "name": "fn",
+      "type": "function",
+      "doc": "Called with the ActionScript arguments; its return goes back to the movie."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the function was registered"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Registers a Lua function the movie's ActionScript can call as a global.",
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); m:on('probe_cb', function(a) got = a end); m:call('probe_fire', 4)",
+     "expect": "got == 4",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idSWF.SetGlobal"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.HandleEvent",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "HandleEvent",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "focus",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_focus",
+    "args": [
+     {
+      "name": "on",
+      "type": "boolean",
+      "doc": "true to give the movie the input, false to give it back."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the focus changed"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Sends the player's keys and mouse to the movie, and not to the game, until released.",
+    "needs": [
+     "SwfHandleEvent"
+    ],
+    "probe": {
+     "fixture": "play_solo_movie",
+     "lua": "m = ui.movie('probe/box'); m:show(); r = m:focus(true); r2 = m:focus(false)",
+     "expect": "r == true and r2 == true",
+     "frames": 1
+    },
+    "covers": [
+     "ui.idSWF.HandleEvent"
+    ]
+   }
+  },
+  {
+   "id": "ui.idPlayer.GetGui",
+   "kind": "method",
+   "owner": "idPlayer",
+   "name": "GetGui",
+   "disposition": "exclude",
+   "reason": "Needs no row and must not hand out a movie: the method only answers idPlayer.loadedGuis[index] or loadedGuiManagers[index]->swf (+0x20), both reflected fields of idPlayer (the player lane's record), which p:get already reads; a movie object on a stock movie would let movie:set and movie:call change stock ActionScript state that no journal can restore at map end."
+  },
+  {
+   "id": "ui.idCommonLocal.ProcessEvent",
+   "kind": "system",
+   "owner": "idCommonLocal",
+   "name": "Frame",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "before_input_event",
+    "form": "hook",
+    "c": null,
+    "args": [],
+    "returns": [],
+    "realm": "client",
+    "teardown": "hooks",
+    "since": 2,
+    "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them.",
+    "bus": "engine",
+    "compose": "filter",
+    "handler": {
+     "args": [
+      {
+       "name": "event",
+       "type": "table",
+       "doc": "{ kind = \"key\"|\"char\"|\"mouse\"|\"joystick\", key = keyNum_t member name, down = boolean, char = string, dx = number, dy = number, device = number }"
+      }
+     ],
+     "returns": [
+      {
+       "type": "boolean|nil",
+       "doc": "false keeps the event from the game"
+      }
+     ]
+    },
+    "site": {
+     "site": "input_event",
+     "kind": "callsite",
+     "caller": "idCommonLocal::Frame (VK 0x14159D930 / GL 0x14159E9A0)",
+     "call": {
+      "vk": "0x14159fb69",
+      "gl": "0x1415a0bd9"
+     },
+     "callee": {
+      "name": "idCursor::ProcessEvent",
+      "vk": "0x1417f3510",
+      "gl": "0x1417f4110"
+     },
+     "args": [
+      {
+       "name": "event",
+       "type": "table"
+      }
+     ],
+     "evidence": ".local/shared-ghidra/engine-api-complete/ui/xrefs_cursor_pe.json; .local/shared-ghidra/engine-api-complete/ui/dis_frame_pump.json; .local/shared-ghidra/engine-api-complete/ui/sig_cursor_pe.json",
+     "hook": {
+      "name": "before_input_event",
+      "compose": "filter",
+      "realm": "client",
+      "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings; false keeps it from them."
+     }
+    },
+    "needs": [
+     "CursorProcessEventCall"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "on.before_input_event('p', function(ev) if ev.kind == 'key' then seen = ev.key end end); r = true",
+     "expect": "r == true",
+     "frames": 1
+    },
+    "covers": [
+     "ui.idCommonLocal.ProcessEvent"
+    ]
+   }
+  },
+  {
+   "id": "ui.idKeyInput.key_state",
+   "kind": "system",
+   "owner": "idKeyInput",
+   "name": "key_state",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.key_down",
+    "form": "field",
+    "c": "l_ui_key_down",
+    "args": [
+     {
+      "name": "key",
+      "type": "string",
+      "doc": "A key: a keyNum_t member such as \"K_MOUSE1\", or a bind name such as \"MOUSE1\" or \"JOY1\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true while the key is held"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns true while the named key, mouse button or controller button is held on this machine.",
+    "needs": [
+     "KeyStateArray",
+     "KeyNumForString"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "r = ui.key_down('K_ESCAPE'); ok = (r == false)",
+     "expect": "ok == true",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idKeyInput.key_state"
+    ]
+   }
+  },
+  {
+   "id": "ui.idKeyInput.key_names",
+   "kind": "system",
+   "owner": "idKeyInput",
+   "name": "key_names",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.key_name",
+    "form": "field",
+    "c": "l_ui_key_name",
+    "args": [
+     {
+      "name": "key",
+      "type": "string",
+      "doc": "A keyNum_t member such as \"K_MOUSE1\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "string|nil",
+      "doc": "the bind name, such as \"MOUSE1\", or nil"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns the game's bind name of a key.",
+    "needs": [
+     "KeyNumForString",
+     "KeyNameTable"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "n = ui.key_name('K_ESCAPE')",
+     "expect": "n == 'ESCAPE'",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idKeyInput.key_names"
+    ]
+   }
+  },
+  {
+   "id": "ui.idKeyInput.bindings",
+   "kind": "system",
+   "owner": "idKeyInput",
+   "name": "bindings",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.keys_for",
+    "form": "field",
+    "c": "l_ui_keys_for",
+    "args": [
+     {
+      "name": "command",
+      "type": "string",
+      "doc": "A bound command, such as \"_use\" or \"_attack\"."
+     }
+    ],
+    "returns": [
+     {
+      "type": "string[]",
+      "doc": "the bind names of the keys bound to it in the active bindset, possibly empty"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns the keys the player has bound to a command.",
+    "needs": [
+     "BindingTable",
+     "KeyNameTable"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "t = ui.keys_for('_attack')",
+     "expect": "type(t) == 'table'",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idKeyInput.bindings"
+    ]
+   }
+  },
+  {
+   "id": "ui.idRumbleComponent.PlayRumble",
+   "kind": "method",
+   "owner": "idRumbleComponent",
+   "name": "PlayRumble",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "rumble",
+    "form": "method",
+    "on": "player",
+    "c": "l_rumble",
+    "args": [
+     {
+      "name": "rumble",
+      "type": "decl:rumble|table",
+      "doc": "A rumble decl of the game or this mod, or { low = 0..1, high = 0..1, seconds = number }."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the rumble was started"
+     }
+    ],
+    "realm": "client",
+    "teardown": "entity",
+    "since": 2,
+    "doc": "Plays a controller rumble on the player's controller.",
+    "needs": [
+     "RumblePlay",
+     "RumbleAddRaw",
+     "RumbleStopAll"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "local p = first('player'); r = p:rumble({ low = 0.5, high = 0.5, seconds = 0.2 })",
+     "expect": "r == true",
+     "frames": 1
+    },
+    "covers": [
+     "ui.idRumbleComponent.PlayRumble"
+    ]
+   }
+  },
+  {
+   "id": "ui.idRumbleComponent.StopRumble",
+   "kind": "method",
+   "owner": "idRumbleComponent",
+   "name": "StopRumble",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "stop_rumble",
+    "form": "method",
+    "on": "player",
+    "c": "l_stop_rumble",
+    "args": [
+     {
+      "name": "rumble",
+      "type": "decl:rumble",
+      "doc": "The rumble to stop; absent stops every rumble this mod started.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when a rumble was stopped"
+     }
+    ],
+    "realm": "client",
+    "teardown": "entity",
+    "since": 2,
+    "doc": "Stops a rumble this mod started on the player's controller.",
+    "needs": [
+     "RumbleStop",
+     "RumbleStopAll"
+    ],
+    "probe": "via ui:rumble",
+    "covers": [
+     "ui.idRumbleComponent.StopRumble"
+    ]
+   }
+  },
+  {
+   "id": "ui.idJoystickWin32.SetRumble",
+   "kind": "method",
+   "owner": "idJoystickWin32",
+   "name": "SetRumble",
+   "disposition": "exclude",
+   "reason": "Native device access breaks the sandbox (no native access from Lua); ui.idRumbleComponent.PlayRumble reaches the controller through the game's own rumble component instead."
+  },
+  {
+   "id": "ui.idMenuManager_Dialog.dialog",
+   "kind": "method",
+   "owner": "idMenuManager_Dialog",
+   "name": "AddDialogWrapper",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.ask",
+    "form": "field",
+    "c": "l_ui_ask",
+    "args": [
+     {
+      "name": "text",
+      "type": "string",
+      "doc": "The question, literal or a #str_ key."
+     },
+     {
+      "name": "fn",
+      "type": "function",
+      "doc": "Called once with true for the affirmative button and false otherwise."
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the dialog was raised; false while another dialog is up"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Shows the game's modal message box and calls back with the player's answer.",
+    "needs": [
+     "AddDialogWrapper",
+     "ClearDialogWrapper",
+     "DialogAction"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "r = ui.ask('probe?', function(a) ans = a end)",
+     "expect": "r == true",
+     "frames": 1
+    },
+    "covers": [
+     "ui.idMenuManager_Dialog.dialog"
+    ]
+   }
+  },
+  {
+   "id": "ui.idGameLocal.IsGamePaused",
+   "kind": "method",
+   "owner": "idGameLocal",
+   "name": "IsGamePaused",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "ui.is_paused",
+    "form": "field",
+    "c": "l_ui_is_paused",
+    "args": [],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true while the game is paused"
+     }
+    ],
+    "realm": "client",
+    "teardown": "none",
+    "since": 2,
+    "doc": "Returns true while the game is paused on this machine.",
+    "needs": [
+     "GameLocalVtable"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "r = ui.is_paused()",
+     "expect": "r == false",
+     "frames": 0
+    },
+    "covers": [
+     "ui.idGameLocal.IsGamePaused"
+    ]
+   }
+  },
+  {
+   "id": "ui.idSWF.as2_cvar_globals",
+   "kind": "method",
+   "owner": "idSWF",
+   "name": "setCVarInteger",
+   "disposition": "exclude",
+   "reason": "Breaks the sandbox and isolation: the natives write and read any cvar with no policy, and a written cvar outlives the map. In a mod movie the product replaces both on that movie's _global with functions that go through core's console.get / console.set cvar policy."
+  },
+  {
+   "id": "ui.idSWF.as2_geturl",
+   "kind": "system",
+   "owner": "idSWF",
+   "name": "GetURL",
+   "disposition": "exclude",
+   "reason": "Dead in this build: the AS2 interpreter has no case for actions 0x83 and 0x9A on either renderer, so they fall to its 'Unhandled Action' path; a mod movie cannot reach the network this way."
+  },
+  {
+   "id": "ui.idMenuScreen.Toast",
+   "kind": "method",
+   "owner": "idMenuScreen",
+   "name": "Toast",
+   "disposition": "exclude",
+   "reason": "Editor only: its first argument is the editor's menu-screen object (editor+0x21088), which exists only in the SnapMap editor, not in a Play; play-mode messages are ui.idPlayerHud.AddHudNotification, entity:show_text and net.show_message."
+  },
+  {
+   "id": "ui.as2.sprite",
+   "kind": "method",
+   "owner": "idSWFScriptObject_SpriteInstancePrototype",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "call",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_call",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path to the member."
+     },
+     {
+      "name": "...",
+      "type": "number|string|boolean",
+      "doc": "Its arguments."
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|string|boolean|nil",
+      "doc": "the result"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Calls a function of the movie by path and returns its result.",
+    "probe": "via ui:call",
+    "covers": [
+     "ui.as2.sprite"
+    ]
+   },
+   "set": {
+    "selector": "native functions and variables of the AS2 MovieClip prototype",
+    "count": 42,
+    "members": [
+     "idSWFScriptObject_SpriteInstancePrototype.duplicateMovieClip",
+     "idSWFScriptObject_SpriteInstancePrototype.gotoAndPlay",
+     "idSWFScriptObject_SpriteInstancePrototype.gotoAndStop",
+     "idSWFScriptObject_SpriteInstancePrototype.nextFrame",
+     "idSWFScriptObject_SpriteInstancePrototype.play",
+     "idSWFScriptObject_SpriteInstancePrototype.prevFrame",
+     "idSWFScriptObject_SpriteInstancePrototype.removeTweens",
+     "idSWFScriptObject_SpriteInstancePrototype.stop",
+     "idSWFScriptObject_SpriteInstancePrototype.swapDepths",
+     "idSWFScriptObject_SpriteInstancePrototype.swfTriggeredPause",
+     "idSWFScriptObject_SpriteInstancePrototype.swfWait",
+     "idSWFScriptObject_SpriteInstancePrototype.toString",
+     "idSWFScriptObject_SpriteInstancePrototype.tween",
+     "idSWFScriptObject_SpriteInstancePrototype._alpha",
+     "idSWFScriptObject_SpriteInstancePrototype._brightness",
+     "idSWFScriptObject_SpriteInstancePrototype._currentframe",
+     "idSWFScriptObject_SpriteInstancePrototype._droptarget",
+     "idSWFScriptObject_SpriteInstancePrototype._focusrect",
+     "idSWFScriptObject_SpriteInstancePrototype._framesloaded",
+     "idSWFScriptObject_SpriteInstancePrototype._height",
+     "idSWFScriptObject_SpriteInstancePrototype._highquality",
+     "idSWFScriptObject_SpriteInstancePrototype._mousex",
+     "idSWFScriptObject_SpriteInstancePrototype._mousey",
+     "idSWFScriptObject_SpriteInstancePrototype._name",
+     "idSWFScriptObject_SpriteInstancePrototype._quality",
+     "idSWFScriptObject_SpriteInstancePrototype._rotation",
+     "idSWFScriptObject_SpriteInstancePrototype._soundbuftime",
+     "idSWFScriptObject_SpriteInstancePrototype._target",
+     "idSWFScriptObject_SpriteInstancePrototype._totalframes",
+     "idSWFScriptObject_SpriteInstancePrototype._url",
+     "idSWFScriptObject_SpriteInstancePrototype._visible",
+     "idSWFScriptObject_SpriteInstancePrototype._width",
+     "idSWFScriptObject_SpriteInstancePrototype._x",
+     "idSWFScriptObject_SpriteInstancePrototype._xscale",
+     "idSWFScriptObject_SpriteInstancePrototype._y",
+     "idSWFScriptObject_SpriteInstancePrototype._yscale",
+     "idSWFScriptObject_SpriteInstancePrototype._z",
+     "idSWFScriptObject_SpriteInstancePrototype.material",
+     "idSWFScriptObject_SpriteInstancePrototype.materialHeight",
+     "idSWFScriptObject_SpriteInstancePrototype.materialWidth",
+     "idSWFScriptObject_SpriteInstancePrototype.onEnterFrame",
+     "idSWFScriptObject_SpriteInstancePrototype.xOffset"
+    ]
+   }
+  },
+  {
+   "id": "ui.as2.text",
+   "kind": "method",
+   "owner": "idSWFScriptObject_TextInstancePrototype",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "call",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_call",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path to the member."
+     },
+     {
+      "name": "...",
+      "type": "number|string|boolean",
+      "doc": "Its arguments."
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|string|boolean|nil",
+      "doc": "the result"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Calls a function of the movie by path and returns its result.",
+    "probe": "via ui:call",
+    "covers": [
+     "ui.as2.text"
+    ]
+   },
+   "set": {
+    "selector": "native functions and variables of the AS2 TextField prototype",
+    "count": 37,
+    "members": [
+     "idSWFScriptObject_TextInstancePrototype.addSubtitleInfo",
+     "idSWFScriptObject_TextInstancePrototype.calcNumLines",
+     "idSWFScriptObject_TextInstancePrototype.clearTimingInfo",
+     "idSWFScriptObject_TextInstancePrototype.forceKillSubtitle",
+     "idSWFScriptObject_TextInstancePrototype.generateRnd",
+     "idSWFScriptObject_TextInstancePrototype.killSubtitle",
+     "idSWFScriptObject_TextInstancePrototype.onChar",
+     "idSWFScriptObject_TextInstancePrototype.onKey",
+     "idSWFScriptObject_TextInstancePrototype.subLastLine",
+     "idSWFScriptObject_TextInstancePrototype.subtitleLength",
+     "idSWFScriptObject_TextInstancePrototype.subtitleSourceCheck",
+     "idSWFScriptObject_TextInstancePrototype.subtitleStart",
+     "idSWFScriptObject_TextInstancePrototype.terminateSubtitle",
+     "idSWFScriptObject_TextInstancePrototype.toString",
+     "idSWFScriptObject_TextInstancePrototype._alpha",
+     "idSWFScriptObject_TextInstancePrototype._fontFXMaterialIndex",
+     "idSWFScriptObject_TextInstancePrototype._textLength",
+     "idSWFScriptObject_TextInstancePrototype._visible",
+     "idSWFScriptObject_TextInstancePrototype.autoSize",
+     "idSWFScriptObject_TextInstancePrototype.delay",
+     "idSWFScriptObject_TextInstancePrototype.fontFX",
+     "idSWFScriptObject_TextInstancePrototype.isTooltip",
+     "idSWFScriptObject_TextInstancePrototype.maxscroll",
+     "idSWFScriptObject_TextInstancePrototype.mode",
+     "idSWFScriptObject_TextInstancePrototype.renderSound",
+     "idSWFScriptObject_TextInstancePrototype.scroll",
+     "idSWFScriptObject_TextInstancePrototype.selectionEnd",
+     "idSWFScriptObject_TextInstancePrototype.selectionStart",
+     "idSWFScriptObject_TextInstancePrototype.subtitle",
+     "idSWFScriptObject_TextInstancePrototype.subtitleAlign",
+     "idSWFScriptObject_TextInstancePrototype.subtitleSourceID",
+     "idSWFScriptObject_TextInstancePrototype.subtitleSpeaker",
+     "idSWFScriptObject_TextInstancePrototype.text",
+     "idSWFScriptObject_TextInstancePrototype.textColor",
+     "idSWFScriptObject_TextInstancePrototype.tooltipBindset",
+     "idSWFScriptObject_TextInstancePrototype.updateScroll",
+     "idSWFScriptObject_TextInstancePrototype.variable"
+    ]
+   }
+  },
+  {
+   "id": "ui.as2.globals",
+   "kind": "method",
+   "owner": "idSWF",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "call",
+    "form": "method",
+    "on": "movie",
+    "c": "l_movie_call",
+    "args": [
+     {
+      "name": "path",
+      "type": "string",
+      "doc": "A dotted path to the member."
+     },
+     {
+      "name": "...",
+      "type": "number|string|boolean",
+      "doc": "Its arguments."
+     }
+    ],
+    "returns": [
+     {
+      "type": "number|string|boolean|nil",
+      "doc": "the result"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Calls a function of the movie by path and returns its result.",
+    "probe": "via ui:call",
+    "covers": [
+     "ui.as2.globals"
+    ]
+   },
+   "set": {
+    "selector": "native globals idSWF puts on a movie's _global",
+    "count": 29,
+    "members": [
+     "idSWF.Object",
+     "idSWF.abs",
+     "idSWF.acos",
+     "idSWF.ceil",
+     "idSWF.cos",
+     "idSWF.deactivate",
+     "idSWF.floor",
+     "idSWF.getCVarInteger",
+     "idSWF.getLocalString",
+     "idSWF.getPlatform",
+     "idSWF.getTruePlatform",
+     "idSWF.inhibitControl",
+     "idSWF.isJapanese",
+     "idSWF.playSound",
+     "idSWF.pow",
+     "idSWF.precacheFontFXMaterial",
+     "idSWF.precacheSound",
+     "idSWF.rand",
+     "idSWF.round",
+     "idSWF.shortcutKeys_clear",
+     "idSWF.sin",
+     "idSWF.sqrt",
+     "idSWF.stopSounds",
+     "idSWF.strReplace",
+     "idSWF.toUpper",
+     "idSWF.useInhibit",
+     "idSWF.blackbars",
+     "idSWF.crop",
+     "idSWF.platform"
+    ]
+   }
+  },
+  {
+   "id": "ui.idFont.families",
+   "kind": "system",
+   "owner": "idFont",
+   "disposition": "wrap",
+   "route": {
+    "module": "ui",
+    "name": "hud.text",
+    "form": "field",
+    "c": "l_hud_text2",
+    "args": [
+     {
+      "name": "x",
+      "type": "number",
+      "doc": "Left edge in HUD pixels."
+     },
+     {
+      "name": "y",
+      "type": "number",
+      "doc": "Top edge in HUD pixels."
+     },
+     {
+      "name": "text",
+      "type": "string",
+      "doc": "The text, literal or a #str_ key."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "doc": "Options.",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "true when the text was queued"
+     }
+    ],
+    "realm": "client",
+    "teardown": "hud",
+    "since": 2,
+    "doc": "Writes text on the view in a chosen font, colour and size.",
+    "opts": [
+     {
+      "name": "font",
+      "type": "string",
+      "doc": "A font family of ui.fonts, such as \"korataki_rg\"."
+     },
+     {
+      "name": "color",
+      "type": "table",
+      "doc": "{ r, g, b, a } from 0 to 1."
+     },
+     {
+      "name": "scale",
+      "type": "number",
+      "doc": "Size multiplier."
+     },
+     {
+      "name": "align",
+      "type": "string",
+      "doc": "\"left\", \"center\" or \"right\"."
+     }
+    ],
+    "needs": [
+     "FontGetGlyphInfo",
+     "ResourceLookup",
+     "GuiDrawStretchPic"
+    ],
+    "probe": {
+     "fixture": "play_solo",
+     "lua": "on.hud_paint('p', function(hud) r = hud.text(10, 10, 'probe', { font = 'korataki_rg' }) end)",
+     "expect": "r == true",
+     "frames": 3
+    },
+    "covers": [
+     "ui.idFont.families"
+    ]
+   },
+   "set": {
+    "selector": "the font families the engine loads (fonts/<family>/*)",
+    "count": 14,
+    "members": [
+     "idFont::idakagi_semibold",
+     "idFont::korataki_rg",
+     "idFont::microgrammadbolext",
+     "idFont::uniwars_rg",
+     "idFont::zero_threes",
+     "idFont::dflihei_bd",
+     "idFont::v7gothic_medium_p",
+     "idFont::vd_logog_medium_p",
+     "idFont::eurostileconreg",
+     "idFont::pragmatica_book",
+     "idFont::square721_cn_tl",
+     "idFont::square721_ex_tl",
+     "idFont::tt_supermolot",
+     "idFont::venacti_rg"
+    ]
+   }
+  },
+  {
+   "id": "ui.vt.idUsercmdGenLocal",
+   "kind": "method",
+   "owner": "idUsercmdGenLocal",
+   "disposition": "exclude",
+   "reason": "No receiver keys it: the slots clear every local user's button and key state (0x18, 0x20), clear the mouse and joystick accumulators (0x28, 0x30), map bound commands to buttons (0x58-0x68) and build this frame's usercmd (0x70) for the whole process; calling one would reset or rebuild the machine's stock input. A mod reads what they produce through player_input and cmd (player lane) and ui.key_down / ui.keys_for.",
+   "set": {
+    "selector": "every slot of the idUsercmdGenLocal vtable (VK 0x14283ADE8 / GL 0x142854BB8)",
+    "count": 19,
+    "members": [
+     "idUsercmdGenLocal.slot_0",
+     "idUsercmdGenLocal.slot_1",
+     "idUsercmdGenLocal.slot_2",
+     "idUsercmdGenLocal.slot_3",
+     "idUsercmdGenLocal.slot_4",
+     "idUsercmdGenLocal.slot_5",
+     "idUsercmdGenLocal.slot_6",
+     "idUsercmdGenLocal.slot_7",
+     "idUsercmdGenLocal.slot_8",
+     "idUsercmdGenLocal.slot_9",
+     "idUsercmdGenLocal.slot_10",
+     "idUsercmdGenLocal.slot_11",
+     "idUsercmdGenLocal.slot_12",
+     "idUsercmdGenLocal.slot_13",
+     "idUsercmdGenLocal.slot_14",
+     "idUsercmdGenLocal.slot_15",
+     "idUsercmdGenLocal.slot_16",
+     "idUsercmdGenLocal.slot_17",
+     "idUsercmdGenLocal.slot_18"
+    ]
+   }
+  },
+  {
+   "id": "ui.vt.idKeyboardWin32",
+   "kind": "method",
+   "owner": "idKeyboardWin32",
+   "disposition": "exclude",
+   "reason": "Native device access breaks the sandbox (no native access from Lua): the object polls the Windows keyboard; the key state it feeds is offered read-only through ui.key_down and on.before_input_event.",
+   "set": {
+    "selector": "every slot of the idKeyboardWin32 vtable (VK 0x1428DBC68 / GL 0x14290B248)",
+    "count": 7,
+    "members": [
+     "idKeyboardWin32.slot_0",
+     "idKeyboardWin32.slot_1",
+     "idKeyboardWin32.slot_2",
+     "idKeyboardWin32.slot_3",
+     "idKeyboardWin32.slot_4",
+     "idKeyboardWin32.slot_5",
+     "idKeyboardWin32.slot_6"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.hud",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local p = first(\"player\")\nlocal n = p:get(\"hudInfo.objectiveInfo.numObjectives\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the stock HUD: HUD info records, HUD widgets and screens, POI markers, reticle and crosshair info, scoreboard data; less the records another lane claims",
+    "count": 189,
+    "members": [
+     "RefGui_RadialProgressBar",
+     "hudNotificationInfo_t",
+     "idCoopHudEvent",
+     "idCrosshairInfo",
+     "idHUDItem",
+     "idHudGameMode_Domination",
+     "idHudGameMode_DoubleHelix",
+     "idHudGameMode_Elimination",
+     "idHudGameMode_HeadCase",
+     "idHudGameMode_HeadHunters",
+     "idHudGameMode_Safehouse",
+     "idHudGameMode_Sector",
+     "idHudHealthComponent",
+     "idHudHealthIndicatorInfo",
+     "idHudHealthItem",
+     "idHudInfo",
+     "idHudInfo_AutomapNotificationInfo",
+     "idHudInfo_ChallengeInfo",
+     "idHudInfo_Cinematic",
+     "idHudInfo_Commodity",
+     "idHudInfo_DynamicChallenge",
+     "idHudInfo_DynamicChallenge_trackedStat_t",
+     "idHudInfo_Economy",
+     "idHudInfo_EnvironmentalDamage",
+     "idHudInfo_LandingInfo",
+     "idHudInfo_ObjectiveTracker",
+     "idHudInfo_ParTimeChallenge",
+     "idHudInfo_ParTimeChallenge_trackedStat_t",
+     "idHudInfo_PlayerProgression",
+     "idHudInfo_PlayerResults",
+     "idHudInfo_Power_Ticker",
+     "idHudInfo_ProjectileInfo",
+     "idHudInfo_ProjectileWarning",
+     "idHudInfo_SecurityAccess",
+     "idHudInfo_TagKillData",
+     "idHudInfo_Ticker",
+     "idHudInfo_TickerInfo",
+     "idHudInfo_VegaVO",
+     "idHudInfo_arcCannonScope_t",
+     "idHudInfo_botDisplayInfo_t",
+     "idHudInfo_demonMeterInfo_t",
+     "idHudInfo_demonPerchInfo_t",
+     "idHudInfo_demonPlayerInfo_t",
+     "idHudInfo_equipmentInfo_t",
+     "idHudInfo_globalDemonPlayerInfo_t",
+     "idHudInfo_mpHud_t",
+     "idHudInfo_mpHud_t_countDownInfo_t",
+     "idHudInfo_mpHud_t_gameModeInfo_t",
+     "idHudInfo_mpHud_t_preGameModeInfo_t",
+     "idHudInfo_mpHud_t_progressBarInfo_t",
+     "idHudInfo_playerInfoIndicator_t",
+     "idHudInfo_playerInfoIndicator_t_playerInfo_t",
+     "idHudInfo_powerupInfo_t",
+     "idHudInfo_threatIndicator_t",
+     "idHudInfo_threatIndicator_t_threat_t",
+     "idHudMPGameFailedInfo",
+     "idHudMPRdqStatus",
+     "idHudOnWeaponDisplay",
+     "idHudPoiIndicatorInfo_32_",
+     "idHudPoiIndicatorInfo_48_",
+     "idHudPoiInfo",
+     "idHudPoiInfo_serverSerializableData_t",
+     "idHudQuickItem",
+     "idHudQuickItemSelector",
+     "idHudReticleInfo",
+     "idHudRushSelectorInfo",
+     "idHudTarget",
+     "idHudWeaponAmmoStatusInfo",
+     "idHudWeaponSelectorInfo",
+     "idHudWeaponSelectorInfo_weaponInfo_t",
+     "idHud_ObjectiveEvent",
+     "idHud_ObjectiveStepEvent",
+     "idMenuManager_Hud",
+     "idMenuManager_HudBase",
+     "idMenuManager_Hud_Bottom",
+     "idMenuManager_Hud_BottomLeft",
+     "idMenuManager_Hud_Center",
+     "idMenuManager_Hud_Cinematic",
+     "idMenuManager_Hud_Component",
+     "idMenuManager_Hud_Coop",
+     "idMenuManager_Hud_Coop_Left",
+     "idMenuManager_Hud_Intro",
+     "idMenuManager_Hud_MatchRank",
+     "idMenuManager_Hud_MissileImpact",
+     "idMenuManager_Hud_MsgBottom",
+     "idMenuManager_Hud_Objective",
+     "idMenuManager_Hud_OnWeaponDisplay",
+     "idMenuManager_Hud_Perch",
+     "idMenuManager_Hud_Podium",
+     "idMenuManager_Hud_SnapCompass",
+     "idMenuManager_Hud_TopLeft",
+     "idMenuManager_Hud_VegaCallout",
+     "idMenuManager_Hud_VegaVoice",
+     "idMenuManager_Hud_WeaponInfo",
+     "idMenuScreen_Hud",
+     "idMenuScreen_Hud_ARShots",
+     "idMenuScreen_Hud_Bottom",
+     "idMenuScreen_Hud_BottomLeft",
+     "idMenuScreen_Hud_Center",
+     "idMenuScreen_Hud_Coop",
+     "idMenuScreen_Hud_Coop_Left",
+     "idMenuScreen_Hud_Gauss_Ammo",
+     "idMenuScreen_Hud_Intro",
+     "idMenuScreen_Hud_Intro_introAvatarModel_t",
+     "idMenuScreen_Hud_MatchRank",
+     "idMenuScreen_Hud_Objective",
+     "idMenuScreen_Hud_Plasma",
+     "idMenuScreen_Hud_Plasma_Mod",
+     "idMenuScreen_Hud_Podium",
+     "idMenuScreen_Hud_Podium_podiumAvatarModel_t",
+     "idMenuScreen_Hud_Repeater",
+     "idMenuScreen_Hud_Rocket",
+     "idMenuScreen_Hud_Rocket_Ammo",
+     "idMenuScreen_Hud_TopLeft",
+     "idMenuScreen_Hud_VegaCallout",
+     "idMenuScreen_Hud_WeaponInfo",
+     "idMenuScreen_Hud_fanfareBannerInfo_t",
+     "idMenuScreen_Hud_fanfareBannerInfo_t_textChanges_t",
+     "idMenuScreen_Hud_levelUpOrChallengeCompleteInfo_t",
+     "idMenuWidget_HudSnapPhrase",
+     "idMenuWidget_Hud_Adrenaline",
+     "idMenuWidget_Hud_Ammo",
+     "idMenuWidget_Hud_AudioLog",
+     "idMenuWidget_Hud_BFG_ModPickup",
+     "idMenuWidget_Hud_BossDemonVitals",
+     "idMenuWidget_Hud_CodexEntry",
+     "idMenuWidget_Hud_CombatRecon",
+     "idMenuWidget_Hud_CombatReconItem",
+     "idMenuWidget_Hud_CombatRecon_combatReconData_t",
+     "idMenuWidget_Hud_Commodity",
+     "idMenuWidget_Hud_CoopGlobalBar",
+     "idMenuWidget_Hud_CountdownInfo",
+     "idMenuWidget_Hud_DemonFireControl",
+     "idMenuWidget_Hud_DemonMeter",
+     "idMenuWidget_Hud_DemonTimer",
+     "idMenuWidget_Hud_DemonVitals",
+     "idMenuWidget_Hud_DemonicEnergySegment",
+     "idMenuWidget_Hud_Economy",
+     "idMenuWidget_Hud_EliminationMeter",
+     "idMenuWidget_Hud_EnvironmentalHazardMeter",
+     "idMenuWidget_Hud_Equipment",
+     "idMenuWidget_Hud_GlobalDemonVitals",
+     "idMenuWidget_Hud_HealthPickup",
+     "idMenuWidget_Hud_InfoPopup",
+     "idMenuWidget_Hud_KeyCardNotification",
+     "idMenuWidget_Hud_KeyCards",
+     "idMenuWidget_Hud_LabeledProgressBar",
+     "idMenuWidget_Hud_MatchRank",
+     "idMenuWidget_Hud_MatchRankEntry",
+     "idMenuWidget_Hud_MineActive",
+     "idMenuWidget_Hud_ModPickup",
+     "idMenuWidget_Hud_Modifier",
+     "idMenuWidget_Hud_MpQuickUse",
+     "idMenuWidget_Hud_Objective",
+     "idMenuWidget_Hud_PersonalRadar",
+     "idMenuWidget_Hud_PersonalRadar_pulseData_t",
+     "idMenuWidget_Hud_PlayerVitals",
+     "idMenuWidget_Hud_PowerUp",
+     "idMenuWidget_Hud_PowerUpTicker",
+     "idMenuWidget_Hud_PowerWeaponTicker",
+     "idMenuWidget_Hud_PregameInfo",
+     "idMenuWidget_Hud_ResearchEntry",
+     "idMenuWidget_Hud_RushItem",
+     "idMenuWidget_Hud_RushSelector",
+     "idMenuWidget_Hud_Slicer",
+     "idMenuWidget_Hud_StatUpgrades",
+     "idMenuWidget_Hud_StatusEffectItem",
+     "idMenuWidget_Hud_StatusEffects",
+     "idMenuWidget_Hud_TeamScoreBar",
+     "idMenuWidget_Hud_Ticker",
+     "idMenuWidget_Hud_VoiceCommunication",
+     "idMenuWidget_Hud_WeaponInfo",
+     "idMenuWidget_Hud_WeaponMod",
+     "idMenuWidget_Hud_XPInfo",
+     "idScoreboardData",
+     "idScoreboardData_idSort_ScoreboardPlayerPtrList",
+     "idScoreboardPlayerData",
+     "idSwfHudPoiInfo",
+     "idSwfHudPoiLocalInfo",
+     "idSwfPOIManager",
+     "idSwfPOIManager_POIFocusList",
+     "idSwfPOIManager_POIFocusList_idSort_POIFocusAreas",
+     "idSwfPOIManager_poiTypeInfo_t",
+     "idSwfPOIManager_spriteInfo_t",
+     "idSwfPoiInfoCachedData_t",
+     "idThirdPersonCrosshair",
+     "idThirdPersonCrosshair_targetTrace_t",
+     "previousHudInfo_t",
+     "scriptHUDElement_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.menus_in_map",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a menus_in_map record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: menu managers, screens and widgets of the stock in-map UI: reticle, weapon and mod selection, compass and markers, pickups, text chat, dialogs and the pause dialog, tutorials, kill cards, round scores, cinematics, GUI entity and virtual GUI screens, world POI, minigames, upgrade stations; less the records another lane claims",
+    "count": 248,
+    "members": [
+     "dialogParmsData_t",
+     "dialogParmsData_t_exitPauseMenuParams_t",
+     "idMenuManager",
+     "idMenuManager_Breach",
+     "idMenuManager_Cinematic",
+     "idMenuManager_CinematicWide",
+     "idMenuManager_Compass",
+     "idMenuManager_CompassMarker",
+     "idMenuManager_DesignSystems",
+     "idMenuManager_DesignSystems_CommStation",
+     "idMenuManager_DesignSystems_ControlBox",
+     "idMenuManager_DesignSystems_Crate",
+     "idMenuManager_DesignSystems_CrateBase",
+     "idMenuManager_DesignSystems_Door",
+     "idMenuManager_DesignSystems_GuiDisplay",
+     "idMenuManager_DesignSystems_HandScannerFail",
+     "idMenuManager_DesignSystems_HandScannerPass",
+     "idMenuManager_DesignSystems_MedStation",
+     "idMenuManager_DesignSystems_SecurLink",
+     "idMenuManager_DesignSystems_Station",
+     "idMenuManager_DesignSystems_StationLink",
+     "idMenuManager_DesignSystems_StationLinkBase",
+     "idMenuManager_Dialog",
+     "idMenuManager_GenericText",
+     "idMenuManager_Gui",
+     "idMenuManager_GuiEntity",
+     "idMenuManager_GuiEntity_lootData_t",
+     "idMenuManager_Gui_Scoreboard",
+     "idMenuManager_Gui_SnapScoreboard",
+     "idMenuManager_Gui_ViewNote",
+     "idMenuManager_KillerCard",
+     "idMenuManager_MapEntityInfo",
+     "idMenuManager_Minigame_DemonCrush",
+     "idMenuManager_Minigame_TurboTurkey",
+     "idMenuManager_NarrativePoint",
+     "idMenuManager_NarrativeTable",
+     "idMenuManager_Pickup",
+     "idMenuManager_PlayerUpgrade",
+     "idMenuManager_RadialMenu",
+     "idMenuManager_RadialMenu_Logic",
+     "idMenuManager_RadialMenu_Small",
+     "idMenuManager_Reticle",
+     "idMenuManager_ReticleIndicators",
+     "idMenuManager_RibbonMenu",
+     "idMenuManager_RoundScores",
+     "idMenuManager_RoundScores_idSWFScriptFunction_playRankFinalSound",
+     "idMenuManager_RoundScores_roundScoresPlayerData_t",
+     "idMenuManager_SnapCompass",
+     "idMenuManager_SnapCompassMarker",
+     "idMenuManager_SnapEntityGUI",
+     "idMenuManager_SnapText",
+     "idMenuManager_Snap_Codex",
+     "idMenuManager_TargetPoint",
+     "idMenuManager_TextChat",
+     "idMenuManager_Tutorial",
+     "idMenuManager_UpgradeStation",
+     "idMenuManager_UpgradeStation_Left",
+     "idMenuManager_UpgradeStation_Overlay",
+     "idMenuManager_UpgradeStation_Right",
+     "idMenuManager_VegaSim",
+     "idMenuManager_VirtualGUI",
+     "idMenuManager_VirtualGUIPoint",
+     "idMenuManager_WeaponModSelect",
+     "idMenuManager_WeaponSelect",
+     "idMenuManager_WeaponSelect_Framing",
+     "idMenuManager_WorldGUI_ARInfo",
+     "idMenuManager_WorldPOI",
+     "idMenuScreen",
+     "idMenuScreen_AR_FontTest",
+     "idMenuScreen_Automap_EntityInfo",
+     "idMenuScreen_Breach_Complete",
+     "idMenuScreen_Breach_Hack",
+     "idMenuScreen_Breach_Locked",
+     "idMenuScreen_Breach_Root",
+     "idMenuScreen_Cinematic",
+     "idMenuScreen_Compass",
+     "idMenuScreen_DesignSystems",
+     "idMenuScreen_DesignSystems_Crate",
+     "idMenuScreen_DesignSystems_Door_Access",
+     "idMenuScreen_DesignSystems_Door_Denied",
+     "idMenuScreen_DesignSystems_SecurLink",
+     "idMenuScreen_DesignSystems_Station",
+     "idMenuScreen_Dialog",
+     "idMenuScreen_GenericText",
+     "idMenuScreen_Gui_ArcadeEnd",
+     "idMenuScreen_Gui_ArcadeStart",
+     "idMenuScreen_Gui_ArgentSelection",
+     "idMenuScreen_Gui_CampaignDeath",
+     "idMenuScreen_Gui_DeathAnalaysis",
+     "idMenuScreen_Gui_DeathCam",
+     "idMenuScreen_Gui_DemonPlayerDeath",
+     "idMenuScreen_Gui_DemonSelect",
+     "idMenuScreen_Gui_EndOfChallenge",
+     "idMenuScreen_Gui_EndOfLevel",
+     "idMenuScreen_Gui_EndOfLevelCoop",
+     "idMenuScreen_Gui_EndOfLevel_eolCalculations_t",
+     "idMenuScreen_Gui_EndOfLevel_s_weaponStatInfo",
+     "idMenuScreen_Gui_HackModuleSelect",
+     "idMenuScreen_Gui_LoadoutSelect",
+     "idMenuScreen_Gui_MP_ResultsSplash",
+     "idMenuScreen_Gui_MP_RoundTransition",
+     "idMenuScreen_Gui_Photomode",
+     "idMenuScreen_Gui_Photomode_cameraModeSettings_t",
+     "idMenuScreen_Gui_Photomode_cvarChange_t",
+     "idMenuScreen_Gui_PlayerDeath",
+     "idMenuScreen_Gui_PlayerUpgrade",
+     "idMenuScreen_Gui_Popup",
+     "idMenuScreen_Gui_RuneSelect",
+     "idMenuScreen_Gui_Scoreboard",
+     "idMenuScreen_Gui_SnapScoreboard",
+     "idMenuScreen_Gui_ViewNote",
+     "idMenuScreen_Gui_WeaponModSelect",
+     "idMenuScreen_KillerCard",
+     "idMenuScreen_KillerCard_killCardAvatarModel_t",
+     "idMenuScreen_Minigame_DemonCrush_Complete",
+     "idMenuScreen_Minigame_DemonCrush_Failed",
+     "idMenuScreen_Minigame_DemonCrush_Idle",
+     "idMenuScreen_Minigame_DemonCrush_InUse",
+     "idMenuScreen_Minigame_DemonCrush_InUse_idDyingMinigameTile",
+     "idMenuScreen_Minigame_DemonCrush_InUse_idMinigameTile",
+     "idMenuScreen_Minigame_DemonCrush_Locked",
+     "idMenuScreen_Minigame_TurboTurkey_Complete",
+     "idMenuScreen_Minigame_TurboTurkey_Failed",
+     "idMenuScreen_Minigame_TurboTurkey_Idle",
+     "idMenuScreen_Minigame_TurboTurkey_InUse",
+     "idMenuScreen_Minigame_TurboTurkey_Locked",
+     "idMenuScreen_PlayerUpgrade_Idle",
+     "idMenuScreen_PlayerUpgrade_InUse",
+     "idMenuScreen_PlayerUpgrade_Used",
+     "idMenuScreen_Reticle",
+     "idMenuScreen_ReticleIndicators",
+     "idMenuScreen_ReticleTarget",
+     "idMenuScreen_RoundScores",
+     "idMenuScreen_SnapCompass",
+     "idMenuScreen_Snap_Codex",
+     "idMenuScreen_SpectatorCamera",
+     "idMenuScreen_TextChat",
+     "idMenuScreen_Tutorial_Simple",
+     "idMenuScreen_Tutorial_Text",
+     "idMenuScreen_Tutorial_Video",
+     "idMenuScreen_UpgradeStation_Left",
+     "idMenuScreen_UpgradeStation_Right",
+     "idMenuScreen_UpgradeStation_Selection",
+     "idMenuScreen_VegaSim_Bootup",
+     "idMenuScreen_VegaSim_Root",
+     "idMenuScreen_VirtualGUI",
+     "idMenuScreen_WeaponModSelect_Idle",
+     "idMenuScreen_WeaponModSelect_InUse",
+     "idMenuScreen_WeaponModSelect_Used",
+     "idMenuScreen_WeaponSelect",
+     "idMenuScreen_WeaponSelect_Framing",
+     "idMenuScrollingComponent",
+     "idMenuWidget",
+     "idMenuWidget_3D_Stand",
+     "idMenuWidget_ArcadeStart",
+     "idMenuWidget_Bar",
+     "idMenuWidget_Breach",
+     "idMenuWidget_Breach_Code",
+     "idMenuWidget_Breach_codePositionPair_t",
+     "idMenuWidget_Button",
+     "idMenuWidget_ButtonHoldProgress",
+     "idMenuWidget_ChallengeInfo",
+     "idMenuWidget_Challenge_Item",
+     "idMenuWidget_Challenge_Item_mapSpecificChallengeInfo_t",
+     "idMenuWidget_Challenge_KillToMove_Timer",
+     "idMenuWidget_Challenge_Load",
+     "idMenuWidget_Challenge_Objective",
+     "idMenuWidget_Challenge_Timer",
+     "idMenuWidget_ChatBox",
+     "idMenuWidget_Checkpoint_Info",
+     "idMenuWidget_Checkpoint_List",
+     "idMenuWidget_Cinematic",
+     "idMenuWidget_Collectible",
+     "idMenuWidget_ContextHelp",
+     "idMenuWidget_CoopEvent",
+     "idMenuWidget_DemonCrush_Grid",
+     "idMenuWidget_Dialog",
+     "idMenuWidget_DialogButton",
+     "idMenuWidget_DialogHitBoxButton",
+     "idMenuWidget_DialogOptionList",
+     "idMenuWidget_FloorInfo",
+     "idMenuWidget_Gui_AdjustButton",
+     "idMenuWidget_Help",
+     "idMenuWidget_Help_Heading",
+     "idMenuWidget_Image",
+     "idMenuWidget_ImageButton",
+     "idMenuWidget_InfoBox",
+     "idMenuWidget_InfoField",
+     "idMenuWidget_InfoField_Colors",
+     "idMenuWidget_InfoField_Text",
+     "idMenuWidget_InfoField_Toggle",
+     "idMenuWidget_InfoQueue",
+     "idMenuWidget_KillerCard",
+     "idMenuWidget_KillerCard_medalCount_t",
+     "idMenuWidget_List",
+     "idMenuWidget_List_dividerInfo_t",
+     "idMenuWidget_MapObjectiveButton",
+     "idMenuWidget_Mastery_ChallengeInfo",
+     "idMenuWidget_MessageBox",
+     "idMenuWidget_MessageToast",
+     "idMenuWidget_MissionChallenges",
+     "idMenuWidget_PlayerUpgradeButton",
+     "idMenuWidget_Popup",
+     "idMenuWidget_QuickWeaponButton",
+     "idMenuWidget_ReticleIndicators",
+     "idMenuWidget_Reticle_EquipmentStatus",
+     "idMenuWidget_RibbonCallout",
+     "idMenuWidget_RoundTransition",
+     "idMenuWidget_RunePopup",
+     "idMenuWidget_Rune_ChallengeInfo",
+     "idMenuWidget_Scoreboard",
+     "idMenuWidget_ScoreboardEntry",
+     "idMenuWidget_Scoreboard_cachedScoreboardData_t",
+     "idMenuWidget_ScrollBar",
+     "idMenuWidget_ScrollingTextArea",
+     "idMenuWidget_ScrollingTextArea_bufferEntry_t",
+     "idMenuWidget_SimpleButton",
+     "idMenuWidget_SimpleDescriptionBox",
+     "idMenuWidget_SnapCodex_Notification",
+     "idMenuWidget_SnapRewardPopup",
+     "idMenuWidget_SnapScoreboard",
+     "idMenuWidget_Snap_Codex_Content",
+     "idMenuWidget_Snap_Codex_Header",
+     "idMenuWidget_StaticElement",
+     "idMenuWidget_Text",
+     "idMenuWidget_TutorialComplete",
+     "idMenuWidget_TutorialInfo",
+     "idMenuWidget_UpgadeStation_ItemButton",
+     "idMenuWidget_UpgradeStation_Button",
+     "idMenuWidget_Upgrade_Button",
+     "idMenuWidget_Upgrade_Column",
+     "idMenuWidget_Upgrade_List",
+     "idMenuWidget_VegaSim_SimButton",
+     "idMenuWidget_VictorySplash",
+     "idMenuWidget_VictorySplash_idSWFScriptFunction_playPodiumSound",
+     "idMenuWidget_VictorySplash_idSWFScriptFunction_playRoundWonLostSounds",
+     "idMenuWidget_VictorySplash_idSWFScriptFunction_playVictoryDefeatSounds",
+     "idMenuWidget_WeaponButton",
+     "idMenuWidget_WeaponModSelectionButton",
+     "idMenuWidget_WeaponModSelectionInfo",
+     "idMenuWidget_WeaponSelectButton",
+     "idMenuWidget_WeaponSelectInfo",
+     "idMenuWidget_WeaponSelect_SelectionIndicator",
+     "idMenuWidget_WeaponWheelPageInfo",
+     "idMenuWidget_WrapWidgetSWFEvent",
+     "idUIResources_t",
+     "idWidgetActionHandler",
+     "menuScrollInfo_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.menus_shell_editor",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a menus_shell_editor record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: menu managers, screens, widgets, properties and data sources of the shell front end, the SnapMap editor's property menus and context lists, publishing, leaderboards, progression and the campaign dossier; less the records another lane claims",
+    "count": 228,
+    "members": [
+     "dialogParmsData_t_benchmarkParms_t",
+     "dialogParmsData_t_insufficientStorageParms_t",
+     "dialogParmsData_t_newDeviceWarning_t",
+     "dialogParmsData_t_saveGameParms_t",
+     "dialogParmsData_t_shellMenuParams_t",
+     "dialogParmsData_t_snapmapCreationParms_t",
+     "dialogParmsData_t_snapmapParms_t",
+     "dialogParmsData_t_snapmapVoteParms_t",
+     "dialogParmsData_t_videoNotPlayableWarning_t",
+     "idMenuDataSource",
+     "idMenuDataSource_ViewNote",
+     "idMenuListItemInfo",
+     "idMenuManager_ContextList",
+     "idMenuManager_ContextList_StringParam",
+     "idMenuManager_ContextList_Switch_Decl",
+     "idMenuManager_ContextList_Vec",
+     "idMenuManager_ContextList_WeaponFilter",
+     "idMenuManager_ContextList_Weapons",
+     "idMenuManager_Dossier",
+     "idMenuManager_Dossier_Arsenal",
+     "idMenuManager_Dossier_Background",
+     "idMenuManager_Dossier_CombatSim",
+     "idMenuManager_Dossier_EndOfLevel",
+     "idMenuManager_Dossier_Equipment",
+     "idMenuManager_Dossier_Map",
+     "idMenuManager_Dossier_Master",
+     "idMenuManager_Dossier_Mission",
+     "idMenuManager_Dossier_Research",
+     "idMenuManager_Dossier_Statistics",
+     "idMenuManager_Dossier_Stats",
+     "idMenuManager_Dossier_Sub",
+     "idMenuManager_Dossier_Suit",
+     "idMenuManager_Dossier_SuitDiag",
+     "idMenuManager_Dossier_dossierModelData_t",
+     "idMenuManager_EndOfLevelDossier",
+     "idMenuManager_PropertyMenu",
+     "idMenuManager_Publish",
+     "idMenuManager_Shell",
+     "idMenuProperty",
+     "idMenuPropertyAnimWebPathSwitch",
+     "idMenuPropertyAudioPalette",
+     "idMenuPropertyCalloutPalette",
+     "idMenuPropertyColorSwatchPalette",
+     "idMenuPropertyDecalPalette",
+     "idMenuPropertyDroppableDeclSelector",
+     "idMenuPropertyEncounterDeclPalette",
+     "idMenuPropertyEncounterDeclSelector",
+     "idMenuPropertyEntityDeclSelector",
+     "idMenuPropertyEntityPalette",
+     "idMenuPropertyEntityPicker",
+     "idMenuPropertyEntityPickerPalette",
+     "idMenuPropertyEnumSwitch",
+     "idMenuPropertyEnvironmentSwitch",
+     "idMenuPropertyFloatInputSlider",
+     "idMenuPropertyGameCalloutDeclSelector",
+     "idMenuPropertyIconPalette",
+     "idMenuPropertyInput",
+     "idMenuPropertyIntInputSlider",
+     "idMenuPropertyInventoryDeclSelector",
+     "idMenuPropertyList",
+     "idMenuPropertyList_Color",
+     "idMenuPropertyList_ColorPicker",
+     "idMenuPropertyList_Size",
+     "idMenuPropertyList_Vec",
+     "idMenuPropertyMaterialSelector",
+     "idMenuPropertyMusicDeclSelector",
+     "idMenuPropertyPalette",
+     "idMenuPropertyPercentageInputSlider",
+     "idMenuPropertyPublishedMapSelector",
+     "idMenuPropertyRenderModelInfoPalette",
+     "idMenuPropertyRenderModelPalette",
+     "idMenuPropertyRenderModelSelector",
+     "idMenuPropertySlider",
+     "idMenuPropertySliderInput",
+     "idMenuPropertySpawnerSelector",
+     "idMenuPropertySpeakerDeclSelector",
+     "idMenuPropertyStatusEffectDeclSelector",
+     "idMenuPropertyStringInput",
+     "idMenuPropertySubTitle",
+     "idMenuPropertySwitch",
+     "idMenuPropertyTimeInputSlider",
+     "idMenuPropertyTitle",
+     "idMenuPropertyToggle",
+     "idMenuPropertyVariablePalette",
+     "idMenuPropertyVoDeclSelector",
+     "idMenuPropertyWeaponDeclFromEntity",
+     "idMenuScreen_Dossier",
+     "idMenuScreen_Dossier_Arsenal",
+     "idMenuScreen_Dossier_Background",
+     "idMenuScreen_Dossier_CombatSim",
+     "idMenuScreen_Dossier_CombatSim_cheatCodeOrder_t",
+     "idMenuScreen_Dossier_EndOfLevel",
+     "idMenuScreen_Dossier_Map",
+     "idMenuScreen_Dossier_MapDetails",
+     "idMenuScreen_Dossier_MapDetails_idMapEntityModelPair_t",
+     "idMenuScreen_Dossier_Mission_Area",
+     "idMenuScreen_Dossier_Mission_Legend",
+     "idMenuScreen_Dossier_Mission_Map",
+     "idMenuScreen_Dossier_Mission_World",
+     "idMenuScreen_Dossier_Overlay",
+     "idMenuScreen_Dossier_Research",
+     "idMenuScreen_Dossier_StatDetails",
+     "idMenuScreen_Dossier_Statistics",
+     "idMenuScreen_Dossier_Stats",
+     "idMenuScreen_Dossier_Suit",
+     "idMenuScreen_Dossier_SuitDiag",
+     "idMenuScreen_Dossier_UpdateMenuType",
+     "idMenuScreen_Dossier_Weapons",
+     "idMenuScreen_Dossier_Weapons_weaponsCarouselItem_t",
+     "idMenuScreen_EndOfLevelDossier",
+     "idMenuShell",
+     "idMenuWidget_Carousel",
+     "idMenuWidget_ColorPicker",
+     "idMenuWidget_ComboList",
+     "idMenuWidget_CommandBar",
+     "idMenuWidget_CommandBar_buttonInfo_t",
+     "idMenuWidget_CommandBar_orderOverride_t",
+     "idMenuWidget_DCButton",
+     "idMenuWidget_DC_GridButton",
+     "idMenuWidget_DevList",
+     "idMenuWidget_DevList_idMenu_CheckpointInfo",
+     "idMenuWidget_DevList_indexInfo_t",
+     "idMenuWidget_DossierNavButton",
+     "idMenuWidget_DossierNavList",
+     "idMenuWidget_DossierRootButton",
+     "idMenuWidget_Dossier_AreaStats",
+     "idMenuWidget_Dossier_ArsenalItem",
+     "idMenuWidget_Dossier_Arsenal_WeaponStats",
+     "idMenuWidget_Dossier_AttributeUpgrade",
+     "idMenuWidget_Dossier_ChallengeContentItem",
+     "idMenuWidget_Dossier_ChallengeItem",
+     "idMenuWidget_Dossier_Challenge_Item",
+     "idMenuWidget_Dossier_Challenge_Item_mapSpecificChallengeInfo_t",
+     "idMenuWidget_Dossier_Challenges",
+     "idMenuWidget_Dossier_ChallengesSmall",
+     "idMenuWidget_Dossier_CodexEntry",
+     "idMenuWidget_Dossier_Codex_Content",
+     "idMenuWidget_Dossier_Codex_ContentNavButton",
+     "idMenuWidget_Dossier_Codex_Content_AudioLog",
+     "idMenuWidget_Dossier_Codex_MainItem",
+     "idMenuWidget_Dossier_Codex_SublistItem",
+     "idMenuWidget_Dossier_ContentList",
+     "idMenuWidget_Dossier_ContentList_RootItem",
+     "idMenuWidget_Dossier_KillsByType",
+     "idMenuWidget_Dossier_KillsByType_enemyKillData_t",
+     "idMenuWidget_Dossier_MissionChallenges",
+     "idMenuWidget_Dossier_Mission_MapName",
+     "idMenuWidget_Dossier_NavButton",
+     "idMenuWidget_Dossier_Objective",
+     "idMenuWidget_Dossier_ObjectiveContentItem",
+     "idMenuWidget_Dossier_ObjectiveDisplay",
+     "idMenuWidget_Dossier_PerkButton",
+     "idMenuWidget_Dossier_Popup",
+     "idMenuWidget_Dossier_ProgressionEntries",
+     "idMenuWidget_Dossier_ProgressionStats",
+     "idMenuWidget_Dossier_ResearchGroup",
+     "idMenuWidget_Dossier_ResearchOptions",
+     "idMenuWidget_Dossier_ResearchOptionsItem",
+     "idMenuWidget_Dossier_RushButton",
+     "idMenuWidget_Dossier_SelectableList",
+     "idMenuWidget_Dossier_SuitModButton",
+     "idMenuWidget_Dossier_SuitModItem",
+     "idMenuWidget_Dossier_SuitMod_SlotItem",
+     "idMenuWidget_Dossier_SuitReadout",
+     "idMenuWidget_Dossier_SuitUpgradeButton",
+     "idMenuWidget_Dossier_Suit_Upgrade",
+     "idMenuWidget_Dossier_TimeStats",
+     "idMenuWidget_Dossier_VerifyPurchase",
+     "idMenuWidget_Dossier_WeaponItem",
+     "idMenuWidget_Dossier_WeaponMod",
+     "idMenuWidget_Dossier_WeaponModItem",
+     "idMenuWidget_Dossier_WeaponModItem_Mastery",
+     "idMenuWidget_Dossier_WeaponModItem_Popup",
+     "idMenuWidget_Dossier_WeaponModItem_Upgrade",
+     "idMenuWidget_Dossier_WeaponModMastery",
+     "idMenuWidget_Dossier_WeaponModSelectionButton",
+     "idMenuWidget_Dossier_WeaponModUpgrade",
+     "idMenuWidget_Dossier_WeaponModUpgradeInfo",
+     "idMenuWidget_Dossier_WeaponModUpgradeItem",
+     "idMenuWidget_Dossier_WeaponStats",
+     "idMenuWidget_Dossier_WeaponStats_s_weaponStatInfo",
+     "idMenuWidget_Echelon",
+     "idMenuWidget_Echelon_Rank",
+     "idMenuWidget_EditInfo",
+     "idMenuWidget_EditorMode",
+     "idMenuWidget_EntityInputOutput",
+     "idMenuWidget_ExpansionList",
+     "idMenuWidget_InputFieldButton",
+     "idMenuWidget_LeaderboarRow",
+     "idMenuWidget_Leaderboard",
+     "idMenuWidget_LimitsMeter",
+     "idMenuWidget_ProgressionEntries",
+     "idMenuWidget_PublishPage",
+     "idMenuWidget_Publish_Info",
+     "idMenuWidget_Publish_Review",
+     "idMenuWidget_Publish_Settings",
+     "idMenuWidget_Publish_Tags",
+     "idMenuWidget_Publish_Teams",
+     "idMenuWidget_Publish_Tile",
+     "idMenuWidget_RenamePrompt",
+     "idMenuWidget_ShellRootButton",
+     "idMenuWidget_Shell_StatisticItem",
+     "idMenuWidget_SnapArrowButton",
+     "idMenuWidget_SnapButtonBase",
+     "idMenuWidget_SnapEditorButton",
+     "idMenuWidget_SnapEditorPacifier",
+     "idMenuWidget_SnapInputField",
+     "idMenuWidget_SnapList",
+     "idMenuWidget_SnapScrollBar",
+     "idMenuWidget_SnapTooltip",
+     "idMenuWidget_StartMenu",
+     "idMenuWidget_TabList",
+     "idMenuWidget_TeamSlot",
+     "idMenuWidget_Tree",
+     "idMenuWidget_Tree_BranchButton",
+     "idMenuWidget_VideoBrowserList",
+     "idMenuWidget_VideoButton",
+     "idMenuWidget_ViewMode",
+     "idMenuWidget_XP_EventLog",
+     "idMenuWidget_XP_EventLog_killData_t",
+     "idMenuWidget_XP_EventLog_medalData_t",
+     "idMenu_DCGridData",
+     "idMenu_DC_GridData",
+     "shellFrameParms_t",
+     "shellMenuOption_t",
+     "shellModel_t",
+     "shellPlayerViewData_t",
+     "shellReturn_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.swf_runtime",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a swf_runtime record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the SWF runtime: movies, sprites, text, shapes, fonts, the AS2 virtual machine and its values, the renderer's records; less the records another lane claims",
+    "count": 78,
+    "members": [
+     "SWFRenderJobParms_t",
+     "SWFScratchBuffer",
+     "idSWF",
+     "idSWFBatchRenderer",
+     "idSWFBitStream",
+     "idSWFConstantPoolAS2",
+     "idSWFDictionaryEntry",
+     "idSWFEditText",
+     "idSWFFile",
+     "idSWFFloatingText",
+     "idSWFFloatingText_Info",
+     "idSWFFloatingText_SpriteInfo",
+     "idSWFFont",
+     "idSWFFontGlyph",
+     "idSWFParmList",
+     "idSWFScriptArray",
+     "idSWFScriptArray_idSearch_ArrayElement",
+     "idSWFScriptBoolean",
+     "idSWFScriptFunction",
+     "idSWFScriptFunctionAS2",
+     "idSWFScriptFunctionAS2_parmInfo_t",
+     "idSWFScriptFunction_Nested",
+     "idSWFScriptFunction_RefCounted",
+     "idSWFScriptNativeVariable",
+     "idSWFScriptNativeVariable_Nested_idSWF_",
+     "idSWFScriptNumber",
+     "idSWFScriptObject",
+     "idSWFScriptObject_swfNamedVar_t",
+     "idSWFScriptSprite",
+     "idSWFScriptString",
+     "idSWFScriptText",
+     "idSWFScriptVar",
+     "idSWFScriptVar_swfScriptVarValue_t",
+     "idSWFShape",
+     "idSWFShapeDrawFill",
+     "idSWFShapeDrawLine",
+     "idSWFShapeParser",
+     "idSWFShapeParser_swfSPDrawFill_t",
+     "idSWFShapeParser_swfSPDrawLine_t",
+     "idSWFShapeParser_swfSPEdge_t",
+     "idSWFShapeParser_swfSPLineLoop_t",
+     "idSWFShapeParser_swfSPMorphEdge_t",
+     "idSWFSprite",
+     "idSWFSpriteInstance",
+     "idSWFSpriteInstance_placeObject2Data_t",
+     "idSWFSpriteInstance_placeObject3Data_t",
+     "idSWFSpriteInstance_swfAction_t",
+     "idSWFSpriteInstance_tween_t",
+     "idSWFSprite_swfFrameLabel_t",
+     "idSWFStack",
+     "idSWFText",
+     "idSWFTextInstance",
+     "idSWFTextInstance_subChangeData_t",
+     "idSWFTextInstance_tooltipIcon_t",
+     "idSWFTextRecord",
+     "idSWF_idDecompressJPEG",
+     "idSWF_idSortBlocks",
+     "idSWF_imageToPack_t",
+     "idSWF_playingSound_t",
+     "idSWF_queuedTween_t",
+     "purgableSwfImage_t",
+     "swfColorRGBA_t",
+     "swfColorRGB_t",
+     "swfColorXform_t",
+     "swfDisplayEntry_t",
+     "swfFillStyle_t",
+     "swfGlyphDrawInfo_t",
+     "swfGlyphEntry_t",
+     "swfGlyphIconInfo_t",
+     "swfGlyphSelectionInfo_t",
+     "swfGradientRecord_t",
+     "swfGradient_t",
+     "swfHeader_t",
+     "swfLineStyle_t",
+     "swfMatrix_t",
+     "swfRect_t",
+     "swfRenderState_t",
+     "swfSpriteCommand_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.as2",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a as2 record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: reflected records of the AS2 native prototypes (the members of ui.as2.sprite, ui.as2.text and ui.as2.globals, plus the two prototype objects); less the records another lane claims",
+    "count": 111,
+    "members": [
+     "idSWFScriptObject_SpriteInstancePrototype",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_duplicateMovieClip",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_gotoAndPlay",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_gotoAndStop",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_nextFrame",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_play",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_prevFrame",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_removeTweens",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_stop",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_swapDepths",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_swfTriggeredPause",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_swfWait",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_toString",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptFunction_tween",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__alpha",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__brightness",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__currentframe",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__droptarget",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__focusrect",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__framesloaded",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__height",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__highquality",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__mousex",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__mousey",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__name",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__quality",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__rotation",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__soundbuftime",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__target",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__totalframes",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__url",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__visible",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__width",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__x",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__xscale",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__y",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__yscale",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar__z",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar_material",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar_materialHeight",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar_materialWidth",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar_onEnterFrame",
+     "idSWFScriptObject_SpriteInstancePrototype_idSWFScriptNativeVar_xOffset",
+     "idSWFScriptObject_TextInstancePrototype",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_addSubtitleInfo",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_calcNumLines",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_clearTimingInfo",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_forceKillSubtitle",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_generateRnd",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_killSubtitle",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_onChar",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_onKey",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_subLastLine",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_subtitleLength",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_subtitleSourceCheck",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_subtitleStart",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_terminateSubtitle",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptFunction_toString",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar__alpha",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar__fontFXMaterialIndex",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar__textLength",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar__visible",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_autoSize",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_delay",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_fontFX",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_isTooltip",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_maxscroll",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_mode",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_renderSound",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_scroll",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_selectionEnd",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_selectionStart",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_subtitle",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_subtitleAlign",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_subtitleSourceID",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_subtitleSpeaker",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_text",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_textColor",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_tooltipBindset",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_updateScroll",
+     "idSWFScriptObject_TextInstancePrototype_idSWFScriptNativeVar_variable",
+     "idSWF_idSWFScriptFunction_Object",
+     "idSWF_idSWFScriptFunction_abs",
+     "idSWF_idSWFScriptFunction_acos",
+     "idSWF_idSWFScriptFunction_ceil",
+     "idSWF_idSWFScriptFunction_cos",
+     "idSWF_idSWFScriptFunction_deactivate",
+     "idSWF_idSWFScriptFunction_floor",
+     "idSWF_idSWFScriptFunction_getCVarInteger",
+     "idSWF_idSWFScriptFunction_getLocalString",
+     "idSWF_idSWFScriptFunction_getPlatform",
+     "idSWF_idSWFScriptFunction_getTruePlatform",
+     "idSWF_idSWFScriptFunction_inhibitControl",
+     "idSWF_idSWFScriptFunction_isJapanese",
+     "idSWF_idSWFScriptFunction_playSound",
+     "idSWF_idSWFScriptFunction_pow",
+     "idSWF_idSWFScriptFunction_precacheFontFXMaterial",
+     "idSWF_idSWFScriptFunction_precacheSound",
+     "idSWF_idSWFScriptFunction_rand",
+     "idSWF_idSWFScriptFunction_round",
+     "idSWF_idSWFScriptFunction_setCVarInteger",
+     "idSWF_idSWFScriptFunction_shortcutKeys_clear",
+     "idSWF_idSWFScriptFunction_sin",
+     "idSWF_idSWFScriptFunction_sqrt",
+     "idSWF_idSWFScriptFunction_stopSounds",
+     "idSWF_idSWFScriptFunction_strReplace",
+     "idSWF_idSWFScriptFunction_toUpper",
+     "idSWF_idSWFScriptFunction_useInhibit",
+     "idSWF_idSWFScriptNativeVar_blackbars",
+     "idSWF_idSWFScriptNativeVar_crop",
+     "idSWF_idSWFScriptNativeVar_platform"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.dev",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a dev record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: reflected records of developer GUIs: the debug HUD, the SWF statistics GUI, the developer list boxes, log trees and pages; less the records another lane claims",
+    "count": 21,
+    "members": [
+     "columnDef_t",
+     "column_t",
+     "column_t_value_t",
+     "column_t_value_t_data_t",
+     "contextMenuEntityInfo_t",
+     "contextMenuInfo_t",
+     "idDebugHUD",
+     "idGuiKeyUtils",
+     "idGuiListBox",
+     "idGuiListBox_row_t",
+     "idGuiLogTreeView",
+     "idGuiLogTreeView_treeData_t",
+     "idGuiPage",
+     "idGuiPageStatus",
+     "idGuiScratchBuffer",
+     "idSWFStatsGUI",
+     "idSWFStatsGUI_FramePerformance",
+     "idSWFStatsGUI_MainPage",
+     "idSWFStatsGUI_Page",
+     "idSWFStatsGUI_SWFSelection",
+     "idSWFStatsGUI_SWFStatsView"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.cursor",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a cursor record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the software cursor and its parameters; less the records another lane claims",
+    "count": 2,
+    "members": [
+     "cursorParms_t",
+     "idCursor"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.automap",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a automap record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the automap: its manager entity, objects, fog of war and room data; less the records another lane claims",
+    "count": 12,
+    "members": [
+     "idAutoMapEntity",
+     "idAutoMapManager_automap_Camera_t",
+     "idAutoMapManager_automap_Input_t",
+     "idAutoMapManager_removedEntity",
+     "idAutoMapParms_t",
+     "idAutoMap_Object",
+     "idAutoMap_Objective",
+     "idAutoMap_Player",
+     "idAutomapFogOfWar",
+     "idAutomapRanges",
+     "interactable_automapData_t",
+     "renderModelAutoMapRoomInfo_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.codex_tutorial",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a codex_tutorial record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: codex and tutorial runtime records; less the records another lane claims",
+    "count": 6,
+    "members": [
+     "idCodexComponent",
+     "idCodexEntry",
+     "tutorialActionParm_t",
+     "tutorialAction_t",
+     "tutorialMapInfo_t",
+     "tutorialStep_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.text_fonts",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a text_fonts record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the language dictionary and the fonts; less the records another lane claims",
+    "count": 8,
+    "members": [
+     "fontInfo_t",
+     "idFont",
+     "idFont_idFontRange",
+     "idLangDict",
+     "idLangDict_idSearch_ByID",
+     "idLangDict_idSort_ByID",
+     "idLangDict_idSort_ByKey",
+     "idLangDict_langEntry_t"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.gui_entities",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "p:get(\"<path to a field of a gui_entities record>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: in-world GUI entities and their components (screens on models in the world); less the records another lane claims",
+    "count": 12,
+    "members": [
+     "VGUI_FunctionData_t",
+     "VGUI_ModelData_t",
+     "VGUI_OptionData_t",
+     "VGUI_SWFInfo_t",
+     "designSystemsGuiInfo_t",
+     "guiComponentCommand_t",
+     "guiComponentScreen_t",
+     "guiModelSurface_t",
+     "guiPoint_t",
+     "idGUIComponent",
+     "idGuiEntityTutorial",
+     "idGuiManagedRenderModel"
+    ]
+   }
+  },
+  {
+   "id": "ui.types.decl",
+   "kind": "system",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "decl",
+    "exists": true,
+    "table": "decl_fields",
+    "key": "(each member decl class)",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local h = decl(\"hudItem\", \"<name>\")\nh:get(\"<field>\")"
+   },
+   "set": {
+    "selector": "core lane partition, lane ui, family: the ui lane's decl classes (and the codex decl's nested info records); less the records another lane claims",
+    "count": 11,
+    "members": [
+     "idDeclCodexEntry_audioLogInfo_t",
+     "idDeclCodexEntry_environmentTemplateInfo_t",
+     "idDeclCodexEntry_itemTemplateInfo_t",
+     "idDeclCodexEntry_lockedInfo_t",
+     "idDeclCodexEntry_monsterTemplateInfo_t",
+     "idDeclCodexEntry_tutorialTemplateInfo_t",
+     "idDeclCodexEntry_uacTemplateInfo_t",
+     "idDeclCodexEntry_weaponTemplatesInfo_t",
+     "idDeclHUDItem",
+     "idDeclShellMenu",
+     "idDeclUICallout"
+    ]
+   }
+  }
+ ]
+}

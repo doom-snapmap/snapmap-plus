@@ -13,8 +13,10 @@
 //                                                result consumers and lazy install
 //   script_api_<module>[_<part>].gen.h          beside each part's C: the part's rows over its static functions,
 //                                                and the function of each bound row
-//   docs/engine-api.md                           the reference between the api-reference markers
-//   src/sdk/lua/types/snapmap-plus.d.lua         LuaLS stubs for authors' editors
+//   docs/engine-api.md                           between the api-reference markers: what every module shares, and the
+//                                                index of the module pages
+//   docs/api/<module>.md                         one module's calls and hooks
+//   src/sdk/lua/types/<module>.d.lua             one module's LuaLS stubs for authors' editors
 //   build/script_api.json                        the merged table (not committed; --merged <path> names another place)
 // Run with no argument to write them, --check to exit 1 when a committed one is stale, --format to rewrite the
 // JSON sources in the canonical layout. --root <dir> reads and writes another tree (the tests).
@@ -45,16 +47,18 @@ function readJson(file) {
 
 // ---------------------------------------------------------------- load and check
 
-function load(root) {
+function load(root, opts = {}) {
   const dir = path.join(root, 'src', 'sdk', 'api');
   const schema = readJson(path.join(dir, 'schema.json'));
   for (const key of Object.keys(schema)) if (!SCHEMA_KEYS.includes(key)) fail('schema.json', `has the unknown field "${key}"`);
   if (!Number.isInteger(schema.api_version) || schema.api_version < 1)
     fail('schema.json', '"api_version" is the api version this table describes, 1 or more');
   const names = (list) => list.map((x) => x.name);
+  const ledger = readLedger(root, schema);
   const modules = readParts(root);
   const kinds = readKinds(root, new Set(modules.map((m) => m.module)));
   const kindNames = names(kinds);
+  checkKindClasses(kinds, ledger.types);
   const ancestors = (kind) => {
     const out = [];
     for (let k = kinds[kindNames.indexOf(kind)]; k && k.parent; k = kinds[kindNames.indexOf(k.parent)]) out.push(k.parent);
@@ -84,7 +88,8 @@ function load(root) {
     if (typeof type !== 'string' || !type) fail(where, 'needs a "type"');
     for (const part of type.split('|')) {
       const base = part.endsWith('[]') ? part.slice(0, -2) : part;
-      if (!typeNames.has(base)) fail(where, `names the unknown type "${part}"`);
+      if (base.startsWith('enum:')) checkEnum(where, ledger, base.slice(5));
+      else if (!typeNames.has(base)) fail(where, `names the unknown type "${part}"`);
     }
   };
   const checkValues = (where, list, what, named) => {
@@ -106,7 +111,6 @@ function load(root) {
   };
   for (const ns of namespaces) checkValues(`${ns.file}: namespace "${ns.name}"`, ns.fields || [], 'fields', true);
   const sites = readSites(root, new Set(modules.map((m) => m.module)), { checkType });
-  const ledger = readLedger(root, schema);
 
   const realms = names(schema.realms), teardowns = names(schema.teardown), composes = names(schema.compose);
   const rows = [];
@@ -261,6 +265,15 @@ function load(root) {
     }
   }
   for (const m of modules) checkSource(root, m, rows.filter((r) => r.file === m.file && r.c !== undefined).map((r) => r.c));
+  checkSignatures(root, [
+    ...rows.flatMap((r) => (r.needs || []).map((name) => ({ name, where: `${r.file}: ${r.form} "${displayName(r)}"`, what: 'needs' }))),
+    ...sites.flatMap((s) => [...(s.needs || []).map((name) => ({ name, what: 'needs' })), ...(s.target ? [{ name: s.target, what: 'has the target' }] : [])]
+      .map((x) => Object.assign(x, { where: `${s.file}: site "${s.site}"` }))),
+  ]);
+  checkConventions(root, rows, modules, kindNames, ancestors);
+  // G2 and G3: what each projected lane leaves open is listed in its ratchet (--ratchet rewrites the ratchets instead).
+  const open = openItems(ledger, rows);
+  if (!opts.ratchet) checkRatchets(ledger, open);
   // A field's entry that says what its class's entry says is left out: a lookup falls back to the class (R-architecture
   // 4.3, a default per type plus its exceptions).
   const policy = {};
@@ -272,7 +285,186 @@ function load(root) {
       : list;
     policy[name] = keep.sort((a, b) => byteCmp(a.key, b.key));
   }
-  return { schema, kinds, modules, namespaces, rows, ancestors, sites, ledger, policy };
+  return { schema, kinds, modules, namespaces, rows, ancestors, sites, ledger, policy, open };
+}
+
+// G9: every signature a row needs, and every signature a site needs or patches, is an entry of src/sdk/sigs
+// (tools/signatures/sigdb.js) that records an RVA in both executables. The generated C names each as SH_SIG_<name>,
+// which also fails to compile when the entry is gone.
+function checkSignatures(root, uses) {
+  if (!uses.length) return;
+  const sigdb = require(path.join(__dirname, 'signatures', 'sigdb.js'));
+  let db;
+  try { db = sigdb.load(root); } catch (e) { if (e instanceof sigdb.SigError) fail('src/sdk/sigs', e.message); throw e; }
+  for (const u of uses) {
+    const entry = db.byName.get(u.name);
+    if (!entry) fail(u.where, `${u.what} the signature "${u.name}", which no table of src/sdk/sigs defines (G9)`);
+    if (!sigdb.hasBothRenderers(entry))
+      fail(u.where, `${u.what} the signature "${u.name}", which src/sdk/sigs/${entry.file} records for one renderer only; ` +
+        'a script call works on both, so record its RVA in the other executable (G9)');
+  }
+}
+
+// G6 (placement, R-architecture 1.2), G7 (conventions, section 2) and the test-file half of G8 (7.1), for the rows of
+// api 2 and later. A row of api 1 keeps the place and name mods already call: the module table of 1.1 placed it, and
+// its conventions are fixed by the rows that replace it.
+function checkConventions(root, rows, modules, kindNames, ancestors) {
+  const placeOf = (r) => (r.form === 'method' ? `method ${r.on}` : r.form === 'global' ? 'global' : `field ${r.ns}`);
+  const names = new Map();
+  for (const r of rows) { const p = placeOf(r); if (!names.has(p)) names.set(p, new Set()); names.get(p).add(r.leaf); }
+  const tests = new Map();
+  const testText = (m) => {
+    if (!tests.has(m.file)) {
+      // R-architecture 7.1 names tests/script_api_<module>_<part>_test.c; the part named after its module has the stem's
+      // name, as run-tests.ps1's module tests are named today.
+      const files = [...new Set([`script_api_${m.stem}_test.c`, `script_api_${m.module}_${m.part}_test.c`])];
+      tests.set(m.file, { files, text: files.map((f) => path.join(root, 'tests', f)).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('\n') });
+    }
+    return tests.get(m.file);
+  };
+  for (const r of rows.filter((x) => x.since >= 2)) {
+    const where = `${r.file}: ${r.form} "${displayName(r)}"`;
+    const lane = r.covers && r.covers.length ? r.covers[0].split('.')[0] : null;
+    if (r.module !== 'core' && lane && lane !== r.module)
+      fail(where, `covers ${r.covers[0]} first, so it belongs in the module ${lane}, or in core when it is a generic mechanism (G6)`);
+    if (r.form === 'global' && r.module !== 'core') fail(where, 'is a global of api 2 or later, which only core adds; it goes into its module\'s namespace (G6, G7)');
+    if (r.form === 'hook') {
+      if (r.compose === 'filter' && !/^before_/.test(r.name)) fail(where, 'is a filter, which is named before_<event> (G7)');
+      if (r.compose === 'notify' && /^before_/.test(r.name)) fail(where, 'is notify, so it is named after what happened, not before_<event> (G7)');
+    } else {
+      if (/^get_/.test(r.leaf)) fail(where, `is named "${r.leaf}"; a getter is the noun, "${r.leaf.slice(4)}" (G7)`);
+      const noun = /^set_(.+)$/.exec(r.leaf);
+      if (noun && r.write_only === undefined) {
+        const places = r.form === 'method' ? [r.on, ...ancestors(r.on)].map((k) => `method ${k}`) : [placeOf(r)];
+        if (!places.some((p) => ['', 'is_', 'has_'].some((x) => (names.get(p) || new Set()).has(x + noun[1]))))
+          fail(where, `is a setter without its getter "${noun[1]}"; add the getter, or say in "write_only" why there is none (G7)`);
+      }
+      const optional = r.args.filter((a) => a.optional && a.name !== 'opts' && a.name !== '...').length;
+      if (optional > 2) fail(where, `takes ${optional} optional positional arguments; after two they go into one last "opts" table (G7)`);
+      if (!(r.teardowns.length === 1 && r.teardowns[0] === 'none')) {
+        const first = r.returns[0], types = first ? first.type.split('|').filter((x) => x !== 'nil') : [];
+        const passThrough = r.module === 'core' && types.length === 1 && types[0] === 'any';
+        if (!passThrough && (!types.length || !types.every((x) => x === 'boolean' || kindNames.includes(x))))
+          fail(where, 'changes the game, so its first return is a boolean, or the handle it made (nil when it could not) (G7)');
+      }
+    }
+    if (/[.!?]\s+[A-Z]/.test(r.doc)) fail(where, '"doc" is one sentence (G7)');
+    if (r.c !== undefined) {
+      const m = modules.find((x) => x.file === r.file), t = testText(m);
+      const call = r.form === 'method' ? `:${r.leaf}(` : r.form === 'global' ? `${r.leaf}(` : r.form === 'hook' ? `on.${r.name}(` : `${r.ns}.${r.leaf}(`;
+      if (!new RegExp(`\\b${r.c}\\b`).test(t.text) && !t.text.includes(call))
+        fail(where, `is hand-written, so tests/${t.files[0]} exercises it (its happy path, each refusal and a gone handle) and names ${r.c} or ${call}...) (G8)`);
+    }
+  }
+}
+
+// G2 and G3: what a projected lane leaves open. A wrap row no API row covers, and a generic row whose mechanism does not
+// exist yet or that names no policy table, is open; src/sdk/ledger/open/<lane>.json lists exactly those ids.
+function openItems(ledger, rows) {
+  const covered = new Set(rows.flatMap((r) => r.covers || []));
+  const out = new Map(ledger.lanes.map((lane) => [lane, []]));
+  for (const r of ledger.rows.values()) {
+    const open = r.disposition === 'wrap' ? !covered.has(r.id)
+      : r.disposition === 'generic' && (r.route.exists === false || r.route.table === undefined);
+    if (open) out.get(r.lane).push(r.id);
+  }
+  for (const list of out.values()) list.sort(byteCmp);
+  return out;
+}
+
+// A lane's ratchet is seeded once, from a reconciled projection (gen_script_api.js --ratchet); until then the lane has
+// no ratchet file and G2 and G3 do not apply to it. A seeded lane keeps its file, empty when nothing is open, so the
+// gates stay on: a lane with nothing open may not open anything.
+function checkRatchets(ledger, open) {
+  const few = (list) => list.slice(0, 5).join(', ') + (list.length > 5 ? `, and ${list.length - 5} more` : '');
+  for (const lane of ledger.open.keys())
+    if (!ledger.lanes.includes(lane)) fail(`ledger/open/${lane}.json`, `is the ratchet of the lane ${lane}, which has no projection`);
+  for (const lane of ledger.lanes.filter((x) => ledger.open.has(x))) {
+    const need = open.get(lane), have = new Set(ledger.open.get(lane).ids), want = new Set(need);
+    const missing = need.filter((id) => !have.has(id)), stale = [...have].filter((id) => !want.has(id));
+    if (missing.length)
+      fail(`ledger/${lane}.json`, `leaves ${missing.length} open that src/sdk/ledger/open/${lane}.json does not list (G2, G3): ${few(missing)}. ` +
+        'Cover each with a row, or record it with gen_script_api.js --ratchet, which the merge step refuses to grow');
+    if (stale.length)
+      fail(`ledger/open/${lane}.json`, `lists ${stale.length} that are covered or no longer open (G2): ${few(stale)}. Run gen_script_api.js --ratchet to drop them`);
+  }
+}
+
+// --ratchet: each projected lane's ratchet becomes what it leaves open (seeding the lanes that had none); a ratchet of a
+// lane with no projection is removed.
+function writeRatchets(root, t) {
+  const dir = path.join(root, 'src', 'sdk', 'ledger', 'open');
+  const changed = [];
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.json')) : []) {
+    const lane = f.slice(0, -5);
+    if (!t.open.has(lane)) { fs.unlinkSync(path.join(dir, f)); changed.push(`removed ledger/open/${f}`); }
+  }
+  for (const [lane, ids] of t.open) {
+    const file = path.join(dir, `${lane}.json`);
+    const text = `{\n  "lane": ${JSON.stringify(lane)},\n  "open": [${ids.length ? `\n${ids.map((id) => `    ${JSON.stringify(id)}`).join(',\n')}\n  ` : ''}]\n}\n`;
+    const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : null;
+    if (have === text) continue;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, text);
+    changed.push(`${have === null ? 'wrote' : 'rewrote'} ledger/open/${lane}.json (${ids.length} open)`);
+  }
+  return changed;
+}
+
+// --against <ref> (R-architecture 6.3 G2, the merge step R4): a ratchet only shrinks. An id open here that the ref's
+// projection of its lane already had, and that the ref's ratchet did not list, was covered there and is open again;
+// an id the ref did not project at all is newly censused and may start open. A lane the ref had not seeded is skipped.
+function checkAgainst(root, t, ref) {
+  const { spawnSync } = require('child_process');
+  const show = (rel) => {
+    const r = spawnSync('git', ['-C', root, 'show', `${ref}:${rel}`], { encoding: 'utf8', maxBuffer: 1 << 30 });
+    if (r.status === 0) return JSON.parse(r.stdout);
+    const known = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' });
+    if (known.status !== 0) fail('--against', `"${ref}" is not a commit of this repository`);
+    return null;
+  };
+  const gained = [];
+  for (const [lane, ids] of t.open) {
+    if (!ids.length) continue;
+    const before = show(`src/sdk/ledger/${lane}.json`);
+    if (!before) continue;
+    const ratchet = show(`src/sdk/ledger/open/${lane}.json`);
+    if (!ratchet) continue;
+    const projected = new Set((before.rows || []).map((r) => r.id));
+    const was = new Set(ratchet.open);
+    for (const id of ids) if (projected.has(id) && !was.has(id)) gained.push(id);
+  }
+  if (gained.length)
+    fail(`src/sdk/ledger/open`, `gained ${gained.length} id(s) that ${ref} had covered (G2, R4): ${gained.slice(0, 8).join(', ')}${gained.length > 8 ? ', ...' : ''}`);
+}
+
+// --coverage (R-architecture 6.3): per lane, the items its projection wraps (an API row covers them), reaches through a
+// generic route, leaves open and excludes, and the hand-written rows of the module of that name. A row of a set counts
+// its members. A lane's open items are counted whether or not its ratchet is seeded.
+function coverage(t) {
+  const covered = new Set(t.rows.flatMap((r) => r.covers || []));
+  const lanes = [...new Set([...t.ledger.lanes, ...t.modules.map((m) => m.module)])].sort(byteCmp);
+  const out = [['lane', 'wrapped', 'generic', 'open', 'excluded', 'hand-written rows', 'bound rows']];
+  const total = [0, 0, 0, 0, 0, 0];
+  for (const lane of lanes) {
+    const open = new Set(t.open.get(lane) || []);
+    const n = [0, 0, 0, 0];
+    for (const r of t.ledger.rows.values()) {
+      if (r.lane !== lane) continue;
+      const items = r.set ? r.set.count : 1;
+      if (open.has(r.id)) n[2] += items;
+      else if (r.disposition === 'exclude') n[3] += items;
+      else if (r.disposition === 'generic') n[1] += items;
+      else if (r.disposition === 'wrapped' || covered.has(r.id)) n[0] += items;
+    }
+    const mine = t.rows.filter((r) => r.module === lane);
+    const row = [...n, mine.filter((r) => r.c !== undefined).length, mine.filter((r) => r.binds !== undefined).length];
+    row.forEach((v, i) => { total[i] += v; });
+    out.push([lane + (!t.ledger.lanes.includes(lane) ? ' (no projection)' : !t.ledger.open.has(lane) ? ' (no ratchet yet)' : ''), ...row]);
+  }
+  out.push(['total', ...total]);
+  const width = out[0].map((_, i) => Math.max(...out.map((r) => String(r[i]).length)));
+  return out.map((r) => r.map((v, i) => (i ? String(v).padStart(width[i]) : String(v).padEnd(width[i]))).join('  ')).join('\n');
 }
 
 // An engine event from the one event list, which a row or site that names an event needs.
@@ -651,7 +843,7 @@ const EVENT_FORMAT = /^[erdfibsvac1247]*$/;
 
 function readLedger(root, schema) {
   const dir = path.join(root, 'src', 'sdk', 'ledger');
-  const out = { lanes: [], rows: new Map(), events: null, open: new Map(), policy: {} };
+  const out = { lanes: [], rows: new Map(), events: null, enums: null, types: null, open: new Map(), policy: {} };
   for (const name of Object.keys(TABLES)) out.policy[name] = new Map();
   if (!fs.existsSync(dir)) return out;
   const realms = schema.realms.map((x) => x.name), teardowns = schema.teardown.map((x) => x.name);
@@ -659,6 +851,8 @@ function readLedger(root, schema) {
     const file = `ledger/${f}`;
     const doc = readJson(path.join(dir, f));
     if (f === 'events.json') { out.events = readEvents(file, doc); continue; }
+    if (f === 'enums.json') { out.enums = readNamed(file, doc, 'enums', 'members', (m) => Array.isArray(m) && m.every((x) => typeof x === 'string' && x)); continue; }
+    if (f === 'types.json') { out.types = readNamed(file, doc, 'types', 'parent', (p) => p === null || (typeof p === 'string' && p !== '')); continue; }
     const lane = f.slice(0, -5);
     for (const key of Object.keys(doc)) if (!['lane', 'build', 'generated_by', 'rows'].includes(key)) fail(file, `has the unknown field "${key}"`);
     if (doc.lane !== lane || !IDENT.test(lane)) fail(file, `is the projection of the lane "${lane}" and says so in "lane"`);
@@ -716,6 +910,49 @@ function readEvents(file, doc) {
     out.set(e.name, e);
   }
   return out;
+}
+
+// src/sdk/ledger/enums.json, { build, generated_by, enums: [{ name, members }] }, every engine enum with its members in
+// value order; src/sdk/ledger/types.json, { build, generated_by, types: [{ name, parent }] }, every reflected type with
+// its direct parent. Both are written by tools.api_ledger project beside events.json.
+function readNamed(file, doc, list, field, valid) {
+  for (const key of Object.keys(doc)) if (!['build', 'generated_by', list].includes(key)) fail(file, `has the unknown field "${key}"`);
+  if (!Array.isArray(doc[list])) fail(file, `needs "${list}"`);
+  const out = new Map();
+  for (const x of doc[list]) {
+    const where = `${file}: "${x && x.name}"`;
+    if (!x || typeof x.name !== 'string' || !x.name) fail(where, 'needs a "name"');
+    if (out.has(x.name)) fail(where, 'is listed twice');
+    if (!valid(x[field])) fail(where, `has a bad "${field}"`);
+    for (const key of Object.keys(x)) if (key !== 'name' && key !== field) fail(where, `has the unknown field "${key}"`);
+    out.set(x.name, x[field]);
+  }
+  return out;
+}
+
+// A value typed enum:<Name> names an engine enum the ledger lets scripts use (G7, R-architecture section 2): calls take
+// and return its member names.
+function checkEnum(where, ledger, name) {
+  if (!ledger.enums) fail(where, `names enum:${name}, which needs src/sdk/ledger/enums.json, the engine's enums with their members`);
+  if (!ledger.enums.has(name)) fail(where, `names enum:${name}, which is no engine enum (G7)`);
+  if (!ledger.policy.enums.has(name)) fail(where, `names enum:${name}, which no ledger projection lets scripts use (G7)`);
+}
+
+// An entity kind's engine class is a reflected type, and its parent kind's class is that class or an ancestor of it
+// (R-architecture 3.2); the runtime picks a handle's kind by walking those classes. A non-entity kind's class (idSWF,
+// a status effect's record) need not be reflected; when it and its parent's class both are, the same order holds.
+// Checked when src/sdk/ledger/types.json is present. A parent with no entry of its own ends a chain.
+function checkKindClasses(kinds, types) {
+  if (!types) return;
+  const isA = (cls, base) => { for (let c = cls, n = 0; c && n < 64; c = types.get(c), n++) if (c === base) return true; return false; };
+  for (const k of kinds) {
+    const where = `kinds/${k.module}.json: kind "${k.name}"`;
+    const entity = k.entity !== false;
+    if (entity && !types.has(k.class)) fail(where, `has the engine class "${k.class}", which is no reflected type of src/sdk/ledger/types.json`);
+    const parent = k.parent && kinds.find((p) => p.name === k.parent);
+    if (parent && (entity || (types.has(k.class) && types.has(parent.class))) && !isA(k.class, parent.class))
+      fail(where, `descends from "${parent.name}", but ${k.class} does not descend from ${parent.class}`);
+  }
 }
 
 // The policy a ledger row gives its items, in the table its route names (a generic row) or its kind's table (an
@@ -898,6 +1135,8 @@ function genTableH(t) {
 #ifndef SH_SCRIPT_API_TABLE_GEN_H
 #define SH_SCRIPT_API_TABLE_GEN_H
 
+#include "../signatures.gen.h"   /* sh_sig_id: a row's needs and a site's target */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -967,7 +1206,8 @@ typedef struct sh_api_site_info {
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
+    sh_sig_id      target;        /* inline: the signature that finds the function entry; callsite: the call itself;
+                                   * SH_SIG_NONE otherwise (signatures.gen.h, from src/sdk/sigs) */
     void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
                                    * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
                                    * runtime keeps every original (per vtable, for a vslot). */
@@ -1056,7 +1296,8 @@ typedef struct sh_api_row_info {
     unsigned int   teardown;      /* one bit, 1u << SH_API_TEARDOWN_*, per class it can leave behind */
     unsigned short part;          /* SH_API_PART_*: the part whose table holds its function */
     unsigned short row;           /* its index in that table (k_api_<part>) */
-    unsigned short needs, needs_count;   /* the signatures it needs: SH_API_NEEDS[needs .. needs + needs_count) */
+    unsigned short needs, needs_count;   /* the signatures it needs (sh_sig_available): SH_API_NEEDS[needs ..
+                                          * needs + needs_count) */
     unsigned short opts, opts_count;     /* its option keys: SH_API_OPTS[opts .. opts + opts_count) */
 } sh_api_row_info;
 
@@ -1093,7 +1334,7 @@ typedef struct sh_api_binding {
  * name and since. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];
 extern const sh_api_place          SH_API_PLACES[SH_API_PLACE_COUNT];
-extern const char *const           SH_API_NEEDS[];
+extern const sh_sig_id             SH_API_NEEDS[];   /* then SH_SIG_NONE */
 extern const sh_api_opt            SH_API_OPTS[];
 extern const char *const           SH_API_PART_NAMES[SH_API_PART_COUNT];   /* "<module>/<part>" */
 extern const sh_api_kind_info      SH_API_KINDS[SH_API_KIND_COUNT];
@@ -1209,8 +1450,8 @@ const sh_api_place SH_API_PLACES[SH_API_PLACE_COUNT] = {
 ${indexPlaces(t).map((p) => `    { ${p.form}, ${whereC(p.r)}, ${p.first}, ${p.count} },`).join('\n')}
 };
 
-const char *const SH_API_NEEDS[] = {
-${needs.map((x) => `    ${cstr(x)},`).join('\n')}${needs.length ? '\n' : ''}    NULL
+const sh_sig_id SH_API_NEEDS[] = {
+${needs.map((x) => `    SH_SIG_${x},`).join('\n')}${needs.length ? '\n' : ''}    SH_SIG_NONE
 };
 
 const sh_api_opt SH_API_OPTS[] = {
@@ -1300,7 +1541,9 @@ function siteCode(s) {
   hooks.forEach((r, i) => L.push(`    if (${i ? '!f.skip && ' : ''}sh_script_hook_active(${H(r.hook)}))`,
     `        (void)sh_script_hook_dispatch(${H(r.hook)}, ${P.push.length ? `push_${id}` : 'NULL'}, ${r.compose === 'notify' ? 'NULL' : `result_${r.hook.name}`}, &f);`));
   L.push(...(none ? ['    if (!f.skip) orig(' + fargs + ');'] : [`    return f.skip ? f.ret : orig(${fargs});`]), '}', '');
-  L.push(`static void want_${id}(void)`, '{', `    (void)sh_hook_site_place(${S});`, '}', '');
+  // Asked before each new registration of one of the site's hooks: NULL when the patch is in place, else the sentence
+  // the registration raises (script_runtime.h, sh_script_set_hook_place).
+  L.push(`static const char *place_${id}(int kind)`, '{', '    (void)kind;', `    return sh_hook_site_place(${S}) ? NULL : sh_hook_site_why(${S});`, '}', '');
   return L.join('\n');
 }
 
@@ -1311,11 +1554,11 @@ function genSitesC(t) {
     return `    { ${cstr(s.ref)}, SH_API_SITE_KIND_${upper(s.kind)}, ${s.subtree ? 1 : 0}, ${s.phase === true ? 1 : 0}, ${s.args.length}, ` +
       `${e ? s.stolen : 0}, SH_SITE_FIX_${upper(e && s.fix ? s.fix : 'none')}, ${e && s.fix_at !== undefined ? s.fix_at : 0}, ` +
       `${s.kind === 'vslot' ? s.slot : -1}, ${cstr(s.kind === 'event' ? s.event : s.kind === 'phase' ? s.phase : undefined)}, ` +
-      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${cstr(e ? s.target : undefined)}, ` +
+      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${e ? `SH_SIG_${s.target}` : 'SH_SIG_NONE'}, ` +
       `${s.plan ? `SH_API_TRAMPOLINE(tramp_${s.module}_${s.site})` : 'NULL'} },`;
   };
   const wanted = planned.flatMap((s) => s.plan.results.map((r) =>
-    `    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_${upper(r.hook.name)}, want_${s.module}_${s.site});`));
+    `    sh_script_set_hook_place(SH_SCRIPT_HOOK_${upper(r.hook.name)}, place_${s.module}_${s.site});`));
   return `/* script_api_sites.gen.c -- ${GEN('src/sdk/hooks/<module>.json and the hook rows that name a site')}
  * The hook sites, and for each vslot, inline or callsite site a hook uses: the trampoline its patch installs, the
  * function that pushes its handler values, each hook's result consumer by compose mode, and the lazy install. */
@@ -1340,7 +1583,7 @@ ${wanted.join('\n')}${wanted.length ? '\n' : ''}}
 #endif
 
 const sh_api_site_info SH_API_SITES[] = {
-${t.sites.map(entry).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
+${t.sites.map(entry).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_NONE, NULL }
 };
 `;
 }
@@ -1379,10 +1622,26 @@ ${rows.map(line).join('\n')}
 
 // ---------------------------------------------------------------- reference and stubs
 
+// An engine enum's LuaLS alias: its C++ name with "." for "::".
+const enumAlias = (name) => name.replace(/::/g, '.');
+
+// The engine enums the rows name (enum:<Name>), in byte order.
+function usedEnums(t) {
+  const out = new Set();
+  const scan = (type) => { for (const p of String(type || '').split('|')) { const b = p.replace(/\[\]$/, ''); if (b.startsWith('enum:')) out.add(b.slice(5)); } };
+  for (const r of t.rows) {
+    for (const v of [...r.args, ...r.returns, ...(r.opts || []), ...(r.handler ? [...r.handler.args, ...r.handler.returns] : [])]) scan(v.type);
+  }
+  for (const ns of t.namespaces) for (const f of ns.fields || []) scan(f.type);
+  for (const s of t.sites) for (const a of s.args || []) scan(a.type);
+  return [...out].sort(byteCmp);
+}
+
 function luaType(t, type) {
   return type.split('|').map((part) => {
     const arr = part.endsWith('[]');
     const base = arr ? part.slice(0, -2) : part;
+    if (base.startsWith('enum:')) return enumAlias(base.slice(5)) + (arr ? '[]' : '');
     const kind = t.kinds.find((k) => k.name === base);
     const ns = t.namespaces.find((n) => n.name === base);
     const sch = t.schema.types.find((x) => x.name === base);
@@ -1424,9 +1683,9 @@ function versionNote(r) {
 }
 const optsNote = (r) => (r.opts ? ` Options: ${r.opts.map((o) => `\`${o.name}\` (${o.type}) ${o.doc.replace(/\.$/, '')}`).join('; ')}.` : '');
 
+// docs/engine-api.md between the markers: what every module shares, and the index of the module pages.
 function genDocs(t) {
   const esc = (s) => s.replace(/\|/g, '\\|');
-  const ret = (list) => list.map((v) => v.type).join(', ');
   let md = `${DOC_BEGIN}\n\n`;
   md += '### Handle kinds\n\nAn entity handle has the calls of its own kind and of every kind it descends from. ' +
         'A call on a handle of another kind stops the script with one sentence naming the kinds that have it.\n\n' +
@@ -1439,10 +1698,29 @@ function genDocs(t) {
   for (const x of t.schema.teardown) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
   md += '\n### How hooks combine\n\n| Mode | Meaning |\n|---|---|\n';
   for (const x of t.schema.compose) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
-  md += '\n';
-  for (const m of t.modules) {
+  md += '\n### Modules\n\nEach module\'s calls and hooks are on its own page. A part is one C file of the module.\n\n' +
+        '| Module | Parts | Calls | Hooks |\n|---|---|---|---|\n';
+  for (const mod of moduleNames(t)) {
+    const parts = t.modules.filter((m) => m.module === mod), rows = t.rows.filter((r) => r.module === mod);
+    md += `| [\`${mod}\`](api/${mod}.md) | ${parts.map((m) => `\`${m.part}\``).join(', ')} | ${rows.filter((r) => r.form !== 'hook').length} | ` +
+          `${rows.filter((r) => r.form === 'hook').length} |\n`;
+  }
+  return `${md}\n${DOC_END}`;
+}
+
+// The modules in byte order.
+const moduleNames = (t) => [...new Set(t.modules.map((m) => m.module))].sort(byteCmp);
+
+// docs/api/<module>.md: one module's parts, each with its namespaces, calls and hooks.
+function genModuleDoc(t, mod) {
+  const esc = (s) => s.replace(/\|/g, '\\|');
+  const ret = (list) => list.map((v) => v.type).join(', ');
+  let md = `# The ${mod} module\n\n<!-- ${GEN(`src/sdk/api/${mod}/*.json`)} -->\n\n` +
+           'How to read a call, the handle kinds, realms, teardown classes and how hooks combine are in ' +
+           '[the reference](../engine-api.md#engine-api-reference).\n\n';
+  for (const m of t.modules.filter((x) => x.module === mod)) {
     const rows = t.rows.filter((r) => r.file === m.file);
-    md += `### ${m.module}/${m.part}\n\n${m.doc}\n\n`;
+    md += `## ${m.module}/${m.part}\n\n${m.doc}\n\n`;
     for (const ns of t.namespaces.filter((n) => n.file === m.file)) {
       md += `\`${ns.name}\`: ${ns.doc}`;
       if (ns.fields && ns.fields.length)
@@ -1465,10 +1743,12 @@ function genDocs(t) {
       md += '\n';
     }
   }
-  return md + DOC_END;
+  return md.replace(/\n+$/, '\n');
 }
 
-function genStubs(t) {
+// src/sdk/lua/types/<module>.d.lua: one module's LuaLS stubs. The language server reads every file of the folder as one
+// library, so a class reopened in another module's file gains that file's methods.
+function genStubs(t, mod) {
   const L = [];
   const params = (list, r) => list.forEach((a) => {
     const type = r && r.opts && a.name === 'opts' ? `{ ${r.opts.map((o) => `${o.name}?: ${luaType(t, o.type)}`).join(', ')} }` : luaType(t, a.type);
@@ -1487,45 +1767,57 @@ function genStubs(t) {
     params(r.args, r); returns(r.returns);
     L.push(`function ${head}(${r.args.map((a) => a.name).join(', ')}) end`, '');
   };
-  L.push('---@meta snapmap-plus', `-- ${GEN('src/sdk/api/<module>/*.json')}`,
-         '-- The Snapmap+ script API for the Lua language server: point its workspace.library at this folder.', '');
-  for (const x of t.schema.types.filter((y) => y.shape)) {
-    if (/^\{/.test(x.shape)) {
-      L.push(`---${x.doc}`, `---@class ${x.lua}`);
-      for (const f of x.shape.slice(1, -1).split(',')) { const [n, ty] = f.split(':').map((s) => s.trim()); L.push(`---@field ${n} ${ty}`); }
-    } else L.push(`---${x.doc}`, `---@alias ${x.lua} ${x.shape}`);
-    L.push('');
+  L.push(`---@meta snapmap-plus.${mod}`, `-- ${GEN(`src/sdk/api/${mod}/*.json`)}`,
+         `-- The Snapmap+ script API's ${mod} module for the Lua language server: point its workspace.library at this folder.`, '');
+  // core holds what every module's stubs name: the value types and the engine enums.
+  if (mod === 'core') {
+    for (const x of t.schema.types.filter((y) => y.shape)) {
+      if (/^\{/.test(x.shape)) {
+        L.push(`---${x.doc}`, `---@class ${x.lua}`);
+        for (const f of x.shape.slice(1, -1).split(',')) { const [n, ty] = f.split(':').map((s) => s.trim()); L.push(`---@field ${n} ${ty}`); }
+      } else L.push(`---${x.doc}`, `---@alias ${x.lua} ${x.shape}`);
+      L.push('');
+    }
+    for (const x of t.schema.types.filter((y) => y.opaque)) L.push(`---${x.doc}`, `---@class ${x.lua}`, '');
+    // An engine enum a call takes or returns is its member names, in value order; two names of one value are both listed.
+    for (const name of usedEnums(t))
+      L.push(`---The engine enum ${name}: one of its member names.`, `---@alias ${enumAlias(name)}`, ...t.ledger.enums.get(name).map((m) => `---| "${m}"`), '');
   }
-  for (const x of t.schema.types.filter((y) => y.opaque)) L.push(`---${x.doc}`, `---@class ${x.lua}`, '');
+  const mine = t.rows.filter((x) => x.module === mod);
+  // A kind is declared by its module; another module that adds methods to it reopens the class.
   for (const k of t.kinds) {
-    const parent = k.parent ? t.kinds.find((p) => p.name === k.parent).lua : null;
-    L.push(`---${k.doc}`, `---@class ${k.lua}${parent ? ' : ' + parent : ''}`);
-    if (!parent) L.push('---@field state table Your own values for this entity; they last as long as it does.');
+    const methods = mine.filter((x) => x.form === 'method' && x.on === k.name);
+    if (k.module !== mod && !methods.length) continue;
+    if (k.module === mod) {
+      const parent = k.parent ? t.kinds.find((p) => p.name === k.parent).lua : null;
+      L.push(`---${k.doc}`, `---@class ${k.lua}${parent ? ' : ' + parent : ''}`);
+      if (!parent) L.push('---@field state table Your own values for this entity; they last as long as it does.');
+    } else L.push(`---The ${mod} module's calls on the ${k.name} kind, which the ${k.module} module declares.`, `---@class ${k.lua}`);
     L.push(`local ${k.lua} = {}`, '');
-    for (const r of t.rows.filter((x) => x.form === 'method' && x.on === k.name)) fn(r, `${k.lua}:${r.name}`);
+    for (const r of methods) fn(r, `${k.lua}:${r.name}`);
   }
-  for (const ns of t.namespaces) {
+  for (const ns of t.namespaces.filter((n) => n.module === mod)) {
     L.push(`---${ns.doc}`, `---@class ${ns.lua}`);
     for (const f of ns.fields || []) L.push(`---@field ${f.name} ${luaType(t, f.type)}${f.doc ? ' ' + f.doc : ''}`);
     L.push(ns.global ? `${ns.name} = {}` : `local ${ns.lua} = {}`, '');
     const head = ns.global ? ns.name : ns.lua;
-    for (const r of t.rows.filter((x) => x.form === 'field' && x.ns === ns.name)) fn(r, `${head}${ns.call}${r.leaf}`);
-    if (ns.name !== 'on') continue;
-    for (const r of t.rows.filter((x) => x.form === 'hook')) {
-      const ps = hookParams(t, r);
-      const back = r.handler.returns.length ? ': ' + r.handler.returns.map((v) => luaType(t, v.type)).join(', ') : '';
-      const handler = `fun(${r.handler.args.map((a) => `${a.name}${a.optional ? '?' : ''}: ${luaType(t, a.type)}`).join(', ')})${back}`;
-      L.push(`---${r.doc}`, `---Realm: ${r.realm}. Handlers combine: ${r.compose}.`);
-      version(r);
-      for (const v of r.handler.returns) if (v.doc) L.push(`---The handler may return ${v.type}: ${v.doc}`);
-      params(ps.slice(0, -1));
-      L.push(`---@param handler ${handler}`);
-      returns(r.returns);
-      L.push(`function on.${r.name}(${ps.map((a) => a.name).join(', ')}) end`, '');
-    }
+    for (const r of mine.filter((x) => x.form === 'field' && x.ns === ns.name)) fn(r, `${head}${ns.call}${r.leaf}`);
   }
-  for (const r of t.rows.filter((x) => x.form === 'global')) fn(r, r.name);
-  return L.join('\n');
+  // Every module's hooks register in core's global "on".
+  for (const r of mine.filter((x) => x.form === 'hook')) {
+    const ps = hookParams(t, r);
+    const back = r.handler.returns.length ? ': ' + r.handler.returns.map((v) => luaType(t, v.type)).join(', ') : '';
+    const handler = `fun(${r.handler.args.map((a) => `${a.name}${a.optional ? '?' : ''}: ${luaType(t, a.type)}`).join(', ')})${back}`;
+    L.push(`---${r.doc}`, `---Realm: ${r.realm}. Handlers combine: ${r.compose}.`);
+    version(r);
+    for (const v of r.handler.returns) if (v.doc) L.push(`---The handler may return ${v.type}: ${v.doc}`);
+    params(ps.slice(0, -1));
+    L.push(`---@param handler ${handler}`);
+    returns(r.returns);
+    L.push(`function on.${r.name}(${ps.map((a) => a.name).join(', ')}) end`, '');
+  }
+  for (const r of mine.filter((x) => x.form === 'global')) fn(r, r.name);
+  return L.join('\n').replace(/\n+$/, '') + '\n';
 }
 
 function genMerged(t) {
@@ -1583,8 +1875,8 @@ function formatModule(m) {
 
 // ---------------------------------------------------------------- outputs
 
-function outputs(root) {
-  const t = load(root);
+function outputs(root, opts) {
+  const t = load(root, opts);
   const script = path.join('src', 'backend', 'script');
   const files = new Map();
   files.set(path.join(script, 'script_api_table.gen.h'), genTableH(t));
@@ -1592,7 +1884,10 @@ function outputs(root) {
   files.set(path.join(script, 'script_api_policy.gen.c'), genPolicyC(t));
   files.set(path.join(script, 'script_api_sites.gen.c'), genSitesC(t));
   for (const m of t.modules) files.set(path.join(path.dirname(m.c), `script_api_${m.stem}.gen.h`), genModuleH(t, m));
-  files.set(path.join('src', 'sdk', 'lua', 'types', 'snapmap-plus.d.lua'), genStubs(t) + '\n');
+  for (const mod of moduleNames(t)) {
+    files.set(path.join('src', 'sdk', 'lua', 'types', `${mod}.d.lua`), genStubs(t, mod));
+    files.set(path.join('docs', 'api', `${mod}.md`), genModuleDoc(t, mod));
+  }
   const docPath = path.join('docs', 'engine-api.md');
   const doc = fs.readFileSync(path.join(root, docPath), 'utf8').replace(/\r\n/g, '\n');
   const a = doc.indexOf(DOC_BEGIN), b = doc.indexOf(DOC_END);
@@ -1609,15 +1904,19 @@ function stale(root, files) {
     const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : null;
     if (have !== want) bad.push(rel);
   }
-  // A generated part header whose JSON is gone would still compile into the C that includes it.
-  const walk = (dir) => {
+  // A generated part header whose JSON is gone would still compile into the C that includes it; a module page or stub
+  // file of a module that is gone would still be read.
+  const walk = (dir, generated) => {
+    if (!fs.existsSync(dir)) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name), rel = path.relative(root, p);
-      if (e.isDirectory()) walk(p);
-      else if (/^script_api_.*\.gen\.[ch]$/.test(e.name) && !files.has(rel)) bad.push(rel + ' (no source row file)');
+      if (e.isDirectory()) walk(p, generated);
+      else if (generated.test(e.name) && !files.has(rel)) bad.push(rel + ' (no source row file)');
     }
   };
-  walk(script);
+  walk(script, /^script_api_.*\.gen\.[ch]$/);
+  walk(path.join(root, 'docs', 'api'), /\.md$/);
+  walk(path.join(root, 'src', 'sdk', 'lua', 'types'), /\.d\.lua$/);
   return bad;
 }
 
@@ -1633,7 +1932,15 @@ function main(argv) {
     console.log('formatted src/sdk/api/<module>/*.json');
     return 0;
   }
+  if (argv.includes('--ratchet')) {
+    const changed = writeRatchets(root, load(root, { ratchet: true }));
+    load(root);
+    console.log(changed.length ? changed.join('\n') : 'the ratchets already list what each lane leaves open');
+    return 0;
+  }
   const { t, files, merged } = outputs(root);
+  if (opt('--against')) checkAgainst(root, t, opt('--against'));
+  if (argv.includes('--coverage')) { console.log(coverage(t)); return 0; }
   const mergedPath = opt('--merged') ? path.resolve(opt('--merged')) : path.join(root, 'build', 'script_api.json');
   const count = `${t.rows.length} rows in ${t.modules.length} parts of ${new Set(t.modules.map((m) => m.module)).size} modules`;
   if (argv.includes('--check')) {
@@ -1662,4 +1969,4 @@ if (require.main === module) {
     process.exit(1);
   }
 }
-module.exports = { load, outputs, readLedger, addPolicy, ApiError };
+module.exports = { load, outputs, readLedger, addPolicy, writeRatchets, coverage, ApiError };

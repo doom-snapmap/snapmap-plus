@@ -358,7 +358,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.event.ssaction_ForceAnimState", "anim.idAnimated_AnimWeb.changeAnimStateVia2"],
+      "covers": ["ai.idAI2.event.ssaction_ForceAnimState"],
       "doc": "Plays one animation node at once whatever the web is doing, then continues to a destination node."
     },
     {
@@ -433,7 +433,6 @@
         { "type": "boolean|nil", "doc": "True when grounded, false when airborne, nil when a different physics body is active." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idPhysics.HasGroundContacts"],
       "doc": "Tells whether the demon is standing on the ground."
     },
     {
@@ -729,7 +728,7 @@
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
-      "covers": ["anim.idTreeAnimator.surface_visible", "anim.idGoreComponent.wounds", "anim.idAnimatedEntity.hideShowMesh"],
+      "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Hides the named meshes of a demon or gore entity when the game shows a gore wound."
     },
     {
@@ -872,7 +871,6 @@
         { "type": "boolean", "doc": "False when the web has no such variable." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["anim.idAnimated_AnimWeb.setBlendScalar"],
       "doc": "Sets a variable of the demon's animation web by name."
     },
     {

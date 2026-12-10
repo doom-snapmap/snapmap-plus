@@ -15,7 +15,7 @@
         { "type": "number", "doc": "Game time in seconds, 0 at the start of the map." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
-      "covers": ["core.time.game_time", "game.idGameLocal.RunFrame"],
+      "covers": ["core.time.game_time"],
       "doc": "Returns the game time in seconds since the map started."
     },
     {
@@ -73,7 +73,7 @@
         { "type": "timer" }
       ],
       "realm": "shared", "teardown": "time", "since": 1,
-      "covers": ["core.idCVarSystem.change_callback", "core.time.game_time", "game.idGameLocal.RunFrame", "snapmap.system.logic_primitives"],
+      "covers": ["core.idCVarSystem.change_callback", "core.time.game_time", "snapmap.system.logic_primitives"],
       "doc": "Calls a function again and again, every number of game seconds, until the timer is cancelled."
     },
     {

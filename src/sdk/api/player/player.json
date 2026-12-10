@@ -25,7 +25,6 @@
         { "type": "boolean", "doc": "True when the impulse was applied." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
       "doc": "Pushes the player with a one-off impulse, changing its velocity."
     },
     {
@@ -98,7 +97,7 @@
         { "type": "boolean" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["physics.idPhysics.HasGroundContacts", "player.idPlayer.isPlayerOnGround"],
+      "covers": ["player.idPlayer.isPlayerOnGround"],
       "doc": "Returns true while the player is standing on the ground."
     },
     {
@@ -173,7 +172,7 @@
         { "type": "boolean", "doc": "True when native third-person clip playback started." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["anim.idAnimStack.play", "anim.idPlayer.third_person_body"],
+      "covers": ["anim.idPlayer.third_person_body"],
       "doc": "Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision."
     },
     {
