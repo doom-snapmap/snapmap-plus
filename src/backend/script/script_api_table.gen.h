@@ -251,8 +251,8 @@ typedef struct sh_api_decl_policy {
 } sh_api_decl_policy;
 
 #define SH_API_EVENT_POLICY_COUNT      1669
-#define SH_API_FIELD_POLICY_COUNT      14914
-#define SH_API_DECL_FIELD_POLICY_COUNT 9086
+#define SH_API_FIELD_POLICY_COUNT      15199
+#define SH_API_DECL_FIELD_POLICY_COUNT 8857
 #define SH_API_CVAR_POLICY_COUNT       6583
 #define SH_API_COMMAND_POLICY_COUNT    286
 #define SH_API_DECL_POLICY_COUNT       374

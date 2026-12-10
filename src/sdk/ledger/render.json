@@ -3240,8 +3240,8 @@
     "example": "e:set(\"startOff\", value)"
    },
    "set": {
-    "selector": "own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idSpeaker_Beam, idLensFlare, idSnapMapLensFlare",
-    "count": 39,
+    "selector": "own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idLensFlare, idSnapMapLensFlare",
+    "count": 38,
     "members": [
      "idParticleEmitter.startOff",
      "idParticleEmitter.cycleTrigger",
@@ -3275,7 +3275,6 @@
      "idElectricBoltEmitter.startOff",
      "idElectricBoltEmitter.length",
      "idElectricBoltEmitter.damagePlayer",
-     "idSpeaker_Beam.speakerBeamOffset",
      "idLensFlare.startOff",
      "idLensFlare.cycleTrigger",
      "idLensFlare.quadSize",
@@ -3301,7 +3300,7 @@
     "example": "e:get(\"useGlobalShadows\")"
    },
    "set": {
-    "selector": "engine state members of own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idSpeaker_Beam, idLensFlare, idSnapMapLensFlare",
+    "selector": "engine state members of own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idLensFlare, idSnapMapLensFlare",
     "count": 48,
     "members": [
      "idParticleEmitter.useGlobalShadows",
@@ -3371,7 +3370,7 @@
     "example": "e:get(\"particleSystem\")"
    },
    "set": {
-    "selector": "object pointers members of own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idSpeaker_Beam, idLensFlare, idSnapMapLensFlare",
+    "selector": "object pointers members of own reflected fields of idParticleEmitter, idNetworkedParticleEmitter, idSnapMapParticleEmitter, idPieceEmitter, idWaterRippleEmitter, idRibbonEmitter, idElectricBoltEmitter, idLensFlare, idSnapMapLensFlare",
     "count": 17,
     "members": [
      "idParticleEmitter.particleSystem",
@@ -4072,15 +4071,18 @@
     "exists": true,
     "table": "fields",
     "policy": {
-     "access": "read",
+     "access": "write",
      "realm": "server"
     },
-    "example": "e:get(\"textureAxis\")"
+    "example": "e:set(\"fadeInTime\", value)"
    },
    "set": {
-    "selector": "own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
-    "count": 0,
-    "members": []
+    "selector": "own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idVolume_PlayerEnvOverride, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
+    "count": 2,
+    "members": [
+     "idVolume_PlayerEnvOverride.fadeInTime",
+     "idVolume_PlayerEnvOverride.fadeOutTime"
+    ]
    }
   },
   {
@@ -4099,7 +4101,7 @@
     "example": "e:get(\"textureAxis\")"
    },
    "set": {
-    "selector": "engine state members of own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
+    "selector": "engine state members of own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idVolume_PlayerEnvOverride, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
     "count": 27,
     "members": [
      "idPortalSurface.textureAxis",
@@ -4148,8 +4150,8 @@
     "example": "e:get(\"portalMap\")"
    },
    "set": {
-    "selector": "object pointers members of own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
-    "count": 12,
+    "selector": "object pointers members of own reflected fields of idPortalSurface, idPortalWorld, idSnapMapPortal, idEnvArea, idVolume_PlayerEnvOverride, idTarget_ChangeVolume_PlayerEnvOverride, idEntityFog",
+    "count": 15,
     "members": [
      "idPortalSurface.portalMap",
      "idPortalSurface.thresholdTable",
@@ -4162,6 +4164,9 @@
      "idPortalSurface.effectEntities",
      "idPortalWorld.portalWorldEntities",
      "idEnvArea.envEffectsDecl",
+     "idVolume_PlayerEnvOverride.declEnv",
+     "idVolume_PlayerEnvOverride.facingTarget",
+     "idVolume_PlayerEnvOverride.additionalFacingTargets",
      "idTarget_ChangeVolume_PlayerEnvOverride.declEnv"
     ]
    }
@@ -6781,6 +6786,32 @@
    "owner": "idSnapMapGameEntity_WorldText / idInfoDebugText",
    "name": "persistent world text",
    "disposition": "wrapped"
+  },
+  {
+   "id": "render.typeinfo.portal_data",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": false,
+    "table": "fields",
+    "key": "(each member class)",
+    "policy": {
+     "access": "read",
+     "realm": "client"
+    },
+    "example": "local p = world.find_portal(mins, maxs)  -- walks doublePortal_t and portalOpening_t\nworld.portal_state(p, 1)  -- writes doublePortal_t.blockingBits"
+   },
+   "set": {
+    "selector": "core lane partition, lane render, rule evidence: the render world's area-portal records",
+    "count": 3,
+    "members": [
+     "doublePortal_t",
+     "portalOpening_t",
+     "portalArea_t"
+    ]
+   }
   }
  ]
 }

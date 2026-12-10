@@ -227,7 +227,7 @@
    },
    "set": {
     "selector": "events of the registry in policy group 'notice'",
-    "count": 139,
+    "count": 124,
     "members": [
      "notice_PersonalTeleporterUsed",
      "notice_EV_Remove",
@@ -270,28 +270,17 @@
      "notice_EndGame",
      "notice_PlayerJoin",
      "notice_PlayerLeave",
-     "notice_End_DynamicChallenge",
-     "notice_End_SnapMapChallenge",
      "notice_Coop_EndGame",
      "notice_AISpawnEvent",
      "notice_AIDeathEvent",
-     "notice_SyncGloryKill",
-     "notice_BotRegressionError",
      "notice_MapFinish",
-     "notice_SecretFound",
      "notice_DamageToEnemy",
      "notice_PlayerFiringShot",
-     "notice_DoCheckpoint",
-     "notice_PlayAudiolog",
-     "notice_GameOver",
      "notice_StartRound",
-     "notice_PropAvailable",
-     "notice_ControlPointEvent",
      "notice_EV_EndGloryKill",
      "notice_PlayerVsPlayerKill",
      "notice_EV_VolumeMemberAdded",
      "notice_EV_VolumeMemberRemoved",
-     "notice_EV_PropsDroppedNearPlayer",
      "notice_PropUsed",
      "notice_EndRound",
      "notice_DemonPlayerCreated",
@@ -300,11 +289,7 @@
      "notice_EV_StartTouch",
      "notice_EV_Touch",
      "notice_EV_Untouch",
-     "notice_EV_StartGloryDeath",
      "notice_AIGainedAwarenessOfEntity",
-     "notice_AIResurrectedFromProxy",
-     "notice_AISummonInitiated",
-     "notice_AISummonAborted",
      "notice_EV_InteractAction",
      "notice_EV_DS_StateChanged",
      "notice_EV_DS_Hacked",
@@ -333,6 +318,7 @@
      "notice_SpawnLogicStateChanged",
      "notice_SnapAIDamaged",
      "notice_FinalizePostPlayerRespawnComplete",
+     "notice_Survivor",
      "notice_DemonicChainUsed",
      "notice_PlayerIntensityChanged",
      "notice_TeamIntensityChanged",
@@ -366,8 +352,7 @@
      "notice_EchoSetGlitch",
      "notice_EchoSetOpacity",
      "notice_BeginPointCapture",
-     "notice_AIFSMTransitionState",
-     "notice_EV_AiKilled"
+     "notice_AIFSMTransitionState"
     ]
    }
   },
@@ -397,9 +382,9 @@
      "spawnStatIncrease",
      "saveCorpseToMap",
      "timerEvent",
+     "initTestModel",
      "doMapTransition",
      "vegaTrainingResult",
-     "player_AddHudNotification",
      "doTransition",
      "vegaChallengeCompleted",
      "doCheckpoint"
@@ -411,7 +396,7 @@
    "kind": "event",
    "owner": "idEventDef",
    "disposition": "exclude",
-   "reason": "The lane each member is assigned to (game 8, player 3) read its handlers and excluded it in its own row (each member's reason): the handlers live only on classes SnapMap play never instantiates, or act beyond the map. The list follows the assigned lane's verdict, so the member's policy is call none, observe false.",
+   "reason": "The lane each member is assigned to (anim 1, game 8, player 3) read its handlers and excluded it in its own row (each member's reason): the handlers live only on classes SnapMap play never instantiates, or act beyond the map. The list follows the assigned lane's verdict, so the member's policy is call none, observe false.",
    "set": {
     "selector": "events of the registry in policy group 'excluded'",
     "count": 0,
@@ -439,10 +424,9 @@
    },
    "set": {
     "selector": "events of the registry in policy group 'shared'",
-    "count": 2,
+    "count": 1,
     "members": [
-     "animWeb_SyncEnd",
-     "exitSlowMotion"
+     "animWeb_SyncEnd"
     ]
    }
   },
@@ -467,17 +451,10 @@
    },
    "set": {
     "selector": "events of the registry in policy group 'plumbing'",
-    "count": 11,
+    "count": 4,
     "members": [
-     "notifyOfCollision",
      "postSpawn",
      "setCallback",
-     "teamBlocked",
-     "partBlocked",
-     "crush",
-     "reachedPos",
-     "reachedAng",
-     "reachedSplineEnd",
      "untouch",
      "startTouch"
     ]
@@ -504,7 +481,7 @@
    },
    "set": {
     "selector": "every idEventDef of the build (the census list of events); the action policy covers the members no other entity.events.* row (except) and no lane's own row takes",
-    "count": 355,
+    "count": 363,
     "members": [
      "enableOutline",
      "dropEntity",
@@ -564,6 +541,7 @@
      "damage",
      "setGravity",
      "applyImpulse",
+     "notifyOfCollision",
      "stopAllFX",
      "localStopAllFX",
      "setJointPos",
@@ -626,6 +604,12 @@
      "breakConstraint",
      "restConstraint",
      "impaleFinished",
+     "teamBlocked",
+     "partBlocked",
+     "crush",
+     "reachedPos",
+     "reachedAng",
+     "reachedSplineEnd",
      "setRotateSpeed",
      "fade",
      "fadeNoStipple",
@@ -694,6 +678,7 @@
      "gatherItems",
      "enableHazard",
      "disableHazard",
+     "setCurrentlyUsable",
      "interactAction",
      "triggerStuff",
      "enable",
@@ -4174,18 +4159,9 @@
    },
    "set": {
     "selector": "entity-lane classes of family 'actor'",
-    "count": 11,
+    "count": 2,
     "members": [
      "idActor",
-     "idDemonPlayer",
-     "idDemonPlayer_Baron",
-     "idDemonPlayer_Cacodemon",
-     "idDemonPlayer_Harvester",
-     "idDemonPlayer_Mancubus",
-     "idDemonPlayer_Pinky",
-     "idDemonPlayer_Prowler",
-     "idDemonPlayer_Revenant",
-     "idDemonPlayer_Summoner",
      "idWeaponEntity"
     ]
    }
@@ -5155,12 +5131,10 @@
    },
    "set": {
     "selector": "entity-lane classes of family 'sound'",
-    "count": 4,
+    "count": 2,
     "members": [
      "idSoundDoor",
-     "idSoundEnvironment",
-     "idSpeaker",
-     "idSpeaker_Beam"
+     "idSoundEnvironment"
     ]
    }
   },
