@@ -351,6 +351,7 @@ int sh_script_hooks_reload(void)
 #include "api/audio/script_api_audio.h"
 #include "api/snapmap/script_api_snapmap.h"
 #include "script_event_bus.h"
+#include "script_hook_sites.h"
 #include "api/net/script_api_net.h"
 #include "../modscope.h"
 #include "../modserve.h"
@@ -1591,6 +1592,7 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     resolve_combat_hooks(r, module_base);
     /* The generated hook sites (script_api_sites.gen.c): each hook on a patched site asks for its placement at its
      * first registration. */
+    sh_hook_sites_bind(module_base, sh_sig_results(), SH_SIG_COUNT);
     sh_api_sites_register();
     /* Spawns during Play reach scripts through the companions' CallSpawn
      * detour, resolved and checked at their install (before this one). */

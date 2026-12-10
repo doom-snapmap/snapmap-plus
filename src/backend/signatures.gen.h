@@ -403,6 +403,7 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerViewFadeLetterbox,
     SH_SIG_PlayerViewFadeTo,
     SH_SIG_PlayerWeaponSpread,
+    SH_SIG_PostNotice,
     SH_SIG_PrefabCtor,
     SH_SIG_PrefabDtor,
     SH_SIG_PrefabGrabFrame,

@@ -1797,6 +1797,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 5C 24 08 57 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B F9 48 63 DA 0F 85 91 00 00 00 83 FB 01 "
       "0F 87 88 00 00 00",
       0xE41910u, 0xE40DF0u },
+    /* idEventReceiver::PostNotice (receiver, def, int n, ...): delivers a notice to the receiver's listeners at once; the varargs are n idEventArg pointers. Returns 0 when the receiver has no listener list (+0x20), else copies the arguments, calls the listener dispatch (VK 0x140B45570 / GL 0x140B44B60) and returns 1. The event bus's notice site (src/sdk/hooks/core.json post_notice). The first 32 bytes are unique in each executable; the 14-byte window is the two vararg spills and four pushes, whole instructions with no relative operand. */
+    { "PostNotice",
+      "44 89 44 24 18 4C 89 4C 24 20 53 55 56 57 41 56 48 81 EC 10 01 00 00 48 C7 44 24 30 FE FF FF FF",
+      0xB45400u, 0xB449F0u },
     /* idSnapEntityPrefab *(self): initializes fields without freeing prior contents, then constructs the tail at +0x120; reinitializing can abandon dangling staging pointers without double-freeing. */
     { "PrefabCtor",
       "4C 8B DC 49 89 4B 08 53 48 83 EC 30 49 C7 43 E8 FE FF FF FF 48 8B D9",
@@ -2863,16 +2867,16 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     6, 6, 6, 6, 6, 6, 6, 25, 20, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 6, 6, 19, 19, 19, 19, 19, 19, 19, 19, 6, 23, 23, 6, 6, 6, 6, 6, 6, 6, 17, 6, 6,
     6, 11, 11, 11, 6, 21, 21, 21, 21, 6, 6, 6, 21, 25, 21, 25, 21, 21, 25, 24, 24, 25, 24, 25,
-    21, 21, 21, 25, 21, 24, 21, 25, 21, 25, 21, 21, 25, 6, 6, 6, 6, 6, 18, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 24, 6, 6, 6, 6, 6, 6,
-    6, 21, 6, 6, 6, 6, 6, 6, 6, 7, 6, 6, 14, 14, 14, 14, 14, 10, 10, 6, 10, 18, 18, 22,
-    18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 6, 6, 6,
-    6, 6, 6, 6, 21, 13, 6, 6, 6, 6, 6, 8, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    23, 6, 6, 6, 6, 6, 6, 6, 8, 23, 6, 6, 6, 6, 9, 9, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 19, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 2, 23, 23, 23, 23, 6, 6, 6, 6, 6, 6, 6, 18, 20, 25, 25, 25, 16, 16, 16, 16, 16, 16,
-    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 25, 25, 25, 6, 6, 25, 25, 25, 25, 6, 6, 6,
+    21, 21, 21, 25, 21, 24, 21, 25, 21, 25, 21, 21, 25, 18, 6, 6, 6, 6, 6, 18, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 24, 6, 6, 6, 6, 6,
+    6, 6, 21, 6, 6, 6, 6, 6, 6, 6, 7, 6, 6, 14, 14, 14, 14, 14, 10, 10, 6, 10, 18, 18,
+    22, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 6, 6,
+    6, 6, 6, 6, 6, 21, 13, 6, 6, 6, 6, 6, 8, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 23, 6, 6, 6, 6, 6, 6, 6, 8, 23, 6, 6, 6, 6, 9, 9, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 19, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 2, 23, 23, 23, 23, 6, 6, 6, 6, 6, 6, 6, 18, 20, 25, 25, 25, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 25, 25, 6, 6, 25, 25, 25, 25, 6, 6, 6,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
@@ -3036,14 +3040,3 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
 const size_t SH_SIGNATURE_DETOUR_COUNT = 149;
-
-/* Transitional per-feature arrays, in their old order, for code that still indexes them
- * (tools/signatures/legacy-tables.json). New code uses SH_SIG_<Name>. */
-extern const sig_entry SH_EVENT_BUS_SIGNATURES[];
-const sig_entry SH_EVENT_BUS_SIGNATURES[] = {
-    { "ProcessEventArgPtr",
-      "48 89 54 24 10 57 41 56 41 57 48 83 EC 30 48 C7 44 24 28 FE FF FF FF 48 89 5C 24 50 48 89 6C 24 "
-      "60 48 89 74 24 68 49 8B E9 4D 8B F0 48 8B F2 48 8B F9",
-      0xB47250u, 0xB46840u },
-    { NULL, NULL, 0u, 0u }
-};

@@ -295,6 +295,16 @@
       "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 C8 DC FF FF",
       "rva_vk": "0x155A430",
       "rva_gl": "0x155B700"
+    },
+    {
+      "name": "PostNotice",
+      "doc": "idEventReceiver::PostNotice (receiver, def, int n, ...): delivers a notice to the receiver's listeners at once; the varargs are n idEventArg pointers. Returns 0 when the receiver has no listener list (+0x20), else copies the arguments, calls the listener dispatch (VK 0x140B45570 / GL 0x140B44B60) and returns 1. The event bus's notice site (src/sdk/hooks/core.json post_notice). The first 32 bytes are unique in each executable; the 14-byte window is the two vararg spills and four pushes, whole instructions with no relative operand.",
+      "pattern": [
+        "44 89 44 24 18 4C 89 4C 24 20 53 55 56 57 41 56 48 81 EC 10 01 00 00 48",
+        "C7 44 24 30 FE FF FF FF"
+      ],
+      "rva_vk": "0xB45400",
+      "rva_gl": "0xB449F0"
     }
   ]
 }
