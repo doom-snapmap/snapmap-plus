@@ -18,10 +18,10 @@
 #include <math.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_player.h"
-#include "script/script_api_camera.h"
-#include "script/script_api_hud.h"
-#include "script/script_api_combat.h"
+#include "script/api/player/script_api_player.h"
+#include "script/api/player/script_api_camera.h"
+#include "script/api/ui/script_api_hud.h"
+#include "script/api/render/script_api_combat.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;

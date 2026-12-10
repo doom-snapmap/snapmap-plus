@@ -1,5 +1,5 @@
 /* script_api_body_test.c -- sync_partner, wounds_open and break_constraint of mod scripts
- * (src/backend/script/script_api_body.c) over a fake game type table and real structs. */
+ * (src/backend/script/api/anim/script_api_anim_body.c) over a fake game type table and real structs. */
 #include "heap_out.h"
 #include <windows.h>
 #include <stddef.h>
@@ -11,7 +11,7 @@
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
 #include "script/script_api_reflect.h"
-#include "script/script_api_body.h"
+#include "script/api/anim/script_api_body.h"
 #include "script/script_reflect.h"
 
 static int g_fail;

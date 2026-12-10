@@ -23,7 +23,7 @@
 #include "level_templates.h"
 #include "kill_score.h"
 #include "weapon_family.h"
-#include "script/script_api_weapon.h"
+#include "script/api/weapon/script_api_weapon.h"
 #include "../src/fault_shield/engine_layout.h"
 
 /* RVA_FRAME is an SH_RVA pair; evaluate it for the image under test rather
@@ -65,15 +65,15 @@ typedef struct site {
 } site;
 
 static const site SITES[] = {
-    { "script/script_weapon_hooks.c", "HandsCanZoom", SITE_WEAPON, 0, SH_WEAP_HANDS_CAN_ZOOM_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "WeaponTracerManagerAdd", SITE_WEAPON, 0, SH_WEAP_TRACER_MANAGER_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "UpdatePlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_UPDATE_SPREAD_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "PlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_SPREAD_STOLEN, RELOCATES_AT, SH_WEAP_SPREAD_CMP_OFF },
-    { "script/script_weapon_hooks.c", "RenderModelTracersAdd", SITE_WEAPON, 0, SH_WEAP_RENDER_TRACER_STOLEN, RELOCATES_AT, SH_WEAP_RENDER_TRACER_CMP_OFF },
-    { "script/script_weapon_hooks.c", "PlayerApplyWeaponCustomization", SITE_WEAPON, 0, SH_WEAP_APPLY_CUSTOM_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "PlayerHudUpdateHudInfo", SITE_WEAPON, 0, SH_WEAP_HUD_UPDATE_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "WeaponSelectQuickFlip", SITE_WEAPON, 0, SH_WEAP_QUICK_FLIP_STOLEN, REPLAYS, 0 },
-    { "script/script_weapon_hooks.c", "AmmoItemGetMaxCount", SITE_WEAPON, 0, SH_WEAP_AMMO_MAX_STOLEN, RELOCATES_AT, SH_WEAP_AMMO_MAX_CALL_OFF },
+    { "script/api/weapon/script_weapon_hooks.c", "HandsCanZoom", SITE_WEAPON, 0, SH_WEAP_HANDS_CAN_ZOOM_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "WeaponTracerManagerAdd", SITE_WEAPON, 0, SH_WEAP_TRACER_MANAGER_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "UpdatePlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_UPDATE_SPREAD_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "PlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_SPREAD_STOLEN, RELOCATES_AT, SH_WEAP_SPREAD_CMP_OFF },
+    { "script/api/weapon/script_weapon_hooks.c", "RenderModelTracersAdd", SITE_WEAPON, 0, SH_WEAP_RENDER_TRACER_STOLEN, RELOCATES_AT, SH_WEAP_RENDER_TRACER_CMP_OFF },
+    { "script/api/weapon/script_weapon_hooks.c", "PlayerApplyWeaponCustomization", SITE_WEAPON, 0, SH_WEAP_APPLY_CUSTOM_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "PlayerHudUpdateHudInfo", SITE_WEAPON, 0, SH_WEAP_HUD_UPDATE_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "WeaponSelectQuickFlip", SITE_WEAPON, 0, SH_WEAP_QUICK_FLIP_STOLEN, REPLAYS, 0 },
+    { "script/api/weapon/script_weapon_hooks.c", "AmmoItemGetMaxCount", SITE_WEAPON, 0, SH_WEAP_AMMO_MAX_STOLEN, RELOCATES_AT, SH_WEAP_AMMO_MAX_CALL_OFF },
     { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },

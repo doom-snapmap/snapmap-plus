@@ -11,10 +11,10 @@
 #include "sdk_logic_node.h"
 #include "modlook.h"
 #include "timeline_tile.h"
-#include "script/script_node.h"
+#include "script/api/snapmap/script_node.h"
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
-#include "script/script_api_snapmap.h"
+#include "script/api/snapmap/script_api_snapmap.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;

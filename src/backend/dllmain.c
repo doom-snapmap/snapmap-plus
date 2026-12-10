@@ -117,11 +117,11 @@
 #include "saved_maps.h"
 #include "feature_health.h"
 #include "script/script_hooks.h"
-#include "script/script_api_weapon.h"
+#include "script/api/weapon/script_api_weapon.h"
 #include "script/script_compile.h"
-#include "script/script_node.h"
+#include "script/api/snapmap/script_node.h"
 #include "script/script_fsm.h"
-#include "script/script_api_ai.h"
+#include "script/api/ai/script_api_ai.h"
 #include "modcontent.h"
 #include "../fault_shield/fault_shield.h"
 #include "../fault_shield/fault_record.h"
@@ -656,14 +656,14 @@ static void install_features(const sig_result *results, size_t db)
     /* before any mod decl is parsed: a graph's script classes resolve at its parse */
     if (overrides_installed) (void)sh_script_fsm_install(g_doom_base);
     else sh_feature_off(SH_FEATURE_MOD_SCRIPTS, "mods are not served");
-    /* Script nodes (script/script_node.h): node():fire, vars and the Relay
+    /* Script nodes (script/api/snapmap/script_node.h): node():fire, vars and the Relay
      * hook committed at the first Play with scripts. A mod's Script node row
      * is served whatever happens here, so a map holding one always loads. */
     if (sh_feature_is_off(SH_FEATURE_MOD_SCRIPTS)) sh_feature_off(SH_FEATURE_SCRIPT_NODES, "mod scripts are off");
     else need(sh_script_node_install(results, db, g_doom_base),
               "the game's Relay, output or variable functions are not the expected ones", SH_FEATURE_SCRIPT_NODES,
               NULL, NULL);
-    /* Scripts driving their own demons (script/script_api_ai.h): the calls run
+    /* Scripts driving their own demons (script/api/ai/script_api_ai.h): the calls run
      * through the entity calls' event helper; the demon park (a detour of the
      * engine's IsRunningScript) is committed at the first command. */
     if (sh_feature_is_off(SH_FEATURE_MOD_SCRIPTS)) sh_feature_off(SH_FEATURE_SCRIPT_DEMONS, "mod scripts are off");

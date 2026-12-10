@@ -4,7 +4,7 @@
 #include <string.h>
 #include "../src/backend/entity_properties.h"
 #include "../src/backend/editor_panel_schema.h"
-#include "../src/backend/script/script_node.h"
+#include "../src/backend/script/api/snapmap/script_node.h"
 
 static int g_fail = 0;
 #define CHECK(expr) do { \

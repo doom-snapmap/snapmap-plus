@@ -1740,7 +1740,7 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
 
 /* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
  * allow client and shared rows, server rows explicitly marked client_callable
- * in src/sdk/api/*.json, and load-time declarative binders (on.*, fsm.*,
+ * in src/sdk/api/<module>/*.json, and load-time declarative binders (on.*, fsm.*,
  * event_hook:remove, destructible) whose C implementations no-op cleanly in
  * SH_API_REALM_CLIENT so shared mod scripts never terminate their client VM;
  * refuse all imperative server-mutating rows with one clear sentence. */
@@ -1906,14 +1906,14 @@ int sh_script_api_add_opener(sh_script_opener_fn fn)
 
 /* ------------------------------------------------------------- opening */
 
-#include "script_api_runtime.gen.h"
+#include "script_api_core_runtime.gen.h"
 
 static int job_open(lua_State *L)
 {
     uint64_t seed = *(uint64_t *)lua_touserdata(L, 1);
     int i;
     /* the runtime's own rows: on.*, fsm.*, the clock and timers */
-    if (!sh_script_api_add_rows(k_api_runtime, K_API_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
+    if (!sh_script_api_add_rows(k_api_core_runtime, K_API_CORE_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
     shs_api_register_base();
     shs_open_libs(L, seed);
     /* handler tables */

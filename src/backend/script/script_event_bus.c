@@ -763,14 +763,14 @@ static void open_event_bus(lua_State *L)
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_EVBUS_GC);
 }
 
-#include "script_api_event_bus.gen.h"
+#include "script_api_core_event_bus.gen.h"
 
 void sh_script_event_bus_register(void)
 {
     if (g_registered) return;
     g_registered = 1;
     ensure_heads();
-    sh_script_api_add_rows(k_api_event_bus, K_API_EVENT_BUS_COUNT);
+    sh_script_api_add_rows(k_api_core_event_bus, K_API_CORE_EVENT_BUS_COUNT);
     sh_script_api_add_opener(open_event_bus);
     sh_script_api_add_closer(sh_script_event_bus_reset);
     sh_script_set_event_unhook(unhook_arg);

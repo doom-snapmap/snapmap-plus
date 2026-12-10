@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "script/script_wound_spheres.h"
+#include "script/api/ai/script_wound_spheres.h"
 
 static int failed;
 #define CHECK(test) do { if (!(test)) { printf("FAIL line %d: %s\n", __LINE__, #test); failed = 1; } } while (0)

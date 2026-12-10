@@ -1,7 +1,7 @@
 /* Included by script_e2e_test.c to drive the same simulated game and real Lua sandbox with a mod folder. */
 #include "decl_tree.h"
 #include "modauthor.h"
-#include "script/script_api_body.h"
+#include "script/api/anim/script_api_body.h"
 #include "../src/common/text.h"
 #include "../src/common/wide_path.h"
 

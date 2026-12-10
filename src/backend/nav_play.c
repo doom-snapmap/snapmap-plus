@@ -20,8 +20,8 @@
 #include "modserve.h"
 #include "near_page.h"
 #include "script/script_hooks.h"
-#include "script/script_node.h"
-#include "script/script_api_weapon.h"
+#include "script/api/snapmap/script_node.h"
+#include "script/api/weapon/script_api_weapon.h"
 
 void backend_log(const char *message);
 

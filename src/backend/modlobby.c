@@ -470,7 +470,7 @@ const char *sh_modlobby_check_sites(const sh_modlobby_sites *s, sh_modlobby_boun
 #include "backend_log.h"
 #include "engine_globals.h"
 #include "modpublished.h"
-#include "script/script_api_net.h"
+#include "script/api/net/script_api_net.h"
 
 /* idLobby (the session's game lobby, session vtable +0x210). */
 #define LB_TYPE          0x1E80   /* 1: a game lobby */

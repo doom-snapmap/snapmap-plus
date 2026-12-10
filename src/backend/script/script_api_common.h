@@ -214,7 +214,7 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 /* The private signatures the engine side resolves (NULL-terminated), for the two-image test. */
 extern const sig_entry SH_SCRIPT_API_SIGNATURES[];
 
-/* Add the calls of script_api_entity.c and script_api_world.c to every state opened afterwards. Idempotent. */
+/* Add the calls of script_api_entity.c and script_api_physics_world.c to every state opened afterwards. Idempotent. */
 void sh_script_api_register(void);
 void sh_script_api_entity_register(void);
 void sh_script_api_world_register(void);

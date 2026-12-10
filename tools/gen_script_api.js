@@ -1,7 +1,11 @@
-// gen_script_api.js -- the script API table (src/sdk/api/*.json) as everything that is derived from it:
+// gen_script_api.js -- the script API table as everything that is derived from it. The table is a directory per
+// module, src/sdk/api/<module>/, of part files <part>.json. A part's rows name static functions of the part's C,
+// src/backend/script/api/<module>/script_api_<module>_<part>.c (script_api_<module>.c for the part named after its
+// module); a core part may instead name, as "source", the runtime or route file under src/backend/script/ that
+// implements it. It writes:
 //   src/backend/script/script_api_table.gen.h   the handle kinds, namespaces, hooks and vocabularies as enums
 //   src/backend/script/script_api_table.gen.c   their tables
-//   src/backend/script/script_api_<module>.gen.h  one module's rows over its own static functions
+//   script_api_<module>[_<part>].gen.h          beside each part's C: the part's rows over its static functions
 //   docs/engine-api.md                           the reference between the api-reference markers
 //   src/sdk/lua/types/snapmap-plus.d.lua         LuaLS stubs for authors' editors
 //   build/script_api.json                        the merged table (not committed; --merged <path> names another place)
@@ -50,13 +54,9 @@ function load(root) {
     return out;
   };
 
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'schema.json').sort();
-  const modules = files.map((f) => Object.assign(readJson(path.join(dir, f)), { file: f }));
+  const modules = readParts(root);
   const namespaces = [];
   for (const m of modules) {
-    if (m.module + '.json' !== m.file) fail(m.file, `"module" must be "${m.file.slice(0, -5)}"`);
-    if (!m.source || !fs.existsSync(path.join(root, 'src', 'backend', 'script', m.source)))
-      fail(m.file, `"source" must name a file under src/backend/script, got "${m.source}"`);
     checkDoc(m.file, m.doc);
     for (const ns of m.namespaces || []) {
       const where = `${m.file}: namespace "${ns.name}"`;
@@ -68,7 +68,7 @@ function load(root) {
       if (ns.readonly !== undefined && (!ns.global || typeof ns.readonly !== 'string' || !isAscii(ns.readonly)))
         fail(where, '"readonly" is one sentence and only a global namespace takes it');
       checkDoc(where, ns.doc);
-      namespaces.push(Object.assign({}, ns, { module: m.module }));
+      namespaces.push(Object.assign({}, ns, { module: m.module, file: m.file }));
     }
   }
   const nsNames = names(namespaces);
@@ -116,7 +116,7 @@ function load(root) {
         if (dot.length !== 2 || !IDENT.test(dot[0]) || !IDENT.test(dot[1])) fail(where, 'a field is named "<namespace>.<name>"');
         ns = namespaces.find((n) => n.name === dot[0]);
         if (!ns) fail(where, `names the undeclared namespace "${dot[0]}"`);
-        if (ns.module !== m.module) fail(where, `belongs in ${ns.module}.json, which declares "${ns.name}"`);
+        if (ns.module !== m.module) fail(where, `belongs in the module ${ns.module} (${ns.file} declares "${ns.name}")`);
         leaf = dot[1];
         if ((ns.fields || []).some((f) => f.name === leaf)) fail(where, `is also a plain value of "${ns.name}"`);
       } else if (!IDENT.test(r.name || '')) fail(where, 'needs a lower-case name');
@@ -155,7 +155,7 @@ function load(root) {
       const key = `${place} ${leaf}`;
       if (seen.has(key)) fail(where, `is already declared in ${seen.get(key)}`);
       seen.set(key, m.file);
-      rows.push(Object.assign({}, r, { module: m.module, ns: r.form === 'hook' ? 'on' : ns && ns.name, leaf, returns: r.returns || [] }));
+      rows.push(Object.assign({}, r, { module: m.module, part: m.part, file: m.file, ns: r.form === 'hook' ? 'on' : ns && ns.name, leaf, returns: r.returns || [] }));
     }
   }
   for (const r of rows.filter((x) => x.form === 'method'))
@@ -164,25 +164,61 @@ function load(root) {
         fail(`${r.module}.json: method "${r.name}"`, `is on "${r.on}" and on its ancestor "${up}" (${seen.get(`method ${up} ${r.name}`)}); a handle would have two`);
   for (const ns of namespaces.filter((n) => n.global))
     if (seen.has(`global ${ns.name}`)) fail(`${ns.module}.json: namespace "${ns.name}"`, 'is also a global function');
-  for (const m of modules) checkSource(root, m, rows.filter((r) => r.module === m.module && r.c !== undefined).map((r) => r.c));
+  for (const m of modules) checkSource(root, m, rows.filter((r) => r.file === m.file && r.c !== undefined).map((r) => r.c));
   return { schema, kinds, modules, namespaces, rows, ancestors };
 }
 
-// A module's C file against its rows, both ways: each row's function is defined there (the compiler says so too,
+// The part files: src/sdk/api/<module>/<part>.json, modules and parts in name order. A part's module and name come
+// from where it sits; its stem names its C, its generated header and its table (script_api_<stem>.c, k_api_<stem>).
+// "source" lets a core part name the runtime or route file under src/backend/script/ that implements it.
+const API_SUBDIRS = ['kinds'];   // directories of src/sdk/api that hold no module
+function readParts(root) {
+  const dir = path.join(root, 'src', 'sdk', 'api');
+  const script = path.join('src', 'backend', 'script');
+  const out = [];
+  for (const module of fs.readdirSync(dir).sort()) {
+    const mdir = path.join(dir, module);
+    if (!fs.statSync(mdir).isDirectory() || API_SUBDIRS.includes(module)) continue;
+    if (!IDENT.test(module)) fail(`src/sdk/api/${module}`, 'a module directory has a lower-case name');
+    const parts = fs.readdirSync(mdir).filter((f) => f.endsWith('.json')).sort();
+    if (!parts.length) fail(`src/sdk/api/${module}`, 'holds no part file');
+    for (const f of parts) {
+      const part = f.slice(0, -5), file = `${module}/${f}`;
+      if (!IDENT.test(part)) fail(file, 'a part file has a lower-case name');
+      const m = Object.assign(readJson(path.join(mdir, f)), { file, module, part });
+      for (const key of Object.keys(m)) if (!['source', 'doc', 'namespaces', 'api', 'file', 'module', 'part'].includes(key))
+        fail(file, `has the unknown field "${key}"`);
+      m.stem = module === part ? module : `${module}_${part}`;
+      if (m.source !== undefined) {
+        if (module !== 'core') fail(file, 'only a core part names its "source"; the C of this part is ' +
+          `src/backend/script/api/${module}/script_api_${m.stem}.c`);
+        if (typeof m.source !== 'string' || !/^[a-z_][a-z0-9_]*\.c$/.test(m.source))
+          fail(file, `"source" names a C file directly under src/backend/script, got "${m.source}"`);
+        m.c = path.join(script, m.source);
+      } else m.c = path.join(script, 'api', module, `script_api_${m.stem}.c`);
+      if (!fs.existsSync(path.join(root, m.c))) fail(file, `its C file ${m.c.split(path.sep).join('/')} does not exist`);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+// A part's C file against its rows, both ways: each row's function is defined there (the compiler says so too,
 // less plainly), and each function written as a script call (static int l_<name>(lua_State *)) has a row. The
 // compiler cannot give the second: MSVC reports an unused static function in C++ only.
 function checkSource(root, m, named) {
-  const src = fs.readFileSync(path.join(root, 'src', 'backend', 'script', m.source), 'utf8');
-  if (!src.includes(`#include "script_api_${m.module}.gen.h"`))
-    fail(m.source, `does not include "script_api_${m.module}.gen.h", its rows from ${m.file}`);
-  if (!src.includes(`sh_script_api_add_rows(k_api_${m.module},`))
-    fail(m.source, `never adds its rows: call sh_script_api_add_rows(k_api_${m.module}, K_API_${m.module.toUpperCase()}_COUNT)`);
+  const src = fs.readFileSync(path.join(root, m.c), 'utf8');
+  const cname = path.basename(m.c);
+  if (!src.includes(`#include "script_api_${m.stem}.gen.h"`))
+    fail(cname, `does not include "script_api_${m.stem}.gen.h", its rows from ${m.file}`);
+  if (!src.includes(`sh_script_api_add_rows(k_api_${m.stem},`))
+    fail(cname, `never adds its rows: call sh_script_api_add_rows(k_api_${m.stem}, K_API_${m.stem.toUpperCase()}_COUNT)`);
   for (const c of new Set(named))
     if (!new RegExp(`\\bint\\s+${c}\\s*\\(\\s*lua_State\\s*\\*\\s*\\w+\\s*\\)\\s*\\{`).test(src))
-      fail(m.file, `names the C function "${c}", which ${m.source} does not define`);
+      fail(m.file, `names the C function "${c}", which ${cname} does not define`);
   for (const x of src.matchAll(/^static\s+int\s+(l_\w+)\s*\(\s*lua_State\s*\*\s*\w+\s*\)(?!\s*;)/gm))
     if (!named.includes(x[1]))
-      fail(m.source, `defines the script call "${x[1]}", which no row of ${m.file} names; add its row, or name it without the l_ prefix when scripts do not call it`);
+      fail(cname, `defines the script call "${x[1]}", which no row of ${m.file} names; add its row, or name it without the l_ prefix when scripts do not call it`);
 }
 
 function checkDoc(where, doc) {
@@ -202,7 +238,7 @@ function genTableH(t) {
     `enum ${name} {\n${list.map((x) => `    ${prefix}${upper(x)},`).join('\n')}\n    ${count}\n};\n`;
   const engine = t.rows.filter((r) => r.form === 'hook' && r.bus === 'engine');
   const entity = t.rows.filter((r) => r.form === 'hook' && r.bus === 'entity');
-  return `/* script_api_table.gen.h -- ${GEN('src/sdk/api/*.json')}
+  return `/* script_api_table.gen.h -- ${GEN('src/sdk/api/<module>/*.json')}
  * The script API table's handle kinds, namespaces, hooks and vocabularies (script_runtime.h includes it). */
 #ifndef SH_SCRIPT_API_TABLE_GEN_H
 #define SH_SCRIPT_API_TABLE_GEN_H
@@ -263,7 +299,7 @@ function genTableC(t) {
   const hook = (r) => `    { ${cstr(r.name)}, SH_API_COMPOSE_${upper(r.compose)}, SH_API_REALM_${upper(r.realm)} },`;
   const engine = t.rows.filter((r) => r.form === 'hook' && r.bus === 'engine');
   const entity = t.rows.filter((r) => r.form === 'hook' && r.bus === 'entity');
-  return `/* script_api_table.gen.c -- ${GEN('src/sdk/api/*.json')} */
+  return `/* script_api_table.gen.c -- ${GEN('src/sdk/api/<module>/*.json')} */
 #include "script_api_table.gen.h"
 #include <stddef.h>
 
@@ -290,7 +326,7 @@ const char *const SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT] = {
 }
 
 function genModuleH(t, m) {
-  const rows = t.rows.filter((r) => r.module === m.module && r.c !== undefined);
+  const rows = t.rows.filter((r) => r.file === m.file && r.c !== undefined);
   const line = (r) => {
     const form = r.form === 'global' ? 'SH_SCRIPT_API_GLOBAL' : r.form === 'method' ? 'SH_SCRIPT_API_METHOD' : 'SH_SCRIPT_API_FIELD';
     const where = r.form === 'method' ? 'SH_API_KIND_' + upper(r.on) : r.form === 'global' ? '0' : 'SH_API_NS_' + upper(r.ns);
@@ -298,12 +334,12 @@ function genModuleH(t, m) {
     return `    { ${cstr(r.leaf)}, ${r.c}, ${form}, ${where}, SH_API_REALM_${upper(r.realm)}, ` +
            `SH_API_TEARDOWN_${upper(r.teardown)}, ${r.since}, ${r.upvalue === undefined ? 'SH_API_NO_UPVALUE' : r.upvalue}, ${clientCallable} },`;
   };
-  return `/* script_api_${m.module}.gen.h -- ${GEN(`src/sdk/api/${m.file}`)}
- * The rows of ${m.source}, which includes this above its register function. */
-static const sh_script_api_row k_api_${m.module}[] = {
+  return `/* script_api_${m.stem}.gen.h -- ${GEN(`src/sdk/api/${m.file}`)}
+ * The rows of ${path.basename(m.c)}, which includes this above its register function. */
+static const sh_script_api_row k_api_${m.stem}[] = {
 ${rows.map(line).join('\n')}
 };
-#define K_API_${upper(m.module)}_COUNT (sizeof k_api_${m.module} / sizeof k_api_${m.module}[0])
+#define K_API_${upper(m.stem)}_COUNT (sizeof k_api_${m.stem} / sizeof k_api_${m.stem}[0])
 `;
 }
 
@@ -362,9 +398,9 @@ function genDocs(t) {
   for (const x of t.schema.compose) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
   md += '\n';
   for (const m of t.modules) {
-    const rows = t.rows.filter((r) => r.module === m.module);
-    md += `### ${m.module}\n\n${m.doc}\n\n`;
-    for (const ns of t.namespaces.filter((n) => n.module === m.module)) {
+    const rows = t.rows.filter((r) => r.file === m.file);
+    md += `### ${m.module}/${m.part}\n\n${m.doc}\n\n`;
+    for (const ns of t.namespaces.filter((n) => n.file === m.file)) {
       md += `\`${ns.name}\`: ${ns.doc}`;
       if (ns.fields && ns.fields.length)
         md += ' It carries ' + ns.fields.map((f) => `\`${ns.name}.${f.name}\` (${f.type}${f.doc ? ': ' + f.doc.replace(/\.$/, '') : ''})`).join(', ') + '.';
@@ -402,7 +438,7 @@ function genStubs(t) {
     params(r.args); returns(r.returns);
     L.push(`function ${head}(${r.args.map((a) => a.name).join(', ')}) end`, '');
   };
-  L.push('---@meta snapmap-plus', `-- ${GEN('src/sdk/api/*.json')}`,
+  L.push('---@meta snapmap-plus', `-- ${GEN('src/sdk/api/<module>/*.json')}`,
          '-- The Snapmap+ script API for the Lua language server: point its workspace.library at this folder.', '');
   for (const x of t.schema.types.filter((y) => y.shape)) {
     if (/^\{/.test(x.shape)) {
@@ -444,7 +480,7 @@ function genStubs(t) {
 
 function genMerged(t) {
   const row = (r) => {
-    const o = { name: r.name, form: r.form, module: r.module };
+    const o = { name: r.name, form: r.form, module: r.module, part: r.part };
     for (const k of ['on', 'bus', 'compose', 'args', 'returns', 'handler', 'realm', 'client_callable', 'teardown', 'since', 'doc']) if (r[k] !== undefined) o[k] = r[k];
     o.signature = signature(t, r);
     return o;
@@ -476,7 +512,7 @@ function formatModule(m) {
     flush();
     return `    {\n${out.join(',\n')}\n    }`;
   };
-  let s = `{\n  "module": ${JSON.stringify(m.module)},\n  "source": ${JSON.stringify(m.source)},\n  "doc": ${JSON.stringify(m.doc)},\n`;
+  let s = `{\n${m.source !== undefined ? `  "source": ${JSON.stringify(m.source)},\n` : ''}  "doc": ${JSON.stringify(m.doc)},\n`;
   if (m.namespaces && m.namespaces.length) {
     const ns = (n) => {
       const parts = ['name', 'global', 'call', 'lua', 'readonly'].filter((k) => n[k] !== undefined).map((k) => `"${k}": ${JSON.stringify(n[k])}`);
@@ -497,7 +533,7 @@ function outputs(root) {
   const files = new Map();
   files.set(path.join(script, 'script_api_table.gen.h'), genTableH(t));
   files.set(path.join(script, 'script_api_table.gen.c'), genTableC(t));
-  for (const m of t.modules) files.set(path.join(script, `script_api_${m.module}.gen.h`), genModuleH(t, m));
+  for (const m of t.modules) files.set(path.join(path.dirname(m.c), `script_api_${m.stem}.gen.h`), genModuleH(t, m));
   files.set(path.join('src', 'sdk', 'lua', 'types', 'snapmap-plus.d.lua'), genStubs(t) + '\n');
   const docPath = path.join('docs', 'engine-api.md');
   const doc = fs.readFileSync(path.join(root, docPath), 'utf8').replace(/\r\n/g, '\n');
@@ -515,9 +551,15 @@ function stale(root, files) {
     const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : null;
     if (have !== want) bad.push(rel);
   }
-  // A generated module header whose JSON is gone would still compile into the module that includes it.
-  for (const f of fs.readdirSync(script))
-    if (/^script_api_.*\.gen\.[ch]$/.test(f) && !files.has(path.join('src', 'backend', 'script', f))) bad.push(path.join('src', 'backend', 'script', f) + ' (no source row file)');
+  // A generated part header whose JSON is gone would still compile into the C that includes it.
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name), rel = path.relative(root, p);
+      if (e.isDirectory()) walk(p);
+      else if (/^script_api_.*\.gen\.[ch]$/.test(e.name) && !files.has(rel)) bad.push(rel + ' (no source row file)');
+    }
+  };
+  walk(script);
   return bad;
 }
 
@@ -526,15 +568,16 @@ function main(argv) {
   const root = path.resolve(opt('--root') || path.join(__dirname, '..'));
   if (argv.includes('--format')) {
     const dir = path.join(root, 'src', 'sdk', 'api');
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json') && x !== 'schema.json'))
-      fs.writeFileSync(path.join(dir, f), formatModule(readJson(path.join(dir, f))));
+    for (const m of fs.readdirSync(dir).filter((x) => !API_SUBDIRS.includes(x) && fs.statSync(path.join(dir, x)).isDirectory()))
+      for (const f of fs.readdirSync(path.join(dir, m)).filter((x) => x.endsWith('.json')))
+        fs.writeFileSync(path.join(dir, m, f), formatModule(readJson(path.join(dir, m, f))));
     load(root);
-    console.log('formatted src/sdk/api/*.json');
+    console.log('formatted src/sdk/api/<module>/*.json');
     return 0;
   }
   const { t, files, merged } = outputs(root);
   const mergedPath = opt('--merged') ? path.resolve(opt('--merged')) : path.join(root, 'build', 'script_api.json');
-  const count = `${t.rows.length} rows in ${t.modules.length} modules`;
+  const count = `${t.rows.length} rows in ${t.modules.length} parts of ${new Set(t.modules.map((m) => m.module)).size} modules`;
   if (argv.includes('--check')) {
     const bad = stale(root, files);
     if (bad.length) {

@@ -33,7 +33,7 @@
 #include "mp_json.h"
 #include "backend_log.h"
 #include "text.h"
-#include "script/script_node.h"   /* a scripted mod's Script node row (ms_script_node_row) */
+#include "script/api/snapmap/script_node.h"   /* a scripted mod's Script node row (ms_script_node_row) */
 #include "store_lock.h"
 
 /* The mark a game instance leaves on the mods folder it serves from:

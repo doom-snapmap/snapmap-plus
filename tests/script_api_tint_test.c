@@ -1,9 +1,9 @@
-/* script_api_tint_test.c -- the pure half of e:tint and e:glow (src/backend/script/script_api_tint.h): looks, fades,
+/* script_api_tint_test.c -- the pure half of e:tint and e:glow (src/backend/script/api/entity/script_api_tint.h): looks, fades,
  * mid-fade requests and the table's round-robin replacement. Nothing here touches the engine. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include "script/script_api_tint.h"
+#include "script/api/entity/script_api_tint.h"
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)

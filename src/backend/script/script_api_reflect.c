@@ -742,14 +742,14 @@ static int l_enum(lua_State *L)
     return 1;
 }
 
-#include "script_api_reflect.gen.h"
+#include "script_api_core_reflect.gen.h"
 
 void sh_script_api_reflect_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
-    sh_script_api_add_rows(k_api_reflect, K_API_REFLECT_COUNT);
+    sh_script_api_add_rows(k_api_core_reflect, K_API_CORE_REFLECT_COUNT);
     sh_script_api_add_closer(sh_script_reflect_restore);
 }
 
@@ -763,8 +763,8 @@ void sh_script_api_reflect_register(void)
 #define IDSTR_LEN_OFF       0x08u
 #define IDSTR_DATA_OFF      0x10u
 
-int sh_script_node_idstr_assign(void *str, const char *text);   /* script_node.c: the engine's idStr assign */
-void *sh_script_combat_decl(const char *type, const char *name); /* script_api_combat.c: a decl by type and name */
+int sh_script_node_idstr_assign(void *str, const char *text);   /* script_api_snapmap_node.c: the engine's idStr assign */
+void *sh_script_combat_decl(const char *type, const char *name); /* script_api_render_combat.c: a decl by type and name */
 
 static int e_class_size(void *c, const char *type, uint32_t *size) { (void)c; return sh_typeinfo_class(type, size, NULL); }
 static const char *e_class_super(void *c, const char *type)

@@ -1,6 +1,6 @@
-// script_api_table_test.js -- the script API table (src/sdk/api/*.json) and tools/gen_script_api.js. The generated C
-// tables, reference and stubs are checked in, so a row that is not regenerated fails here; and the generator refuses
-// each table it must never accept, shown on a small tree of its own.
+// script_api_table_test.js -- the script API table (src/sdk/api/<module>/<part>.json) and tools/gen_script_api.js. The
+// generated C tables, reference and stubs are checked in, so a row that is not regenerated fails here; and the
+// generator refuses each table it must never accept, shown on a small tree of its own.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
@@ -19,8 +19,9 @@ const row = (over) => Object.assign({
 }, over);
 const ON = { name: 'on', global: true, call: '.', lua: 'On', doc: 'Registers handlers.' };
 
-// A tree the generator can read: the real schema, the given modules, a C file per module that defines the listed
-// functions, and a reference page with the two markers.
+// A tree the generator can read: the real schema, the given modules (one part each, named after the module), a C file
+// per part that defines the listed functions, and a reference page with the two markers. A core part names its C file
+// directly under src/backend/script; any other part's C is src/backend/script/api/<module>/script_api_<module>.c.
 function tree(modules) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-table-'));
   const api = path.join(dir, 'src', 'sdk', 'api');
@@ -31,10 +32,13 @@ function tree(modules) {
   fs.copyFileSync(path.join(root, 'src', 'sdk', 'api', 'schema.json'), path.join(api, 'schema.json'));
   for (const m of modules) {
     const functions = m.functions || [...new Set(m.api.filter((r) => r.c).map((r) => r.c))];
-    fs.writeFileSync(path.join(api, `${m.module}.json`), JSON.stringify({
-      module: m.module, source: `${m.module}.c`, doc: 'A module.', namespaces: m.namespaces || [], api: m.api,
-    }));
-    fs.writeFileSync(path.join(script, `${m.module}.c`),
+    const core = m.module === 'core';
+    fs.mkdirSync(path.join(api, m.module), { recursive: true });
+    fs.writeFileSync(path.join(api, m.module, `${m.module}.json`), JSON.stringify(Object.assign(core ? { source: `${m.module}.c` } : {},
+      { doc: 'A module.', namespaces: m.namespaces || [], api: m.api })));
+    const cdir = core ? script : path.join(script, 'api', m.module);
+    fs.mkdirSync(cdir, { recursive: true });
+    fs.writeFileSync(path.join(cdir, core ? `${m.module}.c` : `script_api_${m.module}.c`),
       functions.map((f) => `static int ${f}(lua_State *L)\n{\n    return 0;\n}\n`).join('\n') +
       `\n#include "script_api_${m.module}.gen.h"\n` +
       (m.unregistered ? '' : `\nvoid ${m.module}_register(void)\n{\n    sh_script_api_add_rows(k_api_${m.module}, K_API_${m.module.toUpperCase()}_COUNT);\n}\n`));
@@ -76,7 +80,7 @@ test('gravity is a player call and a projectile call, each with its own function
 test('a second row with the same form, kind and name is refused', () => {
   refuses(base([row({}), row({ c: 'l_other' })]), /global "thing".*already declared/);
   refuses(base([row({ form: 'method', on: 'player' }), row({ form: 'method', on: 'player', c: 'l_other' })]), /already declared/);
-  refuses([...base([row({})]), { module: 'more', api: [row({ c: 'l_more' })] }], /already declared in core\.json/);
+  refuses([...base([row({})]), { module: 'more', api: [row({ c: 'l_more' })] }], /already declared in core\/core\.json/);
 });
 
 test('the same method on two unrelated kinds is accepted and generated for both', () => {
@@ -127,7 +131,7 @@ test('--check exits 1 on a stale generated file and 0 once it is regenerated', (
     assert.strictEqual(run(['--root', dir, '--check']).status, 1);
     assert.strictEqual(run(['--root', dir]).status, 0);
     assert.strictEqual(run(['--root', dir, '--check']).status, 0);
-    const api = path.join(dir, 'src', 'sdk', 'api', 'core.json');
+    const api = path.join(dir, 'src', 'sdk', 'api', 'core', 'core.json');
     fs.writeFileSync(api, fs.readFileSync(api, 'utf8').replace('Does a thing.', 'Does another thing.'));
     const stale = run(['--root', dir, '--check']);
     assert.strictEqual(stale.status, 1);
@@ -156,7 +160,9 @@ test('client_callable is validated and combat mutators stay host-only', () => {
     /hooks use "realm" directly/);
   const t = gen.load(root);
   const blocked = new Set(['hitscan', 'radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'explode']);
-  for (const r of t.rows.filter((x) => x.module === 'combat' && blocked.has(x.name))) {
+  const mutators = t.rows.filter((x) => x.form !== 'hook' && blocked.has(x.name));
+  assert.ok(mutators.length >= blocked.size, 'every combat mutator is still in the table');
+  for (const r of mutators) {
     assert.strictEqual(r.realm, 'server', `${r.form} ${r.name} must be server realm`);
     assert.notStrictEqual(r.client_callable, true, `${r.form} ${r.name} must not be client_callable`);
   }

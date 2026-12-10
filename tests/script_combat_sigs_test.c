@@ -1,5 +1,5 @@
 /* script_combat_sigs_test.c -- the engine sites of the mod-script combat calls and of the damage, pain and projectile
- * hooks (script_combat_sigs.c, script_api_combat.c, script_hooks.c), checked on each build 13954591 executable given
+ * hooks (script_combat_sigs.c, script_api_render_combat.c, script_hooks.c), checked on each build 13954591 executable given
  * on the command line. Every private signature resolves to one match at its recorded RVA, each detour window is whole
  * position-independent instructions, and the call graph holds (idAI2::Damage -> Damage_Apply -> the OnDamage
  * dispatcher, SetPainReaction writes ai +0x5060, idProjectile's vtable holds Explode at +0xAA0). The FX manager's stop
@@ -13,7 +13,7 @@
 #include "signatures.h"
 #include "host_image.h"
 #include "x64_len.h"
-#include "script/script_api_combat.h"
+#include "script/api/render/script_api_combat.h"
 #include "script/script_fsm.h"
 
 extern const sig_entry SH_SCRIPT_FSM_SIGNATURE;

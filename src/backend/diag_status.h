@@ -18,7 +18,7 @@ int sh_diag_status(char *out, int cap);
 char *sh_diag_status_build(void);
 
 /* Notes from mod scripts for the daemon's entity inspector: a script asks noting() and hands lines to
- * note(text) (script_api_world.c). sh_diag_note_listening (data, ordinal 302) is set non-zero by a
+ * note(text) (script_api_physics_world.c). sh_diag_note_listening (data, ordinal 302) is set non-zero by a
  * listener; sh_diag_note (ordinal 301, game thread) only counts, and the listener hooks its entry to read
  * mod (the mod's salt), text (NUL-terminated) and len. */
 extern volatile long sh_diag_note_listening;
