@@ -36,3 +36,4 @@ static const sh_script_api_row k_api_entity[] = {
     { "remove", env_area_remove, SH_SCRIPT_API_FIELD, SH_API_NS_ENV_AREA, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_ENTITY_COUNT (sizeof k_api_entity / sizeof k_api_entity[0])
+#define K_API_ENTITY_PART  SH_API_PART_ENTITY

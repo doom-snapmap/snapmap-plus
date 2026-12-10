@@ -10,3 +10,4 @@ static const sh_script_api_row k_api_snapmap[] = {
     { "timeline_elapsed", l_tl_elapsed, SH_SCRIPT_API_METHOD, SH_API_KIND_TIMELINE, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_SNAPMAP_COUNT (sizeof k_api_snapmap / sizeof k_api_snapmap[0])
+#define K_API_SNAPMAP_PART  SH_API_PART_SNAPMAP

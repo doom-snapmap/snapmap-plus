@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "player", "parent": "entity", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
+      "doc": "A player." }
+  ]
+}

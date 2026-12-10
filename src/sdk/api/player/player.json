@@ -25,6 +25,7 @@
         { "type": "boolean", "doc": "True when the impulse was applied." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
       "doc": "Pushes the player with a one-off impulse, changing its velocity."
     },
     {
@@ -36,6 +37,7 @@
         { "type": "boolean", "doc": "True when the gravity was changed." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["physics.idPhysics.SetGravity"],
       "doc": "Sets the player's gravity, as a scale factor or as a vector."
     },
     {
@@ -45,6 +47,7 @@
         { "type": "number", "doc": "0 dry to 1 submerged; 0 when it cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["physics.idPhysics.GetWaterLevel"],
       "doc": "Returns how deep the player is in water."
     },
     {
@@ -56,6 +59,7 @@
         { "type": "boolean", "doc": "True when the level was set." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["physics.idPhysics.SetWaterLevel"],
       "doc": "Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives."
     },
     {
@@ -94,6 +98,7 @@
         { "type": "boolean" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["physics.idPhysics.HasGroundContacts", "player.idPlayer.isPlayerOnGround"],
       "doc": "Returns true while the player is standing on the ground."
     },
     {
@@ -103,6 +108,7 @@
         { "type": "angles|nil", "doc": "The view angles in degrees; nil when they cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["player.idPlayer.getViewAngles"],
       "doc": "Returns the direction the player is looking, in degrees."
     },
     {
@@ -116,6 +122,7 @@
         { "type": "boolean", "doc": "True when the game took the angles." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["player.idPlayer.setViewAngles"],
       "doc": "Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event."
     },
     {
@@ -125,6 +132,7 @@
         { "type": "table|nil", "doc": "{ pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_kick"],
       "doc": "Returns the player's active native weapon kick offsets."
     },
     {
@@ -139,6 +147,7 @@
         { "type": "boolean", "doc": "True when the weapon kick offset was accepted." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_kick"],
       "doc": "Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim."
     },
     {
@@ -151,6 +160,7 @@
         { "type": "number", "name": "scale", "doc": "The gravity scale; returned only when the vector is." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["physics.idPhysics.GetGravity"],
       "doc": "Reads the player's gravity vector and scale, or sets it when given an argument."
     },
     {
@@ -163,6 +173,7 @@
         { "type": "boolean", "doc": "True when native third-person clip playback started." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["anim.idAnimStack.play", "anim.idPlayer.third_person_body"],
       "doc": "Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision."
     },
     {
@@ -174,6 +185,7 @@
         { "type": "boolean", "doc": "True when scripted third-person clip playback was stopped." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["anim.idPlayer.third_person_body"],
       "doc": "Stops scripted third-person body clip playback on the player and restores normal locomotion state."
     },
     {
@@ -183,6 +195,7 @@
         { "type": "table|nil", "doc": "A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["anim.idPlayer.third_person_body"],
       "doc": "Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player."
     },
     {
@@ -214,6 +227,7 @@
         { "type": "boolean", "doc": "True when any of the button's bits is held." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["net.idUserCmdMgr.usercmd", "player.idPlayer.getUserButtons", "snapmap.system.input", "weapon.idPlayer.trigger_input"],
       "doc": "Returns true when the button is held in this frame's input."
     },
     {
@@ -225,6 +239,7 @@
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from up to down on this frame." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["net.idUserCmdMgr.usercmd", "snapmap.system.input", "weapon.idPlayer.trigger_input"],
       "doc": "Returns true on the rising edge when the button is newly pressed this frame."
     },
     {
@@ -236,6 +251,7 @@
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from down to up on this frame." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.trigger_input"],
       "doc": "Returns true on the falling edge when the button is released this frame."
     },
     {
@@ -245,6 +261,7 @@
       ],
       "returns": [],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["net.idUserCmdMgr.usercmd", "weapon.idPlayer.trigger_input", "weapon.idWeapon.SetZoomed", "weapon.idWeapon.PullTriggerForFireMode_Impl", "weapon.idWeapon.PullTriggerForFireMode", "weapon.idWeapon.PullTrigger", "weapon.idWeapon.PullAltTrigger"],
       "doc": "Presses the button in this frame's input."
     },
     {
@@ -253,7 +270,7 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1, "until": 2, "replaced_by": "cmd.set_button",
       "doc": "Presses the button in this frame's input; the short name of cmd:set_button."
     },
     {
@@ -263,6 +280,7 @@
       ],
       "returns": [],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.trigger_input", "weapon.idWeapon.ReleaseAltTriggerForFireMode", "weapon.idWeapon.ReleaseAltTrigger", "weapon.idWeapon.ReleaseTriggerForFireMode_Impl", "weapon.idWeapon.ReleaseTriggerForFireMode", "weapon.idWeapon.ReleaseTrigger"],
       "doc": "Releases the button in this frame's input."
     },
     {
@@ -271,7 +289,7 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1, "until": 2, "replaced_by": "cmd.clear_button",
       "doc": "Releases the button in this frame's input; the short name of cmd:clear_button."
     },
     {
@@ -304,6 +322,7 @@
         "returns": []
       },
       "compose": "filter", "realm": "shared", "teardown": "hooks", "since": 1,
+      "covers": ["net.idUserCmdMgr.usercmd", "snapmap.system.input"],
       "doc": "Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it."
     },
     {

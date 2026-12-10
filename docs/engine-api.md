@@ -59,8 +59,8 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | Kind | Written as | Engine class | What it is |
 |---|---|---|---|
 | `entity` | `e` | `idEntity` | Any entity of the map. Every other handle kind is an entity too and has all of its calls. |
-| `player` | `ply` | `idPlayer` | A player. |
 | `ai` | `ai` | `idAI2` | A demon or any other AI actor. |
+| `player` | `ply` | `idPlayer` | A player. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 
@@ -74,7 +74,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 
 ### What a call leaves behind
 
-The end of a map must undo every class, and the leak gate tests each one.
+The end of a map must undo every class. A leak gate that tests each class a row declares is planned, once the runtime keeps one teardown journal; today the leak gate checks a fixed list of effects.
 
 | Class | Meaning |
 |---|---|
@@ -89,6 +89,7 @@ The end of a map must undo every class, and the leak gate tests each one.
 | `hooks` | Registers a function the game calls back. |
 | `environment` | Changes the map's lighting environment. |
 | `net` | Sends to or registers with another machine. |
+| `command` | Registers a console command under the mod's name; the name lasts for the process and answers that its mod is not in the map once the map ends. |
 
 ### How hooks combine
 
@@ -504,9 +505,9 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `cmd:pressed(button)` | `boolean` | server | none | Returns true on the rising edge when the button is newly pressed this frame. |
 | `cmd:released(button)` | `boolean` | server | none | Returns true on the falling edge when the button is released this frame. |
 | `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
-| `cmd:set(button)` |  | server | none | Presses the button in this frame's input; the short name of cmd:set_button. |
+| `cmd:set(button)` |  | server | none | Api 1 only; api 2 calls `cmd.set_button` instead. Presses the button in this frame's input; the short name of cmd:set_button. |
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
-| `cmd:clear(button)` |  | server | none | Releases the button in this frame's input; the short name of cmd:clear_button. |
+| `cmd:clear(button)` |  | server | none | Api 1 only; api 2 calls `cmd.clear_button` instead. Releases the button in this frame's input; the short name of cmd:clear_button. |
 | `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
 | `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
 
@@ -523,19 +524,19 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 |---|---|---|---|---|
 | `hitscan(from, direction, damage [, range [, attacker]])` | `table\|nil` | server | none | Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended. |
 | `radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
-| `damage(target, damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to one entity, credited to the attacker. |
-| `damage_hit(target, options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl. |
+| `damage(target, damage [, attacker [, from]])` | `boolean` | server | none | Api 1 only; api 2 calls `entity:damage` instead. Deals damage from a damage decl to one entity, credited to the attacker. |
+| `damage_hit(target, options)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:damage_hit` instead. Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl. |
 | `explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
 | `play_effect(target, where [, direction_or_joint [, options]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. |
 | `move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
 | `stop_effect(target [, condition])` | `boolean` | server | entity | Stops an effect condition on an entity, or removes an effect entity spawned at a position. |
-| `start_fx(target, condition)` | `boolean` | server | none | Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer). |
-| `stop_fx(target, condition)` | `boolean` | server | none | Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer). |
+| `start_fx(target, condition)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:start_fx` instead. Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer). |
+| `stop_fx(target, condition)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:stop_fx` instead. Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer). |
 | `draw_beam(ribbon, points [, color])` | `boolean` | client | hud | Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead. |
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
 | `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
-| `emp_stun(target [, enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity. |
-| `set_burn(target [, enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity. |
+| `emp_stun(target [, enable [, options]])` | `boolean` | server | none | Api 1 only; api 2 calls `entity:emp_stun` instead. Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity. |
+| `set_burn(target [, enable [, options]])` | `boolean` | server | entity | Api 1 only; api 2 calls `entity:set_burn` instead. Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity. |
 | `project_decal(material, position, normal [, options])` | `integer\|boolean\|nil` | client | entity | Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end. |
 | `remove_decal(handle)` | `boolean` | client | none | Removes a projected world decal by handle. |
 | `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
@@ -624,13 +625,13 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 | `hud.circle(cx, cy, radius [, color [, filled [, thickness [, segments]]]])` |  | client | hud | Draws a filled or stroked 2D circle tessellated into GUI triangles. |
 | `hud.arc(cx, cy, radius, start_deg, end_deg [, thickness [, color [, segments]]])` |  | client | hud | Draws a circular arc or wedge tessellated into GUI triangles. |
 | `hud.text(x, y, text [, color [, scale [, proportional]]])` |  | client | hud | Writes text on the view. |
-| `hud.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
-| `hud.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
-| `hud.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
-| `hud.hide_widget(name [, hidden])` | `boolean` | client | hud | Hides or restores one named stock HUD widget until map end. |
-| `hud.stock_mask()` | `integer, integer, integer, integer` | client | none | Returns the active stock HUD hide and show bitmasks. |
-| `hud.set_cursor(enabled)` |  | client | hud | Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
-| `hud.cursor()` | `number, number, boolean` | client | none | Reads the live Play-mode software cursor position and active flag. |
+| `hud.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Api 1 only; api 2 calls `ui.measure_text` instead. Measures the rendered width and height of a string in HUD pixels. |
+| `hud.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Api 1 only; api 2 calls `ui.world_to_screen` instead. Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
+| `hud.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Api 1 only; api 2 calls `ui.set_stock_mask` instead. Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
+| `hud.hide_widget(name [, hidden])` | `boolean` | client | hud | Api 1 only; api 2 calls `ui.hide_widget` instead. Hides or restores one named stock HUD widget until map end. |
+| `hud.stock_mask()` | `integer, integer, integer, integer` | client | none | Api 1 only; api 2 calls `ui.stock_mask` instead. Returns the active stock HUD hide and show bitmasks. |
+| `hud.set_cursor(enabled)` |  | client | hud | Api 1 only; api 2 calls `ui.set_cursor` instead. Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
+| `hud.cursor()` | `number, number, boolean` | client | none | Api 1 only; api 2 calls `ui.cursor` instead. Reads the live Play-mode software cursor position and active flag. |
 | `ui.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
 | `ui.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
 | `ui.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |

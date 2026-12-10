@@ -16,6 +16,15 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $obj  = Join-Path $here "obj"
 New-Item -ItemType Directory -Force $obj | Out-Null
+# One run per checkout: every run writes tests\obj and build\obj\tests under the same names, so a second run stops
+# here before it changes anything. The handle is the lock, not the file: the OS releases it when this process ends,
+# however it ends, so the file never needs deleting.
+try {
+    $outputLock = [IO.File]::Open((Join-Path $obj '.output.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch [System.IO.IOException] {
+    Write-Host "[FAIL] another tests\run-tests.ps1 is running in this checkout (it holds $obj\.output.lock); wait for it to finish, then run again"
+    exit 1
+}
 
 $oldTmp = $env:TMP
 $oldTemp = $env:TEMP
@@ -198,6 +207,8 @@ $tests = @(
     @{ name = "sdk_archetypes_test"; src = 'sdk_archetypes_test.c ..\src\backend\sdk.c ..\src\backend\sdk_archetypes.c ..\src\backend\sdk_logic_node.c ..\src\backend\sdk_weapon.c ..\src\backend\sdkparse.c ..\src\backend\sdkvalues.c ..\src\backend\modeffect.c ..\src\backend\modenv.c ..\src\backend\modwound.c ..\src\backend\modenemy.c ..\src\backend\modlook.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; defs = '/DSH_SDK_FIXTURE'; arg = "" }
     @{ name = "sdk_weapon_test"; src = 'sdk_weapon_test.c ..\src\backend\sdk.c ..\src\backend\sdk_archetypes.c ..\src\backend\sdk_logic_node.c ..\src\backend\sdk_weapon.c ..\src\backend\sdkparse.c ..\src\backend\sdkvalues.c ..\src\backend\modeffect.c ..\src\backend\modenv.c ..\src\backend\modwound.c ..\src\backend\modenemy.c ..\src\backend\modlook.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; defs = '/DSH_SDK_FIXTURE'; arg = "" }
     @{ name = "modlook_test"; src = 'modlook_test.c ..\src\backend\modlook.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; arg = @(("fixtures=" + (Join-Path $here 'fixtures\modprog'))) }
+    # The Lua host the SDK library tests (tests\sdk\test_*.lua) run on, built from the Lua the product ships.
+    @{ name = "sdk_lua_host"; buildOnly = $true; out = 'sdk_lua_host\lua54.exe'; src = 'sdk\lua_host.c ..\src\third_party\lua\lapi.c ..\src\third_party\lua\lauxlib.c ..\src\third_party\lua\lbaselib.c ..\src\third_party\lua\lcode.c ..\src\third_party\lua\lcorolib.c ..\src\third_party\lua\lctype.c ..\src\third_party\lua\ldebug.c ..\src\third_party\lua\ldo.c ..\src\third_party\lua\ldump.c ..\src\third_party\lua\lfunc.c ..\src\third_party\lua\lgc.c ..\src\third_party\lua\llex.c ..\src\third_party\lua\lmathlib.c ..\src\third_party\lua\lmem.c ..\src\third_party\lua\lobject.c ..\src\third_party\lua\lopcodes.c ..\src\third_party\lua\lparser.c ..\src\third_party\lua\lstate.c ..\src\third_party\lua\lstring.c ..\src\third_party\lua\lstrlib.c ..\src\third_party\lua\ltable.c ..\src\third_party\lua\ltablib.c ..\src\third_party\lua\ltm.c ..\src\third_party\lua\lundump.c ..\src\third_party\lua\lutf8lib.c ..\src\third_party\lua\lvm.c ..\src\third_party\lua\lzio.c'; arg = "" }
     @{ name = "sdk_cli"; buildOnly = $true; src = 'sdk_cli.c ..\src\backend\sdk.c ..\src\backend\sdk_archetypes.c ..\src\backend\sdk_logic_node.c ..\src\backend\sdkparse.c ..\src\backend\sdkvalues.c ..\src\backend\modeffect.c ..\src\backend\modenv.c ..\src\backend\modwound.c ..\src\backend\modenemy.c ..\src\backend\modlook.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; arg = "" }
     @{ name = "look_cli"; buildOnly = $true; src = 'look_cli.c ..\src\backend\modlook.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; arg = "" }
     @{ name = "modauthor_test"; src = 'modauthor_test.c ..\src\backend\modauthor.c'; arg = "" }
@@ -512,7 +523,7 @@ foreach ($test in $tests) {
         if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
     }
     # The runtime registers what the script API table generates (tools\gen_script_api.js).
-    if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c' }
+    if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c ..\src\backend\script\script_api_policy.gen.c' }
 }
 
 if ($Skip.Count) {
@@ -638,6 +649,12 @@ foreach ($t in @($tests | Where-Object { -not $_.skip -and -not $_.buildOnly }))
     $argText = (@($t.arg) | Where-Object { $_ } | ForEach-Object { '"' + $_ + '"' }) -join " "
     $runJobs += @{ dir = $cwd; cmd = "`"$exe`" $argText"; log = (Join-Path $obj ($t.name + ".run.log")); name = $t.name; serial = $t.serial }
 }
+# The SDK library tests run as native suites on that host, from the caller's directory.
+if (@($tests | Where-Object { $_.name -eq 'sdk_lua_host' -and -not $_.skip }).Count) {
+    foreach ($lt in @(Get-ChildItem (Join-Path $here 'sdk') -Filter 'test_*.lua' | Sort-Object Name)) {
+        $runJobs += @{ dir = $cwd; cmd = "`"$(Join-Path $obj 'sdk_lua_host\lua54.exe')`" `"$($lt.FullName)`""; log = (Join-Path $obj ("sdk_" + $lt.Name + ".run.log")); name = "sdk\$($lt.Name)" }
+    }
+}
 $nativeCount = $runJobs.Count
 $jsTests = @("script_api_table_test.js", "author_example_test.js", "package_sdk_test.js", "decl_overlay_test.js", "decl_index_order_test.js", "decl_enum_values_test.js", "decl_language_test.js", "typed_inspector_test.js", "ui_assets_test.js", "asset_browser_test.js", "asset_stage_material_test.js", "asset_stage_model_test.js", "asset_stage_audio_test.js", "asset_stage_fx_test.js", "asset_stage_env_test.js", "asset_stage_media_test.js", "asset_stage_gameplay_test.js", "asset_export_test.js", "entity_list_test.js", "prefab_transform_test.js", "prefab_viewport_contract_test.js", "window_chrome_contract_test.js", "feedback_channel_test.js", "feedback_renderer_test.js", "feedback_game_test.js", "issues_retest_test.js", "worker_body_test.js", "rawmap_menu_test.js", "delete_result_test.js", "prefab_tree_test.js", "tree_drag_test.js", "timeline_tree_test.js", "timeline_eventcall_test.js", "timeline_canvas_test.js", "prefab_budget_test.js", "mods_tab_test.js", "mods_workshop_test.js", "mods_inmap_test.js", "publishing_key_test.js", "settings_modal_test.js", "prefab_mods_test.js", "prefab_details_test.js", "prefab_rename_test.js", "timeline_target_test.js", "page_keys_test.js", "page_messages_test.js", "multilayer_gen_test.js", "programs_rp_test.js", "script_sdk_lua_test.js", "player_words_test.js")
 $node = Get-Command node -ErrorAction SilentlyContinue
@@ -681,6 +698,7 @@ for ($i = $nativeCount; $i -lt $runJobs.Count; $i++) {
 if ($jsFail -gt 0) { Write-Host "$jsFail JavaScript test(s) FAILED" } else { Write-Host "all JavaScript tests passed ($($jsTests.Count))" }
 if ($fail -gt 0 -or $jsFail -gt 0) { exit 1 }
 } finally {
+    $outputLock.Dispose()
     $env:TMP = $oldTmp
     $env:TEMP = $oldTemp
     if ([IO.Directory]::Exists($scratch)) {

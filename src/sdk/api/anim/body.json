@@ -10,6 +10,7 @@
         { "type": "entity|nil", "name": "sync", "doc": "the sync entity" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot319_LastSyncInstigator", "ai.idAI2.slot320_LastSyncInstigatorConst", "anim.idSyncEntity.syncStart"],
       "doc": "Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill."
     },
     {
@@ -20,6 +21,7 @@
         { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Lists the gore nodes where a demon has an open or pending wound."
     },
     {
@@ -33,6 +35,7 @@
         { "type": "string|nil", "name": "why", "doc": "the reason when the first value is false" }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "covers": ["physics.idAFConstraint.GetCenter"],
       "doc": "Removes one named constraint from an entity's ragdoll so the body comes apart there."
     },
     {

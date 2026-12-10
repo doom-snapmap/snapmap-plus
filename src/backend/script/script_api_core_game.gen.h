@@ -16,3 +16,4 @@ static const sh_script_api_row k_api_core_game[] = {
     { "type", d_type, SH_SCRIPT_API_FIELD, SH_API_NS_DECL, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_CORE_GAME_COUNT (sizeof k_api_core_game / sizeof k_api_core_game[0])
+#define K_API_CORE_GAME_PART  SH_API_PART_CORE_GAME

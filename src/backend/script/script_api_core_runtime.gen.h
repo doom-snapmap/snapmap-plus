@@ -14,3 +14,4 @@ static const sh_script_api_row k_api_core_runtime[] = {
     { "state", fsm_register, SH_SCRIPT_API_FIELD, SH_API_NS_FSM, SH_API_REALM_SERVER, SH_API_TEARDOWN_HOOKS, 1, 3, 0 },
 };
 #define K_API_CORE_RUNTIME_COUNT (sizeof k_api_core_runtime / sizeof k_api_core_runtime[0])
+#define K_API_CORE_RUNTIME_PART  SH_API_PART_CORE_RUNTIME

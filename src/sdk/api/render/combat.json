@@ -27,6 +27,7 @@
         { "type": "boolean", "name": "ok", "doc": "false when the damage could not be queued" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["weapon.idGameLocal.RadiusDamage"],
       "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker."
     },
     {
@@ -40,7 +41,7 @@
       "returns": [
         { "type": "boolean", "name": "landed", "doc": "true when the target's health fell (or, for an entity without health, when the damage ran)" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "teardown": "none", "since": 1, "until": 2, "replaced_by": "entity:damage",
       "doc": "Deals damage from a damage decl to one entity, credited to the attacker."
     },
     {
@@ -52,7 +53,7 @@
       "returns": [
         { "type": "boolean", "name": "landed", "doc": "true when the target's health fell (or, for an entity without health, when the damage ran)" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "teardown": "none", "since": 1, "until": 2, "replaced_by": "entity:damage_hit",
       "doc": "Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl."
     },
     {
@@ -67,6 +68,7 @@
         { "type": "entity|nil", "name": "effect", "doc": "the spawned effect entity, or nil when no effect was given or it could not be made" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idGameLocal.RadiusDamage"],
       "doc": "Deals area damage at a point and optionally spawns an effect entity there."
     },
     {
@@ -81,6 +83,7 @@
         { "type": "boolean|entity|nil", "name": "result", "doc": "boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["ai.idAI2.slot119_StartFXAtPoint", "entity.idEntity.slot062_StartFXAtOrigin", "entity.idEntity.slot063_StartFXAt", "entity.idEntity.slot071_PlayImpactEffect", "entity.idEntity.slot072_PlayImpactEffectAt", "net.system.networked_fx", "render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.CameraShake", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderWorldLocal.AddRenderLight", "render.message.idClientGameMsg_TriggerFX", "render.message.idClientGameMsg_TriggerLocalFX", "render.snapmap.idSnapMapAction_Camera_Shake", "render.snapmap.idSnapMapAction_PlayerCamera_Shake", "render.snapmap.idSnapMapGameEntity_Spawner_Fx", "render.system.dynamic_light", "render.system.screen_overlay"],
       "doc": "Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity."
     },
     {
@@ -117,7 +120,7 @@
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "teardown": "none", "since": 1, "until": 2, "replaced_by": "entity:start_fx",
       "doc": "Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer)."
     },
     {
@@ -129,7 +132,7 @@
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "teardown": "none", "since": 1, "until": 2, "replaced_by": "entity:stop_fx",
       "doc": "Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer)."
     },
     {
@@ -167,6 +170,7 @@
         { "type": "boolean", "name": "started" }
       ],
       "realm": "server", "teardown": "audio", "since": 1,
+      "covers": ["ai.idAI2.slot093_StartSoundShaderThreaded", "entity.idEntity.slot093_StartSoundShader"],
       "doc": "Plays a sound decl from an entity on one of its sound channels."
     },
     {
@@ -179,7 +183,7 @@
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "teardown": "none", "since": 1, "until": 2, "replaced_by": "entity:emp_stun",
       "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity."
     },
     {
@@ -192,7 +196,7 @@
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity", "since": 1, "until": 2, "replaced_by": "entity:set_burn",
       "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity."
     },
     {
@@ -207,6 +211,7 @@
         { "type": "integer|boolean|nil", "name": "handle", "doc": "decal handle >= 0 (or true when cull=true), or nil if the decal could not be projected" }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
+      "covers": ["entity.idEntity.slot073_ProjectDecalAtOrigin", "render.idRenderModelDecal.AddDecal"],
       "doc": "Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end."
     },
     {
@@ -218,6 +223,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "client", "teardown": "none", "since": 1,
+      "covers": ["render.idRenderModelDecal.AddDecal"],
       "doc": "Removes a projected world decal by handle."
     },
     {
@@ -231,6 +237,7 @@
         { "type": "boolean", "name": "landed", "doc": "true when the entity's health fell (or, for an entity without health, when the damage ran)" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "entity.idEntity.slot118_DamageFromDecl", "entity.idEntity.slot130_Damage"],
       "doc": "Deals damage from a damage decl to this entity, credited to the attacker."
     },
     {
@@ -242,6 +249,7 @@
         { "type": "boolean", "name": "landed", "doc": "true when the entity's health fell (or, for an entity without health, when the damage ran)" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot130_Damage"],
       "doc": "Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl."
     },
     {
@@ -254,6 +262,7 @@
         { "type": "vec3|nil", "name": "forward", "doc": "the direction the tag or joint faces" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot347_GetMuzzleTransform", "anim.idAnimatedEntity.joint_transform_space", "anim.idAnimatedEntity.getJointHandle", "anim.idAnimatedEntity.getJointPos", "anim.idAnimatedEntity.getJointAngle", "entity.idEntity.slot260_GetJointCount", "entity.idEntity.slot264_HasTag"],
       "doc": "Answers the world position and facing of a model tag or joint of this entity."
     },
     {
@@ -268,6 +277,7 @@
         { "type": "vec3", "name": "up" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot347_GetMuzzleTransform", "anim.idAnimatedEntity.joint_transform_space"],
       "doc": "Answers the world position and the full forward, left and up axes of a demon's model tag."
     },
     {
@@ -303,6 +313,7 @@
         { "type": "string|nil", "name": "reaction", "doc": "the pain reaction name such as PAIN_FALTER, or nil when none is playing" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["ai.capability.pain"],
       "doc": "Answers the pain reaction a demon is playing now."
     },
     {
@@ -314,6 +325,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["ai.idAI2.slot119_StartFXAtPoint", "entity.idEntity.slot054_SetInternalFXDecl", "entity.idEntity.slot057_StartFX", "entity.idEntity.slot060_StartFXAtJoint", "entity.idEntity.slot064_StartFXOnJoint", "render.message.idClientGameMsg_StartEntityFX", "render.message.idClientGameMsg_StartTeamFXAtEntity", "render.snapmap.idSnapMapAction_Prop_EnableFX"],
       "doc": "Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX."
     },
     {
@@ -325,6 +337,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["entity.idEntity.slot055_StopInternalFX", "entity.idEntity.slot058_StopFX", "render.snapmap.idSnapMapAction_Prop_EnableFX"],
       "doc": "Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX."
     },
     {
@@ -337,6 +350,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["weapon.idAI2.emp_stun"],
       "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity."
     },
     {
@@ -349,6 +363,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idFireManager.burning"],
       "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity."
     },
     {
@@ -360,6 +375,7 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["ai.capability.pain"],
       "doc": "Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage."
     },
     {
@@ -385,6 +401,7 @@
         { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["ai.capability.weapons", "weapon.idProjectile.launch_and_control"],
       "doc": "Launches a projectile from a demon toward an entity or a position at the projectile's own speed."
     },
     {
@@ -398,6 +415,7 @@
         { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["ai.capability.weapons", "weapon.idProjectile.launch_and_control"],
       "doc": "Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved."
     },
     {
@@ -409,6 +427,7 @@
         { "type": "table", "name": "hits", "doc": "an array, soonest first, of { projectile = projectile, seconds = number }" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive."
     },
     {
@@ -421,6 +440,7 @@
         { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Turns a projectile this mod launched to fly toward a target."
     },
     {
@@ -430,6 +450,7 @@
         { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
+      "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Detonates a projectile this mod launched at once."
     },
     {
@@ -441,6 +462,7 @@
         { "type": "number|boolean|nil", "name": "result", "doc": "when reading, the gravity last set (nil when none was set); when setting, true when applied" }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity."
     },
     {
@@ -457,6 +479,7 @@
         ]
       },
       "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "player.idPlayer.Damage"],
       "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
     },
     {
@@ -471,6 +494,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage"],
       "doc": "Calls the handler once whenever any actor dies in the map, whether stock or modded."
     },
     {
@@ -485,6 +509,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["weapon.idProjectile.impact"],
       "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces."
     }
   ]

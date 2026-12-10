@@ -12,3 +12,4 @@ static const sh_script_api_row k_api_core_base[] = {
     { "cancel", timer_cancel, SH_SCRIPT_API_FIELD, SH_API_NS_TIMER, SH_API_REALM_SHARED, SH_API_TEARDOWN_TIME, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_CORE_BASE_COUNT (sizeof k_api_core_base / sizeof k_api_core_base[0])
+#define K_API_CORE_BASE_PART  SH_API_PART_CORE_BASE

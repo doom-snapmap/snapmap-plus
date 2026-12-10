@@ -6,3 +6,11 @@
 
 # The historical manifest hashes the exact fixture bytes.
 installer/testdata/earlier-tiny/** -text
+
+# Generated from src/sdk/api, src/sdk/hooks and src/sdk/ledger by tools/gen_script_api.js, and the projections by the
+# research ledger's tool: a merge keeps one side and flags the file, and the merger regenerates (src/sdk/api/README.md).
+src/backend/script/**/*.gen.h merge=binary
+src/backend/script/**/*.gen.c merge=binary
+src/sdk/lua/types/*.d.lua merge=binary
+docs/api/*.md merge=binary
+src/sdk/ledger/*.json merge=binary

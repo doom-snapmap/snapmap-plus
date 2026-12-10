@@ -22,3 +22,4 @@ static const sh_script_api_row k_api_audio[] = {
     { "is_voice_playing", l_audio_is_voice_playing, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_AUDIO_COUNT (sizeof k_api_audio / sizeof k_api_audio[0])
+#define K_API_AUDIO_PART  SH_API_PART_AUDIO

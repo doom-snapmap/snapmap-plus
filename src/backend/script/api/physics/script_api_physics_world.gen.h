@@ -16,3 +16,4 @@ static const sh_script_api_row k_api_physics_world[] = {
     { "note", l_note, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_PHYSICS_WORLD_COUNT (sizeof k_api_physics_world / sizeof k_api_physics_world[0])
+#define K_API_PHYSICS_WORLD_PART  SH_API_PART_PHYSICS_WORLD

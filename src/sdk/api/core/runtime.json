@@ -23,6 +23,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.control"],
       "doc": "Calls the handler when an entity of the named entityDef appears in the map."
     },
     {
@@ -37,6 +38,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot272_Think", "ai.capability.control", "entity.idEntity.slot272_Think"],
       "doc": "Calls the handler every frame for each live entity of the named entityDef."
     },
     {
@@ -64,6 +66,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
       "doc": "Calls the handler after an entity of the named entityDef has taken damage."
     },
     {
@@ -78,6 +81,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage", "entity.idEntity.slot129_KilledNotification"],
       "doc": "Calls the handler when an entity of the named entityDef dies."
     },
     {
@@ -93,6 +97,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["anim.idAnimatedEntity.animation_hooks", "entity.idMD6Anim.FrameCommandDispatch"],
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row with the given text."
     },
     {
@@ -109,6 +114,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.capability.pain"],
       "doc": "Calls the handler when a demon of the named entityDef starts a pain reaction."
     },
     {
@@ -126,6 +132,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Calls the handler when an entity of the named entityDef launches a projectile."
     },
     {
@@ -142,6 +149,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify", "entity.idMD6Anim.FrameCommandDispatch"],
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row \"command:a:b\" with the given command."
     },
     {
@@ -157,6 +165,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
       "doc": "Calls the handler after an entity of the named entityDef has damaged another entity."
     },
     {
@@ -171,6 +180,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["anim.idGoreComponent.wounds", "entity.idEntity.slot205_ApplyDamageToSkeleton", "entity.idEntity.slot206_ResetSkeletonDamage"],
       "doc": "Calls the handler when a demon of the named entityDef opens a wound; it needs the game's wound display, and registering raises an error where that is unavailable."
     },
     {
@@ -187,6 +197,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
       "doc": "Calls the handler whenever the map triggers the Script node of that name."
     },
     {
@@ -203,6 +214,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.idSnapMapListener_Activator.RaiseOutput", "snapmap.idSnapMapListener_DroppableActivator.RaiseOutput", "snapmap.idSnapMapListener_AIKilled.RaiseOutput", "snapmap.palette.output_pins", "snapmap.snapListenerEvent_t.signals", "snapmap.snapListenerEvent_t.typed_raise"],
       "doc": "Calls the handler whenever any entity of the map fires that SnapMap event."
     },
     {
@@ -214,6 +226,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "shared", "teardown": "hooks", "since": 1,
+      "covers": ["net.system.client_presentation", "snapmap.flow.play"],
       "doc": "Calls the handler once, when the map's scripts start."
     },
     {
@@ -225,6 +238,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "shared", "teardown": "hooks", "since": 1,
+      "covers": ["game.Snapmap+.MapEnd", "snapmap.system.end_game", "snapmap.flow.play"],
       "doc": "Calls the handler once, when the map ends and before the script is shut down."
     },
     {
@@ -236,6 +250,7 @@
         { "type": "on", "doc": "A table with on.spawn, on.think and the other per-entityDef registrations, each applying only to that entityDef's behavior; the plain on table when the entityDef has no behavior of this mod." }
       ],
       "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.capability.control"],
       "doc": "Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone."
     },
     {
@@ -267,6 +282,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.fsm.conditions", "ai.idTypeInfo.TypeInfoByName"],
       "doc": "Registers a condition class that a demon's state machine can test."
     },
     {
@@ -277,6 +293,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.fsm.snippets", "ai.idTypeInfo.TypeInfoByName"],
       "doc": "Registers a snippet class, a piece of code a demon's state machine runs."
     },
     {
@@ -287,6 +304,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.fsm.transitions", "ai.idTypeInfo.TypeInfoByName"],
       "doc": "Registers a transition class that decides whether a demon's state machine moves on and by which link."
     },
     {
@@ -297,6 +315,7 @@
       ],
       "returns": [],
       "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["ai.fsm.states", "ai.idTypeInfo.TypeInfoByName"],
       "doc": "Registers a state class that a demon's state machine can enter, update and leave."
     }
   ]

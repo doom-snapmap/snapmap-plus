@@ -18,6 +18,7 @@
         { "type": "string", "doc": "\"server\" on solo play or the co-op host; \"client\" on a co-op remote peer." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.realm", "net.system.authority", "net.snapshot.system", "net.snapshot.serializers", "net.snapshot.players"],
       "doc": "Returns this peer's active script realm (\"server\" or \"client\")."
     },
     {
@@ -27,6 +28,7 @@
         { "type": "boolean", "doc": "True on a co-op remote peer; false on solo play or the co-op host." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.realm"],
       "doc": "Reports whether this machine is running as a co-op remote client."
     },
     {
@@ -36,6 +38,7 @@
         { "type": "boolean", "doc": "True on solo play or the co-op host; false on a remote client." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.realm", "net.snapshot.system", "net.snapshot.serializers", "net.snapshot.players"],
       "doc": "Reports whether this machine is the host (including solo play)."
     },
     {
@@ -45,6 +48,7 @@
         { "type": "boolean", "doc": "True when remote peers or an active multiplayer lobby are present." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.session"],
       "doc": "Reports whether a multiplayer session with peers is active."
     },
     {
@@ -54,6 +58,7 @@
         { "type": "integer", "doc": "Connected peer count including the host; 1 in solo." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.session", "net.identity.peers"],
       "doc": "Returns the number of connected peers in the session (1 in solo)."
     },
     {
@@ -63,6 +68,7 @@
         { "type": "integer", "doc": "The local machine's peer index (-1 on the host, matching DOOM's lobby index)." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.identity.peer_index"],
       "doc": "Returns the local machine's lobby peer index."
     },
     {
@@ -74,6 +80,7 @@
         { "type": "integer|nil", "doc": "Peer index (0..15) for a remote player, this machine's local peer index (-1) for the local player, or nil when unavailable." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["net.identity.peer_index", "player.idPlayer.IsLocallyControlled"],
       "doc": "Returns the lobby peer index of a player handle."
     },
     {
@@ -87,6 +94,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["game.Snapmap+.Messages", "net.gamemsg.SendSnapMessage", "snapmap.system.hud"],
       "doc": "Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers."
     },
     {
@@ -99,6 +107,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["game.Snapmap+.Messages", "net.gamemsg.SendSnapTransmissionMessage", "snapmap.system.hud"],
       "doc": "Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity."
     },
     {
@@ -111,6 +120,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["net.gamemsg.SendSnapCodexMessage", "snapmap.system.hud"],
       "doc": "Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity."
     },
     {
@@ -125,6 +135,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "net.gamemsg.PlaySnapSound"],
       "doc": "Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers."
     },
     {
@@ -137,6 +148,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "net.gamemsg.StopSnapSound"],
       "doc": "Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers."
     },
     {
@@ -150,6 +162,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["audio.node.snapmaps.audio.music_speaker", "net.gamemsg.PlaySnapMusic", "snapmap.system.audio_music"],
       "doc": "Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers."
     },
     {
@@ -162,6 +175,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["audio.node.snapmaps.audio.music_speaker", "net.gamemsg.StopSnapMusic"],
       "doc": "Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers."
     },
     {
@@ -174,6 +188,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["game.Snapmap+.CameraControl", "net.gamemsg.ActivateSnapCamera", "render.message.idClientGameMsg_ActivateSnapCamera", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "snapmap.system.camera"],
       "doc": "Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers."
     },
     {
@@ -186,6 +201,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["game.Snapmap+.CameraControl", "net.gamemsg.DeactivateSnapCamera", "render.message.idClientGameMsg_DeactivateSnapCamera", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
       "doc": "Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers."
     },
     {
@@ -199,6 +215,7 @@
         { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["net.gamemsg.UpdateSnapClientHideShow", "render.system.client_visual"],
       "doc": "Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers."
     },
     {
@@ -212,6 +229,7 @@
         { "type": "boolean", "doc": "True when sent, or held in order until the peer has acknowledged enough of its reliable queue (at most 4000 unacknowledged bytes in flight, 16 KiB held per peer); false when that hold is full or the message is undeliverable." }
       ],
       "realm": "shared", "teardown": "net", "since": 1,
+      "covers": ["net.product.messages", "net.system.send_targets", "net.system.remote_call", "net.gamemsg.camera-presentation", "render.message.idClientGameMsg_CameraShake", "render.message.idClientGameMsg_PlayerCameraShake"],
       "doc": "Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, \"all\" and \"local\" loop back locally and remote targets succeed without wire traffic)."
     },
     {
@@ -224,6 +242,7 @@
         { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this channel listener." }
       ],
       "realm": "shared", "teardown": "net", "since": 1,
+      "covers": ["net.product.messages", "net.system.remote_call", "net.system.authority"],
       "doc": "Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32."
     },
     {
@@ -236,6 +255,7 @@
         { "type": "boolean", "doc": "True when stored locally and sent or held for the remote peers; false when a peer's hold is full or this is not the host." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
+      "covers": ["net.product.replicated_map_var", "net.system.late_join_state"],
       "doc": "Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only."
     },
     {
@@ -247,6 +267,7 @@
         { "type": "any", "doc": "The latest replicated value for this mod's key, or nil when unset." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["net.product.replicated_map_var"],
       "doc": "Reads the latest cached value of a mod-scoped replicated network variable."
     },
     {
@@ -259,6 +280,7 @@
         { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this variable listener." }
       ],
       "realm": "shared", "teardown": "net", "since": 1,
+      "covers": ["net.product.replicated_map_var"],
       "doc": "Registers a handler invoked whenever a mod-scoped replicated network variable is updated."
     },
     {
@@ -266,6 +288,7 @@
       "args": [],
       "returns": [],
       "realm": "shared", "teardown": "net", "since": 1,
+      "covers": ["net.product.messages"],
       "doc": "Unregisters this net.on or net.on_var listener; removing twice does nothing."
     }
   ]
