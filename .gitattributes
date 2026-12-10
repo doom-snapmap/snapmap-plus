@@ -14,3 +14,8 @@ src/backend/script/**/*.gen.c merge=binary
 src/sdk/lua/types/*.d.lua merge=binary
 docs/api/*.md merge=binary
 src/sdk/ledger/*.json merge=binary
+
+# Generated from src/sdk/sigs by tools/signatures/gen_signatures.js: a merge keeps one side and flags the file, and the
+# merger regenerates (tools/signatures/README.md).
+src/backend/signatures.gen.h merge=binary
+src/backend/signatures_table.gen.h merge=binary
