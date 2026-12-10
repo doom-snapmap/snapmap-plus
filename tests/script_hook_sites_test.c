@@ -270,14 +270,15 @@ static uint8_t g_vslot_marker[16];
 #define T_CALL    ((sh_sig_id)1)
 #define T_ENTRY   ((sh_sig_id)2)
 #define T_MISSING ((sh_sig_id)3)
+static const char *const k_slot_except[] = { "idPlayer", NULL };
 const sh_api_site_info SH_API_SITES[] = {
-    { "core:a_call", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_CALL, (void *)site_entry_detour },
-    { "core:b_entry", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_ENTRY, (void *)site_entry_detour },
-    { "core:c_event", SH_API_SITE_KIND_EVENT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, SH_SIG_NONE, NULL },
-    { "core:d_missing", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_MISSING, (void *)site_entry_detour },
-    { "core:e_bare", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_BARE, NULL },
-    { "core:f_slot", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 2, NULL, "idActor", SH_SIG_NONE, g_vslot_marker },
-    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_NONE, NULL }
+    { "core:a_call", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, T_CALL, (void *)site_entry_detour },
+    { "core:b_entry", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, T_ENTRY, (void *)site_entry_detour },
+    { "core:c_event", SH_API_SITE_KIND_EVENT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, SH_SIG_NONE, NULL },
+    { "core:d_missing", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, T_MISSING, (void *)site_entry_detour },
+    { "core:e_bare", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, T_BARE, NULL },
+    { "core:f_slot", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 2, NULL, "idActor", k_slot_except, SH_SIG_NONE, g_vslot_marker },
+    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };
 enum { S_CALL, S_ENTRY, S_EVENT, S_MISSING, S_BARE, S_SLOT };
 /* Hook 0 is delivered by the vslot site, hook 1 by the entry site; the rest by C. */
@@ -354,13 +355,15 @@ static void site_table(uint8_t *code)
     /* out of range */
     CHECK(sh_hook_site_place(99) == 0 && !strcmp(sh_hook_site_why(99), "") && sh_hook_site_original(99, NULL) == NULL);
 
-    /* a vslot site over the synthetic image: placed, then stood down once its hook has no handler */
+    /* a vslot site over the synthetic image, its except list leaving idPlayer alone: placed, then stood down once its
+     * hook has no handler */
     {
-        const void *const *ai = sh_rtti_vtable("idAI2");
-        void *orig = ai ? (void *)ai[2] : NULL;
+        const void *const *ai = sh_rtti_vtable("idAI2"), *const *pl = sh_rtti_vtable("idPlayer");
+        void *orig = ai ? (void *)ai[2] : NULL, *pl_orig = pl ? (void *)pl[2] : NULL;
         const void *object = ai;
-        CHECK(ai != NULL);
+        CHECK(ai != NULL && pl != NULL);
         CHECK(sh_hook_site_place(S_SLOT) == 1 && ai && ai[2] == (const void *)g_vslot_marker);
+        CHECK(pl && pl[2] == pl_orig && pl_orig != (void *)g_vslot_marker);
         CHECK(sh_hook_site_original(S_SLOT, &object) == orig);
         g_active[0] = 1;
         sh_hook_sites_idle();

@@ -707,13 +707,6 @@ static unsigned         g_nsite;
 static const uint8_t   *g_module;
 static SRWLOCK          g_site_lock = SRWLOCK_INIT;
 
-/* A vslot site's excepted subtrees (sh_api_site_info.except_subtrees), once the generated table carries them. */
-#ifdef SH_API_SITE_HAS_EXCEPT
-#define SITE_EXCEPT(s) ((s)->except_subtrees)
-#else
-#define SITE_EXCEPT(s) ((const char *const *)NULL)
-#endif
-
 static const sh_api_site_info *site_info(unsigned site)
 {
     return site < g_nsite ? &SH_API_SITES[site] : NULL;
@@ -786,7 +779,7 @@ int sh_hook_site_place_with(unsigned site, void *trampoline)
             ok = refused(st, s, "the game's RTTI could not be read");
         else if (s->slot < 0)
             ok = refused(st, s, "it names no vtable slot");
-        else if (!(ok = sh_site_patch_vslot(&st->patch, s->engine_class, (unsigned)s->slot, s->subtree, SITE_EXCEPT(s),
+        else if (!(ok = sh_site_patch_vslot(&st->patch, s->engine_class, (unsigned)s->slot, s->subtree, s->except_subtrees,
                                             trampoline)))
             refused(st, s, st->patch.why);
     } else if (!st->address) {
