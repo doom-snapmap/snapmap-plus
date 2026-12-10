@@ -5,3 +5,4 @@ static const sh_script_api_row k_api_core_event_bus[] = {
     { "remove", l_event_hook_remove, SH_SCRIPT_API_FIELD, SH_API_NS_EVENT_HOOK, SH_API_REALM_SERVER, SH_API_TEARDOWN_HOOKS, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_CORE_EVENT_BUS_COUNT (sizeof k_api_core_event_bus / sizeof k_api_core_event_bus[0])
+#define K_API_CORE_EVENT_BUS_PART  SH_API_PART_CORE_EVENT_BUS

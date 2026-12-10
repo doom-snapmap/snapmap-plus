@@ -30,3 +30,4 @@ static const sh_script_api_row k_api_player[] = {
     { "key_held", cmd_key_held, SH_SCRIPT_API_FIELD, SH_API_NS_CMD, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_PLAYER_COUNT (sizeof k_api_player / sizeof k_api_player[0])
+#define K_API_PLAYER_PART  SH_API_PART_PLAYER

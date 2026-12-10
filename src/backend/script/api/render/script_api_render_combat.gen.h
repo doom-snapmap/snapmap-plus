@@ -39,3 +39,4 @@ static const sh_script_api_row k_api_render_combat[] = {
     { "gravity", l_p_gravity, SH_SCRIPT_API_METHOD, SH_API_KIND_PROJECTILE, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_RENDER_COMBAT_COUNT (sizeof k_api_render_combat / sizeof k_api_render_combat[0])
+#define K_API_RENDER_COMBAT_PART  SH_API_PART_RENDER_COMBAT

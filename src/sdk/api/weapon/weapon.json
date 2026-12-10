@@ -11,6 +11,7 @@
         { "type": "boolean", "doc": "True when the presentation setting was applied." }
       ],
       "realm": "shared", "teardown": "camera", "since": 1,
+      "covers": ["weapon.idWeaponTraceManager.tracers"],
       "doc": "Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection."
     },
     {
@@ -26,6 +27,7 @@
         { "type": "boolean", "doc": "True when the spread response is available." }
       ],
       "realm": "shared", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_spread", "weapon.idWeapon.GetWeaponSpread"],
       "doc": "Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions."
     },
     {
@@ -35,6 +37,7 @@
         { "type": "string|nil", "doc": "The full name of the weapon's decl; nil when the player holds none or it cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.SelectWeapon"],
       "doc": "Returns the name of the weapon the player has equipped."
     },
     {
@@ -47,6 +50,7 @@
         { "type": "boolean", "doc": "True when the weapon was given." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["game.idGameChallenge.SetPlayerLoadout", "snapmap.system.loadout", "weapon.idPlayer.weapon_inventory"],
       "doc": "Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo."
     },
     {
@@ -58,6 +62,7 @@
         { "type": "boolean", "doc": "True when the player accepted the selection." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idPlayer.SelectWeapon", "weapon.idInventoryItem.OnEquip"],
       "doc": "Makes the player switch to a weapon."
     },
     {
@@ -69,6 +74,7 @@
         { "type": "boolean", "doc": "True when the player's inventory contains the weapon." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_inventory"],
       "doc": "Returns whether the player has a given weapon in inventory."
     },
     {
@@ -78,6 +84,7 @@
         { "type": "string[]", "doc": "List of weapon decl names currently in the player's inventory." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_inventory"],
       "doc": "Returns all weapon decl names currently in the player's inventory."
     },
     {
@@ -89,6 +96,7 @@
         { "type": "boolean", "doc": "True when the weapon was removed from inventory." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.system.loadout", "weapon.idPlayer.weapon_inventory"],
       "doc": "Removes a weapon from the player's inventory."
     },
     {
@@ -100,6 +108,7 @@
         { "type": "boolean", "doc": "True when the player has the perk available." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["game.event.doesPlayerHavePerk"],
       "doc": "Returns whether the player has a given perk unlocked or available."
     },
     {
@@ -111,6 +120,7 @@
         { "type": "boolean", "doc": "True when the perk is currently active on the player." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["game.event.isPlayerPerkActive"],
       "doc": "Returns whether a given perk is currently active on the player."
     },
     {
@@ -123,6 +133,7 @@
         { "type": "boolean", "doc": "True when the 1P hands accepted the action or animWeb transition." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
+      "covers": ["anim.idAnimStack.play", "anim.idPlayer.first_person_hands", "weapon.idHands.actions"],
       "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition."
     },
     {
@@ -132,6 +143,7 @@
         { "type": "table|nil", "doc": "A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["anim.idPlayer.first_person_hands", "weapon.idHands.actions"],
       "doc": "Returns the player's current first-person hands state, pending action, animWeb node and active weapon."
     },
     {
@@ -145,6 +157,7 @@
         { "type": "boolean", "doc": "True when the named submesh was found and updated." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
+      "covers": ["anim.idMD6Model.surfaces", "anim.idTreeAnimator.surface_visible", "anim.idPlayer.first_person_hands", "anim.idAnimatedEntity.hideShowMesh", "weapon.idHands.item_mesh"],
       "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore."
     },
     {
@@ -158,6 +171,7 @@
         { "name": "reserve", "type": "integer|nil", "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idWeapon.ammo", "weapon.idInventoryItem.GetCount", "weapon.idInventoryItem.GetMaxCount", "weapon.idWeapon.GetAmmoItem", "weapon.idWeapon.GetAmmoItemAlias", "weapon.idWeapon.GetAmmoDecl", "weapon.idWeapon.GetAmmoDeclCurrent"],
       "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory."
     },
     {
@@ -169,6 +183,7 @@
         { "name": "reserve", "type": "integer|nil", "doc": "Matching rounds in inventory, including zero after the reserve is exhausted." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idWeapon.ammo", "weapon.idInventoryItem.GetCount", "weapon.idInventoryItem.GetMaxCount"],
       "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload."
     },
     {
@@ -181,6 +196,7 @@
         { "type": "boolean", "doc": "True when the ammo count was updated." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.system.loadout", "weapon.idWeapon.ammo", "weapon.idInventoryItem.AddCount", "weapon.idInventoryItem.SetCount"],
       "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone."
     },
     {
@@ -193,6 +209,7 @@
         { "type": "boolean", "doc": "True when the weapon variant swap succeeded." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_variant"],
       "doc": "Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action."
     },
     {
@@ -205,6 +222,7 @@
         { "type": "boolean", "doc": "True when the player's active zoom transition was available." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_zoom", "weapon.idWeapon.SetZoomed"],
       "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining."
     },
     {
@@ -217,6 +235,7 @@
         { "name": "forward", "type": "vec3|nil", "doc": "World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["weapon.idHandsItem.muzzle"],
       "doc": "Returns the world-space muzzle position and forward direction of the player's active first-person weapon."
     },
     {
@@ -226,6 +245,7 @@
         { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["weapon.idWeapon.live_state", "weapon.idWeapon.GetChargePercent", "weapon.idWeapon.GetChargePercentForFireEvent", "weapon.idWeapon.UsesHeat"],
       "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."
     },
     {
@@ -238,6 +258,7 @@
         { "type": "any", "doc": "The typed custom property value (boolean, number, string, vec3 or color), or nil when unset." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idUseableItemComponent.weapon_props"],
       "doc": "Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps."
     },
     {
@@ -249,6 +270,7 @@
         { "type": "table", "doc": "A table of all captured sh_props key/value pairs for that weapon (empty table when none)." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["weapon.idUseableItemComponent.weapon_props"],
       "doc": "Returns all custom sh_props values captured when the weapon was picked up or granted."
     },
     {
@@ -261,6 +283,7 @@
         { "type": "boolean", "doc": "True when the active weapon's animatedSpinnyThing state was updated." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "covers": ["weapon.idWeapon.barrel_spin"],
       "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel."
     },
     {
@@ -277,6 +300,7 @@
         { "type": "boolean", "doc": "True when the first-person model render parameter was updated." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
+      "covers": ["render.idRenderModel.SetParmVec4", "weapon.idHands.item_mesh"],
       "doc": "Sets a vec4 render parameter on the player's first-person weapon or hands render model."
     },
     {
@@ -291,6 +315,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_switch", "weapon.idInventoryItem.OnEquip", "weapon.idWeapon.OnSelect"],
       "doc": "Calls the handler after the player has switched to a weapon."
     },
     {
@@ -308,6 +333,7 @@
         ]
       },
       "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["weapon.idPlayer.weapon_switch", "weapon.idInventoryItem.OnUnequip"],
       "doc": "Calls the handler before the player switches away from a weapon; returning false blocks the switch."
     },
     {
@@ -325,6 +351,7 @@
         ]
       },
       "compose": "exclusive", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["weapon.idWeapon.weapon_fire", "weapon.idWeapon.FireWithInfo", "weapon.idWeapon.InitForFire"],
       "doc": "Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own."
     }
   ]

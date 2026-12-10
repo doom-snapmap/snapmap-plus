@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "ai", "parent": "entity", "class": "idAI2", "label": "demon", "lua": "AI", "var": "ai",
+      "doc": "A demon or any other AI actor." }
+  ]
+}

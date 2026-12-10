@@ -15,6 +15,7 @@
         { "type": "number", "doc": "Game time in seconds, 0 at the start of the map." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["core.time.game_time", "game.idGameLocal.RunFrame"],
       "doc": "Returns the game time in seconds since the map started."
     },
     {
@@ -26,6 +27,7 @@
         { "type": "game_name", "doc": "A reference the calls that take a name accept in its place." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["core.idDeclManager.DeclFind", "core.resource.mod_package", "game.Snapmap+.CampaignContent"],
       "doc": "Refers to one of DOOM's own decls by name, as opposed to a name from this mod."
     },
     {
@@ -35,6 +37,7 @@
       ],
       "returns": [],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["core.resource.mod_package"],
       "doc": "Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing."
     },
     {
@@ -44,6 +47,7 @@
       ],
       "returns": [],
       "realm": "shared", "teardown": "none", "since": 1,
+      "covers": ["core.resource.mod_package"],
       "doc": "Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing."
     },
     {
@@ -56,6 +60,7 @@
         { "type": "timer" }
       ],
       "realm": "shared", "teardown": "time", "since": 1,
+      "covers": ["core.time.game_time", "entity.idEventReceiver.PostEventMS", "entity.idEventReceiver.PostEventSec", "snapmap.system.logic_primitives"],
       "doc": "Calls a function once, after a number of game seconds."
     },
     {
@@ -68,6 +73,7 @@
         { "type": "timer" }
       ],
       "realm": "shared", "teardown": "time", "since": 1,
+      "covers": ["core.idCVarSystem.change_callback", "core.time.game_time", "game.idGameLocal.RunFrame", "snapmap.system.logic_primitives"],
       "doc": "Calls a function again and again, every number of game seconds, until the timer is cancelled."
     },
     {
@@ -79,6 +85,7 @@
         { "type": "timer", "doc": "A timer that cancels the rest of the function; it does nothing when the function has already finished." }
       ],
       "realm": "shared", "teardown": "time", "since": 1,
+      "covers": ["core.time.game_time"],
       "doc": "Starts a function that can pause itself with wait and carry on later."
     },
     {
@@ -88,6 +95,7 @@
       ],
       "returns": [],
       "realm": "shared", "teardown": "time", "since": 1,
+      "covers": ["core.time.game_time"],
       "doc": "Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error."
     },
     {
@@ -95,6 +103,7 @@
       "args": [],
       "returns": [],
       "realm": "shared", "teardown": "time", "since": 1,
+      "covers": ["core.time.game_time"],
       "doc": "Cancels the work a timer is waiting to do; cancelling twice does nothing."
     }
   ]

@@ -10,6 +10,7 @@
         { "type": "boolean", "doc": "True when the demon was linked; false when it is not a demon or either entity is gone." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.system.encounters"],
       "doc": "Links a demon to a SnapMap encounter so the encounter counts it."
     },
     {
@@ -21,6 +22,7 @@
         { "type": "boolean", "doc": "True when the Timeline started." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.idComponentTimeLine.Start"],
       "doc": "Starts a Timeline from its beginning."
     },
     {
@@ -30,6 +32,7 @@
         { "type": "boolean", "doc": "True when the Timeline was stopped." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.idComponentTimeLine.Start"],
       "doc": "Stops a Timeline and resets it."
     },
     {
@@ -39,6 +42,7 @@
         { "type": "boolean", "doc": "True when the Timeline was paused; false when it is not running." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.idComponentTimeLine.Start"],
       "doc": "Pauses a running Timeline where it is."
     },
     {
@@ -48,6 +52,7 @@
         { "type": "boolean", "doc": "True when the Timeline resumed; false when it was not paused by timeline_pause." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["snapmap.idComponentTimeLine.Start"],
       "doc": "Continues a Timeline that timeline_pause paused."
     },
     {
@@ -59,6 +64,7 @@
         { "type": "boolean", "doc": "True when the Timeline was moved." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
+      "covers": ["entity.idEntity.slot140_OnTimelineReset", "snapmap.idComponentTimeLine.Start"],
       "doc": "Moves a Timeline to a point in time so playback continues from there."
     },
     {
@@ -68,6 +74,7 @@
         { "type": "integer", "doc": "Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "covers": ["snapmap.idComponentTimeLine.Start"],
       "doc": "Returns how many milliseconds a Timeline has been playing."
     },
     {
@@ -85,6 +92,7 @@
         ]
       },
       "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "covers": ["audio.node.snapmaps.action.audio.play", "audio.node.snapmaps.action.audio.stop", "audio.node.snapmaps.action.audio.update", "audio.node.snapmaps.action.audio.play_music", "audio.node.snapmaps.action.audio.stop_music", "audio.node.snapmaps.action.callout.play", "snapmap.idSnapMapAction.RunAction", "snapmap.idSnapMapAction.DoAction", "snapmap.palette.input_pins"],
       "doc": "Calls the handler before every SnapMap action node runs; returning false suppresses the node."
     }
   ]

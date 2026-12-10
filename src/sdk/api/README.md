@@ -8,7 +8,9 @@ C tables the runtime registers, the reference in `docs/engine-api.md`, the edito
 
 ## Contents
 
-- `schema.json`: the handle kinds, realms, teardown classes, hook compose modes and value types a row may name.
+- `schema.json`: the api version the table describes, and the realms, teardown classes, hook compose modes and value
+  types a row may name.
+- `kinds/<module>.json`: the handle kinds a module declares (below).
 - `<module>/`: one directory per module (`core`, `entity`, `anim`, `physics`, `render`, `audio`, `ui`, `player`,
   `weapon`, `ai`, `game`, `snapmap`, `net`). Each holds part files, `<part>.json`, and each part holds the rows of
   one C file:
@@ -19,6 +21,14 @@ C tables the runtime registers, the reference in `docs/engine-api.md`, the edito
     it. Those files belong to the foundation, not to a domain.
   - The generator writes the part's `script_api_<module>[_<part>].gen.h` beside its C, which includes it above its
     register function.
+
+Beside this directory:
+
+- `src/sdk/hooks/<module>.json`: the hook sites a module's hooks use (below).
+- `src/sdk/ledger/<lane>.json`: the research ledger's projection for one census lane, and `events.json`, the one
+  event list's formats. They are written by the research repository's `tools.api_ledger project` and never edited
+  here. The policy tables of the generic routes are generated from them (below).
+- `src/sdk/ledger/open/<lane>.json`: a lane's ratchet (below).
 
 The backend build compiles every `.c` under `src/backend/script/api/`, and `tests/run-tests.ps1` runs every
 `tests/script_api_<module>_<part>_test.c`, so adding a part or its test edits no list.
@@ -38,13 +48,17 @@ A module test is a pure build (`SH_SCRIPT_PURE`) with a fake engine. It links th
 layer and every C file of its module. A line `// run-tests: <sources>` in the test adds more sources, relative to
 `tests/`; `// run-tests-defs:` adds defines and `// run-tests-libs:` adds libraries.
 
+The generated files are never merged by hand: `.gitattributes` marks them `merge=binary`, so a merge keeps one side,
+and the merger runs the generator and commits what it writes.
+
 ### A row
 
 ```json
 { "name": "set_water_level", "form": "method", "on": "player", "c": "l_set_water_level",
   "args": [{ "name": "level", "type": "number", "doc": "0 dry to 1 submerged" }],
   "returns": [{ "type": "boolean" }],
-  "realm": "server", "teardown": "entity", "since": 1,
+  "realm": "server", "teardown": "entity", "since": 2, "covers": ["player.idPlayer.waterLevel"],
+  "probe": { "fixture": "arena_player", "lua": "local p = first('player'); r = p:set_water_level(1)", "expect": "r == true" },
   "doc": "Sets how deep the player is in water; above 0.425 the player swims." }
 ```
 
@@ -53,21 +67,104 @@ layer and every C file of its module. A line `// run-tests: <sources>` in the te
 | `name` | text | The name a script writes. A `field` row's name is dotted: `audio.post_event`. |
 | `form` | `global`, `method`, `field`, `hook` | A global function; a call on an entity handle; a function in a namespace table or on an object; an `on.<name>` registration. |
 | `on` | a handle kind | Methods only: the kind of handle that has the call. `entity` means every handle. |
-| `c` | a C function name | The module's static function. Hooks on the `engine` and `entity` buses have none. |
-| `upvalue` | integer | Optional, on a global or a field: the function is registered as a closure over this number. |
-| `args`, `returns` | lists of `{ name, type, optional, doc }` | For the reference and the stubs. The C function keeps its own checks. |
-| `handler` | `{ args, returns }` | Hooks only: what the registered function receives and may return. |
 | `bus` | `engine`, `entity`, `none` | Hooks only. `engine`: the keyed hook bus (`on.<name>(key, fn)`). `entity`: a handler per entityDef (`on.<name>(entitydef, fn)`). `none`: the row's own `c` registers it. |
+| `c` | a C function name | The module's static function. Hooks on the `engine` and `entity` buses have none, and neither does a bound row. |
+| `binds` | `{ "event" \| "field" \| "cvar": "<key>" }` | Instead of `c`: the generator writes the function over one generic route (below). |
+| `upvalue` | integer | Optional, on a global or a field with `c`: the function is registered as a closure over this number. |
+| `args`, `returns` | lists of `{ name, type, optional, doc }` | For the reference and the stubs. The C function keeps its own checks. |
+| `opts` | list of `{ name, type, doc }` | The keys of the row's options table, which is its last argument `{ "name": "opts", "type": "table", "optional": true }`. Not on hooks: every hook takes the same registration options. |
+| `handler` | `{ args, returns }` | Hooks only: what the registered function receives and may return. |
 | `compose` | `notify`, `filter`, `exclusive` | Hooks only: how several mods' handlers combine. |
+| `site` | `"<module>:<site>"`, or a site | Hooks on the `engine` bus only: the hook site that delivers it (below). Its handler takes what the site gives. |
 | `realm` | `server`, `client`, `shared` | Where the call runs in co-op. |
 | `client_callable` | boolean | Optional, on `realm: "server"` non-hook rows: `true` allows co-op clients to call a read-only query or client-safe dispatcher; omitted or `false` refuses on clients. |
-| `teardown` | a teardown class | What the call can leave behind at map end. The leak gate picks its probes by this. |
-| `since` | integer | The `api =` version that introduced the row. |
+| `teardown` | a teardown class, or a list of them | What the call can leave behind at map end. A list never includes `none`. The leak gate is planned to pick its probes by these classes once the runtime's teardown journal and the derived gate land. |
+| `since` | integer | The api version that introduced the row, at most `schema.json`'s `api_version`. |
+| `until` | integer | Optional: the first api version without the row. A script of that version or later does not have it. |
+| `replaced_by` | the name a script writes | Optional, with `until`: the call that replaces it, offered from api `until`. |
+| `write_only` | one sentence | Optional, on a `set_<noun>` row: why it has no `<noun>` getter. |
+| `needs` | signature names | The signatures the row's function needs. When one did not resolve in this build, only this row is unavailable. |
+| `covers` | ledger ids | The research ledger rows this row reaches (`<lane>.<owner>.<item>`). A `since` 2 or later row needs at least one. The ledger's `covered_by` is generated from these. |
+| `probe` | a probe, or `"via <module or kind>:<name>"` | How the live probe runner proves the row (below). A `since` 2 or later row needs one. |
 | `doc` | one sentence | What the call does, for the reference and the stub comment. |
 
 A type is a name from `schema.json`, a handle kind, an object namespace of any module (`hud`, `cmd`, `decl`,
 `node`, `timer`), an array of one (`entity[]`) or a union (`entity|nil`). An argument named `...` takes any number
 of values.
+
+### Versions
+
+A script declares the api version it was written for, and gets the rows whose `[since, until)` holds that version.
+Two rows may share a place and a name when their versions do not overlap: that is how a call changes its arguments.
+The old row carries `until` and `replaced_by`; the reference marks it, and the stubs mark it deprecated. A row is
+never deleted while a released version has it. `replaced_by` names the call as a script writes it: `on.<hook>`,
+`<kind>:<method>`, `<namespace>.<field>` or the global's name.
+
+One C function is one call (gate G7). Two rows of one C file that name the same function, with the same `upvalue`
+if they have one, are that call under two names, and the generator refuses them unless one is the old name: it has
+`until` and names the other in `replaced_by`. So `hud.hide_widget` ends at api 2 in favour of `ui.hide_widget`, and
+the global `damage(e, ...)` in favour of `entity:damage`. Two parts are two C files, so a static name used in both
+is two functions.
+
+### Bound rows
+
+A row with `binds` has no C of its own. The generator writes a function that hands the row's binding
+(`sh_api_binding` in `script_api_table.gen.h`) to `sh_script_bound_call`, the generic route:
+
+- `{ "event": "<name>" }`: a method that sends the engine event to its handle. Its arguments are checked against the
+  event's format and C++ types in `src/sdk/ledger/events.json`, one row argument per event argument (an entity
+  argument takes a handle of the event's class or a kind descending from it; `f` a number; `i` an integer, number or
+  enum name; `b` a boolean; `s` and `d` a string; `v` a vec3; `a` angles; `c` a color). An event with an animation
+  (`4`) or damage-parameter (`7`) argument cannot be sent. The row returns a boolean when the event returns nothing,
+  and else the event's value.
+- `{ "field": "<class>.<path>" }`: a method that reads the reflected field (`<noun>()`, no argument) or writes it
+  (`set_<noun>(value)`).
+- `{ "cvar": "<name>" }`: a global or namespace function that reads or writes the cvar, the same way.
+
+A bound row is its own permission: it was reviewed as a row. The generator refuses one whose item the ledger denies
+(an event no script may send; a field or cvar that is not offered, or is read-only, for a setter).
+
+### Probes
+
+```json
+"probe": { "fixture": "arena_ai", "lua": "local d = first('ai'); r = d:set_health(50); r2 = d:health()",
+           "expect": "r == true and r2 == 50",
+           "observe": { "read": "world_entities", "field": "health", "op": "eq", "value": 50 },
+           "provoke": { "step": "player_move", "params": { "to": "trigger" } },
+           "frames": 0 }
+```
+
+- `fixture` names a probe map, `tests/fixtures/probe/<fixture>/` with its `fixture.json`; the generator refuses one
+  that does not exist.
+- `lua` runs in the fixture's probe mod, and `expect` is a Lua expression over its locals.
+- `observe` (optional) is an independent check through a daemon reader: `op` is `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
+  `near`, `exists` or `gone`.
+- `provoke` (optional) is the physical cause a hook needs, a daemon step the runner drives inside the probe.
+- `frames` (optional) waits before observing.
+- `"via <module or kind>:<name>"` says another row's probe covers this one; that row must have a probe of its own.
+
+## Handle kinds
+
+`kinds/<module>.json` declares the kinds a module owns:
+
+```json
+{ "kinds": [
+  { "name": "ai", "parent": "entity", "class": "idAI2", "label": "demon", "lua": "AI", "var": "ai",
+    "doc": "A demon or any other AI actor." } ] }
+```
+
+A file is named after an existing module, and each kind is declared once, by the module that owns it. Entity kinds
+form a chain rooted at `entity`; a kind with `"entity": false` (a handle on something that is not an entity, such as
+the `ui` module's `movie` or `hud_element`) is a root of its own or descends from another non-entity kind, and the
+two never mix. Its `class` is the engine class the handle points at. A handle's kind is the most derived kind whose engine class its entity descends from. A method
+exists on its kind and that kind's descendants, so two kinds may each have a method of the same name. A kind exists
+only when it has a method row or a kind descends from it. The generated enum lists the entity kinds first, parents
+before children and children in name order, then the other roots.
+
+The generator refuses a method that is on a kind and on one of its ancestors, a second row with the same `form`,
+`on` and `name` in overlapping versions, an unknown kind, realm, teardown class, compose mode or type, and a row
+without `doc`. Calling a method on a handle of another kind raises one sentence:
+`"gravity" is a player and projectile call; this is an idAI2`.
 
 ### Namespaces
 
@@ -84,13 +181,66 @@ module fills one with `sh_script_api_fill`. `call` is `.` or `:` and says how a 
 `readonly` (one sentence) makes a global namespace refuse assignment with that sentence. `fields` lists the plain
 values an object carries beside its functions.
 
-### Handle kinds
+## Hook sites
 
-Kinds form a chain rooted at `entity` (`schema.json`). A handle's kind is the most derived kind whose engine class
-its entity descends from. A method exists on its kind and that kind's descendants, so two kinds may each have a
-method of the same name. The generator refuses a method that is on a kind and on one of its ancestors, a second
-row with the same `form`, `on` and `name`, an unknown kind, realm, teardown class, compose mode or type, and a row
-without `doc`.
+`src/sdk/hooks/<module>.json` holds `{ "sites": [ ... ] }`, the engine moments a module's hooks observe. A hook row
+names one as `"site": "<module>:<site>"`, or declares one inline as its `site`.
 
-Calling a method on a handle of another kind raises one sentence:
-`"gravity" is a player and projectile call; this is an idAI2`.
+```json
+{ "site": "ai_think", "kind": "vslot", "class": "idAI2", "slot": 272, "subtree": false,
+  "call": { "returns": "void", "params": ["idAI2*"] },
+  "args": [{ "name": "self", "type": "ai", "from": 0 }],
+  "bypass_audit": { "vk": [], "gl": [], "evidence": ".local/shared-ghidra/engine-api-complete/architecture/feasibility-receipts.json#xref-ai2-think" },
+  "doc": "Every think of a demon." }
+```
+
+| Kind | Fields | The moment |
+|---|---|---|
+| `event` | `event` | The event bus delivers the engine event. `from` 0 is the receiver, 1 the event's first argument; values decode by the event's C++ types. |
+| `vslot` | `class`, `slot`, `subtree`, `call`, `bypass_audit` | Slot `slot` of every vtable of `class` (and of every class descending from it when `subtree`). `bypass_audit` lists, per renderer, each direct caller of the slot's implementation as `{ "caller": "0x...", "why": "..." }`, with the `evidence`; a slot with an unexplained direct caller is not a site. |
+| `inline` | `target`, `call` | A detour at the entry of the function the signature `target` finds. |
+| `callsite` | `target`, `call`, `phase` | A detour on the one call instruction the signature `target` finds; `"phase": true` makes it a frame phase. |
+| `signal` | | A SnapMap signal. |
+| `phase` | `phase` | `map_start`, `map_end` or `tick`. |
+
+`call` is the native function the patch takes over, `{ "returns": <C++ type>, "params": [<C++ type>, ...] }`, the
+object first for a method; each handler value names in `from` the parameter it is read from. `args` are the values
+every handler gets, and a hook row's `handler.args` must be exactly these. `needs` lists any other signature a site
+uses. The generated table `SH_API_SITES` lists every site by `"<module>:<site>"`, and each hook's
+`sh_api_hook_info.site` names its own.
+
+## The ledger projection and the policy tables
+
+`src/sdk/ledger/<lane>.json` is `{ lane, build, generated_by, rows }`; each row is `{ id, kind, owner, name,
+disposition, route, reason, set: { selector, count, members } }`, with each set member written as its policy key
+(`<class>.<field>`, `<decl type>.<field>`, or the plain name; a bare class name is every field that class declares).
+The generator checks each projection: ids of its lane, kinds and dispositions, a reason on every exclusion (G4), a
+set count equal to its members and no member twice (G5).
+
+The generic routes act only on what these tables allow. A `generic` row gives its items the `route.policy` of its
+`route.table`; an `exclude` row gives its items a denying entry that carries its reason; a `wrap` or `wrapped` row is
+reached through its own API row and gives none. One item has one policy: two rows that give one key different
+policies are refused. A field entry that says what its class's entry says is left out, so a lookup falls back to the
+class.
+
+| Table | Key | Policy | Generated as |
+|---|---|---|---|
+| `events` | event name | `{ call: run\|queue\|both\|none, observe, cancel, realm, teardown }` | `SH_API_EVENT_POLICY` |
+| `fields` | `<class>.<field>`, or `<class>` | `{ access: none\|read\|write\|write_restore, range?, realm }` | `SH_API_FIELD_POLICY` |
+| `decl_fields` | `<decl type>.<field>` | as `fields` | `SH_API_DECL_FIELD_POLICY` |
+| `cvars` | cvar name | `{ access: none\|read\|write_restore, realm }` | `SH_API_CVAR_POLICY` |
+| `commands` | command name | `{ run }` | `SH_API_COMMAND_POLICY` |
+| `decl_types` | decl type | `{ read, edit, create }` | `SH_API_DECL_POLICY` |
+| `enums` | enum name | `{}` | `SH_API_ENUMS` |
+| `nodes` | SnapMap node class | as `events` | `SH_API_NODE_POLICY` |
+| `signals` | SnapMap signal | as `events` | `SH_API_SIGNAL_POLICY` |
+
+Each table is sorted by its key in byte order for a binary search, and ends with an entry whose key is `NULL`. An
+event, cvar, command or decl type with no entry is refused; a field with neither an entry nor an entry for its class
+is read under the defaults and never written.
+
+`src/sdk/ledger/events.json` is `{ build, generated_by, events: [{ name, format, cpp_types, returns }] }`, the
+build's event definitions, which bound rows and event sites are checked against.
+
+`src/sdk/ledger/open/<lane>.json` is `{ lane, open: [ids] }` in byte order: the lane's `wrap` rows that no API row
+covers yet.

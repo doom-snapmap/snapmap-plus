@@ -485,303 +485,6 @@ function Entity:fire_output(output_pin, activator) end
 ---@return table # A table of the entity's typed sh_props values; empty when none are declared.
 function Entity:node_props() end
 
----A player.
----@class Player : Entity
-local Player = {}
-
----Returns the entity that is the player's third-person body.
----Realm: client. Leaves behind: none.
----@return Entity|nil # The player's third-person body; nil when it has none.
-function Player:third_person_body() end
-
----Shows or hides the player's first-person hands.
----Realm: client. Leaves behind: camera.
----@param enable boolean true shows the first-person hands and weapon, false hides them.
----@return boolean # True when the change was made.
-function Player:set_fp_hands(enable) end
-
----Makes the player's view come from a camera entity, or back from the player's own eyes when given none.
----Realm: client. Leaves behind: camera.
----@param camera? Entity A camera entity; nil or left out returns the view to the player.
----@return boolean # True when the view was changed.
-function Player:set_camera(camera) end
-
----Releases a camera entity so the player's view comes from the player again.
----Realm: client. Leaves behind: camera.
----@param camera? Entity The camera to release; nil or left out returns the view to the player whatever camera is active.
----@return boolean # True when the view was changed.
-function Player:release_camera(camera) end
-
----Fades the player's screen from one colour to another over a number of seconds.
----Realm: client. Leaves behind: camera.
----@param duration number Seconds the fade takes.
----@param from? Color The colour the fade starts from; opaque black when left out.
----@param to? Color The colour the fade ends at; opaque black when left out.
----@param hold? number Seconds the end colour is held; 0 when left out.
----@return boolean # True when the fade was started.
-function Player:fade_screen(duration, from, to, hold) end
-
----Fades the cinematic letterbox bars from one size to another over a number of seconds.
----Realm: client. Leaves behind: camera.
----@param duration number Seconds the fade takes.
----@param from_ratio number The letterbox size the fade starts from.
----@param to_ratio number The letterbox size the fade ends at.
----@return boolean # True when the fade was started.
-function Player:fade_letterbox(duration, from_ratio, to_ratio) end
-
----Pushes the player with a one-off impulse, changing its velocity.
----Realm: server. Leaves behind: entity.
----@param impulse Vec3
----@return boolean # True when the impulse was applied.
-function Player:add_impulse(impulse) end
-
----Sets the player's gravity, as a scale factor or as a vector.
----Realm: server. Leaves behind: entity.
----@param gravity number|Vec3 A number scales the player's gravity; a vector replaces the gravity vector.
----@return boolean # True when the gravity was changed.
-function Player:set_gravity(gravity) end
-
----Returns how deep the player is in water.
----Realm: server. Leaves behind: none.
----@return number # 0 dry to 1 submerged; 0 when it cannot be read.
-function Player:water_level() end
-
----Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives.
----Realm: server. Leaves behind: entity.
----@param level number 0 dry to 1 submerged; values outside that range are clamped.
----@return boolean # True when the level was set.
-function Player:set_water_level(level) end
-
----Returns the player's movement mode.
----Realm: server. Leaves behind: none.
----@return string|nil # The movement mode name, such as "normal" or "noclip"; nil when it cannot be read.
-function Player:move_type() end
-
----Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error.
----Realm: server. Leaves behind: entity.
----@param mode string normal or noclip; case does not matter and a PM_ prefix is allowed. The game chooses every other mode itself from the player's state (dead, spectator, freeze, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush, photomode).
----@return boolean # True when the mode was set; false for a mode only the game chooses.
-function Player:set_move_type(mode) end
-
----Returns true while the player is crouching.
----Realm: server. Leaves behind: none.
----@return boolean
-function Player:is_crouching() end
-
----Returns true while the player is standing on the ground.
----Realm: server. Leaves behind: none.
----@return boolean
-function Player:is_on_ground() end
-
----Returns the direction the player is looking, in degrees.
----Realm: server. Leaves behind: none.
----@return Angles|nil # The view angles in degrees; nil when they cannot be read.
-function Player:view_angles() end
-
----Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event.
----Realm: server. Leaves behind: entity.
----@param pitch number|Angles Degrees; or pass one angles table with pitch, yaw and roll and leave out the other arguments.
----@param yaw? number Degrees.
----@param roll? number Degrees; 0 when left out.
----@return boolean # True when the game took the angles.
-function Player:set_view_angles(pitch, yaw, roll) end
-
----Returns the player's active native weapon kick offsets.
----Realm: server. Leaves behind: none.
----@return table|nil # { pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable.
-function Player:view_kick() end
-
----Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim.
----Realm: server. Leaves behind: entity.
----@param pitch? number|table|nil Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear.
----@param yaw? number Yaw offset in degrees; 0 when omitted.
----@param roll? number Roll offset in degrees; 0 when omitted.
----@param fov? number FOV offset in degrees; 0 when omitted.
----@return boolean # True when the weapon kick offset was accepted.
-function Player:set_view_kick(pitch, yaw, roll, fov) end
-
----Reads the player's gravity vector and scale, or sets it when given an argument.
----Realm: server. Leaves behind: entity.
----@param gravity? number|Vec3 When given, sets the gravity exactly as set_gravity does.
----@return Vec3|nil vector # The player's gravity vector (z -1066 by default); nil when it cannot be read or when a gravity was given.
----@return number scale # The gravity scale; returned only when the vector is.
-function Player:gravity(gravity) end
-
----Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision.
----Realm: server. Leaves behind: entity.
----@param anim string|integer An MD6 animation alias name on the player's third-person body, or a numeric alias handle.
----@param opts? table Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer).
----@return boolean # True when native third-person clip playback started.
-function Player:play_third_person_anim(anim, opts) end
-
----Stops scripted third-person body clip playback on the player and restores normal locomotion state.
----Realm: server. Leaves behind: entity.
----@param blend_out? number Blend-out time in seconds; 0 by default.
----@return boolean # True when scripted third-person clip playback was stopped.
-function Player:stop_third_person_anim(blend_out) end
-
----Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player.
----Realm: server. Leaves behind: none.
----@return table|nil # A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone.
-function Player:third_person_anim_state() end
-
----Decouples the player's third-person body facing yaw from the camera view direction.
----Realm: server. Leaves behind: entity.
----@param yaw number Facing yaw in degrees around the vertical axis.
----@return boolean # True when the decoupled body yaw was applied.
-function Player:set_body_yaw(yaw) end
-
----Restores the player's third-person body facing yaw to follow the camera view direction.
----Realm: server. Leaves behind: entity.
----@return boolean # True when the body-yaw override was cleared.
-function Player:clear_body_yaw() end
-
----Returns the name of the weapon the player has equipped.
----Realm: server. Leaves behind: none.
----@return string|nil # The full name of the weapon's decl; nil when the player holds none or it cannot be read.
-function Player:active_weapon() end
-
----Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo.
----Realm: server. Leaves behind: entity.
----@param weapon string The weapon's entityDef or weapon decl: a name from this mod, or native("name") for one of DOOM's own.
----@param opts? table Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo).
----@return boolean # True when the weapon was given.
-function Player:give_weapon(weapon, opts) end
-
----Makes the player switch to a weapon.
----Realm: server. Leaves behind: entity.
----@param weapon string The weapon to equip: a name from this mod, or native("name") for one of DOOM's own.
----@return boolean # True when the player accepted the selection.
-function Player:select_weapon(weapon) end
-
----Returns whether the player has a given weapon in inventory.
----Realm: server. Leaves behind: none.
----@param weapon string The weapon decl or entityDef name: a name from this mod, or native("name") for one of DOOM's own.
----@return boolean # True when the player's inventory contains the weapon.
-function Player:has_weapon(weapon) end
-
----Returns all weapon decl names currently in the player's inventory.
----Realm: server. Leaves behind: none.
----@return string[] # List of weapon decl names currently in the player's inventory.
-function Player:weapons() end
-
----Removes a weapon from the player's inventory.
----Realm: server. Leaves behind: entity.
----@param weapon string The weapon decl or entityDef to remove: a name from this mod, or native("name") for one of DOOM's own.
----@return boolean # True when the weapon was removed from inventory.
-function Player:take_weapon(weapon) end
-
----Returns whether the player has a given perk unlocked or available.
----Realm: server. Leaves behind: none.
----@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
----@return boolean # True when the player has the perk available.
-function Player:has_perk(perk) end
-
----Returns whether a given perk is currently active on the player.
----Realm: server. Leaves behind: none.
----@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
----@return boolean # True when the perk is currently active on the player.
-function Player:perk_active(perk) end
-
----Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition.
----Realm: client. Leaves behind: entity.
----@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.
----@param opts? table AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear.
----@return boolean # True when the 1P hands accepted the action or animWeb transition.
-function Player:hands_play_action(action, opts) end
-
----Returns the player's current first-person hands state, pending action, animWeb node and active weapon.
----Realm: shared. Leaves behind: none.
----@return table|nil # A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable.
-function Player:hands_state() end
-
----Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore.
----Realm: client. Leaves behind: entity.
----@param mesh_name string The named submesh on the equipped 1P weapon or hands skinned model.
----@param visible boolean True to show the submesh; false to hide it.
----@param slot? string Which 1P model slot to target: "right" (default), "left", "head" or "hands".
----@return boolean # True when the named submesh was found and updated.
-function Player:weapon_set_submesh(mesh_name, visible, slot) end
-
----Reads clip or reserve ammo on the player's equipped weapon or inventory.
----Realm: server. Leaves behind: none.
----@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" reads the same ammo without that fallback.
----@return integer|nil count # The current ammo count, or nil when unavailable.
----@return integer|nil max_count # Effective capacity for a separate magazine, or the maximum of the requested ammo item.
----@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
-function Player:weapon_ammo(ammo_name) end
-
----Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload.
----Realm: server. Leaves behind: none.
----@return integer|nil loaded # Rounds in the active magazine, or nil for a weapon without a separate magazine.
----@return integer|nil capacity # Magazine capacity including active upgrades.
----@return integer|nil reserve # Matching rounds in inventory, including zero after the reserve is exhausted.
-function Player:weapon_magazine() end
-
----Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone.
----Realm: server. Leaves behind: entity.
----@param amount integer The new non-negative ammo count.
----@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" writes the same ammo without that fallback.
----@return boolean # True when the ammo count was updated.
-function Player:set_weapon_ammo(amount, ammo_name) end
-
----Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action.
----Realm: server. Leaves behind: entity.
----@param weapon string The variant or mod weapon decl to equip: a name from this mod, or native("name") for one of DOOM's own.
----@param opts? table Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes.
----@return boolean # True when the weapon variant swap succeeded.
-function Player:swap_weapon_variant(weapon, opts) end
-
----Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining.
----Realm: client. Leaves behind: entity.
----@param enter_ms integer Full aim-in time in milliseconds.
----@param exit_ms integer Full aim-out time in milliseconds.
----@return boolean # True when the player's active zoom transition was available.
-function Player:retime_weapon_zoom(enter_ms, exit_ms) end
-
----Returns the world-space muzzle position and forward direction of the player's active first-person weapon.
----Realm: shared. Leaves behind: none.
----@param slot? string Optional 1P item slot: "right" (default), "left" or "head".
----@return Vec3|nil pos # World-space muzzle position (or view origin fallback); nil when unreadable.
----@return Vec3|nil forward # World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable.
-function Player:weapon_muzzle_pos(slot) end
-
----Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.
----Realm: shared. Leaves behind: none.
----@return table|nil # A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
-function Player:weapon_state() end
-
----Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.
----Realm: server. Leaves behind: none.
----@param key string Custom property name authored on the weapon pickup or Give Weapon spawner.
----@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
----@return any # The typed custom property value (boolean, number, string, vec3 or color), or nil when unset.
-function Player:weapon_prop(key, weapon) end
-
----Returns all custom sh_props values captured when the weapon was picked up or granted.
----Realm: server. Leaves behind: none.
----@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
----@return table # A table of all captured sh_props key/value pairs for that weapon (empty table when none).
-function Player:weapon_props(weapon) end
-
----Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel.
----Realm: server. Leaves behind: entity.
----@param dps number Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged).
----@param target_degs? number Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle.
----@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
-function Player:weapon_spin_impulse(dps, target_degs) end
-
----Sets a vec4 render parameter on the player's first-person weapon or hands render model.
----Realm: client. Leaves behind: entity.
----@param parm string Render parameter name (such as "bloomcolor", "bloommaskscale", "gunGlow" or "color").
----@param r number|table First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table).
----@param g? number Second component (defaults to r).
----@param b? number Third component (defaults to r).
----@param a? number Fourth component (defaults to 1).
----@param slot? string Optional 1P model slot: "right" (default), "left", "head" or "hands".
----@return boolean # True when the first-person model render parameter was updated.
-function Player:weapon_set_render_parm(parm, r, g, b, a, slot) end
-
 ---A demon or any other AI actor.
 ---@class AI : Entity
 local AI = {}
@@ -1253,6 +956,303 @@ function AI:launch(projectile, origin, velocity) end
 ---@param encounter Entity The encounter entity the demon joins.
 ---@return boolean # True when the demon was linked; false when it is not a demon or either entity is gone.
 function AI:link_encounter(encounter) end
+
+---A player.
+---@class Player : Entity
+local Player = {}
+
+---Returns the entity that is the player's third-person body.
+---Realm: client. Leaves behind: none.
+---@return Entity|nil # The player's third-person body; nil when it has none.
+function Player:third_person_body() end
+
+---Shows or hides the player's first-person hands.
+---Realm: client. Leaves behind: camera.
+---@param enable boolean true shows the first-person hands and weapon, false hides them.
+---@return boolean # True when the change was made.
+function Player:set_fp_hands(enable) end
+
+---Makes the player's view come from a camera entity, or back from the player's own eyes when given none.
+---Realm: client. Leaves behind: camera.
+---@param camera? Entity A camera entity; nil or left out returns the view to the player.
+---@return boolean # True when the view was changed.
+function Player:set_camera(camera) end
+
+---Releases a camera entity so the player's view comes from the player again.
+---Realm: client. Leaves behind: camera.
+---@param camera? Entity The camera to release; nil or left out returns the view to the player whatever camera is active.
+---@return boolean # True when the view was changed.
+function Player:release_camera(camera) end
+
+---Fades the player's screen from one colour to another over a number of seconds.
+---Realm: client. Leaves behind: camera.
+---@param duration number Seconds the fade takes.
+---@param from? Color The colour the fade starts from; opaque black when left out.
+---@param to? Color The colour the fade ends at; opaque black when left out.
+---@param hold? number Seconds the end colour is held; 0 when left out.
+---@return boolean # True when the fade was started.
+function Player:fade_screen(duration, from, to, hold) end
+
+---Fades the cinematic letterbox bars from one size to another over a number of seconds.
+---Realm: client. Leaves behind: camera.
+---@param duration number Seconds the fade takes.
+---@param from_ratio number The letterbox size the fade starts from.
+---@param to_ratio number The letterbox size the fade ends at.
+---@return boolean # True when the fade was started.
+function Player:fade_letterbox(duration, from_ratio, to_ratio) end
+
+---Pushes the player with a one-off impulse, changing its velocity.
+---Realm: server. Leaves behind: entity.
+---@param impulse Vec3
+---@return boolean # True when the impulse was applied.
+function Player:add_impulse(impulse) end
+
+---Sets the player's gravity, as a scale factor or as a vector.
+---Realm: server. Leaves behind: entity.
+---@param gravity number|Vec3 A number scales the player's gravity; a vector replaces the gravity vector.
+---@return boolean # True when the gravity was changed.
+function Player:set_gravity(gravity) end
+
+---Returns how deep the player is in water.
+---Realm: server. Leaves behind: none.
+---@return number # 0 dry to 1 submerged; 0 when it cannot be read.
+function Player:water_level() end
+
+---Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives.
+---Realm: server. Leaves behind: entity.
+---@param level number 0 dry to 1 submerged; values outside that range are clamped.
+---@return boolean # True when the level was set.
+function Player:set_water_level(level) end
+
+---Returns the player's movement mode.
+---Realm: server. Leaves behind: none.
+---@return string|nil # The movement mode name, such as "normal" or "noclip"; nil when it cannot be read.
+function Player:move_type() end
+
+---Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error.
+---Realm: server. Leaves behind: entity.
+---@param mode string normal or noclip; case does not matter and a PM_ prefix is allowed. The game chooses every other mode itself from the player's state (dead, spectator, freeze, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush, photomode).
+---@return boolean # True when the mode was set; false for a mode only the game chooses.
+function Player:set_move_type(mode) end
+
+---Returns true while the player is crouching.
+---Realm: server. Leaves behind: none.
+---@return boolean
+function Player:is_crouching() end
+
+---Returns true while the player is standing on the ground.
+---Realm: server. Leaves behind: none.
+---@return boolean
+function Player:is_on_ground() end
+
+---Returns the direction the player is looking, in degrees.
+---Realm: server. Leaves behind: none.
+---@return Angles|nil # The view angles in degrees; nil when they cannot be read.
+function Player:view_angles() end
+
+---Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event.
+---Realm: server. Leaves behind: entity.
+---@param pitch number|Angles Degrees; or pass one angles table with pitch, yaw and roll and leave out the other arguments.
+---@param yaw? number Degrees.
+---@param roll? number Degrees; 0 when left out.
+---@return boolean # True when the game took the angles.
+function Player:set_view_angles(pitch, yaw, roll) end
+
+---Returns the player's active native weapon kick offsets.
+---Realm: server. Leaves behind: none.
+---@return table|nil # { pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable.
+function Player:view_kick() end
+
+---Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim.
+---Realm: server. Leaves behind: entity.
+---@param pitch? number|table|nil Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear.
+---@param yaw? number Yaw offset in degrees; 0 when omitted.
+---@param roll? number Roll offset in degrees; 0 when omitted.
+---@param fov? number FOV offset in degrees; 0 when omitted.
+---@return boolean # True when the weapon kick offset was accepted.
+function Player:set_view_kick(pitch, yaw, roll, fov) end
+
+---Reads the player's gravity vector and scale, or sets it when given an argument.
+---Realm: server. Leaves behind: entity.
+---@param gravity? number|Vec3 When given, sets the gravity exactly as set_gravity does.
+---@return Vec3|nil vector # The player's gravity vector (z -1066 by default); nil when it cannot be read or when a gravity was given.
+---@return number scale # The gravity scale; returned only when the vector is.
+function Player:gravity(gravity) end
+
+---Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision.
+---Realm: server. Leaves behind: entity.
+---@param anim string|integer An MD6 animation alias name on the player's third-person body, or a numeric alias handle.
+---@param opts? table Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer).
+---@return boolean # True when native third-person clip playback started.
+function Player:play_third_person_anim(anim, opts) end
+
+---Stops scripted third-person body clip playback on the player and restores normal locomotion state.
+---Realm: server. Leaves behind: entity.
+---@param blend_out? number Blend-out time in seconds; 0 by default.
+---@return boolean # True when scripted third-person clip playback was stopped.
+function Player:stop_third_person_anim(blend_out) end
+
+---Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player.
+---Realm: server. Leaves behind: none.
+---@return table|nil # A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone.
+function Player:third_person_anim_state() end
+
+---Decouples the player's third-person body facing yaw from the camera view direction.
+---Realm: server. Leaves behind: entity.
+---@param yaw number Facing yaw in degrees around the vertical axis.
+---@return boolean # True when the decoupled body yaw was applied.
+function Player:set_body_yaw(yaw) end
+
+---Restores the player's third-person body facing yaw to follow the camera view direction.
+---Realm: server. Leaves behind: entity.
+---@return boolean # True when the body-yaw override was cleared.
+function Player:clear_body_yaw() end
+
+---Returns the name of the weapon the player has equipped.
+---Realm: server. Leaves behind: none.
+---@return string|nil # The full name of the weapon's decl; nil when the player holds none or it cannot be read.
+function Player:active_weapon() end
+
+---Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The weapon's entityDef or weapon decl: a name from this mod, or native("name") for one of DOOM's own.
+---@param opts? table Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo).
+---@return boolean # True when the weapon was given.
+function Player:give_weapon(weapon, opts) end
+
+---Makes the player switch to a weapon.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The weapon to equip: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the player accepted the selection.
+function Player:select_weapon(weapon) end
+
+---Returns whether the player has a given weapon in inventory.
+---Realm: server. Leaves behind: none.
+---@param weapon string The weapon decl or entityDef name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the player's inventory contains the weapon.
+function Player:has_weapon(weapon) end
+
+---Returns all weapon decl names currently in the player's inventory.
+---Realm: server. Leaves behind: none.
+---@return string[] # List of weapon decl names currently in the player's inventory.
+function Player:weapons() end
+
+---Removes a weapon from the player's inventory.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The weapon decl or entityDef to remove: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the weapon was removed from inventory.
+function Player:take_weapon(weapon) end
+
+---Returns whether the player has a given perk unlocked or available.
+---Realm: server. Leaves behind: none.
+---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the player has the perk available.
+function Player:has_perk(perk) end
+
+---Returns whether a given perk is currently active on the player.
+---Realm: server. Leaves behind: none.
+---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the perk is currently active on the player.
+function Player:perk_active(perk) end
+
+---Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition.
+---Realm: client. Leaves behind: entity.
+---@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.
+---@param opts? table AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear.
+---@return boolean # True when the 1P hands accepted the action or animWeb transition.
+function Player:hands_play_action(action, opts) end
+
+---Returns the player's current first-person hands state, pending action, animWeb node and active weapon.
+---Realm: shared. Leaves behind: none.
+---@return table|nil # A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable.
+function Player:hands_state() end
+
+---Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore.
+---Realm: client. Leaves behind: entity.
+---@param mesh_name string The named submesh on the equipped 1P weapon or hands skinned model.
+---@param visible boolean True to show the submesh; false to hide it.
+---@param slot? string Which 1P model slot to target: "right" (default), "left", "head" or "hands".
+---@return boolean # True when the named submesh was found and updated.
+function Player:weapon_set_submesh(mesh_name, visible, slot) end
+
+---Reads clip or reserve ammo on the player's equipped weapon or inventory.
+---Realm: server. Leaves behind: none.
+---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" reads the same ammo without that fallback.
+---@return integer|nil count # The current ammo count, or nil when unavailable.
+---@return integer|nil max_count # Effective capacity for a separate magazine, or the maximum of the requested ammo item.
+---@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
+function Player:weapon_ammo(ammo_name) end
+
+---Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload.
+---Realm: server. Leaves behind: none.
+---@return integer|nil loaded # Rounds in the active magazine, or nil for a weapon without a separate magazine.
+---@return integer|nil capacity # Magazine capacity including active upgrades.
+---@return integer|nil reserve # Matching rounds in inventory, including zero after the reserve is exhausted.
+function Player:weapon_magazine() end
+
+---Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone.
+---Realm: server. Leaves behind: entity.
+---@param amount integer The new non-negative ammo count.
+---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" writes the same ammo without that fallback.
+---@return boolean # True when the ammo count was updated.
+function Player:set_weapon_ammo(amount, ammo_name) end
+
+---Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The variant or mod weapon decl to equip: a name from this mod, or native("name") for one of DOOM's own.
+---@param opts? table Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes.
+---@return boolean # True when the weapon variant swap succeeded.
+function Player:swap_weapon_variant(weapon, opts) end
+
+---Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining.
+---Realm: client. Leaves behind: entity.
+---@param enter_ms integer Full aim-in time in milliseconds.
+---@param exit_ms integer Full aim-out time in milliseconds.
+---@return boolean # True when the player's active zoom transition was available.
+function Player:retime_weapon_zoom(enter_ms, exit_ms) end
+
+---Returns the world-space muzzle position and forward direction of the player's active first-person weapon.
+---Realm: shared. Leaves behind: none.
+---@param slot? string Optional 1P item slot: "right" (default), "left" or "head".
+---@return Vec3|nil pos # World-space muzzle position (or view origin fallback); nil when unreadable.
+---@return Vec3|nil forward # World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable.
+function Player:weapon_muzzle_pos(slot) end
+
+---Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.
+---Realm: shared. Leaves behind: none.
+---@return table|nil # A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
+function Player:weapon_state() end
+
+---Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.
+---Realm: server. Leaves behind: none.
+---@param key string Custom property name authored on the weapon pickup or Give Weapon spawner.
+---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
+---@return any # The typed custom property value (boolean, number, string, vec3 or color), or nil when unset.
+function Player:weapon_prop(key, weapon) end
+
+---Returns all custom sh_props values captured when the weapon was picked up or granted.
+---Realm: server. Leaves behind: none.
+---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
+---@return table # A table of all captured sh_props key/value pairs for that weapon (empty table when none).
+function Player:weapon_props(weapon) end
+
+---Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel.
+---Realm: server. Leaves behind: entity.
+---@param dps number Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged).
+---@param target_degs? number Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle.
+---@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
+function Player:weapon_spin_impulse(dps, target_degs) end
+
+---Sets a vec4 render parameter on the player's first-person weapon or hands render model.
+---Realm: client. Leaves behind: entity.
+---@param parm string Render parameter name (such as "bloomcolor", "bloommaskscale", "gunGlow" or "color").
+---@param r number|table First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table).
+---@param g? number Second component (defaults to r).
+---@param b? number Third component (defaults to r).
+---@param a? number Fourth component (defaults to 1).
+---@param slot? string Optional 1P model slot: "right" (default), "left", "head" or "hands".
+---@return boolean # True when the first-person model render parameter was updated.
+function Player:weapon_set_render_parm(parm, r, g, b, a, slot) end
 
 ---A projectile in flight.
 ---@class Projectile : Entity
@@ -1935,6 +1935,7 @@ function UserCmd:set_button(button) end
 
 ---Presses the button in this frame's input; the short name of cmd:set_button.
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `cmd.set_button` instead.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:set(button) end
 
@@ -1945,6 +1946,7 @@ function UserCmd:clear_button(button) end
 
 ---Releases the button in this frame's input; the short name of cmd:clear_button.
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `cmd.clear_button` instead.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:clear(button) end
 
@@ -2090,6 +2092,7 @@ function Hud.text(x, y, text, color, scale, proportional) end
 
 ---Measures the rendered width and height of a string in HUD pixels.
 ---Realm: client. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `ui.measure_text` instead.
 ---@param text string The string to measure; skips colour escape codes and handles newlines.
 ---@param scale? number Text size, 1 by default; clamped to 0.25..8.
 ---@param proportional? boolean true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing.
@@ -2099,6 +2102,7 @@ function Hud.measure_text(text, scale, proportional) end
 
 ---Projects a 3D world position onto the HUD view, returning nil when behind the camera.
 ---Realm: client. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `ui.world_to_screen` instead.
 ---@param pos Vec3|number World position as a vec3 table, or the x coordinate when passing three numbers.
 ---@param y? number World y coordinate when pos is a number.
 ---@param z? number World z coordinate when pos is a number.
@@ -2109,6 +2113,7 @@ function Hud.world_to_screen(pos, y, z) end
 
 ---Applies persistent hide and show bitmasks to the stock player HUD elements until map end.
 ---Realm: client. Leaves behind: hud.
+---@deprecated Api 1 only; api 2 calls `ui.set_stock_mask` instead.
 ---@param hide_mask? integer Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives).
 ---@param show_mask? integer Bitmask of idPlayerHud::hudElements bits to force on.
 ---@param special_hide? integer Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic).
@@ -2117,6 +2122,7 @@ function Hud.set_stock_mask(hide_mask, show_mask, special_hide, special_show) en
 
 ---Hides or restores one named stock HUD widget until map end.
 ---Realm: client. Leaves behind: hud.
+---@deprecated Api 1 only; api 2 calls `ui.hide_widget` instead.
 ---@param name string Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod.
 ---@param hidden? boolean true (the default) hides the widget; false restores it.
 ---@return boolean # true when the widget name was recognized.
@@ -2124,6 +2130,7 @@ function Hud.hide_widget(name, hidden) end
 
 ---Returns the active stock HUD hide and show bitmasks.
 ---Realm: client. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `ui.stock_mask` instead.
 ---@return integer hide_mask
 ---@return integer show_mask
 ---@return integer special_hide
@@ -2132,11 +2139,13 @@ function Hud.stock_mask() end
 
 ---Enables or disables the Play-mode interactive cursor without mutating DirectInput state.
 ---Realm: client. Leaves behind: hud.
+---@deprecated Api 1 only; api 2 calls `ui.set_cursor` instead.
 ---@param enabled boolean true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close.
 function Hud.set_cursor(enabled) end
 
 ---Reads the live Play-mode software cursor position and active flag.
 ---Realm: client. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `ui.cursor` instead.
 ---@return number x # Cursor x in HUD pixels.
 ---@return number y # Cursor y in HUD pixels.
 ---@return boolean active # true when the Play-mode script cursor is enabled.
@@ -2486,6 +2495,7 @@ function radius_damage(center, damage, attacker) end
 
 ---Deals damage from a damage decl to one entity, credited to the attacker.
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `entity:damage` instead.
 ---@param target Entity
 ---@param damage string name of a damage decl
 ---@param attacker? Entity default the world
@@ -2495,6 +2505,7 @@ function damage(target, damage, attacker, from) end
 
 ---Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl.
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `entity:damage_hit` instead.
 ---@param target Entity
 ---@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
 ---@return boolean landed # true when the target's health fell (or, for an entity without health, when the damage ran)
@@ -2535,6 +2546,7 @@ function stop_effect(target, condition) end
 
 ---Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer).
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `entity:start_fx` instead.
 ---@param target Entity any entity (stock demon, player, or mod entity)
 ---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
 ---@return boolean ok
@@ -2542,6 +2554,7 @@ function start_fx(target, condition) end
 
 ---Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer).
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `entity:stop_fx` instead.
 ---@param target Entity any entity (stock demon, player, or mod entity)
 ---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
 ---@return boolean ok
@@ -2571,6 +2584,7 @@ function sound(target, sound, channel) end
 
 ---Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity.
 ---Realm: server. Leaves behind: none.
+---@deprecated Api 1 only; api 2 calls `entity:emp_stun` instead.
 ---@param target Entity the AI entity to electrocute or release
 ---@param enable? boolean true starts the native EMP stun loop, false stops it; default true
 ---@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
@@ -2579,6 +2593,7 @@ function emp_stun(target, enable, options) end
 
 ---Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity.
 ---Realm: server. Leaves behind: entity.
+---@deprecated Api 1 only; api 2 calls `entity:set_burn` instead.
 ---@param target Entity the AI entity to ignite or extinguish
 ---@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
 ---@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }

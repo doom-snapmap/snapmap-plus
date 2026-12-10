@@ -7,3 +7,4 @@ static const sh_script_api_row k_api_anim_body[] = {
     { "ragdoll_gravity", l_ragdoll_gravity, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_ANIM_BODY_COUNT (sizeof k_api_anim_body / sizeof k_api_anim_body[0])
+#define K_API_ANIM_BODY_PART  SH_API_PART_ANIM_BODY

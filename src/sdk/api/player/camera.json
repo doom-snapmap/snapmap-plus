@@ -8,6 +8,7 @@
         { "type": "entity|nil", "doc": "The player's third-person body; nil when it has none." }
       ],
       "realm": "client", "teardown": "none", "since": 1,
+      "covers": ["anim.idPlayer.third_person_body"],
       "doc": "Returns the entity that is the player's third-person body."
     },
     {
@@ -19,6 +20,7 @@
         { "type": "boolean", "doc": "True when the change was made." }
       ],
       "realm": "client", "teardown": "camera", "since": 1,
+      "covers": ["anim.idPlayer.first_person_hands", "player.idPlayer.enableFPHands"],
       "doc": "Shows or hides the player's first-person hands."
     },
     {
@@ -30,6 +32,7 @@
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera", "since": 1,
+      "covers": ["entity.idEntity.slot013_GetCameraView", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "render.snapmap.idSnapMapGameEntity_Camera", "render.snapmap.idSnapMapGameEntity_PlayerCamera", "snapmap.system.camera"],
       "doc": "Makes the player's view come from a camera entity, or back from the player's own eyes when given none."
     },
     {
@@ -41,6 +44,7 @@
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera", "since": 1,
+      "covers": ["game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
       "doc": "Releases a camera entity so the player's view comes from the player again."
     },
     {
@@ -55,6 +59,7 @@
         { "type": "boolean", "doc": "True when the fade was started." }
       ],
       "realm": "client", "teardown": "camera", "since": 1,
+      "covers": ["game.Snapmap+.CameraControl", "game.event.fadeOutView", "game.event.fadeView", "net.system.client_presentation", "net.gamemsg.camera-presentation", "player.idPlayer.fadeView", "player.idPlayer.fadeOutView", "render.idPlayerViewCallbacks.EndFade", "render.idPlayerViewCallbacks.Fade", "render.idPlayerViewCallbacks.FadeWithColour", "render.message.idClientGameMsg_CameraFadeFromTo", "render.message.idClientGameMsg_CameraFadeTo", "render.message.idClientGameMsg_PlayerCameraFadeFromTo", "render.message.idClientGameMsg_PlayerCameraFadeTo", "render.snapmap.idSnapMapAction_Camera_FadeCamera", "render.snapmap.idSnapMapAction_Camera_FadeFromToCamera", "render.snapmap.idSnapMapAction_PlayerCamera_FadeCamera", "render.snapmap.idSnapMapAction_PlayerCamera_FadeFromToCamera", "render.system.screen_overlay", "snapmap.system.camera"],
       "doc": "Fades the player's screen from one colour to another over a number of seconds."
     },
     {
@@ -68,6 +73,7 @@
         { "type": "boolean", "doc": "True when the fade was started." }
       ],
       "realm": "client", "teardown": "camera", "since": 1,
+      "covers": ["game.Snapmap+.CameraControl", "render.idPlayerViewCallbacks.EndFade", "render.idPlayerViewCallbacks.Fade", "render.idPlayerViewCallbacks.FadeWithColour"],
       "doc": "Fades the cinematic letterbox bars from one size to another over a number of seconds."
     },
     {
@@ -100,6 +106,7 @@
         ]
       },
       "compose": "exclusive", "realm": "client", "teardown": "hooks", "since": 1,
+      "covers": ["anim.idPlayer.third_person_body"],
       "doc": "Calls the handler before the game updates the player's third-person animation; returning false takes over that animation."
     }
   ]

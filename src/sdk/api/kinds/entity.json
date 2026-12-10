@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "entity", "class": "idEntity", "label": "entity", "lua": "Entity", "var": "e",
+      "doc": "Any entity of the map. Every other handle kind is an entity too and has all of its calls." }
+  ]
+}

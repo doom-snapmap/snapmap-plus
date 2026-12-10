@@ -10,8 +10,8 @@ extern "C" {
 /* Handle kinds: a chain rooted at the entity. A method row lives on one kind and its descendants have it. */
 enum sh_api_kind {
     SH_API_KIND_ENTITY,
-    SH_API_KIND_PLAYER,
     SH_API_KIND_AI,
+    SH_API_KIND_PLAYER,
     SH_API_KIND_PROJECTILE,
     SH_API_KIND_TIMELINE,
     SH_API_KIND_COUNT
@@ -57,6 +57,7 @@ enum sh_api_teardown {
     SH_API_TEARDOWN_HOOKS,
     SH_API_TEARDOWN_ENVIRONMENT,
     SH_API_TEARDOWN_NET,
+    SH_API_TEARDOWN_COMMAND,
     SH_API_TEARDOWN_COUNT
 };
 
@@ -104,11 +105,46 @@ enum sh_api_entity_hook {
     SH_API_EHOOK_COUNT
 };
 
+/* The api version this table describes: a row is in the states of api [since, until). */
+#define SH_API_TABLE_VERSION 2
+
+/* Where a row sits, as SH_SCRIPT_API_GLOBAL, _METHOD and _FIELD number it (a hook a function registers is a field of
+ * "on"). */
+enum sh_api_form { SH_API_FORM_GLOBAL = 1, SH_API_FORM_METHOD = 2, SH_API_FORM_FIELD = 3 };
+/* How a bound row reaches the engine: the generator writes its function over one generic route. */
+enum sh_api_bind { SH_API_BIND_NONE, SH_API_BIND_EVENT, SH_API_BIND_FIELD, SH_API_BIND_CVAR };
+/* The part files, each one C file's rows (src/sdk/api/<module>/<part>.json). */
+enum sh_api_part {
+    SH_API_PART_AI,
+    SH_API_PART_AI_SUMMON,
+    SH_API_PART_ANIM_BODY,
+    SH_API_PART_ANIM_POSE,
+    SH_API_PART_AUDIO,
+    SH_API_PART_CORE_BASE,
+    SH_API_PART_CORE_EVENT_BUS,
+    SH_API_PART_CORE_GAME,
+    SH_API_PART_CORE_REFLECT,
+    SH_API_PART_CORE_RUNTIME,
+    SH_API_PART_ENTITY,
+    SH_API_PART_NET,
+    SH_API_PART_PHYSICS_BIND,
+    SH_API_PART_PHYSICS_WORLD,
+    SH_API_PART_PLAYER_CAMERA,
+    SH_API_PART_PLAYER,
+    SH_API_PART_RENDER_COMBAT,
+    SH_API_PART_SNAPMAP_NODE,
+    SH_API_PART_SNAPMAP,
+    SH_API_PART_UI_HUD,
+    SH_API_PART_WEAPON,
+    SH_API_PART_COUNT
+};
+
 typedef struct sh_api_kind_info {
     const char *name;           /* the table's name for it */
     const char *label;          /* the word a wrong-kind sentence uses */
     const char *engine_class;   /* an entity of this engine class, or of a class descending from it, is this kind */
-    int         parent;         /* SH_API_KIND_*, -1 for the root */
+    int         parent;         /* SH_API_KIND_*, -1 for a root */
+    int         entity;         /* 1 for an entity kind, 0 for a handle on something else (a weapon, a peer) */
 } sh_api_kind_info;
 
 typedef struct sh_api_namespace_info {
@@ -121,12 +157,169 @@ typedef struct sh_api_hook_info {
     const char   *name;
     unsigned char compose;      /* SH_API_COMPOSE_* */
     unsigned char realm;        /* SH_API_REALM_* */
+    short         since, until; /* the api versions [since, until) that have it; until 0: every later one */
+    short         site;         /* SH_API_SITE_* that delivers it, -1 when hand-written C does */
 } sh_api_hook_info;
 
+/* How a hook site reaches its engine moment (src/sdk/hooks/<module>.json). */
+enum sh_api_site_kind {
+    SH_API_SITE_KIND_EVENT,
+    SH_API_SITE_KIND_VSLOT,
+    SH_API_SITE_KIND_INLINE,
+    SH_API_SITE_KIND_CALLSITE,
+    SH_API_SITE_KIND_SIGNAL,
+    SH_API_SITE_KIND_PHASE,
+    SH_API_SITE_KIND_COUNT
+};
+
+/* The hook sites, by "<module>:<site>" in byte order. */
+enum sh_api_site {
+
+    SH_API_SITE_COUNT
+};
+
+typedef struct sh_api_site_info {
+    const char    *name;          /* "<module>:<site>" */
+    unsigned char  kind;          /* SH_API_SITE_KIND_* */
+    unsigned char  subtree;       /* vslot: 1 patches the vtables of every class descending from engine_class too */
+    unsigned char  phase;         /* callsite: 1 when the call is a frame phase */
+    unsigned char  args;          /* how many values its handlers get */
+    short          slot;          /* vslot: the slot index, -1 otherwise */
+    const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
+    const char    *engine_class;  /* vslot: the class whose vtables are patched */
+    const char    *target;        /* inline, callsite: the signature that finds the function entry or the call */
+    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL */
+    void         **original;      /* where the patcher keeps the stock function the trampoline calls on, else NULL */
+} sh_api_site_info;
+
+/* ---- Policy tables: what the generic routes may do with each engine item (LEDGER.md "Generic routes"), generated
+ * from the ledger projections src/sdk/ledger/<lane>.json. Each is sorted by its key in byte order, for a binary
+ * search with strcmp; an excluded item has an entry that denies it, with the ledger's reason. An event, cvar,
+ * command or decl type with no entry is refused; a field with neither an entry nor an entry for its declaring class
+ * is read under the defaults of R-architecture 4.3 and never written. A bound row (sh_api_binding) is its own
+ * permission: the generator refuses one the ledger denies. */
+enum sh_api_call { SH_API_CALL_NONE, SH_API_CALL_RUN, SH_API_CALL_QUEUE, SH_API_CALL_BOTH };
+enum sh_api_access { SH_API_ACCESS_NONE, SH_API_ACCESS_READ, SH_API_ACCESS_WRITE, SH_API_ACCESS_WRITE_RESTORE };
+
+typedef struct sh_api_event_policy {
+    const char   *name;           /* the engine's event name */
+    unsigned char call;           /* SH_API_CALL_*: how run_event and queue_event may send it */
+    unsigned char observe;        /* 1: on.event may observe it */
+    unsigned char cancel;         /* 1: a filter handler may cancel it */
+    unsigned char realm;          /* SH_API_REALM_* */
+    unsigned int  teardown;       /* 1u << SH_API_TEARDOWN_* per class sending it can leave behind */
+    const char   *reason;         /* why it is not offered, for the refusal sentence; NULL when the ledger gives none */
+} sh_api_event_policy;
+
+typedef struct sh_api_field_policy {
+    const char   *key;            /* "<class>.<field>" (the declaring class), or "<class>" for every field it declares;
+                                   * in the decl-field table "<decl type>.<field>" */
+    unsigned char access;         /* SH_API_ACCESS_* */
+    unsigned char realm;          /* SH_API_REALM_* */
+    unsigned char ranged;         /* 1: a written number must lie in [min, max] */
+    double        min, max;
+    const char   *reason;
+} sh_api_field_policy;
+
+typedef struct sh_api_cvar_policy {
+    const char   *name;
+    unsigned char access;         /* SH_API_ACCESS_NONE, _READ or _WRITE_RESTORE */
+    unsigned char realm;
+    const char   *reason;
+} sh_api_cvar_policy;
+
+typedef struct sh_api_command_policy {
+    const char   *name;
+    unsigned char run;            /* 1: console.run may run it */
+    const char   *reason;
+} sh_api_command_policy;
+
+typedef struct sh_api_decl_policy {
+    const char   *type;           /* the decl type */
+    unsigned char read, edit, create;
+    const char   *reason;
+} sh_api_decl_policy;
+
+#define SH_API_EVENT_POLICY_COUNT      0
+#define SH_API_FIELD_POLICY_COUNT      0
+#define SH_API_DECL_FIELD_POLICY_COUNT 0
+#define SH_API_CVAR_POLICY_COUNT       0
+#define SH_API_COMMAND_POLICY_COUNT    0
+#define SH_API_DECL_POLICY_COUNT       0
+#define SH_API_ENUM_COUNT              0
+#define SH_API_NODE_POLICY_COUNT       0
+#define SH_API_SIGNAL_POLICY_COUNT     0
+
+/* Each table ends with an entry whose key is NULL, past its count, so an empty table is still an array. */
+extern const sh_api_event_policy   SH_API_EVENT_POLICY[];
+extern const sh_api_field_policy   SH_API_FIELD_POLICY[];
+extern const sh_api_field_policy   SH_API_DECL_FIELD_POLICY[];
+extern const sh_api_cvar_policy    SH_API_CVAR_POLICY[];
+extern const sh_api_command_policy SH_API_COMMAND_POLICY[];
+extern const sh_api_decl_policy    SH_API_DECL_POLICY[];
+extern const char *const           SH_API_ENUMS[];   /* the engine enums a script may read by name */
+/* SnapMap logic, in the event policy's shape: a node class (call: fire its inputs; observe: its outputs) and a
+ * SnapMap signal (call: send it; observe: on.signal). */
+extern const sh_api_event_policy   SH_API_NODE_POLICY[];
+extern const sh_api_event_policy   SH_API_SIGNAL_POLICY[];
+
+/* One row with a function, in the sorted index of the whole table. */
+typedef struct sh_api_row_info {
+    const char    *name;          /* the name a script writes in its place (a field's name after the dot) */
+    unsigned char  form;          /* SH_API_FORM_* */
+    unsigned char  where;         /* SH_API_KIND_* of a method, SH_API_NS_* of a field, 0 for a global */
+    unsigned char  realm;         /* SH_API_REALM_* */
+    unsigned char  bind;          /* SH_API_BIND_* */
+    short          since, until;  /* the api versions [since, until) that have it; until 0: every later one */
+    const char    *replaced_by;   /* what a state of api >= until calls instead, or NULL */
+    unsigned int   teardown;      /* one bit, 1u << SH_API_TEARDOWN_*, per class it can leave behind */
+    unsigned short part;          /* SH_API_PART_*: the part whose table holds its function */
+    unsigned short row;           /* its index in that table (k_api_<part>) */
+    unsigned short needs, needs_count;   /* the signatures it needs: SH_API_NEEDS[needs .. needs + needs_count) */
+    unsigned short opts, opts_count;     /* its option keys: SH_API_OPTS[opts .. opts + opts_count) */
+} sh_api_row_info;
+
+/* The rows of one place (the globals, one kind's methods or one namespace's fields): SH_API_ROWS[first ..
+ * first + count). */
+typedef struct sh_api_place {
+    unsigned char  form, where;
+    unsigned short first, count;
+} sh_api_place;
+
+/* An option key a row's last argument, its opts table, may hold. */
+typedef struct sh_api_opt {
+    const char *name;
+    const char *type;             /* a type as the row JSON writes it */
+} sh_api_opt;
+
+/* A bound row: the generator's function for it hands this to sh_script_bound_call, the generic route. */
+typedef struct sh_api_binding {
+    unsigned char via;            /* SH_API_BIND_EVENT, _FIELD or _CVAR */
+    unsigned char setter;         /* 1: set_<name>(value) writes the field or cvar; 0: reads it, or sends the event */
+    unsigned char form, where;    /* the row's place, for sentences */
+    const char   *name;           /* the row's name, for sentences */
+    const char   *key;            /* the event name, "<class>.<path>" or the cvar name */
+    const char   *args;           /* the argument types, comma-separated as the row writes them ("entity|nil,number") */
+    const char   *returns;        /* the first return type, or "" */
+    unsigned int  teardown;       /* as sh_api_row_info */
+} sh_api_binding;
+
+#define SH_API_ROW_COUNT   359
+#define SH_API_PLACE_COUNT 21
+
+/* Every row with a function, sorted by form, then place, then name (byte order), then since: a binary search finds
+ * a name, and the rows of one place are adjacent. A part's table and this index name a row alike: form, where,
+ * name and since. */
+extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];
+extern const sh_api_place          SH_API_PLACES[SH_API_PLACE_COUNT];
+extern const char *const           SH_API_NEEDS[];
+extern const sh_api_opt            SH_API_OPTS[];
+extern const char *const           SH_API_PART_NAMES[SH_API_PART_COUNT];   /* "<module>/<part>" */
 extern const sh_api_kind_info      SH_API_KINDS[SH_API_KIND_COUNT];
 extern const sh_api_namespace_info SH_API_NAMESPACES[SH_API_NS_COUNT];
 extern const sh_api_hook_info      SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_COUNT];
 extern const sh_api_hook_info      SH_API_ENTITY_HOOKS[SH_API_EHOOK_COUNT];
+extern const sh_api_site_info      SH_API_SITES[];   /* SH_API_SITE_COUNT, then an entry whose name is NULL */
 extern const char *const           SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT];
 
 #ifdef __cplusplus

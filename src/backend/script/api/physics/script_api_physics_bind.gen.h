@@ -12,3 +12,4 @@ static const sh_script_api_row k_api_physics_bind[] = {
     { "mirror_parent_looks", l_mirror_parent_looks, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_PHYSICS_BIND_COUNT (sizeof k_api_physics_bind / sizeof k_api_physics_bind[0])
+#define K_API_PHYSICS_BIND_PART  SH_API_PART_PHYSICS_BIND

@@ -9,3 +9,4 @@ static const sh_script_api_row k_api_core_reflect[] = {
     { "enum", l_enum, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_CORE_REFLECT_COUNT (sizeof k_api_core_reflect / sizeof k_api_core_reflect[0])
+#define K_API_CORE_REFLECT_PART  SH_API_PART_CORE_REFLECT

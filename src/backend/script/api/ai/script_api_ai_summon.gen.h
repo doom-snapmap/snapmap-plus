@@ -5,3 +5,4 @@ static const sh_script_api_row k_api_ai_summon[] = {
     { "release_summon", l_release, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_AI_SUMMON_COUNT (sizeof k_api_ai_summon / sizeof k_api_ai_summon[0])
+#define K_API_AI_SUMMON_PART  SH_API_PART_AI_SUMMON

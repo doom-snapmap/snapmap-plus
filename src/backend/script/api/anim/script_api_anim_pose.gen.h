@@ -8,3 +8,4 @@ static const sh_script_api_row k_api_anim_pose[] = {
     { "unbind_pose", l_unbind, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_ANIM_POSE_COUNT (sizeof k_api_anim_pose / sizeof k_api_anim_pose[0])
+#define K_API_ANIM_POSE_PART  SH_API_PART_ANIM_POSE

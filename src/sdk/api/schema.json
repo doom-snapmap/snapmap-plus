@@ -1,16 +1,5 @@
 {
-  "kinds": [
-    { "name": "entity", "class": "idEntity", "label": "entity", "lua": "Entity", "var": "e",
-      "doc": "Any entity of the map. Every other handle kind is an entity too and has all of its calls." },
-    { "name": "player", "parent": "entity", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
-      "doc": "A player." },
-    { "name": "ai", "parent": "entity", "class": "idAI2", "label": "demon", "lua": "AI", "var": "ai",
-      "doc": "A demon or any other AI actor." },
-    { "name": "projectile", "parent": "entity", "class": "idProjectile", "label": "projectile", "lua": "Projectile", "var": "p",
-      "doc": "A projectile in flight." },
-    { "name": "timeline", "parent": "entity", "class": "idTarget_Timeline", "label": "Timeline", "lua": "Timeline", "var": "tl",
-      "doc": "A SnapMap Timeline." }
-  ],
+  "api_version": 2,
   "realms": [
     { "name": "server", "doc": "Reads or changes the game's own state. In co-op it runs on the host; rows with client_callable: true are also callable on remote clients." },
     { "name": "client", "doc": "Presentation on one machine: what its player sees and hears." },
@@ -27,7 +16,8 @@
     { "name": "time", "doc": "Schedules work for later or changes how time runs." },
     { "name": "hooks", "doc": "Registers a function the game calls back." },
     { "name": "environment", "doc": "Changes the map's lighting environment." },
-    { "name": "net", "doc": "Sends to or registers with another machine." }
+    { "name": "net", "doc": "Sends to or registers with another machine." },
+    { "name": "command", "doc": "Registers a console command under the mod's name; the name lasts for the process and answers that its mod is not in the map once the map ends." }
   ],
   "compose": [
     { "name": "notify", "doc": "Every handler runs; what a handler returns is ignored." },

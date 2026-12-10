@@ -9,3 +9,4 @@ static const sh_script_api_row k_api_player_camera[] = {
     { "fade_letterbox", l_fade_letterbox, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_CLIENT, SH_API_TEARDOWN_CAMERA, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_PLAYER_CAMERA_COUNT (sizeof k_api_player_camera / sizeof k_api_player_camera[0])
+#define K_API_PLAYER_CAMERA_PART  SH_API_PART_PLAYER_CAMERA

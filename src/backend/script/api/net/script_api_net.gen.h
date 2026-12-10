@@ -26,3 +26,4 @@ static const sh_script_api_row k_api_net[] = {
     { "remove", l_net_hook_remove, SH_SCRIPT_API_FIELD, SH_API_NS_NET_HOOK, SH_API_REALM_SHARED, SH_API_TEARDOWN_NET, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_NET_COUNT (sizeof k_api_net / sizeof k_api_net[0])
+#define K_API_NET_PART  SH_API_PART_NET

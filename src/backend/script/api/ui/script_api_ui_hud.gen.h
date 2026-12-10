@@ -30,3 +30,4 @@ static const sh_script_api_row k_api_ui_hud[] = {
     { "arrow", l_draw3d_arrow, SH_SCRIPT_API_FIELD, SH_API_NS_DRAW3D, SH_API_REALM_CLIENT, SH_API_TEARDOWN_HUD, 1, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_UI_HUD_COUNT (sizeof k_api_ui_hud / sizeof k_api_ui_hud[0])
+#define K_API_UI_HUD_PART  SH_API_PART_UI_HUD

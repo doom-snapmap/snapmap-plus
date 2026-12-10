@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "timeline", "parent": "entity", "class": "idTarget_Timeline", "label": "Timeline", "lua": "Timeline", "var": "tl",
+      "doc": "A SnapMap Timeline." }
+  ]
+}

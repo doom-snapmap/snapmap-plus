@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "projectile", "parent": "entity", "class": "idProjectile", "label": "projectile", "lua": "Projectile", "var": "p",
+      "doc": "A projectile in flight." }
+  ]
+}
