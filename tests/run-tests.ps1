@@ -264,6 +264,8 @@ $identityImages = @(@($da, $alt) | Where-Object { $_ })
 $tests += @{ name = "build_identity_test"; src = 'build_identity_test.c ..\src\backend\host_image.c ..\src\backend\signatures.c'; defs = '/DSH_SIGNATURE_SCAN_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # Prologue length decoding; with images, the cs_dontuse stolen boundaries.
 $tests += @{ name = "x64_len_test"; src = 'x64_len_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
+# The hook-site runtime: the RTTI index, vslot, inline and callsite patches; with images, idAI2 in each.
+$tests += @{ name = "script_hook_sites_test"; src = 'script_hook_sites_test.c ..\src\backend\script\script_hook_sites.c ..\src\backend\hook.c ..\src\backend\patch.c ..\src\backend\x64_len.c'; defs = '/DSH_PATCH_TESTING'; arg = $identityImages }
 # The load-screen stop's engine sites: signatures, stolen window, vtable slot, call argument.
 $tests += @{ name = "load_screen_stop_test"; src = 'load_screen_stop_test.c ..\src\backend\x64_len.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # Cooked movies (FileResource Load slot) and bundle ammo displays; with images,

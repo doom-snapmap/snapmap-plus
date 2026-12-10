@@ -1,0 +1,318 @@
+/* script_hook_sites_test.c - the hook-site runtime (src/backend/script/script_hook_sites.h): the RTTI index over a
+ * synthetic image (primary and secondary locators, bases, subtree, names), the vslot patch over its vtables, an inline
+ * patch and a callsite patch on real code with their refusals, and, given the build 13954591 executables, the index
+ * over each: idAI2's vtable, slot count and Think slot, and its bases. */
+#include <windows.h>
+#include <intrin.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/backend/hook.h"
+#include "../src/backend/script/script_hook_sites.h"
+#include "image_map.h"
+
+void backend_log(const char *line) { (void)line; }
+
+static int g_failures, g_checks;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+/* ----------------------------------------------------------------- a synthetic image */
+
+#define IMG_SIZE  0x10000u
+#define IMG_BASE  0x140000000ull
+#define TEXT_RVA  0x1000u
+#define RDATA_RVA 0x2000u
+#define SLOTS     6
+
+static uint8_t g_img[IMG_SIZE];
+static uint32_t g_cursor = RDATA_RVA;
+
+static uint32_t take(uint32_t n, uint32_t align)
+{
+    uint32_t at = (g_cursor + align - 1) & ~(align - 1);
+    g_cursor = at + n;
+    return at;
+}
+static void put32(uint32_t rva, uint32_t v) { memcpy(g_img + rva, &v, 4); }
+static void put64(uint32_t rva, uint64_t v) { memcpy(g_img + rva, &v, 8); }
+
+static uint32_t type_descriptor(const char *decorated)
+{
+    uint32_t td = take(0x10 + (uint32_t)strlen(decorated) + 1, 8);
+    put64(td, IMG_BASE + TEXT_RVA);   /* type_info's vtable: any pointer */
+    memcpy(g_img + td + 0x10, decorated, strlen(decorated) + 1);
+    return td;
+}
+
+/* A class: its TD, and a hierarchy listing itself then `nbases` base TDs. */
+typedef struct fake { uint32_t td, chd, vt; } fake;
+
+static fake make_class(const char *decorated, const uint32_t *bases, unsigned nbases, uint32_t offset)
+{
+    fake f;
+    uint32_t bca, col, i;
+    f.td = type_descriptor(decorated);
+    f.chd = take(16, 4);
+    bca = take(4 * (nbases + 1), 4);
+    put32(f.chd + 0, 0);
+    put32(f.chd + 4, 0);
+    put32(f.chd + 8, nbases + 1);
+    put32(f.chd + 12, bca);
+    for (i = 0; i <= nbases; i++) {
+        uint32_t bcd = take(28, 4);
+        put32(bcd, i ? bases[i - 1] : f.td);
+        put32(bca + 4 * i, bcd);
+    }
+    col = take(24, 8);
+    put32(col + 0, 1);
+    put32(col + 4, offset);
+    put32(col + 12, f.td);
+    put32(col + 16, f.chd);
+    put32(col + 20, col);
+    {
+        uint32_t vt = take(8 * (SLOTS + 2), 8);
+        put64(vt, IMG_BASE + col);
+        for (i = 0; i < SLOTS; i++) put64(vt + 8 + 8 * i, IMG_BASE + TEXT_RVA + 16 * i + 16 * (f.td & 0xF));
+        put64(vt + 8 + 8 * SLOTS, 0);
+        f.vt = vt + 8;
+    }
+    return f;
+}
+
+static void make_headers(void)
+{
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)g_img;
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_img + 0x40);
+    IMAGE_SECTION_HEADER *sec;
+    dos->e_magic = IMAGE_DOS_SIGNATURE;
+    dos->e_lfanew = 0x40;
+    nt->Signature = IMAGE_NT_SIGNATURE;
+    nt->FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+    nt->FileHeader.NumberOfSections = 2;
+    nt->FileHeader.SizeOfOptionalHeader = sizeof nt->OptionalHeader;
+    nt->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+    nt->OptionalHeader.SizeOfImage = IMG_SIZE;
+    nt->OptionalHeader.ImageBase = IMG_BASE;
+    sec = IMAGE_FIRST_SECTION(nt);
+    memcpy(sec[0].Name, ".text", 5);
+    sec[0].VirtualAddress = TEXT_RVA;
+    sec[0].Misc.VirtualSize = sec[0].SizeOfRawData = 0x1000;
+    sec[0].Characteristics = IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
+    memcpy(sec[1].Name, ".rdata", 6);
+    sec[1].VirtualAddress = RDATA_RVA;
+    sec[1].Misc.VirtualSize = sec[1].SizeOfRawData = IMG_SIZE - RDATA_RVA;
+    sec[1].Characteristics = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+}
+
+static void synthetic(void)
+{
+    fake entity, actor, ai, player, light, ai_second, foo, list;
+    uint32_t b[3];
+    const void *const *vts[8];
+    sh_site_patch p;
+    void *orig_ai, *orig_entity;
+    uint8_t tramp_marker[16];
+    const void *object;
+
+    make_headers();
+    entity = make_class(".?AVidEntity@@", NULL, 0, 0);
+    b[0] = entity.td;
+    actor = make_class(".?AVidActor@@", b, 1, 0);
+    b[0] = actor.td; b[1] = entity.td;
+    ai = make_class(".?AVidAI2@@", b, 2, 0);
+    player = make_class(".?AVidPlayer@@", b, 2, 0);
+    b[0] = entity.td;
+    light = make_class(".?AVidLight@@", b, 1, 0);
+    ai_second = make_class(".?AVidAI2@@", NULL, 0, 8);     /* a secondary vtable: counted, not indexed */
+    foo = make_class(".?AVFoo@Bar@@", NULL, 0, 0);
+    list = make_class(".?AV?$idList@H@@", NULL, 0, 0);
+    (void)ai_second; (void)foo; (void)list;
+    put64(take(8, 8), IMG_BASE + RDATA_RVA + 0x10);         /* a pointer into .rdata that is no locator */
+
+    CHECK(sh_rtti_vtable("idAI2") == NULL);                 /* nothing before a build */
+    CHECK(sh_rtti_build(g_img, IMG_BASE));
+    CHECK(sh_rtti_build(g_img, IMG_BASE));                  /* built once */
+    CHECK(sh_rtti_locators() == 8);
+    CHECK(sh_rtti_classes() == 7);
+    CHECK(sh_rtti_vtable("idAI2") == (const void *const *)(g_img + ai.vt));
+    CHECK(sh_rtti_vtable("idPlayer") == (const void *const *)(g_img + player.vt));
+    CHECK(sh_rtti_vtable("Bar::Foo") == (const void *const *)(g_img + foo.vt));
+    CHECK(sh_rtti_vtable("?$idList@H") == (const void *const *)(g_img + list.vt));
+    CHECK(sh_rtti_vtable("idNoSuch") == NULL);
+    CHECK(sh_rtti_slots(sh_rtti_vtable("idAI2")) == SLOTS);
+    CHECK(sh_rtti_slots((const void *const *)(g_img + 8)) == 0);
+    CHECK(sh_rtti_class_of((const void *const *)(g_img + light.vt)) && !strcmp(sh_rtti_class_of((const void *const *)(g_img + light.vt)), "idLight"));
+    CHECK(sh_rtti_class_of((const void *const *)(g_img + light.vt + 8)) == NULL);
+    CHECK(sh_rtti_is_a("idAI2", "idEntity") && sh_rtti_is_a("idAI2", "idActor") && sh_rtti_is_a("idAI2", "idAI2"));
+    CHECK(!sh_rtti_is_a("idPlayer", "idAI2") && !sh_rtti_is_a("idLight", "idActor") && !sh_rtti_is_a("idAI2", "idNoSuch"));
+    CHECK(sh_rtti_vtables("idActor", 0, vts, 8) == 1 && vts[0] == (const void *const *)(g_img + actor.vt));
+    CHECK(sh_rtti_vtables("idActor", 1, vts, 8) == 3);
+    CHECK(sh_rtti_vtables("idEntity", 1, vts, 8) == 5);
+    CHECK(sh_rtti_vtables("idEntity", 1, vts, 2) == 5);     /* the count, beyond the room */
+
+    /* vslot: slot 2 of idActor and its subtree */
+    memset(&p, 0, sizeof p);
+    orig_ai = ((void *const *)(g_img + ai.vt))[2];
+    orig_entity = ((void *const *)(g_img + entity.vt))[2];
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker));
+    CHECK(p.placed == 1 && p.nvtables == 3);
+    CHECK(((void *const *)(g_img + ai.vt))[2] == tramp_marker);
+    CHECK(((void *const *)(g_img + player.vt))[2] == tramp_marker);
+    CHECK(((void *const *)(g_img + actor.vt))[2] == tramp_marker);
+    CHECK(((void *const *)(g_img + entity.vt))[2] == orig_entity);    /* outside the subtree */
+    CHECK(((void *const *)(g_img + ai.vt))[1] != tramp_marker);       /* other slots */
+    object = g_img + ai.vt;                                            /* an object: its first qword is the vtable */
+    CHECK(sh_site_patch_original(&p, &object) == orig_ai);
+    CHECK(sh_site_patch_from(&p, (void *)0x1234));                     /* not a callsite: every caller */
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker));     /* placed already */
+    sh_site_patch_restore(&p);
+    CHECK(p.placed == 0 && ((void *const *)(g_img + ai.vt))[2] == orig_ai);
+    CHECK(sh_site_patch_original(&p, &object) == orig_ai);             /* still answers a thread mid-call */
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker) && ((void *const *)(g_img + player.vt))[2] == tramp_marker);
+    sh_site_patch_restore(&p);
+
+    memset(&p, 0, sizeof p);
+    CHECK(!sh_site_patch_vslot(&p, "idActor", SLOTS, 0, tramp_marker));
+    CHECK(strstr(p.why, "slot 6 is outside the vtable of idActor (6 slots)") != NULL);
+    memset(&p, 0, sizeof p);
+    CHECK(!sh_site_patch_vslot(&p, "idNoSuch", 1, 0, tramp_marker));
+    CHECK(strstr(p.why, "idNoSuch has no vtable") != NULL);
+    sh_rtti_reset();
+    CHECK(sh_rtti_classes() == 0 && sh_rtti_vtable("idAI2") == NULL);
+}
+
+/* ----------------------------------------------------------------- inline and callsite patches on real code */
+
+typedef int (*scratch_fn)(int, volatile int *);
+static const unsigned char CALLEE[] = {
+    0xC7, 0x02, 0x01, 0, 0, 0,              /* mov dword [rdx], 1 */
+    0x8B, 0xC1,                             /* mov eax, ecx */
+    0x03, 0xC0,                             /* add eax, eax */
+    0x48, 0x87, 0xC0, 0x48, 0x87, 0xC0,     /* two position-independent nops */
+    0x90, 0x90, 0xC3
+};
+static sh_site_patch g_entry, g_call, g_other;
+static int g_hits;
+
+static int entry_detour(int v, volatile int *t)
+{
+    return ((scratch_fn)sh_site_patch_original(&g_entry, NULL))(v, t) + 1000;
+}
+
+static __declspec(noinline) int call_detour(int v, volatile int *t)
+{
+    int r = ((scratch_fn)sh_site_patch_original(&g_call, NULL))(v, t);
+    if (sh_site_patch_from(&g_call, _ReturnAddress())) {
+        g_hits++;
+        r += 1000;
+    }
+    return r;
+}
+
+static void write_caller(uint8_t *at, const uint8_t *callee)
+{
+    static const uint8_t pre[] = { 0x48, 0x83, 0xEC, 0x28 }, post[] = { 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+    int32_t rel = (int32_t)(callee - (at + 4 + 5));
+    memcpy(at, pre, 4);
+    at[4] = 0xE8;
+    memcpy(at + 5, &rel, 4);
+    memcpy(at + 9, post, 5);
+}
+
+static void real_code(void)
+{
+    volatile int tag = 0;
+    uint8_t *code = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    CHECK(code != NULL);
+    if (!code) return;
+    memset(code, 0xCC, 4096);
+
+    /* inline: a refused window first, then the patch */
+    memcpy(code, CALLEE, sizeof CALLEE);
+    CHECK(!sh_site_patch_entry(&g_entry, code, 15, SH_SITE_FIX_NONE, 0, (void *)entry_detour));
+    CHECK(strstr(g_entry.why, "the window ends at +16, not at +15") != NULL);
+    CHECK(!sh_site_patch_entry(&g_entry, code, 10, SH_SITE_FIX_NONE, 0, (void *)entry_detour));
+    CHECK(strstr(g_entry.why, "not 14 to 48") != NULL);
+    CHECK(!sh_site_patch_entry(&g_entry, code, 16, SH_SITE_FIX_RIP_LEA, 6, (void *)entry_detour));
+    CHECK(strstr(g_entry.why, "the declared fix at +6 is not in the window") != NULL);
+    CHECK(sh_site_patch_entry(&g_entry, code, 16, SH_SITE_FIX_NONE, 0, (void *)entry_detour));
+    CHECK(((scratch_fn)code)(9, &tag) == 1018 && tag == 1);
+    CHECK(sh_site_patch_entry(&g_entry, code, 16, SH_SITE_FIX_NONE, 0, (void *)entry_detour));   /* placed */
+
+    /* a relative operand that is not declared */
+    {
+        static const unsigned char LEA[] = {
+            0x48, 0x8D, 0x05, 0x10, 0, 0, 0,    /* lea rax, [rip+0x10] */
+            0x8B, 0xC1, 0x03, 0xC0, 0x48, 0x87, 0xC0, 0x48, 0x87, 0xC0, 0xC3
+        };
+        sh_site_patch q;
+        memset(&q, 0, sizeof q);
+        memcpy(code + 0x200, LEA, sizeof LEA);
+        CHECK(!sh_site_patch_entry(&q, code + 0x200, 14, SH_SITE_FIX_NONE, 0, (void *)entry_detour));
+        CHECK(strstr(q.why, "the instruction at +0 is relative and is not the declared fix") != NULL);
+        memset(&q, 0, sizeof q);
+        CHECK(!sh_site_patch_entry(&q, code + 0x200, 14, SH_SITE_FIX_RIP_LOAD, 0, (void *)entry_detour));
+    }
+
+    /* callsite: two callers of one callee, one observed */
+    memcpy(code + 0x100, CALLEE, sizeof CALLEE);
+    write_caller(code + 0x140, code + 0x100);
+    write_caller(code + 0x180, code + 0x100);
+    CHECK(!sh_site_patch_call(&g_call, code + 0x140, 16, SH_SITE_FIX_NONE, 0, (void *)call_detour));
+    CHECK(strstr(g_call.why, "not an E8 call") != NULL);
+    CHECK(sh_site_patch_call(&g_call, code + 0x144, 16, SH_SITE_FIX_NONE, 0, (void *)call_detour));
+    CHECK(g_call.ret == code + 0x149);
+    tag = 0;
+    CHECK(((scratch_fn)(code + 0x140))(9, &tag) == 1018 && tag == 1);
+    CHECK(((scratch_fn)(code + 0x180))(9, &tag) == 18);
+    CHECK(((scratch_fn)(code + 0x100))(4, &tag) == 8);
+    CHECK(g_hits == 1);
+    CHECK(!sh_site_patch_call(&g_other, code + 0x184, 16, SH_SITE_FIX_NONE, 0, (void *)call_detour));
+    CHECK(strstr(g_other.why, "already patched by another site") != NULL && g_other.ret == NULL);
+    /* the patches stay for the process: no thread may be inside when they come out */
+}
+
+/* ----------------------------------------------------------------- the build 13954591 executables */
+
+static void real_image(const char *path)
+{
+    uint64_t base = 0;
+    uint8_t *img = test_image_read(path, NULL, &base);
+    const void *const *vt;
+    uint32_t vt_rva, think;
+    int vk;
+    if (!img) { printf("FAIL cannot map %s\n", path); g_failures++; return; }
+    CHECK(sh_rtti_build(img, (uintptr_t)base));
+    printf("image %s: %u locators, %u classes with a primary vtable\n", path, sh_rtti_locators(), sh_rtti_classes());
+    vt = sh_rtti_vtable("idAI2");
+    CHECK(vt != NULL);
+    if (vt) {
+        vt_rva = (uint32_t)((const uint8_t *)vt - img);
+        vk = vt_rva == 0x2035B30u;
+        CHECK(vk || vt_rva == 0x204F900u);
+        CHECK(sh_rtti_slots(vt) == 397);
+        think = (uint32_t)((uint64_t)vt[272] - base);
+        CHECK(think == (vk ? 0x3E0FE0u : 0x3E04E0u));
+        printf("  idAI2 vtable rva 0x%x (%s), %u slots, slot 272 rva 0x%x\n", vt_rva, vk ? "vk" : "gl", sh_rtti_slots(vt), think);
+        CHECK(sh_rtti_locators() == (vk ? 7295u : 7293u));     /* R-architecture 4.2's yield */
+        CHECK(sh_rtti_classes() == (vk ? 7223u : 7221u));
+    }
+    CHECK(sh_rtti_vtables("idEntity", 1, NULL, 0) == 893);      /* the entity classes, both renderers */
+    CHECK(sh_rtti_vtables("idActor", 1, NULL, 0) == 12);
+    CHECK(sh_rtti_is_a("idAI2", "idActor") && sh_rtti_is_a("idPlayer", "idActor") && sh_rtti_is_a("idAI2", "idEntity"));
+    CHECK(!sh_rtti_is_a("idPlayer", "idAI2"));
+    CHECK(sh_rtti_class_of(vt) && !strcmp(sh_rtti_class_of(vt), "idAI2"));
+    printf("  subtrees: idActor %u, idEntity %u, idAnimatedEntity %u\n", sh_rtti_vtables("idActor", 1, NULL, 0),
+           sh_rtti_vtables("idEntity", 1, NULL, 0), sh_rtti_vtables("idAnimatedEntity", 1, NULL, 0));
+    sh_rtti_reset();
+    free(img);
+}
+
+int main(int argc, char **argv)
+{
+    int i;
+    synthetic();
+    real_code();
+    for (i = 1; i < argc; i++) real_image(argv[i]);
+    printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

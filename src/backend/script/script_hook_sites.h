@@ -1,0 +1,123 @@
+/* script_hook_sites.h -- how a script hook reaches the engine moment it observes (docs/engine-api.md, "Hook sites").
+ *
+ * A module declares each site in src/sdk/hooks/<module>.json and tools/gen_script_api.js writes the site table
+ * (SH_API_SITES), each patched site's trampoline and the lazy install. This runtime places and removes the patches.
+ * Three kinds patch the game; event, signal and phase sites patch nothing (the event bus, on.signal and the runtime's
+ * own phases deliver them):
+ *
+ *   vslot     The trampoline is written into slot `slot` of the primary vtable of a class, and of every class
+ *             descending from it when `subtree` is set. The vtables come from the game's own RTTI (below). Each vtable
+ *             keeps the pointer its slot held, so the trampoline continues to the function of the object it was called
+ *             on. The slots are put back when no handler is left. A slot write is one aligned 8-byte store, and the
+ *             trampoline stays resident, so a thread mid-call keeps running the code it entered.
+ *   inline    A 14-byte absolute jump at a function's entry (hook.h), over a window of `stolen` bytes that holds at
+ *             most one relative instruction, the declared `fix` at `fix_at`, which the trampoline relocates. Placed on
+ *             the first registration and kept while the game runs (hook_unpatch needs no thread inside); the
+ *             trampoline passes straight through while its hooks have no handler.
+ *   callsite  One E8 call instruction. Its callee's entry gets an inline patch as above, and the trampoline runs its
+ *             hooks only when the return address is the one that call leaves: every other caller passes through.
+ *             One callsite per callee.
+ *
+ * Before patching, everything is checked on the running executable: a vslot class must be in the RTTI index and its
+ * slot inside each vtable it patches, an inline window must decode as whole instructions (x64_len.h) ending exactly at
+ * `stolen` with no relative operand but the declared fix, and a callsite must be an E8 call. A site that fails a
+ * check is refused with one sentence (why) and its hooks stay unavailable; nothing else changes. */
+#ifndef SH_SCRIPT_HOOK_SITES_H
+#define SH_SCRIPT_HOOK_SITES_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ----------------------------------------------------------------- the RTTI index */
+
+/* The game's vtables by class, from the MSVC RTTI in its read-only data. Every qword pointing at a Complete Object
+ * Locator (signature 1, its self-RVA its own RVA) is followed by a vtable; the locator's TypeDescriptor names the
+ * class and its ClassHierarchyDescriptor lists the bases. A locator with offset 0 marks the class's primary vtable,
+ * the one an object's first qword points at. `image` is the mapped module and `pointer_base` the address its absolute
+ * pointers are relative to: the module's own address once loaded, the header's ImageBase for a file mapping that was
+ * not relocated. Built once, on first use; 1 when built. */
+int sh_rtti_build(const uint8_t *image, uintptr_t pointer_base);
+void sh_rtti_reset(void);
+
+unsigned sh_rtti_locators(void);   /* every locator a vtable follows, primary and secondary */
+unsigned sh_rtti_classes(void);    /* classes with a primary vtable */
+
+/* The primary vtable of a class ("idAI2"), or NULL. */
+const void *const *sh_rtti_vtable(const char *cls);
+
+/* How many slots a vtable holds: the function pointers before the next non-code qword. */
+unsigned sh_rtti_slots(const void *const *vtable);
+
+/* The primary vtables of `cls` and, with `subtree`, of every class that has it as a base: up to `cap` into `out`;
+ * returns how many there are, which may exceed cap. */
+unsigned sh_rtti_vtables(const char *cls, int subtree, const void *const **out, unsigned cap);
+
+/* The class whose primary vtable this is, or NULL. */
+const char *sh_rtti_class_of(const void *const *vtable);
+
+/* 1 when `cls` is `base` or has it among its bases. */
+int sh_rtti_is_a(const char *cls, const char *base);
+
+/* ----------------------------------------------------------------- one site's patch */
+
+/* The one instruction of an inline window the trampoline relocates (hook.h). */
+enum sh_site_fix {
+    SH_SITE_FIX_NONE,
+    SH_SITE_FIX_RIP_LEA,
+    SH_SITE_FIX_RIP_LOAD,
+    SH_SITE_FIX_RELATIVE_CALL,
+    SH_SITE_FIX_RELATIVE_JCC,
+    SH_SITE_FIX_RIP_CMP32
+};
+
+typedef struct sh_site_vtable {
+    const void *const *vtable;   /* a patched primary vtable */
+    void              *original; /* the pointer its slot held */
+} sh_site_vtable;
+
+/* A patched site's state, zero before its first placement. Its vtable list is built once and kept, so a thread
+ * still inside a trampoline after the slots are put back finds its function. */
+typedef struct sh_site_patch {
+    volatile long   placed;      /* 1 while the game holds the patch */
+    void           *original;    /* inline, callsite: the trampoline into the stock function */
+    const void     *ret;         /* callsite: the return address its call leaves */
+    sh_site_vtable *vtables;     /* vslot: by vtable address */
+    unsigned        nvtables;
+    unsigned        slot;        /* vslot: the slot index */
+    void           *trampoline;
+    char            why[192];    /* why it was refused, or "" */
+} sh_site_patch;
+
+/* Writes `trampoline` into slot `slot` of the primary vtable of `cls` (and its subtree). 1 when the slots hold it. */
+int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, void *trampoline);
+
+/* Places an inline patch at `entry`. 1 when placed, or already placed. */
+int sh_site_patch_entry(sh_site_patch *p, uint8_t *entry, unsigned stolen, unsigned fix, unsigned fix_at,
+                        void *trampoline);
+
+/* Places an inline patch on the callee of the E8 call at `call`, observing that call only. */
+int sh_site_patch_call(sh_site_patch *p, uint8_t *call, unsigned stolen, unsigned fix, unsigned fix_at,
+                       void *trampoline);
+
+/* Puts a vslot patch's slots back. Inline and callsite patches stay. */
+void sh_site_patch_restore(sh_site_patch *p);
+
+/* The function a trampoline continues to: for a vslot, the original of the object's vtable; otherwise the
+ * trampoline into the stock function. */
+void *sh_site_patch_original(const sh_site_patch *p, const void *object);
+
+/* 1 when a trampoline called with this return address should run its hooks: always for vslot and inline patches,
+ * and for a callsite only when the call came from its own instruction. */
+static __inline int sh_site_patch_from(const sh_site_patch *p, const void *return_address)
+{
+    return !p->ret || p->ret == return_address;
+}
+
+#ifdef __cplusplus
+}
+#endif
+#endif
