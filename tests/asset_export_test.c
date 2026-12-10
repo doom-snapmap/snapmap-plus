@@ -1081,9 +1081,19 @@ static void check_glb(void)
     CHECK(has(js, "\"extras\":{\"doomAttachTag\":true,\"joint\":\"child\"}"));
     CHECK(has(js, "\"skins\":[{\"name\":\"md6/test/assets/mesh/rig.md6skl\",\"inverseBindMatrices\":"));
     CHECK(has(js, "\"count\":2,\"type\":\"MAT4\""));
-    if (bin && bl >= 128) {
+    /* Locate the inverse bind matrices through their accessor. Images may follow geometry. */
+    const char *matrix = js ? strstr(js, "\"type\":\"MAT4\"") : NULL;
+    while (matrix && matrix > js && *matrix != '{') --matrix;
+    long long view_id = jint(matrix, "bufferView");
+    const char *view = js ? strstr(js, "\"bufferViews\":[") : NULL;
+    for (long long i = 0; view && i < view_id; i++) {
+        view = strchr(view, '}');
+        if (view) view++;
+    }
+    long long offset = jint(view, "byteOffset");
+    if (bin && view_id >= 0 && offset >= 0 && bl >= 128 && (size_t)offset <= bl - 128) {
         float m[32];
-        memcpy(m, bin + bl - 128, 128);
+        memcpy(m, bin + offset, 128);
         CHECK(m[0] == 1 && m[5] == 1 && m[10] == 1 && m[15] == 1 && m[12] == 0 && m[14] == 0);
         CHECK(m[16 + 14] == -10.0f && m[16 + 12] == 0 && m[16 + 15] == 1);
     } else CHECK(!"inverse binds");
@@ -1190,6 +1200,99 @@ static void check_glb(void)
         CHECK(px && pw == 256 && ph == 256 && pch == 4);
         free(px); free(png); free(obj); free(mtl);
     }
+}
+
+static int large_level_texture(const char *material, unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h)
+{
+    (void)max_edge;
+    if (strcmp(material, "models/test/gore")) return 0;
+    *w = *h = 128;
+    *rgba = malloc(*w * *h * 4u);
+    if (!*rgba) return -1;
+    uint32_t state = 17;
+    for (unsigned i = 0; i < *w * *h * 4u; i++) {
+        state = state * 1664525u + 1013904223u;
+        (*rgba)[i] = (unsigned char)(state >> 24);
+    }
+    return 1;
+}
+
+static void check_large_glb(void)
+{
+    const char *model = "zion/test/rig.md6", *rel = "level/nested/rig.glb";
+    int ok = 0;
+    size_t n = 0, bl = 0;
+    const unsigned char *bin;
+    sh_asset_export_set_vt_reader(large_level_texture);
+    char *reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(ok && has(reply, "\"count\":1") && !has(reply, "textureFolder"));
+    sh_iface_text_free(reply);
+    unsigned char *glb = read_out(rel, &n);
+    char *json = glb ? glb_parse(glb, n, &bin, &bl) : NULL;
+    CHECK(json && has(json, "\"source\":1") && !has(json, "\"uri\":"));
+    free(json); free(glb);
+    CHECK(n > 32768);
+
+    /* JSON and padding must count toward the limit, even when the binary chunk fits. */
+    sh_asset_export_test_glb_limit((uint32_t)n - 4);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    char folder_name[80] = {0};
+    const char *folder_at = reply ? strstr(reply, "\"textureFolder\":\"") : NULL;
+    if (folder_at) sscanf_s(folder_at + strlen("\"textureFolder\":\""), "%79[^\" ]", folder_name, (unsigned)sizeof folder_name);
+    CHECK(ok && !strncmp(folder_name, "textures-", 9) && strlen(folder_name) == 73 && has(reply, "\"count\":3"));
+    sh_iface_text_free(reply);
+    size_t external_len = 0;
+    glb = read_out(rel, &external_len);
+    json = glb ? glb_parse(glb, external_len, &bin, &bl) : NULL;
+    CHECK(json && external_len < n && has(json, "\"source\":1") && !has(json, "\"mimeType\":\"image/png\""));
+    for (unsigned i = 0; i < 2; i++) {
+        char path[160], uri[100];
+        sprintf_s(uri, sizeof uri, "%s/%u.png", folder_name, i);
+        CHECK(has(json, uri));
+        sprintf_s(path, sizeof path, "level/nested/%s", uri);
+        size_t bytes = 0;
+        unsigned char *png = read_out(path, &bytes);
+        unsigned w, h;
+        int channels;
+        unsigned char *pixels = png ? png_decode(png, bytes, &w, &h, &channels) : NULL;
+        CHECK(pixels && w == (i ? 128u : 8u) && h == w && channels == 4);
+        free(pixels); free(png);
+    }
+    free(json);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(ok && has(reply, folder_name));
+    sh_iface_text_free(reply);
+    /* An edited companion must never be silently reused or overwritten. */
+    char relative_png[160];
+    wchar_t full_png[MAX_PATH];
+    sprintf_s(relative_png, sizeof relative_png, "level/nested/%s/0.png", folder_name);
+    out_path(relative_png, full_png, _countof(full_png));
+    FILE *edited = NULL;
+    if (!_wfopen_s(&edited, full_png, L"wb")) {
+        fputs("user edit", edited);
+        fclose(edited);
+        reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+        char versioned[96];
+        sprintf_s(versioned, sizeof versioned, "%s-2", folder_name);
+        CHECK(ok && has(reply, versioned));
+        sh_iface_text_free(reply);
+        size_t edited_length = 0;
+        unsigned char *bytes = read_out(relative_png, &edited_length);
+        CHECK(bytes && edited_length == 9 && !memcmp(bytes, "user edit", 9));
+        free(bytes);
+    } else CHECK(0);
+    free(glb);
+    glb = read_out(rel, &external_len);
+    sh_asset_export_test_glb_limit(1);
+    reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
+    CHECK(!ok && has(reply, "geometry and metadata"));
+    sh_iface_text_free(reply);
+    size_t prior_len = 0;
+    unsigned char *prior = read_out(rel, &prior_len);
+    CHECK(prior && glb && prior_len == external_len && !memcmp(prior, glb, prior_len));
+    free(prior); free(glb);
+    sh_asset_export_test_glb_limit(UINT32_MAX);
+    sh_asset_export_set_vt_reader(NULL);
 }
 
 static void check_obj(void)
@@ -1814,6 +1917,7 @@ int main(int argc, char **argv)
     write_model_fixtures();
     check_plans();
     check_glb();
+    check_large_glb();
     check_obj();
     check_png();
     check_vt();

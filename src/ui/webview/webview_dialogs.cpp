@@ -984,6 +984,8 @@ static void ui_export_one(const UiExportJob &job, UiFileDialogGuard &dialog_guar
     } else {
         size_t cut = picked.find_last_of(L"\\/");
         msg = L"Exported " + (cut == std::wstring::npos ? picked : picked.substr(cut + 1)) + L".";
+        if (!ui_export_str(out, L"textureFolder").empty())
+            msg += L" Keep the accompanying textures folder beside the GLB.";
     }
     ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"asset\",\"ok\":true,\"message\":" + ui_export_qw(msg)
                     + L",\"path\":" + ui_export_qw(picked) + L",\"exported\":" + std::to_wstring(count < 0 ? 0 : count) + L"}");

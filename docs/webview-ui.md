@@ -137,7 +137,10 @@ the first 256 bytes in hex for a binary row). Per-stage preferences persist in `
 Single-asset and folder-batch export run through `asset_export.c` on the `assets` slot (raw archive
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
 remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
-front faces, so the exterior is visible with backface culling enabled in Blender. Requests use
+front faces, so the exterior is visible with backface culling enabled in Blender. A GLB embeds
+its base-color images when the complete file fits the format's 32-bit length field. For larger
+exports, Studio saves the images in an accompanying `textures-...` folder and links them from
+the GLB. Keep that folder beside the model when moving or sharing the export. Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
 `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.

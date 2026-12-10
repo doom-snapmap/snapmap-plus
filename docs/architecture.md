@@ -6675,6 +6675,10 @@ with blend shapes and collision polygons, and share those decoders with `asset_e
 (`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) to write raw bytes, PNGs, PBR channel
 sets, textured/animated glTF 2.0 `.glb`, `.obj` + `.mtl`, PCM16 `.wav`, and UTF-8 `.decl`
 files to a user-chosen destination (`dialogs.asset_export`).
+GLB export stages each resolved base-color PNG beside the destination and counts the
+padded chunks before writing. Models that fit the 32-bit GLB length embed their images.
+Larger texture sets use relative image URIs in a sibling folder. Geometry that exceeds
+the format limit on its own produces an export error.
 The model stage indexes animation webs by their declared model slots on the first clip-list request.
 Mesh previews can load independently. State paths label each choice and are available to copy. Pose requests use the clip file.
 
