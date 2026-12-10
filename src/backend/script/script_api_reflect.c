@@ -70,7 +70,8 @@ typedef struct undo {
     char *path;                /* the field, from the anchor */
     int kind;                  /* SH_RF_STR (texts), SH_RF_POINTER to a named resource (names), or bytes */
     uint32_t n;
-    uint8_t was[8], now[8];    /* bytes */
+    uint8_t was[8], now[8];    /* bytes; for a bit field, its unit's */
+    uint8_t shift, width;      /* a bit field: only its bits are compared and put back */
     char *was_text, *now_text; /* texts, or the names of the resources a pointer named (NULL: none) */
 } undo;
 static undo *g_undo;
@@ -155,6 +156,15 @@ void sh_script_reflect_restore(void)
                         if ((was || !u->was_text) && g_ops.write) g_ops.write(g_ops.ctx, (void *)loc.addr, &was, sizeof was);
                     }
                 }
+            } else if (u->width) {
+                uint64_t cur = 0, was = 0, now = 0;
+                memcpy(&was, u->was, u->n);
+                memcpy(&now, u->now, u->n);
+                if (loc.bit_width == u->width && loc.bit_shift == u->shift && loc.size == u->n &&
+                    rd(loc.addr, &cur, u->n) && sh_rf_bits_value(&loc, cur) == sh_rf_bits_value(&loc, now) && g_ops.write) {
+                    cur = sh_rf_bits_with(&loc, cur, sh_rf_bits_value(&loc, was));
+                    g_ops.write(g_ops.ctx, (void *)loc.addr, &cur, u->n);
+                }
             } else {
                 uint8_t cur[8];
                 if (u->n <= sizeof cur && rd(loc.addr, cur, u->n) && !memcmp(cur, u->now, u->n) && g_ops.write)
@@ -183,10 +193,43 @@ static int wr(const void *addr, const void *in, size_t n)
     return 0;
 }
 
+/* A bit field's unit: its `size` bytes, little-endian. */
+static int read_unit(const sh_rf_loc *loc, uint64_t *unit)
+{
+    *unit = 0;
+    return (loc->size == 1 || loc->size == 2 || loc->size == 4 || loc->size == 8) && rd(loc->addr, unit, loc->size);
+}
+
+/* Store a bit field's value: only its bits change, and a set that keeps its undo keeps those bits' old value. */
+static int write_bits(const sh_rf_loc *loc, long long v)
+{
+    uint64_t was, now;
+    if (!g_ops.write || !read_unit(loc, &was)) return 0;
+    now = sh_rf_bits_with(loc, was, v);
+    if (g_at.on) {
+        undo *u = undo_add(0);
+        if (!u) return 0;
+        u->n = loc->size;
+        u->shift = loc->bit_shift;
+        u->width = loc->bit_width;
+        memcpy(u->was, &was, loc->size);
+        memcpy(u->now, &now, loc->size);
+    }
+    if (g_ops.write(g_ops.ctx, (void *)loc->addr, &now, loc->size)) return 1;
+    if (g_at.on) undo_drop_last();
+    return 0;
+}
+
 static int read_int(const sh_rf_loc *loc, int is_signed, long long *out)
 {
     unsigned char b[8] = { 0 };
     uint32_t n = loc->size;
+    if (loc->bit_width) {
+        uint64_t unit;
+        if (!read_unit(loc, &unit)) return 0;
+        *out = sh_rf_bits_value(loc, unit);
+        return 1;
+    }
     if (n != 1 && n != 2 && n != 4 && n != 8) return 0;
     if (!rd(loc->addr, b, n)) return 0;
     switch (n) {
@@ -213,6 +256,11 @@ int sh_script_reflect_push(lua_State *L, const sh_rf_loc *loc, char *err, size_t
     switch (loc->kind) {
     case SH_RF_BOOL: {
         unsigned char b = 0;
+        if (loc->bit_width) {
+            if (!read_int(loc, 0, &i)) break;
+            lua_pushboolean(L, i != 0);
+            return 1;
+        }
         if (!rd(loc->addr, &b, 1)) break;
         lua_pushboolean(L, b != 0);
         return 1;
@@ -313,11 +361,13 @@ static int push_fields(lua_State *L, const uint8_t *object, const char *cls, cha
     for (d = depth - 1; d >= 0; d--) {
         uint32_t i;
         sh_rf_field f;
-        for (i = 0; g_host.class_field && g_host.class_field(g_host.ctx, chain[d], i, &f); i++) {
+        for (i = 0; g_host.class_field && (memset(&f, 0, sizeof f), g_host.class_field(g_host.ctx, chain[d], i, &f)); i++) {
             sh_rf_loc loc;
+            char why[160];
             int ok;
             if (!f.name || !f.name[0]) continue;
-            if (!sh_rf_classify(&g_host, f.type, f.ops, f.size, object + f.offset, &loc)) {
+            if (!sh_rf_field_place(&g_host, object, &f, &loc, why, sizeof why)) {
+                if ((int32_t)f.size < 0) continue;      /* a bit field the game's accessors do not place */
                 lua_pop(L, 1);
                 say(err, cap, "there was not enough memory");
                 return 0;
@@ -351,7 +401,7 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
         unsigned char b;
         if (!lua_isboolean(L, idx)) { say(err, cap, "it takes true or false, not %s", lua_kind(L, idx)); return 0; }
         b = (unsigned char)lua_toboolean(L, idx);
-        if (!wr(loc->addr, &b, 1)) break;
+        if (loc->bit_width ? !write_bits(loc, b) : !wr(loc->addr, &b, 1)) break;
         return 1;
     }
     case SH_RF_INT:
@@ -359,6 +409,18 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
         int isnum = 0;
         lua_Integer v = lua_tointegerx(L, idx, &isnum);
         if (!isnum) { say(err, cap, "it takes a whole number, not %s", lua_kind(L, idx)); return 0; }
+        if (loc->bit_width) {
+            if (!sh_rf_bits_fits(loc, (long long)v)) {
+                long long span = (long long)1 << loc->bit_width;
+                if (loc->kind == SH_RF_INT)
+                    say(err, cap, "it is a %u-bit field, which holds %lld to %lld", (unsigned)loc->bit_width, -(span / 2), span / 2 - 1);
+                else
+                    say(err, cap, "it is a %u-bit field, which holds 0 to %lld", (unsigned)loc->bit_width, span - 1);
+                return 0;
+            }
+            if (!write_bits(loc, (long long)v)) break;
+            return 1;
+        }
         if (!write_int(loc, (long long)v)) break;
         return 1;
     }
@@ -665,10 +727,11 @@ int sh_script_reflect_fields(lua_State *L, const void *object, const char *cls, 
     for (d = depth - 1; d >= 0; d--) {
         uint32_t i;
         sh_rf_field f;
-        for (i = 0; g_host.class_field && g_host.class_field(g_host.ctx, chain[d], i, &f); i++) {
+        for (i = 0; g_host.class_field && (memset(&f, 0, sizeof f), g_host.class_field(g_host.ctx, chain[d], i, &f)); i++) {
             sh_rf_loc fl;
+            char why[160];
             if (!f.name || !f.name[0]) continue;
-            if (!sh_rf_classify(&g_host, f.type, f.ops, f.size, loc.addr + f.offset, &fl)) continue;
+            if (!sh_rf_field_place(&g_host, loc.addr, &f, &fl, why, sizeof why)) continue;
             lua_createtable(L, 0, 3);
             lua_pushstring(L, f.name); lua_setfield(L, -2, "name");
             lua_pushfstring(L, "%s%s", f.type ? f.type : "", f.ops ? f.ops : ""); lua_setfield(L, -2, "type");
@@ -779,6 +842,7 @@ static int e_class_field(void *c, const char *type, uint32_t index, sh_rf_field 
     (void)c;
     if (!sh_typeinfo_class_field(type, index, &f)) return 0;
     out->type = f.type; out->ops = f.ops; out->name = f.name; out->offset = f.offset; out->size = f.size;
+    out->getter = f.getter; out->setter = f.setter;
     return 1;
 }
 static int e_enum_member(void *c, const char *type, uint32_t index, const char **member, long long *value)

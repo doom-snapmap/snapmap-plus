@@ -9,7 +9,7 @@ typedef struct idstr { void *vt; int len; char *data; int alloced; char base[20]
 typedef struct list { void *ptr; int num; int size; int pad; int pad2; } list;                    /* 0x18 */
 typedef struct mods { float healthMod, damageMod; } mods;
 typedef struct ref { int spawn_id; int serial; void *cached; char rest[16]; } ref;                /* 32 */
-typedef struct decl { void *vt; const char *name; int value; } decl;
+typedef struct decl { void *vt; const char *name; int value; unsigned char dbits; } decl;   /* dbits: locked is bit 0 */
 typedef struct weapon { int ammo; float spread; } weapon;
 typedef struct entity {
     void *vt;
@@ -33,6 +33,7 @@ typedef struct demon {
     double precise;
     void *opaque;              /* idWeird * */
     short tiny;
+    unsigned char bits[2];     /* bit fields, as the game packs them: no name of their own, reached by accessors */
 } demon;
 
 /* ---- the fake type table ---- */
@@ -40,10 +41,25 @@ typedef struct demon {
 static const sh_rf_field k_vec3[] = { F(vec3, x, "float", ""), F(vec3, y, "float", ""), F(vec3, z, "float", "") };
 static const sh_rf_field k_mods[] = { F(mods, healthMod, "float", ""), F(mods, damageMod, "float", "") };
 static const sh_rf_field k_weapon[] = { F(weapon, ammo, "int", ""), F(weapon, spread, "float", "") };
-static const sh_rf_field k_decl[] = { F(decl, value, "int", "") };
+
 static const sh_rf_field k_entity[] = {
     F(entity, name, "idStr", ""), F(entity, spawnPosition, "idVec3", ""), F(entity, team, "gameTeam_t", "")
 };
+/* The bit fields' accessors as the game compiles them, over [rcx + offsetof(demon, bits)]: noClip bit 2 and godMode
+ * bit 12 (bool), rank bits 13..15 (a signed 3-bit int); crossed reads bit 1 but writes bit 2, broken has none. */
+#define BD(k) (uint8_t)((offsetof(demon, bits) + (k)) & 0xFF), (uint8_t)(((offsetof(demon, bits) + (k)) >> 8) & 0xFF), 0, 0
+static const uint8_t k_get_noclip[64] = { 0x0F, 0xB6, 0x81, BD(0), 0xC1, 0xE8, 0x02, 0x83, 0xE0, 0x01, 0xC3 };
+static const uint8_t k_set_noclip[64] = { 0x80, 0xA1, BD(0), 0xFB, 0xF7, 0xDA, 0x1A, 0xC0, 0x24, 0x04, 0x08, 0x81, BD(0), 0xC3 };
+static const uint8_t k_get_god[64] = { 0x0F, 0xB6, 0x81, BD(1), 0xC1, 0xE8, 0x04, 0x83, 0xE0, 0x01, 0xC3 };
+static const uint8_t k_set_god[64] = { 0x80, 0xA1, BD(1), 0xEF, 0xF7, 0xDA, 0x1A, 0xC0, 0x24, 0x10, 0x08, 0x81, BD(1), 0xC3 };
+static const uint8_t k_get_rank[64] = { 0x0F, 0xBE, 0x81, BD(1), 0xC1, 0xF8, 0x05, 0xC3 };
+static const uint8_t k_set_rank[64] = { 0x80, 0xA1, BD(1), 0x1F, 0x80, 0xE2, 0x07, 0xC0, 0xE2, 0x05, 0x08, 0x91, BD(1), 0xC3 };
+static const uint8_t k_get_crossed[64] = { 0x0F, 0xB6, 0x81, BD(0), 0xD1, 0xE8, 0x83, 0xE0, 0x01, 0xC3 };
+#define BF(name, type, width, get, set) { type, "", #name, 0, (uint32_t)-(int32_t)(width), get, set }
+#define DD (uint8_t)offsetof(decl, dbits), 0, 0, 0
+static const uint8_t k_get_locked[64] = { 0x0F, 0xB6, 0x81, DD, 0x83, 0xE0, 0x01, 0xC3 };
+static const uint8_t k_set_locked[64] = { 0x80, 0xA1, DD, 0xFE, 0x85, 0xD2, 0x0F, 0x95, 0xC0, 0x08, 0x81, DD, 0xC3 };
+static const sh_rf_field k_decl[] = { F(decl, value, "int", ""), BF(locked, "bool", 1, k_get_locked, k_set_locked) };
 static const sh_rf_field k_demon[] = {
     F(demon, spawned, "bool", ""),
     F(demon, target, "idManagedClassPtr < idAI2 >", ""),
@@ -59,6 +75,11 @@ static const sh_rf_field k_demon[] = {
     F(demon, precise, "double", ""),
     F(demon, opaque, "idWeird", "*"),
     F(demon, tiny, "short", ""),
+    BF(noClip, "bool", 1, k_get_noclip, k_set_noclip),
+    BF(godMode, "bool", 1, k_get_god, k_set_god),
+    BF(rank, "int", 3, k_get_rank, k_set_rank),
+    BF(crossed, "bool", 1, k_get_crossed, k_set_noclip),
+    BF(broken, "bool", 1, NULL, NULL),
 };
 typedef struct cls { const char *name, *super; const sh_rf_field *fields; uint32_t count, size; } cls;
 #define C(name, super, arr, T) { name, super, arr, (uint32_t)(sizeof arr / sizeof arr[0]), (uint32_t)sizeof(T) }

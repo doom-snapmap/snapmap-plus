@@ -509,7 +509,7 @@ static void test_decls(void)
         "print('after', mine:get('value'), stock:get('value'))\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "names\tmods/" SALT "/enc/tyrant\tenc/baron\tsnapAIEncounter"));
-    CHECK(has(g_log, "values\t9\t4\t9\t1"));
+    CHECK(has(g_log, "values\t9\t4\t9\t2"));
     CHECK(has(g_log, "same\ttrue\tfalse"));
     CHECK(has(g_log, "after\t20\t31"));
     CHECK(g_enc.value == 20 && g_enc2.value == 31);
