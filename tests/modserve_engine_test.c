@@ -223,6 +223,14 @@ typedef struct fe_res {
     unsigned char pad3[0x1c8];
 } fe_res;
 
+struct fe_list {
+    void *unused;
+    const char *type, *cls;
+    struct fe_list *next;
+    fe_res **entries;
+    int count;
+};
+
 #define FE_MAX 16
 static fe_res g_res[FE_MAX];
 static fe_res *fe_entries[FE_MAX];
@@ -370,6 +378,81 @@ static void test_op_load_levels(void)
     fe_heap_pop(g_memlocal);
 }
 
+static void fe_note_heap(fe_res *resource, int heap)
+{
+    int kept;
+    int depth = sh_modserve_attrib_enter(resource, heap, &kept);
+    sh_modserve_attrib_leave(depth);
+}
+
+static void test_editor_closure_load(void)
+{
+    struct fe_list md6 = { NULL, "md6Def", "idDeclMD6" };
+    unsigned state, lifetime;
+    fe_reset();
+    fe_res *row = fe_add("row", 1, 2);
+    fe_res *dependency = fe_add("dependency", 1, 2);
+    fe_res *ready = fe_add("ready", 1, 0);
+    fe_res *parent = fe_add("parent", 1, 0);
+    fe_res *child = fe_add("child", 1, 2);
+    child->list = parent->list = &md6;
+    *(fe_res **)((unsigned char *)child + 0x98) = parent;
+    fe_note_heap(row, 2);
+    fe_note_heap(dependency, 2);
+    fe_note_heap(ready, 2);
+    fe_note_heap(parent, 2);
+
+    fe_heap_push(g_memlocal, 0);
+    CHECK(op_load(NULL, "snapEditorEntityDef", row->name, 1, &state, &lifetime) == 0);
+    CHECK(row->loads == 0 && row->lifetime == 1);
+    CHECK(op_load(NULL, "material", dependency->name, 2, &state, &lifetime) == 1);
+    CHECK(dependency->loads == 1 && state == 0 && lifetime == 4 && dependency->lifetime == 4);
+    CHECK(op_load(NULL, "entityDef", ready->name, 2, &state, &lifetime) == 1);
+    CHECK(ready->loads == 0 && state == 0 && lifetime == 1 && !sh_modserve_kept_has(ready));
+    /* The MD6 load succeeded. The map-loaded parent prevents a session hold, and both remain at 1. */
+    CHECK(op_load(NULL, "md6Def", child->name, 2, &state, &lifetime) == 1);
+    CHECK(child->loads == 1 && state == 0 && lifetime == 1 && child->lifetime == 1 && parent->lifetime == 1);
+    fe_heap_pop(g_memlocal);
+}
+
+static void test_keep_parsed_targets(void)
+{
+    struct fe_list md6 = { NULL, "md6Def", "idDeclMD6" };
+    struct fe_list entity = { NULL, "entityDef", "idDeclEntityDef" };
+    fe_reset();
+    fe_res *child = fe_add("child", 1, 0);
+    fe_res *parent = fe_add("parent", 1, 0);
+    fe_res *model = fe_add("model", 1, 0);
+    child->list = parent->list = &md6;
+    *(fe_res **)((unsigned char *)child + 0x98) = parent;
+    *(fe_res **)((unsigned char *)parent + 0x60) = model;
+    fe_note_heap(model, 2);
+    CHECK(!sh_modserve_keepable(child) && !sh_modserve_keep(child));
+    CHECK(child->lifetime == 1 && parent->lifetime == 1 && model->lifetime == 1);
+    fe_note_heap(model, 0);
+    fe_note_heap(parent, 2);
+    CHECK(!sh_modserve_keepable(child) && !sh_modserve_keep(child) && child->lifetime == 1);
+    fe_note_heap(parent, 0);
+    CHECK(sh_modserve_keepable(child) && child->lifetime == 1 && parent->lifetime == 1 && model->lifetime == 1);
+    CHECK(sh_modserve_keep(child) && child->lifetime == 4 && parent->lifetime == 4 && model->lifetime == 4);
+
+    fe_res *derived = fe_add("derived", 1, 0);
+    fe_res *base = fe_add("base", 2, 0);
+    derived->list = base->list = &entity;
+    *(fe_res **)((unsigned char *)derived + 0x160) = base;
+    CHECK(!sh_modserve_keepable(derived) && !sh_modserve_keep(derived) && derived->lifetime == 1);
+    ((unsigned char *)derived)[0x128] = 1;
+    CHECK(sh_modserve_keepable(derived));  /* Expanded text needs no parent object. */
+    ((unsigned char *)derived)[0x128] = 0;
+    base->lifetime = 1;
+    *(fe_res **)((unsigned char *)base + 0x160) = derived;
+    CHECK(!sh_modserve_keepable(derived) && !sh_modserve_keep(derived));
+    CHECK(derived->lifetime == 1 && base->lifetime == 1);
+    *(fe_res **)((unsigned char *)base + 0x160) = NULL;
+    CHECK(sh_modserve_keepable(derived) && sh_modserve_keep(derived));
+    CHECK(derived->lifetime == 4 && base->lifetime == 4);
+}
+
 /* An editor row's animWeb parsed by the in-editor reload after a Play exit
  * (a map heap selected) stays at level 1 when the keeper reaches it, with one
  * line; one parsed in process heap 0 is kept. */
@@ -429,13 +512,6 @@ static void test_held_model_kept(void)
 
 static void test_placement_lifetimes(void)
 {
-    struct fe_list {
-        void *unused;
-        const char *type, *cls;
-        struct fe_list *next;
-        fe_res **entries;
-        int count;
-    };
     char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
     sh_mb_bundle bundle;
     const char *hash;
@@ -898,6 +974,8 @@ int main(void)
     }
     test_raw_names_grow();
     test_op_load_levels();
+    test_editor_closure_load();
+    test_keep_parsed_targets();
     test_reparse_drops_type_info();
     test_refresh_looks_up_only_held_decls();
     test_loaded_skeleton_generation();

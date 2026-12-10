@@ -570,6 +570,16 @@ static void test_index_and_isolation(void)
     CHECK(log_has("bundle 'davex000' skipped: not built: md6Def mesh missing"));
     CHECK(log_has("bundle 'erinns00' skipped: 'generated/decls/entitydef/monster/sneaky.decl' is outside this mod's own files and is not a game file it changes"));
     CHECK(log_has("bundle 'unbuilt' skipped: not built yet"));
+    {
+        char *names = sh_modserve_mod_inherits();
+        CHECK(names && strstr(names, "mods/alexpink/imp\n") && !strstr(names, "mods/carolbro/") &&
+              !strstr(names, "mods/davex000/") && !strstr(names, "mods/alexpink/skin"));
+        free(names);
+        CHECK(!sh_modserve_inherit_available("mods/davex000/a", 0));
+        CHECK(!sh_modserve_inherit_available("mods/carolbro/only", 0));
+        CHECK(!sh_modserve_inherit_available("mods/alexpink/skin", 0));
+        CHECK(sh_modserve_inherit_available("snapmaps/unknown", 0));
+    }
     CHECK(log_has("bundle 'hanksnd0' skipped: 'sound/soundbanks/pc/other_fx.bnk' is outside this mod's own files and is not a game file it changes"));
     CHECK(!log_has("bundle 'gailsnd0' skipped"));
     CHECK(log_count("skipped:") == 5);   /* one line per skipped bundle */
@@ -773,8 +783,8 @@ static void test_plan(void)
     CHECK(step_index(&p, "entityDef", "mods/alexpink/fireball") < 0);   /* gameplay only */
     CHECK(step_index(&p, "entityDef", "monster/imp") < 0);   /* shadows are never registered */
     for (i = 0; i < p.count; ++i) CHECK(_stricmp(p.steps[i].type, "baseModel"));   /* raw: no step */
-    /* The editor plan keeps every step for the session. */
-    CHECK(p.steps[sedef].persist == 1 && p.steps[ent].persist == 1 && p.steps[md6].persist == 1);
+    /* Rows require a session hold. Their named dependencies can load at map lifetime. */
+    CHECK(p.steps[sedef].persist == 1 && p.steps[ent].persist == 2 && p.steps[md6].persist == 2);
     CHECK(!strcmp(p.steps[md6].reg_path, "md6def/mods/alexpink/imp.md6.decl"));
     CHECK(p.steps[bsedef].blocked && strstr(p.steps[bsedef].blocked, "mods/bobskins/missing.md6"));
     CHECK(!p.steps[bthing].blocked && !p.steps[sedef].blocked);
@@ -3015,7 +3025,8 @@ static void test_editor_closure(void)
     sh_modserve_test_reset_registration();
     /* Boot: the editor pass registers the row and its closure; a map uses the mod. */
     CHECK(sh_modserve_plan_editor(&p) == 3);
-    for (i = 0; i < p.count; ++i) CHECK(p.steps[i].persist == 1);
+    for (i = 0; i < p.count; ++i)
+        CHECK(p.steps[i].persist == (!_stricmp(p.steps[i].type, "snapEditorEntityDef") ? 1 : 2));
     CHECK(sh_modserve_plan_run(&p, &g_fake, "editor") == 3);
     sh_modserve_plan_free(&p);
     h[0] = hash64('c', hash);
@@ -3110,7 +3121,8 @@ static void test_editor_closure(void)
     CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 0);
     sh_modserve_plan_mark_registered(&p);
     CHECK(p.steps[step_index(&p, "snapEditorEntityDef", "mods/clmod000/tile")].ready == 1);
-    CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 3);
+    CHECK(sh_modserve_editor_refs(&p, collect_ref, NULL) == 4);
+    CHECK(strstr(g_refs, "fx:fx/titan_hell_switch<mods/clmod000/tile;"));
     CHECK(strstr(g_refs, "md6Def:mods/clmod000/editor_preview/tile.md6<mods/clmod000/tile;") &&
           strstr(g_refs, "md6Def:zion/objects/props_char/keycard_blue.md6<mods/clmod000/tile;") &&
           strstr(g_refs, "material:textures/guis/snapmaps/entity_icons/cl<mods/clmod000/tile;"));
@@ -4099,6 +4111,9 @@ static void test_refused_dependency(void)
           strstr(text, "snapmaps/unknown") && strstr(text, "idPlaceableSnapAIEncounter") && !strstr(text, "encounterToSpawn"));
     CHECK(sh_modserve_root_lacks("isolated", mod[6].pname) == SH_MODMANIFEST_LOCAL_REFUSED);
     CHECK(sh_modserve_root_lacks("isolated", mod[2].pname) == SH_MODMANIFEST_LOCAL_REFUSED);
+    CHECK(!sh_modserve_inherit_decl(mod[2].pname));
+    CHECK(!sh_modserve_inherit_available(mod[2].pname, 0) && !sh_modserve_inherit_available(mod[6].pname, 0));
+    CHECK(sh_modserve_inherit_available(mod[4].pname, 1));
     CHECK(!sh_modserve_root_lacks("isolated", mod[4].pname));
     /* The open map now supplies the refused direct placement from a composition of zero units. */
     make_refused_supplement(content, supplement);
@@ -4108,6 +4123,12 @@ static void test_refused_dependency(void)
     CHECK(sh_modserve_bundle_scope(supplement, &scope_info) && scope_info.listed && scope_info.in_place);
     CHECK(open_text(mod[2].path, text, sizeof text) == 1 && !strcmp(text, SH_MODSERVE_STANDIN_CLASS("idAI2")));
     CHECK(open_text(row_request, text, sizeof text) == 1 && strstr(text, "mods/isolated/arachnotron"));
+    {
+        char *names = sh_modserve_mod_inherits();
+        CHECK(names && strstr(names, mod[4].pname) && !strstr(names, mod[2].pname));
+        free(names);
+        CHECK(!sh_modserve_inherit_available(mod[2].pname, 1));
+    }
     g_calls[0] = 0;
     CHECK(sh_modserve_plan_bundles(rows, 3, &p, &unknown) > 0 && !unknown);
     (void)sh_modserve_plan_run(&p, &ops, "supplement");
@@ -4132,6 +4153,12 @@ static void test_refused_dependency(void)
     CHECK(!sh_modserve_probe_claims(mod[2].path));
     rows[0] = pinned;
     (void)sh_modserve_scope_set(rows, 2, 1);
+    CHECK(sh_modserve_inherit_available(mod[2].pname, 1));
+    {
+        sh_dt *t = sh_modserve_inherit_decl(mod[2].pname);
+        CHECK(t && sh_dt_child(sh_dt_root(t), "class"));
+        sh_dt_free(t);
+    }
     CHECK(sh_modserve_lookup(mod[0].path, NULL) && sh_modserve_lookup(mod[2].path, NULL) && sh_modserve_lookup(neighbor[1].path, NULL));
     check_actor_play("mods/isolated/arachnotron", "idAI2", 0);
     rows[0] = hash;
@@ -4650,6 +4677,8 @@ static void test_scope(void)
      * editor-time content serve. */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_scope_enabled() && !sh_modserve_scope_map_open() && sh_modserve_scope_relevant());
+    CHECK(sh_modserve_inherit_available("mods/nnames00/thing", 0));
+    CHECK(!sh_modserve_inherit_available("mods/nnames00/thing", 1));
     CHECK(!sh_modserve_lookup(SC_COOP, NULL) && !sh_modserve_lookup(SC_IMAGE, NULL) && !sh_modserve_lookup(SC_ROWDEF, NULL));
     CHECK(!sh_modserve_lookup(SC_DECL, NULL));
     CHECK(sh_modserve_lookup_indexed(SC_COOP, NULL) == 1);
@@ -6023,6 +6052,15 @@ static void test_resource_lock(void)
     ents[0] = (fake_res *)&nr[0]; ents[1] = (fake_res *)&nr[1];
     la.name = "anim"; la.next = NULL; la.entries = ents; la.count = 2;
     sh_modserve_set_resource_lock(&g_fake_lock_slot);
+    {
+        char original[] = "first";
+        nr[0].name = original;
+        char *snapshot = sh_modserve_resource_names(&la);
+        strcpy_s(original, sizeof original, "next");
+        CHECK(snapshot && !strcmp(snapshot, "first\nb\n"));
+        free(snapshot);
+        nr[0].name = "a";
+    }
     g_cb_calls = g_held_in_cb = 0;
     CHECK(sh_modserve_resource_each(&head, NULL, ad_lock_cb, NULL) == 1 && g_cb_calls == 2 && g_held_in_cb == 0);
     {
@@ -6499,17 +6537,17 @@ static void test_direct_actor_rows(void)
     check_actor_play("ai/demon/baron_coop","idAI2",0);
     check_actor_play("snapmaps/unknown","idAI2",0);
     CHECK(g_direct_offers == 1 && sh_modserve_actor_enabled(g_direct_test_row));
-    CHECK(sh_modserve_direct_actor_rows(map,sizeof map-1,direct_test_exists,direct_test_admit)==0 && g_direct_offers==1);
+    CHECK(sh_modserve_direct_actor_rows(map,sizeof map-1,direct_test_exists,direct_test_admit)==0 && g_direct_offers==2);
     g_direct_covered=1;
     CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && !sh_modserve_actor_enabled(g_direct_test_row));
     g_direct_covered=0;
-    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==2);
+    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==3);
     sh_modserve_scope_set(NULL,0,1);
     CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && !sh_modserve_has_actor_rows());
     CHECK(!sh_modserve_iterator_uses("mods/route999/wanderer") && !sh_modserve_iterator_uses("mods/route999/has_tile"));
     CHECK(!sh_modserve_iterator_uses("mods/route999/thing"));
     sh_modserve_scope_set(hashes,1,1);
-    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==3);
+    CHECK(sh_modserve_refresh_actor_rows(direct_test_exists,direct_test_admit)==1 && g_direct_offers==4);
     CHECK(sh_modserve_direct_actor_rows("{}",2,direct_test_exists,direct_test_admit)==1 && !sh_modserve_has_actor_rows());
     CHECK(!sh_modserve_actor_enabled(g_direct_test_row));
     CHECK(sh_modserve_restore_actor_rows(direct_test_exists,direct_test_admit)==1 && sh_modserve_actor_enabled(g_direct_test_row));
@@ -7669,11 +7707,43 @@ static void test_load_attribution(void)
         CHECK(!sh_modserve_keepable(&gore) && sh_modserve_keep(&gore) == 0 && gore.level == 1);
         CHECK(sh_modserve_left_to_map(left, sizeof left) == 2 && strstr(left, "right_bloody.md6skl"));
         {
+            static kh_res preloaded;
+            kh_list source_list = {0};
+            preloaded.list = &source_list;
+            source_list.cls = "idMD6Anim";
+            preloaded.level = 1;
+            CHECK(sh_modserve_temporary_load_moves(&preloaded, 2, 0));
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 0, 1));
+            source_list.cls = "idDeclMD6";
+            CHECK(sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 0));
+            preloaded.level = 2;
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            source_list.cls = "idImage";
+            preloaded.level = 1;
+            CHECK(!sh_modserve_temporary_load_moves(&preloaded, 2, 1));
+            preloaded.list = NULL;
+            preloaded.name = "ai/demon/cyberdemon";
+            preloaded.level = 1;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 0) && preloaded.level == 1);
+            CHECK(sh_modserve_palette_reference(&preloaded, 1) && preloaded.level == 4);
+            CHECK(sh_modserve_palette_reference(&preloaded, 0));
+            preloaded.state = 2;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 0) && !sh_modserve_palette_reference(&preloaded, 1));
+            preloaded.state = 0;
+            preloaded.level = 2;
+            CHECK(!sh_modserve_palette_reference(&preloaded, 1) && preloaded.level == 2);
+            CHECK(sh_modserve_left_to_map(NULL, 0) == 1);
             static kh_res plain;
             plain.name = "models/plain"; plain.level = 1;
             CHECK(sh_modserve_keepable(&plain) && sh_modserve_keep(&plain) == 1 && plain.level == 4 &&
                   sh_modserve_kept_has(&plain));
             CHECK(sh_modserve_keep(&plain) == 1 && plain.level == 4 && sh_modserve_left_to_map(NULL, 0) == 0);
+            plain.level = 2;
+            depth = sh_modserve_attrib_enter(&plain, 0, &kept);
+            sh_modserve_attrib_leave(depth);
+            CHECK(!sh_modserve_attrib_keep(&plain) && !sh_modserve_keep(&plain) && plain.level == 2);
+            CHECK(sh_modserve_left_to_map(NULL, 0) == 2);
         }
         /* The holds by name and a pass's lookups leave it too. */
         sh_modserve_lookups_open();

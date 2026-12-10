@@ -1,5 +1,6 @@
 /* modserve_plan.c -- registration plan, resource watermark/attribution/holds and requirements apply. */
 #include "modserve_internal.h"
+#include "entitydef_layout.h"
 
 /* ------------------------------------------------------------------ plan */
 
@@ -252,9 +253,8 @@ int ms_plan_from(const ms_index *x, const unsigned char *root_mark, int persist_
         s->reg_path = f->reg;
         s->bundle_id = x->bundles[f->bundle].id;
         s->rank = f->rank;
-        /* The editor plan keeps every step for the session, since what a row's parse points at must outlive
-         * the purges around Play; a decl an editor row needs is kept by whichever pass registers it first. */
-        s->persist = persist_sedefs ? 1 : f->editor_closure ? 2 : 0;
+        /* A palette row must survive Play. Its dependencies can load successfully at their native lifetime. */
+        s->persist = f->is_sedef && persist_sedefs ? 1 : (persist_sedefs || f->editor_closure) ? 2 : 0;
         s->shadow = f->is_shadow;
         s->blocked = nodes[order[i]].blocked;
         s->file = order[i];
@@ -722,6 +722,33 @@ static CRITICAL_SECTION *ms_res_lock(void)
 
 typedef int (*ms_list_fn)(void *context, const unsigned char *list, unsigned char *const *entries, size_t count);
 
+char *sh_modserve_resource_names(const void *list)
+{
+    const unsigned char *l = (const unsigned char *)list;
+    CRITICAL_SECTION *cs = ms_res_lock();
+    ms_text names = {0};
+    if (!l || !cs) return NULL;
+    EnterCriticalSection(cs);
+    __try {
+        const unsigned char *const *entries = *(const unsigned char *const *const *)(l + MS_RL_ENTRIES);
+        int count = *(const int *)(l + MS_RL_COUNT);
+        for (int i = 0; entries && i < count && !names.oom; ++i) {
+            const char *name = entries[i] ? *(const char *const *)(entries[i] + MS_RES_NAME) : NULL;
+            if (!name || !*name) continue;
+            ms_text_put(&names, name, strlen(name));
+            ms_text_put(&names, "\n", 1);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        LeaveCriticalSection(cs);
+        free(names.p);
+        ms_log("could not read the resource names for the entity Inherit list");
+        return NULL;
+    }
+    LeaveCriticalSection(cs);
+    if (names.oom) { free(names.p); return NULL; }
+    return names.p;
+}
+
 static int ms_list_walk(const void *head_slot, ms_list_fn fn, void *context, unsigned *lists)
 {
     int ok = 0;
@@ -857,21 +884,25 @@ static void ms_aset_del(ms_aset *s, uintptr_t key)
 }
 
 /* Both renderers destroy and rebuild decal atlas entries when resetting the atlas. */
+static const char *ms_resource_type(const unsigned char *res)
+{
+    const unsigned char *list = *(const unsigned char *const *)(res + MS_RES_LIST);
+    return list ? *(const char *const *)(list + MS_RL_TYPE) : NULL;
+}
+
 static int ms_atlas_entry(const void *resource)
 {
-    const unsigned char *res = (const unsigned char *)resource;
-    const unsigned char *list = *(const unsigned char *const *)(res + MS_RES_LIST);
-    const char *type = list ? *(const char *const *)(list + MS_RL_TYPE) : NULL;
+    const char *type = ms_resource_type(resource);
     return type && !strcmp(type, "decalatlas");
 }
 
-int sh_modserve_keepable(const void *resource)
+static int ms_process_owned(const unsigned char *res)
 {
-    const unsigned char *res = (const unsigned char *)resource;
     const char *name;
     size_t at;
-    if (!res || ms_atlas_entry(res)) return 0;
-    if (!ms_aset_has(&g_mapheap, (uintptr_t)res)) return 1;
+    /* A process-heap reload can replace a resource's buffers, but cannot
+     * move a resource constructed on the map heap. */
+    if (*(const unsigned *)(res + MS_RES_LEVEL) != 2 && !ms_aset_has(&g_mapheap, (uintptr_t)res)) return 1;
     g_left_n++;
     name = *(const char *const *)(res + MS_RES_NAME);
     at = strlen(g_left_first);
@@ -885,19 +916,52 @@ static void ms_mark_kept(const void *resource)
     if (ms_aset_add(&g_kept, (uintptr_t)resource, MS_KEPT_MAX) < 0) g_attrib_full = 1;
 }
 
-/* Every write that keeps a resource for the session goes through here. */
+/* A parsed declaration owns borrowed references that its consumers follow without
+ * a name lookup. Visit those targets first, even when they predate the current load. */
+#define MS_KEEP_DEPTH 32
+static int ms_keep_chain(unsigned char *res, unsigned char **path, unsigned depth, int retain)
+{
+    if (!res || depth == MS_KEEP_DEPTH || !ms_process_owned(res)) return 0;
+    unsigned level = *(unsigned *)(res + MS_RES_LEVEL);
+    const char *type = ms_resource_type(res);
+    if ((level != 1 && level != 4) || (type && !strcmp(type, "decalatlas"))) return 0;
+    for (unsigned i = 0; i < depth; ++i) if (path[i] == res) return 0;
+    path[depth] = res;
+    if (type && !(res[MS_RES_STATE] & MS_RES_FAILED)) {
+        unsigned char *parent = NULL;
+        if (!_stricmp(type, "md6Def")) {
+            unsigned char *model = *(unsigned char **)(res + 0x60);
+            if (model && !ms_keep_chain(model, path, depth + 1, retain)) return 0;
+            parent = *(unsigned char **)(res + 0x98);
+        } else if (!_stricmp(type, "entityDef") && !res[SH_ENTITYDEF_EXPANDED]) {
+            parent = *(unsigned char **)(res + SH_ENTITYDEF_PARENT);
+        }
+        if (parent && !ms_keep_chain(parent, path, depth + 1, retain)) return 0;
+    }
+    if (retain) {
+        *(unsigned *)(res + MS_RES_LEVEL) = 4;
+        ms_mark_kept(res);
+    }
+    return 1;
+}
+
+int sh_modserve_keepable(const void *resource)
+{
+    unsigned char *path[MS_KEEP_DEPTH];
+    return ms_keep_chain((unsigned char *)resource, path, 0, 0);
+}
+
 int sh_modserve_keep(void *resource)
 {
+    unsigned char *path[MS_KEEP_DEPTH];
+    return ms_keep_chain(resource, path, 0, 1);
+}
+int sh_modserve_palette_reference(void *resource, int retain)
+{
     unsigned char *res = (unsigned char *)resource;
-    if (!res) return 0;
-    if (*(unsigned *)(res + MS_RES_LEVEL) == 4) {
-        if (ms_atlas_entry(res)) return 0;
-    } else {
-        if (!sh_modserve_keepable(res)) return 0;
-        *(unsigned *)(res + MS_RES_LEVEL) = 4;
-    }
-    ms_mark_kept(res);
-    return 1;
+    if (!res || (res[MS_RES_STATE] & 3)) return 0;
+    if (retain) return sh_modserve_keep(res);
+    return *(const unsigned *)(res + MS_RES_LEVEL) == 4 && sh_modserve_keepable(res);
 }
 
 unsigned sh_modserve_left_to_map(char *names, size_t cap)
@@ -1232,6 +1296,21 @@ int sh_modserve_kept_has(const void *resource)
     return ms_aset_has(&g_kept, (uintptr_t)resource);
 }
 
+/* Native animation webs can cache an unkept clip before any editor row is
+ * admitted. Keep the payload of a process-born clip in its owner's arena
+ * even when the engine first loads it during the preceding SnapMap Play.
+ * The ordinary purge still owns the lifetime of an unreferenced resource. */
+int sh_modserve_temporary_load_moves(const void *resource, int heap, int editor)
+{
+    const unsigned char *r = resource;
+    if (!r || heap <= 0 || *(const unsigned *)(r + MS_RES_LEVEL) != 1) return 0;
+    const unsigned char *list = *(const unsigned char *const *)(r + MS_RES_LIST);
+    const char *cls = list ? *(const char *const *)(list + MS_RL_NAME) : NULL;
+    if (!cls) return 0;
+    if (!_stricmp(cls, "idMD6Anim")) return 1;
+    return editor && (!_strnicmp(cls, "idDecl", 6) || !_stricmp(cls, "idMD6Model") || !_stricmp(cls, "idMD6Skel"));
+}
+
 int sh_modserve_kept_load_moves(const void *resource, int heap)
 {
     const unsigned char *r = (const unsigned char *)resource;
@@ -1255,7 +1334,7 @@ int sh_modserve_attrib_keep(void *resource)
     int raised = 0;
     if (!r || !ms_aset_has(&g_kept, (uintptr_t)r)) return 0;
     __try {
-        if (*(unsigned *)(r + MS_RES_LEVEL) == 1) raised = sh_modserve_keep(r);
+        if (*(unsigned *)(r + MS_RES_LEVEL) != 4) raised = sh_modserve_keep(r);
     } __except (EXCEPTION_EXECUTE_HANDLER) { raised = 0; }
     g_attrib_raised_at_load += (unsigned)raised;
     return raised;
@@ -1987,6 +2066,7 @@ int sh_modserve_editor_refs(const sh_modserve_plan *plan, sh_modserve_ref_fn fn,
             int surface;
             if (t.kind != MC_WORD) continue;
             if (t.n == 11 && !_strnicmp(t.p, "animWebDecl", 11)) type = "animWeb";
+            else if (t.n == 6 && !_strnicmp(t.p, "fxDecl", 6)) type = "fx";
             else if (t.n == 15 && !_strnicmp(t.p, "renderModelName", 15)) type = "md6Def";
             else if (t.n == 12 && !_strnicmp(t.p, "previewImage", 12)) type = "material";
             else continue;

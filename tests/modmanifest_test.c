@@ -462,6 +462,22 @@ static void placed_names(void)
     CHECK(has_imp && has_skin && has_cap && has_vis && has_module && !has_other && !has_key);
     sh_modmanifest_names_free(names, n);
 
+    /* Detaching an inline actor changes its inherit. Its nested resource names still belong to the map. */
+    {
+        static const char actor[] = "{\"entities\":[{\"entityDef\":{\"className\":\"idAI2\","
+            "\"inherit\":\"snapmaps/unknown\",\"state\":{\"edit\":{\"actorConstants\":{"
+            "\"animWeb\":\"actors/imp_web\",\"attacks\":[{\"projectile\":\"projectiles/imp_fireball\"}]}}}}}]}";
+        int unknown = 0, web = 0, shot = 0;
+        n = sh_modmanifest_placed_names(actor, sizeof actor - 1, &names, &failed);
+        for (i = 0; i < n; ++i) {
+            unknown |= !strcmp(names[i], "snapmaps/unknown");
+            web |= !strcmp(names[i], "actors/imp_web");
+            shot |= !strcmp(names[i], "projectiles/imp_fireball");
+        }
+        CHECK(!failed && n == 3 && unknown && web && shot);
+        sh_modmanifest_names_free(names, n);
+    }
+
     /* Case-insensitive dedupe and escaped values. */
     {
         static const char dup[] = "{\"a\":[{\"inherit\":\"X/Y\"},{\"inherit\":\"x/y\"},{\"inherit\":\"q\\/r\"},"

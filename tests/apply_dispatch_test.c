@@ -818,8 +818,49 @@ static void test_grab_model_box_frame(void)
     g_grab_frame_tramp = NULL;
 }
 
+static struct {
+    unsigned char reserved[0x44];
+    int ids[32], depth;
+} editor_allocator;
+
+static void *test_editor_allocator(void) { return &editor_allocator; }
+static void test_editor_push(void *self, int heap)
+{
+    assert(self == &editor_allocator);
+    editor_allocator.ids[editor_allocator.depth++] = heap;
+}
+static void test_editor_pop(void *self)
+{
+    assert(self == &editor_allocator);
+    --editor_allocator.depth;
+}
+
+static int test_materialize(void *context)
+{
+    int *heap = context;
+    *heap = editor_allocator.ids[editor_allocator.depth - 1];
+    return 1;
+}
+
+static void test_editor_decl_heap(void)
+{
+    int allocation = -1;
+    g_editor_heap.get = test_editor_allocator;
+    g_editor_heap.push = test_editor_push;
+    g_editor_heap.pop = test_editor_pop;
+    editor_allocator.depth = 1;
+    editor_allocator.ids[0] = 2;
+    assert(ae_main_call_invoke(test_materialize, &allocation) == 1 && allocation == 0);
+    assert(editor_allocator.depth == 1 && editor_allocator.ids[0] == 2);
+    editor_allocator.depth = 32;
+    allocation = -1;
+    assert(!ae_main_call_invoke(test_materialize, &allocation) && allocation == -1);
+    editor_allocator.depth = 1;
+}
+
 int main(void)
 {
+    test_editor_decl_heap();
     snapshot_dimensions_follow_array_order();
     test_network_static_edit();
     test_entity_bounds_detour();

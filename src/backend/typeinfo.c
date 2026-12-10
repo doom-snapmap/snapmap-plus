@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <string.h>
 #include "typeinfo.h"
+#include "modserve.h"
 #include "snapmap_plus_iface.h"   /* the packed lists are interface text */
 #include "commands.h"
 #include "clipboard.h"
@@ -17,6 +18,8 @@
 #include "engine_build.h"
 #include "imgpreview.h"
 #include "decl_tree.h"
+#include "decl_text.h"
+#include "entitydef_layout.h"
 
 /* Engine call contracts. */
 
@@ -233,7 +236,18 @@ static int ti_dt_unquote(const sh_dt_node *n, char *out, size_t cap)
 
 /* Resolve class / visual model from the installed archive (SnapMap + Campaign/MP gameresources)
  * when the entityDef has not yet been loaded into g_resource_mgr_ctx. */
-static int ti_archive_inherit_base(const char *inheritName, char *buf, size_t cap)
+static sh_dt *ti_source_entitydef(const char *name)
+{
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    if (!_strnicmp(name, "mods/", 5)) return sh_modserve_inherit_decl(name);
+    if (!sh_imgpreview_read_payload(SH_ASSET_ENTITYDEF, name, TI_ARCHIVE_DECL_MAX, &bytes, &len)) return NULL;
+    sh_dt *tree = sh_dt_parse((const char *)bytes, len, NULL, 0);
+    free(bytes);
+    return tree;
+}
+
+static int ti_source_inherit_base(const char *inheritName, char *buf, size_t cap)
 {
     char seen[TI_INHERIT_DEPTH_MAX][256];
     char cur[256];
@@ -241,8 +255,6 @@ static int ti_archive_inherit_base(const char *inheritName, char *buf, size_t ca
     if (!inheritName || !inheritName[0] || strlen(inheritName) >= sizeof cur) return 0;
     strcpy_s(cur, sizeof cur, inheritName);
     for (depth = 0; depth < TI_INHERIT_DEPTH_MAX; depth++) {
-        unsigned char *bytes = NULL;
-        size_t len = 0;
         sh_dt *t;
         sh_dt_node *r, *cls_node, *inh_node;
         char next[256];
@@ -250,9 +262,8 @@ static int ti_archive_inherit_base(const char *inheritName, char *buf, size_t ca
         for (i = 0; i < depth; i++)
             if (_stricmp(seen[i], cur) == 0) return 0;
         strcpy_s(seen[depth], sizeof seen[depth], cur);
-        if (!sh_imgpreview_read_payload(SH_ASSET_ENTITYDEF, cur, TI_ARCHIVE_DECL_MAX, &bytes, &len) || !bytes)
-            return 0;
-        t = sh_dt_parse((const char *)bytes, len, NULL, 0);
+        t = ti_source_entitydef(cur);
+        if (!t) return 0;
         r = sh_dt_root(t);
         cls_node = sh_dt_child(r, "class");
         if (ti_dt_unquote(cls_node, buf, cap)) has_cls = 1;
@@ -261,7 +272,6 @@ static int ti_archive_inherit_base(const char *inheritName, char *buf, size_t ca
             has_next = ti_dt_unquote(inh_node, next, sizeof next);
         }
         sh_dt_free(t);
-        free(bytes);
         if (has_cls) return 1;
         if (!has_next) return 0;
         strcpy_s(cur, sizeof cur, next);
@@ -325,6 +335,8 @@ const char *sh_typeinfo_inherit_base(const char *inheritName, char *buf, size_t 
 {
     if (buf && cap) buf[0] = '\0';
     if (!inheritName || !inheritName[0] || !buf || cap < 2) return NULL;
+    if (!_strnicmp(inheritName, "mods/", 5))
+        return ti_source_inherit_base(inheritName, buf, cap) ? buf : NULL;
     if (g_resource_mgr_ctx && g_decl_find) {
         __try {
             void *decl = g_decl_find(g_resource_mgr_ctx, inheritName);
@@ -337,13 +349,12 @@ const char *sh_typeinfo_inherit_base(const char *inheritName, char *buf, size_t 
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; }
     }
-    if (ti_archive_inherit_base(inheritName, buf, cap) && buf[0]) return buf;
+    if (ti_source_inherit_base(inheritName, buf, cap) && buf[0]) return buf;
     buf[0] = '\0';
     return NULL;
 }
 
 /* Resolved-text idStr@+0x130 has its data pointer at +0x140. */
-#define DECL_RESOLVED_TEXT_OFF 0x140u
 #define DECL_RESOLVED_TEXT_CAP (4u * 1024u * 1024u)
 
 static int ti_word_char(unsigned char c)
@@ -416,7 +427,7 @@ int sh_typeinfo_inherit_model(const char *inheritName, char *buf, size_t cap)
         __try {
             const uint8_t *decl = (const uint8_t *)g_decl_find(g_resource_mgr_ctx, inheritName);
             if (decl) {
-                const char *text = *(const char * const *)(decl + DECL_RESOLVED_TEXT_OFF);
+                const char *text = *(const char * const *)(decl + SH_ENTITYDEF_EDIT_TEXT);
                 if (text) {
                     size_t len = 0;
                     while (len < DECL_RESOLVED_TEXT_CAP && text[len]) ++len;
@@ -432,23 +443,71 @@ int sh_typeinfo_inherit_model(const char *inheritName, char *buf, size_t cap)
     return ti_archive_inherit_model(inheritName, buf, cap);
 }
 
-size_t sh_typeinfo_inherit_text(const char *inheritName, char *buf, size_t cap)
+/* Copy a single native layer while its pointers are in scope. An expanded layer
+ * already contains all its ancestors. An unparsed declaration needs source text. */
+static char *ti_native_edit(const char *name, char *parent, size_t cap, size_t *length)
 {
-    if (buf && cap) buf[0] = '\0';
-    if (!inheritName || !inheritName[0] || !buf || cap < 2) return 0;
-    if (!g_resource_mgr_ctx || !g_decl_find) return 0;
+    char *copy = NULL;
+    if (!g_resource_mgr_ctx || !g_decl_find) return NULL;
     __try {
-        const uint8_t *decl = (const uint8_t *)g_decl_find(g_resource_mgr_ctx, inheritName);
-        if (!decl) return 0;
-        const char *text = *(const char * const *)(decl + DECL_RESOLVED_TEXT_OFF);
-        if (!text) return 0;
-        size_t len = 0;
-        while (len < cap && text[len]) ++len;
-        if (len == 0 || len >= cap) { buf[0] = '\0'; return 0; }
-        memcpy(buf, text, len);
-        buf[len] = '\0';
-        return len;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { buf[0] = '\0'; return 0; }
+        const uint8_t *decl = g_decl_find(g_resource_mgr_ctx, name);
+        if (!decl || (decl[0x2c] & 3)) return NULL;
+        const char *text = *(const char *const *)(decl + SH_ENTITYDEF_EDIT_TEXT);
+        if (!text || !*text) return NULL;
+        size_t len = strnlen(text, DECL_RESOLVED_TEXT_CAP);
+        if (len == DECL_RESOLVED_TEXT_CAP) return NULL;
+        if (!decl[SH_ENTITYDEF_EXPANDED]) {
+            const char *base = *(const char *const *)(decl + SH_ENTITYDEF_PARENT_NAME);
+            if (!base || !*base) {
+                const uint8_t *linked = *(const uint8_t *const *)(decl + SH_ENTITYDEF_PARENT);
+                if (linked) base = *(const char *const *)(linked + 8);
+            }
+            if (base && strnlen(base, cap) >= cap) return NULL;
+            if (base) strcpy_s(parent, cap, base);
+        }
+        copy = malloc(len + 1);
+        if (copy) { memcpy(copy, text, len + 1); *length = len; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        free(copy);
+        return NULL;
+    }
+    return copy;
+}
+
+char *sh_typeinfo_inherit_text(const char *inheritName, size_t *length)
+{
+    char seen[TI_INHERIT_DEPTH_MAX][256], name[256], parent[256];
+    char *layers[TI_INHERIT_DEPTH_MAX], *result = NULL;
+    size_t lengths[TI_INHERIT_DEPTH_MAX], count = 0;
+    *length = 0;
+    if (!inheritName || !*inheritName || strlen(inheritName) >= sizeof name) return NULL;
+    strcpy_s(name, sizeof name, inheritName);
+    while (count < TI_INHERIT_DEPTH_MAX) {
+        for (size_t i = 0; i < count; ++i) if (!_stricmp(seen[i], name)) goto done;
+        strcpy_s(seen[count], sizeof seen[count], name);
+        parent[0] = 0;
+        char *text = ti_native_edit(name, parent, sizeof parent, &lengths[count]);
+        if (!text) {
+            sh_dt *tree = ti_source_entitydef(name);
+            if (!tree) break;
+            sh_dt_node *inh = sh_dt_child(sh_dt_root(tree), "inherit");
+            parent[0] = 0;
+            if (!inh || (inh->val_n == 2 && !memcmp(inh->val, "\"\"", 2)) ||
+                ti_dt_unquote(inh, parent, sizeof parent))
+                text = sh_dt_text(tree, &lengths[count]);
+            sh_dt_free(tree);
+            if (!text) break;
+        }
+        layers[count++] = text;
+        if (!parent[0]) {
+            result = sh_decl_text_effective_edit((const char *const *)layers, lengths, count, length);
+            break;
+        }
+        strcpy_s(name, sizeof name, parent);
+    }
+done:
+    while (count) free(layers[--count]);
+    return result;
 }
 
 /* Reflection types form a NULL-name-terminated array at container+0x20, stride 0x38, name@+0, superclass@+8
@@ -558,11 +617,6 @@ int sh_typeinfo_collect_records(sh_ti_record **out)
     return n;
 }
 
-/* Read loaded entityDef names from resource_manager_ctx: array@+0x20,
- * count@+0x28, name@decl+0x08. Returned strings remain engine-owned. */
-#define ENTITYDEF_MGR_ARRAY_OFF  0x20
-#define ENTITYDEF_MGR_COUNT_OFF  0x28
-#define DECL_NAME_OFF            0x08
 /* Classes and enums by name, for the script layer's reflection. */
 #define REC_SIZE_OFF        0x10    /* type record -> the class's size in bytes (int) */
 
@@ -703,32 +757,9 @@ int sh_typeinfo_enum_extend(const char *name, const char *const *names, const lo
     return add;
 }
 
-int sh_typeinfo_collect_inherits(const char ***out)
+char *sh_typeinfo_loaded_inherits(void)
 {
-    const uint8_t *mgr = (const uint8_t *)g_resource_mgr_ctx;
-    const uint8_t * const *arr = NULL;
-    const char **names;
-    int n = 0, count = 0;
-    if (!out) return -1;
-    *out = NULL;
-    if (!mgr) return -1;
-    __try {
-        count = *(const int *)(mgr + ENTITYDEF_MGR_COUNT_OFF);
-        arr = *(const uint8_t * const * const *)(mgr + ENTITYDEF_MGR_ARRAY_OFF);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
-    /* The engine's own count; a stale manager reads as a negative or absurd one. */
-    if (arr == NULL || count <= 0 || (uint32_t)count > REGISTRY_WALK_CAP) return -1;
-    if ((names = (const char **)malloc((size_t)count * sizeof *names)) == NULL) return -1;
-    __try {
-        for (int i = 0; i < count; i++) {
-            const uint8_t *decl = arr[i];
-            if (decl == NULL) continue;
-            const char *name = *(const char * const *)(decl + DECL_NAME_OFF);
-            if (name != NULL && name[0] != '\0') names[n++] = name;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    *out = names;
-    return n;
+    return sh_modserve_resource_names(g_resource_mgr_ctx);
 }
 
 int sh_ti_pack_put(sh_ti_pack *p, const char *name)

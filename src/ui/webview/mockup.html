@@ -873,6 +873,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var entitySettingsPending = { showHidden:null, selectionMode:null };
   var entitySettingsHydrated = false;
   var inheritsRequested = false;
+  var inheritModsGeneration = null;
   var inheritItems = null, classItems = [];
   var inheritCombo = null, classCombo = null;
 
@@ -1454,8 +1455,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       updateSelDom(); refreshEditorForSelection(false);   // came FROM the editor -> don't push back
     } else if (d.kind === 'inherits') {
       inheritItems = d.items || []; if (inheritCombo) inheritCombo.refresh();
+      if (loaded) updateDirty();
       abMounts.forEach(function(m){ if (m.type === 'entityDef') abRenderInsp(m); });
     } else if (d.kind === 'classes') {
+      if ((d.inherit || '') !== document.getElementById('fInherit').value) return;
       classItems = d.items || []; if (classCombo) classCombo.refresh();
       // Recheck class validation when the matching enumeration arrives; initial rendering may
       // have used the previous entity's class list.
@@ -2351,7 +2354,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     cancel: function(t){ window.clearInterval(t); },
     watch: function(on){ post({cmd:'modsWatch', active:on ? 1 : 0}); },
     // A fresh mods document: the Entities tab's script label and the Prefabs tab's mods follow it.
-    changed: function(){ scriptNoteRefresh(); pfModsMapChanged(); },
+    changed: function(gen){
+      if (inheritsRequested && gen !== inheritModsGeneration) post({cmd:'enumInherits'});
+      inheritModsGeneration = gen;
+      scriptNoteRefresh(); pfModsMapChanged();
+    },
     // The mods folder and the map content changed: the Settings modal's Mods page follows them.
     storageChanged: function(){ if (typeof settingsSyncExternalRows === 'function') settingsSyncExternalRows(); }
   });

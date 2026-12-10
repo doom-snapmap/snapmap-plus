@@ -2459,7 +2459,7 @@ var modsTab = (function () {
       syncScriptPoll();
       if (contentDue && windowVisible && sl.visible) askContent();
       /* The page's other parts that read the mods (the Entities tab's script labels, the Settings modal's Mods page). */
-      if (env.changed) env.changed();
+      if (env.changed) env.changed(model.gen);
       storageChanged();
     }
     function onResult(d) {

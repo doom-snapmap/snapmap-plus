@@ -866,6 +866,7 @@ static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
     if (!sh_read_ptr((const uint8_t *)g_common_slot, &common) || !common) return;
 
     entered = sh_process_heap_enter(&g_heap_api, &heap);
+    if (!entered) return;
     __try {
         typedef void *(*get_typeinfo_fn)(void *);
         void **vt = *(void ***)common;
@@ -891,7 +892,7 @@ static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
             }
         }
     } __finally {
-        if (entered) (void)sh_process_heap_leave(&heap);
+        (void)sh_process_heap_leave(&heap);
     }
 }
 
@@ -909,10 +910,9 @@ static void ep_write_defsub_bag(void *defsub, const sh_node_prop_bag *bag)
     patched = sh_entity_props_patch_decl(cur, bag);
     if (patched && strcmp(patched, cur) != 0) {
         entered = sh_process_heap_enter(&g_heap_api, &heap);
-        __try {
-            g_decl_rebuild(defsub, patched, 1);
-        } __finally {
-            if (entered) (void)sh_process_heap_leave(&heap);
+        if (entered) {
+            __try { g_decl_rebuild(defsub, patched, 1); }
+            __finally { (void)sh_process_heap_leave(&heap); }
         }
     }
     free(patched);

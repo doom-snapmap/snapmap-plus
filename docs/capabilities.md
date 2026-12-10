@@ -919,6 +919,8 @@ classes that own the field it writes:
 Materials and models can both change the appearance of a mover or make a trigger volume
 visible. Some interactables also accept models. If the editor refuses an Inherit change,
 Entity State keeps the edit so you can correct the class or definition and save again.
+The Inherit list includes available definitions from installed mods. Choosing one adds its
+mod to the map on Save. Refresh the mod in the Mods tab if its definition is missing.
 Placing a prefab is refused, with the reason, when one of its entities names a class
 that does not derive from the class of its Inherit.
 

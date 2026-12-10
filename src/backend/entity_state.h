@@ -24,7 +24,8 @@ typedef struct sh_entity_state_ops {
     /* Writes the pair (NULL keeps a field): SH_EDIT_PAIR_APPLIED, _REFUSED with nothing changed, or _PARTIAL. */
     int (*write_pair)(void *ctx, int id, const char *cls, const char *inh);
     /* Activates the content the open map names now. Runs with the pair written and the old body in place. */
-    void (*activate)(void *ctx, int id);
+    /* A new parent may become unavailable during activation. NULL inherit only restores the old scope. */
+    int (*activate)(void *ctx, int id, const char *cls, const char *inh);
     /* The editor row an entity of this pair binds to, made if it can be; NULL when there is none. */
     const void *(*row_for)(void *ctx, int id, const char *cls, const char *inh);
     /* Tells the player an inherit was refused because no row serves it. */
@@ -35,7 +36,7 @@ typedef struct sh_entity_state_ops {
      * when the inherit stays. Owned (release); NULL keeps `text`. */
     char *(*own_text)(void *ctx, int id, const char *text, const char *old_inh, const char *new_inh);
     void (*release)(void *ctx, char *text);
-    /* Rebuilds the entity's definition from the written pair and `own`. 0 when the engine faulted. */
+    /* Rebuilds the definition. REFUSED means it never began, PARTIAL means its state is uncertain. */
     int (*rebuild)(void *ctx, int id, const char *own);
     void (*bind_row)(void *ctx, int id, const void *row);
     void (*set_displayname)(void *ctx, int id, const char *name);
@@ -54,6 +55,17 @@ typedef struct sh_entity_state_tx {
 } sh_entity_state_tx;
 
 static __inline const char *sh_entity_state_given(const char *s) { return s && s[0] ? s : NULL; }
+
+/* Restore the old pair and the scope it names. A rollback that fails leaves a partial edit. */
+static __inline int sh_entity_state_abort(const sh_entity_state_ops *ops, void *ctx, int id,
+                                         const sh_entity_state_tx *tx)
+{
+    if (!tx->cls_changed && !tx->inh_changed) return SH_EDIT_PAIR_REFUSED;
+    int back = ops->write_pair(ctx, id, tx->cls_changed ? tx->old_cls : NULL,
+                              tx->inh_changed ? tx->old_inh : NULL);
+    if (tx->inh_changed) ops->activate(ctx, id, NULL, NULL);
+    return back == SH_EDIT_PAIR_APPLIED ? SH_EDIT_PAIR_REFUSED : SH_EDIT_PAIR_PARTIAL;
+}
 
 /* The first half of an edit, for a caller that rebuilds the body itself: validates and writes the pair,
  * activates the new inherit's content and finds its row. Returns SH_EDIT_PAIR_APPLIED with `tx` filled (also
@@ -76,25 +88,15 @@ static __inline int sh_entity_state_begin(const sh_entity_state_ops *ops, void *
         int wrote = ops->write_pair(ctx, id, tx->cls_changed ? c : NULL, tx->inh_changed ? h : NULL);
         if (wrote != SH_EDIT_PAIR_APPLIED) return wrote;
     }
-    if (tx->inh_changed) ops->activate(ctx, id);
+    if (tx->inh_changed && !ops->activate(ctx, id, tx->cls, tx->inh))
+        return sh_entity_state_abort(ops, ctx, id, tx);
     tx->row = ops->row_for(ctx, id, tx->cls, tx->inh);
     if (tx->inh_changed && !tx->row) {
-        int back = ops->write_pair(ctx, id, tx->cls_changed ? tx->old_cls : NULL, tx->old_inh);
-        ops->activate(ctx, id);
+        int result = sh_entity_state_abort(ops, ctx, id, tx);
         ops->no_row(ctx, id, tx->inh);
-        return back == SH_EDIT_PAIR_APPLIED ? SH_EDIT_PAIR_REFUSED : SH_EDIT_PAIR_PARTIAL;
+        return result;
     }
     return SH_EDIT_PAIR_APPLIED;
-}
-
-/* Undoes a begun edit whose body could not be rebuilt: the old pair and the content it names. */
-static __inline void sh_entity_state_abort(const sh_entity_state_ops *ops, void *ctx, int id,
-                                           const sh_entity_state_tx *tx)
-{
-    if (!tx->cls_changed && !tx->inh_changed) return;
-    (void)ops->write_pair(ctx, id, tx->cls_changed && tx->old_cls[0] ? tx->old_cls : NULL,
-                          tx->inh_changed && tx->old_inh[0] ? tx->old_inh : NULL);
-    if (tx->inh_changed) ops->activate(ctx, id);
 }
 
 /* After the body is rebuilt: puts the chosen pair back if the rebuilt text replaced it, and binds the entity
@@ -114,7 +116,7 @@ static __inline int sh_entity_state_settle(const sh_entity_state_ops *ops, void 
     } else {
         result = SH_EDIT_PAIR_PARTIAL;
     }
-    if (tx->inh_changed && tx->row) ops->bind_row(ctx, id, tx->row);
+    if (result == SH_EDIT_PAIR_APPLIED && tx->inh_changed && tx->row) ops->bind_row(ctx, id, tx->row);
     return result;
 }
 
@@ -134,13 +136,18 @@ static __inline int sh_entity_state_apply(const sh_entity_state_ops *ops, void *
 
     if (text || tx.cls_changed || tx.inh_changed) {
         char *held = NULL, *own;
-        const char *body = text ? text : (held = ops->current_text(ctx, id));
-        if (!body) body = "";
+        const char *body;
+        if (!tx.inh_changed && !_strnicmp(tx.inh, "mods/", 5) && !ops->activate(ctx, id, tx.cls, tx.inh))
+            return sh_entity_state_abort(ops, ctx, id, &tx);
+        body = text ? text : (held = ops->current_text(ctx, id));
+        if (!body) return sh_entity_state_abort(ops, ctx, id, &tx);
         own = ops->own_text(ctx, id, body, tx.inh_changed ? tx.old_inh : NULL, tx.inh);
-        if (!ops->rebuild(ctx, id, own ? own : body)) result = SH_EDIT_PAIR_PARTIAL;
+        result = ops->rebuild(ctx, id, own ? own : body);
         if (own) ops->release(ctx, own);
         if (held) ops->release(ctx, held);
-        if (sh_entity_state_settle(ops, ctx, id, &tx) != SH_EDIT_PAIR_APPLIED) result = SH_EDIT_PAIR_PARTIAL;
+        if (result == SH_EDIT_PAIR_REFUSED) return sh_entity_state_abort(ops, ctx, id, &tx);
+        if (result != SH_EDIT_PAIR_APPLIED) return SH_EDIT_PAIR_PARTIAL;
+        if (sh_entity_state_settle(ops, ctx, id, &tx) != SH_EDIT_PAIR_APPLIED) return SH_EDIT_PAIR_PARTIAL;
     }
     if (displayname) ops->set_displayname(ctx, id, displayname);
     ops->commit(ctx, id);

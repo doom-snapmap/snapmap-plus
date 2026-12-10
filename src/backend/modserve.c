@@ -84,6 +84,75 @@ int sh_modserve_lookup_indexed(const char *request, sh_modserve_hit *out)
     return r;
 }
 
+/* A held declaration can outlive its provider. Only the selected build's real entityDef is editable.
+ * Cached compositions participate when their map selects them. */
+static const ms_file *ms_editable_inherit(const ms_index *x, int winner, int require_listed)
+{
+    const ms_file *f;
+    const ms_bundle *b;
+    int pick;
+    if (winner < 0 || !x->files[winner].served || (pick = ms_scoped(x, winner)) < 0) return NULL;
+    f = &x->files[pick];
+    b = &x->bundles[f->bundle];
+    if (!b->admitted || f->withdrawn || f->actor_standin || !ms_is_type(f->ptype, "entityDef") ||
+        !f->pname || _strnicmp(f->pname, "mods/", 5)) return NULL;
+    if (b->rank < 0 && (!b->root_build || (require_listed && sh_modserve_scope_enabled()))) return NULL;
+    return f;
+}
+
+sh_dt *sh_modserve_inherit_decl(const char *name)
+{
+    const ms_index *x;
+    const ms_file *f;
+    sh_dt *tree = NULL;
+    if (!name || _strnicmp(name, "mods/", 5)) return NULL;
+    sh_modserve_read_begin();
+    x = g_index;
+    f = x ? ms_editable_inherit(x, ms_provider(x, "entityDef", name), 0) : NULL;
+    if (f) {
+        size_t len = 0;
+        unsigned char *owned = NULL;
+        const unsigned char *bytes = ms_body_of(f, &len);
+        if (!bytes) bytes = owned = ms_file_raw(f, &len);
+        if (bytes) tree = sh_dt_parse((const char *)bytes, len, NULL, 0);
+        if (owned) HeapFree(GetProcessHeap(), 0, owned);
+    }
+    sh_modserve_read_end();
+    return tree;
+}
+
+int sh_modserve_inherit_available(const char *name, int require_listed)
+{
+    const ms_index *x;
+    int ok;
+    if (!name || _strnicmp(name, "mods/", 5)) return 1;
+    sh_modserve_read_begin();
+    x = g_index;
+    ok = x && ms_editable_inherit(x, ms_provider(x, "entityDef", name), require_listed) != NULL;
+    sh_modserve_read_end();
+    return ok;
+}
+
+char *sh_modserve_mod_inherits(void)
+{
+    const ms_index *x;
+    ms_text names = {0};
+    sh_modserve_read_begin();
+    x = g_index;
+    for (int i = 0; x && i < x->nfiles && !names.oom; ++i) {
+        const ms_file *f = &x->files[i];
+        if (!ms_is_type(f->ptype, "entityDef")) continue;
+        const ms_file *provider = ms_editable_inherit(x, i, 0);
+        if (provider) {
+            ms_text_put(&names, provider->pname, strlen(provider->pname));
+            ms_text_put(&names, "\n", 1);
+        }
+    }
+    sh_modserve_read_end();
+    if (names.oom) { free(names.p); return NULL; }
+    return names.p;
+}
+
 /* The bytes of one indexed file (process heap), or NULL: a stock pointer's installed bytes, else the file at
  * its indexed size. A pointer the reader cannot answer falls back to a same-hash copy in the bundle folder. */
 unsigned char *ms_file_raw(const ms_file *f, size_t *len)
@@ -514,7 +583,8 @@ int sh_modserve_actor_enabled(const char *id)
     int enabled;
     if (!id || _strnicmp(id, SH_DIRECT_ACTOR_ID, sizeof(SH_DIRECT_ACTOR_ID) - 1)) return 0;
     AcquireSRWLockShared(&g_actor_lock);
-    enabled = ms_actor_id(id, 0) != NULL;
+    const ms_actor_row *row = ms_actor_id(id, 0);
+    enabled = row && row->ready;
     ReleaseSRWLockShared(&g_actor_lock);
     return enabled;
 }
@@ -907,17 +977,20 @@ static int ms_actor_apply(ms_actor_row *list, int (*covered)(const char *), int 
     old = g_actor_rows;
     for (ms_actor_row *r = old; r; r = r->next) {
         ms_actor_row *newer = ms_actor_find(list, r->actor);
-        if (newer && newer->active) newer->ready = r->active && r->ready;
-        else if (r->active) changed = 1;
+        if (newer && newer->active && r->ready && !strcmp(r->text, newer->text)) newer->ready = 1;
+        else if (r->ready) changed = 1;
     }
     g_actor_rows = list;
     InterlockedExchange(&g_actor_count, active);
     InterlockedExchange(&g_actor_preview, preview);
     ReleaseSRWLockExclusive(&g_actor_lock);
     ms_actor_free(old);
-    for (ms_actor_row *r = list; r; r = r->next) if (r->active && !r->ready) {
-        r->ready = admit(r->actor, r->row) == 1;
-        if (r->ready) changed = 1;
+    for (ms_actor_row *r = list; r; r = r->next) if (r->active) {
+        int ready = admit(r->actor, r->row) == 1;
+        AcquireSRWLockExclusive(&g_actor_lock);
+        if (r->ready != ready) changed = 1;
+        r->ready = ready;
+        ReleaseSRWLockExclusive(&g_actor_lock);
     }
     return changed;
 }

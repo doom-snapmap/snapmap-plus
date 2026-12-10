@@ -392,6 +392,14 @@ The window's Save, SnapStack's `bsin`/`bscls`/`bsincls`, the one-field slots and
 `apply_engine.c` all go through it. The editor draws an entity from its row and its definition together,
 which is why no step before the last one may redraw it.
 
+Entity State takes private Inherit names from the serving index. A mod can supply a choice
+before its first placement. Saving the new Inherit requires the map scope to have activated
+its provider. Withdrawn definitions and stand-ins do not supply choices.
+Studio reads the class of a private definition from the selected build and follows its parents.
+It copies live registry names under the resource lock before sorting the picker. A definition
+rebuild requires a verified process heap. A refusal before rebuilding restores the previous
+pair. An incomplete rebuild reports the failure before committing or redrawing the entity.
+
 Text crosses the interface as owned strings, never in a buffer the caller sized:
 every slot that hands text or bytes to the window returns it, or stores it in
 its call record, allocated by the backend from the process heap and sized to
@@ -6017,6 +6025,23 @@ game without it cannot load. Each save records the features in
 `sh_modmanifest_list.uses`. A resized Grid Room uses `module-sizes`, a Blocking
 Box marked for AI navigation uses `navigation`, and a stock actor placed by
 name uses `direct-actors` if its declaration needs a Snapmap+ editor row.
+The editor can preview or activate the actor before registering that row.
+Row admission retains the resolved entity definition, its parents and referenced
+use components on the process heap. It checks the prepared text and repeats
+the check when reusing the row. A map-heap declaration cannot back a persistent
+row because Play clears that heap before rebuilding the placed entities.
+During a hot rescan the loader can reload an editor dependency in the
+process heap. A successfully loaded dependency may also stay at map
+lifetime. A parsed MD6 declaration can stay for the session only when its
+model and parent declaration can stay with it. An entity definition with
+unexpanded inheritance has the same requirement for its parent.
+
+Entity State walks unexpanded entity definitions to the first expanded
+ancestor or the root. It overlays each definition's edit fields in
+inheritance order before comparing the old and new parents. This lets a
+direct reparent adopt the new defaults and a detached actor keep its own
+differing values. An unloaded definition is read from its selected mod or
+the installed game archives.
 For example, a map using only the last feature carries
 `{"mod":"snapmap-plus","name":"Snapmap+","uses":["direct-actors"]}`.
 This entry requires no download. Saving after removing the last such feature
