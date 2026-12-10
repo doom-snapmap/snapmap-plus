@@ -267,21 +267,6 @@ int sh_script_net_lobby_peer_unacked(void *lobby, int peer);
                                                 * rdi = lobby, r12 = movsxd peer, r15 = msg (bytes at +0x48) */
 #define SH_NET_LOBBY_HOST_PEER_OFF     0x1E90u /* idLobby::hostPeer (int) verified in SendToHost (VK & GL) */
 
-enum sh_net_sig {
-    SH_NET_SIG_LOBBY_SEND_TO_PEERS,
-    SH_NET_SIG_LOBBY_SEND_TO_USER,
-    SH_NET_SIG_LOBBY_QUEUE_RELIABLE,
-    SH_NET_SIG_PLAYER_PEER_MASK,
-    SH_NET_SIG_GAME_IS_SERVER,
-    SH_NET_SIG_GAME_SEND_RELIABLE,
-    SH_NET_SIG_GAME_RECEIVE_RELIABLE,
-    SH_NET_SIG_LOBBY_HANDLE_RELIABLE,
-    SH_NET_SIG_START_VOICE_CAPTURE,
-    SH_NET_SIG_COUNT
-};
-
-extern const sig_entry SH_NET_SIGNATURES[];
-
 #ifdef __cplusplus
 }
 #endif
