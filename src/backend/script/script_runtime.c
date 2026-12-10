@@ -1054,9 +1054,8 @@ static const char *const k_fsm_kinds[] = { "condition", "snippet", "transition",
 /* fsm.condition / snippet / transition (name, fn) and fsm.state(name, { enter, update, exit }): a class the game's
  * AI state machines ask for as smp.<kind>.<salt>.<name>.<n>. fn(demon, n) answers true or false (condition), the
  * link's code or false (transition), or a code for its machine or nothing (state). */
-static int fsm_register(lua_State *L)
+int sh_script_fsm_register(lua_State *L, int kind)
 {
-    int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
     const char *call = k_fsm_kinds[kind];
     size_t n = 0, i;
     const char *name;
@@ -1095,6 +1094,12 @@ static int fsm_register(lua_State *L)
     lua_rawset(L, -3);
     shs_mod_of(L)->handlers++;
     return 0;
+}
+
+/* The fsm rows' function until they move to the ai module, which then calls the export with the same upvalue. */
+static int fsm_register(lua_State *L)
+{
+    return sh_script_fsm_register(L, (int)lua_tointeger(L, lua_upvalueindex(1)));
 }
 
 static int fsm_job(lua_State *L)
