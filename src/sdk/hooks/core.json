@@ -1,0 +1,37 @@
+{
+  "sites": [
+    {
+      "site": "post_notice",
+      "kind": "inline",
+      "doc": "Every notice PostNotice delivers to a receiver's listeners, which the event bus (on.event) observes; the varargs after the count are that many idEventArg pointers, so the bus's own trampoline forwards them and no generated hook names this site.",
+      "target": "PostNotice",
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idEventReceiver*",
+          "const idEventDef*",
+          "int"
+        ]
+      },
+      "stolen": 14,
+      "args": []
+    },
+    {
+      "site": "process_event",
+      "kind": "inline",
+      "doc": "Every event ProcessEventArgPtr runs on a receiver, and the notice it then fans out to the receiver's listeners when the event has one, which the event bus (on.event) observes and may cancel.",
+      "target": "ProcessEventArgPtr",
+      "call": {
+        "returns": "idEventArg*",
+        "params": [
+          "idEventReceiver*",
+          "idEventArg*",
+          "const idEventDef*",
+          "const idEventArg*"
+        ]
+      },
+      "stolen": 14,
+      "args": []
+    }
+  ]
+}

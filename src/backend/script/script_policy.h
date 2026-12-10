@@ -92,6 +92,43 @@ const struct sh_api_cvar_policy *sh_policy_cvar(const char *name);
 const struct sh_api_command_policy *sh_policy_command(const char *name);
 const struct sh_api_decl_policy *sh_policy_decl(const char *type);
 
+/* ---- decisions: what a route may do, by its entry and the calling script's api version ----
+ *
+ * Each answers 1 when allowed; else 0 and, in *why (when given, static text), the reason in words that follow
+ * "cannot <verb> <item>: ". The reason is the ledger's own when it excluded the item. */
+
+/* What an event route wants (several may be asked at once; all must be allowed). */
+#define SH_POLICY_WANT_RUN     1u   /* run_event, and a bound row's call */
+#define SH_POLICY_WANT_QUEUE   2u   /* queue_event */
+#define SH_POLICY_WANT_OBSERVE 4u   /* on.event */
+#define SH_POLICY_WANT_CANCEL  8u   /* an on.event handler returning false */
+
+/* An event, by the name the game registered. Every entry is obeyed at every api version: an entry that does not give
+ * what is wanted is the ledger's judgement that it is unsafe (an animation command reading a clip a script cannot pass,
+ * a cvar set by name), and such a refusal applies to api 1 too (R-architecture section 2). An event the table does not
+ * list is allowed at api 1, whose run_event and on.event are otherwise frozen, and refused from api 2. */
+int sh_policy_event_allows(const char *name, unsigned want, int api, const char **why);
+
+/* The teardown classes the event's entry declares (a mask of 1u << SH_API_TEARDOWN_*), or the entity class alone when
+ * the table does not list it. */
+unsigned sh_policy_event_teardown(const char *name);
+
+/* A cvar: its access (SH_API_ACCESS_*). A cvar the table does not list has none, at every version: the core census
+ * classes every cvar, and the classes it denies (files, the player's saved settings, the process, the account) are
+ * unsafe for any mod. `*why` explains NONE and READ (for a write). */
+unsigned sh_policy_cvar_access(const char *name, const char **why);
+
+/* A console command for console.run: 1 when its entry says run. */
+int sh_policy_command_runs(const char *name, const char **why);
+
+/* A decl type: what a script may do with its decls. */
+#define SH_POLICY_DECL_READ   1u
+#define SH_POLICY_DECL_EDIT   2u
+#define SH_POLICY_DECL_CREATE 4u
+/* At api 1 a type the table does not list may be read and edited (decl() and d:set are frozen) and an entry that
+ * denies refuses; from api 2 the entry must allow it. Create exists from api 2 only. */
+int sh_policy_decl_allows(const char *type, unsigned want, int api, const char **why);
+
 #ifdef __cplusplus
 }
 #endif

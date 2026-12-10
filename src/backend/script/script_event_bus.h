@@ -96,13 +96,6 @@ void *sh_script_event_bus_intercept(void *self, void *retbuf, const void *ev, co
 /* Slow-path dispatch invoked after the O(1) bitmask hits. Returns 1 to run orig, 0 to suppress. */
 int  sh_script_event_bus_dispatch(void *self, uint32_t evnum, const void *ev, const void *args);
 
-enum sh_event_bus_sig {
-    SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR,
-    SH_EVBUS_SIG_COUNT
-};
-
-extern const sig_entry SH_EVENT_BUS_SIGNATURES[];
-
 #ifndef SH_SCRIPT_PURE
 int sh_script_event_bus_install(const uint8_t *module_base);
 #endif

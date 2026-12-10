@@ -22,5 +22,7 @@ void sh_api_sites_register(void)
 #endif
 
 const sh_api_site_info SH_API_SITES[] = {
+    { "core:post_notice", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PostNotice, NULL },
+    { "core:process_event", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ProcessEventArgPtr, NULL },
     { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };

@@ -275,6 +275,10 @@ const void *const *sh_rtti_vtable(const char *cls)
     return c ? (const void *const *)(g_rtti.image + c->vt) : NULL;
 }
 
+static int slot_patched(const void *const *vtable, unsigned slot);
+
+/* A slot a vslot site has patched holds a trampoline outside the image; it still counts, or a second site on a later
+ * slot of the same vtable would read the vtable as ending at the first patch. */
 unsigned sh_rtti_slots(const void *const *vtable)
 {
     unsigned n = 0;
@@ -284,7 +288,7 @@ unsigned sh_rtti_slots(const void *const *vtable)
         while (n < 4096 && in_image(c->vt + n * 8u, 8)) {
             uint64_t q;
             memcpy(&q, g_rtti.image + c->vt + n * 8u, 8);
-            if (!is_code(q)) break;
+            if (!is_code(q) && !slot_patched(vtable, n)) break;
             n++;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -311,9 +315,31 @@ static int has_base(const rtti_class *c, uint32_t td)
 
 unsigned sh_rtti_vtables(const char *cls, int subtree, const void *const **out, unsigned cap)
 {
+    return sh_rtti_vtables_except(cls, subtree, NULL, out, cap, NULL);
+}
+
+#define EXCEPT_MAX 64
+
+unsigned sh_rtti_vtables_except(const char *cls, int subtree, const char *const *except, const void *const **out,
+                                unsigned cap, const char **bad)
+{
     const rtti_class *root = find_class(cls);
-    unsigned n = 0, i;
+    uint32_t skip[EXCEPT_MAX];
+    unsigned n = 0, i, nskip = 0;
+    if (bad) *bad = NULL;
     if (!root) return 0;
+    for (; subtree && except && except[nskip]; nskip++) {
+        const rtti_class *e = nskip < EXCEPT_MAX ? find_class(except[nskip]) : NULL;
+        int below = 0;
+        if (e && e != root) {
+            __try { below = has_base(e, root->td); } __except (EXCEPTION_EXECUTE_HANDLER) { below = 0; }
+        }
+        if (!below) {
+            if (bad) *bad = except[nskip];
+            return 0;
+        }
+        skip[nskip] = e->td;
+    }
     if (!subtree) {
         if (out && cap) out[0] = (const void *const *)(g_rtti.image + root->vt);
         return 1;
@@ -321,7 +347,11 @@ unsigned sh_rtti_vtables(const char *cls, int subtree, const void *const **out, 
     __try {
         for (i = 0; i < g_rtti.count; i++) {
             const rtti_class *c = &g_rtti.by_vt[i];
+            unsigned k;
+            int skipped = 0;
             if (!has_base(c, root->td)) continue;
+            for (k = 0; k < nskip && !skipped; k++) skipped = has_base(c, skip[k]);
+            if (skipped) continue;
             if (out && n < cap) out[n] = (const void *const *)(g_rtti.image + c->vt);
             n++;
         }
@@ -376,7 +406,54 @@ static int by_vtable(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, void *trampoline)
+/* Every (vtable, slot) a vslot patch holds, so two sites never patch one slot: the second would keep the first's
+ * trampoline as its original and a call would fire both. A patch keeps its list for the process, so a claim stays. */
+static struct vslot_claim { const void *const *vtable; unsigned slot; const sh_site_patch *owner; } *g_claims;
+static unsigned g_nclaims, g_cclaims;
+
+static const sh_site_patch *claimed_by(const void *const *vtable, unsigned slot, const sh_site_patch *self)
+{
+    unsigned i;
+    for (i = 0; i < g_nclaims; i++)
+        if (g_claims[i].vtable == vtable && g_claims[i].slot == slot && g_claims[i].owner != self) return g_claims[i].owner;
+    return NULL;
+}
+
+static int claim(const sh_site_vtable *list, unsigned n, unsigned slot, const sh_site_patch *owner)
+{
+    unsigned i;
+    if (g_nclaims + n > g_cclaims) {
+        unsigned cap = g_cclaims ? g_cclaims : 256;
+        struct vslot_claim *grown;
+        while (cap < g_nclaims + n) cap *= 2;
+        grown = (struct vslot_claim *)realloc(g_claims, cap * sizeof *grown);
+        if (!grown) return 0;
+        g_claims = grown;
+        g_cclaims = cap;
+    }
+    for (i = 0; i < n; i++) {
+        g_claims[g_nclaims].vtable = list[i].vtable;
+        g_claims[g_nclaims].slot = slot;
+        g_claims[g_nclaims].owner = owner;
+        g_nclaims++;
+    }
+    return 1;
+}
+
+static int slot_patched(const void *const *vtable, unsigned slot)
+{
+    return claimed_by(vtable, slot, NULL) != NULL;
+}
+
+void sh_site_patch_forget_claims(void)
+{
+    free(g_claims);
+    g_claims = NULL;
+    g_nclaims = g_cclaims = 0;
+}
+
+int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, const char *const *except,
+                        void *trampoline)
 {
     unsigned i;
     if (!p || !trampoline) return 0;
@@ -384,7 +461,12 @@ int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int su
     p->why[0] = '\0';
     if (!p->vtables) {
         const void *const **list;
-        unsigned n = sh_rtti_vtables(cls, subtree, NULL, 0);
+        const char *bad = NULL;
+        unsigned n = sh_rtti_vtables_except(cls, subtree, except, NULL, 0, &bad);
+        if (bad) {
+            refuse(p, "the class %s it excepts is not a class below %s in the game's RTTI", bad, cls ? cls : "(none)");
+            return 0;
+        }
         if (!n) {
             refuse(p, "the class %s has no vtable in the game's RTTI", cls ? cls : "(none)");
             return 0;
@@ -398,11 +480,18 @@ int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int su
             refuse(p, "out of memory listing the vtables of %s", cls);
             return 0;
         }
-        sh_rtti_vtables(cls, subtree, list, n);
+        sh_rtti_vtables_except(cls, subtree, except, list, n, NULL);
         for (i = 0; i < n; i++) {
             unsigned slots = sh_rtti_slots(list[i]);
-            if (slot >= slots) {
-                refuse(p, "slot %u is outside the vtable of %s (%u slots)", slot, sh_rtti_class_of(list[i]), slots);
+            const char *why = NULL;
+            if (slot >= slots) why = "outside";
+            else if (claimed_by(list[i], slot, p)) why = "claimed";
+            if (why) {
+                if (*why == 'o')
+                    refuse(p, "slot %u is outside the vtable of %s (%u slots)", slot, sh_rtti_class_of(list[i]), slots);
+                else
+                    refuse(p, "slot %u of %s is already patched by another site; that subtree belongs in this site's "
+                              "except_subtrees", slot, sh_rtti_class_of(list[i]));
                 free(list);
                 free(p->vtables);
                 p->vtables = NULL;
@@ -413,6 +502,12 @@ int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int su
         }
         free(list);
         qsort(p->vtables, n, sizeof *p->vtables, by_vtable);
+        if (!claim(p->vtables, n, slot, p)) {
+            free(p->vtables);
+            p->vtables = NULL;
+            refuse(p, "out of memory recording the vtables of %s", cls);
+            return 0;
+        }
         p->nvtables = n;
         p->slot = slot;
         p->trampoline = trampoline;
@@ -611,6 +706,13 @@ static unsigned         g_nsite;
 static const uint8_t   *g_module;
 static SRWLOCK          g_site_lock = SRWLOCK_INIT;
 
+/* A vslot site's excepted subtrees (sh_api_site_info.except_subtrees), once the generated table carries them. */
+#ifdef SH_API_SITE_HAS_EXCEPT
+#define SITE_EXCEPT(s) ((s)->except_subtrees)
+#else
+#define SITE_EXCEPT(s) ((const char *const *)NULL)
+#endif
+
 static const sh_api_site_info *site_info(unsigned site)
 {
     return site < g_nsite ? &SH_API_SITES[site] : NULL;
@@ -674,7 +776,8 @@ int sh_hook_site_place_with(unsigned site, void *trampoline)
             ok = refused(st, s, "the game's RTTI could not be read");
         else if (s->slot < 0)
             ok = refused(st, s, "it names no vtable slot");
-        else if (!(ok = sh_site_patch_vslot(&st->patch, s->engine_class, (unsigned)s->slot, s->subtree, trampoline)))
+        else if (!(ok = sh_site_patch_vslot(&st->patch, s->engine_class, (unsigned)s->slot, s->subtree, SITE_EXCEPT(s),
+                                            trampoline)))
             refused(st, s, st->patch.why);
     } else if (!st->address) {
         char why[200];

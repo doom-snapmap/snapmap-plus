@@ -176,7 +176,8 @@ enum sh_api_site_kind {
 
 /* The hook sites, by "<module>:<site>" in byte order. */
 enum sh_api_site {
-
+    SH_API_SITE_CORE_POST_NOTICE,
+    SH_API_SITE_CORE_PROCESS_EVENT,
     SH_API_SITE_COUNT
 };
 

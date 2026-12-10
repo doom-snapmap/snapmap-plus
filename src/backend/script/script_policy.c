@@ -158,3 +158,79 @@ const sh_api_decl_policy *sh_policy_decl(const char *type)
 {
     return (const sh_api_decl_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_DECL), type);
 }
+
+/* ---- decisions ---- */
+
+static int said(const char **why, const char *text)
+{
+    if (why) *why = text;
+    return 0;
+}
+
+int sh_policy_event_allows(const char *name, unsigned want, int api, const char **why)
+{
+    const sh_api_event_policy *e = sh_policy_event(name);
+    unsigned call;
+    if (why) *why = NULL;
+    if (!e) return api <= 1 ? 1 : said(why, "the event list does not offer it to scripts");
+    call = e->call;
+    if ((want & SH_POLICY_WANT_RUN) && !(call & SH_API_CALL_RUN))
+        return said(why, e->reason ? e->reason : (call & SH_API_CALL_QUEUE)
+            ? "the event list lets a script queue it with queue_event but not run it at once"
+            : "the event list does not let a script send it");
+    if ((want & SH_POLICY_WANT_QUEUE) && !(call & SH_API_CALL_QUEUE))
+        return said(why, e->reason ? e->reason : (call & SH_API_CALL_RUN)
+            ? "the event list lets a script run it at once with run_event but not queue it"
+            : "the event list does not let a script send it");
+    if ((want & SH_POLICY_WANT_OBSERVE) && !e->observe)
+        return said(why, e->reason ? e->reason : "the event list does not let a script observe it");
+    if ((want & SH_POLICY_WANT_CANCEL) && !e->cancel)
+        return said(why, e->reason ? e->reason : "the event list lets a script observe it but not cancel it");
+    return 1;
+}
+
+unsigned sh_policy_event_teardown(const char *name)
+{
+    const sh_api_event_policy *e = sh_policy_event(name);
+    return e ? e->teardown : (1u << SH_API_TEARDOWN_ENTITY);
+}
+
+unsigned sh_policy_cvar_access(const char *name, const char **why)
+{
+    const sh_api_cvar_policy *c = sh_policy_cvar(name);
+    if (why) *why = NULL;
+    if (!c) {
+        if (why) *why = "the cvar list does not offer it to scripts";
+        return SH_API_ACCESS_NONE;
+    }
+    if (why && c->access != SH_API_ACCESS_WRITE_RESTORE)
+        *why = c->reason ? c->reason : c->access == SH_API_ACCESS_READ
+            ? "the cvar list lets a script read it but not change it"
+            : "the cvar list does not offer it to scripts";
+    return c->access;
+}
+
+int sh_policy_command_runs(const char *name, const char **why)
+{
+    const sh_api_command_policy *c = sh_policy_command(name);
+    if (why) *why = NULL;
+    if (c && c->run) return 1;
+    return said(why, c && c->reason ? c->reason : "it is not one of the console commands mods may run");
+}
+
+int sh_policy_decl_allows(const char *type, unsigned want, int api, const char **why)
+{
+    const sh_api_decl_policy *d = sh_policy_decl(type);
+    if (why) *why = NULL;
+    if (!d) {
+        if (api <= 1 && !(want & SH_POLICY_DECL_CREATE)) return 1;
+        return said(why, "the decl list does not offer that type to scripts");
+    }
+    if ((want & SH_POLICY_DECL_READ) && !d->read)
+        return said(why, d->reason ? d->reason : "the decl list does not let a script read decls of that type");
+    if ((want & SH_POLICY_DECL_EDIT) && !d->edit)
+        return said(why, d->reason ? d->reason : "the decl list lets a script read decls of that type but not change them");
+    if ((want & SH_POLICY_DECL_CREATE) && !d->create)
+        return said(why, d->reason ? d->reason : "the decl list does not let a script create decls of that type");
+    return 1;
+}

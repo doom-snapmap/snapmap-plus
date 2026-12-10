@@ -3,10 +3,6 @@
     "Transitional: the per-feature arrays code indexed before src/sdk/sigs, in their old order, generated from the",
     "tables so that code keeps building until it uses SH_SIG_<Name>. Remove a table once nothing names it."
   ],
-  "tables": {
-    "SH_EVENT_BUS_SIGNATURES": [
-      "ProcessEventArgPtr"
-    ]
-  },
+  "tables": {},
   "single": {}
 }

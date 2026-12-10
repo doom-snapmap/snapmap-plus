@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../src/backend/hook.h"
 #include "../src/backend/script/script_hook_sites.h"
@@ -159,7 +160,7 @@ static void synthetic(void)
     memset(&p, 0, sizeof p);
     orig_ai = ((void *const *)(g_img + ai.vt))[2];
     orig_entity = ((void *const *)(g_img + entity.vt))[2];
-    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker));
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, NULL, tramp_marker));
     CHECK(p.placed == 1 && p.nvtables == 3);
     CHECK(((void *const *)(g_img + ai.vt))[2] == tramp_marker);
     CHECK(((void *const *)(g_img + player.vt))[2] == tramp_marker);
@@ -169,19 +170,55 @@ static void synthetic(void)
     object = g_img + ai.vt;                                            /* an object: its first qword is the vtable */
     CHECK(sh_site_patch_original(&p, &object) == orig_ai);
     CHECK(sh_site_patch_from(&p, (void *)0x1234));                     /* not a callsite: every caller */
-    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker));     /* placed already */
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, NULL, tramp_marker));     /* placed already */
     sh_site_patch_restore(&p);
     CHECK(p.placed == 0 && ((void *const *)(g_img + ai.vt))[2] == orig_ai);
     CHECK(sh_site_patch_original(&p, &object) == orig_ai);             /* still answers a thread mid-call */
-    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, tramp_marker) && ((void *const *)(g_img + player.vt))[2] == tramp_marker);
+    CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, NULL, tramp_marker) && ((void *const *)(g_img + player.vt))[2] == tramp_marker);
     sh_site_patch_restore(&p);
 
     memset(&p, 0, sizeof p);
-    CHECK(!sh_site_patch_vslot(&p, "idActor", SLOTS, 0, tramp_marker));
+    CHECK(!sh_site_patch_vslot(&p, "idActor", SLOTS, 0, NULL, tramp_marker));
     CHECK(strstr(p.why, "slot 6 is outside the vtable of idActor (6 slots)") != NULL);
     memset(&p, 0, sizeof p);
-    CHECK(!sh_site_patch_vslot(&p, "idNoSuch", 1, 0, tramp_marker));
+    CHECK(!sh_site_patch_vslot(&p, "idNoSuch", 1, 0, NULL, tramp_marker));
     CHECK(strstr(p.why, "idNoSuch has no vtable") != NULL);
+
+    /* One slot of a hierarchy split between sites, one per body: idEntity's site excepts idActor's subtree, which has
+     * its own; a third site inside idActor's subtree is refused, so no trampoline is another's original. */
+    {
+        static const char *const except_actor[] = { "idActor", NULL };
+        static const char *const except_light[] = { "idLight", NULL };
+        static const char *const except_none[] = { "idNoSuch", NULL };
+        sh_site_patch base, act, third, bad;
+        uint8_t tramp_base[16], tramp_act[16];
+        void *orig_light = ((void *const *)(g_img + light.vt))[3], *orig_ai3 = ((void *const *)(g_img + ai.vt))[3];
+        const void *light_object = g_img + light.vt, *ai_object = g_img + ai.vt;
+        memset(&base, 0, sizeof base); memset(&act, 0, sizeof act);
+        memset(&third, 0, sizeof third); memset(&bad, 0, sizeof bad);
+        CHECK(sh_rtti_vtables_except("idEntity", 1, except_actor, vts, 8, NULL) == 2);
+        CHECK(sh_site_patch_vslot(&base, "idEntity", 3, 1, except_actor, tramp_base) && base.nvtables == 2);
+        CHECK(((void *const *)(g_img + entity.vt))[3] == tramp_base && ((void *const *)(g_img + light.vt))[3] == tramp_base);
+        CHECK(((void *const *)(g_img + ai.vt))[3] == orig_ai3);              /* the excepted subtree is left alone */
+        CHECK(sh_site_patch_vslot(&act, "idActor", 3, 1, NULL, tramp_act) && act.nvtables == 3);
+        CHECK(((void *const *)(g_img + ai.vt))[3] == tramp_act && ((void *const *)(g_img + player.vt))[3] == tramp_act);
+        /* each continues to the body its own class held, never to the other site's trampoline */
+        CHECK(sh_site_patch_original(&base, &light_object) == orig_light);
+        CHECK(sh_site_patch_original(&act, &ai_object) == orig_ai3 && orig_ai3 != (void *)tramp_base);
+        CHECK(!sh_site_patch_vslot(&third, "idAI2", 3, 0, NULL, tramp_base));
+        CHECK(strstr(third.why, "slot 3 of idAI2 is already patched by another site") != NULL);
+        CHECK(!sh_site_patch_vslot(&bad, "idActor", 4, 1, except_light, tramp_act));
+        CHECK(strstr(bad.why, "idLight it excepts is not a class below idActor") != NULL);
+        memset(&bad, 0, sizeof bad);
+        CHECK(!sh_site_patch_vslot(&bad, "idActor", 4, 1, except_none, tramp_act));
+        CHECK(strstr(bad.why, "idNoSuch it excepts") != NULL);
+        sh_site_patch_restore(&base);
+        sh_site_patch_restore(&act);
+        CHECK(((void *const *)(g_img + light.vt))[3] == orig_light && ((void *const *)(g_img + ai.vt))[3] == orig_ai3);
+        free(base.vtables); free(act.vtables);
+    }
+    sh_site_patch_forget_claims();
+    free(p.vtables);
     sh_rtti_reset();
     CHECK(sh_rtti_classes() == 0 && sh_rtti_vtable("idAI2") == NULL);
 }

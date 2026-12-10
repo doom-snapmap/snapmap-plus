@@ -55,6 +55,11 @@ unsigned sh_rtti_slots(const void *const *vtable);
 /* The primary vtables of `cls` and, with `subtree`, of every class that has it as a base: up to `cap` into `out`;
  * returns how many there are, which may exceed cap. */
 unsigned sh_rtti_vtables(const char *cls, int subtree, const void *const **out, unsigned cap);
+/* The same without the subtrees of the classes in `except` (NULL-terminated, at most 64; only with `subtree`): the
+ * classes below `cls` that override the slot and have a site of their own. 0, with the offending name in *bad, when an
+ * excepted class is not in the index or not below `cls`. */
+unsigned sh_rtti_vtables_except(const char *cls, int subtree, const char *const *except, const void *const **out,
+                                unsigned cap, const char **bad);
 
 /* The class whose primary vtable this is, or NULL. */
 const char *sh_rtti_class_of(const void *const *vtable);
@@ -92,8 +97,19 @@ typedef struct sh_site_patch {
     char            why[192];    /* why it was refused, or "" */
 } sh_site_patch;
 
-/* Writes `trampoline` into slot `slot` of the primary vtable of `cls` (and its subtree). 1 when the slots hold it. */
-int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, void *trampoline);
+/* Writes `trampoline` into slot `slot` of the primary vtable of `cls` (and, with `subtree`, of every class below it
+ * except the subtrees of `except`, NULL-terminated or NULL). 1 when the slots hold it.
+ *
+ * Several sites may cover one slot of a hierarchy, one per body, each excepting the subtrees the others cover. Each
+ * vtable keeps the pointer its own slot held, so a site spanning classes with different bodies continues each call to
+ * the body of the object's class. Exactly one trampoline fires per virtual call: only vtable slots change, never a
+ * body, so an override that calls its parent's body directly (a super-call) does not pass through the parent site's
+ * trampoline; and a (vtable, slot) is held by one site only, a second site that would patch it is refused, so no
+ * trampoline is ever another's original. */
+int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, const char *const *except,
+                        void *trampoline);
+/* Forget every vtable slot claimed by a vslot patch (tests). */
+void sh_site_patch_forget_claims(void);
 
 /* Places an inline patch at `entry`. 1 when placed, or already placed. */
 int sh_site_patch_entry(sh_site_patch *p, uint8_t *entry, unsigned stolen, unsigned fix, unsigned fix_at,
