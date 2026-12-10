@@ -128,6 +128,8 @@ func makeSelfSignedFixture(t *testing.T, path string) {
 	// Windows PowerShell signs a tiny local DLL with an ephemeral key.
 	const script = `
 $ErrorActionPreference = 'Stop'
+# Use this Windows PowerShell's signing module even when CI runs Go from pwsh.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
 $path = $env:WEBVIEW2_TEST_FIXTURE
 Add-Type -TypeDefinition 'public sealed class WebView2Fixture {}' -OutputAssembly $path
 $key = [Security.Cryptography.RSACng]::new(2048)
