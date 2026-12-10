@@ -508,13 +508,37 @@ test('a hook site is declared in src/sdk/hooks/<module>.json and the hook that u
   const out = built(withAi([HOOK({}), HOOK({ name: 'touch_box', site: { site: 'box', kind: 'phase', phase: 'tick', args: [], doc: 'Every frame.' }, handler: { args: [], returns: [] } })]), sites([VSLOT({})]));
   const h = genFile(out, 'script_api_table.gen.h'), c = genFile(out, 'script_api_table.gen.c'), s = genFile(out, 'script_api_sites.gen.c');
   assert.match(h, /enum sh_api_site \{\n {4}SH_API_SITE_CORE_AI_THINK,\n {4}SH_API_SITE_CORE_BOX,\n {4}SH_API_SITE_COUNT/);
-  assert.match(s, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", SH_SIG_NONE, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
-  assert.match(s, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, SH_SIG_NONE, NULL \},/);
+  assert.match(s, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  assert.match(s, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, NULL, SH_SIG_NONE, NULL \},/);
   assert.match(c, /\{ "ai_think", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER, 1, 0, SH_API_SITE_CORE_AI_THINK \},/);
   assert.match(s, /#include "script_hook_sites\.h"/);
   assert.doesNotMatch(c, /SH_API_SITES/);
   assert.doesNotMatch(h, /\boriginal;/);
   assert.strictEqual(JSON.parse(out.merged).sites.length, 2);
+});
+
+test('a vslot site over a subtree may leave the subtrees below it alone, each a class that descends from its own', () => {
+  const sub = (over) => sites([VSLOT(Object.assign({ class: 'idActor', subtree: true }, over))]);
+  refuses(withAi([HOOK({})]), /"except_subtrees" goes with "subtree": true/, sub({ subtree: false, except_subtrees: ['idAI2'] }));
+  refuses(withAi([HOOK({})]), /"except_subtrees" is a list of 1 to 64 engine class names/, sub({ except_subtrees: [] }));
+  refuses(withAi([HOOK({})]), /"except_subtrees" is a list of 1 to 64 engine class names/, sub({ except_subtrees: ['id AI2'] }));
+  refuses(withAi([HOOK({})]), /"except_subtrees" is a list of 1 to 64 engine class names/, sub({ except_subtrees: Array.from({ length: 65 }, (_, i) => `idC${i}`) }));
+  refuses(withAi([HOOK({})]), /"except_subtrees" names a class twice/, sub({ except_subtrees: ['idAI2', 'idAI2'] }));
+  refuses(withAi([HOOK({})]), /"except_subtrees" names the site's own class idActor/, sub({ except_subtrees: ['idActor'] }));
+  // without types.json the names are only checked as names; the running game's RTTI checks the rest
+  const s = genFile(built(withAi([HOOK({})]), sub({ except_subtrees: ['idPlayer', 'idAI2'] })), 'script_api_sites.gen.c');
+  assert.match(s, /static const char \*const k_except_core_ai_think\[\] = \{ "idPlayer", "idAI2", NULL \};\n\nconst sh_api_site_info SH_API_SITES\[\] = \{/);
+  assert.match(s, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idActor", k_except_core_ai_think, SH_SIG_NONE, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  assert.doesNotMatch(genFile(built(withAi([HOOK({})]), sites([VSLOT({})])), 'script_api_sites.gen.c'), /k_except_/);
+  // with types.json each is a strict descendant of the site's class; a parent with no entry ends a chain
+  const types = { 'src/sdk/ledger/types.json': JSON.stringify({ build: '13954591', generated_by: 'test', types: [
+    { name: 'idEntity', parent: 'idClass' }, { name: 'idActor', parent: 'idEntity' }, { name: 'idAI2', parent: 'idActor' },
+    { name: 'idAI2_Imp', parent: 'idAI2' }, { name: 'idProp', parent: 'idEntity' }] }) };
+  const typed = (list) => Object.assign(sub({ except_subtrees: list }), { files: types });
+  refuses(withAi([HOOK({})]), /"except_subtrees" names idProp, which does not descend from idActor/, typed(['idAI2', 'idProp']));
+  refuses(withAi([HOOK({})]), /"except_subtrees" names idPlayer, which is no reflected type of src\/sdk\/ledger\/types\.json/, typed(['idPlayer']));
+  assert.match(genFile(built(withAi([HOOK({})]), typed(['idAI2_Imp', 'idAI2'])), 'script_api_sites.gen.c'), /\{ "idAI2_Imp", "idAI2", NULL \}/);
+  assert.deepStrictEqual(JSON.parse(built(withAi([HOOK({})]), typed(['idAI2'])).merged).sites[0].except_subtrees, ['idAI2']);
 });
 
 test('an inline or callsite site declares the entry window its patch overwrites and the instruction it relocates', () => {
@@ -529,15 +553,15 @@ test('an inline or callsite site declares the entry window its patch overwrites 
   refuses(withAi([HOOK({})]), /"fix_at" is a byte inside the window/, sites([INLINE({ fix: 'relative_call', fix_at: 16 })]));
   refuses(withAi([HOOK({})]), /a vslot site has no field "stolen"/, sites([VSLOT({ stolen: 16 })]));
   const c = genFile(built(withAi([HOOK({})]), sites([INLINE({ fix: 'rip_cmp32', fix_at: 7 })])), 'script_api_sites.gen.c');
-  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_RIP_CMP32, 7, -1, NULL, NULL, SH_SIG_AIThink, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_RIP_CMP32, 7, -1, NULL, NULL, NULL, SH_SIG_AIThink, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
   const cs = genFile(built(withAi([HOOK({})]), sites([INLINE({ kind: 'callsite', target: 'ThinkCall', stolen: 15 })])), 'script_api_sites.gen.c');
-  assert.match(cs, /\{ "core:ai_think", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_ThinkCall, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  assert.match(cs, /\{ "core:ai_think", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ThinkCall, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
   // G9: the target and any other signature a site needs are in src/sdk/sigs
   refuses(withAi([HOOK({})]), /site "ai_think": has the target the signature "Nowhere", which no table of src\/sdk\/sigs defines \(G9\)/, sites([INLINE({ target: 'Nowhere' })]));
   refuses(withAi([HOOK({})]), /site "ai_think": needs the signature "Nowhere"/, sites([VSLOT({ needs: ['Nowhere'] })]));
   refuses(withAi([HOOK({})]), /has the target the signature "AIThink", which src\/sdk\/sigs\/core\.json records for one renderer only/,
     Object.assign(sites([INLINE({})]), { sigs: [sig('AIThink', 0, { rva_vk: null })] }));
-  assert.match(genFile(built(withAi([HOOK({})]), sites([VSLOT({ needs: ['AIThink'] })])), 'script_api_sites.gen.c'), /"idAI2", SH_SIG_NONE, SH_API_TRAMPOLINE/);
+  assert.match(genFile(built(withAi([HOOK({})]), sites([VSLOT({ needs: ['AIThink'] })])), 'script_api_sites.gen.c'), /"idAI2", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE/);
 });
 
 test('an event site reads its values from the event by their C++ types', () => {
@@ -548,7 +572,7 @@ test('an event site reads its values from the event by their C++ types', () => {
   refuses(base([HOOK({ name: 'used', site: 'core:used', handler: { args: [{ name: 'self', type: 'entity' }, { name: 'by', type: 'number' }], returns: [] } })]),
     /argument 1 of activate is idEntity\*/, Object.assign(sites([ev({ args: [{ name: 'self', type: 'entity', from: 0 }, { name: 'by', type: 'number', from: 1 }] })]), { events: EVENTS }));
   const c = genFile(built(base([hook]), Object.assign(sites([ev({})]), { events: EVENTS })), 'script_api_sites.gen.c');
-  assert.match(c, /\{ "core:used", SH_API_SITE_KIND_EVENT, 0, 0, 2, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, SH_SIG_NONE, NULL \},/);
+  assert.match(c, /\{ "core:used", SH_API_SITE_KIND_EVENT, 0, 0, 2, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, SH_SIG_NONE, NULL \},/);
   assert.doesNotMatch(c, /tramp_/);
 });
 
@@ -619,7 +643,7 @@ test('the generated trampolines compile as C', { skip: !spawnSync('where', ['cl'
       handler: { args: [{ name: 'self', type: 'ai' }, { name: 'name', type: 'string|nil' }], returns: ret('integer|nil') } }),
     HOOK({ name: 'ai_skip', compose: 'exclusive', site: 'core:ai_think', handler: { args: [{ name: 'self', type: 'ai' }], returns: ret('boolean|nil') } }),
     HOOK({ name: 'think', bus: 'entity', site: undefined, handler: { args: [{ name: 'self', type: 'entity' }], returns: [] } })]),   // C has no empty array
-    sites([DAMAGE({}), VSLOT({}), DAMAGE({ site: 'ai_count', kind: 'callsite', target: 'AICount', call: { returns: '__int64', params: ['idAI2*', 'const char*'] },
+    sites([DAMAGE({}), VSLOT({}), VSLOT({ site: 'actor_think', class: 'idActor', subtree: true, except_subtrees: ['idAI2', 'idPlayer'] }), DAMAGE({ site: 'ai_count', kind: 'callsite', target: 'AICount', call: { returns: '__int64', params: ['idAI2*', 'const char*'] },
       args: [{ name: 'self', type: 'ai', from: 0 }, { name: 'name', type: 'string|nil', from: 1 }] })]));
   try {
     const out = gen.outputs(dir);

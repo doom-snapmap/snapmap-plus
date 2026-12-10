@@ -217,7 +217,7 @@ names one as `"site": "<module>:<site>"`, or declares one inline as its `site`.
 | Kind | Fields | The moment |
 |---|---|---|
 | `event` | `event` | The event bus delivers the engine event. `from` 0 is the receiver, 1 the event's first argument; values decode by the event's C++ types. |
-| `vslot` | `class`, `slot`, `subtree`, `call`, `bypass_audit` | Slot `slot` of every vtable of `class` (and of every class descending from it when `subtree`). `bypass_audit` lists, per renderer, each direct caller of the slot's implementation as `{ "caller": "0x...", "why": "..." }`, with the `evidence`; a slot with an unexplained direct caller is not a site. |
+| `vslot` | `class`, `slot`, `subtree`, `except_subtrees`, `call`, `bypass_audit` | Slot `slot` of every vtable of `class` (and of every class descending from it when `subtree`, except the subtrees `except_subtrees` names). `bypass_audit` lists, per renderer, each direct caller of the slot's implementation as `{ "caller": "0x...", "why": "..." }`, with the `evidence`; a slot with an unexplained direct caller is not a site. |
 | `inline` | `target`, `call`, `stolen`, `fix`, `fix_at` | A detour at the entry of the function the signature `target` finds. |
 | `callsite` | `target`, `call`, `stolen`, `fix`, `fix_at`, `phase` | A detour on the one call instruction the signature `target` finds (the signature is of the call itself); only that call reaches the hooks. `"phase": true` makes it a frame phase. |
 | `signal` | | A SnapMap signal. |
@@ -228,6 +228,17 @@ object first for a method; each handler value names in `from` the parameter it i
 every handler gets, and a hook row's `handler.args` must be exactly these. `needs` lists any other signature a site
 uses. `target` and `needs` name entries of `src/sdk/sigs` with an RVA in both executables (G9); the site table holds
 `target` as `SH_SIG_<name>`, `SH_SIG_NONE` for a site without one.
+
+A `vslot` site over a subtree may leave subtrees below its class alone: `"except_subtrees": ["idPlayer", "idAI2"]`
+names up to 64 C++ classes, each a strict descendant of `class`, none twice. Each is a class that overrides the slot
+and is reached another way: its own site, a hand-written detour, or a body that does nothing. Without it, one damage
+call could reach a hook twice through an override's call of its base. The generator refuses the key without
+`"subtree": true`, and, when `src/sdk/ledger/types.json` is present, a class that is no strict descendant of `class`.
+The site table holds the list as `except_subtrees`, a NULL-terminated array of class names (NULL when there is
+none). On the running game the site runtime checks each class is in the RTTI below the site's class. It writes vtable
+slots only, keeps each patched vtable's own original, and refuses a site that would patch a vtable slot another site
+already holds, with `slot 130 of idFoo is already patched by another site; that subtree belongs in this site's
+except_subtrees`. So a missing exception is a refused site, never a hook that fires twice.
 
 An `inline` or `callsite` patch overwrites a window at the function's entry (for a callsite, the callee's entry):
 `stolen` is its length, 14 to 48 bytes of whole instructions. `fix` names the one relative instruction inside the

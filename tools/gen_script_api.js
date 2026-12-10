@@ -238,6 +238,13 @@ function load(root, opts = {}) {
     r.siteRef = site.ref;
   }
   sites.sort((a, b) => byteCmp(a.ref, b.ref));
+  // With the reflected types at hand, each class a vslot site excepts is a strict descendant of the site's class.
+  if (ledger.types)
+    for (const s of sites.filter((x) => x.except_subtrees))
+      for (const c of s.except_subtrees)
+        if (!descends(ledger.types, c, s.class))
+          fail(`${s.file}: site "${s.site}"`, `"except_subtrees" names ${c}, which ${ledger.types.has(c) ? `does not descend from ${s.class}`
+            : 'is no reflected type of src/sdk/ledger/types.json'}`);
   for (const s of sites.filter((x) => x.kind === 'event')) {
     const where = `${s.file}: site "${s.site}"`;
     const e = eventOf(ledger, where, s.event, 'an event site');
@@ -647,7 +654,11 @@ function checkRowExtras(where, r, ctx) {
 //   event     the event bus already delivers the engine event "event"; arguments decode by the event's C++ types
 //   vslot     slot "slot" of every vtable of "class" (its subtree too when "subtree"); "bypass_audit" lists, per
 //             renderer, each direct caller of the slot's implementation with why it does not matter (none, or the
-//             site is refused), and the "evidence" for it
+//             site is refused), and the "evidence" for it. With "subtree", "except_subtrees" names up to 64 classes
+//             below "class" whose subtrees the site leaves alone: each overrides the slot and is reached another way
+//             (its own site, a hand-written detour, or a body that does nothing). The runtime refuses a site that
+//             would patch a vtable slot another site holds, so a missing exception is a refused site, never a hook
+//             that fires twice.
 //   inline    a detour at the entry of the function the signature "target" finds
 //   callsite  a detour on the one call instruction the signature "target" finds; "phase": true makes it a frame phase
 //   signal    a SnapMap signal (on.signal)
@@ -660,7 +671,7 @@ function checkRowExtras(where, r, ctx) {
 // "fix" (in the order of script_hook_sites.h's enum sh_site_fix) at byte "fix_at". The runtime decodes the window
 // again on the running game and refuses the site when it differs.
 const SITE_KEYS = {
-  event: ['event'], vslot: ['class', 'slot', 'subtree', 'call', 'bypass_audit'], inline: ['target', 'call', 'stolen', 'fix', 'fix_at'],
+  event: ['event'], vslot: ['class', 'slot', 'subtree', 'except_subtrees', 'call', 'bypass_audit'], inline: ['target', 'call', 'stolen', 'fix', 'fix_at'],
   callsite: ['target', 'call', 'phase', 'stolen', 'fix', 'fix_at'], signal: [], phase: ['phase'],
 };
 const SITE_FIXES = ['none', 'rip_lea', 'rip_load', 'relative_call', 'relative_jcc', 'rip_cmp32'];
@@ -700,6 +711,14 @@ function checkSite(where, s, ctx) {
     if (!C_IDENT.test(s.class || '')) fail(where, '"class" is the engine class whose vtables are patched');
     if (!Number.isInteger(s.slot) || s.slot < 0 || s.slot > 4095) fail(where, '"slot" is the vtable slot index');
     if (typeof s.subtree !== 'boolean') fail(where, '"subtree" is true to patch every class descending from it too');
+    const ex = s.except_subtrees;
+    if (ex !== undefined) {
+      if (s.subtree !== true) fail(where, '"except_subtrees" goes with "subtree": true; it names subtrees below the class that the site leaves alone');
+      if (!Array.isArray(ex) || !ex.length || ex.length > 64 || ex.some((c) => typeof c !== 'string' || !C_IDENT.test(c)))
+        fail(where, '"except_subtrees" is a list of 1 to 64 engine class names below "class" whose subtrees the site does not patch');
+      if (new Set(ex).size !== ex.length) fail(where, '"except_subtrees" names a class twice');
+      if (ex.includes(s.class)) fail(where, `"except_subtrees" names the site's own class ${s.class}; it lists classes below it`);
+    }
     const b = s.bypass_audit;
     const callers = (list) => Array.isArray(list) && list.every((x) => x && typeof x === 'object' &&
       /^0x[0-9a-fA-F]+$/.test(x.caller || '') && typeof x.why === 'string' && x.why && isAscii(x.why) && Object.keys(x).length === 2);
@@ -942,9 +961,15 @@ function checkEnum(where, ledger, name) {
 // (R-architecture 3.2); the runtime picks a handle's kind by walking those classes. A non-entity kind's class (idSWF,
 // a status effect's record) need not be reflected; when it and its parent's class both are, the same order holds.
 // Checked when src/sdk/ledger/types.json is present. A parent with no entry of its own ends a chain.
+// 1 when `cls` is `base` or descends from it by the types' direct parents; a parent with no entry ends the chain.
+function descends(types, cls, base) {
+  for (let c = cls, n = 0; c && n < 64; c = types.get(c), n++) if (c === base) return true;
+  return false;
+}
+
 function checkKindClasses(kinds, types) {
   if (!types) return;
-  const isA = (cls, base) => { for (let c = cls, n = 0; c && n < 64; c = types.get(c), n++) if (c === base) return true; return false; };
+  const isA = (cls, base) => descends(types, cls, base);
   for (const k of kinds) {
     const where = `kinds/${k.module}.json: kind "${k.name}"`;
     const entity = k.entity !== false;
@@ -1206,7 +1231,8 @@ typedef struct sh_api_site_info {
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    sh_sig_id      target;        /* inline: the signature that finds the function entry; callsite: the call itself;
+    const char *const *except_subtrees;   /* vslot: NULL-terminated class names whose subtrees it does not patch, or NULL */
+    sh_sig_id      target;       /* inline: the signature that finds the function entry; callsite: the call itself;
                                    * SH_SIG_NONE otherwise (signatures.gen.h, from src/sdk/sigs) */
     void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
                                    * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
@@ -1554,11 +1580,14 @@ function genSitesC(t) {
     return `    { ${cstr(s.ref)}, SH_API_SITE_KIND_${upper(s.kind)}, ${s.subtree ? 1 : 0}, ${s.phase === true ? 1 : 0}, ${s.args.length}, ` +
       `${e ? s.stolen : 0}, SH_SITE_FIX_${upper(e && s.fix ? s.fix : 'none')}, ${e && s.fix_at !== undefined ? s.fix_at : 0}, ` +
       `${s.kind === 'vslot' ? s.slot : -1}, ${cstr(s.kind === 'event' ? s.event : s.kind === 'phase' ? s.phase : undefined)}, ` +
-      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${e ? `SH_SIG_${s.target}` : 'SH_SIG_NONE'}, ` +
+      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${s.except_subtrees ? `k_except_${s.module}_${s.site}` : 'NULL'}, ` +
+      `${e ? `SH_SIG_${s.target}` : 'SH_SIG_NONE'}, ` +
       `${s.plan ? `SH_API_TRAMPOLINE(tramp_${s.module}_${s.site})` : 'NULL'} },`;
   };
   const wanted = planned.flatMap((s) => s.plan.results.map((r) =>
     `    sh_script_set_hook_place(SH_SCRIPT_HOOK_${upper(r.hook.name)}, place_${s.module}_${s.site});`));
+  const excepts = t.sites.filter((s) => s.except_subtrees).map((s) =>
+    `static const char *const k_except_${s.module}_${s.site}[] = { ${s.except_subtrees.map(cstr).join(', ')}, NULL };`);
   return `/* script_api_sites.gen.c -- ${GEN('src/sdk/hooks/<module>.json and the hook rows that name a site')}
  * The hook sites, and for each vslot, inline or callsite site a hook uses: the trampoline its patch installs, the
  * function that pushes its handler values, each hook's result consumer by compose mode, and the lazy install. */
@@ -1582,8 +1611,8 @@ ${planned.map(siteCode).join('\n')}${planned.length ? '\n' : ''}void sh_api_site
 ${wanted.join('\n')}${wanted.length ? '\n' : ''}}
 #endif
 
-const sh_api_site_info SH_API_SITES[] = {
-${t.sites.map(entry).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_NONE, NULL }
+${excepts.length ? `/* The subtrees below a vslot site's class that it leaves alone. */\n${excepts.join('\n')}\n\n` : ''}const sh_api_site_info SH_API_SITES[] = {
+${t.sites.map(entry).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };
 `;
 }

@@ -193,7 +193,8 @@ typedef struct sh_api_site_info {
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    sh_sig_id      target;        /* inline: the signature that finds the function entry; callsite: the call itself;
+    const char *const *except_subtrees;   /* vslot: NULL-terminated class names whose subtrees it does not patch, or NULL */
+    sh_sig_id      target;       /* inline: the signature that finds the function entry; callsite: the call itself;
                                    * SH_SIG_NONE otherwise (signatures.gen.h, from src/sdk/sigs) */
     void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
                                    * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
