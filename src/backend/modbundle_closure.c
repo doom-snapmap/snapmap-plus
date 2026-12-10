@@ -1623,7 +1623,7 @@ static char *mb_mesh_skeleton(const unsigned char *d, size_t len)
     return NULL;
 }
 
-static const sh_mb_file *mb_file_at(const sh_mb_bundle *b, const char *request)
+const sh_mb_file *mb_file_at(const sh_mb_bundle *b, const char *request)
 {
     size_t i;
     for (i = 0; i < b->file_count; i++)
@@ -1661,6 +1661,71 @@ static const mb_poly_decl MB_POLY_DECLS[] = {
 #include "mod_poly_decls.inc"
 };
 
+int sh_mb_is_use_component(const char *type)
+{
+    for (size_t i = 0; i < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS; i++)
+        if (!strcmp(MB_POLY_DECLS[i].family, "propUseComponent") && !_stricmp(type, MB_POLY_DECLS[i].target)) return 1;
+    return 0;
+}
+
+static int mb_component_unclaimed(const char *bare, const sh_mb_resolver *r, const mb_req_index *own);
+
+int mb_bind_local_component(void *context, const char *bare, const char *qualified)
+{
+    mb_component_lookup *lookup = context;
+    int matches = 0;
+    for (size_t i = 0; i < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS; i++) {
+        const mb_poly_decl *p = &MB_POLY_DECLS[i];
+        if (strcmp(p->family, "propUseComponent")) continue;
+        char *request = NULL;
+        if (!sh_mb_need_requests(p->target, qualified, &request, 1)) return -1;
+        matches += mb_req_has(lookup->own, request);
+        free(request);
+    }
+    return matches == 1 ? mb_component_unclaimed(bare, lookup->resolver, lookup->own) : 0;
+}
+
+static int mb_component_unclaimed(const char *bare, const sh_mb_resolver *r, const mb_req_index *own)
+{
+    const sh_mb_stock_ops *ops = mb_stock();
+    for (size_t i = 0; i < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS; i++) {
+        const mb_poly_decl *p = &MB_POLY_DECLS[i];
+        if (strcmp(p->family, "propUseComponent")) continue;
+        char *request = NULL, where[32];
+        if (!sh_mb_need_requests(p->target, bare, &request, 1)) return -1;
+        int held = own && mb_req_has(own, request) ? 1 :
+                   r && r->stock ? r->stock(r->stock_context, request) :
+                   ops && ops->container ? ops->container(ops->context, request, NULL, where, sizeof where) : -1;
+        free(request);
+        if (held != 0) return 0;
+    }
+    return 1;
+}
+
+int sh_mb_stock_use_component_absent(const char *name)
+{
+    return mb_component_unclaimed(name, NULL, NULL);
+}
+
+/* An inspector can belong to any concrete subclass. Only a complete archive lookup establishes absence. */
+int mb_inspector_exists(const sh_mb_bundle *b, const sh_mb_resolver *r, const char *name)
+{
+    const sh_mb_stock_ops *ops = mb_stock();
+    int known = 1;
+    for (size_t i = 0; i < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS; i++) {
+        if (strcmp(MB_POLY_DECLS[i].family, "snapPropertyInspector")) continue;
+        char *request = NULL, where[32];
+        if (!sh_mb_need_requests(MB_POLY_DECLS[i].target, name, &request, 1)) return -1;
+        int found = mb_file_at(b, request) ? 1 :
+                    r && r->stock ? r->stock(r->stock_context, request) :
+                    ops && ops->container ? ops->container(ops->context, request, NULL, where, sizeof where) : -1;
+        free(request);
+        if (found == 1) return 1;
+        if (found < 0) known = 0;
+    }
+    return known ? 0 : -1;
+}
+
 void mb_optional_need(void *context, const char *type, const char *value, size_t len)
 {
     mb_need_ctx *c = (mb_need_ctx *)context;
@@ -1669,6 +1734,14 @@ void mb_optional_need(void *context, const char *type, const char *value, size_t
     size_t lo = 0, hi = sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS, i;
     if (!name) { c->oom = 1; return; }
     if (ambiguous) type++;
+    if (!strcmp(type, "snapPropertyInspector") && c->bundle && c->file && c->file->ptype &&
+        !strcmp(c->file->ptype, "snapEditorEntityDef") && !c->file->stock &&
+        mb_inspector_exists(c->bundle, NULL, name) == 0) {
+        mb_error(c->bundle, "%s names missing property inspector %s. Check its declaration path.",
+                 c->file->path, name);
+        free(name);
+        return;
+    }
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if (strcmp(MB_POLY_DECLS[mid].family, type) < 0) lo = mid + 1;

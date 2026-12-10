@@ -1275,6 +1275,25 @@ The player side of the same rule: a row is served only by an installed build
 (`sh_modserve_row_served_for`), so a build a map names is installed like any
 other (an install drops nothing).
 
+The build follows the reflected declaration types for pickup use components and their
+inventory items. For an earlier migrated entity with a bare component name, a unique
+provider in the same mod supplies it when the stock and global lookups are empty.
+The serving index uses the resulting dependency to spell the name the same way.
+For a direct pickup adapted from a spawner, the tile compiler merges inherited
+property sheets before checking bindings. The reflected class fields identify
+spawner-only controls and the shared pickup-style enum at its direct-prop path.
+Weapon family allocation also covers changes to stock weapon declarations and the
+editor's weapon component inspectors. The registry resolves tokens per contributing
+mod before merging edits so that map rule selection still governs the weapon change.
+An editor filter containing stock and custom families compiles to one numeric value.
+The current registry holds its stock bits and exact custom IDs for the palette predicate.
+The Loadout picker compares the inventory declarations in the other occupied slots.
+A weapon with family NONE conflicts only with another copy of the same inventory weapon.
+The slot editor uses the same rule when the native editor removes apparent duplicates.
+When a weapon reload gives an omitted family all sixteen stock bits, the backend
+restores the family it inherits from its parent or the root constructor's NONE.
+It checks the effective declaration first so an explicit mask keeps its value.
+
 `mods\snapmap-plus.json` is the product's one record:
 `map-claims`, `map-pending` (both `modclaim.c`, see [Publishing a map with
 mods](#publishing-a-map-with-mods)), `links` and `salts`, each section

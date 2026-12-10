@@ -1991,6 +1991,49 @@ static void test_native_and_spelled(const char *tmp)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_pickup_references(const char *tmp)
+{
+    static const sh_mb_stock_ops ops = { NULL, fake_match, fake_identify, fake_verify, fake_read, fake_container_snap };
+    char folder[MAX_PATH];
+    snprintf(folder, sizeof folder, "%s\\pickup", tmp);
+    mt_write(folder, "mod.json", "{\"name\":\"Pickup\"}");
+    mt_write(folder, "decls\\weapon\\inventory\\own.decl", "{ edit = {} }");
+    mt_write(folder, "decls\\propitem\\pickup\\item.decl", "{ edit = { inventoryDecl = \"decls/weapon/inventory/own\"; } }");
+    mt_write(folder, "entities\\prop.decl", "{ class = \"idProp2\"; }");
+    mt_write(folder, "entities\\placed.decl", "{ inherit = \"entities/prop\"; edit = { useableComponentDecl = \"pickup/item\";"
+             " renderModelInfo = { model = \"monster/imp.md6\"; } } }");
+    mt_write(folder, "editor\\tiles.json", "{\"tiles\":{\"weapons/test\":{\"entity\":\"entities/placed\","
+             "\"template\":\"editor/templates/placed.decl\"}}}");
+    mt_write(folder, "decls\\snapeditorentitydef\\pickup_base.decl", "{ edit = { propertySheets = { num = 1; item[0] = {"
+             " properties = { num = 3; item[0] = { path = \"filter\"; } item[1] = { path = \"lootData.lootStyle\"; }"
+             " item[2] = { path = \"useableComponentDecl\"; } } } } } }");
+    mt_write(folder, "editor\\templates\\placed.decl", "{ inherit = \"decls/snapeditorentitydef/pickup_base\";"
+             " edit = { renderInfo = { alternateRenderModelPath = \"renderModelToUse\"; }"
+             " propertySheets = { item[0] = { properties = { "
+             "num = 4; item[3] = { inspector = \"missing_picker\"; } } } } } }");
+    sh_mb_set_stock_ops(&ops);
+    sh_mb_bundle b;
+    int built = sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b);
+    if (!built) fprintf(stderr, "pickup fixture: %s\n", sh_mb_first_cause(&b));
+    CHECK(built);
+    CHECK(has_warning(&b, "missing_picker"));
+    CHECK(has_warning(&b, "placed prop's renderModelInfo.model"));
+    CHECK(has_warning(&b, "omits the spawner property filter"));
+    CHECK(has_warning(&b, "stores the spawner property lootData.lootStyle at lootStyle"));
+    CHECK(!has_warning(&b, "omits the spawner property useableComponentDecl"));
+    const sh_mb_file *entity = find_file(&b, "generated/decls/entitydef/mods/" SALT "/placed.decl");
+    const sh_mb_file *prop = find_file(&b, "generated/decls/propitem/mods/" SALT "/pickup/item.decl");
+    CHECK(entity && has_need(entity, "propItem", "mods/" SALT "/pickup/item"));
+    CHECK(prop && has_need(prop, "weapon", "mods/" SALT "/inventory/own"));
+    sh_mb_free(&b);
+    mt_write(folder, "editor\\templates\\placed.decl", "{ inherit = \"decls/snapeditorentitydef/pickup_base\"; edit = {} }");
+    CHECK(sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b));
+    CHECK(has_warning(&b, "omits the spawner property filter"));
+    CHECK(has_warning(&b, "stores the spawner property lootData.lootStyle at lootStyle"));
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+}
+
 static void cache_path(const char *folder, char *out, size_t cap)
 {
     _snprintf_s(out, cap, _TRUNCATE, "%s\\.build\\files.cache", folder);
@@ -3250,6 +3293,7 @@ int main(int argc, char **argv)
     test_refusals(full, tmp);
     test_classes(full, tmp);
     test_native_and_spelled(tmp);
+    test_pickup_references(tmp);
     test_rekey();
     test_registries(full, tmp);
     test_rumble(full, tmp);

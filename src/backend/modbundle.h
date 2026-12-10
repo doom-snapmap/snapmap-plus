@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           31
+#define SH_MB_RULES           32
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -204,6 +204,16 @@ int sh_mb_text_same(const unsigned char *a, size_t an, const unsigned char *b, s
 /* Existence of one lower-cased request path: 1 present, 0 absent, -1 cannot
  * tell (reader unavailable). */
 typedef int (*sh_mb_exists_fn)(void *context, const char *request);
+
+/* Bind bare use-component references on an owned entity. The builder proves the local provider;
+ * serving uses the concrete dependencies recorded by that build. An unchanged text returns NULL in out. */
+typedef int (*sh_mb_component_fn)(void *context, const char *bare, const char *qualified);
+int sh_mb_bind_use_components(const char *salt, const char *text, size_t len, sh_mb_component_fn bind, void *context,
+                              char **out, size_t *out_len, int *has_bare);
+int sh_mb_is_use_component(const char *type);
+/* 1 when every concrete use-component class lacks this stock name, 0 if present or
+ * the catalogue is unavailable, -1 on allocation failure. */
+int sh_mb_stock_use_component_absent(const char *name);
 
 typedef struct sh_mb_resolver {
     sh_mb_exists_fn stock;       /* the player's installed game archives; may be NULL */

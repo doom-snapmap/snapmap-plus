@@ -599,6 +599,8 @@ typedef struct ms_reg_memo {
     unsigned standin[32];                 /* per spawn-type bit assigned to a ported demon: the stock bits it stands in for */
     int nsingles;
     sh_mr_single *singles;
+    sh_mr_weapon_filter *weapon_filters;
+    int nweapon_filters;
     int npins;                            /* the types it gave, to pin on a save (sh_modserve_spawn_pins) */
     const char **pin_salt, **pin_slot;
     struct ms_reg_memo *next;
@@ -890,11 +892,18 @@ static int ms_registry_grown_weapons(ms_index *x)
             if (!wep_name[0]) continue;
 
             wf = ms_bundle_find_decl(x, b, "weapon", wep_name);
-            if (!wf || (!wf->served && wf->alt_of < 0)) continue;
-            for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wf->pname);
+            if (!wf) {
+                char *request = NULL, sha[SH_MB_HASH_HEX + 1];
+                unsigned long long size;
+                if (!sh_mb_need_requests("weapon", wep_name, &request, 1)) continue;
+                int shipped = sh_mb_stock_identify(request, sha, &size) == SH_MB_STOCK_OK;
+                free(request);
+                if (!shipped) continue;
+            }
+            for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wep_name);
             if (held) continue;
 
-            if ((wt = ms_reg_text(wf, &wlen)) != NULL) {
+            if (wf && (wt = ms_reg_text(wf, &wlen)) != NULL) {
                 if (!disp[0]) (void)sh_modregistry_decl_string(wt, wlen, "displayName", disp, sizeof disp);
                 if (!desc[0]) (void)sh_modregistry_decl_string(wt, wlen, "description", desc, sizeof desc);
                 if (!ent_pinata[0]) {
@@ -907,12 +916,12 @@ static int ms_registry_grown_weapons(ms_index *x)
             }
             if (!ent_pinata[0]) strncpy_s(ent_pinata, sizeof ent_pinata, ent_static, _TRUNCATE);
             if (!ms_grow((void **)&list, &cap, n + 1, sizeof *list)) { free(list); return 0; }
-            list[n].weapon = wf->pname;
-            list[n].display_name = disp[0] ? ms_strdup(x, disp) : wf->pname;
+            list[n].weapon = wf ? wf->pname : ms_strdup(x, wep_name);
+            list[n].display_name = disp[0] ? ms_strdup(x, disp) : list[n].weapon;
             list[n].description = desc[0] ? ms_strdup(x, desc) : "";
             list[n].entity_static = ms_strdup(x, ent_static);
             list[n].entity_pinata = ms_strdup(x, ent_pinata);
-            if (!list[n].display_name || !list[n].description || !list[n].entity_static || !list[n].entity_pinata) {
+            if (!list[n].weapon || !list[n].display_name || !list[n].description || !list[n].entity_static || !list[n].entity_pinata) {
                 free(list);
                 return 0;
             }
@@ -949,9 +958,12 @@ static int ms_registry_files(ms_index *x)
         if (b->edits)
             (void)sh_dt_edits_files(b->edits, b->edits_len, ms_req_list_add, &l);
         if (ms_bundle_has_hands_subwebs(b)) any_hs = 1;
-        for (k = b->first_file; !any_wpn && k < b->first_file + b->file_count; ++k) {
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
             if (f->served && !f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) any_wpn = 1;
+            if (!b->place && f->is_shadow && !f->is_restore &&
+                ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))
+                ms_req_list_add(&l, f->request, NULL);
         }
     }
     if (any_hs) {
@@ -1054,8 +1066,8 @@ static void ms_registry_relevant(ms_index *x)
         b->reg_relevant = b->edits != NULL || ms_bundle_has_hands_subwebs(b);
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
-            if (!f->edit && !f->is_shadow &&
-                (ms_is_type(f->ptype, "weapon") || ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
+            if (!f->is_restore && ((!f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) ||
+                ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
                 b->has_weapon_decls = 1;
                 x->has_weapon_decls = 1;
                 b->reg_relevant = 1;
@@ -1192,11 +1204,13 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         /* A shadow at a registry's name: its diff against the game's text is its edits (declared bundles only). The
          * file is a whole copy the build did not derive edits from, so its scope is the file's: a map rule's file the
          * map does not turn on is withdrawn by the row's rule view and never reaches here. */
-        for (k = b->first_file; declared && k < b->first_file + b->file_count; ++k) {
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
-            int q;
-            if (!f->served || f->edit || !f->registry_of) continue;
-            q = f->registry_of - 1 - x->reg_first;
+            int inspector = f->is_shadow && ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity");
+            int provider = inspector && f->alt_of >= 0 ? f->alt_of : k;
+            if (inspector ? (!grow || b->place || f->is_restore) : !declared) continue;
+            if (!x->files[provider].served || f->edit || !x->files[provider].registry_of) continue;
+            int q = x->files[provider].registry_of - 1 - x->reg_first;
             if (q < 0 || q >= x->reg_count || !tg[q].text) continue;
             {
                 size_t len = 0;
@@ -1238,7 +1252,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 derived[i] = both;
             } else free(both);
         }
-        if (declared && derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
+        if (derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
         if (want_decls || b->has_weapon_decls) {
             decls[i] = (sh_mr_decl *)calloc((size_t)(b->file_count ? b->file_count : 1), sizeof **decls);
             if (!decls[i]) goto done;
@@ -1277,6 +1291,19 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
     memset(m, 0, sizeof *m);
     m->sig = sig;
     m->nsources = n;
+    if (r.nweapon_filters) {
+        m->weapon_filters = ms_alloc(x, (size_t)r.nweapon_filters * sizeof *m->weapon_filters);
+        if (!m->weapon_filters) { m = NULL; goto done; }
+        for (i = 0; i < r.nweapon_filters; i++) {
+            sh_mr_weapon_filter *copy = &m->weapon_filters[i];
+            *copy = r.weapon_filters[i];
+            size_t bytes = (size_t)copy->count * sizeof *copy->families;
+            copy->families = ms_alloc(x, bytes);
+            if (!copy->families) { m = NULL; goto done; }
+            memcpy(copy->families, r.weapon_filters[i].families, bytes);
+        }
+        m->nweapon_filters = r.nweapon_filters;
+    }
     for (i = 0; i < r.nentries; ++i) {
         unsigned bit = r.entries[i].bit;
         int b;
@@ -1488,6 +1515,17 @@ static void ms_spawn_type_members(void)
     else ms_log("registry: spawnAIType_t takes no member for ported demons' types (it holds them already, or its record is not writable)");
 }
 
+int sh_modserve_weapon_filter_contains(unsigned handle, unsigned family)
+{
+    unsigned index = handle - SH_MR_WPN_FILTER_TAG;
+    InterlockedIncrement(&g_readers);
+    ms_index *x = g_index;
+    const ms_reg_memo *m = x ? (const ms_reg_memo *)InterlockedCompareExchangePointer((PVOID volatile *)&x->reg_cur, NULL, NULL) : NULL;
+    int match = m && index < (unsigned)m->nweapon_filters && sh_mr_weapon_filter_contains(&m->weapon_filters[index], family);
+    InterlockedDecrement(&g_readers);
+    return match;
+}
+
 char *sh_modserve_shared_actor(const char *encounter)
 {
     char *actor = NULL;
@@ -1536,7 +1574,7 @@ static int ms_registry_compute(ms_index *x, int on)
     int n = 0, i;
     /* The pickers grow in the editor only: in Play (the editor's, or a launched map) no undeclared mod serves, so
      * a list naming its encounters would name decls nothing serves; the game's lists serve there. */
-    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
+    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
                                                              InterlockedCompareExchange(&g_scope_play, 0, 0));
     uint64_t sig = (1469598103934665603ull ^ x->refusal_revision) * 1099511628211ull ^ (uint64_t)grow;
     if (!x->reg_count && !x->has_weapon_decls) {
@@ -2989,6 +3027,21 @@ void sh_modserve_placed_labels(const char *const *names, size_t count, char **ti
 /* Every decl a mod carries (its own and its edits of the game's), served as the engine names its names
  * (modauthor.h): the rewritten bytes go under cache\served\files\ by their hash, as a renamed bank's decls do, so
  * every open, the ledger and the bank rename after this see the engine's text. A stock pointer is the game's own. */
+typedef struct ms_component_needs { const ms_index *index; const ms_file *file; } ms_component_needs;
+
+static int ms_bind_component(void *context, const char *bare, const char *qualified)
+{
+    const ms_component_needs *refs = context;
+    int found = 0;
+    for (int i = 0; i < refs->file->need_count; i++) {
+        const ms_need *need = &refs->index->needs[refs->file->need_first + i];
+        if (!sh_mb_is_use_component(need->type)) continue;
+        if (!_stricmp(need->name, bare)) return 0;
+        if (!_stricmp(need->name, qualified)) found = 1;
+    }
+    return found ? sh_mb_stock_use_component_absent(bare) : 0;
+}
+
 static int ms_engine_names(ms_index *x)
 {
     ms_caption_catalog *catalogs = calloc(x->nbundles ? x->nbundles : 1, sizeof *catalogs);
@@ -3013,7 +3066,18 @@ static int ms_engine_names(ms_index *x)
             if (!bytes) continue;
             if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&
                 !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) ok = 0;
-            text = sh_ma_text(b->id, (const char *)bytes, len, sh_ma_keys_has, &keys, &tl);
+            char *bound = NULL;
+            size_t bound_len = len;
+            if (f->need_count && ms_is_type(f->ptype, "entityDef") && !_strnicmp(f->pname, ns, strlen(ns))) {
+                ms_component_needs refs = { x, f };
+                if (!sh_mb_bind_use_components(b->id, (const char *)bytes, len, ms_bind_component, &refs,
+                                               &bound, &bound_len, NULL)) {
+                    HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break;
+                }
+            }
+            text = sh_ma_text(b->id, bound ? bound : (const char *)bytes, bound_len, sh_ma_keys_has, &keys, &tl);
+            if (!text && tl == (size_t)-1) { free(bound); HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break; }
+            if (!text && bound) { text = bound; tl = bound_len; } else free(bound);
             ms_record_parent(f, bytes, len);
             HeapFree(GetProcessHeap(), 0, bytes);
             if (!text) continue;

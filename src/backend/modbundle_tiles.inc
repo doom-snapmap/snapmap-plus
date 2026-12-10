@@ -71,6 +71,172 @@ static int mb_tile_fields(const mpj *tile, const char *id, char **cause)
     return 1;
 }
 
+static sh_dt *mb_tile_decl(mb_walk *w, const char *type, const char *name)
+{
+    char *engine = sh_ma_engine_name(w->b->id, name, strlen(name)), *request = NULL;
+    sh_dt *tree = NULL;
+    if (sh_mb_need_requests(type, engine ? engine : name, &request, 1)) {
+        const sh_mb_file *file = mb_file_at(w->b, request);
+        size_t len = 0;
+        if (file && !file->stock) {
+            wchar_t *path = sh_mb_payload_wpath(w->root, file->path);
+            unsigned char *text = path ? mb_read_wfile(path, MB_ANY_SIZE, &len) : NULL;
+            if (text) tree = sh_dt_parse((char *)text, len, NULL, 0);
+            free(path); free(text);
+        } else {
+            char sha[SH_MB_HASH_HEX + 1];
+            unsigned long long size;
+            unsigned char *text = NULL;
+            if (sh_mb_stock_identify(request, sha, &size) == SH_MB_STOCK_OK &&
+                sh_mb_stock_read(request, sha, &text, &len, request, NULL) == SH_MB_STOCK_OK) {
+                tree = sh_dt_parse((char *)text, len, NULL, 0);
+                HeapFree(GetProcessHeap(), 0, text);
+            }
+        }
+    }
+    free(engine); free(request);
+    return tree;
+}
+
+/* The editor reads every inherited binding when the mapper opens Properties. */
+static int mb_tile_parent_sheets(mb_walk *w, sh_dt *tree, mb_names *seen)
+{
+    sh_dt_node *inherit = sh_dt_child(sh_dt_root(tree), "inherit");
+    if (!inherit) return 1;
+    if (!inherit->val || inherit->val_n < 3 || inherit->val[0] != '"') return 0;
+    char *name = sh_textn(inherit->val + 1, inherit->val_n - 2);
+    if (!name) return 0;
+    size_t before = seen->n;
+    mb_names_add(seen, name);
+    sh_dt *base = seen->n > before ? mb_tile_decl(w, "snapEditorEntityDef", name) : NULL;
+    free(name);
+    int ok = base && mb_tile_parent_sheets(w, base, seen) && sh_editor_sheets_inherit(tree, base) >= 0;
+    sh_dt_free(base);
+    return ok;
+}
+
+static int mb_tile_prop_sheets(mb_walk *w, sh_dt *tree, sh_dt_node *edit, const char *id, int *changed, char **cause)
+{
+    static const struct { const char *path, *replacement; } fields[] = {
+#include "mod_spawner_prop_fields.inc"
+    };
+    mb_names seen = {0};
+    int ok = mb_tile_parent_sheets(w, tree, &seen);
+    mb_names_free(&seen);
+    if (!ok) return mb_cause(cause, "Tile %s needs a readable base for its pickup properties. Check its template inheritance.", id);
+    sh_dt_node *pages = sh_dt_child(edit, "propertySheets");
+    for (int p = 0; pages && p < pages->nkids; ++p) {
+        sh_dt_node *props = sh_dt_child(pages->kids[p], "properties");
+        for (int i = props ? props->nkids - 1 : -1; i >= 0; --i) {
+            sh_dt_node *property = props->kids[i], *path = sh_dt_child(property, "path");
+            if (!path || !path->val || path->val_n < 3 || path->val[0] != '"') continue;
+            const char *start = path->val + 1, *replacement = NULL;
+            size_t n = path->val_n - 2;
+            int incompatible = 0;
+            for (size_t f = 0; f < sizeof fields / sizeof *fields; ++f) {
+                size_t len = strlen(fields[f].path);
+                if (len > n || _strnicmp(start, fields[f].path, len)) continue;
+                if (len == n) { incompatible = 1; replacement = fields[f].replacement; break; }
+                if (start[len] == '.' || start[len] == '[') incompatible = 1;
+            }
+            if (!incompatible) continue;
+            if (replacement) {
+                if (!mb_tile_set(tree, property, "path", replacement, 0, changed)) return 0;
+            } else {
+                if (!props->list || props->num_delta)
+                    return mb_cause(cause, "Tile %s has a sparse pickup property without a matching base.", id);
+                sh_dt_remove_child(props, i);
+                *changed = 1;
+            }
+            mb_warn(w->b, "Tile %s: the pickup %s the spawner property %.*s%s%s.", id,
+                    replacement ? "stores" : "omits", (int)n, start, replacement ? " at " : "", replacement ? replacement : "");
+        }
+    }
+    return 1;
+}
+
+static int mb_tile_prop_model(mb_walk *w, sh_dt *tree, sh_dt_node *edit, const char *entity, const char *id, int *changed, char **cause)
+{
+    sh_dt_node *alt = sh_dt_child(sh_dt_child(edit, "renderInfo"), "alternateRenderModelPath");
+    static const char spawner[] = "\"renderModelToUse\"";
+    static const char direct[] = "\"renderModelInfo.model\"";
+    int copied = alt && alt->val && alt->val_n == sizeof spawner - 1 && !_strnicmp(alt->val, spawner, alt->val_n);
+    if (!copied && !sh_dt_child(edit, "propertySheets") && !sh_dt_child(sh_dt_root(tree), "inherit")) return 1;
+    mb_names seen = {0};
+    int prop = 0, has_model = 0, ok = 1, class_known = 0, model_known = 0;
+    char *next = mb_strdup(entity);
+    while (next) {
+        size_t count = seen.n;
+        mb_names_add(&seen, next);
+        sh_dt *definition = seen.n > count ? mb_tile_decl(w, "entityDef", next) : NULL;
+        free(next); next = NULL;
+        if (!definition) break;
+        sh_dt_node *root = sh_dt_root(definition), *parent = sh_dt_child(root, "inherit");
+        sh_dt_node *model = sh_dt_child(sh_dt_at(root, "edit/renderModelInfo"), "model"), *cls = sh_dt_child(root, "class");
+        if (cls && !class_known) {
+            class_known = 1;
+            prop = cls->val && cls->val_n == sizeof("\"idProp2\"") - 1 && !_strnicmp(cls->val, "\"idProp2\"", cls->val_n);
+        }
+        if (model && !model_known) {
+            model_known = 1;
+            has_model = model->val && model->val_n > 2 && model->val[0] == '"';
+        }
+        if (!(class_known && (model_known || !prop)) && parent && parent->val && parent->val_n > 2 && parent->val[0] == '"')
+            next = sh_textn(parent->val + 1, parent->val_n - 2);
+        sh_dt_free(definition);
+    }
+    mb_names_free(&seen);
+    if (prop && !mb_tile_prop_sheets(w, tree, edit, id, changed, cause)) return 0;
+    if (prop && has_model && copied) {
+        ok = sh_dt_set_value(tree, alt, direct, sizeof direct - 1);
+        if (ok) {
+            mb_warn(w->b, "Tile %s uses the placed prop's renderModelInfo.model. Its template names the spawner field renderModelToUse.", id);
+            *changed = 1;
+        }
+    }
+    return ok;
+}
+
+static int mb_tile_inspectors(mb_walk *w, sh_dt *tree, sh_dt_node *edit, const char *id, int *changed, char **cause)
+{
+    sh_dt_node *sheets = sh_dt_child(edit, "propertySheets");
+    for (int s = 0; sheets && s < sheets->nkids; s++) {
+        sh_dt_node *props = sh_dt_child(sheets->kids[s], "properties");
+        for (int i = props ? props->nkids - 1 : -1; i >= 0; i--) {
+            sh_dt_node *row = props->kids[i], *field = sh_dt_child(row, "inspector");
+            if (!field || !field->val || field->val_n < 2 || field->val[0] != '"') continue;
+            char *name = sh_textn(field->val + 1, field->val_n - 2);
+            if (!name) return mb_cause(cause, "out of memory");
+            char *engine = sh_ma_engine_name(w->b->id, name, strlen(name));
+            int exists = mb_inspector_exists(w->b, w->r, engine ? engine : name);
+            free(engine);
+            if (exists == 0) {
+                if (!props->list) {
+                    /* An inherited sparse array keeps its previous slots. Only its last added slot can be
+                     * dropped without shifting properties whose definitions belong to the base tile. */
+                    sh_dt_node *num = sh_dt_child(props, "num");
+                    char index[40], count[32], *end;
+                    long n = num && num->val ? strtol(num->val, &end, 10) : 0;
+                    if (n <= 0 || end != num->val + num->val_n) n = 0;
+                    snprintf(index, sizeof index, "item[%ld]", n - 1);
+                    if (n == 0 || strlen(index) != row->key_n || _strnicmp(index, row->key, row->key_n)) {
+                        mb_cause(cause, "Tile %s names missing property inspector %s. Check the inspector path in its template.", id, name);
+                        free(name);
+                        return 0;
+                    }
+                    snprintf(count, sizeof count, "%ld", n - 1);
+                    if (!sh_dt_set_value(tree, num, count, strlen(count))) { free(name); return 0; }
+                }
+                mb_warn(w->b, "Tile %s omits a property because inspector %s is missing. Check the inspector path in its template.", id, name);
+                sh_dt_remove_child(props, i);
+                *changed = 1;
+            }
+            free(name);
+        }
+    }
+    return 1;
+}
+
 static int mb_tile_build(mb_walk *w, const char *id, const mpj *tile, char **cause)
 {
     static const char empty[] = "{\n edit = { metaCategoryNameTag = \"#str_snapentity_metacategory_toybox\"; categoryNameTag = \"#str_sh_category_1\"; }\n}\n";
@@ -98,6 +264,8 @@ static int mb_tile_build(mb_walk *w, const char *id, const mpj *tile, char **cau
         mb_cause(cause, "%s: invalid native editor template (%s)", id, *parse ? parse : "expected unique edit fields");
         goto done;
     }
+    if (!mb_tile_inspectors(w, tree, edit, id, &changed, cause)) goto done;
+    if (!mb_tile_prop_model(w, tree, edit, mb_tile_string(tile, "entity"), id, &changed, cause)) goto done;
     if (native && !changed) { output = native; native = NULL; out_len = size; }
     else output = sh_dt_text(tree, &out_len);
     logical = sh_textf("decls/snapeditorentitydef/%s.decl", id);

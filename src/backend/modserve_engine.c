@@ -18,6 +18,7 @@
 #include "modbundle.h"
 #include "overrides.h"
 #include "modstock.h"
+#include "weapon_family.h"
 #include "signatures.h"
 #include "patch.h"
 #include "hook.h"
@@ -1597,6 +1598,35 @@ static void me_load_in_place(unsigned char *d, const char *what, const char *typ
         me_log("%s: %s '%s' kept at lifetime %u (the load left %u)", what, type, name, was, left);
 }
 
+/* Reloading a held weapon can expand an omitted family to every named stock bit.
+ * A fresh declaration inherits the parent's family or starts at NONE. Preserve an
+ * explicit all-bits value and recover only the omitted field from the effective text. */
+static void me_weapon_family_after_reload(unsigned char *decl, const char *request)
+{
+    uint32_t *family = (uint32_t *)(decl + SH_WF_DECL_FAMILY_OFF);
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    if (*family != UINT16_MAX) return;
+    int served = sh_modserve_open(request, &bytes, &len);
+    if (served < 0) return;
+    if (!served) {
+        char sha[SH_MB_HASH_HEX + 1];
+        unsigned long long size;
+        if (sh_modstock_identify(request, sha, &size) != SH_MB_STOCK_OK ||
+            sh_modstock_read(request, sha, &bytes, &len) != SH_MB_STOCK_OK) return;
+    }
+    char *parent = sh_mr_weapon_family_parent((const char *)bytes, len);
+    HeapFree(GetProcessHeap(), 0, bytes);
+    if (parent) {
+        void *base = NULL;
+        unsigned state = 0;
+        if (!*parent) *family = UINT32_MAX;
+        else if (me_decl_held("weapon", parent, 0, &base, &state, NULL) == 1 && !(state & 3))
+            *family = *(const uint32_t *)((const unsigned char *)base + SH_WF_DECL_FAMILY_OFF);
+        free(parent);
+    }
+}
+
 static int me_reparse_one(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
 {
     me_reparse *r = (me_reparse *)context;
@@ -1644,6 +1674,8 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
             r->parse_ms += me_now_ms() - started;
             state = d[RES_STATE_OFF];
             refused = me_refused(before, type, name);
+            if (!refused && !(state & 3) && !_stricmp(type, "weapon"))
+                me_weapon_family_after_reload(d, request);
             r->reparsed++;
             (void)sh_modledger_tally_add(&r->tally, type, name);
             if (sh_modserve_open_count(request) > 0) r->through_provider++;

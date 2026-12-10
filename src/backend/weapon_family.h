@@ -45,7 +45,6 @@ extern const sig_entry SH_WEAPON_FAMILY_SIGNATURES[];
 #define SH_WF_LOADOUT_SLOTS_OFF   0x0058u
 #define SH_WF_LOADOUT_COUNT_OFF   0x0060u
 #define SH_WF_LOADOUT_PALETTE_OFF 0x00A8u
-#define SH_WF_LOADOUT_MAX_SLOTS   64
 
 /* Pure rule helpers (tested offline in tests/weapon_family_test.c). */
 int sh_weapon_family_is_extended(uint32_t fam);
@@ -59,12 +58,16 @@ int sh_weapon_family_is_extended(uint32_t fam);
 int sh_weapon_family_filter_match(uint32_t fam, uint32_t mask, int exclude_mode,
                                   const uint32_t *excl_ids, int excl_n);
 
-/* After the native loadout duplicate-eviction loop runs for slot `cur_idx` (now holding
- * weapon family `cur_fam`), restore any other slot `i != cur_idx` whose prior weapon had
- * a distinct extended family ID that bitwise & falsely evicted. Returns restored count. */
-int sh_weapon_family_loadout_restore(uint32_t cur_fam, int cur_idx,
-                                     void **slots, void *const *saved_slots,
-                                     const uint32_t *saved_fams, int count);
+typedef struct sh_wf_slot {
+    void *row;
+    const void *weapon;
+    uint32_t family;
+} sh_wf_slot;
+
+/* A family-less weapon occupies a slot but shares no family with another weapon. */
+int sh_weapon_family_conflict(const sh_wf_slot *a, const sh_wf_slot *b);
+int sh_weapon_family_loadout_restore(const sh_wf_slot *current, int cur_idx,
+                                     void **slots, const sh_wf_slot *saved, int count);
 
 /* Install all three editor-only detours. Returns 1 when all three are in place. */
 int sh_weapon_family_install(const uint8_t *module_base);

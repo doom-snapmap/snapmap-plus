@@ -71,6 +71,40 @@ void sh_direct_iter_reset(void) {}
 void sh_modhud_scene_play_begin(void) {}
 void sh_modscene_place_play_begin(void) {}
 int sh_modstock_exists(const char *request) { (void)request; return 0; }
+static const char *stock_weapon_text;
+static const char stock_weapon_request[] = "generated/decls/weapon/fixture.decl";
+int sh_modstock_identify(const char *request, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    if (!stock_weapon_text || strcmp(request, stock_weapon_request)) return SH_MB_STOCK_ABSENT;
+    memset(sha, '1', SH_MB_HASH_HEX);
+    sha[SH_MB_HASH_HEX] = 0;
+    *size = strlen(stock_weapon_text);
+    return SH_MB_STOCK_OK;
+}
+int sh_modstock_read(const char *request, const char *sha, unsigned char **bytes, size_t *len)
+{
+    if (!stock_weapon_text || strcmp(request, stock_weapon_request) || !sha) return SH_MB_STOCK_ABSENT;
+    *len = strlen(stock_weapon_text);
+    *bytes = HeapAlloc(GetProcessHeap(), 0, *len + 1);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, stock_weapon_text, *len + 1);
+    return SH_MB_STOCK_OK;
+}
+
+static void test_reloaded_weapon_family(void)
+{
+    uint32_t storage[SH_WF_DECL_FAMILY_OFF / sizeof(uint32_t) + 1] = {0};
+    uint32_t *family = &storage[SH_WF_DECL_FAMILY_OFF / sizeof(uint32_t)];
+    stock_weapon_text = "{ edit = { } }";
+    *family = UINT16_MAX;
+    me_weapon_family_after_reload((unsigned char *)storage, stock_weapon_request);
+    CHECK(*family == UINT32_MAX);
+    stock_weapon_text = "{ edit = { snapWeaponFamily = \"65535\"; } }";
+    *family = UINT16_MAX;
+    me_weapon_family_after_reload((unsigned char *)storage, stock_weapon_request);
+    CHECK(*family == UINT16_MAX);
+    stock_weapon_text = NULL;
+}
 unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_len) { (void)name; if (out_len) *out_len = 0; return NULL; }
 static const char *fe_pending_default, *fe_pending_enemy_route;
 static int fe_repair_pending(const char **request, int (*visit)(void *, const char *), void *context, int *reads)
@@ -842,6 +876,7 @@ static void test_model_scope(void)
 
 int main(void)
 {
+    test_reloaded_weapon_family();
     test_model_scope();
     fe_reset();
     vt_sync_requests = 0;

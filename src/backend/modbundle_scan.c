@@ -2306,6 +2306,49 @@ static void mb_scan_includes(const unsigned char *text, size_t len, sh_mb_need_f
     }
 }
 
+typedef struct mb_component_text {
+    const char *salt, *next;
+    sh_mb_component_fn bind;
+    void *context;
+    mb_buf output;
+    int bare;
+} mb_component_text;
+
+static void mb_component_ref(void *context, const char *type, const char *value, size_t len)
+{
+    mb_component_text *c = context;
+    if (c->output.oom || strcmp(type, "propUseComponent") ||
+        (len >= 5 && !_strnicmp(value, "mods/", 5)) || (len >= 6 && !_strnicmp(value, "decls/", 6)) ||
+        (len >= 7 && !_strnicmp(value, "native:", 7))) return;
+    c->bare = 1;
+    char *bare = sh_textn(value, len), *qualified = bare ? sh_textf("mods/%s/%s", c->salt, bare) : NULL;
+    int bind = qualified ? c->bind(c->context, bare, qualified) : -1;
+    if (bind > 0) {
+        mb_put(&c->output, c->next, (size_t)(value - c->next));
+        mb_puts(&c->output, qualified);
+        c->next = value + len;
+    } else if (bind < 0) c->output.oom = 1;
+    free(bare);
+    free(qualified);
+}
+
+static void mb_ignore_ref(void *context, const char *type, const char *name, size_t len)
+{ (void)context; (void)type; (void)name; (void)len; }
+
+int sh_mb_bind_use_components(const char *salt, const char *text, size_t len, sh_mb_component_fn bind, void *context,
+                              char **out, size_t *out_len, int *has_bare)
+{
+    mb_component_text c = {salt, text, bind, context};
+    *out = NULL;
+    mb_scan_refs("entityDef", (const unsigned char *)text, len, mb_component_ref, mb_ignore_ref, &c);
+    if (has_bare) *has_bare = c.bare;
+    if (c.next != text) mb_put(&c.output, c.next, (size_t)(text + len - c.next));
+    if (c.output.oom) { free(c.output.p); return 0; }
+    *out = c.output.p;
+    if (*out) *out_len = c.output.n;
+    return 1;
+}
+
 void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, sh_mb_need_fn optional,
                       sh_mb_need_fn fn, void *ctx)
 {

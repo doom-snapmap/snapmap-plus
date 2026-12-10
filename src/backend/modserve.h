@@ -653,6 +653,7 @@ int  sh_modserve_level_hides(const char *name);
 unsigned sh_modserve_spawn_type_standin(unsigned type);
 /* The exact actor of a single encounter whose class is shared, malloc'd; NULL for a native type draw. */
 char *sh_modserve_shared_actor(const char *encounter);
+int sh_modserve_weapon_filter_contains(unsigned handle, unsigned family);
 
 /* The ported demons' types the current listing gave, as the map pins them
  * (modregistry.h SH_MR_PIN): fn(salt, slot) per type. Returns the count. */

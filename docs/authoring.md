@@ -42,7 +42,7 @@ An articulated figure can name a custom collision shape with `model custom( "col
 Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.
 
 Snapmap+ keeps the permanent ID in `mod.json` and writes build information to `.build/manifest.json`.
-You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod’s files.
+You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod's files.
 
 After editing a mod's files, press **Refresh** to build your changes. Opening the Mods tab displays the current library. Placing or removing a modded object updates **This map** automatically. You can browse Toybox previews without asking Snapmap+ to rebuild anything.
 
@@ -50,25 +50,25 @@ Building the example crate produces this layout in the data folder.
 
 ```text
 snapmap-plus/
-├── mods/
-│   ├── snapmap-plus.json
-│   └── spark-crate/
-│       ├── mod.json
-│       ├── entities/
-│       ├── effects/
-│       ├── editor/
-│       │   ├── toybox.json
-│       │   └── strings/en.json
-│       ├── scripts/
-│       └── .build/
-│           └── manifest.json
-└── cache/
-    ├── served/
-    └── content/
-        ├── units/
-        ├── files/
-        ├── served/
-        └── partial/
++-- mods/
+|   +-- snapmap-plus.json
+|   \-- spark-crate/
+|       +-- mod.json
+|       +-- entities/
+|       +-- effects/
+|       +-- editor/
+|       |   +-- toybox.json
+|       |   \-- strings/en.json
+|       +-- scripts/
+|       \-- .build/
+|           \-- manifest.json
+\-- cache/
+    +-- served/
+    \-- content/
+        +-- units/
+        +-- files/
+        +-- served/
+        \-- partial/
 ```
 
 The shared `mods/snapmap-plus.json` records local mod identities and publishing history. Snapmap+ maintains it.
@@ -288,7 +288,7 @@ The selected single always spawns its actor. Stock encounters, waves and directo
 A map's AI Filter offers up to eleven distinct port classes. Additional ports share a class, preferring a port with
 the same stock stand-in. The filter, class modifiers and type-based score then follow the shared class.
 
-Selecting a Toybox demon in **Entities → Entity State** opens its placed encounter. The panel shows the class,
+Selecting a Toybox demon in **Entities -> Entity State** opens its placed encounter. The panel shows the class,
 the definition it inherits and the values changed on that placement. To read the demon's shared actor definition,
 open its file under `entities/` in the Mods tab. The same rule applies to pickups. An unmodified pickup can show
 an empty `edit` block and still inherit its model and interaction.
@@ -296,8 +296,8 @@ an empty `edit` block and still inherit its model and interaction.
 For a boss bar, select the demon in a Miniboss Event and enable **Show On HUD** and **Show Health Bar**.
 Set Point of Interest wired to the placed encounter marks its living demon. Clear Point of Interest removes the marker.
 
-To place a demon or other actor definition directly, select it under **Gameplay & Logic → Entity defs** in the Assets
-tab and click **Place in map**, or select an Unknown in **Entities → Entity State**, set **Inherit** to the full
+To place a demon or other actor definition directly, select it under **Gameplay & Logic -> Entity defs** in the Assets
+tab and click **Place in map**, or select an Unknown in **Entities -> Entity State**, set **Inherit** to the full
 definition name (such as `ai/demon/baron_coop` for the stock Baron, a campaign definition, or
 `mods/zjpq12lo/ai/demon/tyrant` for the Eternal Demons Tyrant), set **Classname** to its class (`idAI2` for demons), and
 click **Save**. Position and orientation are enough. The actor definition
@@ -314,6 +314,22 @@ inline reference names.
 **Clear Point of Interest** or **Kill** through an **AI Proxy**.
 
 ## Map rules
+
+For a pickup, point the entity's `useableComponentDecl` at the component that handles
+the pickup. For example, `decls/propitem/<name>` selects an item in your mod.
+The item's `inventoryDecl` selects the weapon or other inventory declaration it gives.
+A stock weapon with no SnapMap family can share a Player Loadout with other weapons.
+Use the full authoring path for a custom Toybox inspector as well. A missing inspector
+produces a build diagnostic naming the tile and inspector. A generated tile can omit
+the affected property when the other properties can keep their inherited positions.
+The stock weapon tile points to a spawner. Use its `renderModelToUse` field for
+the world model. If the tile places an `idProp2` pickup directly, its preview
+can read the pickup's `renderModelInfo.model`. The builder corrects that path
+in a copied spawner template when it can resolve the prop and its model.
+The direct pickup stores its pickup style at `lootStyle`. When adapting a
+spawner sheet, the builder moves the matching control there and names each
+spawner-only setting it omits. To expose respawn delays or a user filter,
+place the spawner that owns those settings.
 
 Everything a mod holds belongs to one of four scopes. The build sorts it; you choose only where a change lives.
 

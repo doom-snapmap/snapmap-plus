@@ -304,8 +304,8 @@ func TestSupportUnitCoverageAndMidPathModelAuthorPath(t *testing.T) {
 			t.Fatalf("earlierAuthorPath(%q, %q) = (%q, %v), want %q", tc.id, tc.req, got, err, tc.want)
 		}
 	}
-	if k := earlierReferenceKind("entitydef", "useableComponentDecl", "edit"); k != "weapon" {
-		t.Fatalf("expected useableComponentDecl -> weapon, got %q", k)
+	if k := earlierReferenceKind("entitydef", "useableComponentDecl", "edit"); k != "propusecomponent" {
+		t.Fatalf("expected useableComponentDecl -> propusecomponent, got %q", k)
 	}
 	for _, field := range []string{"entityStatic", "entityPinata", "capDecl", "doorDecl", "triggerDef"} {
 		if k := earlierReferenceKind("entitydef", field, "edit"); k != "entitydef" {

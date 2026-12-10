@@ -276,6 +276,14 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   is active in the open map, and `sh_mods doctor` prints which mod serves each replaced
   file for the open map. A published map played from the hub keeps its mods applied until the next map
   opens.
+- A placed weapon pickup brings its use component and referenced inventory content.
+  Its custom weapon family can appear in both the editor's weapon properties and an
+  enabled map rule that changes a stock weapon. If a generated Toybox tile refers
+  to a missing inspector, the build identifies the affected tile and inspector.
+  Direct pickups can expose their pickup style in Properties. The builder reports
+  spawner-only controls copied onto a pickup.
+  Spawn Weapon and Loadout can also offer a mod's pickup of a stock inventory weapon.
+  Player Loadout can pair a family-less weapon with another weapon in a separate slot.
 - Every game file a mod edits is generated per map from the game's text and the edits of the mods
   the map uses: the encounter conductor's demon list (the spawn-type numbers assigned per map, so two boss
   packs never collide), the player body's clips (two packs that add rows to one clip both keep them), the
