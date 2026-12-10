@@ -6,37 +6,6 @@
   "tables": {
     "SH_EVENT_BUS_SIGNATURES": [
       "ProcessEventArgPtr"
-    ],
-    "SH_MODSCENE_SPAWN_SIGNATURES": [
-      "SceneCreateEntity",
-      "SceneFinishSpawn",
-      "SceneSyncStart"
-    ],
-    "SH_SCRIPT_API_SIGNATURES": [
-      "ScriptProcessEventArgs",
-      "ScriptPostEventArgs",
-      "ScriptEventArgClear",
-      "ScriptEventArgEntity",
-      "ScriptTraceQuery",
-      "ScriptDifficulty",
-      "TagInfoLookup",
-      "ScriptTagWorld",
-      "ScriptAfDeleteConstraint",
-      "ScriptSetFactionName",
-      "ScriptClipTouchingBounds",
-      "ScriptTimeReset",
-      "ScriptTimeSetScale",
-      "ScriptTimeGetScale",
-      "ScriptTimeStartSlowMotion",
-      "ScriptTimeExitSlowMotion"
-    ],
-    "SH_SCRIPT_SIGNATURES": [
-      "ScriptTick",
-      "ScriptSpawnIdLookup",
-      "ScriptIsClient",
-      "ScriptOnDamage",
-      "ScriptKilled",
-      "ScriptRelayDoAction"
     ]
   },
   "single": {}

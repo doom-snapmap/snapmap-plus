@@ -93,9 +93,6 @@ enum sh_script_sig {
     SH_SCRIPT_SIG_COUNT
 };
 
-/* The private signature table (NULL-terminated, enum order), generated from src/sdk/sigs/core.json. */
-extern const sig_entry SH_SCRIPT_SIGNATURES[];
-
 /* ScriptOnAnimNotify (src/sdk/sigs/core.json) repeats in a sibling dispatcher that differs only in the callback
  * name it loads at +0x4C; its "checks" entry accepts it only when that lea names "OnAnimNotify". */
 
