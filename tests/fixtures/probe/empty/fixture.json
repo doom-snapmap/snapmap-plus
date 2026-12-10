@@ -1,0 +1,5 @@
+{
+ "name": "empty",
+ "needs": [],
+ "notes": "One room and a player start, nothing else placed. For rows that need only the map and the local player: globals, cvars, commands, decls, time, hud, camera, audio, environment, store."
+}
