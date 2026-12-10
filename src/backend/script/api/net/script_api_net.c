@@ -2674,7 +2674,7 @@ static void install_voice_capture_guard(const uint8_t *module_base)
     sig_result r;
     void *tramp;
     if (g_start_voice_capture ||
-        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_START_VOICE_CAPTURE], &r) != SIG_OK)
+        sh_sig_resolve_id(module_base, SH_SIG_StartSteamVoiceCapture, &r) != SIG_OK)
         return;
     tramp = hook_prepare_rip_load((void *)r.addr, (void *)start_voice_capture_if_needed, 16, 9);
     if (!tramp) return;
@@ -2693,10 +2693,10 @@ static int net_resolve_lobby_transport(const uint8_t *module_base)
 {
     sig_result r;
     if (!g_fn_queue_reliable &&
-        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_QUEUE_RELIABLE], &r) == SIG_OK)
+        sh_sig_resolve_id(module_base, SH_SIG_NetLobbyQueueReliable, &r) == SIG_OK)
         g_fn_queue_reliable = (net_queue_reliable_fn)r.addr;
     if (!g_target_handle_reliable &&
-        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_HANDLE_RELIABLE], &r) == SIG_OK) {
+        sh_sig_resolve_id(module_base, SH_SIG_NetLobbyHandleReliable, &r) == SIG_OK) {
         g_target_handle_reliable = (void *)r.addr;
         memcpy(g_handle_reliable_bytes, (const void *)r.addr, SH_NET_HANDLE_RELIABLE_STOLEN);
     }
@@ -2717,18 +2717,18 @@ int sh_script_net_install(const uint8_t *module_base)
     if (!module_base) return 0;
 
     install_voice_capture_guard(module_base);
-    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_SEND_TO_PEERS], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_NetLobbySendToPeers, &r) == SIG_OK) {
         g_fn_send_to_peers = (net_send_to_peers_fn)r.addr;
         g_common_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_SENDPEERS_COMMON_OFF);
         ok++;
     }
-    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_PLAYER_PEER_MASK], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_NetPlayerPeerMask, &r) == SIG_OK) {
         g_fn_player_peer_mask = (net_player_peer_mask_fn)r.addr;
         g_session_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_SESSION_OFF);
         g_game_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_GAME_OFF);
         ok++;
     }
-    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_GAME_IS_SERVER], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_NetGameIsServer, &r) == SIG_OK) {
         g_fn_game_is_server = (net_game_is_server_fn)r.addr;
         ok++;
     }
