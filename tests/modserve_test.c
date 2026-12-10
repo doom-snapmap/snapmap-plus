@@ -6,6 +6,7 @@
 #include "../src/backend/editor_sheets.h"
 #include "map_cvars.h"
 #include "heap_out.h"
+#include "../src/backend/render_reload.h"
 #include "cache_paths.h"
 #include <windows.h>
 #include <stdint.h>
@@ -516,6 +517,57 @@ static void test_empty_index(void)
         CHECK(sh_modserve_scope_hashes(NULL, 0) == 0);
         CHECK(sh_modserve_script_files("anything", NULL, NULL) == 0);
     }
+}
+
+/* Probe locks without blocking if a failed callback kept one. */
+static void check_lock_released(SRWLOCK *lock)
+{
+    if (!TryAcquireSRWLockExclusive(lock)) {
+        fputs("modserve_test: callback kept a lock after unwinding\n", stderr);
+        exit(1);
+    }
+    ReleaseSRWLockExclusive(lock);
+}
+
+#define TEST_CALLBACK_EXCEPTION 0xe0000042u
+
+static char *throw_build_cause(const char *folder)
+{
+    (void)folder;
+    RaiseException(TEST_CALLBACK_EXCEPTION, 0, 0, NULL);
+    return NULL;
+}
+
+static void throw_report_line(void *context, const char *line)
+{
+    (void)context;
+    (void)line;
+    RaiseException(TEST_CALLBACK_EXCEPTION, 0, 0, NULL);
+}
+
+static void test_callback_lock_cleanup(void)
+{
+    extern SRWLOCK g_build_lock, g_scope_lock;
+    extern volatile LONG g_readers;
+    LONG readers = g_readers;
+    int caught = 0;
+    sh_modserve_set_build_cause(throw_build_cause);
+    __try { (void)sh_modserve_index_build(g_root); }
+    __except (GetExceptionCode() == TEST_CALLBACK_EXCEPTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        caught = 1;
+    }
+    sh_modserve_set_build_cause(NULL);
+    CHECK(caught);
+    check_lock_released(&g_build_lock);
+    CHECK(!sh_modserve_active());   /* The previous empty index is still published. */
+    caught = 0;
+    __try { (void)sh_modserve_registry_report(throw_report_line, NULL); }
+    __except (GetExceptionCode() == TEST_CALLBACK_EXCEPTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        caught = 1;
+    }
+    CHECK(caught && g_readers == readers);
+    check_lock_released(&g_scope_lock);
+    CHECK(sh_modserve_index_build(g_root) == 6);
 }
 
 static int repair_loaded_unknown(void *context, const char *request)
@@ -8690,14 +8742,45 @@ static void test_editor_blacklist_preview_permissions(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static int render_joins;
+static sh_render_system *last_renderer;
+static void test_render_join(sh_render_system *renderer, unsigned char a, unsigned char b, unsigned char c)
+{
+    CHECK(a == 0 && b == 0 && c == 0);
+    render_joins++;
+    last_renderer = renderer;
+}
+
+static void test_render_reload_batch(void)
+{
+    sh_render_sync_fn table[17] = { 0 };
+    sh_render_system renderer = { table }, *slot = NULL;
+    int pass = 0;
+    table[16] = test_render_join;
+    CHECK(!sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(!render_joins && pass < 0);
+    slot = &renderer;
+    pass = 0;
+    CHECK(!sh_render_reload_ready(&pass, -1, &slot));
+    CHECK(!sh_render_reload_ready(&pass, 0, &slot));
+    CHECK(!render_joins && pass == 0);
+    CHECK(sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(sh_render_reload_ready(&pass, 1, &slot));
+    CHECK(render_joins == 1 && last_renderer == &renderer);
+    pass = 0;
+    CHECK(sh_render_reload_ready(&pass, 1, &slot) && render_joins == 2);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
     char *slash;
     build_fixture();
+    test_render_reload_batch();
     test_index_listeners();
     test_empty_index();
     test_early_defaults();
+    test_callback_lock_cleanup();
     test_product_hashed_served();
 
     test_index_and_isolation();

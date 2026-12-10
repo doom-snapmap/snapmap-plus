@@ -1602,6 +1602,7 @@ size_t sh_modpub_rawmap_missing(const char *text, size_t length, sh_modmanifest_
     sh_modmanifest_read(text, length, rows, &rejected);
     /* A pinned row's units are fetched into the content cache only when the cache knows the row, so a rawmap's rows
      * are noted here, before its hold, as a load notes them before they resolve. */
+    sh_modmanifest_restore_editor_pins(rows);
     sh_modmanifest_content_for(text, length, rows);
     missing = 0;
     for (size_t i = 0; i < rows->count; i++)

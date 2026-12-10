@@ -77,7 +77,11 @@ static void snapshot_dimensions_follow_array_order(void)
     assert(out.regions[0].depth == 91 && out.regions[1].depth == 64);
     assert(out.regions[1].c[0][0] == -8.0f);
 }
-void backend_log(const char *text) { (void)text; }
+static char callback_log[1024];
+void backend_log(const char *text)
+{
+    if (strstr(text, "main-thread callback")) strncpy_s(callback_log, sizeof callback_log, text, _TRUNCATE);
+}
 sh_iface *sh_ui_get_iface(void) { return NULL; }
 
 static int execute(int kind, int id, const char *text)
@@ -842,6 +846,13 @@ static int test_materialize(void *context)
     return 1;
 }
 
+static int test_faulting_callback(void *context)
+{
+    (void)context;
+    RaiseException(0xe0000042u, 0, 0, NULL);
+    return 1;
+}
+
 static void test_editor_decl_heap(void)
 {
     int allocation = -1;
@@ -852,6 +863,11 @@ static void test_editor_decl_heap(void)
     editor_allocator.ids[0] = 2;
     assert(ae_main_call_invoke(test_materialize, &allocation) == 1 && allocation == 0);
     assert(editor_allocator.depth == 1 && editor_allocator.ids[0] == 2);
+    assert(!ae_main_call_invoke(test_faulting_callback, NULL));
+    assert(editor_allocator.depth == 1 && editor_allocator.ids[0] == 2);
+    assert(strstr(callback_log, "status=0xe0000042") && strstr(callback_log, ".dll+0x") &&
+           strstr(callback_log, "callback=apply_dispatch_test.exe+0x"));
+    assert(ae_main_call_invoke(test_materialize, &allocation) == 1);
     editor_allocator.depth = 32;
     allocation = -1;
     assert(!ae_main_call_invoke(test_materialize, &allocation) && allocation == -1);

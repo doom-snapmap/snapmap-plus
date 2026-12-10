@@ -603,15 +603,18 @@ static void ms_refuse_file(ms_index *x, ms_file *f)
 {
     AcquireSRWLockExclusive(&g_build_lock);
     AcquireSRWLockShared(&g_scope_lock);
-    f->refused_body = ms_original_body(f, &f->refused_len);
-    if (!f->refused) x->refusals++;
-    f->refused = 1;
-    if (ms_update_refusals(x)) {
-        (void)ms_scope_compute(x, 1);
-        InterlockedIncrement(&g_refusal_version);
+    __try {
+        f->refused_body = ms_original_body(f, &f->refused_len);
+        if (!f->refused) x->refusals++;
+        f->refused = 1;
+        if (ms_update_refusals(x)) {
+            (void)ms_scope_compute(x, 1);
+            InterlockedIncrement(&g_refusal_version);
+        }
+    } __finally {
+        ReleaseSRWLockShared(&g_scope_lock);
+        ReleaseSRWLockExclusive(&g_build_lock);
     }
-    ReleaseSRWLockShared(&g_scope_lock);
-    ReleaseSRWLockExclusive(&g_build_lock);
 }
 
 /* Prefer the directly affected entity's name over the model or animation file in the player notice. */

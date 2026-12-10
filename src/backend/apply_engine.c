@@ -30,6 +30,8 @@
 #include "overrides.h"
 #include "config.h"
 #include "backend_log.h"
+#include "../common/wide_path.h"
+#include "../fault_shield/shield_module.h"
 #include "rawmap.h"
 #include "editor_frame.h"
 #ifndef SH_APPLY_ENGINE_TESTING
@@ -322,14 +324,60 @@ static sh_main_call_fn    g_mc_fn;
 static void              *g_mc_ctx;
 static int                g_mc_result;
 
+typedef struct ae_callback_fault {
+    DWORD status;
+    const void *instruction;
+} ae_callback_fault;
+
+static int ae_capture_callback_fault(EXCEPTION_POINTERS *exception, ae_callback_fault *fault)
+{
+    fault->status = exception->ExceptionRecord->ExceptionCode;
+    fault->instruction = exception->ExceptionRecord->ExceptionAddress;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void ae_callback_location(const void *address, wchar_t *path, char *out, size_t cap)
+{
+    char module[MAX_PATH];
+    uintptr_t rva;
+    if (path && shield_module_at(address, path, SH_WPATH_MAX, module, sizeof module, &rva))
+        _snprintf_s(out, cap, _TRUNCATE, "%s+0x%zx", module, (size_t)rva);
+    else
+        _snprintf_s(out, cap, _TRUNCATE, "%p", address);
+}
+
+static void ae_log_callback_fault(sh_main_call_fn fn, const ae_callback_fault *fault)
+{
+    wchar_t *path = malloc(SH_WPATH_MAX * sizeof *path);
+    char pc[MAX_PATH + 32], callback[MAX_PATH + 32], line[2 * MAX_PATH + 160];
+    ae_callback_location(fault->instruction, path, pc, sizeof pc);
+    ae_callback_location((const void *)fn, path, callback, sizeof callback);
+    free(path);
+    _snprintf_s(line, sizeof line, _TRUNCATE,
+                "APPLY: main-thread callback fault status=0x%08lx instruction=%s callback=%s",
+                fault->status, pc, callback);
+    backend_log(line);
+}
+
 /* Process-heap scope matches the heap these calls used when they ran off-main. */
 static int ae_main_call_invoke(sh_main_call_fn fn, void *ctx)
 {
     int r = 0;
+    ae_callback_fault fault = {0};
     sh_process_heap_scope heap;
     if (!sh_process_heap_enter(&g_editor_heap, &heap)) return 0;
-    __try { r = fn(ctx); } __except (EXCEPTION_EXECUTE_HANDLER) { r = 0; }
-    return sh_process_heap_leave(&heap) ? r : 0;
+    __try {
+        __try { r = fn(ctx); }
+        __except (ae_capture_callback_fault(GetExceptionInformation(), &fault)) {
+            ae_log_callback_fault(fn, &fault);
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&heap)) {
+            backend_log("APPLY: main-thread callback heap scope did not balance");
+            r = 0;
+        }
+    }
+    return r;
 }
 
 static void ae_main_call_poll(void)

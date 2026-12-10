@@ -134,6 +134,19 @@ Client-side only; no map data changes.
 
 ## Mods
 
+When you open a local map or export a map or prefab as a ZIP, Snapmap+ can
+recover missing cached mod content from your installed copy. The installed mod
+must still contain everything the map or prefab uses. This includes a mod a map
+uses throughout the level even when it has no placed objects. Complete cached
+versions keep their original contents.
+
+Opening a local save or rawmap during startup waits for the installed mods to
+finish indexing before the editor resolves the map's content.
+
+When Play uses only part of a mod, the level builds templates for the private
+entities that selection supplies. Other objects from the same Toybox can stay
+available in the editor without loading their models during Play.
+
 A mod is a folder in `%LOCALAPPDATA%\snapmap-plus\mods\` holding `mod.json` and folders named for what the
 files in them are (`materials/`, `images/`, `meshes/`, `collision/`, `animations/`, `effects/`, `entities/`, `sounds/`,
 `scripts/`, `native/` and the rest; the table is in [the author's guide](authoring.md)) of already-cooked
@@ -1031,7 +1044,7 @@ Engine detours and resource-loader shadows the backend installs.
 | Clip events | When the open map's mods list `animation_events`, detours the engine's three animation event lookups on both renderers at the first such Play: the engine answers first, and only a lookup it leaves empty for a clip under a mod's own `md6/mods/` is asked again of that mod's md6Def. Every other lookup returns after one name test, and nothing of a game model is written. |
 | Attachment tags | When the open map's mods list `attachment_tags`, detours the engine's tag-info lookup (where an animated attachment finds its tag on a host model) on both renderers at the first such Play: the engine answers first, and only a lookup it leaves without a tag for an md6Def under a mod's own `mods/` is asked again of that mod's md6Def on the host's chain. Every other lookup returns after one name test, and nothing of a game model is written. |
 | Built-in vanilla fixes | An isolated internal backend module (`vanilla_fixes.c`) repairs stock DOOM 2016 boot console warning floods, expands `_decalsImageAtlas` to 16384x16384 with a safe clear detour, and supplies lowest-priority stock decl, binary and string repairs when no higher override or mod claims the path. Never surfaced as a mod or written to maps; disable via `SNAPMAP_PLUS_NO_VANILLA_FIXES=1`. |
-| Fault handling | A fault the fault shield understands, in the editor or during a map load, returns the player to the menu instead of ending DOOM, and the game's own error dialog says: "Snapmap+ caught a problem in the game and returned you to the menu. Unsaved changes to this map were lost." A save the game cannot read is never deleted: the game's offer to delete it is dismissed and a dialog says the map could not be opened because its save file is damaged and that Snapmap+ kept the file. A fault the shield does not handle, or one that keeps recurring, ends DOOM as before and leaves a crash record the window offers to report. See [Failure reporting](architecture.md#failure-reporting). |
+| Fault handling | A fault the fault shield understands, in the editor or during a map load, returns the player to the menu instead of ending DOOM, and the game's own error dialog says: "Snapmap+ caught a problem in the game and returned you to the menu. Unsaved changes to this map were lost." Catching a declaration error alone does not schedule an editor exit. The shield schedules an editor exit when the game completes a map cancellation in the recorded frame. A save the game cannot read is never deleted: the game's offer to delete it is dismissed and a dialog says the map could not be opened because its save file is damaged and that Snapmap+ kept the file. A fault the shield does not handle, or one that keeps recurring, ends DOOM as before and leaves a crash record the window offers to report. See [Failure reporting](architecture.md#failure-reporting). |
 | Features off | When another program has changed the game's code where Snapmap+ attaches, the affected features stay off for the session; the Snapmap+ window shows one line, "These features are unavailable in this session: ...", and those features say they are unavailable when used from the window. |
 
 ## Also in the backend

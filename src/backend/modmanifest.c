@@ -631,6 +631,14 @@ static int mm_places_nothing(const sh_modmanifest_row *row)
     return row->unit_count + row->missing_count > 0;
 }
 
+/* A support-only pin from an earlier save implies map-wide use. Its support unit already
+ * represents the whole selection unless the author added another rule. */
+int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row)
+{
+    return row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
+           (!mm_places_nothing(row) || row->rule_count > 0);
+}
+
 int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_row *out,
                                char *err, size_t err_cap)
 {
@@ -828,8 +836,7 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
          * (none was made) is listed in "roots". */
         {
             size_t nr = 0;
-            int need_map = row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
-                           (!mm_places_nothing(row) || row->rule_count > 0);
+            int need_map = sh_modmanifest_row_needs_map_unit(row);
             for (i = 0; i < row->rule_count; i++) if (!mm_has_root(row, row->rules[i])) nr++;
             if (need_map || nr) {
                 size_t out = 0;
@@ -1885,10 +1892,22 @@ typedef struct mm_subst { char from[SH_MODMANIFEST_HASH_CAP], to[SH_MODMANIFEST_
 static mm_subst *g_subst;   /* malloc'd; g_nsubst used of g_subst_cap */
 static int g_nsubst, g_subst_cap;
 static sh_modmanifest_substitute_fn volatile g_substitute;
-static volatile LONG g_editor_load;
+static __declspec(thread) int g_editor_load;
+static int (*g_restore_pin)(sh_modmanifest_row *row);
 
 void sh_modmanifest_set_substitute(sh_modmanifest_substitute_fn substitute) { g_substitute = substitute; }
-void sh_modmanifest_set_editor_load(int editor) { InterlockedExchange(&g_editor_load, editor ? 1 : 0); }
+void sh_modmanifest_set_editor_load(int editor) { g_editor_load = editor; }
+void sh_modmanifest_set_restore_pin(int (*fn)(sh_modmanifest_row *)) { g_restore_pin = fn; }
+
+void sh_modmanifest_restore_editor_pins(sh_modmanifest_list *rows)
+{
+    if (!rows || !g_restore_pin) return;
+    for (size_t i = 0; i < rows->count; ++i) {
+        sh_modmanifest_row *row = &rows->rows[i];
+        /* A composition can still be marked complete after a unit or blob disappeared. */
+        if (row->pinned) (void)g_restore_pin(row);
+    }
+}
 
 int sh_modmanifest_substituted(const char *declared, char *out, size_t cap)
 {
@@ -2003,7 +2022,7 @@ static int mm_row_placed(const sh_modmanifest_row *r, char **names, size_t count
 static void mm_subst_load(const sh_modmanifest_list *list, const char *json, size_t length)
 {
     sh_modmanifest_substitute_fn sub = g_substitute;
-    int editor = InterlockedCompareExchange(&g_editor_load, 0, 0) != 0;
+    int editor = g_editor_load;
     char **names = NULL;
     size_t i, count = 0;
     int named = 0;

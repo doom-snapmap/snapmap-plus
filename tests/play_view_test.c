@@ -299,7 +299,10 @@ int main(void)
     /* the editor still serves it whole: a view is a Play's */
     (void)sh_modserve_scope_set(hashes, 1, 1);
     CHECK(served(BARREL_REQUEST, local_hash) && served(LOOSE_REQUEST, local_hash));
+    CHECK(!sh_modserve_level_hides("mods/" SALT "/barrel"));
     (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!sh_modserve_level_hides("mods/" SALT "/crate"));
+    CHECK(sh_modserve_level_hides("mods/" SALT "/barrel"));
     CHECK(served(CRATE_REQUEST, local_hash));
     CHECK(served("generated/decls/material/mods/" SALT "/crate_skin.decl", local_hash));
     CHECK(!served(BARREL_REQUEST, NULL) && !served(LOOSE_REQUEST, NULL));
@@ -353,6 +356,8 @@ int main(void)
         (void)sh_modserve_scope_set(hashes, 1, 1);
         (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
         CHECK(served(CRATE_REQUEST, ref.hash) && !served(BARREL_REQUEST, NULL) && !served(LOOSE_REQUEST, NULL));
+        CHECK(!sh_modserve_level_hides("mods/" SALT "/crate"));
+        CHECK(sh_modserve_level_hides("mods/" SALT "/barrel"));
         {
             /* the composition is a view: its files are read where the content cache or the local mod holds them,
              * and nothing was copied or linked for it */

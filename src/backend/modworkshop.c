@@ -2861,29 +2861,32 @@ int sh_ws_make_copy(const char *id, char **name_out, char **why)
         char *dest = mods ? sh_textf("%s\\%s", mods, leaf) : NULL;
         char copy_salt[SH_SALT_LEN + 1] = "";
         modlibrary_lock();
-        if (!dest || !ws_unfold_editor(dest, copyname) || !ws_read_mod_salt(dest, copy_salt)) {
-            if (dest) ws_rmtree(dest);
-            if (why && !*why) *why = sh_text("The copy's files could not be prepared.");
-            ok = 0;
-        } else {
-            sh_mb_resolver r = ws_resolver();
-            sh_mb_bundle nb;
-            char *bwhy = NULL;
-            memset(&nb, 0, sizeof nb);
-            if (!sh_mb_build(dest, copy_salt, g_resolver_set ? &r : NULL, &nb) || nb.errors ||
-                !sh_mb_write(&nb, dest, &bwhy)) {
-                const char *first = sh_mb_first_cause(&nb);
-                const char *err = bwhy ? bwhy : (first ? first : "unknown error");
-                sh_ms_note_build_failure(dest, err);
-                if (why && !*why) *why = sh_textf("The copy could not be built: %s", err);
+        __try {
+            if (!dest || !ws_unfold_editor(dest, copyname) || !ws_read_mod_salt(dest, copy_salt)) {
+                if (dest) ws_rmtree(dest);
+                if (why && !*why) *why = sh_text("The copy's files could not be prepared.");
                 ok = 0;
             } else {
-                (void)sh_ms_note_build(dest, &nb);
+                sh_mb_resolver r = ws_resolver();
+                sh_mb_bundle nb;
+                char *bwhy = NULL;
+                memset(&nb, 0, sizeof nb);
+                if (!sh_mb_build(dest, copy_salt, g_resolver_set ? &r : NULL, &nb) || nb.errors ||
+                    !sh_mb_write(&nb, dest, &bwhy)) {
+                    const char *first = sh_mb_first_cause(&nb);
+                    const char *err = bwhy ? bwhy : (first ? first : "unknown error");
+                    sh_ms_note_build_failure(dest, err);
+                    if (why && !*why) *why = sh_textf("The copy could not be built: %s", err);
+                    ok = 0;
+                } else {
+                    (void)sh_ms_note_build(dest, &nb);
+                }
+                free(bwhy);
+                sh_mb_free(&nb);
             }
-            free(bwhy);
-            sh_mb_free(&nb);
+        } __finally {
+            modlibrary_unlock();
         }
-        modlibrary_unlock();
         free(dest);
         if (ok) {
             if (name_out) { *name_out = leaf; leaf = NULL; }
@@ -3173,10 +3176,13 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
                 int built_ok;
                 memset(&nb, 0, sizeof nb);
                 modlibrary_lock();
-                built_ok = sh_mb_build(folder, fresh, g_resolver_set ? &rr : NULL, &nb) && !nb.errors &&
-                           sh_mb_write(&nb, folder, NULL);
-                if (built_ok) (void)sh_ms_note_build(folder, &nb);
-                modlibrary_unlock();
+                __try {
+                    built_ok = sh_mb_build(folder, fresh, g_resolver_set ? &rr : NULL, &nb) && !nb.errors &&
+                               sh_mb_write(&nb, folder, NULL);
+                    if (built_ok) (void)sh_ms_note_build(folder, &nb);
+                } __finally {
+                    modlibrary_unlock();
+                }
                 sh_mb_free(&nb);
                 if (!built_ok) {
                     if (why) *why = sh_text("The mod took a new name for the Workshop but did not build; press Refresh and publish again.");

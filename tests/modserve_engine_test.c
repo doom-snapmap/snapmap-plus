@@ -241,6 +241,16 @@ static void *g_vtable[16];
 static void *g_registry_obj[1];
 static unsigned char g_anchor_bytes[0x40];
 static uint32_t g_main_id;
+static sh_render_sync_fn fe_render_table[17];
+static sh_render_system fe_renderer = { fe_render_table };
+static sh_render_system *fe_render_slot = &fe_renderer;
+static int fe_render_joins;
+
+static void fe_render_sync(sh_render_system *self, unsigned char a, unsigned char b, unsigned char c)
+{
+    CHECK(self == &fe_renderer && !a && !b && !c);
+    fe_render_joins++;
+}
 static unsigned char g_memlocal[0x100];    /* idMemLocal: heap ids at +0x44, depth at +0xc4 */
 
 static void *fe_type(void *registry, const char *type) { (void)registry; (void)type; return g_manager; }
@@ -339,6 +349,9 @@ static void fe_reset(void)
     g_load_orig = (generic_load_fn)fe_load_body;
     g_main_id = GetCurrentThreadId();
     g_main_thread_at = (const uint8_t *)&g_main_id;
+    fe_render_table[16] = fe_render_sync;
+    g_render_system = &fe_render_slot;
+    fe_render_joins = 0;
     g_heap.get = fe_heap_get;
     g_heap.push = fe_heap_push;
     g_heap.pop = fe_heap_pop;
@@ -496,9 +509,11 @@ static void test_held_model_kept(void)
     memset(&r, 0, sizeof r);
     fe_heap_push(g_memlocal, 0);
     CHECK(me_held_one(&r, "missing", NULL) == 1 && r.skipped == 1 && !fe_marks);
+    CHECK(fe_render_joins == 0);
     CHECK(me_held_one(&r, m->name, m) == 1);
     CHECK(m->loads == 1 && m->lifetime == 4 && sh_modserve_kept_has(m) && r.reloaded == 1 && !r.failed);
     CHECK(me_held_one(&r, second->name, second) == 1 && second->loads == 1 && second->lifetime == 4);
+    CHECK(fe_render_joins == 1);
     CHECK(fe_marks == 1 && r.keeper.counted && g_mark_depth == 1);
     me_close_watermark(&r.keeper, "test", "held models");
     memset(&r, 0, sizeof r);
@@ -578,10 +593,17 @@ static void test_reparse_drops_type_info(void)
     memset(&r, 0, sizeof r);
     g_typeinfo_dropped = 0;
     fe_heap_push(g_memlocal, 0);
+    g_render_system = NULL;
+    CHECK(me_reparse_one(&r, "entityDef", def->name, "generated/decls/entitydef/mods/abcdefgh/imp_blue.decl",
+                         "abcdefgh") == 0);
+    CHECK(!g_typeinfo_dropped && !def->loads && !fe_render_joins);
+    memset(&r, 0, sizeof r);
+    g_render_system = &fe_render_slot;
     CHECK(me_reparse_one(&r, "entityDef", def->name, "generated/decls/entitydef/mods/abcdefgh/imp_blue.decl",
                          "abcdefgh") == 1);
     fe_heap_pop(g_memlocal);
     CHECK(r.reparsed == 1 && def->loads == 1 && g_typeinfo_dropped == 1);
+    CHECK(fe_render_joins == 1);
 }
 
 static void test_loaded_skeleton_generation(void)
@@ -714,6 +736,35 @@ static void test_static_model_kind(void)
     (void)me_raw_collect(&r, "model", "cooked/model/models/x.bmodel", "cooked/model/models/x.bmodel", "b");
     me_raw_smodel_begin(&r);
     CHECK(g_smodel_begins == 1 && r.names[1].kind == ME_RAW_SMODEL);
+}
+
+static void test_raw_refresh_waits_for_renderer(void)
+{
+    sh_modserve_refresh_item change = { 0 };
+    me_refresh c = { 0 };
+    fe_res *model;
+    fe_reset();
+    model = fe_add("md6/x.md6mesh", 1, 4);
+    change.kind = SH_MODSERVE_RF_MODEL;
+    change.gates_live = 1;
+    c.stage = 1;
+    (void)me_raw_collect(&c.raw, "baseModel", model->name, "generated/basemodel/x.bmd6model", "b");
+    g_render_system = NULL;
+    me_raw_one(&c.raw, "idMD6Model", model, model->name);
+    CHECK(model->state == 4 && !model->loads && !fe_render_joins);
+    CHECK(!me_refresh_visit(&c, &change));
+    free(c.raw.names);
+
+    memset(&c, 0, sizeof c);
+    c.stage = 1;
+    (void)me_raw_collect(&c.raw, "baseModel", model->name, "generated/basemodel/x.bmd6model", "b");
+    g_render_system = &fe_render_slot;
+    fe_heap_push(g_memlocal, 0);
+    me_raw_one(&c.raw, "idMD6Model", model, model->name);
+    fe_heap_pop(g_memlocal);
+    CHECK(model->loads == 1 && c.raw.models == 1 && fe_render_joins == 1);
+    CHECK(me_refresh_visit(&c, &change));
+    free(c.raw.names);
 }
 
 /* The list of models, images and anims a pass reloads has no fixed cap. */
@@ -973,6 +1024,7 @@ int main(void)
                                    "generated/model/art/props/box.bmodel") == &items[0]);
     }
     test_raw_names_grow();
+    test_raw_refresh_waits_for_renderer();
     test_op_load_levels();
     test_editor_closure_load();
     test_keep_parsed_targets();

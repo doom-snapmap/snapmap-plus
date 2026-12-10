@@ -10,6 +10,7 @@ uint8_t *g_doom_base;
 shield_engine g_eng;
 static int failed, clears, emitted, widget_visible, callback_alive;
 static int orig_calls, maintenance_calls, throw_frame, arm_in_frame;
+int test_parser_error(int handle_in_parser);
 /* Frame's real first bytes, so recovery_install accepts it. */
 static unsigned char frame_bytes[FRAME_STOLEN] = {
     0x40, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0xB8, 0xC0, 0x1D, 0x01, 0x00
@@ -113,6 +114,8 @@ static void reset(void)
     dialog_text = NULL;
     memset(&g_eng, 0, sizeof g_eng);
     g_state = g_frames = 0;
+    g_frame_seq = 0;
+    g_redirect_seq = -1;
     clears = emitted = widget_visible = callback_alive = 0;
     orig_calls = maintenance_calls = throw_frame = arm_in_frame = 0;
     orig_frame = fake_frame;
@@ -214,6 +217,38 @@ static void test_frame_route(void)
         CHECK(0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     CHECK(orig_calls == 1 && !maintenance_calls);
+    CHECK(!(g_frame_seq & 1));
+}
+
+static void unexpected_editor_transition(void *ed, int state)
+{
+    (void)ed;
+    (void)state;
+    CHECK(0);
+}
+
+static void test_editor_exit_after_cancellation(void)
+{
+    static uint8_t inactive_editor[ED_STATE + sizeof(int32_t)];
+    reset();
+    g_frame_seq = 1;
+    recovery_map_cancelled();
+    CHECK(!g_armed);
+    CHECK(test_parser_error(1) == 1);
+    CHECK(!g_armed);
+    g_frame_seq = 2; /* The parser handled the error and the frame returned. */
+    recovery_tick();
+    recovery_map_cancelled();
+    CHECK(!g_armed);
+    g_frame_seq = 3;
+    recovery_map_cancelled();
+    CHECK(!g_armed);
+    CHECK(test_parser_error(0) == 2);
+    CHECK(g_armed && g_state == 1);
+    g_editor_at = inactive_editor;
+    g_eng.setstate = (uintptr_t)unexpected_editor_transition;
+    recovery_tick();
+    CHECK(!g_armed);
 }
 
 static void test_install(void)
@@ -281,6 +316,7 @@ int main(void)
     test_mixed_queue_retirement();
     test_guard_refusals_and_selection();
     test_frame_route();
+    test_editor_exit_after_cancellation();
     test_install();
     test_damaged_notice();
     test_refusal_is_quiet_and_tell_shows();

@@ -299,11 +299,14 @@ char *sh_modserve_editor_row_native(const char *row, size_t *len)
     char *result = NULL;
     if (len) *len = 0;
     AcquireSRWLockExclusive(&g_build_lock);
-    ms_index *x = g_index;
-    sh_dt *tree = x ? ml_native_tree(x, row, NULL) : NULL;
-    if (tree && ml_inherit(x, tree, 0, NULL)) result = sh_dt_text(tree, len);
-    sh_dt_free(tree);
-    ReleaseSRWLockExclusive(&g_build_lock);
+    __try {
+        ms_index *x = g_index;
+        sh_dt *tree = x ? ml_native_tree(x, row, NULL) : NULL;
+        if (tree && ml_inherit(x, tree, 0, NULL)) result = sh_dt_text(tree, len);
+        sh_dt_free(tree);
+    } __finally {
+        ReleaseSRWLockExclusive(&g_build_lock);
+    }
     return result;
 }
 

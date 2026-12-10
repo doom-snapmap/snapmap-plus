@@ -10,6 +10,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include "modserve.h"
+#include "render_reload.h"
+#include "modlibrary.h"
 #include "modregistry.h"
 #include "direct_actor.h"
 #include "direct_actor_iter.h"
@@ -100,6 +102,7 @@ static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
 static const uint8_t *g_main_thread_at;
+static sh_render_system *const *g_render_system;
 static const void *g_res_head;        /* decl_resource_head: the resource list-of-lists (watermark) */
 static probe_fn g_probe_orig;
 static sig_result g_probe_sig;
@@ -151,6 +154,15 @@ static int me_on_main(void)
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     if (!id) return -1;
     return id == GetCurrentThreadId() ? 1 : 0;
+}
+
+static int me_render_reload_ready(int *batch, const char *work)
+{
+    if (*batch) return *batch > 0; /* All visitors in this pass run synchronously on the same thread. */
+    int ready = sh_render_reload_ready(batch, me_on_main(), g_render_system);
+    if (ready) me_log("render backend synchronized before %s", work);
+    else me_log("%s deferred: render synchronization unavailable", work);
+    return ready;
 }
 
 static void me_error_text(char *out, size_t cap)
@@ -370,7 +382,7 @@ static int op_load(void *context, const char *type, const char *name, int persis
 {
     char before[ERROR_TEXT_MAX];
     int ok = 0;
-    (void)context;
+    int one_load = 0;
     *out_state = *out_lifetime = 0;
     g_refusal[0] = 0;
     me_error_text(before, sizeof before);
@@ -404,6 +416,7 @@ static int op_load(void *context, const char *type, const char *name, int persis
              * A pending dependency still gets its first parse in this scope. */
             int ready_map_dependency = persist == 2 && !(state & 3) && !sh_modserve_keepable(d);
             if (!refused && !(state & 1) && !ready_map_dependency) {
+                if (!(state & 2) && !me_render_reload_ready(context ? (int *)context : &one_load, "plan reload")) return 0;
                 /* A new identity with no consumers takes the native source load once, at the persistent level,
                  * as timeline_tile.c does; only a step that keeps its decl joins the kept set first. */
                 if (lifetime != 2) *(unsigned *)(d + RES_LIFETIME_OFF) = 4;
@@ -1049,6 +1062,7 @@ static int me_in_play(void);
  * default stays at the engine's level and is named. */
 typedef struct me_held_load {
     me_closure keeper;
+    int render_sync;
     int loaded, reloaded, failed, faulted, skipped, map_owned;
     char first[400], bad[300];
 } me_held_load;
@@ -1079,6 +1093,7 @@ static int me_held_one(void *context, const char *name, void *resource)
         } else {
             /* Loaded again in place: the failed, unloaded and default bits
              * cleared first, as op_load does for a new identity. */
+            if (!me_render_reload_ready(&r->render_sync, "held model reload")) { r->failed++; return 0; }
             d[RES_STATE_OFF] = (unsigned char)(d[RES_STATE_OFF] & ~7);
             g_generic_load(d);
         }
@@ -1244,10 +1259,13 @@ static void me_reload_ungated(const char *phase, int in_heap);
 static int me_run_plan(sh_modserve_plan *plan, const char *phase)
 {
     sh_process_heap_scope heap = { 0 };
+    sh_modserve_engine_ops ops = g_ops;
+    int render_sync = 0;
+    ops.context = &render_sync;
     int ready = -1;
     if (!sh_process_heap_enter(&g_heap, &heap)) { me_log("%s: process heap scope unavailable; nothing registered", phase); return -1; }
     g_reparse_phase = phase;
-    __try { ready = sh_modserve_plan_run(plan, &g_ops, phase); }
+    __try { ready = sh_modserve_plan_run(plan, &ops, phase); }
     __finally {
         if (!sh_process_heap_leave(&heap)) { me_log("%s: process heap scope did not balance", phase); ready = -1; }
     }
@@ -1551,24 +1569,12 @@ static void *me_clean(const sig_result *r, size_t n, const char *name)
     return NULL;
 }
 
-/* Bundle strings (strids.c) follow the published index: a table published on the main thread refreshes them at
- * once; one published elsewhere asks the main thread through the apply call slot, and when the slot is busy the
- * request stays pending for the next editor or map pass. */
-static int me_strings_main(void *context)
-{
-    (void)context;
-    return sh_strids_refresh_pending() != 0;
-}
-
+/* Main-thread resource reads, editor and map passes drain pending string updates. */
 static void me_index_changed(void)
 {
-    sh_run_on_main_fn run = NULL;
-    int result = 0;
     sh_companions_refresh();   /* the companion table follows the index at the next gate or owner spawn */
     sh_strids_request_refresh();
-    if (me_on_main() == 1) { (void)sh_strids_refresh_pending(); return; }
-    sh_apply_engine_get_run_on_main(&run);
-    if (run) (void)run(NULL, me_strings_main, NULL, 1500, &result);
+    if (me_on_main() == 1) (void)sh_strids_refresh_pending();
 }
 
 static void me_console_line(const char *line) { sh_printf("%s\n", line); }
@@ -1605,6 +1611,7 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
     sh_strids_set_language_reader(me_language);
     g_last_error = (const char *)glb_resolve(module_base, "last_error_msg", NULL);
     g_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
+    g_render_system = (sh_render_system *const *)glb_resolve(module_base, "render_system_slot", NULL);
     g_res_head = (const void *)glb_resolve(module_base, "decl_resource_head", NULL);
     g_editor = (const unsigned char *)glb_resolve(module_base, "editor_singleton", NULL);
     /* The resource lock: every list walk here and in modserve.c holds it. */
@@ -1661,6 +1668,7 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
  * (sh_modserve_each_unopened_shadow): each parsed one is loaded again as op_load does for a new identity, so the
  * load reads the bundle's bytes; an unparsed one is left for the provider. Main thread, inside process heap 0. */
 typedef struct me_reparse {
+    int render_sync;
     sh_modledger_tally tally;   /* per type, for the log (copies the type: dependents pass a stack buffer) */
     double parse_ms;
     int reparsed, through_provider, failed, faulted, pending, skipped, restored;
@@ -1748,6 +1756,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         free(model);
         {
             int refused;
+            if (!me_render_reload_ready(&r->render_sync, "decl reparse")) return 0;
             /* Its default tree follows the bytes it is parsed from: the build the open map serves. */
             sh_modtypeinfo_decl_changed(type, name);
             double started = me_now_ms();
@@ -1839,6 +1848,7 @@ static void me_reparse_early(const char *phase, int in_heap)
 #define ME_RAW_SMODEL 3   /* a static model: the "model" list (idStaticModel) */
 typedef struct me_raw_name { const char *name, *request; int kind, hit, done; } me_raw_name;
 typedef struct me_raw {
+    int render_sync;
     me_raw_name *names; int n, cap;
     double load_ms;
     int reloaded, models, images, anims, failed, faulted;
@@ -1967,6 +1977,7 @@ static void me_raw_one(void *context, const char *list_class, void *resource, co
         __try {
             if (d[RES_STATE_OFF] & 2) return;   /* not loaded: its next load sees the live gates and bytes */
             if (kind == ME_RAW_ANIM && !me_anim_ready(r, d, &r->names[i])) return;
+            if (!me_render_reload_ready(&r->render_sync, "raw resource reload")) return;
             double start = me_now_ms();
             /* Retry the real source even if the previous load installed MakeDefault. */
             d[RES_STATE_OFF] &= (unsigned char)~4;
@@ -2155,10 +2166,11 @@ static int me_refresh_visit(void *context, const sh_modserve_refresh_item *it)
     if (it->kind == SH_MODSERVE_RF_DECL) {
         int before = c->decls.reparsed + c->decls.faulted;
         (void)me_reparse_one(&c->decls, it->type, it->name, it->request, it->bundle_id);
+        if (c->decls.render_sync < 0) return 0;
         if (c->decls.reparsed + c->decls.faulted == before) c->not_held++;   /* its next parse reads the current bytes */
         return 1;
     }
-    if (c->stage) return 1;
+    if (c->stage) return c->raw.render_sync >= 0;  /* Retry the batch if the renderer was unavailable. */
     /* Raw resources: the ledger says whether the bytes the engine was given under this name differ from the bytes
      * served. (Decls keep the marks alone: a child is marked for its parent's change, not its own.) */
     switch (me_ledger_decision(it)) {
@@ -2838,6 +2850,7 @@ static void me_pass_prelude(const char *phase)
 void sh_modserve_palette_before_build(void)
 {
     int first = !InterlockedExchange(&g_editor_pass_done, 1), todo = 0;
+    if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
     g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
     InterlockedExchange(&g_palette_wanted, 0);
     me_pass_prelude("editor");
@@ -3494,7 +3507,11 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     if (main == 1) sh_modvt_request_sync();
     /* A map without manifest rows: nothing to do, nothing logged. */
     if (n <= 0 || !bundle_hashes) { if (main == 1) me_activated_set(NULL, 0); return 0; }
-    if (main != 1) { me_log("activation refused: not on the main thread"); return -1; }
+    if (main != 1) {
+        me_log(main < 0 ? "activation refused: main thread identity unavailable" :
+                          "activation refused: not on the main thread");
+        return -1;
+    }
     if (!g_bound) { me_log("activation refused: decl registry unavailable"); return -1; }
     return me_activate_bundles(bundle_hashes, n, "map", 1);
 }

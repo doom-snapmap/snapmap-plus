@@ -778,9 +778,7 @@ static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
-    /* Request normal editor teardown so an incomplete render world is not reused. */
-    recovery_arm();
-    /* A later fault in this same Frame call is inside the catch's recovery. */
+    /* Record the frame. A local declaration catch can resume it without cancelling the map. */
     recovery_note_redirect();
 
     /* Clear both resolved suppressors before Error(6). A failed write is logged;

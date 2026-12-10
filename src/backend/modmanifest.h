@@ -64,6 +64,8 @@ typedef struct sh_modmanifest_row {
     int local_broken;
 } sh_modmanifest_row;
 
+int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row);
+
 #define SH_MODMANIFEST_LOCAL_LACKS 2
 #define SH_MODMANIFEST_LOCAL_REFUSED 3
 #define SH_MODMANIFEST_LOCAL_STALE 4
@@ -266,6 +268,8 @@ typedef int (*sh_modmanifest_substitute_fn)(const sh_modmanifest_row *row, char 
                                             int placed, char **why);
 void sh_modmanifest_set_substitute(sh_modmanifest_substitute_fn substitute);
 void sh_modmanifest_set_editor_load(int editor);
+void sh_modmanifest_set_restore_pin(int (*fn)(sh_modmanifest_row *row));
+void sh_modmanifest_restore_editor_pins(sh_modmanifest_list *rows);
 /* The cause sentences found for rows nothing serves ("MODS: map: <salt>: <sentence>") are held until the gate has
  * decided. Say 0 drops them (a gate that took the parse says its own cause), 1 logs them (an editor parse); a new load
  * replaces them. Returns the number logged or dropped. */

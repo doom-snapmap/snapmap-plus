@@ -432,6 +432,12 @@ while the worker waits. A call that has not started when its wait expires is
 withdrawn and never runs. A started call borrows the worker's data, so the
 worker waits for it to finish; the main thread never waits on the worker.
 
+A main-thread callback that raises a structured exception reports its status and
+the module and offset of both the fault and the callback. The dispatcher restores
+the process heap before releasing the caller. The mod store releases its write lock
+before requesting a refresh on the main thread. A failed index build releases its
+build lock and keeps the previously published index available.
+
 Navigation and staging maintenance run after a successful native engine
 frame on DOOM's verified main thread. Recovery suppresses that pass. The frontend
 queue drain does not schedule native maintenance or display engine dialogs.
@@ -1408,9 +1414,11 @@ in-game rescan's. The thread waits until the startup install has released the
 store (`sh_ms_boot_release`, at the end of the install in `dllmain.c`): the
 install takes the store itself (the publish launch reads the claim queue and
 the claims), and a build holding it delayed the startup by the build's length.
-While it builds, the thread hands the store to any operation waiting for it
-between two folders, so an editor map open in that time waits one folder's
-build at most; only the index rebuild at its end touches serving.
+While it builds, the thread hands the store to waiting operations between folders.
+A verified local save read, an explicit rawmap reload and the main thread's
+first editor palette build wait for startup and publication of the boot scan.
+They wait on a separate condition while holding neither the store nor the
+index build lock.
 
 A bundle file may be a stock pointer instead of carried bytes: the
 file kind `stock`, `{"needs", "path", "provides", "request", "stock":
@@ -1556,8 +1564,8 @@ read after a rebuild find a mod's names. The player's own document of earlier re
 is built, so it already carries bundle strings. Every later index build
 (`sh_mods rescan`, an install, a fetched bundle) requests a
 refresh that re-reads the layers and re-sorts the table on the main thread: at
-once when the build ran there, otherwise through the apply call slot or at the
-next editor palette build or map activation. A pass first gathers every row
+once when the build ran there, otherwise at a main-thread declaration read,
+editor palette build or map activation. A pass first gathers every row
 and plans the whole change (update a row it owns in place, adopt an existing
 game row keeping its original record, append a new one, retire one no layer
 supplies any more, restoring an adopted row's record) with all its memory;
@@ -4499,6 +4507,12 @@ animWeb shadow whose models the engine cannot find is withdrawn before its
 re-parse, since the re-parse would free the stock web's nodes and rebuild
 nothing.
 
+Before changing an already loaded declaration, model or image, the main thread
+joins the render backend through the same `SyncWithRender` call as the game
+frame. The reload pass joins on its first in-place write. A later pass makes
+its own check. Rendering can otherwise read a material while its image
+bindings are being rebuilt. A missing render system defers the write.
+
 What an in-place reload or re-parse of a held resource creates must live as
 long as that resource. Reloading a held model resolves its materials again, and
 a held material re-parsed binds to the images that exist at that moment; an
@@ -4753,6 +4767,11 @@ a shadow of a stock name, so a name under the mod's own salt is game
 content). Both walk loops skip a cleared entry, so no template is made or
 demanded for such a name; the list keeps its count, which the walk compares
 with the manager's to notice a template that loaded more entityDefs.
+
+In Play, a declared mod may serve only its placed objects and their dependencies.
+The template walk checks each known private entity against that scope, including
+when a portable composition supplies it. A retained editor entity whose provider
+was withdrawn therefore never starts a template parse.
 
 Requirements: only a declared bundle's apply, in the editor, in Play and with
 no map open (`ms_scope_compute`); every other bundle's are not accepted
@@ -5574,6 +5593,13 @@ A rawmap carries the same manifest rows as any saved map (its `snapmap-plus` mem
 loads only where those mods are installed: a placed entity whose mod is absent
 makes SnapMap's own validator throw the player out with "map corruption". So a
 rawmap is never handed to the engine while a mod it names is missing.
+
+For a local editor save, rawmap load, or portable map or prefab export, an
+incomplete pin can be rebuilt from one validated installed mod with the same
+salt. Every named unit root must exist and its files must resolve before the
+row takes the replacement hashes. A complete pin keeps its original contents.
+An older pin containing only the support unit already represents map-wide use.
+Published and lobby reads keep the author's recorded hashes.
 
 Loading. `sh_modpub_rawmap_missing` reads the rows and counts those the asset
 rule does not find served (missing or incomplete). The editor reload, which
@@ -6786,14 +6812,15 @@ The fault shield handles selected, understood engine faults. It does not make
 arbitrary native calls safe. Expected recoveries, nonterminal notices and fatal
 records have different meanings; a captured record alone does not prove survival.
 
-The Class-B redirect turns a fault into the engine's `Error(6)`. Only
-`idCommonLocal::Frame`'s idException catch receives it, and that catch is a full
+The Class-B redirect turns a fault into the engine's `Error(6)`. A declaration
+parser can catch that error locally and continue. When it reaches
+`idCommonLocal::Frame`'s idException catch, that catch performs a full
 teardown run inside the catch funclet, outside Frame's try: it syncs the renderer
 and calls CancelMapChange, which unloads the game and loads `game/shell_map`.
 `redirect_policy.h` therefore declines the redirect, and leaves the fault to the
 fatal handlers and their crash report, when the fault is off the engine main
-thread; when an earlier redirect is still being recovered in the same Frame
-call, where a second throw reaches the game-loop catch that ends the process;
+thread; when an earlier redirect was recorded in the same Frame call (including
+a call in which a declaration parser already caught the first error);
 and when the faulting stack does not unwind to Frame. An input the shield
 cannot read keeps the earlier behaviour. The decision is logged as a `declined`
 shield line with its stack.
@@ -6833,7 +6860,10 @@ What the player reads after a recovery is one fixed sentence,
 returned you to the menu. Unsaved changes to this map were lost." It is the text
 of the `Error(6)` the redirect raises, so the engine's own error dialog shows it,
 and the crash record carries it; the fault's code and address go to
-`shield_faults.log` only. When the fault leaves the editor open, `recovery_tick`
+`shield_faults.log` only. A redirect records its frame. A main-thread map
+cancellation must complete in that frame before the shield schedules an editor
+exit. A parser that catches the error and continues cannot schedule an exit by
+itself. If the editor is still active after the confirmed cancellation, `recovery_tick`
 drives the editor's own exit to the map browser and answers its exit prompt Yes,
 which is what the sentence says.
 

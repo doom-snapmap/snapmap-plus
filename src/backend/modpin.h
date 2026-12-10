@@ -85,4 +85,8 @@ int  sh_modpin_row(struct sh_modmanifest_row *row, const char *map_json, size_t 
 int sh_modpin_publish_row(struct sh_modmanifest_row *row, sh_modpin_row_result *out);
 void sh_modpin_record_modules(struct sh_modmanifest_row *row, const char *map_json, size_t len);
 
+/* Restore an incomplete pin from the installed build when it carries every root.
+ * Returns 1 after replacing the pin. For editor reads and portable exports only. */
+int sh_modpin_restore_installed(struct sh_modmanifest_row *row);
+
 #endif
