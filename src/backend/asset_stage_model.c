@@ -3603,6 +3603,16 @@ int sh_asset_model_export(int kind, const char *name, sh_export_model *out, char
             p->surf[i].blend_pos = p->m.surf[i].blend_pos;
         }
     }
+    /* Cooked render surfaces wind clockwise when seen from outside. Both writers use
+     * counterclockwise fronts and a rotation that preserves handedness. Convert the
+     * render indices once, before atlas clipping. Collision has its own topology. */
+    if (out->prim == 4) {
+        for (uint32_t i = 0; i + 2u < p->m.ni; i += 3u) {
+            uint32_t second = p->m.idx[i + 1u];
+            p->m.idx[i + 1u] = p->m.idx[i + 2u];
+            p->m.idx[i + 2u] = second;
+        }
+    }
     out->nv = p->m.nv; out->ni = p->m.ni; out->ns = p->m.ns;
     out->pos = p->m.pos; out->uv = p->m.uv; out->nrm = p->m.nrm; out->idx = p->m.idx; out->surf = p->surf;
     if (p->m.has_vcol && p->m.col) out->col = p->m.col;

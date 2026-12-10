@@ -129,8 +129,9 @@ static void make_bmodel_v(buf *b, const char *material, unsigned grid, unsigned 
         for (unsigned y = 0; y < grid; ++y)
             for (unsigned x = 0; x < grid; ++x) {
                 unsigned a = y * (grid + 1) + x, c = a + grid + 1;
-                b_be16(b, a); b_be16(b, a + 1); b_be16(b, c);
-                b_be16(b, a + 1); b_be16(b, c + 1); b_be16(b, c);
+                /* Stock render meshes wind clockwise around their outward +Z normals. */
+                b_be16(b, a); b_be16(b, c); b_be16(b, a + 1);
+                b_be16(b, a + 1); b_be16(b, c); b_be16(b, c + 1);
             }
         b_zero(b, 32);
     }
@@ -217,7 +218,7 @@ static void make_md6mesh(buf *b)
         b_vert(b, 0, 0, 0, 0, 0, 0, 0, j0);
         b_vert(b, 10, 0, 10, 1, 0, 0, 0, j1);
         b_vert(b, 0, 10, 10, 0, 1, 0, 127, j2);
-        b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+        b_be16(b, 0); b_be16(b, 2); b_be16(b, 1);
         b_be32(b, 0); b_be32(b, 2); b_be32(b, 0); b_u8(b, 0); b_be32(b, 0);
     }
     b_be32(b, 2);
@@ -1046,6 +1047,13 @@ static void check_glb(void)
         free(px);
     }
     CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
+    /* First-use compaction emits triangle 0,1,2 in the first three position slots.
+     * Its geometric normal must point out of the authored +Z face. */
+    if (bin && bl >= 9 * sizeof(float)) {
+        float v[9];
+        memcpy(v, bin, sizeof v);
+        CHECK((v[3] - v[0]) * (v[7] - v[1]) - (v[4] - v[1]) * (v[6] - v[0]) > 0);
+    } else CHECK(0);
     {
         char want[64];
         _snprintf_s(want, sizeof want, _TRUNCATE, "\"buffers\":[{\"byteLength\":%zu}]", bl);
@@ -1194,7 +1202,7 @@ static void check_obj(void)
     char *obj = (char *)read_out("objdir/box.lwo.obj", &n), *mtl = (char *)read_out("objdir/box.lwo.mtl", &n);
     CHECK(has(obj, "mtllib box.lwo.mtl\no models/test/box.lwo\n"));
     CHECK(has(obj, "\nv 1 0 -0\n") || has(obj, "\nv 1 0 0\n"));
-    CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 "));
+    CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 2/2/2 3/3/3\n"));
     CHECK(has(mtl, "newmtl models/test/boxmat\n") && has(mtl, "map_Kd textures/models/test/boxmat.png\n"));
     free(obj); free(mtl);
     unsigned w, h;
@@ -1207,7 +1215,7 @@ static void check_obj(void)
     CHECK(ok);
     sh_iface_text_free(o);
     obj = (char *)read_out("objrig/rig.obj", &n);
-    CHECK(has(obj, "o md6/test/assets/mesh/rig.md6mesh\n") && has(obj, "\ng body\nusemtl models/test/skinmat\n") &&
+    CHECK(has(obj, "o md6/test/assets/mesh/rig.md6mesh\n") && has(obj, "\ng body\nusemtl models/test/skinmat\nf 1/1/1 2/2/2 3/3/3\n") &&
           has(obj, "\ng gore_a\nusemtl models/test/gore\n"));
     free(obj);
 }

@@ -136,7 +136,8 @@ and logic declarations), falling back to the built-in `decl` stage (syntax-highl
 the first 256 bytes in hex for a binary row). Per-stage preferences persist in `assets.stage_prefs`.
 Single-asset and folder-batch export run through `asset_export.c` on the `assets` slot (raw archive
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
-remember their destination in `dialogs.asset_export`. Requests use
+remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
+front faces, so the exterior is visible with backface culling enabled in Blender. Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
 `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
