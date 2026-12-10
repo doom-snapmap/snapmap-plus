@@ -3,7 +3,7 @@
  * types and reads memory; a path is dotted names with [n] after a list or array (the first element is [1]).
  *
  * Kinds of value a path can end in:
- *   BOOL INT UINT FLOAT DOUBLE   numbers (size bytes at addr)
+ *   BOOL INT UINT FLOAT DOUBLE   numbers (size bytes at addr; for a bit field, bit_width bits from bit_shift)
  *   ENUM      a named enum (int at addr); `type` is the enum
  *   STR       an idStr at addr
  *   STRUCT    a reflected class at addr; `type` is the class
@@ -23,7 +23,9 @@ typedef struct sh_rf_field {
     const char *ops;       /* "", "*", "[4]" */
     const char *name;
     uint32_t offset;       /* from the start of the object */
-    uint32_t size;
+    uint32_t size;         /* a bit field: minus its width in bits, with offset 0 */
+    const void *getter;    /* a bit field's accessors (the record's +0x30 and +0x38): value get(object) and */
+    const void *setter;    /* set(object, value), straight-line code over the object; NULL for any other field */
 } sh_rf_field;
 
 typedef struct sh_rf_host {
@@ -60,9 +62,32 @@ typedef struct sh_rf_loc {
     uint32_t count;        /* ARRAY: its elements */
     char *type;            /* the class, enum, pointee or element type */
     char *elem_ops;        /* LIST and ARRAY: the element's "*" when the elements are pointers */
+    uint8_t bit_shift;     /* a bit field (BOOL, INT or UINT): its bits in the `size` bytes at addr */
+    uint8_t bit_width;     /* 0 for any other value */
 } sh_rf_loc;
 
 void sh_rf_loc_free(sh_rf_loc *loc);
+
+/* Where a field of the object at `object` is: classify for an ordinary field; for a bit field, the place its
+ * accessors' code reads and writes (sh_rf_bits_decode, over code bytes read through the host). 1 with it, 0 with
+ * err; a bit field whose place cannot be shown is refused, never read at its record's offset. */
+int sh_rf_field_place(const sh_rf_host *h, const uint8_t *object, const sh_rf_field *f, sh_rf_loc *out, char *err,
+                      size_t err_cap);
+
+/* A bit field's place, read from its accessors: both are run on a model of the object's memory (never in the game),
+ * the getter for which bits of which bytes it reads and whether it sign-extends, the setter for which bits it
+ * changes. They must agree, the field must be `width` contiguous bits in one 1, 2, 4 or 8 byte unit at a
+ * non-negative displacement, and the code may use only registers and [rcx + d]. `result_bytes` is the size of the
+ * declared type (the getter's result). 1 with the place. */
+typedef struct sh_rf_bits { uint32_t at; uint8_t unit, shift, width, is_signed; } sh_rf_bits;
+int sh_rf_bits_decode(const uint8_t *getter, size_t getter_len, const uint8_t *setter, size_t setter_len,
+                      uint32_t width, uint32_t result_bytes, sh_rf_bits *out);
+
+/* A bit field's value in its unit (the `size` bytes at addr, little-endian), the unit holding a new value, and
+ * whether a value fits the field. */
+long long sh_rf_bits_value(const sh_rf_loc *loc, uint64_t unit);
+uint64_t sh_rf_bits_with(const sh_rf_loc *loc, uint64_t unit, long long value);
+int sh_rf_bits_fits(const sh_rf_loc *loc, long long value);
 
 /* What a field of type `type` with qualifier `ops` and size `size` is, at addr. 1, or 0 when memory ran out. */
 int sh_rf_classify(const sh_rf_host *h, const char *type, const char *ops, uint32_t size, const uint8_t *addr,

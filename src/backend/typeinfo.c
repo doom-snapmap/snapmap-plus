@@ -44,6 +44,8 @@ typedef void *(*find_enum_fn)(void *reflect, const char *name);
 #define FIELD_VARTYPE_OFF   0x00    /* primary type string */
 #define FIELD_VAROPS_OFF    0x08    /* pointer/array qualifier */
 #define FIELD_COMMENT_OFF   0x28    /* field comment */
+#define FIELD_GETTER_OFF    0x30    /* a bit field's getter (size is minus the width), NULL otherwise */
+#define FIELD_SETTER_OFF    0x38    /* its setter */
 
 /* Enum array/stride/member offsets follow enum lookup; the name offset is unchecked. */
 #define ENUM_NAME_OFF       0x00    /* enum name */
@@ -632,6 +634,11 @@ int sh_typeinfo_class_field(const char *name, uint32_t index, sh_ti_field *out)
     out->offset = out->size = 0;
     ti_read_u32(f, FIELD_OFFSET_OFF, &out->offset);
     ti_read_u32(f, FIELD_SIZE_OFF, &out->size);
+    out->getter = out->setter = NULL;
+    if ((int32_t)out->size < 0) {
+        out->getter = ti_read_ptr(f, FIELD_GETTER_OFF);
+        out->setter = ti_read_ptr(f, FIELD_SETTER_OFF);
+    }
     return 1;
 }
 

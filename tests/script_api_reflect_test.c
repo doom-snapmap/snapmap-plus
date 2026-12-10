@@ -183,6 +183,8 @@ static void world(void)
     g_own.slots[2].ammo = 99;
     g_own.corners[1].z = -4.0f;
     g_own.flags = 200; g_own.precise = 0.25; g_own.tiny = -3;
+    g_own.base.vt = (void *)(uintptr_t)0x11223344u;  /* a bit field's record offset is 0: this must never change */
+    g_own.bits[0] = 0x04; g_own.bits[1] = 0x60;      /* noClip on, godMode off, rank 3 */
     g_own.target.spawn_id = (int)ID_OTHER;
     g_other.base.team = 1;
     g_other.base.name.len = 4; g_other.base.name.data = "imp1";
@@ -232,7 +234,9 @@ static void test_reads(void)
         "print('slots', #d:get('slots'), d:get('slots[3].ammo'))\n"
         "print('corners', d:get('corners[2].z'), #d:get('corners'))\n"
         "print('tiny', d:get('flags'), d:get('precise'), d:get('tiny'), d:get('opaque'))\n"
+        "print('bits', d:get('noClip'), d:get('godMode'), d:get('rank'), d:get('encounter.locked'))\n"
         "local all = d:get() print('all', all.team, all.encounterMods.healthMod, all.name, all.inventory[1].ammo)\n"
+        "print('all bits', all.noClip, all.godMode, all.rank, all.crossed, all.broken)\n"
         "local n, seen = 0, {} for _, f in ipairs(d:fields()) do n = n + 1 seen[f.name] = f.kind .. ':' .. f.type end\n"
         "print('fields', n, seen.name, seen.team, seen.encounterMods, seen.inventory, seen.target, seen.slots)\n"
         "local m = d:fields('encounterMods') print('mods fields', #m, m[1].name, m[2].name)\n"
@@ -255,7 +259,10 @@ static void test_reads(void)
     CHECK(has(g_log, "corners\t-4.0\t2"));
     CHECK(has(g_log, "tiny\t200\t0.25\t-3\tnil"));
     CHECK(has(g_log, "all\tTEAM_TWO\t1.5\ttyrant\t30"));
-    CHECK(has(g_log, "fields\t17\ttext:idStr\tenum:gameTeam_t\tobject:encounterAIModifiers_t\t"
+    CHECK(has(g_log, "bits\ttrue\tfalse\t3\tfalse"));
+    CHECK(has(g_log, "all bits\ttrue\tfalse\t3\tnil\tnil"));
+    CHECK(g_own.base.vt == (void *)(uintptr_t)0x11223344u);
+    CHECK(has(g_log, "fields\t20\ttext:idStr\tenum:gameTeam_t\tobject:encounterAIModifiers_t\t"
                      "list:idList < weapon_t , TAG_IDLIST , false >\tentity:idManagedClassPtr < idAI2 >\tlist:weapon_t[3]"));
     CHECK(has(g_log, "mods fields\t2\thealthMod\tdamageMod"));
     CHECK(has(g_log, "leaf\tenum\tgameTeam_t"));
@@ -280,6 +287,8 @@ static void test_writes(void)
         "d:set('decls[1]', 'single_baron')\n"
         "d:set('corners[2]', { x = 8 })\n"
         "d:set('flags', 7) d:set('precise', 1.5) d:set('tiny', -9)\n"
+        "d:set('noClip', false) d:set('godMode', true) d:set('rank', -4)\n"
+        "print('bits after', d:get('noClip'), d:get('godMode'), d:get('rank'))\n"
         "o:set('team', 'TEAM_TWO')\n"                 /* another's entity: the map's logic may */
         "o:set('name', 'renamed')\n"
         "print('after', d:get('team'), d:get('name'), o:get('team'))\n");
@@ -298,6 +307,8 @@ static void test_writes(void)
     CHECK(g_dl[0] == &g_enc2);
     CHECK(g_own.corners[1].x == 8 && g_own.corners[1].z == -4.0f);
     CHECK(g_own.flags == 7 && g_own.precise == 1.5 && g_own.tiny == -9);
+    CHECK(has(g_log, "bits after\tfalse\ttrue\t-4"));
+    CHECK(g_own.bits[0] == 0x00 && g_own.bits[1] == 0x90 && g_own.base.vt == (void *)(uintptr_t)0x11223344u);
     CHECK(g_other.base.team == 2 && !strcmp(g_other.base.name.data, "renamed"));
 
     run("api = 1\nent(0):set('encounter', nil) print('cleared', ent(0):get('encounter'))\n");
@@ -318,6 +329,13 @@ static void test_refusals(void)
     refused("api = 1\nent(0):set('spawned', 1)\n", "\"set\" could not write \"spawned\": it takes true or false, not a number");
     refused("api = 1\nent(0):set('name', 5)\n", "\"set\" could not write \"name\": it takes text, not a number");
     refused("api = 1\nent(0):set('tiny', 1.5)\n", "\"set\" could not write \"tiny\": it takes a whole number, not a number");
+    refused("api = 1\nent(0):set('rank', 4)\n", "\"set\" could not write \"rank\": it is a 3-bit field, which holds -4 to 3");
+    refused("api = 1\nent(0):set('godMode', 1)\n", "\"set\" could not write \"godMode\": it takes true or false, not a number");
+    refused("api = 1\nent(0):set('crossed', true)\n",
+            "\"set\" could not write \"crossed\": crossed is a bit field whose place the game's own accessors do not show, "
+            "so it is neither read nor written");
+    refused("api = 1\nent(0):get('broken')\n", "\"get\" could not read \"broken\": broken is a bit field");
+    CHECK(g_own.base.vt == (void *)(uintptr_t)0x11223344u && g_own.bits[0] == 0x04 && g_own.bits[1] == 0x60);
     refused("api = 1\nent(0):set('encounter', 'single_none')\n",
             "\"set\" could not write \"encounter\": the game has no idDeclSnapAIEncounter named single_none");
     refused("api = 1\nent(0):set('encounterMods', { helthMod = 2 })\n",
@@ -369,6 +387,19 @@ static void test_restore(void)
     sh_script_map_end();
     CHECK(g_enc.value == 7);
     g_enc.value = 9;
+
+    /* a bit field of a decl: only its bit is put back; a bit the game set meanwhile in the same byte stays */
+    g_enc.dbits = 0x08;
+    run("api = 1\nent(0):set('encounter.locked', true)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && g_enc.dbits == 0x09);
+    g_enc.dbits |= 0x40;
+    sh_script_map_end();
+    CHECK(g_enc.dbits == 0x48);
+    run("api = 1\nent(0):set('encounter.locked', true)\n");
+    g_enc.dbits = 0x48;                      /* someone else cleared it after the script: theirs */
+    sh_script_map_end();
+    CHECK(g_enc.dbits == 0x48);
+    g_enc.dbits = 0;
 
     /* persistent write refused when the decl cannot be re-resolved by (cls, name) */
     g_reparsed = 1;

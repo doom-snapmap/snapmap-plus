@@ -73,7 +73,9 @@ typedef struct sh_ti_field {
     const char *type;      /* "float", "idVec3", "idList < idStr , TAG_IDLIST , false >" */
     const char *ops;       /* "", "*", "[4]" */
     const char *name;
-    uint32_t offset, size;
+    uint32_t offset, size;  /* a bit field: offset 0 and minus its width; the accessors place it */
+    const void *getter;     /* a bit field's accessors (+0x30 get, +0x38 set); NULL for any other field */
+    const void *setter;
 } sh_ti_field;
 /* 1 with the class's size and its superclass's name ("" at a root). */
 int sh_typeinfo_class(const char *name, uint32_t *size, const char **super);

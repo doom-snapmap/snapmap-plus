@@ -208,6 +208,459 @@ int sh_rf_classify(const sh_rf_host *h, const char *type, const char *ops, uint3
     return 1;
 }
 
+/* ---- bit fields ----
+ * A reflected bit field has offset 0 and minus its width as its size: the engine reaches it only through the record's
+ * accessors, which are straight-line code over [rcx + d] (the getter returns the value, the setter takes it in edx).
+ * The place is read from what that code does: a small model runs both accessors over a model of the object's memory
+ * and registers, and only an instruction set those accessors use is modelled; anything else refuses. */
+
+#define BF_STEPS 32                /* instructions one accessor may run */
+#define BF_BYTES 16                /* bytes of the object one run may write */
+
+typedef struct bf_emu {
+    uint64_t r[16];
+    int cf, zf;
+    uint8_t background;            /* every byte of the object not preset or written */
+    uint32_t pre_at[8];
+    uint8_t pre_v[8];
+    int npre;
+    uint32_t w_at[BF_BYTES];
+    uint8_t w_v[BF_BYTES];
+    int nw;
+    uint32_t read_lo, read_hi;
+    int reads;
+} bf_emu;
+
+static uint64_t bf_mask(unsigned size) { return size >= 8 ? ~(uint64_t)0 : (((uint64_t)1 << (8 * size)) - 1); }
+
+static uint64_t bf_sext(uint64_t v, unsigned size)
+{
+    unsigned bits = 8 * size;
+    uint64_t top;
+    if (bits >= 64) return v;
+    v &= bf_mask(size);
+    top = (uint64_t)1 << (bits - 1);
+    return (v ^ top) - top;
+}
+
+static uint8_t bf_byte(const bf_emu *e, uint32_t at)
+{
+    int i;
+    for (i = 0; i < e->nw; i++) if (e->w_at[i] == at) return e->w_v[i];
+    for (i = 0; i < e->npre; i++) if (e->pre_at[i] == at) return e->pre_v[i];
+    return e->background;
+}
+
+static int bf_load(bf_emu *e, uint32_t at, unsigned size, uint64_t *out)
+{
+    unsigned i;
+    uint64_t v = 0;
+    if (at > 0x7FFFFFF0u) return 0;
+    for (i = 0; i < size; i++) v |= (uint64_t)bf_byte(e, at + i) << (8 * i);
+    if (!e->reads || at < e->read_lo) e->read_lo = at;
+    if (!e->reads || at + size - 1 > e->read_hi) e->read_hi = at + size - 1;
+    e->reads = 1;
+    *out = v;
+    return 1;
+}
+
+static int bf_store(bf_emu *e, uint32_t at, unsigned size, uint64_t v)
+{
+    unsigned i;
+    int j;
+    if (at > 0x7FFFFFF0u) return 0;
+    for (i = 0; i < size; i++) {
+        for (j = 0; j < e->nw && e->w_at[j] != at + i; j++) {}
+        if (j == e->nw) {
+            if (e->nw == BF_BYTES) return 0;
+            e->w_at[e->nw++] = at + i;
+        }
+        e->w_v[j] = (uint8_t)(v >> (8 * i));
+    }
+    return 1;
+}
+
+/* Byte registers 4..7 without REX are AH, CH, DH, BH. */
+static uint64_t bf_reg(const bf_emu *e, unsigned reg, unsigned size, int rex)
+{
+    if (size == 1 && !rex && reg >= 4 && reg < 8) return (e->r[reg - 4] >> 8) & 0xFF;
+    return e->r[reg & 15] & bf_mask(size);
+}
+
+static int bf_set_reg(bf_emu *e, unsigned reg, unsigned size, int rex, uint64_t v)
+{
+    int high = size == 1 && !rex && reg >= 4 && reg < 8;
+    unsigned at = (high ? reg - 4 : reg) & 15;
+    uint64_t *r = &e->r[at];
+    if (at == 1 || at == 4) return 0;      /* the object pointer and the stack pointer stay as they are */
+    if (high) *r = (*r & ~(uint64_t)0xFF00) | ((v & 0xFF) << 8);
+    else if (size == 1) *r = (*r & ~(uint64_t)0xFF) | (v & 0xFF);
+    else if (size == 2) *r = (*r & ~(uint64_t)0xFFFF) | (v & 0xFFFF);
+    else if (size == 4) *r = v & 0xFFFFFFFFu;
+    else *r = v;
+    return 1;
+}
+
+/* ModRM: a register, or memory at [rcx + d] with d not negative (the only memory an accessor touches). */
+typedef struct bf_rm { unsigned reg, rm; int mem; uint32_t at; } bf_rm;
+
+static int bf_modrm(const uint8_t *c, size_t n, size_t *i, int rex, bf_rm *o)
+{
+    uint8_t m;
+    unsigned mod;
+    if (*i >= n) return 0;
+    m = c[(*i)++];
+    mod = m >> 6;
+    o->reg = ((m >> 3) & 7) | ((rex & 4) ? 8u : 0u);
+    o->mem = 0;
+    o->at = 0;
+    if (mod == 3) { o->rm = (m & 7) | ((rex & 1) ? 8u : 0u); return 1; }
+    if ((m & 7) != 1 || (rex & 1)) return 0;
+    o->mem = 1;
+    if (mod == 1) {
+        if (*i >= n || (c[*i] & 0x80)) return 0;
+        o->at = c[(*i)++];
+    } else if (mod == 2) {
+        int32_t d;
+        if (*i + 4 > n) return 0;
+        memcpy(&d, c + *i, 4);
+        *i += 4;
+        if (d < 0) return 0;
+        o->at = (uint32_t)d;
+    }
+    return 1;
+}
+
+static int bf_get(bf_emu *e, const bf_rm *o, unsigned size, int rex, uint64_t *v)
+{
+    if (o->mem) return bf_load(e, o->at, size, v);
+    *v = bf_reg(e, o->rm, size, rex);
+    return 1;
+}
+
+static int bf_put(bf_emu *e, const bf_rm *o, unsigned size, int rex, uint64_t v)
+{
+    if (o->mem) return bf_store(e, o->at, size, v & bf_mask(size));
+    return bf_set_reg(e, o->rm, size, rex, v);
+}
+
+static int bf_imm(const uint8_t *c, size_t n, size_t *i, unsigned bytes, uint64_t *v)
+{
+    unsigned k;
+    if (*i + bytes > n) return 0;
+    *v = 0;
+    for (k = 0; k < bytes; k++) *v |= (uint64_t)c[*i + k] << (8 * k);
+    *i += bytes;
+    return 1;
+}
+
+/* add or adc sbb and sub xor cmp, by the opcode's /digit; *write is 0 for cmp. */
+static uint64_t bf_alu(bf_emu *e, unsigned op, uint64_t a, uint64_t b, unsigned size, int *write)
+{
+    uint64_t m = bf_mask(size), r, c = (uint64_t)e->cf;
+    a &= m;
+    b &= m;
+    *write = op != 7;
+    switch (op) {
+    case 0: r = (a + b) & m; e->cf = size == 8 ? r < a : (a + b) > m; break;
+    case 2: r = (a + b + c) & m; e->cf = size == 8 ? (r < a || (c && r == a)) : (a + b + c) > m; break;
+    case 3: r = (a - b - c) & m; e->cf = a < b || (a - b) < c; break;
+    case 5: case 7: r = (a - b) & m; e->cf = a < b; break;
+    case 1: r = a | b; e->cf = 0; break;
+    case 4: r = a & b; e->cf = 0; break;
+    default: r = a ^ b; e->cf = 0; break;
+    }
+    e->zf = r == 0;
+    return r;
+}
+
+/* shl sal shr sar (the /digit 4, 6, 5, 7); 0 for a rotate. */
+static int bf_shift(bf_emu *e, unsigned op, uint64_t a, unsigned count, unsigned size, uint64_t *out)
+{
+    uint64_t m = bf_mask(size), r;
+    unsigned bits = 8 * size;
+    a &= m;
+    if (!count) { *out = a; return op >= 4; }
+    if (op == 4 || op == 6) {
+        r = count < 64 ? (a << count) & m : 0;
+        e->cf = count <= bits ? (int)((a >> (bits - count)) & 1) : 0;
+    } else if (op == 5) {
+        r = count < 64 ? a >> count : 0;
+        e->cf = (int)((count - 1 < 64 ? a >> (count - 1) : 0) & 1);
+    } else if (op == 7) {
+        int64_t s = (int64_t)bf_sext(a, size);
+        r = (uint64_t)(s >> (count < 63 ? count : 63)) & m;
+        e->cf = (int)(((uint64_t)(s >> (count - 1 < 63 ? count - 1 : 63))) & 1);
+    } else {
+        return 0;
+    }
+    e->zf = r == 0;
+    *out = r;
+    return 1;
+}
+
+static int bf_cond(const bf_emu *e, uint8_t cc, int *v)
+{
+    switch (cc & 15) {
+    case 2: *v = e->cf; return 1;
+    case 3: *v = !e->cf; return 1;
+    case 4: *v = e->zf; return 1;
+    case 5: *v = !e->zf; return 1;
+    case 6: *v = e->cf || e->zf; return 1;
+    case 7: *v = !e->cf && !e->zf; return 1;
+    default: return 0;
+    }
+}
+
+/* Run `c` to its ret: 1, or 0 for anything outside the model. */
+static int bf_run(bf_emu *e, const uint8_t *c, size_t n)
+{
+    size_t i = 0;
+    int steps;
+    for (steps = 0; steps < BF_STEPS; steps++) {
+        unsigned size = 4;
+        int rex = 0, w;
+        uint8_t op;
+        uint64_t a, b, r;
+        bf_rm o;
+        if (i < n && c[i] == 0x66) { size = 2; i++; }
+        if (i < n && (c[i] & 0xF0) == 0x40) { rex = c[i++]; if (rex & 8) size = 8; }
+        if (i >= n) return 0;
+        op = c[i++];
+        if (op == 0xC3) return 1;
+        if (op == 0x0F) {
+            if (i >= n) return 0;
+            op = c[i++];
+            if (op == 0xB6 || op == 0xB7 || op == 0xBE || op == 0xBF) {          /* movzx, movsx */
+                unsigned from = (op & 1) ? 2u : 1u;
+                if (!bf_modrm(c, n, &i, rex, &o) || !bf_get(e, &o, from, rex, &a)) return 0;
+                if (op >= 0xBE) a = bf_sext(a, from);
+                if (!bf_set_reg(e, o.reg, size, rex, a)) return 0;
+            } else if (op >= 0x90 && op <= 0x9F) {                              /* setcc */
+                int v;
+                if (!bf_modrm(c, n, &i, rex, &o) || !bf_cond(e, op, &v) || !bf_put(e, &o, 1, rex, (uint64_t)v)) return 0;
+            } else {
+                return 0;
+            }
+        } else if (op < 0x40 && (op & 7) < 4) {                                 /* alu r/m, r and r, r/m */
+            unsigned s = (op & 1) ? size : 1u;
+            int to_reg = (op & 2) != 0;
+            if (!bf_modrm(c, n, &i, rex, &o)) return 0;
+            if (to_reg) { a = bf_reg(e, o.reg, s, rex); if (!bf_get(e, &o, s, rex, &b)) return 0; }
+            else { if (!bf_get(e, &o, s, rex, &a)) return 0; b = bf_reg(e, o.reg, s, rex); }
+            r = bf_alu(e, op >> 3, a, b, s, &w);
+            if (w && (to_reg ? !bf_set_reg(e, o.reg, s, rex, r) : !bf_put(e, &o, s, rex, r))) return 0;
+        } else if (op < 0x40 && ((op & 7) == 4 || (op & 7) == 5)) {             /* alu al/eax, imm */
+            unsigned s = (op & 1) ? size : 1u;
+            if (!bf_imm(c, n, &i, s == 1 ? 1u : s == 2 ? 2u : 4u, &b)) return 0;
+            if (s == 8) b = bf_sext(b, 4);
+            r = bf_alu(e, op >> 3, bf_reg(e, 0, s, rex), b, s, &w);
+            if (w && !bf_set_reg(e, 0, s, rex, r)) return 0;
+        } else if (op == 0x80 || op == 0x81 || op == 0x83) {                    /* alu r/m, imm */
+            unsigned s = op == 0x80 ? 1u : size;
+            if (!bf_modrm(c, n, &i, rex, &o)) return 0;
+            if (op == 0x81) {
+                if (!bf_imm(c, n, &i, s == 2 ? 2u : 4u, &b)) return 0;
+                if (s == 8) b = bf_sext(b, 4);
+            } else {
+                if (!bf_imm(c, n, &i, 1, &b)) return 0;
+                if (op == 0x83) b = bf_sext(b, 1);
+            }
+            if (!bf_get(e, &o, s, rex, &a)) return 0;
+            r = bf_alu(e, o.reg & 7, a, b, s, &w);
+            if (w && !bf_put(e, &o, s, rex, r)) return 0;
+        } else if (op == 0x84 || op == 0x85) {                                  /* test */
+            unsigned s = op == 0x85 ? size : 1u;
+            if (!bf_modrm(c, n, &i, rex, &o) || !bf_get(e, &o, s, rex, &a)) return 0;
+            (void)bf_alu(e, 4, a, bf_reg(e, o.reg, s, rex), s, &w);
+        } else if (op >= 0x88 && op <= 0x8B) {                                  /* mov */
+            unsigned s = (op & 1) ? size : 1u;
+            if (!bf_modrm(c, n, &i, rex, &o)) return 0;
+            if (op & 2) { if (!bf_get(e, &o, s, rex, &a) || !bf_set_reg(e, o.reg, s, rex, a)) return 0; }
+            else if (!bf_put(e, &o, s, rex, bf_reg(e, o.reg, s, rex))) return 0;
+        } else if (op >= 0xB0 && op <= 0xBF) {                                  /* mov r, imm */
+            unsigned s = op < 0xB8 ? 1u : size;
+            if (!bf_imm(c, n, &i, s, &a)) return 0;
+            if (!bf_set_reg(e, (op & 7u) | ((rex & 1) ? 8u : 0u), s, rex, a)) return 0;
+        } else if (op == 0xC0 || op == 0xC1 || op == 0xD0 || op == 0xD1) {      /* shifts by a count or by one */
+            unsigned s = (op & 1) ? size : 1u, count = 1;
+            if (!bf_modrm(c, n, &i, rex, &o)) return 0;
+            if (op <= 0xC1) { if (i >= n) return 0; count = c[i++]; }
+            count &= s == 8 ? 63u : 31u;
+            if (!bf_get(e, &o, s, rex, &a) || !bf_shift(e, o.reg & 7, a, count, s, &r) || !bf_put(e, &o, s, rex, r)) return 0;
+        } else if (op == 0xF6 || op == 0xF7) {                                  /* test imm, not, neg */
+            unsigned s = op == 0xF6 ? 1u : size;
+            if (!bf_modrm(c, n, &i, rex, &o) || !bf_get(e, &o, s, rex, &a)) return 0;
+            switch (o.reg & 7) {
+            case 0:
+                if (!bf_imm(c, n, &i, s == 1 ? 1u : s == 2 ? 2u : 4u, &b)) return 0;
+                if (s == 8) b = bf_sext(b, 4);
+                (void)bf_alu(e, 4, a, b, s, &w);
+                break;
+            case 2:
+                if (!bf_put(e, &o, s, rex, ~a)) return 0;
+                break;
+            case 3:
+                r = (0 - a) & bf_mask(s);
+                e->cf = (a & bf_mask(s)) != 0;
+                e->zf = r == 0;
+                if (!bf_put(e, &o, s, rex, r)) return 0;
+                break;
+            default:
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static int bf_call(const uint8_t *code, size_t n, uint8_t background, const uint32_t *pre_at, const uint8_t *pre_v,
+                   int npre, uint64_t value, bf_emu *e)
+{
+    memset(e, 0, sizeof *e);
+    e->background = background;
+    if (npre > 8) return 0;
+    if (npre) { memcpy(e->pre_at, pre_at, (size_t)npre * sizeof *pre_at); memcpy(e->pre_v, pre_v, (size_t)npre); }
+    e->npre = npre;
+    e->r[2] = value;                       /* edx: the setter's value */
+    return bf_run(e, code, n);
+}
+
+int sh_rf_bits_decode(const uint8_t *getter, size_t getter_len, const uint8_t *setter, size_t setter_len,
+                      uint32_t width, uint32_t result_bytes, sh_rf_bits *out)
+{
+    bf_emu e;
+    uint32_t lo, unit, at[8];
+    uint64_t m, field, top, got, values[40];
+    uint8_t v[8];
+    int b, first = -1, last = -1, is_signed = 0, nv = 0, bg, k;
+    if (!getter || !setter || !out || width < 1 || width > 32 ||
+        (result_bytes != 1 && result_bytes != 2 && result_bytes != 4 && result_bytes != 8)) return 0;
+    memset(out, 0, sizeof *out);
+    m = bf_mask(result_bytes);
+    /* the getter: which unit it reads, which of its bits change the result, and how */
+    if (!bf_call(getter, getter_len, 0, NULL, NULL, 0, 0, &e) || !e.reads || e.nw || (e.r[0] & m)) return 0;
+    lo = e.read_lo;
+    unit = e.read_hi - e.read_lo + 1;
+    if (unit != 1 && unit != 2 && unit != 4 && unit != 8) return 0;
+    for (b = 0; b < (int)(8 * unit); b++) {
+        at[0] = lo + (uint32_t)b / 8;
+        v[0] = (uint8_t)(1u << (b % 8));
+        if (!bf_call(getter, getter_len, 0, at, v, 1, 0, &e) || e.nw || e.read_lo != lo || e.read_hi != lo + unit - 1)
+            return 0;
+        got = e.r[0] & m;
+        if (!got) continue;
+        if (first >= 0 && b != last + 1) return 0;          /* the field's bits are one run */
+        if (first < 0) first = b;
+        last = b;
+        k = b - first;
+        top = (uint64_t)1 << k;
+        if (got == top) continue;
+        if ((uint32_t)k + 1 == width && got == ((0 - top) & m)) { is_signed = 1; continue; }
+        return 0;
+    }
+    if (first < 0 || (uint32_t)(last - first + 1) != width) return 0;
+    field = (((uint64_t)1 << width) - 1) << first;
+    for (k = 0; k < (int)unit; k++) { at[k] = lo + (uint32_t)k; v[k] = (uint8_t)(field >> (8 * k)); }
+    if (!bf_call(getter, getter_len, 0, at, v, (int)unit, 0, &e) ||
+        (e.r[0] & m) != (is_signed ? m : (((uint64_t)1 << width) - 1))) return 0;
+    /* the setter: what it leaves in the object for each value, over an object of zeros and one of ones */
+    values[nv++] = 0;
+    values[nv++] = ((uint64_t)1 << width) - 1;
+    for (k = 0; k < (int)width; k++) values[nv++] = (uint64_t)1 << k;
+    for (bg = 0; bg < 2; bg++) {
+        uint8_t fill = bg ? 0xFF : 0x00;
+        int j;
+        for (j = 0; j < nv; j++) {
+            uint64_t want = bf_mask(unit) & (bg ? ~(uint64_t)0 : 0), have = 0;
+            int wi;
+            want = (want & ~field) | ((values[j] << first) & field);
+            if (!bf_call(setter, setter_len, fill, NULL, NULL, 0, values[j], &e)) return 0;
+            for (k = 0; k < (int)unit; k++) have |= (uint64_t)bf_byte(&e, lo + (uint32_t)k) << (8 * k);
+            if (have != want) return 0;
+            for (wi = 0; wi < e.nw; wi++)                     /* nothing outside the unit changes */
+                if ((e.w_at[wi] < lo || e.w_at[wi] >= lo + unit) && e.w_v[wi] != fill) return 0;
+        }
+    }
+    out->at = lo;
+    out->unit = (uint8_t)unit;
+    out->shift = (uint8_t)first;
+    out->width = (uint8_t)width;
+    out->is_signed = (uint8_t)is_signed;
+    return 1;
+}
+
+long long sh_rf_bits_value(const sh_rf_loc *loc, uint64_t unit)
+{
+    uint64_t v;
+    if (!loc->bit_width || loc->bit_width > 32) return 0;
+    v = (unit >> loc->bit_shift) & (((uint64_t)1 << loc->bit_width) - 1);
+    if (loc->kind == SH_RF_INT && ((v >> (loc->bit_width - 1)) & 1)) return (long long)v - ((long long)1 << loc->bit_width);
+    return (long long)v;
+}
+
+uint64_t sh_rf_bits_with(const sh_rf_loc *loc, uint64_t unit, long long value)
+{
+    uint64_t m;
+    if (!loc->bit_width || loc->bit_width > 32) return unit;
+    m = (((uint64_t)1 << loc->bit_width) - 1) << loc->bit_shift;
+    return (unit & ~m) | (((uint64_t)value << loc->bit_shift) & m);
+}
+
+int sh_rf_bits_fits(const sh_rf_loc *loc, long long value)
+{
+    long long span;
+    if (!loc->bit_width || loc->bit_width > 32) return 0;
+    span = (long long)1 << loc->bit_width;
+    if (loc->kind == SH_RF_INT) return value >= -(span / 2) && value < span / 2;
+    return value >= 0 && value < span;
+}
+
+/* An accessor's bytes: as many as can be read of the first 64 (a body is a few dozen bytes and ends in ret). */
+static size_t bf_code(const sh_rf_host *h, const void *at, uint8_t *buf, size_t cap)
+{
+    size_t n;
+    for (n = cap; n >= 16; n /= 2)
+        if (h->read(h->ctx, at, buf, n)) return n;
+    return 0;
+}
+
+int sh_rf_field_place(const sh_rf_host *h, const uint8_t *object, const sh_rf_field *f, sh_rf_loc *out, char *err,
+                      size_t err_cap)
+{
+    const prim *p;
+    uint8_t get[64], set[64];
+    size_t ng, ns;
+    sh_rf_bits bits;
+    uint32_t width;
+    memset(out, 0, sizeof *out);
+    if ((int32_t)f->size >= 0) {
+        if (sh_rf_classify(h, f->type, f->ops, f->size, object + f->offset, out)) return 1;
+        set_err(err, err_cap, "there was not enough memory");
+        return 0;
+    }
+    width = (uint32_t)(-(int32_t)f->size);
+    p = f->type ? prim_of(f->type) : NULL;
+    if (!p || p->kind == SH_RF_FLOAT || p->kind == SH_RF_DOUBLE || (f->ops && f->ops[0]) || f->offset || !f->getter ||
+        !f->setter || !h->read || !(ng = bf_code(h, f->getter, get, sizeof get)) ||
+        !(ns = bf_code(h, f->setter, set, sizeof set)) ||
+        !sh_rf_bits_decode(get, ng, set, ns, width, p->size, &bits) || (p->kind == SH_RF_BOOL && width != 1)) {
+        set_err(err, err_cap, "%s is a bit field whose place the game's own accessors do not show, so it is neither "
+                "read nor written", f->name ? f->name : "the field");
+        return 0;
+    }
+    out->kind = p->kind == SH_RF_BOOL ? SH_RF_BOOL : bits.is_signed ? SH_RF_INT : SH_RF_UINT;
+    out->addr = object + bits.at;
+    out->size = bits.unit;
+    out->bit_shift = bits.shift;
+    out->bit_width = bits.width;
+    out->type = dup_n(f->type, strlen(f->type));
+    if (!out->type) { set_err(err, err_cap, "there was not enough memory"); return 0; }
+    return 1;
+}
+
 int sh_rf_find_field(const sh_rf_host *h, const char *cls, const char *name, sh_rf_field *out)
 {
     int pass;
@@ -219,7 +672,7 @@ int sh_rf_find_field(const sh_rf_host *h, const char *cls, const char *name, sh_
             uint32_t i;
             sh_rf_field f;
             const char *super;
-            for (i = 0; h->class_field(h->ctx, c, i, &f); i++) {
+            for (i = 0; memset(&f, 0, sizeof f), h->class_field(h->ctx, c, i, &f); i++) {
                 if (!f.name) continue;
                 if (pass ? !_stricmp(f.name, name) : !strcmp(f.name, name)) { *out = f; return 1; }
             }
@@ -383,10 +836,7 @@ int sh_rf_resolve_anchored(const sh_rf_host *h, const void *object, const char *
                 set_err(err, err_cap, "%s has no field named %s", cur.type, name);
                 goto done;
             }
-            if (!sh_rf_classify(h, f.type, f.ops, f.size, cur.addr + f.offset, &next)) {
-                set_err(err, err_cap, "there was not enough memory");
-                goto done;
-            }
+            if (!sh_rf_field_place(h, cur.addr, &f, &next, err, err_cap)) goto done;
             sh_rf_loc_free(&cur);
             cur = next;
         }

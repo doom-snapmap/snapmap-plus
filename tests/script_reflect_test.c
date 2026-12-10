@@ -87,6 +87,22 @@ int main(void)
     CHECK(at(&d, "idPlaceableSnapAIEncounter", "tiny", &loc, err) && loc.kind == SH_RF_INT && loc.size == 2);
     sh_rf_loc_free(&loc);
 
+    /* bit fields: placed from their accessors, never at their records' offset 0 (the object's first bytes) */
+    d.bits[0] = 0x04; d.bits[1] = 0xF0;
+    CHECK(at(&d, "idPlaceableSnapAIEncounter", "noClip", &loc, err) && loc.kind == SH_RF_BOOL && loc.size == 1 &&
+          loc.addr == &d.bits[0] && loc.bit_shift == 2 && loc.bit_width == 1 && sh_rf_bits_value(&loc, d.bits[0]) == 1);
+    sh_rf_loc_free(&loc);
+    CHECK(at(&d, "idPlaceableSnapAIEncounter", "godMode", &loc, err) && loc.kind == SH_RF_BOOL && loc.addr == &d.bits[1] &&
+          loc.bit_shift == 4 && sh_rf_bits_value(&loc, d.bits[1]) == 1 && sh_rf_bits_with(&loc, d.bits[1], 0) == 0xE0);
+    sh_rf_loc_free(&loc);
+    CHECK(at(&d, "idPlaceableSnapAIEncounter", "rank", &loc, err) && loc.kind == SH_RF_INT && loc.addr == &d.bits[1] &&
+          loc.bit_shift == 5 && loc.bit_width == 3 && sh_rf_bits_value(&loc, d.bits[1]) == -1 && !strcmp(loc.type, "int"));
+    sh_rf_loc_free(&loc);
+    CHECK(!at(&d, "idPlaceableSnapAIEncounter", "crossed", &loc, err) &&
+          strstr(err, "crossed is a bit field whose place the game's own accessors do not show") != NULL);
+    CHECK(!at(&d, "idPlaceableSnapAIEncounter", "broken", &loc, err) && strstr(err, "broken is a bit field") != NULL);
+    d.bits[0] = d.bits[1] = 0;
+
     /* lists: of structs, of text, of pointers; counts and elements */
     CHECK(at(&d, "idPlaceableSnapAIEncounter", "inventory", &loc, err) && loc.kind == SH_RF_LIST && !strcmp(loc.type, "weapon_t") &&
           loc.size == sizeof(weapon) && sh_rf_count(&H, &loc) == 2);
