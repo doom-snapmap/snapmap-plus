@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "archive_index.h"
+#include "decl_tree.h"
 #include "asset_inspect.h"
 #include "asset_export.h"
 #include "asset_stage_model.h"
@@ -1394,7 +1396,7 @@ typedef struct clip { char name[MS_NAME]; char anim[MS_NAME]; } clip;
 typedef struct tag_def { char name[96]; char parent[64]; char prop[MS_NAME]; float trans[3], rot[4]; } tag_def;
 typedef struct md6def {
     char mesh[MS_NAME];
-    char inherit[MS_NAME];
+    char inherit[MS_NAME], clip_parent[MS_NAME];
     clip *clips; unsigned nclips;
     tag_def *tags; unsigned ntags;
     hidden_names hidden;
@@ -1597,6 +1599,94 @@ static void skeleton_clip_root(const char *skeleton, char *out, size_t cap)
     if (slash) slash[1] = 0; else out[0] = 0;
 }
 
+/* An animWeb declares its models in props/modelInfos as ordered model/skin pairs.
+ * Only the bindings are cached. Clip lists read the selected webs on demand. */
+typedef struct web_binding { char model[MS_NAME], web[MS_NAME]; int slot; } web_binding;
+typedef struct web_bindings { web_binding *rows; unsigned count, cap; } web_bindings;
+static SRWLOCK web_lock = SRWLOCK_INIT;
+static web_bindings web_index;
+static uint32_t web_generation;
+
+static int web_models(lx *l)
+{
+    int depth = 0, props = 0;
+    tk prev = {0};
+    for (;;) {
+        tk t = lx_next(l);
+        if (t.k == TK_END) return 0;
+        if (t.k == TK_OPEN) {
+            if (depth == 1) props = tk_is(&prev, "props");
+            if (depth == 2 && props && tk_is(&prev, "modelInfos")) return 1;
+            depth++;
+        } else if (t.k == TK_CLOSE) depth--;
+        if (t.k != TK_PUNCT) prev = t;
+    }
+}
+
+static int web_bind(web_bindings *list, const web_binding *row)
+{
+    if (!list->cap) {
+        list->rows = malloc(4 * sizeof *row);
+        if (!list->rows) return 0;
+        list->cap = 4;
+    }
+    if (!grow((void **)&list->rows, &list->cap, list->count + 1, sizeof *row, UINT_MAX)) return 0;
+    list->rows[list->count++] = *row;
+    return 1;
+}
+
+static int index_web_models(void)
+{
+    char *names = sh_imgpreview_list(SH_ASSET_ANIMATION);
+    if (!names) return 0;
+    web_bindings next = {0};
+    int ok = 1;
+    for (char *name = names; *name && ok;) {
+        char *end = strchr(name, '\n');
+        if (end) *end = 0;
+        sh_imgpreview_record rec;
+        char *txt = NULL; size_t len = 0;
+        if (!ends_with(name, ".md6anim") && sh_imgpreview_lookup(SH_ASSET_ANIMATION, name, &rec) &&
+            strcmp(rec.type, "animWeb") == 0 && read_text(SH_ASSET_ANIMATION, name, &txt, &len, NULL)) {
+            lx l = {txt, len, 0};
+            if (web_models(&l)) {
+                for (int i = 0;; i++) {
+                    tk model = lx_next(&l), skin = lx_next(&l);
+                    if (model.k != TK_STR || skin.k != TK_STR) break;
+                    web_binding row = {0};
+                    tk_copy(&model, row.model, sizeof row.model);
+                    strncpy_s(row.web, sizeof row.web, name, _TRUNCATE);
+                    row.slot = i;
+                    if (!(ok = web_bind(&next, &row))) break;
+                }
+            }
+            free(txt);
+        }
+        if (!end) break;
+        name = end + 1;
+    }
+    sh_iface_text_free(names);
+    if (!ok) { free(next.rows); return 0; }
+    free(web_index.rows);
+    web_index = next;
+    web_generation = sh_archive_generation();
+    return 1;
+}
+
+static int model_webs(const char *model, const char *parent, web_bindings *matches)
+{
+    AcquireSRWLockExclusive(&web_lock);
+    int ok = (web_generation && web_generation == sh_archive_generation()) || index_web_models();
+    for (int pass = 0; ok && pass < 2 && !matches->count; pass++) {
+        const char *wanted = pass ? parent : model;
+        if (!*wanted) continue;
+        for (unsigned i = 0; ok && i < web_index.count; i++)
+            if (sh_path_eq(wanted, web_index.rows[i].model)) ok = web_bind(matches, &web_index.rows[i]);
+    }
+    ReleaseSRWLockExclusive(&web_lock);
+    return ok;
+}
+
 /* The animWeb an md6Def plays under, by the naming the game uses (zion/<path>/base/<n>.md6 is driven by
  * zion/<path>): the md6Def's stem and up to three parent folders, the first that is an indexed animWeb. */
 static int find_animweb(const char *md6, char *out, size_t cap)
@@ -1660,7 +1750,7 @@ static void target_free(target *t) { md6def_free(&t->def); }
  * the child declares none of its own (the sync-entity and variant md6Defs are written this way). */
 static void md6def_inherit(md6def *d, int depth)
 {
-    if (d->mesh[0] || !d->inherit[0] || depth > 4) return;
+    if (!d->inherit[0] || depth > 4) return;
     char *txt = NULL; size_t len = 0;
     md6def p;
     if (!read_text(SH_ASSET_MODEL, d->inherit, &txt, &len, NULL)) return;
@@ -1668,7 +1758,8 @@ static void md6def_inherit(md6def *d, int depth)
     free(txt);
     if (!ok) { md6def_free(&p); return; }
     md6def_inherit(&p, depth + 1);
-    strncpy_s(d->mesh, sizeof d->mesh, p.mesh, _TRUNCATE);
+    if (!d->mesh[0]) strncpy_s(d->mesh, sizeof d->mesh, p.mesh, _TRUNCATE);
+    if (!d->nclips) strncpy_s(d->clip_parent, sizeof d->clip_parent, p.clip_parent[0] ? p.clip_parent : d->inherit, _TRUNCATE);
     if (!d->nclips) { clip *c = d->clips; d->clips = p.clips; d->nclips = p.nclips; p.clips = c; p.nclips = 0; }
     if (!d->ntags) { tag_def *g = d->tags; d->tags = p.tags; d->ntags = p.ntags; p.tags = g; p.ntags = 0; }
     if (!d->hidden.n) d->hidden = p.hidden;
@@ -1763,10 +1854,9 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
             char md6[MS_NAME] = "";
             lx l = { txt, len, 0 };
             if (strcmp(t->type, "articulatedFigure") == 0) decl_field(txt, len, "model", md6, sizeof md6);
-            else for (;;) {
-                tk k = lx_next(&l);
-                if (k.k == TK_END) break;
-                if (k.k == TK_STR && k.n > 4 && _strnicmp(k.s + k.n - 4, ".md6", 4) == 0) { tk_copy(&k, md6, sizeof md6); break; }
+            else if (web_models(&l)) {
+                tk model = lx_next(&l);
+                if (model.k == TK_STR) tk_copy(&model, md6, sizeof md6);
             }
             if (strcmp(t->type, "animWeb") == 0) strncpy_s(t->animweb, sizeof t->animweb, name, _TRUNCATE);
             if (md6[0]) load_md6def(t, md6);
@@ -2173,12 +2263,150 @@ done:
     return ok;
 }
 
+/* The web's nodes own declaration paths. A tree in a multi-model web owns only
+ * the animations for its modelIndex. Edges and the global states list do not play clips. */
+typedef struct state_path { char *name; struct state_path *next; } state_path;
+typedef struct web_clips {
+    clip *clips;
+    state_path **paths;
+    unsigned count, cap;
+    int slot, failed;
+} web_clips;
+
+static int web_key(const sh_dt_node *n, const char *key)
+{
+    return n->key_n == strlen(key) && _strnicmp(n->key, key, n->key_n) == 0;
+}
+
+static tk web_token(const char *s, size_t len)
+{
+    lx l = {s, len, 0};
+    return lx_next(&l);
+}
+
+static void web_add_path(web_clips *w, tk anim, const char *path)
+{
+    if (!anim.n || anim.n >= MS_NAME || w->failed) return;
+    char name[MS_NAME];
+    tk_copy(&anim, name, sizeof name);
+    unsigned i = 0;
+    while (i < w->count && !sh_path_eq(name, w->clips[i].anim) && !sh_path_eq(name, w->clips[i].name)) i++;
+    if (i == w->count) {
+        if (!ends_with(name, ".md6anim") || !sh_imgpreview_has(SH_ASSET_ANIMATION, name)) return;
+        if (!grow((void **)&w->clips, &w->cap, i + 1, sizeof(clip), UINT_MAX)) { w->failed = 1; return; }
+        state_path **paths = realloc(w->paths, (i + 1u) * sizeof *paths);
+        if (!paths) { w->failed = 1; return; }
+        w->paths = paths;
+        paths[i] = NULL;
+        strcpy_s(w->clips[i].anim, MS_NAME, name);
+        strcpy_s(w->clips[i].name, MS_NAME, name);
+        w->count++;
+    }
+    state_path **at = &w->paths[i];
+    while (*at && !sh_path_eq((*at)->name, path)) at = &(*at)->next;
+    if (*at) return;
+    *at = calloc(1, sizeof **at);
+    if (!*at || !((*at)->name = sh_text(path))) w->failed = 1;
+}
+
+static void web_node_clips(web_clips *w, sh_dt_node *node, const char *path)
+{
+    sh_dt_node *trees = sh_dt_child(node, "blendTrees");
+    for (int i = 0; trees && i < trees->nkids; i++) {
+        sh_dt_node *tree = trees->kids[i];
+        if (!web_key(tree, "tree")) continue;
+        sh_dt_node *slot = sh_dt_child(tree, "modelIndex");
+        if ((slot && (!slot->val || !slot->val_n)) || (slot ? atoi(slot->val) : 0) != w->slot) continue;
+        sh_dt_node *anims = sh_dt_child(tree, "anims");
+        for (int j = 0; anims && j < anims->nkids; j++) {
+            sh_dt_node *alias = anims->kids[j];
+            sh_dt_node *name = web_key(alias, "alias") ? sh_dt_child(alias, "name") : NULL;
+            if (name && name->val) web_add_path(w, web_token(name->val, name->val_n), path);
+        }
+    }
+}
+
+static void web_nodes(web_clips *w, sh_dt_node *group, const char *prefix)
+{
+    for (int i = 0; group && !w->failed && i < group->nkids; i++) {
+        sh_dt_node *n = group->kids[i];
+        if (web_key(n, "subWebs")) { web_nodes(w, n, prefix); continue; }
+        int sub = web_key(n, "subWeb");
+        if (!n->block || !n->name || (!sub && !web_key(n, "node"))) continue;
+        tk label = web_token(n->name, n->name_n);
+        char *path = sh_textf("%s/%.*s", prefix, (int)label.n, label.s);
+        if (!path) { w->failed = 1; return; }
+        if (sub) web_nodes(w, n, path);
+        else web_node_clips(w, n, path);
+        free(path);
+    }
+}
+
+static int read_web_paths(web_clips *w, int kind, const char *name, int slot)
+{
+    char *txt = NULL; size_t len = 0;
+    if (!read_text(kind, name, &txt, &len, NULL)) return 0;
+    while (len && !txt[len - 1]) len--;
+    sh_dt *tree = sh_dt_parse(txt, len, NULL, 0);
+    free(txt);
+    if (!tree) return 0;
+    w->slot = slot;
+    web_nodes(w, sh_dt_child(sh_dt_root(tree), "subWebs"), "");
+    sh_dt_free(tree);
+    return !w->failed;
+}
+
+static void emit_state_paths(sh_text_buf *out, state_path *path)
+{
+    if (!path) return;
+    j_key(out, "paths"); sh_text_append(out, "[", 1);
+    for (; path; path = path->next) {
+        sh_asset_json_string(out, path->name);
+        if (path->next) sh_text_append(out, ",", 1);
+    }
+    sh_text_append(out, "]", 1);
+}
+
+static void emit_clip(sh_text_buf *out, unsigned *listed, const char *name, const char *anim, state_path *paths)
+{
+    if ((*listed)++) sh_text_append(out, ",", 1);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, name);
+    j_str(out, "anim", anim);
+    emit_state_paths(out, paths);
+    sh_text_append(out, "}", 1);
+}
+
 /* The clips and skins that fit the selection. */
 static int model_anims(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     target t;
     skins sk;
     if (!resolve(req, &t, why, why_cap)) return 0;
+    web_clips w = {0};
+    w.clips = t.def.clips;
+    w.cap = w.count = t.def.nclips;
+    t.def.clips = NULL;
+    w.paths = calloc(w.count ? w.count : 1, sizeof *w.paths);
+    int ok = w.paths != NULL;
+    web_bindings matches = {0};
+    if (ok && strcmp(t.type, "animWeb") == 0) {
+        ok = read_web_paths(&w, req->kind, t.animweb, 0);
+    } else if (ok && t.have_def) {
+        t.animweb[0] = 0;
+        model_webs(t.md6, t.def.clip_parent, &matches);
+        for (unsigned i = 0; !w.failed && i < matches.count; i++) {
+            web_binding *row = &matches.rows[i];
+            if (read_web_paths(&w, SH_ASSET_ANIMATION, row->web, row->slot) && !t.animweb[0])
+                strncpy_s(t.animweb, sizeof t.animweb, row->web, _TRUNCATE);
+        }
+        ok = !w.failed;
+    }
+    free(matches.rows);
+    if (!ok) {
+        sh_asset_fail(why, why_cap, "The animation web's clip paths could not be read.");
+        goto free_clips;
+    }
     load_skins(t.skins, &sk);
     sh_text_append(out, "{", 1);
     sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, t.rec.name);
@@ -2188,16 +2416,10 @@ static int model_anims(const sh_asset_request *req, sh_text_buf *out, char *why,
     if (t.skins[0]) j_str(out, "skins", t.skins);
     j_key(out, "clips"); sh_text_append(out, "[", 1);
     unsigned listed = 0, missing = 0;
-#define CLIP(NAME, ANIM) do { if (listed) sh_text_append(out, ",", 1); sh_text_append(out, "{", 1); \
-        sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, NAME); j_str(out, "anim", ANIM); \
-        sh_text_append(out, "}", 1); listed++; } while (0)
-    if (t.clip[0]) CLIP(t.clip, t.clip);
-    if (t.have_def) {
-        for (unsigned i = 0; i < t.def.nclips && listed < MS_MAX_CLIPS; ++i) {
-            if (t.clip[0] && _stricmp(t.def.clips[i].anim, t.clip) == 0) continue;
-            if (!sh_imgpreview_has(SH_ASSET_ANIMATION, t.def.clips[i].anim)) { missing++; continue; }
-            CLIP(t.def.clips[i].name, t.def.clips[i].anim);
-        }
+    if (t.clip[0]) emit_clip(out, &listed, t.clip, t.clip, NULL);
+    for (unsigned i = 0; i < w.count; ++i) {
+        if (!sh_imgpreview_has(SH_ASSET_ANIMATION, w.clips[i].anim)) { missing++; continue; }
+        emit_clip(out, &listed, w.clips[i].name, w.clips[i].anim, w.paths[i]);
     }
     /* Without an md6Def's alias list (a skeleton or a lone clip), every clip filed under the rig's folder. */
     if (!t.have_def && t.skeleton[0]) {
@@ -2210,22 +2432,27 @@ static int model_anims(const sh_asset_request *req, sh_text_buf *out, char *why,
                 char *end = strchr(line, '\n');
                 if (end) *end = 0;
                 if (_strnicmp(line, root, rl) == 0 && ends_with(line, ".md6anim") && !(t.clip[0] && _stricmp(line, t.clip) == 0))
-                    CLIP(line + rl, line);
+                    emit_clip(out, &listed, line + rl, line, NULL);
                 if (!end) break;
                 line = end + 1;
             }
             sh_iface_text_free(list);
         }
     }
-#undef CLIP
     sh_text_append(out, "]", 1);
     j_int(out, "clipCount", listed);
     if (missing) j_int(out, "missingClips", missing);
     if (sk.nv) emit_variants(out, &sk, 0);
     sh_text_append(out, "}", 1);
     skins_free(&sk);
+free_clips:
+    for (unsigned i = 0; w.paths && i < w.count; i++) {
+        state_path *path = w.paths[i];
+        while (path) { state_path *next = path->next; free(path->name); free(path); path = next; }
+    }
+    free(w.paths); free(w.clips);
     target_free(&t);
-    return 1;
+    return ok;
 }
 
 /* Joint world transforms (3x4 row-major f32 per joint per frame) on the model's skeleton. A clip filed under

@@ -6673,6 +6673,8 @@ with blend shapes and collision polygons, and share those decoders with `asset_e
 (`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) to write raw bytes, PNGs, PBR channel
 sets, textured/animated glTF 2.0 `.glb`, `.obj` + `.mtl`, PCM16 `.wav`, and UTF-8 `.decl`
 files to a user-chosen destination (`dialogs.asset_export`).
+The model stage indexes animation webs by their declared model slots on the first clip-list request.
+Mesh previews can load independently. State paths label each choice and are available to copy. Pose requests use the clip file.
 
 ## Editor selection boxes
 

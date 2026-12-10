@@ -216,11 +216,15 @@ assert.equal(ctx.mdl.textures['models/test/skinmat'].state, 'ok');
 
 /* Clips arrive: the transport shows, idle plays first, and frames are fetched in a chunk. */
 answer(anims[0], {name: 'zion/test/rig.md6', clips: [{name: 'walk', anim: 'md6/test/motion/walk.md6anim'},
-  {name: 'idle', anim: 'md6/test/motion/idle.md6anim'}], clipCount: 2});
+  {name: 'idle', anim: 'md6/test/motion/idle.md6anim', paths: ['/base/rest', '/upper/head/rest']},
+  {anim: 'md6/test/motion/orphan.md6anim'}], clipCount: 3});
 assert.equal(transport.hidden, false);
 assert.equal(tb('tpose').hidden, false);
 const clipSel = tr('clip');
-assert.equal(clipSel.options.length, 2);
+assert.equal(clipSel.options.length, 4);
+assert.deepEqual(Array.from(clipSel.options, o => o.textContent), ['walk', '/base/rest', '/upper/head/rest', 'orphan']);
+tr('copyClip').click();
+assert.equal(copied.pop(), '/base/rest');
 assert(clipSel.className.includes('combo') && clipSel.className.includes('combo-up'), 'clip picker is an upward tokenized combo');
 assert.equal(transport.all(e => e.tagName === 'SELECT').length, 0, 'transport uses tokenized combos, not raw selects');
 assert.equal(clipSel.value, '1', 'idle is chosen first');
@@ -264,6 +268,14 @@ tr('loop').click();
 assert.equal(tr('loop').getAttribute('aria-pressed'), 'false');
 tr('loop').click();
 
+/* Two state paths share one playable file. */
+clipSel.value = '2'; clipSel.fire('change');
+tr('copyClip').click();
+assert.equal(copied.pop(), '/upper/head/rest');
+let sharedPose = requests('pose').pop();
+assert.equal(JSON.parse(sharedPose.args).anim, 'md6/test/motion/idle.md6anim');
+answer(sharedPose, poseReply('md6/test/motion/idle.md6anim', 0, 3));
+
 /* Flip to the other clip. */
 clipSel.value = '0'; clipSel.fire('change');
 pose = requests('pose');
@@ -271,6 +283,8 @@ assert.equal(pose.length, 1);
 assert.equal(JSON.parse(pose[0].args).anim, 'md6/test/motion/walk.md6anim');
 answer(pose[0], poseReply('md6/test/motion/walk.md6anim', 0, 3));
 assert.equal(S.clipIndex, 0);
+tr('copyClip').click();
+assert.equal(copied.pop(), 'walk');
 
 /* T-Pose: the bind pose, playback stops. */
 tb('tpose').click();
@@ -605,6 +619,14 @@ answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'anim', surfaces
 assert(/Blend shapes/.test(insp.textContent) && /Additive/.test(insp.textContent) &&
   /Root motion/.test(insp.textContent) && /User channels/.test(insp.textContent));
 assert.equal(Object.keys(ctx.mdl.textures).length, 32, 'MAX_TEXTURES allows 32+ VMTR patch materials');
+
+/* The selected web can identify a mesh before its state declarations fail to parse. */
+drain();
+wb.show({type: 'animation', path: 'unrelated/broken', kind: 42, assetKind: 0x12a, source: 'snapmap'});
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'animWeb'}));
+answer(requests('anims')[0], null, "The animation web's clip paths could not be read.");
+assert.equal(ctx.mdl.ui.msg.hidden, false);
+assert.match(ctx.mdl.ui.msg.textContent, /clip paths could not be read/);
 
 wb.unmount();
 

@@ -713,6 +713,7 @@
   function selectClip(S, i, play) {
     if (i < 0 || i >= S.clips.length) return;
     S.clipIndex = i; S.clipGen++; S.chunks = {}; S.chunkPending = {}; S.anim = null; S.clipReady = false;
+    if (S.ui.clip) S.ui.clip.setTitle(S.clips[i].label);
     S.time = 0; S.frame = 0; S.animError = '';
     S.playing = !!play;
     if (S.view.tpose) { S.view.tpose = false; setPressed(S.ui.t_tpose, false); }
@@ -1134,6 +1135,11 @@
       attrs: {'data-ab-model': 'clip'}, options: [], value: String(S.clipIndex),
       onChange: function (v) { selectClip(S, +v, S.playing || !S.clipReady); }
     });
+    ui.copyClip = h('button', {type: 'button', cls: 'btn tl-tool', 'data-ab-model': 'copyClip',
+      text: 'Copy path', title: 'Copy the selected animation path', onclick: function () {
+        var clip = S.clips[S.clipIndex];
+        if (clip) S.ctx.copy(clip.label);
+      }});
     ui.scrub = h('input', {type: 'range', cls: 'ab-model-scrub', 'data-ab-model': 'scrub', min: '0', max: '0', step: '1', value: '0',
       'aria-label': 'Frame', title: 'Scrub through the frames',
       oninput: function () {
@@ -1155,12 +1161,13 @@
       title: 'Hold the root in place so a run or leap stays in view', text: 'In place',
       onclick: function () { S.inPlace = !S.inPlace; savePref(S.ctx, 'model.inPlace', S.inPlace); setPressed(ui.inPlace, S.inPlace); applyPose(S); }});
     ui.readout = h('span', {cls: 'ab-model-readout', 'data-ab-model': 'readout', 'aria-live': 'off'});
-    [ui.play, ui.loop, ui.clip, ui.scrub, ui.speed, ui.inPlace, ui.readout].forEach(function (e) { host.appendChild(e); });
+    host.appendChild(h('div', {cls: 'ab-model-choice'}, [ui.clip, ui.copyClip]));
+    host.appendChild(h('div', {cls: 'ab-model-controls'}, [ui.play, ui.loop, ui.scrub, ui.speed, ui.inPlace, ui.readout]));
   }
   function fillClips(S) {
     var sel = S.ui.clip;
     if (!sel || !sel.setOptions) return;
-    sel.setOptions(S.clips.map(function (c, i) { return {value: String(i), label: c.name || c.anim, title: c.anim}; }));
+    sel.setOptions(S.clips.map(function (c, i) { return {value: String(i), label: c.label, title: c.label + "\n" + c.anim}; }));
     sel.value = String(S.clipIndex);
   }
   function syncTransport(S) {
@@ -1248,9 +1255,23 @@
     S.ctx.refreshInspector();
   }
   function onAnims(S, res) {
-    if (!res.ok) return;
+    if (!res.ok) {
+      showMessage(S, 'Animation clips unavailable', res.error || 'The animation clips could not be read.');
+      return;
+    }
     var d = res.data || {};
-    S.clips = (d.clips || []).filter(function (c) { return c && c.anim; });
+    if (d.animWeb && d.animWeb !== S.ctx.path && Array.isArray(S.data.related) &&
+        !S.data.related.some(function (r) { return r.type === 'animation' && r.path === d.animWeb; })) {
+      S.data.related.push({type: 'animation', path: d.animWeb, label: 'Animation web'});
+    }
+    var clips = (d.clips || []).filter(function (c) { return c && c.anim; });
+    S.clipCount = clips.length;
+    S.clips = clips.flatMap(function (c) {
+      var alias = c.name && !/\.md6anim$/i.test(c.name) ? c.name : c.anim.split('/').pop().replace(/\.md6anim$/i, '');
+      return (c.paths && c.paths.length ? c.paths : [alias]).map(function (label) {
+        return {name: c.name, anim: c.anim, label: label};
+      });
+    });
     S.missingClips = d.missingClips | 0;
     if (!S.variants.length && Array.isArray(d.variants)) S.variants = d.variants;
     if (!S.rig || !S.clips.length) { syncToolbar(S); S.ctx.refreshInspector(); return; }
@@ -1309,7 +1330,7 @@
     if (d.format === 'dmodel' && (d.pieceCount || (S.collision && S.mesh)))
       rows.push(stat('Pieces', String(d.pieceCount || S.collision.areas)));
     else if (S.collisionPath) rows.push(stat('Collision', leaf(S.collisionPath), true));
-    if (S.clips.length) rows.push(stat('Clips', thousands(S.clips.length) + (S.missingClips ? ' (' + S.missingClips + ' not in the game files)' : '')));
+    if (S.clips.length) rows.push(stat('Clips', thousands(S.clipCount) + (S.missingClips ? ' (' + S.missingClips + ' not in the game files)' : '')));
     if (d.anim) {
       rows.push(stat('Frames', thousands(d.anim.frames) + ' at ' + d.anim.fps + ' fps'));
       rows.push(stat('Length', num(d.anim.duration) + ' s'));

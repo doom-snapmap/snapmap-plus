@@ -317,7 +317,12 @@
   .ab-transport .ab-model-play, .ab-transport .ab-model-loop { width: 24px; height: 24px; padding: 0; flex: none; }
   .ab-transport .ab-model-play .ui-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
   .ab-transport .ab-model-loop .ui-icon { width: 13px; height: 13px; }
-  .ab-transport .ab-model-clip { width: 180px; max-width: 240px; min-width: 100px; flex: 0 1 auto; }
+  .ab-transport:has(.ab-model-choice), .ab-model-controls { flex-wrap: wrap; }
+  .ab-model-choice, .ab-model-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ab-model-choice { flex: 1 1 260px; }
+  .ab-model-controls { flex: 2 1 390px; }
+  .ab-model-choice .btn, .ab-model-controls .btn { white-space: nowrap; flex: none; }
+  .ab-model-choice .ab-model-clip { flex: 1; min-width: 0; }
   .ab-transport .ab-model-speed { width: 66px; flex: none; }
   .ab-transport .combo.ab-combo.ab-model-clip .ab-combo-input,
   .ab-transport .combo.ab-combo.ab-model-speed .ab-combo-input { height: 24px; line-height: 22px; padding: 0 7px; font-size: 10.5px; }

@@ -852,6 +852,8 @@ row; per-stage view preferences persist in `assets.stage_prefs`):
 - **3D Model / Module / Animation / Skin / Skeleton (`asset_stage_model.js`):** Orbitable 3D viewport for
   `.lwo`, `.bmodel`, `.md6`, `.dmodel`, particle meshes, clip models, modules, skins, skeletons and animation
   clips, with clip playback/scrubbing, bone/attach-tag inspection, and live **Try Material / VT...** preview.
+  Animation choices show the declaration path for each state that plays a clip. **Copy path**
+  copies that path, with the model alias or clip stem available for animations outside a web.
 - **Audio (`asset_stage_audio.js`):** Waveform display, full bank/locale/event inspection, and in-game
   audition with live volume and pitch controls.
 - **FX / Particles / Ribbons / Flares / Electric bolts (`asset_stage_fx.js`):** Structured stage timeline,

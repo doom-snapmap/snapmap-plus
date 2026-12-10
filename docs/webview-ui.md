@@ -5,6 +5,13 @@ JavaScript are embedded at build time and rendered by the system WebView2
 runtime. The native host owns the window, message bridge and UI thread; engine
 operations use the interface in `src/common/snapmap_plus_iface.h`.
 
+Studio enables the WebView2 DevTools shortcuts only in a diagnostic build with a valid
+profile `devtools-port`. Editing and navigation use the normal WebView2 shortcuts.
+
+The Model Workbench's animation selector shows the selected model's animWeb state paths.
+**Copy path** copies the selected state, or the clip alias or filename stem when no state
+names it. Multiple states can play the same clip.
+
 ## Source layout
 
 | File | Responsibility |
