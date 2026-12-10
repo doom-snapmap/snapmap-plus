@@ -3,6 +3,26 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.8 -- 2026-12-10 (beta)
+
+**Campaign models in maps and prefabs**
+
+Ordinary Bethesda.net maps open directly in PLAY. When a map uses stock campaign models, Snapmap+ can find the files in your installed copy of DOOM.
+
+### New
+- Studio shows export progress as it processes each material in a model or each asset in a folder.
+
+### Improved
+- Room prefabs keep their campaign models when you share them. Prefab Details also lists the models used by older prefabs.
+
+### Fixed
+- With view distance unlocked, the stock Default environment no longer hides distant walls in Object mode. Custom Environment FX and Play keep their fog.
+- GLB and OBJ models show their outer surfaces correctly in Blender with backface culling enabled.
+- When a model and its textures exceed the GLB file limit, Studio saves its base-color textures in a folder beside the model. Keep them together when moving or sharing the export.
+- Changing the material on a projected decal with Apply keeps its size and orientation.
+
+_Plus 16 smaller fixes and internal changes._
+
 ## v1.0.0-beta.7 -- 2026-12-09 (beta)
 
 **Place Campaign entities and fix Play, prefab, and AI issues**
