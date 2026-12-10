@@ -316,8 +316,12 @@ class.
 | `signals` | SnapMap signal | as `events` | `SH_API_SIGNAL_POLICY` |
 
 Each table is sorted by its key in byte order for a binary search, and ends with an entry whose key is `NULL`. An
-event, cvar, command or decl type with no entry is refused; a field with neither an entry nor an entry for its class
-is read under the defaults and never written. Event, cvar, command and decl type keys are spelled as the engine
+event, node, signal, cvar, command or decl type with no entry is refused; a field with neither an entry nor an entry
+for its class is read under the defaults and never written. Nodes and signals take an event's policy: at api 2,
+`on.signal` refuses a signal with no entry or with `observe: false`, and `e:signal` one with no entry or with
+`call: "none"`, as `run_event` refuses an event; a node's inputs and outputs are checked the same way. Every key a
+table defines is required except a field's `range`; a projected policy without its `realm` (or, for events, nodes
+and signals, its `teardown`) is refused. Event, cvar, command and decl type keys are spelled as the engine
 registers them. A field key is written in its canonical form, `<class>[.<path>]` or `<decl type>[.<path>]`, dotted
 and without element brackets: the generator writes `idAI2.aiConstants.animation.animWebs[1].name.str` as
 `idAI2.aiConstants.animation.animWebs.name.str`, which is the key the route looks up once it strips a script's
