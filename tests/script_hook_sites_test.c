@@ -265,14 +265,19 @@ static void write_caller(uint8_t *at, const uint8_t *callee)
 
 static int site_entry_detour(int v, volatile int *t);
 static uint8_t g_vslot_marker[16];
+/* The fixture's signatures, by id: the binder reads results[target] from an array in id order. */
+#define T_BARE    ((sh_sig_id)0)
+#define T_CALL    ((sh_sig_id)1)
+#define T_ENTRY   ((sh_sig_id)2)
+#define T_MISSING ((sh_sig_id)3)
 const sh_api_site_info SH_API_SITES[] = {
-    { "core:a_call", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigCall", (void *)site_entry_detour },
-    { "core:b_entry", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigEntry", (void *)site_entry_detour },
-    { "core:c_event", SH_API_SITE_KIND_EVENT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, NULL },
-    { "core:d_missing", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigMissing", (void *)site_entry_detour },
-    { "core:e_bare", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigBare", NULL },
-    { "core:f_slot", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 2, NULL, "idActor", NULL, g_vslot_marker },
-    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
+    { "core:a_call", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_CALL, (void *)site_entry_detour },
+    { "core:b_entry", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_ENTRY, (void *)site_entry_detour },
+    { "core:c_event", SH_API_SITE_KIND_EVENT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, SH_SIG_NONE, NULL },
+    { "core:d_missing", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_MISSING, (void *)site_entry_detour },
+    { "core:e_bare", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, T_BARE, NULL },
+    { "core:f_slot", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 2, NULL, "idActor", SH_SIG_NONE, g_vslot_marker },
+    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_NONE, NULL }
 };
 enum { S_CALL, S_ENTRY, S_EVENT, S_MISSING, S_BARE, S_SLOT };
 /* Hook 0 is delivered by the vslot site, hook 1 by the entry site; the rest by C. */
@@ -303,18 +308,25 @@ static void list_one(void *context, const char *name, int kind, int placed, cons
 static void site_table(uint8_t *code)
 {
     volatile int tag = 0;
-    sig_result results[4];
+    static sig_result results[SH_SIG_COUNT];
     memcpy(code + 0x400, CALLEE, sizeof CALLEE);   /* SigEntry */
     memcpy(code + 0x500, CALLEE, sizeof CALLEE);   /* SigBare */
     memset(results, 0, sizeof results);
-    results[0].name = "SigBare";    results[0].status = SIG_OK; results[0].addr = (uintptr_t)(code + 0x500);
-    results[1].name = "SigCall";    results[1].status = SIG_OK; results[1].addr = (uintptr_t)(code + 0x400);  /* no E8 */
-    results[2].name = "SigEntry";   results[2].status = SIG_OK; results[2].addr = (uintptr_t)(code + 0x400);
-    results[3].name = "SigMissing"; results[3].status = SIG_CHANGED;
+    results[T_BARE].name = "SigBare";
+    results[T_BARE].status = SIG_OK;
+    results[T_BARE].addr = (uintptr_t)(code + 0x500);
+    results[T_CALL].name = "SigCall";
+    results[T_CALL].status = SIG_OK;
+    results[T_CALL].addr = (uintptr_t)(code + 0x400);   /* no E8 there */
+    results[T_ENTRY].name = "SigEntry";
+    results[T_ENTRY].status = SIG_OK;
+    results[T_ENTRY].addr = (uintptr_t)(code + 0x400);
+    results[T_MISSING].name = "SigMissing";
+    results[T_MISSING].status = SIG_CHANGED;
 
     CHECK(sh_hook_site_place(S_ENTRY) == 0);                    /* before bind: no table */
     CHECK(!strcmp(sh_hook_site_why(S_ENTRY), ""));
-    CHECK(sh_hook_sites_bind(g_img, results, 4) == 5);          /* every site but the missing signature */
+    CHECK(sh_hook_sites_bind(g_img, results, SH_SIG_COUNT) == 5);   /* every site but the missing signature */
     CHECK(!strcmp(sh_hook_site_why(S_ENTRY), "") && !sh_hook_site_placed(S_ENTRY));
 
     /* an inline site with the table's trampoline */

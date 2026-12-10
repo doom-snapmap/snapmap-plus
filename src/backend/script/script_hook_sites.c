@@ -697,6 +697,7 @@ int sh_site_patch_call(sh_site_patch *p, uint8_t *call, unsigned stolen, unsigne
 typedef struct site_state {
     sh_site_patch  patch;
     uint8_t       *address;    /* inline: the function entry; callsite: the call instruction; NULL until bound */
+    const char    *sig;        /* the target signature's name, from its boot result */
     unsigned char  tried;      /* placement was attempted and refused: never again */
     char           why[256];   /* the refusal sentence, "<module>:<site>: ..." without the prefix */
 } site_state;
@@ -718,6 +719,13 @@ static const sh_api_site_info *site_info(unsigned site)
     return site < g_nsite ? &SH_API_SITES[site] : NULL;
 }
 
+/* The boot result of a site's target: results are in sh_sig_id order. */
+static const sig_result *site_result(const sig_result *results, size_t count, sh_sig_id id)
+{
+    if (!results || id == SH_SIG_NONE || (int)id < 0 || (size_t)id >= count) return NULL;
+    return &results[id];
+}
+
 int sh_hook_sites_bind(const uint8_t *module_base, const sig_result *results, size_t count)
 {
     unsigned n = 0, i;
@@ -732,7 +740,9 @@ int sh_hook_sites_bind(const uint8_t *module_base, const sig_result *results, si
         site_state *st = &g_site[i];
         if (st->patch.placed) { resolved++; continue; }
         if (s->kind == SH_API_SITE_KIND_INLINE || s->kind == SH_API_SITE_KIND_CALLSITE) {
-            st->address = s->target ? (uint8_t *)sig_pointer(results, count, s->target) : NULL;
+            const sig_result *r = site_result(results, count, s->target);
+            st->sig = r && r->name ? r->name : NULL;
+            st->address = r && r->status == SIG_OK ? (uint8_t *)r->addr : NULL;
             if (st->address) resolved++;
         } else if (s->kind == SH_API_SITE_KIND_VSLOT) {
             if (module_base) resolved++;
@@ -781,8 +791,11 @@ int sh_hook_site_place_with(unsigned site, void *trampoline)
             refused(st, s, st->patch.why);
     } else if (!st->address) {
         char why[200];
-        _snprintf_s(why, sizeof why, _TRUNCATE, "its signature %s did not resolve on this executable",
-                    s->target ? s->target : "(none)");
+        if (s->target == SH_SIG_NONE)
+            _snprintf_s(why, sizeof why, _TRUNCATE, "it names no signature for its function");
+        else
+            _snprintf_s(why, sizeof why, _TRUNCATE, "its signature %s did not resolve on this executable",
+                        st->sig ? st->sig : "(unnamed)");
         ok = refused(st, s, why);
     } else {
         ok = s->kind == SH_API_SITE_KIND_INLINE

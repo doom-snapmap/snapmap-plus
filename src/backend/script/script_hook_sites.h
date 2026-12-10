@@ -138,9 +138,10 @@ static __inline int sh_site_patch_from(const sh_site_patch *p, const void *retur
 struct sig_result;
 
 /* The sites of the generated table (SH_API_SITES, script_api_sites.gen.c), each placed through the patches above. Bind
- * resolves each inline and callsite site's signature from the boot results and keeps the module for the RTTI index;
- * it patches nothing. Returns how many sites can be placed (event, signal and phase sites always can). Called once by
- * the script hooks' install, before sh_api_sites_register. */
+ * reads each inline and callsite site's signature (its sh_sig_id target) from the boot results, which are in id order:
+ * sh_hook_sites_bind(module_base, sh_sig_results(), SH_SIG_COUNT). It keeps the module for the RTTI index and patches
+ * nothing. Returns how many sites can be placed (event, signal and phase sites always can). Called once by the script
+ * hooks' install, before sh_api_sites_register. */
 int sh_hook_sites_bind(const uint8_t *module_base, const struct sig_result *results, size_t count);
 
 /* Places a site's patch with the trampoline the table names: 1 when placed (or already placed, or a site that patches
