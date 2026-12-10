@@ -9,6 +9,8 @@
 //   src/backend/script/script_api_table.gen.c   their tables, and the sorted index of every row with its versions,
 //                                                teardown classes, signatures and options
 //   src/backend/script/script_api_policy.gen.c  the policy tables of the generic routes, from the ledger projections
+//   src/backend/script/script_api_sites.gen.c   the hook-site table, and each patched site's trampoline, pusher,
+//                                                result consumers and lazy install
 //   script_api_<module>[_<part>].gen.h          beside each part's C: the part's rows over its static functions,
 //                                                and the function of each bound row
 //   docs/engine-api.md                           the reference between the api-reference markers
@@ -240,6 +242,11 @@ function load(root) {
       if (a.from > 0) checkEventValue(`${where}: args "${a.name}"`, a.type, e, a.from - 1, kinds);
     }
   }
+  // A patched site a hook uses gets a trampoline; its hooks dispatch in name order.
+  for (const s of sites.filter((x) => PATCHED.includes(x.kind))) {
+    const hooks = rows.filter((r) => r.siteRef === s.ref).sort((a, b) => byteCmp(a.name, b.name));
+    if (hooks.length) s.plan = planSite(s, hooks, kinds);
+  }
   for (const r of rows.filter((x) => x.binds !== undefined)) checkBinding(`${r.file}: ${r.form} "${r.name}"`, r, ledger, kinds);
   // G1 and the probe half of G8: a row of api 2 or later says what it covers and how it is proved, and every id a
   // row covers is in its lane's projection (a row of api 1 may cover a lane not yet projected).
@@ -339,6 +346,7 @@ const COVER_ID = /^[a-z][a-z0-9_-]*\.\S+$/;
 const PROBE_OPS = ['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'near', 'exists', 'gone'];
 const BIND_VIA = ['event', 'field', 'cvar'];
 const SITE_KINDS = ['event', 'vslot', 'inline', 'callsite', 'signal', 'phase'];
+const PATCHED = ['vslot', 'inline', 'callsite'];
 function checkRowExtras(where, r, ctx) {
   const strings = (key, test, what) => {
     if (r[key] === undefined) return;
@@ -377,7 +385,13 @@ function checkRowExtras(where, r, ctx) {
       const fixture = path.join(ctx.root, 'tests', 'fixtures', 'probe', p.fixture, 'fixture.json');
       if (!fs.existsSync(fixture)) fail(where, `"probe.fixture" names "${p.fixture}", which is no fixture (tests/fixtures/probe/${p.fixture}/fixture.json)`);
       const fdoc = readJson(fixture);
-      if (!fdoc || typeof fdoc !== 'object' || Array.isArray(fdoc)) fail(`tests/fixtures/probe/${p.fixture}/fixture.json`, 'is a JSON object');
+      // The fixture's own fields are F6's; G8 checks only that it is an object whose "name" is its directory and whose
+      // "needs" is a list of names.
+      const fwhere = `tests/fixtures/probe/${p.fixture}/fixture.json`;
+      if (!fdoc || typeof fdoc !== 'object' || Array.isArray(fdoc)) fail(fwhere, 'is a JSON object');
+      if (fdoc.name !== undefined && fdoc.name !== p.fixture) fail(fwhere, `has "name" ${JSON.stringify(fdoc.name)}, but it is the fixture "${p.fixture}"`);
+      if (fdoc.needs !== undefined && (!Array.isArray(fdoc.needs) || fdoc.needs.some((x) => typeof x !== 'string' || !x)))
+        fail(fwhere, '"needs" is a list of names');
       if (p.key !== undefined && (typeof p.key !== 'string' || !p.key || !isAscii(p.key))) fail(where, '"probe.key" names the item the probe observes or provokes');
       const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
       // "$key" in observe.where, observe.params and provoke.params stands for probe.key, so it needs one.
@@ -516,6 +530,78 @@ function checkSite(where, s, ctx) {
   }
   if (s.kind === 'callsite' && s.phase !== undefined && s.phase !== true) fail(where, '"phase" is true for a frame phase, and omitted otherwise');
   if (s.kind === 'phase' && !PHASES.includes(s.phase)) fail(where, `"phase" is one of ${PHASES.join(', ')}`);
+}
+
+// The C a trampoline is written in: a pointer or reference is void * (const char * stays text), bool is a byte.
+const C_SCALARS = { void: 'void', bool: 'unsigned char', int: 'int', 'unsigned int': 'unsigned int', float: 'float',
+  double: 'double', __int64: '__int64', 'unsigned __int64': 'unsigned __int64' };
+function nativeC(ty) {
+  if (C_SCALARS[ty]) return { c: C_SCALARS[ty], cls: ty === 'void' ? 'void' : ty === 'float' || ty === 'double' ? 'real' : 'int' };
+  if (/^const char\s*\*$/.test(ty)) return { c: 'const char *', cls: 'text' };
+  return { c: 'void *', cls: 'pointer' };
+}
+
+// What the generator writes for a patched site with hooks (script_api_sites.gen.c): how each handler value is pushed
+// from the native call, and per hook how a handler's return is applied (R-architecture 4.2, compose and order):
+//   notify     the handler returns nothing; the call runs after every handler
+//   filter     false cancels: the call is skipped (a call that returns a value then returns 0) and later handlers do
+//              not run; a number (or integer) the handler declares with "name" replaces that value, a scalar the call
+//              was passed, for the next handler and the call; nil or true leaves it
+//   exclusive  nil asks the next handler; for a call that returns nothing, true replaces the call and false lets it
+//              run; for a call that returns a number, integer or boolean, the answer is what the call returns, and the
+//              call is skipped
+// Anything richer is a hand-written hook, a row with no "site".
+function planSite(s, hooks, kinds) {
+  const where = `${s.file}: site "${s.site}"`;
+  const params = s.call.params.map(nativeC), ret = nativeC(s.call.returns);
+  if (s.kind === 'vslot' && (!params.length || params[0].cls !== 'pointer'))
+    fail(where, 'a vslot site\'s first "call" parameter is the object, a pointer');
+  const push = s.args.map((a) => {
+    const at = `${where}: args "${a.name}"`;
+    const p = params[a.from], v = `f->p${a.from}`;
+    const base = a.type.split('|').filter((x) => x !== 'nil');
+    const ty = base.length === 1 ? base[0] : null, k = kinds.find((x) => x.name === ty);
+    if (k && k.entity !== false && p.cls === 'pointer') return `sh_script_api_push_engine_entity(L, ${v});`;
+    if (ty === 'vec3' && p.cls === 'pointer') return `if (${v}) sh_script_api_push_vec(L, (const float *)${v}); else lua_pushnil(L);`;
+    if (ty === 'number' && (p.cls === 'int' || p.cls === 'real')) return `lua_pushnumber(L, (lua_Number)${v});`;
+    if (ty === 'integer' && p.cls === 'int') return `lua_pushinteger(L, (lua_Integer)${v});`;
+    if (ty === 'boolean' && p.cls === 'int') return `lua_pushboolean(L, ${v} != 0);`;
+    if (ty === 'string' && p.cls === 'text') return `if (${v}) lua_pushstring(L, ${v}); else lua_pushnil(L);`;
+    return fail(at, `is ${a.type} read from parameter ${a.from} (${s.call.params[a.from]}); a patched site reads an entity kind ` +
+      'from a pointer, vec3 from a pointer to three floats, number from a number, integer or boolean from an integer, and ' +
+      'string from const char *; any other value is a hand-written hook with no "site"');
+  });
+  const results = hooks.map((h) => {
+    const at = `${h.file}: hook "${h.name}"`, rets = h.handler.returns;
+    if (h.compose === 'notify') {
+      if (rets.length) fail(at, 'is notify on a patched site, so its handler returns nothing: what it returns is ignored');
+      return { hook: h, compose: 'notify' };
+    }
+    if (rets.length !== 1) fail(at, `is ${h.compose} on a patched site and declares the one value its handler returns`);
+    const types = new Set(rets[0].type.split('|'));
+    if ([...types].some((x) => !['boolean', 'nil', 'number', 'integer'].includes(x)) || (types.has('number') && types.has('integer')))
+      fail(at, `returns ${rets[0].type}; a hook on a patched site returns boolean, nil and one of number or integer`);
+    if (h.compose === 'filter') {
+      if (!types.has('boolean')) fail(at, 'is filter, so its handler returns false to cancel the call: its value includes boolean');
+      const num = types.has('number') ? 'number' : types.has('integer') ? 'integer' : null;
+      if (!num) return { hook: h, compose: 'filter' };
+      const a = s.args.find((x) => x.name === rets[0].name), p = a && params[a.from];
+      if (!a || a.type.split('|').filter((x) => x !== 'nil').join('|') !== num || (p.cls !== 'int' && p.cls !== 'real'))
+        fail(at, `returns a ${num}, so "name" names the ${num} value of the site, read from a scalar parameter, that it replaces`);
+      return { hook: h, compose: 'filter', replace: { from: a.from, num, c: p.c } };
+    }
+    const answer = [...types].filter((x) => x !== 'nil');
+    if (!types.has('nil') || answer.length !== 1) fail(at, 'is exclusive, so its handler returns one type of answer, or nil to leave it to the next');
+    if (ret.cls === 'void') {
+      if (answer[0] !== 'boolean') fail(at, 'is exclusive on a call that returns nothing, so its handler returns boolean|nil: true replaces the call, false lets it run');
+      return { hook: h, compose: 'exclusive' };
+    }
+    if (ret.cls !== 'int' && ret.cls !== 'real')
+      fail(at, 'is exclusive, and its answer is what the call returns, which the generator writes for a number, integer or boolean; this call returns a pointer, so the hook is hand-written');
+    if (answer[0] !== 'number' && ret.cls === 'real') fail(at, `answers ${answer[0]} for a call that returns ${s.call.returns}; it answers number`);
+    return { hook: h, compose: 'exclusive', answer: { num: answer[0], c: ret.c } };
+  });
+  return { params, ret, push, results };
 }
 
 function readSites(root, modules, ctx) {
@@ -882,8 +968,9 @@ typedef struct sh_api_site_info {
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
     const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
-    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL.
-                                   * The site runtime keeps every original (per vtable, for a vslot). */
+    void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
+                                   * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
+                                   * runtime keeps every original (per vtable, for a vslot). */
 } sh_api_site_info;
 
 /* ---- Policy tables: what the generic routes may do with each engine item (LEDGER.md "Generic routes"), generated
@@ -1016,6 +1103,10 @@ extern const sh_api_hook_info      SH_API_ENTITY_HOOKS[SH_API_EHOOK_COUNT];
 extern const sh_api_site_info      SH_API_SITES[];   /* SH_API_SITE_COUNT, then an entry whose name is NULL */
 extern const char *const           SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT];
 
+/* script_api_sites.gen.c: makes each hook on a vslot, inline or callsite site place its patch the first time a script
+ * registers it (sh_hook_site_place). Called once, after sh_hook_sites_bind; it does nothing in a SH_SCRIPT_PURE build. */
+void sh_api_sites_register(void);
+
 #ifdef __cplusplus
 }
 #endif
@@ -1093,15 +1184,6 @@ function genPolicyC(t) {
 function genTableC(t) {
   const hook = (r) => `    { ${cstr(r.name)}, SH_API_COMPOSE_${upper(r.compose)}, SH_API_REALM_${upper(r.realm)}, ${r.since}, ${r.until || 0}, ` +
     `${r.siteRef ? siteC(r.siteRef) : -1} },`;
-  const site = (s) => {
-    const patched = ['vslot', 'inline', 'callsite'].includes(s.kind);
-    const entry = s.kind === 'inline' || s.kind === 'callsite';
-    return `    { ${cstr(s.ref)}, SH_API_SITE_KIND_${upper(s.kind)}, ${s.subtree ? 1 : 0}, ${s.phase === true ? 1 : 0}, ${s.args.length}, ` +
-      `${entry ? s.stolen : 0}, SH_SITE_FIX_${upper(entry && s.fix ? s.fix : 'none')}, ${entry && s.fix_at !== undefined ? s.fix_at : 0}, ` +
-      `${s.kind === 'vslot' ? s.slot : -1}, ${cstr(s.kind === 'event' ? s.event : s.kind === 'phase' ? s.phase : undefined)}, ` +
-      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${cstr(entry ? s.target : undefined)}, NULL },` +
-      (patched ? '   /* trampoline: generated with the site runtime */' : '');
-  };
   const engine = t.rows.filter((r) => r.form === 'hook' && r.bus === 'engine');
   const entity = t.rows.filter((r) => r.form === 'hook' && r.bus === 'entity');
   const needs = [], opts = [];
@@ -1117,7 +1199,6 @@ function genTableC(t) {
   });
   return `/* script_api_table.gen.c -- ${GEN('src/sdk/api/<module>/*.json')} */
 #include "script_api_table.gen.h"
-#include "script_hook_sites.h"   /* SH_SITE_FIX_* */
 #include <stddef.h>
 
 const sh_api_row_info SH_API_ROWS[SH_API_ROW_COUNT] = {
@@ -1156,12 +1237,110 @@ const sh_api_hook_info SH_API_ENTITY_HOOKS[SH_API_EHOOK_COUNT] = {
 ${entity.map(hook).join('\n')}
 };
 
-const sh_api_site_info SH_API_SITES[] = {
-${t.sites.map(site).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
-};
-
 const char *const SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT] = {
     ${t.schema.teardown.map((x) => cstr(x.name)).join(', ')}
+};
+`;
+}
+
+// One patched site's C: its frame, the pusher of its handler values, each hook's result consumer, the trampoline the
+// patch installs (F3's shape: the original first, then the return-address and active-hook test) and the lazy install.
+function siteCode(s) {
+  const id = `${s.module}_${s.site}`, S = siteC(s.ref), P = s.plan;
+  const sp = (c) => (c.endsWith('*') ? c : c + ' ');
+  const ptypes = P.params.length ? P.params.map((p) => p.c).join(', ') : 'void';
+  const plist = P.params.length ? P.params.map((p, i) => `${sp(p.c)}p${i}`).join(', ') : 'void';
+  const args = P.params.map((_, i) => `p${i}`).join(', '), fargs = P.params.map((_, i) => `f.p${i}`).join(', ');
+  const R = P.ret.c, none = P.ret.cls === 'void';
+  const H = (h) => `SH_SCRIPT_HOOK_${upper(h.name)}`;
+  const what = s.kind === 'vslot' ? `slot ${s.slot} of ${s.class}${s.subtree ? ' and its subtree' : ''}` : `${s.kind} on ${s.target}`;
+  const L = [`/* ${s.ref}: ${what}. ${s.call.returns} (${s.call.params.join(', ')}) */`, `typedef struct site_${id} {`];
+  P.params.forEach((p, i) => L.push(`    ${sp(p.c)}p${i};`));
+  if (!none) L.push(`    ${sp(R)}ret;`);
+  L.push('    int skip;', `} site_${id};`, '');
+  if (P.push.length) {
+    L.push(`static int push_${id}(lua_State *L, void *ctx)`, '{', `    const site_${id} *f = (const site_${id} *)ctx;`);
+    for (const x of P.push) L.push(`    ${x}`);
+    L.push(`    return ${P.push.length};`, '}', '');
+  }
+  for (const r of P.results.filter((x) => x.compose !== 'notify')) {
+    L.push(`static int result_${r.hook.name}(lua_State *L, int first, int nret, void *ctx)`, '{', `    site_${id} *f = (site_${id} *)ctx;`);
+    if (r.compose === 'filter') {
+      L.push('    if (nret < 1) return 0;', '    if (lua_type(L, first) == LUA_TBOOLEAN) {', '        if (lua_toboolean(L, first)) return 0;',
+        '        f->skip = 1;', '        return 1;', '    }');
+      const x = r.replace;
+      if (x && x.num === 'integer')
+        L.push('    if (lua_type(L, first) == LUA_TNUMBER) {', '        int isint = 0;', '        lua_Integer v = lua_tointegerx(L, first, &isint);',
+          `        if (isint) f->p${x.from} = (${x.c})v;`, '    }');
+      else if (x)
+        L.push('    if (lua_type(L, first) == LUA_TNUMBER && isfinite(lua_tonumber(L, first)))', `        f->p${x.from} = (${x.c})lua_tonumber(L, first);`);
+      L.push('    return 0;');
+    } else if (!r.answer) {
+      L.push('    if (nret < 1 || lua_isnil(L, first)) return 0;', '    if (lua_toboolean(L, first)) f->skip = 1;', '    return 1;');
+    } else {
+      const a = r.answer;
+      L.push('    if (nret < 1 || lua_isnil(L, first)) return 0;');
+      if (a.num === 'boolean') L.push(`    f->ret = (${a.c})(lua_toboolean(L, first) != 0);`);
+      else if (a.num === 'integer')
+        L.push('    {', '        int isint = 0;', '        lua_Integer v = lua_type(L, first) == LUA_TNUMBER ? lua_tointegerx(L, first, &isint) : 0;',
+          '        if (!isint) return 0;', `        f->ret = (${a.c})v;`, '    }');
+      else L.push('    if (lua_type(L, first) != LUA_TNUMBER || !isfinite(lua_tonumber(L, first))) return 0;', `    f->ret = (${a.c})lua_tonumber(L, first);`);
+      L.push('    f->skip = 1;', '    return 1;');
+    }
+    L.push('}', '');
+  }
+  const hooks = P.results;
+  L.push(`static ${sp(R)}tramp_${id}(${plist})`, '{',
+    `    ${sp(R)}(*orig)(${ptypes}) = (${sp(R)}(*)(${ptypes}))sh_hook_site_original(${S}, ${s.kind === 'vslot' ? '(const void *)p0' : 'NULL'});`,
+    `    site_${id} f;`,
+    `    if (!sh_hook_site_from(${S}, _ReturnAddress()) || !(${hooks.map((r) => `sh_script_hook_active(${H(r.hook)})`).join(' || ')})) {`,
+    ...(none ? [`        orig(${args});`, '        return;'] : [`        return orig(${args});`]),
+    '    }', '    memset(&f, 0, sizeof f);');
+  P.params.forEach((_, i) => L.push(`    f.p${i} = p${i};`));
+  hooks.forEach((r, i) => L.push(`    if (${i ? '!f.skip && ' : ''}sh_script_hook_active(${H(r.hook)}))`,
+    `        (void)sh_script_hook_dispatch(${H(r.hook)}, ${P.push.length ? `push_${id}` : 'NULL'}, ${r.compose === 'notify' ? 'NULL' : `result_${r.hook.name}`}, &f);`));
+  L.push(...(none ? ['    if (!f.skip) orig(' + fargs + ');'] : [`    return f.skip ? f.ret : orig(${fargs});`]), '}', '');
+  L.push(`static void want_${id}(void)`, '{', `    (void)sh_hook_site_place(${S});`, '}', '');
+  return L.join('\n');
+}
+
+function genSitesC(t) {
+  const planned = t.sites.filter((s) => s.plan);
+  const entry = (s) => {
+    const e = s.kind === 'inline' || s.kind === 'callsite';
+    return `    { ${cstr(s.ref)}, SH_API_SITE_KIND_${upper(s.kind)}, ${s.subtree ? 1 : 0}, ${s.phase === true ? 1 : 0}, ${s.args.length}, ` +
+      `${e ? s.stolen : 0}, SH_SITE_FIX_${upper(e && s.fix ? s.fix : 'none')}, ${e && s.fix_at !== undefined ? s.fix_at : 0}, ` +
+      `${s.kind === 'vslot' ? s.slot : -1}, ${cstr(s.kind === 'event' ? s.event : s.kind === 'phase' ? s.phase : undefined)}, ` +
+      `${cstr(s.kind === 'vslot' ? s.class : undefined)}, ${cstr(e ? s.target : undefined)}, ` +
+      `${s.plan ? `SH_API_TRAMPOLINE(tramp_${s.module}_${s.site})` : 'NULL'} },`;
+  };
+  const wanted = planned.flatMap((s) => s.plan.results.map((r) =>
+    `    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_${upper(r.hook.name)}, want_${s.module}_${s.site});`));
+  return `/* script_api_sites.gen.c -- ${GEN('src/sdk/hooks/<module>.json and the hook rows that name a site')}
+ * The hook sites, and for each vslot, inline or callsite site a hook uses: the trampoline its patch installs, the
+ * function that pushes its handler values, each hook's result consumer by compose mode, and the lazy install. */
+#include "script_api_table.gen.h"
+#include "script_hook_sites.h"   /* SH_SITE_FIX_*, sh_hook_site_* */
+#include <stddef.h>
+
+#ifdef SH_SCRIPT_PURE
+#define SH_API_TRAMPOLINE(fn) NULL
+
+void sh_api_sites_register(void) {}
+#else
+#include <intrin.h>   /* _ReturnAddress */
+#include <math.h>
+#include <string.h>
+#include "script_api_common.h"
+#define SH_API_TRAMPOLINE(fn) ((void *)(fn))
+
+${planned.map(siteCode).join('\n')}${planned.length ? '\n' : ''}void sh_api_sites_register(void)
+{
+${wanted.join('\n')}${wanted.length ? '\n' : ''}}
+#endif
+
+const sh_api_site_info SH_API_SITES[] = {
+${t.sites.map(entry).join('\n')}${t.sites.length ? '\n' : ''}    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
 };
 `;
 }
@@ -1362,7 +1541,7 @@ function genMerged(t) {
     generated_by: 'tools/gen_script_api.js', api_version: t.schema.api_version,
     kinds: t.kinds, realms: t.schema.realms, teardown: t.schema.teardown, compose: t.schema.compose,
     namespaces: t.namespaces, api: t.rows.map(row),
-    sites: t.sites.map((s) => { const o = Object.assign({}, s); delete o.file; return o; }),
+    sites: t.sites.map((s) => { const o = Object.assign({}, s); delete o.file; delete o.plan; return o; }),
   }, null, 1) + '\n';
 }
 
@@ -1411,6 +1590,7 @@ function outputs(root) {
   files.set(path.join(script, 'script_api_table.gen.h'), genTableH(t));
   files.set(path.join(script, 'script_api_table.gen.c'), genTableC(t));
   files.set(path.join(script, 'script_api_policy.gen.c'), genPolicyC(t));
+  files.set(path.join(script, 'script_api_sites.gen.c'), genSitesC(t));
   for (const m of t.modules) files.set(path.join(path.dirname(m.c), `script_api_${m.stem}.gen.h`), genModuleH(t, m));
   files.set(path.join('src', 'sdk', 'lua', 'types', 'snapmap-plus.d.lua'), genStubs(t) + '\n');
   const docPath = path.join('docs', 'engine-api.md');

@@ -138,8 +138,9 @@ The live probe runner proves a row with its `probe`:
            "frames": 0 }
 ```
 
-- `fixture` names a probe map, `tests/fixtures/probe/<fixture>/` with its `fixture.json`; the generator refuses one
-  that does not exist or is not a JSON object. The probe mod's prelude (`first(kind)`, `all(kind)`, the fixture's
+- `fixture` names a probe map, `tests/fixtures/probe/<fixture>/` with its `fixture.json`. The generator refuses one
+  that does not exist, is not a JSON object, has a `name` other than its directory, or has `needs` that is not a
+  list of names. The fixture's other fields belong to the probe runner. The probe mod's prelude (`first(kind)`, `all(kind)`, the fixture's
   named entities) is described in `tests/fixtures/probe/README.md`.
 - `lua` runs in an environment of its own, one per row: the globals it assigns are its locals, and `expect` is a Lua
   expression evaluated in that environment.
@@ -225,9 +226,46 @@ window the trampoline relocates: `none` (the default), `rip_lea`, `rip_load`, `r
 `rip_cmp32`, starting at byte `fix_at`. The site runtime (`script_hook_sites.c`) decodes the window again on the
 running game and refuses the site, with one sentence, when it differs.
 
-The generated table `SH_API_SITES` lists every site by `"<module>:<site>"`, and each hook's
-`sh_api_hook_info.site` names its own. The site runtime keeps every original function the patches replace (per
-vtable, for a vslot), so the table holds none.
+The generated `src/backend/script/script_api_sites.gen.c` holds the table `SH_API_SITES`, every site by
+`"<module>:<site>"`; each hook's `sh_api_hook_info.site` names its own. The site runtime keeps every original
+function the patches replace (per vtable, for a vslot), so the table holds none.
+
+### Patched sites
+
+For a `vslot`, `inline` or `callsite` site that a hook uses, the generator also writes, in that file:
+
+- the **trampoline** the patch installs. It takes the native call's parameters, asks the site runtime for the
+  original (for a vslot, the object's own class's), and calls only the original when no hook of the site has a
+  handler, or when a callsite was reached from another call;
+- the **pusher**, which gives the handlers the site's `args`, read from the parameters they name;
+- one **result consumer** per hook that is not `notify`;
+- the **lazy install**: `sh_api_sites_register()`, run once at install, makes the first registration of each of the
+  site's hooks place the patch (`sh_hook_site_place`). A refused site is logged once with its sentence.
+
+The handlers of all the site's hooks run before the call, hook by hook in name order. How a handler's return is
+applied depends on the hook's compose mode:
+
+| Compose | The handler returns | Effect |
+|---|---|---|
+| `notify` | nothing | The call runs after every handler. |
+| `filter` | `boolean`, `nil`, and optionally one of `number` or `integer` | `false` cancels: the call is skipped (one that returns a value returns 0) and no later handler runs. A number replaces the site value the return names in `"name"`, a scalar the call was passed, for the next handler and the call. `nil` or `true` leaves it. |
+| `exclusive` | one answer type and `nil` | `nil` asks the next handler. If the call returns nothing, the answer is `boolean`: `true` replaces the call, `false` lets it run. If it returns a number, integer or boolean, the answer is what the call returns, and the call is skipped. |
+
+A value is read from a parameter by its type:
+
+- an entity kind, from a pointer;
+- `vec3`, from a pointer to three floats;
+- `number`, from any number;
+- `integer` or `boolean`, from an integer or `bool`;
+- `string`, from `const char *`.
+
+Each may also be `|nil`. Anything else is refused with one sentence. That includes a table, a value written back
+through a pointer, and a pointer return. A hook that needs one of those is hand-written: its row has no `site`, and
+its C dispatches with `sh_script_hook_dispatch` as before.
+
+`tests/script_api_table_test.js` compiles the generated trampolines with `cl /Zs` when the compiler is on `PATH`, which
+`tests/run-tests.ps1` arranges. `tests/fixtures/sites/site_runtime_decls.h` holds the site-runtime prototypes they
+call; `script_hook_sites.h` must agree with it.
 
 ## The ledger projection and the policy tables
 
