@@ -18,6 +18,16 @@
 /* The record layer (modbundle.c) logs through the backend log. */
 void backend_log(const char *message) { (void)message; }
 
+/* A temporary file of this process, %TEMP%\sh_modsound_test_<pid>_<what>.bnk. Some tests delete a file and write it
+ * again; a name from GetTempFileNameA could be handed to another modsound_test running at the same time (another
+ * checkout's suite) in between, and the two would then write, read and delete each other's file. */
+static int temp_path(const char *what, char path[MAX_PATH])
+{
+    char tmp[MAX_PATH];
+    if (!GetTempPathA(sizeof tmp, tmp)) return 0;
+    return _snprintf_s(path, MAX_PATH, _TRUNCATE, "%ssh_modsound_test_%lu_%s.bnk", tmp, GetCurrentProcessId(), what) > 0;
+}
+
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
@@ -35,7 +45,7 @@ static int view_queue(void *self, const sh_sound_request *q)
 
 static void test_view(void)
 {
-    char dir[MAX_PATH], path[MAX_PATH];
+    char path[MAX_PATH];
     unsigned char bank[57] = {0};
     sh_sound_view view;
     FILE *f;
@@ -49,7 +59,7 @@ static void test_view(void)
         unsigned char all[61];
         memcpy(all, bank, sizeof bank); all[44] = 13; all[53] = 4;
         all[57] = 89; all[58] = all[59] = all[60] = 0;
-        CHECK(GetTempPathA(sizeof dir, dir) && GetTempFileNameA(dir,"wvw",0,path));
+        CHECK(temp_path("view", path));
         CHECK(!fopen_s(&f,path,"wb"));
         if (!f) return;
         CHECK(fwrite(all, 1, sizeof all, f) == sizeof all); fclose(f);
@@ -448,6 +458,7 @@ static char ctor_name[96], lb_name[96];
 static void *ecb_cookie;
 static sh_modsound_bank_cb_fn lb_cb;
 static void *lb_cookie;
+static HANDLE lb_thread;   /* lb_mode 1's stand-in for Wwise's bank thread, joined by the test */
 static char g_lines[16][768];
 static int g_nlines;
 static void sink(const char *line) { if (g_nlines < 16) strcpy_s(g_lines[g_nlines++], sizeof g_lines[0], line); }
@@ -484,7 +495,7 @@ static int32_t fake_lb(const char *name, sh_modsound_bank_cb_fn cb, void *cookie
     if (lb_mode == 2) return 2;
     *id = strstr(name, "_vo_") ? 836159848u : 835849565u;
     if (lb_mode == 0) cb(*id, NULL, lb_result_cb, -1, cookie);
-    else if (lb_mode == 1) { HANDLE h = CreateThread(NULL, 0, late_cb, NULL, 0, NULL); if (h) CloseHandle(h); }
+    else if (lb_mode == 1) lb_thread = CreateThread(NULL, 0, late_cb, NULL, 0, NULL);
     return 1;
 }
 
@@ -520,10 +531,16 @@ static void test_stock(void)
     /* An undeclared bundle's bank is not loaded. */
     CHECK(sh_modsound_test_stock(undeclared, 1) == 0 && n_lb == 0);
     /* The declared one: operator new, the ctor with the name, LoadBank in heap 0 (waiting there for the
-     * callback from Wwise's thread), the engine's callback gets the cookie, one log line. */
+     * callback from Wwise's thread), the engine's callback gets the cookie, one log line. The pass waits for
+     * Wwise's answer, not for the engine's callback: ms_bank_cb records the answer and releases the pass, then
+     * hands the cookie on to the engine's callback, which prints its line and deletes the cookie on Wwise's
+     * thread, as it does for the engine's own loads. Join that thread before reading what it did. */
     g_nlines = 0;
     lb_mode = 1;
+    lb_thread = NULL;
     CHECK(sh_modsound_test_stock(declared, 1) == 1);
+    CHECK(lb_thread && WaitForSingleObject(lb_thread, INFINITE) == WAIT_OBJECT_0);
+    if (lb_thread) { CloseHandle(lb_thread); lb_thread = NULL; }
     CHECK(n_new == 1 && n_ctor == 1 && n_lb == 1 && !strcmp(ctor_name, "doom_weapon_sp.bnk") && !strcmp(lb_name, "doom_weapon_sp.bnk"));
     CHECK(lb_heap == 1 && heap_depth == 0);
     CHECK(n_ecb == 1 && ecb_cookie == g_cookie_mem);
@@ -606,14 +623,14 @@ static void test_scoped_view_lifetime(void)
 {
     static const char stem[] = "hx_view";
     unsigned char data[56] = {0}, hardware[16] = {0};
-    char tmp[MAX_PATH], path[MAX_PATH];
+    char path[MAX_PATH];
     void *vt[] = {NULL,NULL,NULL,queue_view_later}, **manager = vt, *object = &manager;
     sh_modsound_table t = {0}, empty = {0};
     FILE *f;
     uint32_t id = sh_mb_fnv1_lower(stem, strlen(stem));
     memcpy(data, "BKHD", 4); data[4] = 32; data[8] = 113; memcpy(data + 12, &id, 4);
     memcpy(data + 40, "DATA", 4); data[44] = 8; memcpy(data + 48, "old data", 8);
-    CHECK(GetTempPathA(sizeof tmp, tmp) && GetTempFileNameA(tmp, "wav", 0, path));
+    CHECK(temp_path("scoped", path));
     CHECK(!fopen_s(&f, path, "wb"));
     if (!f) return;
     fwrite(data, 1, sizeof data, f); fclose(f);
@@ -662,7 +679,7 @@ static void test_scoped_view_lifetime(void)
 static int make_event_bank(sh_modsound_table *t, const char *salt, char path[MAX_PATH])
 {
     unsigned char data[77] = {0};
-    char tmp[MAX_PATH], request[96], event[64];
+    char request[96], event[64];
     uint32_t id = sh_mb_fnv1_lower(salt, strlen(salt)), eid;
     FILE *f;
     snprintf(event, sizeof event, "play_%s_bell", salt);
@@ -671,7 +688,7 @@ static int make_event_bank(sh_modsound_table *t, const char *salt, char path[MAX
     memcpy(data + 40, "DATA", 4); data[44] = 8;
     memcpy(data + 56, "HIRC", 4); data[60] = 13; data[64] = 1;
     data[68] = data[69] = 4; memcpy(data + 73, &eid, 4);
-    if (!GetTempPathA(sizeof tmp, tmp) || !GetTempFileNameA(tmp, "wav", 0, path) || fopen_s(&f, path, "wb")) return 0;
+    if (!temp_path(salt, path) || fopen_s(&f, path, "wb")) return 0;
     fwrite(data, 1, sizeof data, f); fclose(f);
     snprintf(request, sizeof request, "sound/soundbanks/pc/%s.bnk", salt);
     return sh_modsound_table_add(t, request, path, sizeof data, salt, 0) == 1;

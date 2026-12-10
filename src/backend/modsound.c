@@ -774,7 +774,9 @@ static void ms_bank_cb(uint32_t bank_id, const void *in_memory, int32_t result, 
         if (s->done) SetEvent(s->done);
         break;
     }
-    /* The engine's own callback prints its line and deletes the cookie. */
+    /* The engine's own callback prints its line and deletes the cookie. The map pass is already released, so this
+     * runs on Wwise's thread unordered with the main thread, as it does for the engine's own loads; the bank is
+     * loaded before Wwise calls back, so nothing the pass reports waits on it. */
     if (g_engine_cb) g_engine_cb(bank_id, in_memory, result, pool, cookie);
 }
 
