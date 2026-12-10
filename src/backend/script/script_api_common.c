@@ -256,7 +256,7 @@ void *sh_script_api_object(lua_State *L, int arg, const char *call, const char *
     return NULL;
 }
 
-/* Co-op: an entityDef that decl.create made exists only on this machine, so it may not define an entity while
+/* Co-op: an entityDef that create_decl made exists only on this machine, so it may not define an entity while
  * another machine plays the map. The generic decl route answers which decls it made. */
 static int (*g_decl_created)(const void *decl);
 
@@ -267,7 +267,7 @@ const char *sh_script_api_spawn_refusal(const void *def_decl)
     if (!def_decl || !g_decl_created) return NULL;
     if (sh_script_realm() != SH_API_REALM_CLIENT && sh_script_remote_peers() <= 0) return NULL;
     return g_decl_created(def_decl)
-        ? "a decl made by decl.create cannot define an entity in co-op; put it in the mod's entities folder" : NULL;
+        ? "a decl made by create_decl cannot define an entity in co-op; put it in the mod's entities folder" : NULL;
 }
 
 /* The subject ops of the hook dispatcher (sh_script_set_subject_ops). */
@@ -793,6 +793,14 @@ enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRA
        API_SIG_DIFFICULTY = API_SIG_COUNT, API_SIG_TAG_FIND, API_SIG_TAG_WORLD, API_SIG_AF_DELETE,
        API_SIG_FACTION_NAME, API_SIG_CLIP_TOUCHING, API_SIG_TIME_RESET, API_SIG_TIME_SET_SCALE,
        API_SIG_TIME_GET_SCALE, API_SIG_TIME_START_SLOWMO, API_SIG_TIME_EXIT_SLOWMO, API_SIG_ALL };
+/* Their signatures (src/sdk/sigs/core.json), in the order above. */
+static const sh_sig_id API_SIG_ID[API_SIG_ALL] = {
+    SH_SIG_ScriptProcessEventArgs, SH_SIG_ScriptPostEventArgs, SH_SIG_ScriptEventArgClear, SH_SIG_ScriptEventArgEntity,
+    SH_SIG_ScriptTraceQuery, SH_SIG_ScriptDifficulty, SH_SIG_TagInfoLookup, SH_SIG_ScriptTagWorld,
+    SH_SIG_ScriptAfDeleteConstraint, SH_SIG_ScriptSetFactionName, SH_SIG_ScriptClipTouchingBounds,
+    SH_SIG_ScriptTimeReset, SH_SIG_ScriptTimeSetScale, SH_SIG_ScriptTimeGetScale, SH_SIG_ScriptTimeStartSlowMotion,
+    SH_SIG_ScriptTimeExitSlowMotion
+};
 
 /* idGameLocal */
 #define GAME_TIME_MGR_SLOT  0x1F0u      /* idGameLocal::GetTimeManager() -> game + 0x49D210 */
@@ -1897,20 +1905,17 @@ static void console_sink(void *context, int level, const char *line)
     if (line && line[0]) sh_printf("%s\n", line);
 }
 
-/* ---- per-signature availability: whether a signature a row needs resolved in this executable. The API's own
- * signatures answer from the install, every other from the boot's results, the engine globals from their anchors. */
+/* ---- per-signature availability: whether a signature a row needs resolved in this executable. A signature answers
+ * from the boot's resolution of every table (sh_sigs_resolve), an engine global from its anchors. */
 static sig_result g_api_sig[API_SIG_ALL];
-static const sig_result *g_boot_results;
-static size_t g_boot_count;
 
 static int api_sig_available(const char *name)
 {
-    int i;
+    sh_sig_id id;
     glb_status st = GLB_UNKNOWN_NAME;
     if (!name || !name[0]) return 0;
-    for (i = 0; i < API_SIG_ALL && SH_SCRIPT_API_SIGNATURES[i].name; i++)
-        if (!strcmp(SH_SCRIPT_API_SIGNATURES[i].name, name)) return g_api_sig[i].status == SIG_OK;
-    if (sig_ok(g_boot_results, g_boot_count, name)) return 1;
+    id = sh_sig_find(name);
+    if (id != SH_SIG_NONE) return sh_sig_available(id);
     return g_base && glb_resolve(g_base, name, &st) != 0;
 }
 
@@ -2020,11 +2025,9 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     int i, usable = 1;
     if (!module_base) return 0;
     g_base = module_base;
-    g_boot_results = results;
-    g_boot_count = count;
     /* Every signature is its own: one that did not resolve turns off only what needs it (no all-or-nothing). */
-    for (i = 0; i < API_SIG_ALL && SH_SCRIPT_API_SIGNATURES[i].name; i++)
-        if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[i], &own[i]) != SIG_OK) {
+    for (i = 0; i < API_SIG_ALL; i++)
+        if (sh_sig_resolve_id(module_base, API_SIG_ID[i], &own[i]) != SIG_OK) {
             own[i].status = own[i].status == SIG_OK ? SIG_NOT_FOUND : own[i].status;
             own[i].addr = 0;
         }
@@ -2033,10 +2036,10 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     for (i = 0; i < API_SIG_COUNT; i++)
         if (own[i].status != SIG_OK) {
             api_log("Mod scripts: the game function %s was not found in this executable, so the script calls that "
-                    "run game events or trace answer nothing.", SH_SCRIPT_API_SIGNATURES[i].name);
+                    "run game events or trace answer nothing.", sh_sig_name(API_SIG_ID[i]));
             usable = 0;
         }
-    if (sig_resolve_one(module_base, &SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_SPAWN_ID_LOOKUP], &lookup) != SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_ScriptSpawnIdLookup, &lookup) != SIG_OK) {
         api_log("Mod scripts: the game's entity lookup was not found in this executable, so the script calls on "
                 "entities answer nothing.");
         lookup.addr = 0;
@@ -2085,13 +2088,10 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     g_decl_register = sig_pointer(results, count, "DeclRegisterFile");
     g_decl_type = (type_fn)sig_pointer(results, count, "DeclTypeByName");
     g_decl_find = (find_decl_fn)sig_pointer(results, count, "DeclFind");
-    for (i = 0; SH_MODSCENE_SPAWN_SIGNATURES[i].name; i++) {
-        const sig_entry *s = &SH_MODSCENE_SPAWN_SIGNATURES[i];
+    {
         sig_result r;
-        if (!strcmp(s->name, "SceneCreateEntity") && sig_resolve_one(module_base, s, &r) == SIG_OK)
-            g_create = (create_fn)r.addr;
-        else if (!strcmp(s->name, "SceneFinishSpawn") && sig_resolve_one(module_base, s, &r) == SIG_OK)
-            g_finish = (finish_fn)r.addr;
+        if (sh_sig_resolve_id(module_base, SH_SIG_SceneCreateEntity, &r) == SIG_OK) g_create = (create_fn)r.addr;
+        if (sh_sig_resolve_id(module_base, SH_SIG_SceneFinishSpawn, &r) == SIG_OK) g_finish = (finish_fn)r.addr;
     }
     if (!g_create || !g_finish || !g_decl_anchor || !g_decl_register || !g_decl_type || !g_decl_find) {
         g_create = NULL;

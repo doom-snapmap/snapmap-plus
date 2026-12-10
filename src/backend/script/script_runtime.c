@@ -596,6 +596,7 @@ static void push_kinds_having(lua_State *L, const char *name, int version, int o
 #define SHS_ANY_OF_ROOT(kind) (-2 - (kind))
 static void refuse_version(lua_State *L, int form, int where, const char *name, const shs_row *newer,
                            const shs_row *retired);
+static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h);
 static void refuse_missing(lua_State *L, const shs_row *r);
 static const char *nearest_name(int form, int where, const char *name, int version, int *best_d, const char *best);
 static int near_enough(const char *name, int d);
@@ -2147,6 +2148,7 @@ static int on_hook_add(lua_State *L)
     int kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
+    refuse_hook_version(L, &SH_SCRIPT_HOOKS[kind]);
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
     return hook_set(L, kind, 2, 3, 4, "on.add");
@@ -2766,7 +2768,26 @@ static int row_cmp(const void *a, const void *b)
     return x->seq < y->seq ? -1 : x->seq > y->seq;
 }
 
-/* Sort the rows and keep, of rows with one form, place, name and since, the one added last. */
+/* The table's index entry of a row (SH_API_ROWS, sorted by form, place, name and since like g_rows), or NULL for a
+ * row the table does not hold (one a test adds). */
+static const sh_api_row_info *row_info(const shs_row *r)
+{
+    int lo = 0, hi = SH_API_ROW_COUNT;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2, c;
+        const sh_api_row_info *x = &SH_API_ROWS[mid];
+        c = r->form != x->form ? (r->form < x->form ? -1 : 1)
+          : r->where != x->where ? (r->where < x->where ? -1 : 1)
+          : strcmp(r->name, x->name);
+        if (!c) c = r->since != x->since ? (r->since < x->since ? -1 : 1) : 0;
+        if (!c) return x;
+        if (c > 0) lo = mid + 1; else hi = mid;
+    }
+    return NULL;
+}
+
+/* Sort the rows and keep, of rows with one form, place, name and since, the one added last; then give each the
+ * versions, replacement and signatures the table's index records for it. */
 static void rows_seal(void)
 {
     int i, w = 0;
@@ -2781,6 +2802,17 @@ static void rows_seal(void)
         g_rows[w++] = g_rows[i];
     }
     g_nrows = w;
+    for (i = 0; i < g_nrows; i++) {
+        shs_row *r = &g_rows[i];
+        const sh_api_row_info *x = row_info(r);
+        if (!x) continue;
+        if (!r->until) r->until = x->until;
+        if (!r->replaced_by) r->replaced_by = x->replaced_by;
+        if (!r->nneeds && x->needs_count) {
+            r->needs = &SH_API_NEEDS[x->needs];
+            r->nneeds = x->needs_count;
+        }
+    }
     g_rows_sorted = 1;
 }
 
@@ -2813,21 +2845,24 @@ static int row_in_version(const shs_row *r, int version)
 }
 
 /* The row of form/where/name for api `version`, or NULL; *newer and *retired (may be NULL) get a row of that name
- * the version is too old for, or one it retired. */
+ * the version is too old for, or one it retired. Of rows whose versions overlap (a row added without its until),
+ * the latest since that the version has wins. */
 static const shs_row *row_find(int form, int where, const char *name, int version, const shs_row **newer,
                                const shs_row **retired)
 {
     int i;
+    const shs_row *found = NULL;
     if (newer) *newer = NULL;
     if (retired) *retired = NULL;
     if (!name) return NULL;
     for (i = row_lower(form, where, name); i < g_nrows && !key_cmp(form, where, name, &g_rows[i]); i++) {
         const shs_row *r = &g_rows[i];
-        if (row_in_version(r, version)) return r;
-        if (r->since > version) { if (newer && !*newer) *newer = r; }
+        if (row_in_version(r, version)) found = r;
+        else if (r->since > version) { if (newer && !*newer) *newer = r; }
         else if (retired) *retired = r;
     }
-    return NULL;
+    if (found && retired) *retired = NULL;
+    return found;
 }
 
 /* The first signature the row needs that did not resolve, or NULL. */
@@ -2875,6 +2910,16 @@ static void refuse_version(lua_State *L, int form, int where, const char *name, 
             sh_script_refuse(L, "\"%s\" was renamed to \"%s\" in api %d", shown, retired->replaced_by, retired->until);
         sh_script_refuse(L, "\"%s\" was removed in api %d", shown, retired->until);
     }
+}
+
+/* Raise the version sentence when hook `h` (either bus) is not in this mod's api. */
+static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h)
+{
+    int version = state_version(L);
+    if (h->since > version)
+        sh_script_refuse(L, "\"on.%s\" needs api = %d; this mod declares api = %d", h->name, h->since, version);
+    if (h->until && version >= h->until)
+        sh_script_refuse(L, "\"on.%s\" was removed in api %d", h->name, h->until);
 }
 
 /* Raise the availability sentence when the row needs a signature this game build lacks. */
@@ -3177,9 +3222,11 @@ static int ns_index(lua_State *L)
             for (k = 0; k < SH_API_EHOOK_COUNT && ehook < 0; k++) if (!strcmp(key, SH_API_ENTITY_HOOKS[k].name)) ehook = k;
         }
         if (ehook >= 0) {
+            refuse_hook_version(L, &SH_API_ENTITY_HOOKS[ehook]);
             lua_pushinteger(L, ehook);
             lua_pushcclosure(L, on_entity, 1);
         } else if (hook >= 0) {
+            refuse_hook_version(L, &SH_SCRIPT_HOOKS[hook]);
             lua_pushinteger(L, hook);
             lua_pushcclosure(L, on_hook_typed, 1);
         } else {
@@ -3204,11 +3251,8 @@ static int ns_index(lua_State *L)
 
 static int find_ent(shs_mod *m, uint64_t handle);
 
-/* h:exists(): the handle's entity (or other object) is still there. */
-static int l_exists(lua_State *L) { return sh_script_handle_exists(L); }
-
 /* e:data(): this mod's own table for the entity (the e.state table), nil once it is gone. */
-static int l_data(lua_State *L)
+static int ent_data(lua_State *L)
 {
     shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
     if (!e) sh_script_check_entity(L, 1, "data");
@@ -3218,7 +3262,7 @@ static int l_data(lua_State *L)
 }
 
 /* self:next_think(seconds): the entity's next think waits until then (0: the next frame). */
-static int l_next_think(lua_State *L)
+static int ent_next_think(lua_State *L)
 {
     shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
     shs_mod *m = shs_mod_of(L);

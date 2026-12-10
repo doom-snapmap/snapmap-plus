@@ -233,7 +233,7 @@ void *sh_script_decl_find(const char *type, const char *name);
 
 /* Every spawn route asks before it spawns: NULL when `def_decl` (an entityDef decl) may define an entity now, else the
  * sentence the call refuses with. In co-op (this machine is a client, or remote peers are in the session,
- * sh_script_remote_peers) a decl that decl.create made is refused: it exists on this machine only. The decl route
+ * sh_script_remote_peers) a decl that create_decl made is refused: it exists on this machine only. The decl route
  * names its decls through sh_script_api_set_decl_created. */
 const char *sh_script_api_spawn_refusal(const void *def_decl);
 void sh_script_api_set_decl_created(int (*created)(const void *decl));
