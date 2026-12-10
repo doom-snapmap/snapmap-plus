@@ -213,6 +213,9 @@ int sh_script_api_add_opener(sh_script_opener_fn fn);
 /* SnapMap events: `known` answers 1 for an event name the game has (lower case, without SNAP_EVENT_; NULL accepts
  * any); `wanted` runs when a script registers on.signal, so the engine side installs its hook then. */
 void sh_script_set_signal_ops(int (*known)(const char *event), void (*wanted)(void));
+/* fsm.condition / snippet / transition / state (kind SH_FSM_*): registers the mod's state-machine class. A
+ * script call; the ai module's fsm rows call it (script_api_ai_fsm.c). */
+int sh_script_fsm_register(lua_State *L, int kind);
 /* Queue a SnapMap event for every running mod that handles it: the number of
  * mods it reached. Any thread. */
 int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_handle activator);
