@@ -48,6 +48,9 @@ param(
                            # Mod scripts' engine side: the frame hook, map gates, entity handles and queues,
                            # the served folders' file source and the sh_scripts console command.
                            "script/script_hooks.c", "script/script_queue.c", "script/script_handles.c",
+                           # Hook sites the generated table declares (placement, RTTI vtable census) and the generated
+                           # policy tables' decisions every route consults.
+                           "script/script_hook_sites.c", "script/script_policy.c",
                            "script/script_source.c", "script/script_console.c",
                            # Classes a mod's script supplies to the game's AI state machines.
                            "script/script_fsm.c",
