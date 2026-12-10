@@ -205,6 +205,8 @@
     var e = dpEditBlock(decl || '');
     var s = e.text, open = e.open, close = e.close;
 
+    if (carrier === 'stamp') return dpSetScalar(s, open, close, 'material', neStr(name));
+
     /* customMaterial and model both live in renderModelInfo, which is created when missing --
      * absence does NOT mean the entity cannot render (a trigger legitimately can), and the engine
      * refuses the save if it really is wrong. */
@@ -826,11 +828,16 @@
     delete abPendingDims[key];
     var w = d.data && typeof d.data.width === 'number' ? d.data.width : (typeof d.w === 'number' ? d.w : 0);
     var h = d.data && typeof d.data.height === 'number' ? d.data.height : (typeof d.h === 'number' ? d.h : 0);
-    if (d.ok && w > 0 && h > 0) {
-      abDimsCache[key] = {w: w, h: h};
-      for (var i = 0; i < abMounts.length; i++)
-        if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
-    }
+    abDimsCache[key] = {w: w, h: h, projectable: d.ok && d.data ? d.data.projectable : undefined};
+    for (var i = 0; i < abMounts.length; i++)
+      if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
+  }
+  function abStampReason(name) {
+    if (abIsVtOnly(name)) return 'A decal names its material. SnapMap cannot load this texture by name.';
+    var info = abDimsCache[String(name || '').toLowerCase()];
+    if (!info) return 'Checking whether this material can be projected.';
+    if (typeof info.projectable !== 'boolean') return 'Could not read the material. Select it again to retry.';
+    return info.projectable ? null : 'This material has no decal atlas map to project.';
   }
   function onModelPlacementInfo(d) {
     if (!d || !d.name) return;
@@ -1083,6 +1090,8 @@
   /* Map asset types to the engine fields each carrier writes. */
   function abCarriers(type, path) {
     if (type === 'material') {
+      if (abHasTarget() && abIsStamp(abTargetClass()))
+        return [{id:'stamp', label:'Decal material', ok:true, why:'Change the material projected by the selected decal.'}];
       /* Conservatively omit by-name application for base-game-only material decls.
        * Their absence from SnapMap lookup is inferred from resource mounting, not
        * live-tested here for every material. Virtual mapping remains available. */
@@ -2055,12 +2064,13 @@
   function abIsSpeaker(cls)  { return /^idSnapMapGameEntity_Speaker/i.test(cls) || /^idSpeaker/i.test(cls); }
   function abIsLight(cls)    { return /^idSnapMapGameEntity_Light/i.test(cls) || /^idLight/i.test(cls); }
   function abIsEmitter(cls)  { return /^idSnapMapParticleEmitter/i.test(cls) || /^idParticleEmitter/i.test(cls); }
+  function abIsStamp(cls)    { return /^idDynamicStampEntity(?:_|$)/i.test(cls); }
   /* FX carriers match selectable SnapMap FX classes, not every story-mode class
    * whose declarations happen to contain fxDecl. */
   function abIsFxEntity(cls) {
     return /^idVolume_ToggleableDamageOverTime/i.test(cls)
         || /^idLaserHazard/i.test(cls)
-        || /^idDynamicStampEntity/i.test(cls);
+        || abIsStamp(cls);
   }
 
   /* The one place that decides whether `carrier` may be written to `cls`. Returns null when it may,
@@ -2068,6 +2078,7 @@
   function abApplyDenied(carrier, cls) {
     cls = cls || '';
     if (abNoApplyEver(cls)) return 'Nothing can be applied to this entity';
+    if (carrier === 'stamp') return abIsStamp(cls) ? null : 'Select a Decal object to change its projected material.';
     /* Geometry and collision follow the model rule -- anything that can wear a model can wear brush
      * geometry, and the clip model is the same surface seen by physics rather than the renderer.
      * Variables and the player spawn are excluded by abRenderTargetOk matching neither. */
@@ -2114,6 +2125,7 @@
     if (!abHasTarget()) return 'Select an entity on the Entities tab to apply this asset.';
     if (isDirty()) return 'Save or revert your changes in Entity State first, then apply.';
     var denied = abApplyDenied(m.carrier, abTargetClass());
+    if (!denied && m.carrier === 'stamp') denied = abStampReason(m.sel);
     if (!denied && m.carrier === 'inh' && (!m.sel.trim() || (inheritItems && inheritItems.indexOf(m.sel) < 0)))
       return 'This definition is unavailable in the Inherit list.';
     return denied;
@@ -2952,6 +2964,7 @@
     m.rows.forEach(function(r) {
       if (r.kind !== 'file' || r.path !== m.sel || r.type !== m.type) return;
       var el = tree.querySelector('[data-row="' + r.index + '"]');
+      if (!el) return; /* The virtual tree paints the selection when the row enters view. */
       el.classList.add('selected'); el.setAttribute('aria-selected','true');
     });
   }
@@ -2992,9 +3005,9 @@
     /* Fetch missing atlas dimensions for aspect-correct tiling; baked and cached
      * rectangles need no request. Unknown dimensions retain the square fallback. */
     if (m.type === 'material' && !abRectOf(path)) post({cmd:'materialRect', name: path});
-    if (m.type === 'material' && !abDimsOf(path)) {
+    if (m.type === 'material') {
       var dkey = String(path).toLowerCase();
-      if (!abPendingDims[dkey]) {
+      if ((!abDimsCache[dkey] || typeof abDimsCache[dkey].projectable !== 'boolean') && !abPendingDims[dkey]) {
         var dst = abStageSelection(m);
         abPendingDims[dkey] = 1;
         post({cmd:'materialDims', name: path, assetKind: dst ? dst.assetKind : 0});
@@ -3175,11 +3188,10 @@
     if (path && ((type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path))
               || (type === 'model' && abQualified(AB_KIND_PARTMESH, path)))) return null;
     if (type === 'material') {
-      var vtOnly = !!(path && abIsVtOnly(path));
-      /* A decal names its material, and only a material with a decl can be named. */
+      var reason = abStampReason(path);
       return AB_NEW.material.map(function(o){
-        return o.id === 'decal' && vtOnly
-          ? Object.assign({}, o, {disabled: true, why: 'A decal names its material. SnapMap cannot load this texture by name.'})
+        return o.id === 'decal' && reason
+          ? Object.assign({}, o, {disabled: true, why: reason})
           : o;
       });
     }
@@ -3239,7 +3251,7 @@
       var dims = (extra && extra.dims) || rect || abDimsOf(name);
       var spanY = abMaterialAspectY(dims);
       if (variant === 'decal' || carrier === 'decal') {
-        return I + '"decalMaterial" : ' + neStr(name) + ',\n'
+        return I + '"material" : ' + neStr(name) + ',\n'
              + I + '"depth" : 16.0,\n'
              + I + '"size" : { "x" : ' + neNum(spanY) + ', "y" : 128.0 },\n' + pos;
       }

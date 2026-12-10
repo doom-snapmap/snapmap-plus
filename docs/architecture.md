@@ -864,24 +864,22 @@ These backend files share the work:
   `sh_mb_spirv_request`'s names (split names included), and every
   permutation `generated/renderprogs/permutations/<name>_<mask>.decl` the
   installed indexes list (`sh_modstock_list`) with its own `.bin` and
-  SPIR-V. The decl's text is scanned for `#include "<path>"` lines
-  (`mb_scan_includes`): an include only `gameresources` holds below
-  `decls/renderprogs/` (`slime.inc` of `slime`, `water.inc` of `newwater`)
-  comes along as a pointer, with what it includes in turn, because OpenGL
-  compiles the program from the decl's text and stops on an include it
-  cannot open; the 33 includes SnapMap's archive holds add nothing. The
-  engine names a relative include from the folder of the script it is
-  parsing and maps only a program's generated spellings
-  (`generated/decls/renderProg`, `generated/renderprogs`) to
-  `decls/renderprogs`. A registration re-parses in place a program the
-  engine already holds (after a Play the kept materials have recreated it),
-  under its registered source's name `decltree/renderprog/<folder>/<name>.decl`,
-  so OpenGL then asked for `decltree/renderprog/<folder>/includes/vertex.inc`
-  and raised a level 6 engine error for each such program, the product's own
-  `snapmapplus/particles/uberparticles` at every OpenGL boot included. The
-  provider opens such a name as the file it means
-  (`sh_overrides_include_request`: `decls/renderprogs/<file>`, the folder of
-  the program source the thread read last taken off), whoever provides it.
+  SPIR-V. Under bundle rules 34, each shader source records its own include
+  and `$renderParm` dependencies. A unit sliced from a model keeps the
+  program's parameters even when the installed mod supplies the program.
+  The archive supplies the 33 SnapMap includes. A campaign-only include
+  such as `slime.inc` or `water.inc` travels as a stock pointer.
+  Material decal diffuse, bump and specular maps resolve in
+  `generated/decalatlas/`, including when an ordinary image shares the name.
+
+  OpenGL and Vulkan can both parse program source. They join a relative
+  include to the directory of the script being parsed. For a bare program
+  name the join produces a rooted request such as `/includes/vertex.inc`.
+  For a registered declaration it can produce
+  `decltree/renderprog/<folder>/includes/vertex.inc`. The provider resolves
+  both forms under `decls/renderprogs/` before looking up the file. A rooted
+  request that already includes that directory keeps it once, as in
+  `/decls/renderprogs/global.inc` during OpenGL startup.
   This reproduces the full program closure across all 488
   `gameresources` and 435 `snap_gameresources` programs of 13954591 (59
   are campaign-only, `newwater` among them). A program served without its

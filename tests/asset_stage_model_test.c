@@ -481,11 +481,19 @@ static void write_fixtures(void)
     add_text("material", "models/test/boxmat", "{\n\tdiffusemap \"textures/test/box\"\n\tbumpmap \"textures/test/box_n\"\n}\n");
     add_text("material", "models/test/vtonly", "{\n\tusevirtualmapping 1\n\tbumpmap \"_default\"\n}\n");
     add_row("image", "textures/test/box", img.p, img.n);
+    add_text("material", "models/test/mixedcase", "{\n DeCaLbUmPmAp \"fullScaleBias test/normal.tga\"\n}\n");
+    add_text("material", "models/test/spec", "{\n decalspecularmap test/specular\n}\n");
+    add_text("material", "decals/test/ordinary",
+             "{\n/*\ndecaldiffusemap test/image\n*/\n// decalBumpMap test/normal\n"
+             "nickname \"decalBumpMap\"\nscalar decalSpecularMap 1\ndecalBumpMap \"\"\n"
+             "other {\n decalSpecularMap test/spec\n}\n}\n");
+    add_row("decalatlas", "fullscalebias test/normal.tga", img.p, img.n);
     CHECK(write_file(L"snap_gameresources.resources", g_res.p, g_res.n));
     write_index(L"snap_gameresources.index", g_rows, g_nrows);
-    row_t none = { "material", "campaign/none", 0, 1 };
-    CHECK(write_file(L"gameresources.resources", "x", 1));
-    write_index(L"gameresources.index", &none, 1);
+    g_nrows = 0; g_res.n = 0;
+    add_text("material", "models/test/boxmat", "{\n decalDiffuseMap test/campaign_cloud\n}\n");
+    CHECK(write_file(L"gameresources.resources", g_res.p, g_res.n));
+    write_index(L"gameresources.index", g_rows, g_nrows);
     free(lwo.p); free(big.p); free(bcm.p); free(skl.p); free(mesh.p); free(anim.p); free(img.p); free(part.p); free(old.p); free(dm.p);
     free(v19.p); free(mega.p); free(bcm_poly.p); free(blend.p); free(anim25.p);
 }
@@ -814,6 +822,29 @@ static void check_pose(void)
     sh_iface_text_free(out);
 }
 
+static void check_material_dims(void)
+{
+    static const struct {
+        int kind;
+        const char *name, *args;
+        int projectable, width, height;
+    } cases[] = {
+        { SH_ASSET_MATERIAL | SH_ASSET_FLAG_SNAPMAP, "models/test/boxmat", NULL, 0, 8, 8 },
+        { SH_ASSET_MATERIAL | SH_ASSET_FLAG_CAMPAIGN, "models/test/boxmat", NULL, 1, 0, 0 },
+        { SH_ASSET_MATERIAL, "models/test/mixedcase", NULL, 1, 8, 8 },
+        { SH_ASSET_MATERIAL, "models/test/spec", "{\"atlasWidth\":64,\"atlasHeight\":128}", 1, 64, 128 },
+        { SH_ASSET_MATERIAL, "decals/test/ordinary", NULL, 0, 0, 0 },
+        { SH_ASSET_VTONLY, "atlas/only", "{\"atlasWidth\":32,\"atlasHeight\":16}", 0, 32, 16 }
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        int ok;
+        char *out = inspect(cases[i].kind, cases[i].name, "material_dims", cases[i].args, &ok);
+        CHECK(ok && json_has(out, cases[i].projectable ? "\"projectable\":true" : "\"projectable\":false"));
+        CHECK(json_int(out, "width") == cases[i].width && json_int(out, "height") == cases[i].height);
+        sh_iface_text_free(out);
+    }
+}
+
 static void check_material_tex(void)
 {
     int ok;
@@ -874,8 +905,14 @@ static void check_installed(const char *doom)
     LARGE_INTEGER f, t0, t1;
     QueryPerformanceFrequency(&f);
 
+    char *out = inspect(SH_ASSET_MATERIAL | SH_ASSET_FLAG_SNAPMAP, "decals/lettering/font_01_a", "material_dims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"projectable\":true") && json_int(out, "width") == 128 && json_int(out, "height") == 128);
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MATERIAL | SH_ASSET_FLAG_CAMPAIGN, "decals/damage/chunk_1", "material_dims", NULL, &ok);
+    CHECK(ok && json_has(out, "\"projectable\":true") && json_int(out, "width") == 1024 && json_int(out, "height") == 1024);
+    sh_iface_text_free(out);
     QueryPerformanceCounter(&t0);
-    char *out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/imp/base/imp.md6", "mesh", NULL, &ok);
+    out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/imp/base/imp.md6", "mesh", NULL, &ok);
     QueryPerformanceCounter(&t1);
     CHECK(ok);
     CHECK(json_has(out, "\"mesh\":\"md6/characters/monsters/imp/base/assets/mesh/imp.md6mesh\""));
@@ -1042,6 +1079,7 @@ int main(int argc, char **argv)
     check_md6();
     check_pose();
     check_material_tex();
+    check_material_dims();
     sh_imgpreview_shutdown();
 
     remove_file(L"snap_gameresources.resources");

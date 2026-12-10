@@ -283,6 +283,14 @@ activate(tab, 'category', 'sound');
 assert.deepEqual(listKinds(), [3,13]);
 receive(3,'Play_One\nPlay_Two'); receive(13,'Play_One|BankA');
 activate(tab,'folder','sound','BankA');
+/* A jump can select a catalog row before the virtual window has mounted it. */
+{
+  const tree = tab.el('tree'), query = tree.querySelector;
+  tree.querySelector = () => null;
+  sandbox.abJumpToAsset(tab, 'sound', 'Play_One');
+  assert.equal(tab.sel, 'Play_One');
+  tree.querySelector = query;
+}
 activate(tab,'file','sound','Play_One');
 /* The Workbench's audio stage carries the audition controls; the drawer's identity card does not repeat
    them. The modal, which has no stage, keeps its audition block and soundbank label. */
@@ -883,7 +891,7 @@ assert.equal(sandbox.assetModalOpen(), false);
   drain();
   inspect(tab, 'material', 'textures/banners/wide_2x1');
   assert(drain().some(m => m.cmd === 'materialDims' && m.name === 'textures/banners/wide_2x1'));
-  sandbox.onMessage({kind:'materialDimsResult', name:'textures/banners/wide_2x1', ok:true, data:{width:512, height:256}});
+  sandbox.onMessage({kind:'materialDimsResult', name:'textures/banners/wide_2x1', ok:true, data:{width:512, height:256, projectable:true}});
 
   tab.carrier = 'cm';
   tab.variant = 'blocking';
@@ -904,7 +912,8 @@ assert.equal(sandbox.assetModalOpen(), false);
   pf = JSON.parse(ne.json);
   assert.equal(pf.entities[0].entityDef.className, 'idDynamicStampEntity_Coop');
   assert.equal(pf.entities[0].entityDef.inherit, 'snapmaps/fx/decal_coop');
-  assert.equal(pf.entities[0].entityDef.state.edit.decalMaterial, 'textures/banners/wide_2x1');
+  assert.equal(pf.entities[0].entityDef.state.edit.material, 'textures/banners/wide_2x1');
+  assert(!('decalMaterial' in pf.entities[0].entityDef.state.edit));
   assert.equal(pf.entities[0].entityDef.state.edit.depth, 16);
   assert.deepEqual(pf.entities[0].entityDef.state.edit.size, {x: 256, y: 128});
 
@@ -913,6 +922,30 @@ assert.equal(sandbox.assetModalOpen(), false);
   assert.equal(vtOpts.find(o => o.id === 'decal').disabled, true);
   assert.equal(vtOpts.find(o => o.id === 'decal').why, 'A decal names its material. SnapMap cannot load this texture by name.');
   assert.equal(vtOpts.find(o => o.id === 'blocking').why, 'Solid resizable box textured with this material.');
+
+  for (const cls of ['idDynamicStampEntity', 'idDynamicStampEntity_Coop']) {
+    loadEntity(20, cls, 'Floor marking');
+    inspect(tab, 'material', 'textures/banners/wide_2x1');
+    assert.equal(tab.carrier, 'stamp');
+    drain(); sandbox.abApply(tab);
+    const save = drain().find(m => m.cmd === 'save');
+    assert(save && save.eid === 20);
+    assert.match(save.decl, /\bmaterial = "textures\/banners\/wide_2x1";/);
+    assert(!save.decl.includes('renderModelInfo'));
+  }
+  loadEntity(20, 'idDynamicStampEntity_Coop', 'Floor marking');
+  const ordinary = 'decals/example/ordinary_surface';
+  inspect(tab, 'material', ordinary);
+  assert(sandbox.abNewOptions('material', ordinary)[1].disabled);
+  sandbox.onMessage({kind:'materialDimsResult', name:ordinary, ok:true, data:{width:128,height:128,projectable:false}});
+  assert.match(sandbox.abApplyReason(tab), /no decal atlas/);
+  assert(sandbox.abNewOptions('material', ordinary)[1].disabled);
+  drain(); sandbox.abApply(tab);
+  assert(!drain().some(m => m.cmd === 'save'));
+  sandbox.onMessage({kind:'materialDimsResult', name:ordinary, ok:true, data:{width:0,height:0,projectable:true}});
+  assert.equal(sandbox.abApplyReason(tab), null);
+  assert(!sandbox.abNewOptions('material', ordinary)[1].disabled);
+  loadEntity(14, 'idProp_Physics', 'Another crate');
 
   /* Create as lists each material option as a title with one helper line, and shows the chosen option's
    * line under the closed field; the field itself keeps the title alone. */

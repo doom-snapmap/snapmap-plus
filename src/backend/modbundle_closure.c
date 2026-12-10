@@ -2681,37 +2681,6 @@ static void mb_perm_cb(void *context, const char *path)
     l->n++;
 }
 
-/* The render parms a program's decl text names ($parm), each offered as its decl: a parm SnapMap holds settles
- * itself, one the product declares is added. */
-static void mb_closure_parms(mb_closure *c, int is_bridge, size_t file, const char *decl)
-{
-    char sha[SH_MB_HASH_HEX + 1];
-    unsigned long long size = 0;
-    unsigned char *text = NULL;
-    size_t len = 0, i;
-    if (c->ops->identify(c->ops->context, decl, sha, &size) != SH_MB_STOCK_OK ||
-        c->ops->read(c->ops->context, decl, sha, &text, &len) != SH_MB_STOCK_OK)
-        return;
-    for (i = 0; i + 1 < len && !c->stopped; i++) {
-        size_t s = i + 1, e = s;
-        char *name, *cand[1];
-        sh_mb_need need;
-        if (text[i] != '$' || !(isalpha(text[s]) || text[s] == '_')) continue;
-        while (e < len && (isalnum(text[e]) || text[e] == '_')) e++;
-        i = e - 1;
-        if (!(name = mb_strndup((const char *)text + s, e - s))) { mb_error(c->b, "out of memory"); c->stopped = 1; break; }
-        mb_lower(name);
-        cand[0] = sh_textf("generated/decls/renderparm/%s.decl", name);
-        need.type = "renderParm";
-        need.name = name;
-        if (cand[0]) (void)mb_closure_offer(c, is_bridge, file, &need, cand, 1);
-        else { mb_error(c->b, "out of memory"); c->stopped = 1; }
-        free(cand[0]);
-        free(name);
-    }
-    HeapFree(GetProcessHeap(), 0, text);
-}
-
 /* A material's program is one unit with its files: the decl, the cooked .bin and SPIR-V, and every
  * permutation's decl, .bin and SPIR-V, at the paths the archive stores (split SPIR-V names included), for all
  * 923 programs of 13954591. The includes under decls/renderprogs/ are no members: SnapMap holds the shared ones,
@@ -2744,9 +2713,6 @@ static void mb_closure_program(mb_closure *c, int is_bridge, size_t file, const 
         free(program);
         return;
     }
-    /* Any program absent from snap_gameresources -- whether derived by the product or closed from
-     * gameresources -- can read render parms ($parm) that snap_gameresources does not hold. */
-    mb_closure_parms(c, is_bridge, file, decl);
     free(decl);
     if (!(stem = sh_textf("generated/renderprogs/%s", program))) {
         mb_error(c->b, "out of memory");

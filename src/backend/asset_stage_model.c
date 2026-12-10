@@ -13,6 +13,7 @@
  * doomforge/doom2016/anim (md6anim R1, msb_stored contiguous keys) and the BCM8 clip-model layout. */
 
 #include <windows.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -3700,19 +3701,61 @@ static int model_placement_info(const sh_asset_request *req, sh_text_buf *out, c
     return 1;
 }
 
+/* A cooked material has one binding per line inside its outer braces. Its atlas
+ * image name can include sampler options and spaces inside the quoted value. */
+static tk decl_decal_image(const char *txt, size_t len)
+{
+    lx l = { txt, len, 0 };
+    size_t last = 0;
+    int depth = 0, start = 1;
+    for (;;) {
+        tk t = lx_next(&l);
+        if (t.k == TK_END) return t;
+        if (memchr(txt + last, '\n', (size_t)(t.s - txt) - last)) start = 1;
+        last = l.at;
+        if (t.k == TK_OPEN) { ++depth; start = 1; continue; }
+        if (t.k == TK_CLOSE) { --depth; start = 1; continue; }
+        if (depth == 1 && start && t.k == TK_WORD &&
+            (tk_is(&t, "decaldiffusemap") || tk_is(&t, "decalspecularmap") || tk_is(&t, "decalbumpmap"))) {
+            lx next = l;
+            tk value = lx_next(&next);
+            if ((value.k == TK_WORD || value.k == TK_STR) && value.n &&
+                !memchr(txt + last, '\n', (size_t)(value.s - txt) - last))
+                return value;
+        }
+        start = 0;
+    }
+}
+
 static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     char img[MS_NAME] = "";
+    char *atlas_image = NULL;
     unsigned char *txt = NULL, *bim = NULL;
     size_t tl = 0, bl = 0;
     sh_imgpreview_record rec;
     unsigned w = 0, h = 0;
+    int flags, result, projectable = 0, image_kind = SH_ASSET_IMAGE;
+    long long rw, rh;
 
     if (!req || !req->name || !req->name[0])
         return sh_asset_fail(why, why_cap, "Choose a material to inspect.");
-    if (read_kind(SH_ASSET_MATERIAL, req->name, SH_ASSETS_DECL_MAX, &rec, &txt, &tl)) {
+    flags = req->kind & (SH_ASSET_FLAG_CAMPAIGN | SH_ASSET_FLAG_SNAPMAP);
+    if (sh_asset_arg_int(req, "atlasWidth", 1, INT_MAX, &rw) &&
+        sh_asset_arg_int(req, "atlasHeight", 1, INT_MAX, &rh)) {
+        w = (unsigned)rw;
+        h = (unsigned)rh;
+    }
+    result = sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, req->name, SH_ASSETS_DECL_MAX, &rec, &txt, &tl);
+    if (result == SH_IMGPREVIEW_READ_OK) {
         char pages_stem[MS_NAME] = "";
-        if (decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem) && g_pages_reader) {
+        tk decal = decl_decal_image((const char *)txt, tl);
+        projectable = decal.k != TK_END;
+        if (!w && projectable) {
+            image_kind = SH_ASSET_DECALATLAS;
+            atlas_image = sh_textn(decal.s, decal.n);
+        }
+        if (!w && decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem) && g_pages_reader) {
             sh_pages_info pinfo;
             memset(&pinfo, 0, sizeof pinfo);
             if (g_pages_reader(pages_stem, 0, NULL, 0, 1, NULL, &pinfo) >= 0 && pinfo.pages_wide > 0) {
@@ -3720,14 +3763,13 @@ static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, ch
                 h = pinfo.pages_wide * 128u;
             }
         }
-        if ((!w || !h) && !decl_image((const char *)txt, tl, img, sizeof img))
-            img[0] = '\0';
-    } else {
+        if (!w && !projectable) decl_image((const char *)txt, tl, img, sizeof img);
+    } else if (result == SH_IMGPREVIEW_READ_MISSING) {
         strncpy_s(img, sizeof img, req->name, _TRUNCATE);
+    } else {
+        return sh_asset_fail(why, why_cap, "This material declaration could not be read from the game's files.");
     }
-    if ((!w || !h) && img[0] &&
-        sh_imgpreview_lookup(SH_ASSET_IMAGE, img, &rec) &&
-        read_kind(SH_ASSET_IMAGE, rec.name, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
+    if (!w && read_kind(image_kind | flags, atlas_image ? atlas_image : img, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
         if (bl >= 0x40 && memcmp(bim + 4, "\x07MIB", 4) == 0 && be32(bim + 0x2A) == 0 && be32(bim + 0x2A + 4) == 0) {
             unsigned bw = be32(bim + 0x2A + 8), bh = be32(bim + 0x2A + 12);
             if (bw > 0 && bh > 0 && bw <= 16384u && bh <= 16384u) { w = bw; h = bh; }
@@ -3735,12 +3777,12 @@ static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, ch
     }
     free(txt);
     free(bim);
-    if (!w || !h)
-        return sh_asset_fail(why, why_cap, "This material's dimensions could not be read.");
+    free(atlas_image);
     sh_text_append(out, "{", 1);
     sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, req->name);
     j_int(out, "width", (long long)w);
     j_int(out, "height", (long long)h);
+    j_bool(out, "projectable", projectable);
     sh_text_append(out, "}", 1);
     return 1;
 }

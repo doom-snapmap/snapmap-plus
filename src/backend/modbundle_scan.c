@@ -1703,12 +1703,18 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
         if (decal) mb_put_req(out, &k, max, mb_binary_name("generated", "decalatlas", name, "bimage"));
         return k;
     }
+    if (mb_ieq_n(type, tl, "decalatlas")) {
+        const char *slash = strrchr(name, '/');
+        mb_put_req(out, &k, max, strchr(slash ? slash : name, '$') ? mb_image_variant("decalatlas", name)
+                                                                  : mb_binary_name("generated", "decalatlas", name, "bimage"));
+        return k;
+    }
     if (mb_ieq_n(type, tl, "lightatlas")) {
         mb_put_req(out, &k, max, mb_binary_name("generated", "lightatlas", name, "bimage"));
         return k;
     }
     if (mb_ieq_n(type, tl, SH_MB_RENDER_INCLUDE)) {
-        /* A render program's include, by its path below decls/renderprogs/ (mb_scan_includes). */
+        /* A render program's include, by its path below decls/renderprogs/ (mb_scan_shader). */
         char *req = sh_textf("decls/renderprogs/%s", name);
         if (req) mb_lower(req);
         mb_put_req(out, &k, max, req);
@@ -2128,6 +2134,11 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         return;
     }
     if (sc->is_material && (quoted || val->kind == TK_WORD) &&
+        (mb_ieq_n(k, kn, "decaldiffusemap") || mb_ieq_n(k, kn, "decalspecularmap") || mb_ieq_n(k, kn, "decalbumpmap"))) {
+        sc->fn(sc->ctx, "decalatlas", v, vn);
+        return;
+    }
+    if (sc->is_material && (quoted || val->kind == TK_WORD) &&
         (mb_ieq_n(k, kn, "lightprojectmap") || mb_ieq_n(k, kn, "lightfalloffmap"))) {
         size_t i = vn;
         while (i && !isspace((unsigned char)v[i - 1])) --i;
@@ -2278,47 +2289,49 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
     }
 }
 
-/* The include files a render program's text names: `#include "<path>"`, which the OpenGL renderer reads below
- * decls/renderprogs/ when it compiles the program from its text (a leading '/' or that folder spelled out names
- * the same file; Vulkan binds the cooked stages and opens none). Each is probed as a render include: a need only
- * when the campaign's archive alone holds the file (13954591: slime.inc of slime, water.inc of newwater; SnapMap
- * holds the other 33), so a campaign program a map borrows compiles on OpenGL too. */
-static void mb_scan_includes(const unsigned char *text, size_t len, sh_mb_need_fn optional, void *ctx)
+/* Shader source is read on either renderer when the cooked program is unavailable.
+ * Keep each include and $renderParm on the file that reads it so slicing a unit
+ * retains the same dependencies as building the whole mod. */
+static void mb_scan_shader(const unsigned char *text, size_t len, sh_mb_need_fn optional, void *ctx)
 {
-    static const char folder[] = "decls/renderprogs/";
-    const size_t folder_n = sizeof folder - 1;
+    const char folder[] = "decls/renderprogs/";
     size_t i = 0;
     while (i < len) {
-        size_t end = i, s = 0, n, k;
-        int ok = 0;
-        while (end < len && text[end] != '\n') end++;
-        /* the directive, unless a line comment precedes it */
-        for (; i < end && text[i] != '#'; i++)
-            if (text[i] == '/' && i + 1 < end && text[i + 1] == '/') { i = end; break; }
-        if (i < end) {
-            i++;
-            while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
-            if (end - i > 7 && !memcmp(text + i, "include", 7)) {
-                i += 7;
-                while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
-                if (i < end && text[i] == '"') {
-                    s = ++i;
-                    while (i < end && text[i] != '"') i++;
-                    ok = i < end;
-                }
-            }
+        unsigned char ch = text[i++];
+        if (ch == '/' && i < len && text[i] == '/') {
+            while (i < len && text[i] != '\n') ++i;
+        } else if (ch == '/' && i < len && text[i] == '*') {
+            ++i;
+            while (i + 1 < len && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < len ? i + 2 : len;
+        } else if (ch == '"') {
+            while (i < len && text[i] != '"' && text[i] != '\n') ++i;
+            if (i < len && text[i] == '"') ++i;
+        } else if (ch == '$' && i < len && (isalpha(text[i]) || text[i] == '_')) {
+            size_t start = i++;
+            while (i < len && (isalnum(text[i]) || text[i] == '_')) ++i;
+            optional(ctx, "renderParm", (const char *)text + start, i - start);
+        } else if (ch == '#') {
+            size_t start, end;
+            unsigned char close;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) ++i;
+            if (len - i < 7 || memcmp(text + i, "include", 7)) continue;
+            i += 7;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) ++i;
+            if (i == len || (text[i] != '"' && text[i] != '<')) continue;
+            close = text[i++] == '<' ? '>' : '"';
+            start = i;
+            while (i < len && text[i] != close && text[i] != '\n') ++i;
+            if (i == len || text[i] != close) continue;
+            end = i++;
+            while (start < end && text[start] == '/') ++start;
+            if (end - start >= sizeof folder - 1 &&
+                !_strnicmp((const char *)text + start, folder, sizeof folder - 1)) start += sizeof folder - 1;
+            size_t k = start;
+            while (k < end && text[k] != '\\' && text[k] != ':' &&
+                   !(text[k] == '.' && k + 1 < end && text[k + 1] == '.')) ++k;
+            if (k == end && k > start) optional(ctx, SH_MB_RENDER_INCLUDE, (const char *)text + start, end - start);
         }
-        if (ok) {
-            while (s < i && text[s] == '/') s++;
-            n = i - s;
-            if (n > folder_n && !_strnicmp((const char *)text + s, folder, folder_n)) { s += folder_n; n -= folder_n; }
-            /* a path that stays below the folder, in the game's own spelling */
-            ok = n > 0 && n < 200;
-            for (k = 0; ok && k < n; k++)
-                if (text[s + k] == '\\' || text[s + k] == ':' || (text[s + k] == '.' && k + 1 < n && text[s + k + 1] == '.')) ok = 0;
-            if (ok) optional(ctx, SH_MB_RENDER_INCLUDE, (const char *)text + s, n);
-        }
-        i = end + 1;
     }
 }
 
@@ -2374,7 +2387,7 @@ void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, 
     enum { EXPECT_KEY, AFTER_KEY, AFTER_VALUE } state = EXPECT_KEY;
     if (!decl_type || !text || !fn) return;
     if (optional && (!strcmp(decl_type, "renderProg") || !strcmp(decl_type, SH_MB_RENDER_INCLUDE)))
-        mb_scan_includes(text, len, optional, ctx);
+        mb_scan_shader(text, len, optional, ctx);
     if (!strcmp(decl_type, SH_MB_RENDER_INCLUDE)) return;   /* shader text: no key and value of a decl */
     memset(&sc, 0, sizeof sc);
     sc.decl_type = decl_type;

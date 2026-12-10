@@ -66,6 +66,46 @@ func TestEarlierUnitCallsIsolateInstallAndWorkspace(t *testing.T) {
 	}
 }
 
+func TestEarlierPinRebuildsDecalAtlasDependency(t *testing.T) {
+	requireWindowsSlicer(t)
+	const salt = "decals01"
+	const material = "materials/stamp.decl"
+	const atlas = "generated/decalatlas/decals/sign.bimage"
+	const body = "{\ndecaldiffusemap \"decals/sign.tga\"\n}\n"
+	const oldBuild = "f2f6c0ce534375cad0f13434008fd1eed83173cbfb21a8e894a6e572bb3d2b94"
+	doom, folder := t.TempDir(), t.TempDir()
+	writeSyntheticRetailCatalog(t, doom, "snap_gameresources",
+		syntheticRetailEntry{"decalatlas", "decals/sign.tga", atlas, "atlas pixels"},
+		syntheticRetailEntry{"image", "decals/sign.tga", "generated/image/decals/sign.bimage", "image pixels"})
+	writeF(t, filepath.Join(folder, material), body)
+	// Rule 33 recorded a decal channel as a regular image.
+	b := &earlierBundle{
+		id: salt, folder: folder, inline: true, rules: 33, hash: oldBuild,
+		descriptor: []byte(`{"name":"Sign","snapmap-plus":{"format":2,"salt":"decals01"}}`),
+		files:      []earlierBlob{{Path: material, SHA256: sha256Hex([]byte(body)), Size: int64(len(body))}},
+	}
+	b.block = pinJSON(earlierObject{"format": pinJSON(2), "salt": pinJSON(salt), "rules": pinJSON(b.rules),
+		"build": pinJSON(b.hash), "registries": pinJSON(earlierObject{}), "files": pinJSON([]earlierObject{{"path": pinJSON(material),
+			"sha256": pinJSON(b.files[0].SHA256), "size": pinJSON(len(body)),
+			"provides": pinJSON(map[string]string{"type": "material", "name": "mods/" + salt + "/stamp"}),
+			"needs":    pinJSON([]map[string]string{{"type": "image", "name": "decals/sign.tga"}})}})})
+	p := newEarlierPins(t.TempDir(), doom, nil)
+	t.Cleanup(p.close)
+	row, _, _, err := p.resolveBundleRow(nil, salt, b, []string{material}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units map[string]string
+	if err := json.Unmarshal(row["units"], &units); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := p.readUnitManifestFile(units["asset/materials/stamp"], true)
+	var unit struct{ Game []struct{ Path string } }
+	if !ok || json.Unmarshal(raw, &unit) != nil || len(unit.Game) != 1 || unit.Game[0].Path != atlas {
+		t.Fatalf("pinned decal material has the wrong dependency: %s", raw)
+	}
+}
+
 func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	data := t.TempDir()
 	src := tinyFixture(t, data)

@@ -330,6 +330,16 @@ static void test_scan(void)
               file && !strcmp(file, "generated/lightatlas/mods/a/project.bimage"));
         free(file);
     }
+    {
+        const char *decal = "{ decalDiffuseMap \"fullScaleBias decals/sign.tga\"\n"
+                            "decalBumpMap decals/sign_n.tga\ndecalSpecularMap \"textures/shared.tga\" }";
+        got[0] = 0;
+        sh_mb_scan_needs("material", (const unsigned char *)decal, strlen(decal), collect, got);
+        CHECK(!strcmp(got, "decalatlas=fullScaleBias decals/sign.tga;decalatlas=decals/sign_n.tga;"
+                           "decalatlas=textures/shared.tga;"));
+        nr("decalatlas", "fullScaleBias decals/sign.tga", 1, "generated/decalatlas/fullscalebias_decals/sign.bimage", NULL);
+        nr("decalatlas", "textures/shared.tga$bc7", 1, "generated/decalatlas/textures/shared.tga$bc7.bimage", NULL);
+    }
     /* a material writing layerparms unquoted is a need all the same */
     {
         const char *old = "{ layerparms mods/a/p.tga\n diffusemap \"mods/a/d.tga\" }";
@@ -2864,6 +2874,7 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     static const char megafoliage_decl[] =
         "{\r\n\tstageprogram\t\"outsideUniqueTransFoliage\"\r\n\ttransmap\t\"maps/intro/foliage.tga\"\r\n}\r\n";
     static const unsigned char foliage_img[] = "FOLIAGE-BIMAGE-BYTES";
+    static const char foliage_prog[] = "{\r\n parms { $foliagetint }\r\n // $commentOnly\r\n}";
     unsigned char world_bmodel[16384], local_bmodel[16384];
     unsigned char prog_vk[2048], prog_gl[2048], prog_vs[64], prog_fs[64];
     unsigned char perm_vk[2048], perm_gl[2048], perm_vs[64], perm_fs[64];
@@ -2883,8 +2894,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     char folder[MAX_PATH];
 
     g_wm_count = 0;
-    prog_vk_n = rp_bin(prog_vk, RP_DECL, 0, 0xB68800ADu);
-    prog_gl_n = rp_bin(prog_gl, RP_DECL, 0, 0xB68800ADu);
+    prog_vk_n = rp_bin(prog_vk, foliage_prog, 0, 0xB68800ADu);
+    prog_gl_n = rp_bin(prog_gl, foliage_prog, 0, 0xB68800ADu);
     prog_vs_n = rp_spv(prog_vs, RP_VS, 4, 0, 0);
     prog_fs_n = rp_spv(prog_fs, RP_FS, 4, 0, 0);
     perm_vk_n = rp_bin(perm_vk, RP_PERM, 0, 0xB68800ADu);
@@ -2911,7 +2922,9 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     wm_add_entry("maps/game/sp/intro/intro/megafoliagetrans.decl", megafoliage_decl, sizeof megafoliage_decl - 1,
                  "gameresources");
     wm_add_entry("generated/image/maps/intro/foliage.bimage", foliage_img, sizeof foliage_img - 1, "gameresources");
-    wm_add_entry("generated/decls/renderprog/outsideuniquetransfoliage.decl", RP_DECL, strlen(RP_DECL),
+    wm_add_entry("generated/decls/renderparm/foliagetint.decl", "{ Vec4 }", 8, "gameresources");
+    wm_add_entry("generated/decls/renderparm/commentonly.decl", "{ Vec4 }", 8, "gameresources");
+    wm_add_entry("generated/decls/renderprog/outsideuniquetransfoliage.decl", foliage_prog, sizeof foliage_prog - 1,
                  "gameresources");
     wm_add_entry("generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin", prog_vk, prog_vk_n,
                  "gameresources");
@@ -2933,7 +2946,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
      *    materials, and pulls in Campaign renderProg outsideUniqueTransFoliage + all Vulkan/OpenGL binaries. */
     CHECK(sh_mb_stock_closure("maps/game/sp/intro/intro/_combo/_world.bmodel", &ptrs, &pcount, &why));
     if (why) fprintf(stderr, "  world stock_closure failed: %s\n", why);
-    CHECK(pcount == 15);
+    CHECK(pcount == 16);
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/renderparm/foliagetint.decl"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/_combo/_world.bmodel"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/mega.decl"));
     CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/megatrans.decl"));
@@ -3009,7 +3023,8 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
         CHECK(f && !f->is_decl && !f->stock && f->shadowed && f->cls == SH_MB_CLASS_REPLACE && !f->edited &&
               !strcmp(f->ptype, "material"));
 
-        CHECK(find_file(&b, "generated/decls/renderprog/outsideuniquetransfoliage.decl") != NULL);
+        f = find_file(&b, "generated/decls/renderprog/outsideuniquetransfoliage.decl");
+        CHECK(f && has_need(f, "renderParm", "foliagetint") && !has_need(f, "renderParm", "commentOnly"));
         CHECK(find_file(&b, "generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin") != NULL);
         CHECK(find_file(&b, perm_vspv_req) != NULL);
         sh_mb_free(&b);

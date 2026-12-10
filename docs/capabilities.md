@@ -896,8 +896,10 @@ The details card previews materials and images with their dimensions, offers Pla
 for sounds with their soundbank when known, and identifies geometry with paired collision.
 **Apply to selection** names the target and saves through Entity State. **Place in map**
 creates a one-entity prefab and requests the editor's paste action. It becomes the primary
-button when Apply is unavailable. Materials offer an aspect-sized blocking volume or a projected
-decal, models and brush models offer no-collision or solid prop placement, sounds offer three
+button when Apply is unavailable. Materials offer an aspect-sized blocking volume. Materials
+with a decal atlas also offer a projected decal that aligns to a floor, wall, or ceiling.
+Select an existing stamp and use Apply to replace its material while keeping its size and
+orientation. Models and brush models offer no-collision or solid prop placement, sounds offer three
 speaker choices, lights offer point or spot, and entity definitions place their resolved class directly with an editor preview of their inherited model or effect; a placed model is selected by its mesh's
 box and a volume by its own size (Selection boxes for placed assets, above). A refused paste can leave the entity staged for Ctrl+V. **Copy & reference**
 is available for every asset, including those used only in mods.
@@ -908,6 +910,7 @@ classes that own the field it writes:
 | Asset | Writes | Allowed on |
 |---|---|---|
 | Material (by name or Virtual Mapping) | `customMaterial` / `virtualmapping` | the render-capable classes: blocking volumes, triggers, props, movers, `idAI2*`, cap entities, dynamic SnapMap entities |
+| Material with a decal atlas | `edit.material` | a selected projected decal (`idDynamicStampEntity` or `idDynamicStampEntity_Coop`) |
 | Model &middot; Brush model &middot; Module &middot; Clip model | `renderModelInfo.model` (+ `clipModelInfo.clipModelName`) | the same set, **plus** interactables &mdash; minus three whose model *is* the mechanic (`idInteractable_Obstacle_SnapDoor`, `idInteractable_WorldCache`, `idInteractable_EliteGuard_Coop`) |
 | Sound | `sound` | speakers (`idSnapMapGameEntity_Speaker`, `idSpeaker*`) |
 | Light material | `lightMaterial` | lights (`idSnapMapGameEntity_Light`, `idLight`) |

@@ -163,6 +163,9 @@ at the cursor. If a required mod or stock resource cannot be prepared, the edito
 reports the failed placement. A variant
 that needs saying what it makes carries one muted line under its title in the
 **Create as** list (`AB_NEW` `why`: a material's Blocking volume and Projected decal).
+Projected decal and Apply to a selected decal stamp use the same material check. The cooked
+material must declare a decal diffuse, bump, or specular map. Folder names and preview dimensions
+do not determine eligibility. Both actions write the stamp's `edit.material`.
 An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
 so the last control's options are never cut off at the pane's edge.
 Material placement shares the inspector's Custom Material or Virtual Mapping
