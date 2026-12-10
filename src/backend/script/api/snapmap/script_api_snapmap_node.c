@@ -2000,28 +2000,30 @@ int sh_script_node_idstr_assign(void *str, const char *text)
 
 int sh_script_node_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
+    static const sh_sig_id k_sig[] = { SH_SIG_NodeFireOutput, SH_SIG_NodeVarChanged };
+    typedef char k_sig_matches_enum[sizeof k_sig / sizeof k_sig[0] == SH_SCRIPT_NODE_SIG_COUNT ? 1 : -1];
     sig_result r;
     int i;
     if (g_resolved) return 1;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_RELAY_DOACTION], &r) != SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_ScriptRelayDoAction, &r) != SIG_OK) {
         node_log("Script nodes are unavailable in this session: the game function they need (%s) was not found in "
-                 "this executable.", SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_RELAY_DOACTION].name);
+                 "this executable.", sh_sig_name(SH_SIG_ScriptRelayDoAction));
         return 0;
     }
     g_relay_target = (void *)r.addr;
     for (i = 0; i < SH_SCRIPT_NODE_SIG_COUNT; i++) {
-        if (sig_resolve_one(module_base, &SH_SCRIPT_NODE_SIGNATURES[i], &r) != SIG_OK) {
+        if (sh_sig_resolve_id(module_base, k_sig[i], &r) != SIG_OK) {
             node_log("Script nodes are unavailable in this session: the game function they need (%s) was not found "
-                     "in this executable.", SH_SCRIPT_NODE_SIGNATURES[i].name);
+                     "in this executable.", sh_sig_name(k_sig[i]));
             return 0;
         }
         if (i == SH_SCRIPT_NODE_SIG_FIRE_OUTPUT) g_fire = (fire_fn)r.addr;
         else g_var_changed = (var_changed_fn)r.addr;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LOGIC_FIRE_DOACTION], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_LogicFireDoAction, &r) == SIG_OK)
         g_logic_fire_target = (void *)r.addr;
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LISTENER_FIRE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_ListenerSimpleFire, &r) == SIG_OK)
         g_listener_fire = (listener_fire_fn)r.addr;
     g_decl_anchor = (const uint8_t *)sig_pointer(results, count, "DeclRegistryAnchor");
     g_decl_type   = (decl_type_fn)sig_pointer(results, count, "DeclTypeByName");

@@ -81,15 +81,15 @@ int sh_phase_sync_install(const uint8_t *module_base)
 {
     sig_result own;
     if (g_ready) return 1;
-    if (sig_resolve_one(module_base, &SH_PHASE_SYNC_SIGNATURES[0], &own) != SIG_OK || !own.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AnimAddSyncLeaf, &own) != SIG_OK || !own.addr) {
         ps_log("MODS: phase-sync: unavailable: %s was not found in this executable (%s)",
-               SH_PHASE_SYNC_SIGNATURES[0].name, sig_status_reason(own.status));
+               sh_sig_name(SH_SIG_AnimAddSyncLeaf), sig_status_reason(own.status));
         return 0;
     }
     g_tramp = hook_prepare((void *)own.addr, (void *)add_sync_leaf_detour, SH_PS_STOLEN);
     if (!g_tramp) {
         ps_log("MODS: phase-sync: unavailable: %s could not be detoured (%s)",
-               SH_PHASE_SYNC_SIGNATURES[0].name, hook_last_failure());
+               sh_sig_name(SH_SIG_AnimAddSyncLeaf), hook_last_failure());
         return 0;
     }
     g_orig_add = (add_sync_leaf_fn)g_tramp;

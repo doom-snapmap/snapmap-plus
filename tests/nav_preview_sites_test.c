@@ -107,7 +107,7 @@ static void check_image(const char *path)
     }
     if (!identity->vulkan) {
         sig_result target;
-        IMG_CHECK(sig_resolve_one(base, &NAV_RENDER_TARGET_GL_SIGNATURE, &target) == SIG_OK);
+        IMG_CHECK(sh_sig_resolve_id(base, SH_SIG_NavRenderTargetGL, &target) == SIG_OK);
     }
     free(results);
     (void)sh_host_test_bind_image(NULL, NULL);

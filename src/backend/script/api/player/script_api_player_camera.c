@@ -661,27 +661,27 @@ int sh_script_camera_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_CALC_RENDER_VIEW], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerCalcRenderView, &r) == SIG_OK)
         g_fn_calc_rv = (calc_rv_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_SET_FOV], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_RenderViewSetFOV, &r) == SIG_OK)
         g_fn_set_fov = (set_fov_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_PRESENT_3P_BODY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerPresent3PBody, &r) == SIG_OK)
         g_fn_present_3p = (present_3p_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_ANIM_PRESENT], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_AnimatedEntityPresent, &r) == SIG_OK)
         g_fn_anim_present = (anim_present_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_UPDATE_3P_ANIM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerUpdate3PAnim, &r) == SIG_OK)
         g_fn_update_3p = (update_3p_anim_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_ENABLE_FP_HANDS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerEnableFPHands, &r) == SIG_OK)
         g_fn_enable_hands = (enable_fp_hands_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_SET_CONTROL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerSetControl, &r) == SIG_OK)
         g_fn_set_ctrl = (set_ctrl_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_RELEASE_CONTROL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerReleaseControl, &r) == SIG_OK)
         g_fn_rel_ctrl = (rel_ctrl_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_RESET_CONTROL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerResetControl, &r) == SIG_OK)
         g_fn_rst_ctrl = (rst_ctrl_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_FADE_TO], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerViewFadeTo, &r) == SIG_OK)
         g_fn_fade_to = (fade_to_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_FADE_LETTERBOX], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerViewFadeLetterbox, &r) == SIG_OK)
         g_fn_fade_lb = (fade_lb_fn)r.addr;
     sh_script_camera_set_engine(&k_cam_engine);
     sh_script_camera_register();

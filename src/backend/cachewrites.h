@@ -18,11 +18,6 @@ int sh_cachewrite_ansi(const wchar_t *path, char *out, size_t cap);
 /* Returns -1 for an unrelated engine write, otherwise the result of writing the cache. */
 int sh_cachewrite_wide(const wchar_t *saved, const char *rel, const void *data, size_t len);
 
-/* The signature table (cachewrites_sigs.c), declared where signatures.h is included first. */
-#ifdef BACKEND_SIGNATURES_H
-extern const sig_entry SH_CACHEWRITES_SIGNATURES[];   /* NULL-terminated */
-#endif
-
 /* Detours the atomic write (both renderers). Returns 1 when cache writes go to the save path. */
 int sh_cachewrites_install(const uint8_t *module_base);
 

@@ -4,7 +4,8 @@
 //   src/backend/signatures_table.gen.h  the tables signatures.c includes: SH_SIGNATURES (sorted by name, so a name
 //                                       lookup is a binary search), the source file of each, the identity checks,
 //                                       the detour windows, and the transitional per-feature arrays named in
-//                                       tools/signatures/legacy-tables.json
+//                                       tools/signatures/legacy-tables.json that a source under src or tests still
+//                                       uses (an unused one is dropped from that file; the file goes when empty)
 // It also refuses a C source that looks a signature up by a name no table defines (sig_lookup, sig_ok,
 // sig_pointer, sig_addr_by_name or sh_sig_find with a string literal).
 // Run with no argument to write them, --check to exit 1 when a generated file is stale or a table is not in the
@@ -41,13 +42,50 @@ const docComment = (s) => s.replace(/\*\//g, '* /');
 
 function readLegacy(db) {
   const file = path.join(root, LEGACY);
-  if (!fs.existsSync(file)) return { tables: {}, single: {} };
-  const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!fs.existsSync(file)) return { doc: [], tables: {}, single: {} };
+  const j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   for (const [t, names] of Object.entries(j.tables || {}))
     for (const n of names) if (!db.byName.has(n)) throw new sigdb.SigError(`${LEGACY}: ${t} lists "${n}", which no signature table defines`);
   for (const [t, n] of Object.entries(j.single || {}))
     if (!db.byName.has(n)) throw new sigdb.SigError(`${LEGACY}: ${t} names "${n}", which no signature table defines`);
-  return { tables: j.tables || {}, single: j.single || {} };
+  return { doc: j.doc || [], tables: j.tables || {}, single: j.single || {} };
+}
+
+// The legacy arrays some source still names; the rest are dropped.
+function usedLegacy(legacy, sources) {
+  const used = { doc: legacy.doc, tables: {}, single: {} };
+  const dropped = [];
+  const ids = [...Object.keys(legacy.tables), ...Object.keys(legacy.single)];
+  const seen = new Set();
+  if (ids.length) {
+    const re = new RegExp(`\\b(${ids.join('|')})\\b`, 'g');
+    for (const src of sources) for (const m of src.text.matchAll(re)) seen.add(m[1]);
+  }
+  const named = (id) => seen.has(id);
+  for (const [t, names] of Object.entries(legacy.tables)) if (named(t)) used.tables[t] = names; else dropped.push(t);
+  for (const [t, n] of Object.entries(legacy.single)) if (named(t)) used.single[t] = n; else dropped.push(t);
+  return { used, dropped };
+}
+
+function legacyText(used) {
+  if (!Object.keys(used.tables).length && !Object.keys(used.single).length) return null;
+  return JSON.stringify(used, null, 2) + '\n';
+}
+
+// Every C source under src and tests but the generated ones: { rel, text }.
+function readSources() {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (e.name !== 'third_party' && e.name !== 'obj') walk(p); continue; }
+      if (!/\.(c|h)$/.test(e.name) || /\.gen\.h$/.test(e.name)) continue;
+      out.push({ rel: path.relative(root, p).split(path.sep).join('/'), text: fs.readFileSync(p, 'utf8') });
+    }
+  };
+  walk(path.join(root, 'src'));
+  if (fs.existsSync(path.join(root, 'tests'))) walk(path.join(root, 'tests'));
+  return out;
 }
 
 function genIds(db) {
@@ -111,26 +149,20 @@ function genTable(db, legacy) {
   return out.join('\n');
 }
 
-// A C source that looks a signature up by a literal name no table defines.
-function checkLookups(db) {
+// A C source under src that looks a signature up by a literal name no table defines.
+function checkLookups(db, sources) {
   const errors = [];
   const re = /\b(sig_lookup|sig_ok|sig_pointer|sig_addr_by_name)\s*\([^;"]*?"([A-Za-z0-9_]+)"|\bsh_sig_find\s*\(\s*"([A-Za-z0-9_]+)"/g;
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (e.name !== 'third_party') walk(p); continue; }
-      if (!/\.(c|h)$/.test(e.name)) continue;
-      const text = fs.readFileSync(p, 'utf8');
-      for (const m of text.matchAll(re)) {
-        const name = m[2] || m[3];
-        if (!db.byName.has(name)) {
-          const line = text.slice(0, m.index).split('\n').length;
-          errors.push(`${path.relative(root, p).split(path.sep).join('/')}:${line} looks up the signature "${name}", which no table in src/sdk/sigs defines`);
-        }
+  for (const { rel, text } of sources) {
+    if (!rel.startsWith('src/')) continue;
+    for (const m of text.matchAll(re)) {
+      const name = m[2] || m[3];
+      if (!db.byName.has(name)) {
+        const line = text.slice(0, m.index).split('\n').length;
+        errors.push(`${rel}:${line} looks up the signature "${name}", which no table in src/sdk/sigs defines`);
       }
     }
-  };
-  walk(path.join(root, 'src'));
+  }
   return errors;
 }
 
@@ -149,9 +181,11 @@ function main() {
   }
   let legacy;
   try { legacy = readLegacy(db); } catch (e) { if (e instanceof sigdb.SigError) { console.error(`gen_signatures: ${e.message}`); return 1; } throw e; }
-  const lookups = checkLookups(db);
+  const sources = readSources();
+  const lookups = checkLookups(db, sources);
   if (lookups.length) { for (const l of lookups) console.error(`gen_signatures: ${l}`); return 1; }
-  const outputs = [[OUT_IDS, genIds(db)], [OUT_TABLE, genTable(db, legacy)]];
+  const { used, dropped } = usedLegacy(legacy, sources);
+  const outputs = [[OUT_IDS, genIds(db)], [OUT_TABLE, genTable(db, used)]];
   if (flag('--check')) {
     let stale = 0;
     for (const f of db.files) if (sigdb.format(f.doc, f.entries) !== f.text) {
@@ -165,12 +199,22 @@ function main() {
         stale++;
       }
     }
+    for (const t of dropped) {
+      console.error(`gen_signatures: no source uses the transitional array ${t} any more: run node tools/signatures/gen_signatures.js to drop it`);
+      stale++;
+    }
     if (!stale) console.log(`gen_signatures: ${db.entries.length} signatures in ${db.files.length} tables, generated files current`);
     return stale ? 1 : 0;
   }
   for (const [rel, text] of outputs) {
     const p = path.join(root, rel);
     if (!fs.existsSync(p) || fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n') !== text) { fs.writeFileSync(p, text); console.log(`wrote ${rel.split(path.sep).join('/')}`); }
+  }
+  if (dropped.length) {
+    const text = legacyText(used);
+    const p = path.join(root, LEGACY);
+    if (text) fs.writeFileSync(p, text); else fs.unlinkSync(p);
+    console.log(`dropped the transitional array(s) no source uses: ${dropped.join(', ')}${text ? '' : ` (${LEGACY.split(path.sep).join('/')} removed)`}`);
   }
   console.log(`gen_signatures: ${db.entries.length} signatures in ${db.files.length} tables`);
   return 0;

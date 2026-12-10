@@ -63,7 +63,6 @@ enum sh_bind_sig {
     SH_BIND_SIG_MODEL_MARK_DIRTY,
     SH_BIND_SIG_COUNT
 };
-extern const sig_entry SH_BIND_SIGNATURES[];
 
 /* Verified build 13954591 detour windows (both renderers). */
 #define SH_BIND_SET_OPACITY_STOLEN    17

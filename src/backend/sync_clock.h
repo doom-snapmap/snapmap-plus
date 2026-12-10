@@ -40,7 +40,6 @@ int sh_sc_precision(int precise, int on_player_clock, int mode);
  * push r12) relocates the jz at +3 (hook_prepare_relative_jcc). */
 #define SH_SC_STOLEN     15
 #define SH_SC_JCC_OFFSET 3
-extern const sig_entry SH_SYNC_CLOCK_SIGNATURES[];   /* NULL-terminated; [0] is AnimReanchor */
 
 /* Boot: resolve the re-anchor and prepare its detour; find the precision cvar. Commits nothing. 0 (with the feature
  * recorded off) when the re-anchor is not the one recorded in this executable. */

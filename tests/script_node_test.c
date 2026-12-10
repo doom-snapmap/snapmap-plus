@@ -597,6 +597,12 @@ static int calls_to(const uint8_t *base, uint32_t from, uint32_t span, uint32_t 
     return n;
 }
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_node[] = {
+    SH_SIG_NodeFireOutput, SH_SIG_NodeVarChanged
+};
+typedef char k_node_matches_enum[sizeof k_node / sizeof k_node[0] == SH_SCRIPT_NODE_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -615,10 +621,8 @@ static void check_image(const char *path)
     image_base = ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.ImageBase;
     printf("image %s: %s\n", path, identity->label);
 
-    for (i = 0; SH_SCRIPT_NODE_SIGNATURES[i].name; i++) {}
-    CHECK(i == SH_SCRIPT_NODE_SIG_COUNT);
     for (i = 0; i < SH_SCRIPT_NODE_SIG_COUNT; i++) {
-        const sig_entry *e = &SH_SCRIPT_NODE_SIGNATURES[i];
+        const sig_entry *e = &SH_SIGNATURES[k_node[i]];
         if (sig_resolve_one(base, e, &r) != SIG_OK || !r.addr) {
             printf("FAIL %s did not resolve to a unique match\n", e->name);
             g_fail = 1;
@@ -631,7 +635,7 @@ static void check_image(const char *path)
 
     /* The Relay: the window the installer compares, whole and position independent;
      * its body calls FireOutput with SNAP_EVENT_LOGIC_FIRED. */
-    if (sig_resolve_one(base, &SH_SCRIPT_SIGNATURES[SH_SCRIPT_SIG_RELAY_DOACTION], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(base, SH_SIG_ScriptRelayDoAction, &r) == SIG_OK) {
         unsigned flags = 0;
         relay = r.rva;
         CHECK(memcmp(base + relay, SH_SCRIPT_NODE_RELAY_PROLOGUE, SH_SCRIPT_RELAY_STOLEN) == 0);

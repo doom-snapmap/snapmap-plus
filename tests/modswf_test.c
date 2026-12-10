@@ -260,7 +260,7 @@ static const expect GL = { 0x172C040u, 0x282360u, 0x1B4623Cu, 0x29FB50u, 0x16C73
 
 static void test_image(const char *path)
 {
-    size_t size = 0, i;
+    size_t size = 0;
     uint8_t *base = test_image_read(path, &size, NULL);
     wchar_t wide[MAX_PATH];
     const sh_build_identity *id;
@@ -277,10 +277,7 @@ static void test_image(const char *path)
     CHECK(id != NULL);
     if (!id) { free(base); return; }
     x = id->vulkan ? &VK : &GL;
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++)
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, "FileResourceLoad")) entry = &BACKEND_ENGINE_SIGNATURES[i];
-    CHECK(entry != NULL);
-    if (!entry) { free(base); return; }
+    entry = &SH_SIGNATURES[SH_SIG_FileResourceLoad];
     CHECK(sig_resolve_one(base, entry, &r) == SIG_OK);
     CHECK(r.rva == x->load && (id->vulkan ? entry->rva_vk : entry->rva_gl) == x->load);
     CHECK(sh_modswf_decode_load(base + r.rva, &e));

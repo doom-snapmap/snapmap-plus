@@ -71,7 +71,7 @@ static void check_image(const char *path)
     uint32_t size = 0, hits[4], rva, w = 0;
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
-    const sig_entry *s = &SH_ATTACH_TAGS_SIGNATURES[0];
+    const sig_entry *s = &SH_SIGNATURES[SH_SIG_TagInfoLookup];
     sig_result r;
     static const uint8_t saves[SH_AT_STOLEN] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10,
                                                  0x48, 0x89, 0x74, 0x24, 0x18 };
@@ -81,7 +81,6 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(SH_ATTACH_TAGS_SIGNATURES[1].name == NULL);
     rva = identity->vulkan ? s->rva_vk : s->rva_gl;
     CHECK(rva == (identity->vulkan ? 0x16CE1E0u : 0x16CEE90u));
     CHECK(sig_resolve_one(base, s, &r) == SIG_OK && r.rva == rva);

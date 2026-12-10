@@ -865,7 +865,6 @@ enum sh_ai_sig {
 static const uint8_t k_ai_sphere_prologue[SH_AI_SPHERE_STOLEN] = {
     0x4c,0x89,0x4c,0x24,0x20, 0x4c,0x89,0x44,0x24,0x18, 0x48,0x89,0x54,0x24,0x10
 };
-extern const sig_entry SH_AI_SIGNATURES[];   /* enum order, NULL-terminated */
 
 /* Inside the path site: the path-key call (E8 at +5), the mov rcx,[rip+]
  * of the query's first word (48 8B 0D at +10) and the path query call (E8

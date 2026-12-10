@@ -329,7 +329,6 @@ int sh_fsm_class_count(void)
 #include "../signatures.h"
 #include "script_hooks.h"
 
-extern const sig_entry SH_SCRIPT_FSM_SIGNATURE;   /* script_fsm_sigs.c */
 
 typedef void *(*lookup_fn)(const char *name);
 static void *g_tramp;
@@ -348,7 +347,7 @@ int sh_script_fsm_install(const uint8_t *module_base)
     sig_result r;
     void *tramp;
     if (g_tramp) return 1;
-    if (!module_base || sig_resolve_one(module_base, &SH_SCRIPT_FSM_SIGNATURE, &r) != SIG_OK) {
+    if (!module_base || sh_sig_resolve_id(module_base, SH_SIG_TypeInfoByName, &r) != SIG_OK) {
         backend_log("SCRIPTS: state-machine classes from mods are unavailable in this session: the game function they "
                     "need (TypeInfoByName) was not found in this executable.");
         return 0;

@@ -63,7 +63,7 @@ static void check_image(const char *path)
     wchar_t wide[MAX_PATH];
     uint8_t *base = test_image_read(path, NULL, NULL);
     const sh_build_identity *identity;
-    const sig_entry *s = &SH_CACHEWRITES_SIGNATURES[0];
+    const sig_entry *s = &SH_SIGNATURES[SH_SIG_AtomicWrite];
     sig_result r;
     uint32_t rva, hit = 0, w = 0;
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -76,7 +76,6 @@ static void check_image(const char *path)
     CHECK(sig_resolve_one(base, s, &r) == SIG_OK && r.rva == rva);
     CHECK(scan(base, s->pattern, &hit) == 1 && hit == rva);
     printf("  %-20s rva=0x%X\n", s->name, rva);
-    CHECK(SH_CACHEWRITES_SIGNATURES[1].name == NULL);
     /* the detour window */
     while (w < WRITE_STOLEN) {
         unsigned flags = 0;

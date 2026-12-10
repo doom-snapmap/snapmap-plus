@@ -122,23 +122,6 @@ void sh_script_hud_set_glyph_provider(sh_hud_glyph_advance_fn fn, float line_h);
 int sh_script_hud_install(const uint8_t *module_base);
 #endif
 
-enum sh_hud_sig {
-    SH_HUD_SIG_RENDER_OVERLAYS,
-    SH_HUD_SIG_DEBUG_HUD_RENDER,
-    SH_HUD_SIG_DRAW_STRETCH_PIC,
-    SH_HUD_SIG_DRAW_SMALL_STRING,
-    SH_HUD_SIG_DRAW_STRETCH_PIC_QUAD,
-    SH_HUD_SIG_ALLOC_TRIS,
-    SH_HUD_SIG_DRAW_SMALL_CHAR,
-    SH_HUD_SIG_FONT_GET_GLYPH_INFO,
-    SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE,
-    SH_HUD_SIG_PLAYER_HUD_RESTORE_STATE,
-    SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU,
-    SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR,
-    SH_HUD_SIG_COUNT
-};
-extern const sig_entry SH_HUD_SIGNATURES[];
-
 /* Offset in RenderOverlays of `mov rax, [rip+disp32]` loading g_debugHUD singleton. */
 #define SH_HUD_OVERLAYS_DEBUG_HUD_OFF 0x12Au
 

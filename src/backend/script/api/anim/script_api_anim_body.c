@@ -513,14 +513,11 @@ static int e_delete(void *physics, void *name_field)
 
 int sh_script_api_body_install(const uint8_t *module_base)
 {
-    int i;
     sh_script_api_body_register();
     sh_script_ai_set_gore_owner_test(sh_script_body_has_gore);
-    for (i = 0; module_base && SH_SCRIPT_API_SIGNATURES[i].name; i++) {
+    if (module_base) {
         sig_result r;
-        if (strcmp(SH_SCRIPT_API_SIGNATURES[i].name, "ScriptAfDeleteConstraint")) continue;
-        if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[i], &r) == SIG_OK) g_af_delete = (af_delete_fn)r.addr;
-        break;
+        if (sh_sig_resolve_id(module_base, SH_SIG_ScriptAfDeleteConstraint, &r) == SIG_OK) g_af_delete = (af_delete_fn)r.addr;
     }
     if (g_af_delete) sh_script_api_body_set_delete(e_delete);
     else backend_log("Mod scripts: the game's articulated-figure constraint removal was not found in this executable, "

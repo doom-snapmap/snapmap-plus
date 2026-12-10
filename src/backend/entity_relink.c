@@ -140,8 +140,8 @@ int sh_entity_relink_install(const uint8_t *module_base)
         rl_log("RELINK: decl_resource_head unresolved; %s", OFF);
         return 0;
     }
-    purge = rl_detour(module_base, &SH_ENTITY_RELINK_SIGNATURES[0], (void *)purge_detour, SH_RELINK_PURGE_STOLEN);
-    activate = purge ? rl_detour(module_base, &SH_ENTITY_RELINK_SIGNATURES[1], (void *)activate_detour,
+    purge = rl_detour(module_base, &SH_SIGNATURES[SH_SIG_ResourcePurgeLevels], (void *)purge_detour, SH_RELINK_PURGE_STOLEN);
+    activate = purge ? rl_detour(module_base, &SH_SIGNATURES[SH_SIG_SnapEditorOnActivate], (void *)activate_detour,
                                  SH_RELINK_ACTIVATE_STOLEN) : NULL;
     if (!purge || !activate) {
         if (purge) (void)hook_unpatch(purge);

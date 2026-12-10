@@ -234,12 +234,14 @@ static void test_image(const char *path)
     id = sh_host_test_bind_image(base, wide);
     CHECK(id != NULL);
     printf("image %s: %s\n", path, id ? id->label : "unsupported");
-    for (i = 0; SH_COMPANION_SIGNATURES[i].name; i++, n++) {
-        uint32_t known = id ? (id->vulkan ? SH_COMPANION_SIGNATURES[i].rva_vk : SH_COMPANION_SIGNATURES[i].rva_gl) : 0;
-        sig_status st = sig_resolve_one(base, &SH_COMPANION_SIGNATURES[i], &r[i]);
+    for (i = 0; i < 5; i++, n++) {
+        static const sh_sig_id ids[5] = { SH_SIG_CompanionCallSpawn, SH_SIG_BindEntity, SH_SIG_CompanionAddTarget,
+                                          SH_SIG_CompanionSpawnEntityDef, SH_SIG_ScriptIsClient };
+        const sig_entry *e = &SH_SIGNATURES[ids[i]];
+        uint32_t known = id ? (id->vulkan ? e->rva_vk : e->rva_gl) : 0;
+        sig_status st = sh_sig_resolve_id(base, ids[i], &r[i]);
         int good = st == SIG_OK && r[i].rva == known;
-        printf("%s %-24s resolved=0x%-8x known=0x%x\n", good ? "OK " : "BAD", SH_COMPANION_SIGNATURES[i].name,
-               r[i].rva, known);
+        printf("%s %-24s resolved=0x%-8x known=0x%x\n", good ? "OK " : "BAD", e->name, r[i].rva, known);
         CHECK(good);
         if (!good) bad++;
     }
@@ -279,12 +281,8 @@ static void test_image(const char *path)
         /* The spawn-pose route: create and finish resolve at their RVAs, and
          * finish's register-then-spawn reaches CallSpawn with one direct call. */
         sig_result create, finish;
-        const sig_entry *sc = NULL, *sf = NULL;
-        int k, j, calls = 0;
-        for (k = 0; SH_MODSCENE_SPAWN_SIGNATURES[k].name; k++) {
-            if (!strcmp(SH_MODSCENE_SPAWN_SIGNATURES[k].name, "SceneCreateEntity")) sc = &SH_MODSCENE_SPAWN_SIGNATURES[k];
-            if (!strcmp(SH_MODSCENE_SPAWN_SIGNATURES[k].name, "SceneFinishSpawn")) sf = &SH_MODSCENE_SPAWN_SIGNATURES[k];
-        }
+        const sig_entry *sc = &SH_SIGNATURES[SH_SIG_SceneCreateEntity], *sf = &SH_SIGNATURES[SH_SIG_SceneFinishSpawn];
+        int j, calls = 0;
         CHECK(sc && sf);
         if (sc && sf) {
             CHECK(sig_resolve_one(base, sc, &create) == SIG_OK &&

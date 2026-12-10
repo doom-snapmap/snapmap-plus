@@ -16,6 +16,13 @@ static int g_fail = 0;
 
 #include "image_map.h"
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_bind[] = {
+    SH_SIG_BindEntity, SH_SIG_BindToJointShort, SH_SIG_BindToTag, SH_SIG_UnbindEntity, SH_SIG_EntitySetOpacity,
+    SH_SIG_ModelSetParmVec4, SH_SIG_RenderEntityUpdate
+};
+typedef char k_bind_matches_enum[sizeof k_bind / sizeof k_bind[0] == SH_BIND_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -32,8 +39,8 @@ static void check_image(const char *path)
     vk = identity->vulkan;
     printf("image %s: %s\n", path, identity->label);
 
-    for (n = 0; SH_BIND_SIGNATURES[n].name; n++) {
-        const sig_entry *e = &SH_BIND_SIGNATURES[n];
+    for (n = 0; n < (int)(sizeof k_bind / sizeof k_bind[0]); n++) {
+        const sig_entry *e = &SH_SIGNATURES[k_bind[n]];
         sig_result r;
         rva[n] = 0;
         if (sig_resolve_one(base, e, &r) != SIG_OK || !r.addr) {

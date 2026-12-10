@@ -61,7 +61,7 @@ typedef struct sh_boot_pacing_stats {
 void sh_boot_pacing_get_stats(sh_boot_pacing_stats *out);
 
 #ifndef SH_BOOT_PACING_PURE
-/* Number of boot signatures, named in BACKEND_ENGINE_SIGNATURES. */
+/* Number of boot signatures: BootVideoLock, BootVideoSleep and BootReadPoll. */
 #define SH_BOOT_PACING_SIGS 3
 /* Resolves the boot signatures into results[0..SH_BOOT_PACING_SIGS). Returns the number resolved. */
 size_t sh_boot_pacing_match(const uint8_t *base, sig_result *results, size_t cap);

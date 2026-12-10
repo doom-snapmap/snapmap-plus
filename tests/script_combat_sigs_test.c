@@ -16,8 +16,6 @@
 #include "script/api/render/script_api_combat.h"
 #include "script/script_fsm.h"
 
-extern const sig_entry SH_SCRIPT_FSM_SIGNATURE;
-
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
@@ -69,6 +67,17 @@ static const char *name_at(const uint8_t *base, uint64_t image_base, uint32_t ro
     return (const char *)base + (qword_at(base, row) - image_base);
 }
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_combat[] = {
+    SH_SIG_CombatDamageApply, SH_SIG_CombatSetPain, SH_SIG_CombatProjLaunch, SH_SIG_CombatRadiusDamage,
+    SH_SIG_CombatEntStartFx, SH_SIG_CombatEntStopFx, SH_SIG_CombatPlayerDamage, SH_SIG_CombatFxActionStop,
+    SH_SIG_CombatFxActionRequest, SH_SIG_CombatAiDamage, SH_SIG_ScriptAiRagdollEvent, SH_SIG_ModelSetParmVec4,
+    SH_SIG_CombatAiDamageBody, SH_SIG_CombatResolveBaseDamageDecl, SH_SIG_CombatProjCollide,
+    SH_SIG_CombatAiEmpStunEnter, SH_SIG_CombatAiEmpClearMem, SH_SIG_CombatAiEmpExit, SH_SIG_CombatDecalAdd,
+    SH_SIG_CombatDeferredAddDecal, SH_SIG_CombatFireAddBurning, SH_SIG_CombatFireRemoveBurning
+};
+typedef char k_combat_matches_enum[sizeof k_combat / sizeof k_combat[0] == SH_COMBAT_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -94,8 +103,8 @@ static void check_image(const char *path)
     nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     image_base = nt->OptionalHeader.ImageBase;
 
-    for (n = 0; SH_COMBAT_SIGNATURES[n].name; n++) {
-        const sig_entry *e = &SH_COMBAT_SIGNATURES[n];
+    for (n = 0; n < (int)(sizeof k_combat / sizeof k_combat[0]); n++) {
+        const sig_entry *e = &SH_SIGNATURES[k_combat[n]];
         sig_result r;
         rva[n] = 0;
         if (sig_resolve_one(base, e, &r) != SIG_OK || !r.addr) {
@@ -238,14 +247,14 @@ static void check_image(const char *path)
     {
         sig_result r;
         unsigned flags = 0;
-        if (sig_resolve_one(base, &SH_SCRIPT_FSM_SIGNATURE, &r) != SIG_OK || !r.addr) {
-            printf("FAIL %s did not resolve to a unique match\n", SH_SCRIPT_FSM_SIGNATURE.name);
+        if (sh_sig_resolve_id(base, SH_SIG_TypeInfoByName, &r) != SIG_OK || !r.addr) {
+            printf("FAIL %s did not resolve to a unique match\n", SH_SIGNATURES[SH_SIG_TypeInfoByName].name);
             g_fail = 1;
         } else {
-            CHECK(r.rva == (vk ? SH_SCRIPT_FSM_SIGNATURE.rva_vk : SH_SCRIPT_FSM_SIGNATURE.rva_gl));
+            CHECK(r.rva == (vk ? SH_SIGNATURES[SH_SIG_TypeInfoByName].rva_vk : SH_SIGNATURES[SH_SIG_TypeInfoByName].rva_gl));
             CHECK(sh_x64_stolen_boundary(base + r.rva, 64, 14, 48, &flags) == SH_FSM_LOOKUP_STOLEN);
             CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);
-            printf("  %-22s rva=0x%X\n", SH_SCRIPT_FSM_SIGNATURE.name, r.rva);
+            printf("  %-22s rva=0x%X\n", SH_SIGNATURES[SH_SIG_TypeInfoByName].name, r.rva);
         }
     }
 

@@ -60,6 +60,22 @@ static int enum_table_found(const uint8_t *base, uint32_t size, uint64_t image_b
     return 0;
 }
 
+/* The signatures this test reads, in the order of its rva[] indexes. */
+static const sh_sig_id k_ai[] = {
+    SH_SIG_AiIsRunningScript, SH_SIG_AiGetAwareness, SH_SIG_AiEntityPtrGet, SH_SIG_AiPathSite, SH_SIG_AiRecoilPlay,
+    SH_SIG_AiNextPull, SH_SIG_AiAimFocusSite, SH_SIG_AiPainStringSite, SH_SIG_AiThreatRow, SH_SIG_AiPathLength,
+    SH_SIG_AiAnimOfProp, SH_SIG_AiAnimDelta, SH_SIG_AiWeaponInSlot, SH_SIG_InventoryGetItem, SH_SIG_AiMoveTransition,
+    SH_SIG_AiMuzzleTest, SH_SIG_AiClearMove, SH_SIG_AiFireThink, SH_SIG_AiIdleAction, SH_SIG_AiCheckPull,
+    SH_SIG_AiLaserAdd, SH_SIG_AiLaserRemove, SH_SIG_AiLaserState, SH_SIG_AiFootTable, SH_SIG_AiCmdSetWait,
+    SH_SIG_AiMoveStage, SH_SIG_AiGoreInitSite, SH_SIG_AiShowWound, SH_SIG_AiMeshHideSite, SH_SIG_AiPainStart,
+    SH_SIG_AiRigEntry, SH_SIG_AiRigRun, SH_SIG_AiRigBlock, SH_SIG_AiRigEval, SH_SIG_AiRigSolve, SH_SIG_AiRigSite,
+    SH_SIG_AiFkReference, SH_SIG_AiWebLeaf, SH_SIG_AiWebForceState, SH_SIG_AiWebUpdate, SH_SIG_AiBreakableGore,
+    SH_SIG_AiBreakableBreak, SH_SIG_AiFxPhysPlace, SH_SIG_AiWeaponUse, SH_SIG_AiDamageWound, SH_SIG_AiWebScalarSet,
+    SH_SIG_AiUpdateRelations, SH_SIG_AiBestRelation, SH_SIG_AiFsmMove, SH_SIG_AiGameTime,
+    SH_SIG_AiResetMotionCorrection, SH_SIG_AnimatedSphereContact
+};
+typedef char k_ai_matches_enum[sizeof k_ai / sizeof k_ai[0] == SH_AI_SIG_COUNT ? 1 : -1];
+
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
@@ -79,10 +95,8 @@ static void check_image(const char *path)
     nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     image_base = nt->OptionalHeader.ImageBase;
 
-    for (i = 0; SH_AI_SIGNATURES[i].name; i++) {}
-    CHECK(i == SH_AI_SIG_COUNT);
     for (i = 0; i < SH_AI_SIG_COUNT; i++) {
-        const sig_entry *e = &SH_AI_SIGNATURES[i];
+        const sig_entry *e = &SH_SIGNATURES[k_ai[i]];
         sig_result r;
         rva[i] = 0;
         if (sig_resolve_one(base, e, &r) != SIG_OK || !r.addr) {
@@ -440,7 +454,7 @@ static void check_image(const char *path)
         CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);
         CHECK(!memcmp(base + s, k_ai_daw_prologue, SH_AI_DAW_STOLEN));
         /* the signature is the only match in the image */
-        CHECK(sig_scan_one(base, &SH_AI_SIGNATURES[SH_AI_SIG_DAMAGE_WOUND], &u) == SIG_OK && u.rva == s);
+        CHECK(sig_scan_one(base, &SH_SIGNATURES[SH_SIG_AiDamageWound], &u) == SIG_OK && u.rva == s);
         /* the arguments kept: r12 the group decl, r15 the 5th (the group index), r14 the record, rsi the wound,
          * rbx the component; the index is refused above 31; the owner handle at component +0x608 */
         CHECK(!memcmp(base + s + 0x2D, "\x4D\x8B\xE1\x4C\x63\x7D\x6F\x4D\x8B\xF0\x48\x8B\xF2\x48\x8B\xD9", 16));

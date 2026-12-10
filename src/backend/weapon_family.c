@@ -209,11 +209,11 @@ int sh_weapon_family_install(const uint8_t *module_base)
     sig_result r_filter, r_excl, r_evict;
     if (g_tramp_filter && g_tramp_excl && g_tramp_evict) return 1;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_WEAPON_FAMILY_SIGNATURES[SH_WF_SIG_PALETTE_FILTER], &r_filter) != SIG_OK ||
+    if (sh_sig_resolve_id(module_base, SH_SIG_PaletteWeaponFamilyFilter, &r_filter) != SIG_OK ||
         !r_filter.addr ||
-        sig_resolve_one(module_base, &SH_WEAPON_FAMILY_SIGNATURES[SH_WF_SIG_LOADOUT_EXCL], &r_excl) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_LoadoutExclusionBuilder, &r_excl) != SIG_OK ||
         !r_excl.addr ||
-        sig_resolve_one(module_base, &SH_WEAPON_FAMILY_SIGNATURES[SH_WF_SIG_LOADOUT_EVICT], &r_evict) != SIG_OK ||
+        sh_sig_resolve_id(module_base, SH_SIG_LoadoutDuplicateEvict, &r_evict) != SIG_OK ||
         !r_evict.addr) {
         backend_log("MODS: extended weapon families unavailable: editor filter/loadout signatures did not resolve");
         return 0;

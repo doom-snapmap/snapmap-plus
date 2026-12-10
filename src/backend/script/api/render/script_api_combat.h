@@ -309,7 +309,6 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_FIRE_REMOVE_BURNING,/* idFireManager::RemoveBurningEntity */
     SH_COMBAT_SIG_COUNT
 };
-extern const sig_entry SH_COMBAT_SIGNATURES[];
 /* Damage(actor, inflictor, attacker, parms, scale, direction*, hit*): the same virtual slot in every actor class,
  * idPlayer and idAI2 alike, in both images. */
 #define SH_COMBAT_DAMAGE_VSLOT 130

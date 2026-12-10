@@ -2820,6 +2820,29 @@ static const sh_script_ai_engine k_engine = {
 static sh_script_ai_engine g_live;
 
 
+/* The AI signatures in enum sh_ai_sig order (src/sdk/sigs/ai.json and the tables it shares). */
+static const sh_sig_id k_ai_sig[] = {
+    SH_SIG_AiIsRunningScript, SH_SIG_AiGetAwareness, SH_SIG_AiEntityPtrGet,
+    SH_SIG_AiPathSite, SH_SIG_AiRecoilPlay, SH_SIG_AiNextPull,
+    SH_SIG_AiAimFocusSite, SH_SIG_AiPainStringSite, SH_SIG_AiThreatRow,
+    SH_SIG_AiPathLength, SH_SIG_AiAnimOfProp, SH_SIG_AiAnimDelta,
+    SH_SIG_AiWeaponInSlot, SH_SIG_InventoryGetItem, SH_SIG_AiMoveTransition,
+    SH_SIG_AiMuzzleTest, SH_SIG_AiClearMove, SH_SIG_AiFireThink,
+    SH_SIG_AiIdleAction, SH_SIG_AiCheckPull, SH_SIG_AiLaserAdd,
+    SH_SIG_AiLaserRemove, SH_SIG_AiLaserState, SH_SIG_AiFootTable,
+    SH_SIG_AiCmdSetWait, SH_SIG_AiMoveStage, SH_SIG_AiGoreInitSite,
+    SH_SIG_AiShowWound, SH_SIG_AiMeshHideSite, SH_SIG_AiPainStart,
+    SH_SIG_AiRigEntry, SH_SIG_AiRigRun, SH_SIG_AiRigBlock,
+    SH_SIG_AiRigEval, SH_SIG_AiRigSolve, SH_SIG_AiRigSite,
+    SH_SIG_AiFkReference, SH_SIG_AiWebLeaf, SH_SIG_AiWebForceState,
+    SH_SIG_AiWebUpdate, SH_SIG_AiBreakableGore, SH_SIG_AiBreakableBreak,
+    SH_SIG_AiFxPhysPlace, SH_SIG_AiWeaponUse, SH_SIG_AiDamageWound,
+    SH_SIG_AiWebScalarSet, SH_SIG_AiUpdateRelations, SH_SIG_AiBestRelation,
+    SH_SIG_AiFsmMove, SH_SIG_AiGameTime, SH_SIG_AiResetMotionCorrection,
+    SH_SIG_AnimatedSphereContact
+};
+typedef char k_ai_sig_matches_enum[sizeof k_ai_sig / sizeof k_ai_sig[0] == SH_AI_SIG_COUNT ? 1 : -1];
+
 int sh_script_ai_install(const uint8_t *module_base)
 {
     sig_result r[SH_AI_SIG_COUNT];
@@ -2829,9 +2852,9 @@ int sh_script_ai_install(const uint8_t *module_base)
     if (!module_base) return 0;
     g_base = (uint8_t *)module_base;
     for (i = 0; i <= SH_AI_SIG_PATH_SITE; i++) {
-        if (sig_resolve_one(module_base, &SH_AI_SIGNATURES[i], &r[i]) != SIG_OK) {
+        if (sh_sig_resolve_id(module_base, k_ai_sig[i], &r[i]) != SIG_OK) {
             ai_log("Mod scripts cannot drive demons in this session: the game function they need (%s) was not "
-                   "found in this executable.", SH_AI_SIGNATURES[i].name);
+                   "found in this executable.", sh_sig_name(k_ai_sig[i]));
             return 0;
         }
     }
@@ -2857,10 +2880,10 @@ int sh_script_ai_install(const uint8_t *module_base)
     /* the remaining game functions: a missing one takes only its own call away */
     g_live = k_engine;
     for (i = SH_AI_SIG_PATH_SITE + 1; i < SH_AI_SIG_COUNT; i++) {
-        if (sig_resolve_one(module_base, &SH_AI_SIGNATURES[i], &r[i]) != SIG_OK) {
+        if (sh_sig_resolve_id(module_base, k_ai_sig[i], &r[i]) != SIG_OK) {
             r[i].addr = 0;
             ai_log("Mod scripts: the game function %s was not found in this executable; the script call that needs "
-                   "it is unavailable in this session.", SH_AI_SIGNATURES[i].name);
+                   "it is unavailable in this session.", sh_sig_name(k_ai_sig[i]));
         }
     }
     g_move_target = (ai_move_fn)r[SH_AI_SIG_MOVE_TRANSITION].addr;

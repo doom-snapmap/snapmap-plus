@@ -132,8 +132,6 @@ void sh_planes_clear(void);
 void sh_motion_place(float *verts, size_t stride, int aimed, const float engine_at[3], const float p[3],
                      const float v[3], const float eye[3], float stretch);
 
-extern const sig_entry SH_PARTICLEMOTION_SIGNATURES[];   /* NULL-terminated */
-
 /* Detour the particle vertex writer (both renderers). 1 when simulated motion is available. */
 int sh_particlemotion_install(const sig_result *results, size_t count, const uint8_t *module_base);
 

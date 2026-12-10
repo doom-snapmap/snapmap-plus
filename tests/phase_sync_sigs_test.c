@@ -88,7 +88,7 @@ static void check_image(const char *path)
     uint32_t size = 0, hits[4], from[8], rva, collect_fn, w = 0;
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
-    const sig_entry *s = &SH_PHASE_SYNC_SIGNATURES[0];
+    const sig_entry *s = &SH_SIGNATURES[SH_SIG_AnimAddSyncLeaf];
     sig_result r;
     int n, i;
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -96,7 +96,6 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
-    CHECK(SH_PHASE_SYNC_SIGNATURES[1].name == NULL);
     rva = identity->vulkan ? s->rva_vk : s->rva_gl;
     collect_fn = identity->vulkan ? 0x165EEA0u : 0x165FA20u;
     CHECK(rva == (identity->vulkan ? 0x165D170u : 0x165DCF0u));

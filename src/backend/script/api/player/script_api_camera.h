@@ -42,22 +42,6 @@ int sh_script_camera_want_view(void);
 void *sh_script_camera_first_person_player(void);
 #endif
 
-enum sh_camera_sig {
-    SH_CAM_SIG_CALC_RENDER_VIEW,
-    SH_CAM_SIG_SET_FOV,
-    SH_CAM_SIG_PRESENT_3P_BODY,
-    SH_CAM_SIG_ANIM_PRESENT,
-    SH_CAM_SIG_UPDATE_3P_ANIM,
-    SH_CAM_SIG_ENABLE_FP_HANDS,
-    SH_CAM_SIG_SET_CONTROL,
-    SH_CAM_SIG_RELEASE_CONTROL,
-    SH_CAM_SIG_RESET_CONTROL,
-    SH_CAM_SIG_FADE_TO,
-    SH_CAM_SIG_FADE_LETTERBOX,
-    SH_CAM_SIG_COUNT
-};
-extern const sig_entry SH_CAMERA_SIGNATURES[];
-
 /* Verified build 13954591 detour windows (both renderers). */
 #define SH_CAM_CALC_RV_STOLEN       16
 #define SH_CAM_CALC_RV_RIP_LOAD     9

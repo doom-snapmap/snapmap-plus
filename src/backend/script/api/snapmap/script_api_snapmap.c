@@ -525,28 +525,28 @@ int sh_script_snapmap_install(const uint8_t *module_base)
     sig_result r;
     int ok = 0;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LINK_ENCOUNTER], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_AiLinkToEncounter, &r) == SIG_OK) {
         g_fn_link_enc = (link_enc_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_RUN_ACTION], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_SnapMapRunAction, &r) == SIG_OK) {
         g_fn_run_action = (run_action_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_START], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_TimelineStart, &r) == SIG_OK) {
         g_fn_tl_start = (tl_start_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_RESET], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_TimelineReset, &r) == SIG_OK) {
         g_fn_tl_reset = (tl_reset_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_ELAPSED], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_TimelineGetElapsedTime, &r) == SIG_OK) {
         g_fn_tl_elapsed = (tl_elapsed_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_BECOME_ACTIVE], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_EntityBecomeActive, &r) == SIG_OK) {
         g_fn_become_active = (ent_active_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_BECOME_INACTIVE], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_EntityBecomeInactive, &r) == SIG_OK) {
         g_fn_become_inactive = (ent_active_fn)r.addr; ok++;
     }
-    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_UPDATE], &r) == SIG_OK) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_TimelineUpdate, &r) == SIG_OK) {
         g_fn_tl_update = (tl_update_fn)r.addr;
         if (!g_tl_update_hooked) {
             g_tramp_tl_update = hook_prepare((void *)g_fn_tl_update, (void *)detour_tl_update, SH_SM_TL_UPDATE_STOLEN);

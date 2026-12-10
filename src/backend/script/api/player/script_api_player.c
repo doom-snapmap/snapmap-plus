@@ -1970,31 +1970,31 @@ int sh_script_player_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_FILTER_USERCMD], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerFilterUserCmd, &r) == SIG_OK)
         g_fn_filter = (filter_ucmd_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_PHYSICS_EVALUATE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PhysicsPlayerEval, &r) == SIG_OK)
         g_fn_eval = (phys_eval_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_SET_LIN_VEL], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PhysicsSetLinVel, &r) == SIG_OK)
         g_fn_set_vel = (set_lin_vel_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_SET_GRAVITY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PhysicsSetGravity, &r) == SIG_OK)
         g_fn_set_grav = (set_gravity_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_APPLY_IMPULSE], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PhysicsApplyImpulse, &r) == SIG_OK)
         g_fn_impulse = (apply_impulse_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_PLAY_3P_ANIM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayThirdPersonAnim, &r) == SIG_OK)
         g_fn_play_3p = (play_3p_anim_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_HANDLE_3P_ANIM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_HandleThirdPersonAnim, &r) == SIG_OK)
         g_fn_handle_3p = (handle_3p_anim_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_APPLY_3P_DELTAS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_Apply3PAnimDeltas, &r) == SIG_OK)
         g_fn_apply_3p_deltas = (apply_3p_deltas_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_SET_3P_DELTA_FLAGS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_Set3PAnimDeltaFlags, &r) == SIG_OK)
         g_fn_set_3p_flags = (set_3p_delta_flags_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_ALIGNED_ALIGN], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_AlignedEntityAlign, &r) == SIG_OK)
         g_fn_aligned_align = (aligned_align_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_ALIGNED_STOP_ANIM], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_AlignedEntityStopAnim, &r) == SIG_OK)
         g_fn_aligned_stop = (aligned_stop_anim_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_MD6_LOOKUP_ALIAS], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_Md6LookupAnimAlias, &r) == SIG_OK)
         g_fn_md6_lookup = (md6_lookup_alias_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_UPDATE_WEAPON_KICK], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerUpdateWeaponKick, &r) == SIG_OK)
         g_fn_update_kick = (update_kick_fn)r.addr;
     sh_script_player_set_engine(&k_player_engine);
     sh_script_player_register();

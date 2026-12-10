@@ -44,9 +44,8 @@ int sh_at_host_matches(const void *carrier, const void *model,
 
 /* The tag-info lookup, build 13954591: `const void *f(const void *props, const char *prop, const char *tag)`.
  * `props` is the idList at host md6Def + 0x210 (0x148-byte rows, prop name char* at +0x10); the answer's int16 at
- * +0x1C is the joint (-1: none). SH_AT_STOLEN is the detour window; signatures[0] is this lookup. */
+ * +0x1C is the joint (-1: none). SH_AT_STOLEN is the detour window; the signature is TagInfoLookup. */
 #define SH_AT_STOLEN 15
-extern const sig_entry SH_ATTACH_TAGS_SIGNATURES[];
 
 /* Boot: resolves the lookup and prepares its detour without committing it. Returns 0 (feature off) when the
  * lookup is not the one recorded for this executable. */

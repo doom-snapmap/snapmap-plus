@@ -55,9 +55,6 @@ void sh_companions_set_spawn_subscriber(sh_spawn_subscriber_fn fn, sh_spawn_want
 /* Writes the same names for a live idEntity, up to cap. Zero for a non-mod entityDef, -1 if unreadable. */
 int sh_companions_def_chain(void *entity, const char **names, int cap);
 
-/* The signature table, NULL-terminated. */
-extern const sig_entry SH_COMPANION_SIGNATURES[];
-
 #ifdef __cplusplus
 }
 #endif

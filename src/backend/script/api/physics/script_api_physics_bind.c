@@ -594,19 +594,19 @@ int sh_script_bind_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_BIND], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_BindEntity, &r) == SIG_OK)
         g_fn_bind = (bind_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_BIND_JOINT], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_BindToJointShort, &r) == SIG_OK)
         g_fn_bind_joint = (bind_joint_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_BIND_TAG], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_BindToTag, &r) == SIG_OK)
         g_fn_bind_tag = (bind_tag_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_UNBIND], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_UnbindEntity, &r) == SIG_OK)
         g_fn_unbind = (unbind_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_SET_OPACITY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_EntitySetOpacity, &r) == SIG_OK)
         g_fn_set_opacity = (set_opacity_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_MODEL_SET_VEC4], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_ModelSetParmVec4, &r) == SIG_OK)
         g_fn_model_vec4 = (model_vec4_fn)r.addr;
-    if (sig_resolve_one(module_base, &SH_BIND_SIGNATURES[SH_BIND_SIG_MODEL_MARK_DIRTY], &r) == SIG_OK)
+    if (sh_sig_resolve_id(module_base, SH_SIG_RenderEntityUpdate, &r) == SIG_OK)
         g_fn_model_dirty = (model_dirty_fn)r.addr;
     sh_script_bind_set_engine(&k_bind_engine);
     sh_script_bind_register();

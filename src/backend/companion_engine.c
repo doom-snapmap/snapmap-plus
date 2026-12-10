@@ -18,6 +18,10 @@
 #include "engine_globals.h"
 
 enum { CS_CALLSPAWN, CS_BIND, CS_ADDTARGET, CS_SPAWNDEF, CS_ISCLIENT, CS_COUNT };
+static const sh_sig_id k_cs_sig[CS_COUNT] = {
+    SH_SIG_CompanionCallSpawn, SH_SIG_BindEntity, SH_SIG_CompanionAddTarget,
+    SH_SIG_CompanionSpawnEntityDef, SH_SIG_ScriptIsClient
+};
 
 #define CALLSPAWN_STOLEN SH_CALLSPAWN_STOLEN
 
@@ -475,9 +479,9 @@ static int resolve(const sig_result *results, size_t count, const uint8_t *modul
     int i;
     uint8_t *wrapper;
     for (i = 0; i < CS_COUNT; i++) {
-        if (sig_resolve_one(module_base, &SH_COMPANION_SIGNATURES[i], &own[i]) != SIG_OK) {
+        if (sh_sig_resolve_id(module_base, k_cs_sig[i], &own[i]) != SIG_OK) {
             cl_log("COMPANIONS: %s did not resolve on this executable; companions are unavailable",
-                   SH_COMPANION_SIGNATURES[i].name);
+                   sh_sig_name(k_cs_sig[i]));
             return 0;
         }
     }
@@ -506,13 +510,8 @@ static int resolve(const sig_result *results, size_t count, const uint8_t *modul
         sig_result create, finish;
         g_create = NULL;
         g_finish = NULL;
-        for (i = 0; SH_MODSCENE_SPAWN_SIGNATURES[i].name; i++) {
-            const sig_entry *s = &SH_MODSCENE_SPAWN_SIGNATURES[i];
-            if (!strcmp(s->name, "SceneCreateEntity") && sig_resolve_one(module_base, s, &create) == SIG_OK)
-                g_create = (create_fn)create.addr;
-            else if (!strcmp(s->name, "SceneFinishSpawn") && sig_resolve_one(module_base, s, &finish) == SIG_OK)
-                g_finish = (finish_fn)finish.addr;
-        }
+        if (sh_sig_resolve_id(module_base, SH_SIG_SceneCreateEntity, &create) == SIG_OK) g_create = (create_fn)create.addr;
+        if (sh_sig_resolve_id(module_base, SH_SIG_SceneFinishSpawn, &finish) == SIG_OK) g_finish = (finish_fn)finish.addr;
         if (!g_create || !g_finish) {
             g_create = NULL;
             g_finish = NULL;

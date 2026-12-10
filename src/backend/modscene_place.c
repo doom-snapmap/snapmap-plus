@@ -786,12 +786,13 @@ static void sp_guard_install(const sig_result *results, size_t n)
  * block's spawns are skipped with a line; placement is unaffected. */
 static void sp_spawns_install(const sig_result *results, size_t n)
 {
+    static const sh_sig_id k_spawn_sig[3] = { SH_SIG_SceneCreateEntity, SH_SIG_SceneFinishSpawn, SH_SIG_SceneSyncStart };
     sig_result own[3];
     const sig_result *anchor = sig_ok(results, n, "DeclRegistryAnchor"), *reg = sig_ok(results, n, "DeclRegisterFile");
     const sig_result *type = sig_ok(results, n, "DeclTypeByName"), *find = sig_ok(results, n, "DeclFind");
     int i;
     for (i = 0; i < 3; i++)
-        if (!g_base || sig_resolve_one(g_base, &SH_MODSCENE_SPAWN_SIGNATURES[i], &own[i]) != SIG_OK) {
+        if (!g_base || sh_sig_resolve_id(g_base, k_spawn_sig[i], &own[i]) != SIG_OK) {
             backend_log("scene-place: scene spawns are unavailable on this executable (the engine spawn calls did not resolve)");
             return;
         }

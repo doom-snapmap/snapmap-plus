@@ -9,7 +9,6 @@ static int fails;
 
 int main(void)
 {
-    size_t i, n = 0;
     const sig_entry *dispatch = NULL;
 
     /* Only the two HUD events act, and only during SnapMap Play. */
@@ -23,12 +22,7 @@ int main(void)
     CHECK(sh_modhud_scene_decide(-1, 1) == -1);
 
     /* The dispatcher signature names both renderers and starts with the shared prologue. */
-    for (i = 0; BACKEND_ENGINE_SIGNATURES[i].name; i++) {
-        n++;
-        if (!strcmp(BACKEND_ENGINE_SIGNATURES[i].name, "EventDispatchBase")) dispatch = &BACKEND_ENGINE_SIGNATURES[i];
-    }
-    CHECK(n > 0);
-    CHECK(dispatch != NULL);
+    dispatch = &SH_SIGNATURES[SH_SIG_EventDispatchBase];
     if (dispatch) {
         CHECK(dispatch->rva_vk == 0x14A5950u);
         CHECK(dispatch->rva_gl == 0x14A5AF0u);
