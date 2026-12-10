@@ -251,8 +251,8 @@ typedef struct sh_api_decl_policy {
 } sh_api_decl_policy;
 
 #define SH_API_EVENT_POLICY_COUNT      1669
-#define SH_API_FIELD_POLICY_COUNT      14914
-#define SH_API_DECL_FIELD_POLICY_COUNT 9086
+#define SH_API_FIELD_POLICY_COUNT      15199
+#define SH_API_DECL_FIELD_POLICY_COUNT 8857
 #define SH_API_CVAR_POLICY_COUNT       6583
 #define SH_API_COMMAND_POLICY_COUNT    286
 #define SH_API_DECL_POLICY_COUNT       374
@@ -269,7 +269,8 @@ extern const sh_api_command_policy SH_API_COMMAND_POLICY[];
 extern const sh_api_decl_policy    SH_API_DECL_POLICY[];
 extern const char *const           SH_API_ENUMS[];   /* the engine enums a script may read by name */
 /* SnapMap logic, in the event policy's shape: a node class (call: fire its inputs; observe: its outputs) and a
- * SnapMap signal (call: send it; observe: on.signal). */
+ * SnapMap signal (call: e:signal sends it; observe: on.signal sees it). At api 2 a node or signal with no entry is
+ * refused as an event with none is, and so is an observer of one whose entry has observe 0. */
 extern const sh_api_event_policy   SH_API_NODE_POLICY[];
 extern const sh_api_event_policy   SH_API_SIGNAL_POLICY[];
 

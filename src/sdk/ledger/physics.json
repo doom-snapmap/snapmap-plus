@@ -4354,8 +4354,8 @@
     "example": "game.get(\"pvs.header\")"
    },
    "set": {
-    "selector": "the 48 reflected types core's list assigns to physics that this lane groups \"global\" (whole types)",
-    "count": 48,
+    "selector": "the 49 reflected types core's list assigns to physics that this lane groups \"global\" (whole types)",
+    "count": 49,
     "members": [
      "_coopJobData_t",
      "clipLink_t",
@@ -4400,6 +4400,7 @@
      "idVectorField",
      "namedStringList_t",
      "parametricSplineBatchInfo_tMM",
+     "pushedRecord_t",
      "testForBlockedTraceParms_t",
      "traceModelEdge_t",
      "traceModelError_t",
@@ -4834,15 +4835,16 @@
     "table": "enums",
     "key": "members",
     "policy": {},
-    "example": "enum(\"physicsType_t\")"
+    "example": "enum(\"contentsFlags_t\")"
    },
    "set": {
     "selector": "schema enums core's enum list assigns to physics, plus those matching the lane pattern (build_ledger.py ENUM_RX) that it holds by fallback; each has members and no other lane lists it",
-    "count": 29,
+    "count": 32,
     "members": [
      "boundary_t::eType",
      "contactFlag_t",
      "contactType_t",
+     "contentsFlags_t",
      "declAFConstraintType_t",
      "declAFJointMod_t",
      "extrapolation_t",
@@ -4864,9 +4866,11 @@
      "idRotationTracker::animAbsorptionType_t",
      "physicsType_t",
      "playerCollisionStyle_t",
+     "pmtype_t",
      "portalConnection_t",
      "pushFlags_t",
      "queueTraceResults_t",
+     "surfaceFlags_t",
      "traceModelErrorCode_t",
      "traceModel_t"
     ]

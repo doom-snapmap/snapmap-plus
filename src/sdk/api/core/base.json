@@ -15,7 +15,7 @@
         { "type": "number", "doc": "Game time in seconds, 0 at the start of the map." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
-      "covers": ["core.time.game_time"],
+      "covers": ["core.time.game_time", "game.idGameTimeManagerLocal.GetGameTimeSeconds"],
       "doc": "Returns the game time in seconds since the map started."
     },
     {

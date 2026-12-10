@@ -871,7 +871,8 @@
         { "type": "boolean", "doc": "False when the web has no such variable." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Sets a variable of the demon's animation web by name."
+      "doc": "Sets a variable of the demon's animation web by name.",
+      "covers": ["ai.idAI2.anim_variable"]
     },
     {
       "name": "relations", "form": "method", "on": "ai", "c": "l_relations",

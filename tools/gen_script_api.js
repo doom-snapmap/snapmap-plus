@@ -1007,12 +1007,17 @@ function addPolicy(out, r, where, realms, teardowns) {
         : !(Array.isArray(value) && value.length === 2 && value.every(Number.isFinite) && value[0] <= value[1]));
       if (bad) fail(where, `"route.policy.${key}" is not a policy of the ${table} table (${JSON.stringify(value)})`);
     }
+    // LEDGER.md "Generic routes": only a field's range is optional. Every other key the table defines is written,
+    // realm and teardown included (S7: every row has a realm), as tools.api_ledger validate requires.
     for (const [key, want] of Object.entries(spec))
-      if (policy[key] === undefined && want !== 'range' && want !== 'realm' && want !== 'teardown') fail(where, `"route.policy" needs "${key}"`);
+      if (policy[key] === undefined && want !== 'range') fail(where, `"route.policy" needs "${key}" (LEDGER.md, Generic routes: only a field's range is optional)`);
   } else if (r.disposition === 'exclude') {
     table = Object.keys(TABLES).find((name) => TABLES[name].kinds.includes(r.kind));
     if (!table) return;
-    policy = { call: 'none', observe: false, cancel: false, access: 'none', run: false, read: false, edit: false, create: false };
+    // A denying entry: nothing may be done with the item. Its realm and teardown are the tables' defaults, read by no
+    // one, since a call the entry refuses leaves nothing behind.
+    policy = { call: 'none', observe: false, cancel: false, access: 'none', run: false, read: false, edit: false, create: false,
+      realm: 'server', teardown: 'entity' };
   } else return;
   let keys;
   if (r.set) keys = r.set.members;
@@ -1306,7 +1311,8 @@ extern const sh_api_command_policy SH_API_COMMAND_POLICY[];
 extern const sh_api_decl_policy    SH_API_DECL_POLICY[];
 extern const char *const           SH_API_ENUMS[];   /* the engine enums a script may read by name */
 /* SnapMap logic, in the event policy's shape: a node class (call: fire its inputs; observe: its outputs) and a
- * SnapMap signal (call: send it; observe: on.signal). */
+ * SnapMap signal (call: e:signal sends it; observe: on.signal sees it). At api 2 a node or signal with no entry is
+ * refused as an event with none is, and so is an observer of one whose entry has observe 0. */
 extern const sh_api_event_policy   SH_API_NODE_POLICY[];
 extern const sh_api_event_policy   SH_API_SIGNAL_POLICY[];
 
@@ -1409,7 +1415,7 @@ const boundFn = (r) => `bound_${r.form === 'method' ? r.on : r.form === 'global'
 
 const siteC = (ref) => `SH_API_SITE_${upper(ref.replace(':', '_'))}`;
 function genPolicyC(t) {
-  const realm = (p) => `SH_API_REALM_${upper(p.realm || 'server')}`;
+  const realm = (p) => `SH_API_REALM_${upper(p.realm)}`;
   // One ledger reason serves every item its row excludes: each is written once and named by the entries.
   const reasons = new Map();
   for (const list of Object.values(t.policy)) for (const x of list) if (x.reason && !reasons.has(x.reason)) reasons.set(x.reason, `sh_api_reason_${reasons.size}`);
@@ -1424,7 +1430,7 @@ function genPolicyC(t) {
   const event = (x) => {
     const p = x.policy;
     return `{ ${cstr(x.key)}, SH_API_CALL_${upper(p.call)}, ${p.observe ? 1 : 0}, ${p.cancel ? 1 : 0}, ${realm(p)}, ` +
-      `${[].concat(p.teardown || 'entity').map((c) => `(1u << SH_API_TEARDOWN_${upper(c)})`).join(' | ')}, ${cstr(x.reason)} }`;
+      `${[].concat(p.teardown).map((c) => `(1u << SH_API_TEARDOWN_${upper(c)})`).join(' | ')}, ${cstr(x.reason)} }`;
   };
   return `/* script_api_policy.gen.c -- ${GEN('src/sdk/ledger/<lane>.json, the research ledger\'s projections')}
  * The policy tables script_api_table.gen.h declares. */

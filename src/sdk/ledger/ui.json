@@ -1404,19 +1404,17 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "local p = first(\"player\")\nlocal n = p:get(\"hudInfo.objectiveInfo.numObjectives\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the stock HUD: HUD info records, HUD widgets and screens, POI markers, reticle and crosshair info, scoreboard data; less the records another lane claims",
-    "count": 189,
+    "selector": "core's reflected-type list, lane ui, family: the stock HUD: HUD info records, HUD widgets and screens, POI markers, reticle and crosshair info, scoreboard data; less the records another lane's ledger claims",
+    "count": 186,
     "members": [
      "RefGui_RadialProgressBar",
-     "hudNotificationInfo_t",
-     "idCoopHudEvent",
+     "equipmentIndicators_t",
      "idCrosshairInfo",
-     "idHUDItem",
      "idHudGameMode_Domination",
      "idHudGameMode_DoubleHelix",
      "idHudGameMode_Elimination",
@@ -1597,10 +1595,9 @@
      "idSwfPOIManager_poiTypeInfo_t",
      "idSwfPOIManager_spriteInfo_t",
      "idSwfPoiInfoCachedData_t",
-     "idThirdPersonCrosshair",
-     "idThirdPersonCrosshair_targetTrace_t",
-     "previousHudInfo_t",
-     "scriptHUDElement_t"
+     "modifierInfo_t",
+     "poiClipQuery_t",
+     "weaponAmmoInfo_t"
     ]
    }
   },
@@ -1616,16 +1613,18 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a menus_in_map record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: menu managers, screens and widgets of the stock in-map UI: reticle, weapon and mod selection, compass and markers, pickups, text chat, dialogs and the pause dialog, tutorials, kill cards, round scores, cinematics, GUI entity and virtual GUI screens, world POI, minigames, upgrade stations; less the records another lane claims",
-    "count": 248,
+    "selector": "core's reflected-type list, lane ui, family: menu managers, screens and widgets of the stock in-map UI: reticle, weapon and mod selection, compass and markers, pickups, text chat, dialogs and the pause dialog, tutorials, kill cards, round scores, cinematics, GUI entity and virtual GUI screens, world POI, minigames, upgrade stations; less the records another lane's ledger claims",
+    "count": 252,
     "members": [
+     "actionRepeater_t",
      "dialogParmsData_t",
      "dialogParmsData_t_exitPauseMenuParams_t",
+     "idDialog",
      "idMenuManager",
      "idMenuManager_Breach",
      "idMenuManager_Cinematic",
@@ -1757,8 +1756,6 @@
      "idMenuScreen_ReticleIndicators",
      "idMenuScreen_ReticleTarget",
      "idMenuScreen_RoundScores",
-     "idMenuScreen_SnapCompass",
-     "idMenuScreen_Snap_Codex",
      "idMenuScreen_SpectatorCamera",
      "idMenuScreen_TextChat",
      "idMenuScreen_Tutorial_Simple",
@@ -1870,8 +1867,12 @@
      "idMenuWidget_WeaponWheelPageInfo",
      "idMenuWidget_WrapWidgetSWFEvent",
      "idUIResources_t",
+     "idWidgetAction",
      "idWidgetActionHandler",
-     "menuScrollInfo_t"
+     "idWidgetEvent",
+     "menuScrollInfo_t",
+     "objectiveTrackerDisplayInfo_t",
+     "textChatMsg_t"
     ]
    }
   },
@@ -1887,16 +1888,18 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a menus_shell_editor record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: menu managers, screens, widgets, properties and data sources of the shell front end, the SnapMap editor's property menus and context lists, publishing, leaderboards, progression and the campaign dossier; less the records another lane claims",
-    "count": 228,
+    "selector": "core's reflected-type list, lane ui, family: menu managers, screens, widgets, properties and data sources of the shell front end, the SnapMap editor's property, palette, radial and context-list menus, publishing, leaderboards, progression and the campaign dossier; less the records another lane's ledger claims",
+    "count": 258,
     "members": [
+     "declItem",
      "dialogParmsData_t_benchmarkParms_t",
      "dialogParmsData_t_insufficientStorageParms_t",
+     "dialogParmsData_t_networkingParams_t",
      "dialogParmsData_t_newDeviceWarning_t",
      "dialogParmsData_t_saveGameParms_t",
      "dialogParmsData_t_shellMenuParams_t",
@@ -1904,6 +1907,14 @@
      "dialogParmsData_t_snapmapParms_t",
      "dialogParmsData_t_snapmapVoteParms_t",
      "dialogParmsData_t_videoNotPlayableWarning_t",
+     "enumTypeInfo_t",
+     "enumValueInfo_t",
+     "gameModeDescriptionOverride_t",
+     "gameModeStatXpOverride_t",
+     "gameStatAggregationMethod",
+     "idContextListController",
+     "idDeclSwitchContextListController",
+     "idMedalBadge_t",
      "idMenuDataSource",
      "idMenuDataSource_ViewNote",
      "idMenuListItemInfo",
@@ -1933,6 +1944,7 @@
      "idMenuManager_PropertyMenu",
      "idMenuManager_Publish",
      "idMenuManager_Shell",
+     "idMenuManager_SnapMap",
      "idMenuProperty",
      "idMenuPropertyAnimWebPathSwitch",
      "idMenuPropertyAudioPalette",
@@ -2005,6 +2017,21 @@
      "idMenuScreen_Dossier_Weapons",
      "idMenuScreen_Dossier_Weapons_weaponsCarouselItem_t",
      "idMenuScreen_EndOfLevelDossier",
+     "idMenuScreen_SnapCompass",
+     "idMenuScreen_SnapMap_ContextList",
+     "idMenuScreen_SnapMap_ContextList_StringParam",
+     "idMenuScreen_SnapMap_ContextList_Switch",
+     "idMenuScreen_SnapMap_ContextList_Switch_Decl",
+     "idMenuScreen_SnapMap_ContextList_Vec",
+     "idMenuScreen_SnapMap_ContextList_WeaponFilter",
+     "idMenuScreen_SnapMap_ContextList_Weapons",
+     "idMenuScreen_SnapMap_PropertyMenu",
+     "idMenuScreen_SnapMap_Publish",
+     "idMenuScreen_SnapMap_RadialMenu",
+     "idMenuScreen_SnapMap_RadialMenu_Logic",
+     "idMenuScreen_SnapMap_RadialMenu_Small",
+     "idMenuScreen_SnapMap_RibbonMenu",
+     "idMenuScreen_Snap_Codex",
      "idMenuShell",
      "idMenuWidget_Carousel",
      "idMenuWidget_ColorPicker",
@@ -2118,6 +2145,10 @@
      "idMenuWidget_XP_EventLog_medalData_t",
      "idMenu_DCGridData",
      "idMenu_DC_GridData",
+     "idPaletteContextListController",
+     "idUnlockedWeapon",
+     "idVideoBrowserEntry",
+     "rageStatXpBonus",
      "shellFrameParms_t",
      "shellMenuOption_t",
      "shellModel_t",
@@ -2138,12 +2169,12 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a swf_runtime record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the SWF runtime: movies, sprites, text, shapes, fonts, the AS2 virtual machine and its values, the renderer's records; less the records another lane claims",
+    "selector": "core's reflected-type list, lane ui, family: the SWF runtime: movies, sprites, text, shapes, fonts, the AS2 virtual machine and its values, the renderer's records; less the records another lane's ledger claims",
     "count": 78,
     "members": [
      "SWFRenderJobParms_t",
@@ -2239,12 +2270,12 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a as2 record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: reflected records of the AS2 native prototypes (the members of ui.as2.sprite, ui.as2.text and ui.as2.globals, plus the two prototype objects); less the records another lane claims",
+    "selector": "core's reflected-type list, lane ui, family: reflected records of the AS2 native prototypes (the members of ui.as2.sprite, ui.as2.text and ui.as2.globals, plus the two prototype objects); less the records another lane's ledger claims",
     "count": 111,
     "members": [
      "idSWFScriptObject_SpriteInstancePrototype",
@@ -2373,13 +2404,13 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a dev record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: reflected records of developer GUIs: the debug HUD, the SWF statistics GUI, the developer list boxes, log trees and pages; less the records another lane claims",
-    "count": 21,
+    "selector": "core's reflected-type list, lane ui, family: reflected records of developer GUIs: the debug HUD, the SWF statistics GUI, the developer list boxes and their rows, log trees, pages and the performance log; less the records another lane's ledger claims",
+    "count": 26,
     "members": [
      "columnDef_t",
      "column_t",
@@ -2396,12 +2427,17 @@
      "idGuiPage",
      "idGuiPageStatus",
      "idGuiScratchBuffer",
+     "idHistoryLineGraph",
+     "idPLog",
+     "idPLog_logEntry_t",
+     "idPLog_treeEntry_t",
      "idSWFStatsGUI",
      "idSWFStatsGUI_FramePerformance",
      "idSWFStatsGUI_MainPage",
      "idSWFStatsGUI_Page",
      "idSWFStatsGUI_SWFSelection",
-     "idSWFStatsGUI_SWFStatsView"
+     "idSWFStatsGUI_SWFStatsView",
+     "widget_t"
     ]
    }
   },
@@ -2417,16 +2453,19 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a cursor record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the software cursor and its parameters; less the records another lane claims",
-    "count": 2,
+    "selector": "core's reflected-type list, lane ui, family: the software cursor, its parameters, its traces onto GUI surfaces and the system input event it reads; less the records another lane's ledger claims",
+    "count": 5,
     "members": [
      "cursorParms_t",
-     "idCursor"
+     "idCursor",
+     "localTrace_t",
+     "modelTrace_t",
+     "sysEvent_t"
     ]
    }
   },
@@ -2442,25 +2481,17 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a automap record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the automap: its manager entity, objects, fog of war and room data; less the records another lane claims",
-    "count": 12,
+    "selector": "core's reflected-type list, lane ui, family: the automap's presentation records: parameters and room info; less the records another lane's ledger claims",
+    "count": 4,
     "members": [
-     "idAutoMapEntity",
-     "idAutoMapManager_automap_Camera_t",
-     "idAutoMapManager_automap_Input_t",
-     "idAutoMapManager_removedEntity",
      "idAutoMapParms_t",
-     "idAutoMap_Object",
-     "idAutoMap_Objective",
-     "idAutoMap_Player",
      "idAutomapFogOfWar",
      "idAutomapRanges",
-     "interactable_automapData_t",
      "renderModelAutoMapRoomInfo_t"
     ]
    }
@@ -2477,20 +2508,18 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a codex_tutorial record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: codex and tutorial runtime records; less the records another lane claims",
-    "count": 6,
+    "selector": "core's reflected-type list, lane ui, family: codex and tutorial runtime records; less the records another lane's ledger claims",
+    "count": 4,
     "members": [
      "idCodexComponent",
      "idCodexEntry",
-     "tutorialActionParm_t",
-     "tutorialAction_t",
-     "tutorialMapInfo_t",
-     "tutorialStep_t"
+     "idItemEntry",
+     "idModEntry"
     ]
    }
   },
@@ -2506,22 +2535,24 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a text_fonts record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the language dictionary and the fonts; less the records another lane claims",
-    "count": 8,
+    "selector": "core's reflected-type list, lane ui, family: the language dictionary, the fonts and their glyphs, and subtitle timing; less the records another lane's ledger claims",
+    "count": 10,
     "members": [
      "fontInfo_t",
+     "glyphInfo_t",
      "idFont",
      "idFont_idFontRange",
      "idLangDict",
      "idLangDict_idSearch_ByID",
      "idLangDict_idSort_ByID",
      "idLangDict_idSort_ByKey",
-     "idLangDict_langEntry_t"
+     "idLangDict_langEntry_t",
+     "subTimingWordData_t"
     ]
    }
   },
@@ -2537,24 +2568,21 @@
     "key": "(each member class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "client"
     },
     "example": "p:get(\"<path to a field of a gui_entities record>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: in-world GUI entities and their components (screens on models in the world); less the records another lane claims",
-    "count": 12,
+    "selector": "core's reflected-type list, lane ui, family: in-world GUI components' presentation records (screens on models in the world); less the records another lane's ledger claims",
+    "count": 9,
     "members": [
      "VGUI_FunctionData_t",
      "VGUI_ModelData_t",
      "VGUI_OptionData_t",
      "VGUI_SWFInfo_t",
      "designSystemsGuiInfo_t",
-     "guiComponentCommand_t",
-     "guiComponentScreen_t",
      "guiModelSurface_t",
      "guiPoint_t",
-     "idGUIComponent",
      "idGuiEntityTutorial",
      "idGuiManagedRenderModel"
     ]
@@ -2572,14 +2600,19 @@
     "key": "(each member decl class)",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
-    "example": "local h = decl(\"hudItem\", \"<name>\")\nh:get(\"<field>\")"
+    "example": "local c = decl(\"codexEntry\", \"<name>\")\nc:get(\"<field>\")"
    },
    "set": {
-    "selector": "core lane partition, lane ui, family: the ui lane's decl classes (and the codex decl's nested info records); less the records another lane claims",
-    "count": 11,
+    "selector": "core's reflected-type list, lane ui, family: the records core gives realm shared: the ui lane's decl classes and the records nested in them; less the records another lane's ledger claims",
+    "count": 31,
     "members": [
+     "idDeclARGui",
+     "idDeclAutomapArea",
+     "idDeclAutomapModel",
+     "idDeclAutomapWorld",
+     "idDeclCodexEntry",
      "idDeclCodexEntry_audioLogInfo_t",
      "idDeclCodexEntry_environmentTemplateInfo_t",
      "idDeclCodexEntry_itemTemplateInfo_t",
@@ -2588,9 +2621,24 @@
      "idDeclCodexEntry_tutorialTemplateInfo_t",
      "idDeclCodexEntry_uacTemplateInfo_t",
      "idDeclCodexEntry_weaponTemplatesInfo_t",
-     "idDeclHUDItem",
+     "idDeclMapEOLStats",
+     "idDeclMetric",
+     "idDeclMetric_presentation_t",
+     "idDeclModel",
+     "idDeclResearchDossierOrder",
+     "idDeclResearchUnlockableGroup",
      "idDeclShellMenu",
-     "idDeclUICallout"
+     "idDeclTutorialEvent",
+     "idDeclUICallout",
+     "idDeclUnlockable",
+     "idDeclUnlockable_customRequirements_t",
+     "idDeclUnlockable_flags_t",
+     "idDeclUnlockable_multiTieredChallenge_t",
+     "idDeclUnlockable_multiTieredChallenge_t_rewardItem_t",
+     "idDeclUnlockable_multiTieredChallenge_t_tierInfo_t",
+     "idDeclUnlockable_statPreRequisite_t",
+     "idDeclUnlockable_unlockableRule_t",
+     "idDeclVGUIScreen"
     ]
    }
   }

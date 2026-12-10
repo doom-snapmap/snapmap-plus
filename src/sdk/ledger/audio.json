@@ -1866,19 +1866,8 @@
    },
    "set": {
     "selector": "entity_settings",
-    "count": 32,
+    "count": 17,
     "members": [
-     "idAlignedEntity_loopingSound_t.shader",
-     "idSoundDoor.closeTime",
-     "idSoundDoor.distanceAdd",
-     "idSoundDoor.openTime",
-     "idSoundDoor.startOpen",
-     "idSoundEnvironment.auxSendLevel",
-     "idSoundEnvironment.dryGainLevel",
-     "idSoundEnvironment.environment",
-     "idSoundEnvironment.gunEnvironment",
-     "idSoundEnvironment.overrideListener",
-     "idSoundEnvironment.transitionTime",
      "idSpeaker.bounds",
      "idSpeaker.isVega",
      "idSpeaker.offset",
@@ -1895,11 +1884,7 @@
      "idSpeaker_voiceCommInfo_t.enable",
      "idSpeaker_voiceCommInfo_t.face",
      "idSpeaker_voiceCommInfo_t.person",
-     "idSpeaker_voiceCommInfo_t.skipIntro",
-     "voiceCommunicationInfo_t.face",
-     "voiceCommunicationInfo_t.personCommunicating",
-     "voiceCommunicationInfo_t.skipIncommingTransmission",
-     "voiceCommunicationInfo_t.voSoundToPlay"
+     "idSpeaker_voiceCommInfo_t.skipIntro"
     ]
    }
   },
@@ -1917,20 +1902,14 @@
      "access": "read",
      "realm": "server"
     },
-    "example": "local open = door:get(\"isOpen\")"
+    "example": "local on = s:get(\"speakerIsOn\")"
    },
    "set": {
     "selector": "runtime_state",
-    "count": 8,
+    "count": 2,
     "members": [
-     "idAlignedEntity_loopingSound_t.aliasHandle",
-     "idSoundDoor.doorNum",
-     "idSoundDoor.isOpen",
-     "idSoundDoor.lerp",
      "idSpeaker.speakerIsOn",
-     "idSpeaker.timerOn",
-     "voiceCommunicationInfo_t.soundHandle",
-     "voiceCommunicationInfo_t.soundSpeaker"
+     "idSpeaker.timerOn"
     ]
    }
   },
@@ -1952,38 +1931,13 @@
    },
    "set": {
     "selector": "shared_settings",
-    "count": 53,
+    "count": 26,
     "members": [
      "chainsawAtRpmSound_t.engineRPM",
      "chainsawAtRpmSound_t.sound",
-     "idDeclActorModifier_ActorModifierSounds_t.activeSound",
-     "idDeclActorModifier_ActorModifierSounds_t.almostDoneSound",
-     "idDeclActorModifier_ActorModifierSounds_t.attackSound",
-     "idDeclActorModifier_ActorModifierSounds_t.startSound",
-     "idDeclActorModifier_ActorModifierSounds_t.stopSound",
-     "idDeclCameraTrigger_idTrigSounds.sound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.bronzeRatingNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.bronzeRelicBonusNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.extraLifeNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.goldRatingNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.goldRelicBonusNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.passFriendNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.personalBestNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.silverRatingNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.silverRelicBonusNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeNotificationSounds_t.slayerRatingNotificationSound",
-     "idDeclCombatEncounterScoring_arcadeUISounds_t.badgeDisplayFlourish",
-     "idDeclCombatEncounterScoring_arcadeUISounds_t.levelCompleteFlourish",
-     "idDeclCombatEncounterScoring_arcadeUISounds_t.medals_slayermedalIntroAnim",
-     "idDeclCombatEncounterScoring_arcadeUISounds_t.personalBestScorePop",
-     "idDeclCombatEncounterScoring_arcadeUISounds_t.scoreBreakdoundFlourish",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.arcadeEndLevelStatSound",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.finishLineCrossedSound",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.levelDecrementSounds",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.levelIncrementSounds",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreDecrementSound",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreIncreaseTick",
-     "idDeclCombatEncounterScoring_combatScoringSounds_t.scoreIncrementSound",
+     "randomValue_t.granularity",
+     "randomValue_t.max",
+     "randomValue_t.min",
      "soundReverbI3DL2_t.DecayHFTime",
      "soundReverbI3DL2_t.DecayTime",
      "soundReverbI3DL2_t.Density",
@@ -2004,9 +1958,7 @@
      "soundShaderParms_t.noVirtualize",
      "soundShaderParms_t.pitch",
      "soundShaderParms_t.soundShaderFlags",
-     "soundShaderParms_t.volume",
-     "soundShaderTablePair_t.soundShader",
-     "soundShaderTablePair_t.table"
+     "soundShaderParms_t.volume"
     ]
    }
   },
@@ -2125,8 +2077,10 @@
    },
    "set": {
     "selector": "voice_tracks",
-    "count": 68,
+    "count": 72,
     "members": [
+     "idViseme_Simple.peakTimeMS",
+     "idViseme_Simple.peakWeight",
      "idVoiceAnimEvent.animName",
      "idVoiceAnimEvent.blendInDurationMS",
      "idVoiceAnimEvent.blendOutDurationMS",
@@ -2194,7 +2148,9 @@
      "idVoiceTrack_flags_t.useRealTime",
      "idVoiceTrack_idFrameRefIndexBuffer.curOffset",
      "idVoiceTrack_idFrameRefIndexBuffer.indices",
-     "idVoiceTrack_idFrameRefIndexBuffer.size"
+     "idVoiceTrack_idFrameRefIndexBuffer.size",
+     "vtrEventHandle_t.eventType",
+     "vtrEventHandle_t.index"
     ]
    }
   },
@@ -2225,52 +2181,6 @@
    }
   },
   {
-   "id": "audio.fields.ai_sound_queue",
-   "kind": "field",
-   "owner": "reflection",
-   "disposition": "generic",
-   "route": {
-    "mechanism": "reflect",
-    "exists": true,
-    "table": "fields",
-    "key": "set:ledger/sets/audio.fields.ai_sound_queue.json",
-    "policy": {
-     "access": "read",
-     "realm": "server"
-    },
-    "example": "local q = ai:get(\"aiVolatile.threadedInfo.startSoundShaderParms\")"
-   },
-   "set": {
-    "selector": "ai_sound_queue",
-    "count": 4,
-    "members": [
-     "ai_startSoundShaderParms_t.channel",
-     "ai_startSoundShaderParms_t.rval_handle",
-     "ai_startSoundShaderParms_t.shader",
-     "ai_startSoundShaderParms_t.soundObjectIdentifier"
-    ]
-   }
-  },
-  {
-   "id": "audio.fields.dead",
-   "kind": "field",
-   "owner": "reflection",
-   "disposition": "exclude",
-   "reason": "Dead in this build: idDeclDeathSoundTable has no decl type registration (none of the 351 idDeclInfo registrations creates one; work/audio/views/classes.json), so no object of it exists to read or write.",
-   "set": {
-    "selector": "dead",
-    "count": 6,
-    "members": [
-     "idDeclDeathSoundTable.defaultSounds",
-     "idDeclDeathSoundTable.freezeTagSounds",
-     "idDeclDeathSoundTable_deathSound_t.defaultSound",
-     "idDeclDeathSoundTable_deathSound_t.killVolumeSound",
-     "idDeclDeathSoundTable_deathSound_t.lavaSound",
-     "idDeclDeathSoundTable_deathSound_t.sludgeSound"
-    ]
-   }
-  },
-  {
    "id": "audio.fields.unreachable",
    "kind": "field",
    "owner": "reflection",
@@ -2278,8 +2188,11 @@
    "reason": "No entity or decl holds these by value, so no reflection path reaches them: wwiseEventData is offered as audio.event_info's table, soundEnvironment_t entries through audio.set_area_environment, and the voice-track internals sit behind pointers in the shared voicetrack resources.",
    "set": {
     "selector": "unreachable",
-    "count": 41,
+    "count": 44,
     "members": [
+     "idVisemeEvent.visemeType",
+     "idViseme_Frame.numWeights",
+     "idViseme_Frame.weights",
      "idVoiceEvent.durationMS",
      "idVoiceEvent.eventType",
      "idVoiceEvent.startMS",
@@ -2321,6 +2234,144 @@
      "wwiseStateGroup.states",
      "wwiseSwitch.name",
      "wwiseSwitch.states"
+    ]
+   }
+  },
+  {
+   "id": "audio.types.read",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.types.read.json",
+    "policy": {
+     "access": "read",
+     "realm": "server"
+    },
+    "example": "local f = e:fields()"
+   },
+   "set": {
+    "selector": "core.reflected_types read members of lane audio",
+    "count": 2,
+    "members": [
+     "idSpeaker",
+     "idSpeaker_Beam"
+    ]
+   }
+  },
+  {
+   "id": "audio.types.client",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.types.client.json",
+    "policy": {
+     "access": "read",
+     "realm": "client"
+    },
+    "example": "local f = e:fields()"
+   },
+   "set": {
+    "selector": "core.reflected_types client members of lane audio",
+    "count": 28,
+    "members": [
+     "audioLogMasterData_t",
+     "chainsawAtRpmSound_t",
+     "idAudioLogComponent",
+     "idSoundHelpers",
+     "idSoundSystem",
+     "idSoundWorld",
+     "idSpeaker_voiceCommInfo_t",
+     "idVisemeEvent",
+     "idViseme_Frame",
+     "idViseme_Simple",
+     "idVoiceAnimEvent",
+     "idVoiceChatMgr",
+     "idVoiceEvent",
+     "idVoiceEventManager",
+     "idVoiceGameEvent",
+     "idVoiceInfo",
+     "idVoiceMoodEvent",
+     "idVoicePunctuationEvent",
+     "idVoiceTextEvent",
+     "randomValue_t",
+     "soundEnvironment_t",
+     "soundReverbI3DL2_t",
+     "soundShaderParms_t",
+     "vtrEventHandle_t",
+     "wwiseEventData",
+     "wwiseSoundBus",
+     "wwiseStateGroup",
+     "wwiseSwitch"
+    ]
+   }
+  },
+  {
+   "id": "audio.types.shared",
+   "kind": "field",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/audio.types.shared.json",
+    "policy": {
+     "access": "read",
+     "realm": "shared"
+    },
+    "example": "local f = e:fields()"
+   },
+   "set": {
+    "selector": "core.reflected_types shared members of lane audio",
+    "count": 13,
+    "members": [
+     "idDeclAudioLog",
+     "idDeclAudioLogStory",
+     "idDeclImpactSound",
+     "idDeclSoundEnvironment",
+     "idDeclVoiceOver",
+     "idSoundShader",
+     "idVoiceTrack",
+     "idVoiceTrack_flags_t",
+     "idVoiceTrack_frameInfo_t",
+     "idVoiceTrack_idFrameRef",
+     "idVoiceTrack_idFrameRefIndexBuffer",
+     "idVoiceTrack_idSubtitleText",
+     "idVoiceTrack_localizedVTROnDisc"
+    ]
+   }
+  },
+  {
+   "id": "audio.reflect.enums",
+   "kind": "enum",
+   "owner": "reflection",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "enum",
+    "exists": true,
+    "table": "enums",
+    "key": "set:ledger/sets/audio.reflect.enums.json",
+    "policy": {},
+    "example": "local f = enum(\"soundShaderFlags_t\")"
+   },
+   "set": {
+    "selector": "core.enums members of lane audio",
+    "count": 6,
+    "members": [
+     "idVoiceTrack::eventOffset_t",
+     "mood_t",
+     "soundShaderFlags_t",
+     "voFace_t",
+     "voiceEvent_t",
+     "voiceState_t"
     ]
    }
   }

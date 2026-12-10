@@ -703,11 +703,48 @@ test('the policy tables are sorted by key, give an excluded item a denying entry
   const h = genFile(built(base([row({})]), { ledger }), 'script_api_table.gen.h');
   assert.match(h, /#define SH_API_EVENT_POLICY_COUNT +3\b/);
   assert.match(h, /#define SH_API_FIELD_POLICY_COUNT +2\b/);
-  ledger.entity.rows.push(lrow({ id: 'entity.idEntity.zap', name: 'zap', route: Object.assign({}, lrow({}).route, { key: 'zap', policy: { call: 'none', observe: true, cancel: false } }) }));
+  ledger.entity.rows.push(lrow({ id: 'entity.idEntity.zap', name: 'zap', route: Object.assign({}, lrow({}).route, { key: 'zap', policy: { call: 'none', observe: true, cancel: false, realm: 'server', teardown: 'entity' } }) }));
   refuses(base([row({})]), /gives "zap" a events policy that entity.events.many gives otherwise/, { ledger });
   ledger.entity.rows.pop();
   ledger.entity.rows.push(lrow({ id: 'entity.idEntity.zap', name: 'zap', route: Object.assign({}, lrow({}).route, { key: 'zap' }) }));
   assert.ok(built(base([row({})]), { ledger }));
+});
+
+test('a policy writes every key its table defines but a field\'s range, realm and teardown included (LEDGER.md)', () => {
+  const event = (policy) => ({ ledger: { entity: { rows: [lrow({ route: Object.assign({}, lrow({}).route, { policy }) })] } } });
+  const field = (policy) => ({ ledger: { entity: { rows: [lrow({ id: 'entity.idEntity.speed', kind: 'field', owner: 'idEntity', name: 'speed',
+    route: { mechanism: 'reflect', exists: true, table: 'fields', key: 'idEntity.speed', policy } })] } } });
+  const cvar = (policy) => ({ ledger: { entity: { rows: [lrow({ id: 'entity.cvars.g_gravity', kind: 'cvar', name: 'g_gravity',
+    route: { mechanism: 'cvar', exists: true, table: 'cvars', key: 'g_gravity', policy } })] } } });
+  refuses(base([row({})]), /"route.policy" needs "realm" \(LEDGER.md, Generic routes/, event({ call: 'run', observe: true, cancel: false, teardown: 'entity' }));
+  refuses(base([row({})]), /"route.policy" needs "teardown"/, event({ call: 'run', observe: true, cancel: false, realm: 'server' }));
+  refuses(base([row({})]), /"route.policy" needs "realm"/, field({ access: 'read' }));
+  refuses(base([row({})]), /"route.policy" needs "realm"/, cvar({ access: 'read' }));
+  assert.ok(built(base([row({})]), field({ access: 'read', realm: 'client' })), 'a field\'s range is optional');
+  // An excluded item's denying entry needs no realm or teardown from the ledger.
+  const c = genFile(built(base([row({})]), { ledger: { entity: { rows: [
+    lrow({ id: 'entity.cvars.r_logFile', kind: 'cvar', name: 'r_logFile', disposition: 'exclude', route: undefined, reason: 'Writes files.' })] } } }), 'script_api_policy.gen.c');
+  assert.match(c, /\{ "r_logFile", SH_API_ACCESS_NONE, SH_API_REALM_SERVER, sh_api_reason_0 \}/);
+});
+
+test('nodes and signals take an event\'s policy, each in its own table', () => {
+  const policy = { call: 'none', observe: true, cancel: false, realm: 'server', teardown: 'none' };
+  const ledger = { snapmap: { rows: [
+    lrow({ id: 'snapmap.snapListenerEvent_t.signals', kind: 'system', name: undefined, set: { selector: 'every signal', count: 2, members: ['SNAP_EVENT_ON_DEATH', 'SNAP_EVENT_ON_USE'] },
+      route: { mechanism: 'signal', exists: true, table: 'signals', policy } }),
+    lrow({ id: 'snapmap.idLogicEntity.nodes', kind: 'snapmap_node', name: undefined, set: { selector: 'every node class', count: 1, members: ['idLogicTimer'] },
+      route: { mechanism: 'node', exists: true, table: 'nodes', policy: Object.assign({}, policy, { call: 'run' }) } }),
+    lrow({ id: 'snapmap.idLogicEntity.idLogicRelay', kind: 'snapmap_node', name: 'idLogicRelay', disposition: 'exclude', route: undefined, reason: 'A relay is wired in the editor.' }),
+  ] } };
+  const c = genFile(built(base([row({})]), { ledger }), 'script_api_policy.gen.c');
+  assert.match(c, /SH_API_SIGNAL_POLICY\[\] = \{\n {4}\{ "SNAP_EVENT_ON_DEATH", SH_API_CALL_NONE, 1, 0, SH_API_REALM_SERVER, \(1u << SH_API_TEARDOWN_NONE\), NULL \},\n {4}\{ "SNAP_EVENT_ON_USE",/);
+  assert.match(c, /SH_API_NODE_POLICY\[\] = \{\n {4}\{ "idLogicRelay", SH_API_CALL_NONE, 0, 0, SH_API_REALM_SERVER, \(1u << SH_API_TEARDOWN_ENTITY\), sh_api_reason_0 \},\n {4}\{ "idLogicTimer", SH_API_CALL_RUN, 1, 0,/);
+  const h = genFile(built(base([row({})]), { ledger }), 'script_api_table.gen.h');
+  assert.match(h, /#define SH_API_SIGNAL_POLICY_COUNT +2\b/);
+  assert.match(h, /#define SH_API_NODE_POLICY_COUNT +2\b/);
+  assert.match(h, /At api 2 a node or signal with no entry is\n \* refused as an event with none is/);
+  refuses(base([row({})]), /"route.policy" needs "teardown"/, { ledger: { snapmap: { rows: [lrow({ id: 'snapmap.snapListenerEvent_t.signals', kind: 'system', name: 'SNAP_EVENT_ON_USE',
+    route: { mechanism: 'signal', exists: true, table: 'signals', key: 'SNAP_EVENT_ON_USE', policy: { call: 'run', observe: true, cancel: false, realm: 'server' } } })] } } });
 });
 
 test('a field key is written without element brackets, and keys that become one must agree', () => {
