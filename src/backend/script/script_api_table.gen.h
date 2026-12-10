@@ -3,6 +3,8 @@
 #ifndef SH_SCRIPT_API_TABLE_GEN_H
 #define SH_SCRIPT_API_TABLE_GEN_H
 
+#include "../signatures.gen.h"   /* sh_sig_id: a row's needs and a site's target */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -191,7 +193,8 @@ typedef struct sh_api_site_info {
     short          slot;          /* vslot: the slot index, -1 otherwise */
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
-    const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
+    sh_sig_id      target;        /* inline: the signature that finds the function entry; callsite: the call itself;
+                                   * SH_SIG_NONE otherwise (signatures.gen.h, from src/sdk/sigs) */
     void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
                                    * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
                                    * runtime keeps every original (per vtable, for a vslot). */
@@ -280,7 +283,8 @@ typedef struct sh_api_row_info {
     unsigned int   teardown;      /* one bit, 1u << SH_API_TEARDOWN_*, per class it can leave behind */
     unsigned short part;          /* SH_API_PART_*: the part whose table holds its function */
     unsigned short row;           /* its index in that table (k_api_<part>) */
-    unsigned short needs, needs_count;   /* the signatures it needs: SH_API_NEEDS[needs .. needs + needs_count) */
+    unsigned short needs, needs_count;   /* the signatures it needs (sh_sig_available): SH_API_NEEDS[needs ..
+                                          * needs + needs_count) */
     unsigned short opts, opts_count;     /* its option keys: SH_API_OPTS[opts .. opts + opts_count) */
 } sh_api_row_info;
 
@@ -317,7 +321,7 @@ typedef struct sh_api_binding {
  * name and since. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];
 extern const sh_api_place          SH_API_PLACES[SH_API_PLACE_COUNT];
-extern const char *const           SH_API_NEEDS[];
+extern const sh_sig_id             SH_API_NEEDS[];   /* then SH_SIG_NONE */
 extern const sh_api_opt            SH_API_OPTS[];
 extern const char *const           SH_API_PART_NAMES[SH_API_PART_COUNT];   /* "<module>/<part>" */
 extern const sh_api_kind_info      SH_API_KINDS[SH_API_KIND_COUNT];

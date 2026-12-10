@@ -3,8 +3,9 @@
 ## Purpose
 
 Every name a mod script can call is one row in a JSON file here. `tools/gen_script_api.js` turns the rows into the
-C tables the runtime registers, the reference in `docs/engine-api.md`, the editor stubs in
-`src/sdk/lua/types/snapmap-plus.d.lua` and `build/script_api.json`. Nothing registers a call by hand.
+C tables the runtime registers, the reference (the index in `docs/engine-api.md` and one page per module,
+`docs/api/<module>.md`), the editor stubs (one file per module, `src/sdk/lua/types/<module>.d.lua`) and
+`build/script_api.json`. Nothing registers a call by hand.
 
 ## Contents
 
@@ -25,10 +26,13 @@ C tables the runtime registers, the reference in `docs/engine-api.md`, the edito
 Beside this directory:
 
 - `src/sdk/hooks/<module>.json`: the hook sites a module's hooks use (below).
-- `src/sdk/ledger/<lane>.json`: the research ledger's projection for one census lane, and `events.json`, the one
-  event list's formats. They are written by the research repository's `tools.api_ledger project` and never edited
+- `src/sdk/ledger/<lane>.json`: the research ledger's projection for one census lane; `events.json`, the one
+  event list's formats; `types.json`, every reflected type with its direct parent; `enums.json`, every engine enum
+  with its members. They are written by the research repository's `tools.api_ledger project` and never edited
   here. The policy tables of the generic routes are generated from them (below).
 - `src/sdk/ledger/open/<lane>.json`: a lane's ratchet (below).
+- `src/sdk/sigs/<module>.json`: the engine signatures, which a row's `needs` and a site's `target` name
+  (`tools/signatures/README.md`).
 
 The backend build compiles every `.c` under `src/backend/script/api/`, and `tests/run-tests.ps1` runs every
 `tests/script_api_<module>_<part>_test.c`, so adding a part or its test edits no list.
@@ -83,14 +87,16 @@ and the merger runs the generator and commits what it writes.
 | `until` | integer | Optional: the first api version without the row. A script of that version or later does not have it. |
 | `replaced_by` | the name a script writes | Optional, with `until`: the call that replaces it, offered from api `until`. |
 | `write_only` | one sentence | Optional, on a `set_<noun>` row: why it has no `<noun>` getter. |
-| `needs` | signature names | The signatures the row's function needs. When one did not resolve in this build, only this row is unavailable. |
+| `needs` | signature names | The signatures the row's function needs, entries of `src/sdk/sigs` that record an RVA in both executables (G9). The table holds them as `SH_SIG_<name>`; when one did not resolve in this build, only this row is unavailable. |
 | `covers` | ledger ids | The research ledger rows this row reaches (`<lane>.<owner>.<item>`). A `since` 2 or later row needs at least one. The ledger's `covered_by` is generated from these. |
 | `probe` | a probe, or `"via <module or kind>:<name>"` | How the live probe runner proves the row (below). A `since` 2 or later row needs one. |
 | `doc` | one sentence | What the call does, for the reference and the stub comment. |
 
 A type is a name from `schema.json`, a handle kind, an object namespace of any module (`hud`, `cmd`, `decl`,
-`node`, `timer`), an array of one (`entity[]`) or a union (`entity|nil`). An argument named `...` takes any number
-of values.
+`node`, `timer`), an engine enum, an array of one (`entity[]`) or a union (`entity|nil`). An argument named `...`
+takes any number of values. An engine enum is written `enum:<Name>`, its C++ name (`enum:idPlayer::flashlightMode_t`):
+a script passes and gets its member names. It must be in `src/sdk/ledger/enums.json`, and a ledger row must route it
+to the `enums` table; the stubs give it an alias of its member names, `idPlayer.flashlightMode_t`.
 
 ### Versions
 
@@ -168,7 +174,9 @@ The live probe runner proves a row with its `probe`:
 A file is named after an existing module, and each kind is declared once, by the module that owns it. Entity kinds
 form a chain rooted at `entity`; a kind with `"entity": false` (a handle on something that is not an entity, such as
 the `ui` module's `movie` or `hud_element`) is a root of its own or descends from another non-entity kind, and the
-two never mix. Its `class` is the engine class the handle points at. A handle's kind is the most derived kind whose
+two never mix. Its `class` is the engine class the handle points at. When `src/sdk/ledger/types.json` is present,
+that class must be a reflected type, and the class of its parent kind one of its ancestors there (a parent with no
+entry of its own ends the chain). A handle's kind is the most derived kind whose
 engine class its entity descends from. A method exists on its kind and that kind's descendants, so two kinds may each
 have a method of the same name. A kind exists only when it has a method row or a kind descends from it. The generated enum lists the entity kinds first, parents
 before children and children in name order, then the other roots.
@@ -218,7 +226,8 @@ names one as `"site": "<module>:<site>"`, or declares one inline as its `site`.
 `call` is the native function the patch takes over, `{ "returns": <C++ type>, "params": [<C++ type>, ...] }`, the
 object first for a method; each handler value names in `from` the parameter it is read from. `args` are the values
 every handler gets, and a hook row's `handler.args` must be exactly these. `needs` lists any other signature a site
-uses.
+uses. `target` and `needs` name entries of `src/sdk/sigs` with an RVA in both executables (G9); the site table holds
+`target` as `SH_SIG_<name>`, `SH_SIG_NONE` for a site without one.
 
 An `inline` or `callsite` patch overwrites a window at the function's entry (for a callsite, the callee's entry):
 `stolen` is its length, 14 to 48 bytes of whole instructions. `fix` names the one relative instruction inside the
@@ -239,8 +248,10 @@ For a `vslot`, `inline` or `callsite` site that a hook uses, the generator also 
   handler, or when a callsite was reached from another call;
 - the **pusher**, which gives the handlers the site's `args`, read from the parameters they name;
 - one **result consumer** per hook that is not `notify`;
-- the **lazy install**: `sh_api_sites_register()`, run once at install, makes the first registration of each of the
-  site's hooks place the patch (`sh_hook_site_place`). A refused site is logged once with its sentence.
+- the **lazy install**: `sh_api_sites_register()`, run once at install, gives each of the site's hooks a place
+  function (`sh_script_set_hook_place`). The runtime asks it before each new registration of a handler: the first
+  places the patch (`sh_hook_site_place`), and on a refused site the registration raises
+  `"on.<hook>" is not available in this game build: <why>` and keeps nothing. The site runtime logs a refusal once.
 
 The handlers of all the site's hooks run before the call, hook by hook in name order. How a handler's return is
 applied depends on the hook's compose mode:
@@ -302,7 +313,45 @@ and without element brackets: the generator writes `idAI2.aiConstants.animation.
 indices. Keys that become one must give one policy, or the generator refuses them.
 
 `src/sdk/ledger/events.json` is `{ build, generated_by, events: [{ name, format, cpp_types, returns }] }`, the
-build's event definitions, which bound rows and event sites are checked against.
+build's event definitions, which bound rows and event sites are checked against. `types.json` is `{ build,
+generated_by, types: [{ name, parent }] }`, every reflected type with its direct parent (`null` for a root), which
+the kinds are checked against. `enums.json` is `{ build, generated_by, enums: [{ name, members }] }`, every engine
+enum with its member names in value order (two names of one value are both listed), which `enum:` types are checked
+against.
 
-`src/sdk/ledger/open/<lane>.json` is `{ lane, open: [ids] }` in byte order: the lane's `wrap` rows that no API row
-covers yet.
+`src/sdk/ledger/open/<lane>.json` is `{ lane, open: [ids] }` in byte order, the lane's ratchet: the ids the lane
+leaves open. Those are its `wrap` rows that no API row covers, and its `generic` rows whose mechanism does not exist
+yet (`route.exists: false`) or that name no policy table. A lane's ratchet is seeded once, by `--ratchet`, from a
+projection of the reconciled census; a lane without a ratchet file is not held to G2 and G3. A seeded lane keeps its
+file, with an empty list once nothing is open, so it may not open anything again.
+
+The projections committed today are provisional: the census is still being reconciled across lanes, and the
+projections are regenerated when it is. No ratchet is seeded until then. An id may still be renamed by the
+reconciliation; a row that covers a renamed id fails G1 at the next projection, and its owner updates `covers`.
+
+## The gates
+
+`node tools/gen_script_api.js` (and `--check`, which the build and the tests run) refuses a table that fails one:
+
+| Gate | Refuses |
+|---|---|
+| G1 | A `since` 2 or later row without `covers`, or a row that covers an id its lane's projection lacks. |
+| G2 | A seeded lane that leaves an id open that its ratchet does not list, a ratchet that lists an id no longer open, and a ratchet of a lane with no projection. |
+| G3 | The same, for a `generic` row whose mechanism does not exist or that names no table: it is open until it reaches a table. |
+| G4 | An excluded ledger row without a reason. |
+| G5 | A ledger set whose `count` is not its members' count, or that names a member twice. |
+| G6 | A `since` 2 or later row outside the module of the lane its first `covers` id names (core may reach any lane), and a `since` 2 or later global outside core. |
+| G7 | One C function under two names that are not an old name and its successor (every row); and, for `since` 2 or later rows: a `get_` name, a `set_<noun>` without a `<noun>`, `is_<noun>` or `has_<noun>` getter in its place (or on an ancestor kind) unless `write_only` says why, more than two optional positional arguments, a call that changes the game (a teardown class other than `none`) whose first return is not a boolean or a handle (core's pass-through calls may return `any`), a `doc` of more than one sentence, a `filter` hook not named `before_<event>`, and a `notify` hook that is. |
+| G8 | A `since` 2 or later row without `probe`, a probe on a missing fixture, and a hand-written (`c`) `since` 2 or later row that its part's test, `tests/script_api_<module>_<part>_test.c` (`script_api_<module>_test.c` for the part named after its module), never names by its C function or its call. |
+| G9 | A `needs` or site `target` that is not an entry of `src/sdk/sigs` with an RVA in both executables. |
+
+A row of api 1 keeps the place and the name mods already call, so G6 and G7's conventions apply from api 2; an api 1
+row that breaks one is replaced by an api 2 row that keeps it, with `until` and `replaced_by` on the old row.
+
+- `--ratchet` writes each projected lane's ratchet as what it leaves open (seeding a lane that had none), and
+  removes the ratchet of a lane with no projection. A ratchet only shrinks: `--against <ref>` refuses an id that the
+  ref's projection of its lane had and the ref's ratchet did not list (it was covered there). An id the ref did not
+  project is new to the census and may start open, and a lane the ref had not seeded is skipped. After a merge,
+  `--check --against HEAD^1` compares with the branch merged into.
+- `--coverage` prints, per lane, the items it wraps (an API row covers them), reaches through a generic route,
+  leaves open and excludes (a set counts its members), and the module's hand-written and bound rows.

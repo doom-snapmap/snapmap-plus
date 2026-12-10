@@ -388,8 +388,8 @@ const sh_api_place SH_API_PLACES[SH_API_PLACE_COUNT] = {
     { 3, SH_API_NS_DRAW3D, 355, 4 },
 };
 
-const char *const SH_API_NEEDS[] = {
-    NULL
+const sh_sig_id SH_API_NEEDS[] = {
+    SH_SIG_NONE
 };
 
 const sh_api_opt SH_API_OPTS[] = {

@@ -22,5 +22,5 @@ void sh_api_sites_register(void)
 #endif
 
 const sh_api_site_info SH_API_SITES[] = {
-    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
+    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, SH_SIG_NONE, NULL }
 };
