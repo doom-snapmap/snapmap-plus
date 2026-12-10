@@ -334,10 +334,17 @@ typedef struct xctx {
     wchar_t root[EXPORT_PATH_MAX];   /* the chosen folder */
     sh_text_buf files;               /* the JSON array body of the files written */
     int nfiles;
+    const sh_assets_progress_call *progress;
     char glb_companion[96];
     char *why;
     size_t why_cap;
 } xctx;
+
+static void export_progress(xctx *c, enum sh_export_phase phase, unsigned done, unsigned total)
+{
+    if (c->progress && c->progress->notify)
+        c->progress->notify(c->progress->user, phase, done, total);
+}
 
 static void note_file(xctx *c, const wchar_t *full)
 {
@@ -1244,6 +1251,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     /* Stage resolved base-color PNGs once, without retaining them all in memory. */
     if (m->prim == 4 && m->uv) {
         for (int i = 0; i < nmat; i++) {
+            export_progress(c, SH_EXPORT_MATERIALS, (unsigned)i, (unsigned)nmat);
             unsigned char *rgba = NULL, *png = NULL;
             unsigned tw = 0, th = 0;
             size_t png_len = 0;
@@ -1277,6 +1285,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         }
     }
 
+    if (m->prim == 4 && m->uv && nmat) export_progress(c, SH_EXPORT_MATERIALS, (unsigned)nmat, (unsigned)nmat);
     /* Animation and skin accessors share the geometry buffer. */
     if (m->nanims && m->anims && nj > 0) {
         for (uint32_t ai = 0; ai < m->nanims; ++ai) {
@@ -1374,6 +1383,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         }
         embed = 0;
     }
+    export_progress(c, SH_EXPORT_WRITING, 0, 0);
     if (!sh_glb_publish(&images, g.js.p, g.js.n, g.bin.p, g.bin.n, embed)) {
         error = "Windows could not publish the complete GLB and its textures in the chosen folder.";
         goto fail;
@@ -1525,6 +1535,7 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     /* .mtl: one entry per distinct material, with its albedo (or repacked .pages atlas) when it decodes */
     tb_printf(&mt, "# materials of %s\n", m->name);
     for (uint32_t i = 0; i < nmat; i++) {
+        export_progress(c, SH_EXPORT_MATERIALS, i, nmat);
         const char *mat = mat_names[i];
         sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat);
         sh_text_append_str(&mt, "\nKd 0.8 0.8 0.8\nKs 0 0 0\nd 1\nillum 1\n");
@@ -1548,8 +1559,10 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         }
         if (own_rgba) free(rgba);
     }
+    if (nmat) export_progress(c, SH_EXPORT_MATERIALS, nmat, nmat);
     for (uint32_t i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
     free(mat_names); free(pages); free(has_pages);
+    export_progress(c, SH_EXPORT_WRITING, 0, 0);
     int ok = !o.oom && !mt.oom;
     if (!ok) sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
     if (ok) { _snprintf_s(file, sizeof file, _TRUNCATE, "%s.obj", mtl_leaf); ok = sh_asset_export_safe_relpath(file, rel, sizeof rel) && put_file(c, rel, o.p, o.n); }
@@ -1830,6 +1843,7 @@ int sh_asset_export_one(const sh_assets_call *call, sh_text_buf *out, char *why,
     xctx c;
     memset(&c, 0, sizeof c);
     c.why = why; c.why_cap = why_cap;
+    if (call->op == SH_ASSETS_EXPORT_TRACKED) c.progress = (const sh_assets_progress_call *)call;
     char leaf[EXPORT_NAME_MAX];
     if (format_is_folder(format)) {
         if (!root_path(path, c.root, EXPORT_PATH_MAX)) return sh_asset_fail(why, why_cap, "That folder is not a place the export can write to.");
@@ -1981,6 +1995,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
     xctx c;
     memset(&c, 0, sizeof c);
     if (!root_path(dir, c.root, EXPORT_PATH_MAX)) { names_free(&names); return sh_asset_fail(why, why_cap, "That folder is not a place the export can write to."); }
+    if (call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED) c.progress = (const sh_assets_progress_call *)call;
     char item_why[SH_ASSETS_WHY_MAX];
     c.why = item_why; c.why_cap = sizeof item_why;
     sh_text_buf errs = {0};
@@ -1989,6 +2004,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
     if ((size_t)start > total) start = (long long)total;
     if (end > total) end = total;
     for (size_t i = (size_t)start; i < end; i++) {
+        export_progress(&c, SH_EXPORT_ASSETS, (unsigned)i, (unsigned)total);
         const char *name = names.v[i];
         sh_imgpreview_record rec;
         char rel[EXPORT_NAME_MAX];
@@ -2032,6 +2048,7 @@ int sh_asset_export_folder(const sh_assets_call *call, sh_text_buf *out, char *w
             }
         }
     }
+    if (end > (size_t)start) export_progress(&c, SH_EXPORT_ASSETS, (unsigned)end, (unsigned)total);
     names_free(&names);
     tb_printf(out, "{\"total\":%zu,\"start\":%lld,\"next\":%zu,\"exported\":%d,\"skipped\":%d,\"failed\":%d,\"outDir\":",
               total, start, end, exported, skipped, failed);

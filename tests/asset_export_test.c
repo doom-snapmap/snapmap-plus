@@ -1217,6 +1217,57 @@ static int large_level_texture(const char *material, unsigned max_edge, unsigned
     return 1;
 }
 
+typedef struct progress_counts {
+    unsigned assets, materials, writing;
+} progress_counts;
+
+static void record_progress(void *user, enum sh_export_phase phase, unsigned done, unsigned total)
+{
+    progress_counts *counts = user;
+    if (phase == SH_EXPORT_ASSETS) {
+        CHECK(total == 4 && done == 1 + counts->assets);
+        counts->assets++;
+    } else if (phase == SH_EXPORT_MATERIALS) {
+        CHECK(total == 2 && done == counts->materials);
+        counts->materials++;
+    } else {
+        CHECK(phase == SH_EXPORT_WRITING && !done && !total);
+        counts->writing++;
+    }
+}
+
+static void check_export_progress(void)
+{
+    progress_counts counts = {0};
+    sh_assets_progress_call call = {0};
+    char args[MAX_PATH * 4];
+    call.notify = record_progress;
+    call.user = &counts;
+    call.base.args = args;
+    call.base.op = SH_ASSETS_EXPORT_TRACKED;
+    call.base.kind = SH_ASSET_MODEL;
+    call.base.name = "zion/test/rig.md6";
+    call.base.action = "glb";
+    sprintf_s(args, sizeof args, "{\"path\":\"%s/progress.glb\"}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.materials == 3 && counts.writing == 1 && !counts.assets);
+    sh_iface_text_free(call.base.out);
+    memset(&counts, 0, sizeof counts);
+    call.base.action = "obj";
+    sprintf_s(args, sizeof args, "{\"path\":\"%s/progress-obj\"}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.materials == 3 && counts.writing == 1 && !counts.assets);
+    sh_iface_text_free(call.base.out);
+    call.base.op = SH_ASSETS_EXPORT_FOLDER_TRACKED;
+    call.base.kind = SH_ASSET_ENTITYDEF;
+    call.base.name = "";
+    call.base.action = "raw";
+    sprintf_s(args, sizeof args, "{\"dir\":\"%s/progress\",\"start\":1,\"count\":2}", g_out8);
+    CHECK(sh_assets_slot(NULL, &call.base));
+    CHECK(counts.assets == 3);
+    sh_iface_text_free(call.base.out);
+}
+
 static void check_large_glb(void)
 {
     const char *model = "zion/test/rig.md6", *rel = "level/nested/rig.glb";
@@ -1918,6 +1969,7 @@ int main(int argc, char **argv)
     check_plans();
     check_glb();
     check_large_glb();
+    check_export_progress();
     check_obj();
     check_png();
     check_vt();

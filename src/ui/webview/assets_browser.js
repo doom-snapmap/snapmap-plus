@@ -1153,6 +1153,11 @@
     return '<div class="panel right-pane ab-workbench" data-ab="wb">'
       + '<div class="panel-head"><span class="panel-title" data-ab="wbTitle">Asset Workbench</span>'
       + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
+      + '<div class="ab-export-progress" data-ab="exportProgress" hidden>'
+      + '<div class="mods-ws-prog-head"><span class="mods-ws-prog-stage" data-ab="exportLabel"></span>'
+      + '<span class="mods-ws-prog-meta" data-ab="exportCount"></span></div>'
+      + '<div class="mods-ws-prog-track" data-ab="exportTrack" role="progressbar" aria-label="Asset export">'
+      + '<div class="mods-ws-prog-fill" data-ab="exportFill"></div></div></div>'
       + '<div class="panel-body placeholder" data-ab="wbEmpty">'
       + emptyStateHtml('folder-open', 'Select an asset', EMPTY_ASSETS) + '</div>'
       + '<div class="panel-body ab-wb-body" data-ab="wbBody" hidden>'
@@ -1279,7 +1284,7 @@
 
   /* ---- Asset export: the footer's Export menu and the explorer's folder action. The host opens the
    * Windows Save dialog (one file) or folder picker (labels ending in "...") and answers with
-   * exportAssetStarted, exportAssetProgress (folders) and exportAssetResult. */
+   * exportAssetStarted, exportAssetProgress and exportAssetResult. */
   var AB_EXPORT_MESH = ['model', 'module', 'bmodel', 'clipmodel', 'skeleton'];
   var AB_EXPORT_PICTURE = ['image', 'light', 'icon', 'font', 'swf'];
   var AB_EXPORT_DECL = ['animation', 'skin', 'env', 'fx', 'particle', 'ribbon', 'flare', 'ebolt'];
@@ -1476,34 +1481,57 @@
     }, {label:'Export folder', focus:focus, fallback:function(){ return m.el('tree'); }});
   }
   /* Host replies. Text from the host goes to the page only as text (toast, status). */
-  var abExportStatusText = '', abExportToastAt = 0, AB_EXPORT_TOAST_GAP = 4000;
-  function abExportStatus(text) {
-    var m = typeof abTabMount !== 'undefined' ? abTabMount : null;
-    var el = m && m.el ? m.el('pvstatus') : null;
-    if (!el) return false;
-    if (text) el.textContent = text;
-    else if (abExportStatusText && el.textContent === abExportStatusText) el.textContent = '';
-    abExportStatusText = text || '';
-    return true;
+  var abExportActivity = null;
+  function abRenderExportProgress(m) {
+    var wrap = m && m.el('exportProgress');
+    if (!wrap) return;
+    var state = abExportActivity;
+    wrap.hidden = !state;
+    if (!state) return;
+    var d = state.progress, folder = state.op === 'folder';
+    var total = folder && d.assetsTotal != null ? d.assetsTotal : d.total;
+    var done = folder && d.assetsDone != null ? d.assetsDone : d.done;
+    total = Math.max(0, Math.floor(Number(total) || 0));
+    done = Math.max(0, Math.min(total, Math.floor(Number(done) || 0)));
+    var count = total ? (folder ? 'Assets ' : 'Materials ') + done + ' / ' + total : '';
+    if (folder && d.stage === 'materials') count += ' (materials ' + d.done + ' / ' + d.total + ')';
+    if (d.stage === 'writing') count += (count ? ' - ' : '') + 'Writing files...';
+    m.el('exportLabel').textContent = state.label;
+    m.el('exportCount').textContent = count;
+    var track = m.el('exportTrack'), fill = m.el('exportFill');
+    fill.classList.toggle('indeterminate', !total);
+    fill.style.width = total ? (100 * done / total) + '%' : '';
+    if (total) {
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', String(total));
+      track.setAttribute('aria-valuenow', String(done));
+    } else {
+      track.removeAttribute('aria-valuemin');
+      track.removeAttribute('aria-valuemax');
+      track.removeAttribute('aria-valuenow');
+    }
+    track.setAttribute('aria-valuetext', count || state.label);
   }
   function abExportHostMessage(d) {
     var message = typeof d.message === 'string' ? d.message : '';
     if (d.kind === 'exportAssetStarted') {
-      if (message) toast(message);
-      if (d.op === 'folder') abExportStatus('Exporting...');
+      abExportActivity = {op:d.op, label:message || 'Exporting...', progress:{}};
+      abRenderExportProgress(abTabMount);
+      if (!abTabMount && message) toast(message);
       return;
     }
     if (d.kind === 'exportAssetProgress') {
-      var done = Math.max(0, Math.floor(Number(d.done) || 0)), total = Math.max(0, Math.floor(Number(d.total) || 0));
-      var text = total ? 'Exporting ' + done + ' of ' + total + '...' : 'Exporting...';
-      if (abExportStatus(text)) return;
-      var now = Date.now();
-      if (now - abExportToastAt >= AB_EXPORT_TOAST_GAP) { abExportToastAt = now; toast(text); }
+      if (abExportActivity && abExportActivity.op === d.op) {
+        abExportActivity.progress = d;
+        abRenderExportProgress(abTabMount);
+      }
       return;
     }
     if (d.kind !== 'exportAssetResult') return;
-    abExportStatus('');
-    abExportToastAt = 0;
+    if (!d.busy && abExportActivity && abExportActivity.op === d.op) {
+      abExportActivity = null;
+      abRenderExportProgress(abTabMount);
+    }
     if (d.cancelled) return;
     var failed = Number(d.failed) || 0;
     if (!d.ok) toast(message || 'The export did not finish.', 'err');
@@ -2017,6 +2045,7 @@
       }
     });
     abMounts.push(m);
+    if (mode === 'tab') abRenderExportProgress(m);
     abSyncToolbar(m);
     abRenderTree(m); abRenderInsp(m);
     return m;

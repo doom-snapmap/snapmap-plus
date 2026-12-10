@@ -2016,6 +2016,13 @@
   .mods-ws-prog-stage { font-size: 11.5px; font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
   .mods-ws-prog-meta { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
   .mods-ws-prog-track { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+  .ab-export-progress { display: grid; flex: none; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  .ab-export-progress[hidden] { display: none; }
+  .ab-export-progress .mods-ws-prog-meta { flex: 0 1 auto; }
+  @media (prefers-reduced-motion: reduce) {
+    .ab-export-progress .mods-ws-prog-fill { transition: none; }
+    .ab-export-progress .mods-ws-prog-fill.indeterminate { animation: none; }
+  }
   .mods-ws-prog-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease-out; }
   .mods-ws-prog-fill.indeterminate { position: absolute; left: 0; top: 0; width: 36%; transition: none;
     animation: mods-ws-indet 1.25s ease-in-out infinite; }

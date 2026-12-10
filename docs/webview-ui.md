@@ -140,7 +140,11 @@ remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes 
 front faces, so the exterior is visible with backface culling enabled in Blender. A GLB embeds
 its base-color images when the complete file fits the format's 32-bit length field. For larger
 exports, Studio saves the images in an accompanying `textures-...` folder and links them from
-the GLB. Keep that folder beside the model when moving or sharing the export. Requests use
+the GLB. Keep that folder beside the model when moving or sharing the export.
+After the destination is chosen, the Workbench shows export progress. Model exports count
+materials as they are processed. Folder exports count assets, with material counts for the
+current model. The bar switches to an activity indicator for stages with no known total.
+Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
 `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
