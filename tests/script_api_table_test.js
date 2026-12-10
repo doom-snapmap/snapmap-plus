@@ -426,11 +426,17 @@ test('a probe names its item in "key", which "$key" stands for in observe.where,
   refuses(base([row({ probe: probe({ observe: Object.assign({}, observe, { field: 'value[0]' }) }) })]), /"probe.observe" is \{ "read"/, fx);
   const out = built(base([row({ probe: probe({ observe: Object.assign({}, observe, { field: 'state.value' }) }) })]), fx);
   assert.deepStrictEqual(JSON.parse(out.merged).api[0].probe.observe.params, { names: ['$key'] });
-  // a fixture.json that is not a JSON object is refused
+  // a fixture.json is a JSON object whose name is its directory and whose needs are names; its other fields are free
   const dir = tree(base([row({ probe: probe({}) })]), fx);
+  const fixture = path.join(dir, 'tests', 'fixtures', 'probe', 'arena_ai', 'fixture.json');
   try {
-    fs.writeFileSync(path.join(dir, 'tests', 'fixtures', 'probe', 'arena_ai', 'fixture.json'), '[]');
-    assert.throws(() => gen.load(dir), /fixture\.json: is a JSON object/);
+    for (const [text, pattern] of [['[]', /fixture\.json: is a JSON object/], ['{"name": "arena"}', /fixture\.json: has "name" "arena", but it is the fixture "arena_ai"/],
+      ['{"needs": "ai"}', /fixture\.json: "needs" is a list of names/]]) {
+      fs.writeFileSync(fixture, text);
+      assert.throws(() => gen.load(dir), pattern);
+    }
+    fs.writeFileSync(fixture, '{"name": "arena_ai", "needs": ["ai"], "spawns": 3}');
+    assert.doesNotThrow(() => gen.load(dir));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -457,12 +463,13 @@ test('a hook site is declared in src/sdk/hooks/<module>.json and the hook that u
   refuses(withAi([HOOK({ handler: { args: [{ name: 'self', type: 'entity' }], returns: [] } })]), /its handler takes \(self:entity\) but the site core:ai_think gives \(self:ai\)/, sites([VSLOT({})]));
   refuses(withAi([HOOK({ bus: 'entity' })]), /a hook with a "site" is on the engine bus/, sites([VSLOT({})]));
   const out = built(withAi([HOOK({}), HOOK({ name: 'touch_box', site: { site: 'box', kind: 'phase', phase: 'tick', args: [], doc: 'Every frame.' }, handler: { args: [], returns: [] } })]), sites([VSLOT({})]));
-  const h = genFile(out, 'script_api_table.gen.h'), c = genFile(out, 'script_api_table.gen.c');
+  const h = genFile(out, 'script_api_table.gen.h'), c = genFile(out, 'script_api_table.gen.c'), s = genFile(out, 'script_api_sites.gen.c');
   assert.match(h, /enum sh_api_site \{\n {4}SH_API_SITE_CORE_AI_THINK,\n {4}SH_API_SITE_CORE_BOX,\n {4}SH_API_SITE_COUNT/);
-  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", NULL, NULL \},/);
-  assert.match(c, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, NULL, NULL \},/);
+  assert.match(s, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", NULL, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  assert.match(s, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, NULL, NULL \},/);
   assert.match(c, /\{ "ai_think", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER, 1, 0, SH_API_SITE_CORE_AI_THINK \},/);
-  assert.match(c, /#include "script_hook_sites\.h"/);
+  assert.match(s, /#include "script_hook_sites\.h"/);
+  assert.doesNotMatch(c, /SH_API_SITES/);
   assert.doesNotMatch(h, /\boriginal;/);
   assert.strictEqual(JSON.parse(out.merged).sites.length, 2);
 });
@@ -478,10 +485,10 @@ test('an inline or callsite site declares the entry window its patch overwrites 
   refuses(withAi([HOOK({})]), /"fix_at" goes with a "fix" other than none/, sites([INLINE({ fix_at: 3 })]));
   refuses(withAi([HOOK({})]), /"fix_at" is a byte inside the window/, sites([INLINE({ fix: 'relative_call', fix_at: 16 })]));
   refuses(withAi([HOOK({})]), /a vslot site has no field "stolen"/, sites([VSLOT({ stolen: 16 })]));
-  const c = genFile(built(withAi([HOOK({})]), sites([INLINE({ fix: 'rip_cmp32', fix_at: 7 })])), 'script_api_table.gen.c');
-  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_RIP_CMP32, 7, -1, NULL, NULL, "AIThink", NULL \},/);
-  const cs = genFile(built(withAi([HOOK({})]), sites([INLINE({ kind: 'callsite', target: 'ThinkCall', stolen: 15 })])), 'script_api_table.gen.c');
-  assert.match(cs, /\{ "core:ai_think", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "ThinkCall", NULL \},/);
+  const c = genFile(built(withAi([HOOK({})]), sites([INLINE({ fix: 'rip_cmp32', fix_at: 7 })])), 'script_api_sites.gen.c');
+  assert.match(c, /\{ "core:ai_think", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_RIP_CMP32, 7, -1, NULL, NULL, "AIThink", SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
+  const cs = genFile(built(withAi([HOOK({})]), sites([INLINE({ kind: 'callsite', target: 'ThinkCall', stolen: 15 })])), 'script_api_sites.gen.c');
+  assert.match(cs, /\{ "core:ai_think", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "ThinkCall", SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
 });
 
 test('an event site reads its values from the event by their C++ types', () => {
@@ -491,8 +498,89 @@ test('an event site reads its values from the event by their C++ types', () => {
   refuses(base([hook]), /"from" 2 is past the 1 arguments of activate/, Object.assign(sites([ev({ args: [{ name: 'self', type: 'entity', from: 0 }, { name: 'by', type: 'entity', from: 2 }] })]), { events: EVENTS }));
   refuses(base([HOOK({ name: 'used', site: 'core:used', handler: { args: [{ name: 'self', type: 'entity' }, { name: 'by', type: 'number' }], returns: [] } })]),
     /argument 1 of activate is idEntity\*/, Object.assign(sites([ev({ args: [{ name: 'self', type: 'entity', from: 0 }, { name: 'by', type: 'number', from: 1 }] })]), { events: EVENTS }));
-  const c = genFile(built(base([hook]), Object.assign(sites([ev({})]), { events: EVENTS })), 'script_api_table.gen.c');
+  const c = genFile(built(base([hook]), Object.assign(sites([ev({})]), { events: EVENTS })), 'script_api_sites.gen.c');
   assert.match(c, /\{ "core:used", SH_API_SITE_KIND_EVENT, 0, 0, 2, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, NULL \},/);
+  assert.doesNotMatch(c, /tramp_/);
+});
+
+// A site the trampoline tests share: an inline detour on a damage function, (idAI2*, float, const idVec3&, bool) -> R.
+const DAMAGE = (over) => Object.assign({ site: 'ai_damage', kind: 'inline', target: 'AIDamage', stolen: 16,
+  call: { returns: 'void', params: ['idAI2*', 'float', 'const idVec3&', 'bool'] },
+  args: [{ name: 'self', type: 'ai', from: 0 }, { name: 'amount', type: 'number', from: 1 }, { name: 'dir', type: 'vec3|nil', from: 2 },
+    { name: 'crit', type: 'boolean', from: 3 }], doc: 'A demon takes damage.' }, over);
+const DHOOK = (over) => HOOK(Object.assign({ name: 'ai_damage', site: 'core:ai_damage', handler: { args: [{ name: 'self', type: 'ai' },
+  { name: 'amount', type: 'number' }, { name: 'dir', type: 'vec3|nil' }, { name: 'crit', type: 'boolean' }], returns: [] } }, over));
+const ret = (type, name) => [Object.assign({ type, doc: 'What the handler decides.' }, name ? { name } : {})];
+
+test('a patched site with hooks gets a trampoline, a pusher, a result consumer per hook and the lazy install', () => {
+  const out = built(withAi([DHOOK({}), DHOOK({ name: 'ai_damage_scale', compose: 'filter', handler: Object.assign({}, DHOOK({}).handler, { returns: ret('boolean|number|nil', 'amount') }) })]),
+    sites([DAMAGE({})]));
+  const s = genFile(out, 'script_api_sites.gen.c');
+  assert.match(s, /typedef struct site_core_ai_damage \{\n {4}void \*p0;\n {4}float p1;\n {4}void \*p2;\n {4}unsigned char p3;\n {4}int skip;\n\} site_core_ai_damage;/);
+  assert.match(s, /sh_script_api_push_engine_entity\(L, f->p0\);\n {4}lua_pushnumber\(L, \(lua_Number\)f->p1\);\n {4}if \(f->p2\) sh_script_api_push_vec\(L, \(const float \*\)f->p2\); else lua_pushnil\(L\);\n {4}lua_pushboolean\(L, f->p3 != 0\);\n {4}return 4;/);
+  // F3's shape: the original first, NULL for a site that is not a vslot; the return-address and active tests
+  assert.match(s, /static void tramp_core_ai_damage\(void \*p0, float p1, void \*p2, unsigned char p3\)\n\{\n {4}void \(\*orig\)\(void \*, float, void \*, unsigned char\) = \(void \(\*\)\(void \*, float, void \*, unsigned char\)\)sh_hook_site_original\(SH_API_SITE_CORE_AI_DAMAGE, NULL\);/);
+  assert.match(s, /if \(!sh_hook_site_from\(SH_API_SITE_CORE_AI_DAMAGE, _ReturnAddress\(\)\) \|\| !\(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\) \|\| sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE\)\)\) \{\n {8}orig\(p0, p1, p2, p3\);\n {8}return;/);
+  // hooks dispatch in name order; a cancel stops the later ones and the call
+  assert.match(s, /if \(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE, push_core_ai_damage, NULL, &f\);\n {4}if \(!f\.skip && sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE, push_core_ai_damage, result_ai_damage_scale, &f\);\n {4}if \(!f\.skip\) orig\(f\.p0, f\.p1, f\.p2, f\.p3\);/);
+  // the filter's number replaces the value it names, a scalar the call was passed
+  assert.match(s, /static int result_ai_damage_scale[^]*f->skip = 1;\n {8}return 1;[^]*isfinite\(lua_tonumber\(L, first\)\)\)\n {8}f->p1 = \(float\)lua_tonumber\(L, first\);/);
+  assert.match(s, /void sh_api_sites_register\(void\)\n\{\n {4}sh_script_set_hook_wanted\(SH_SCRIPT_HOOK_AI_DAMAGE, want_core_ai_damage\);\n {4}sh_script_set_hook_wanted\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE, want_core_ai_damage\);\n\}/);
+  assert.match(s, /static void want_core_ai_damage\(void\)\n\{\n {4}\(void\)sh_hook_site_place\(SH_API_SITE_CORE_AI_DAMAGE\);\n\}/);
+  assert.match(s, /#ifdef SH_SCRIPT_PURE\n#define SH_API_TRAMPOLINE\(fn\) NULL/);
+  assert.strictEqual(JSON.parse(out.merged).sites[0].plan, undefined);
+  // a vslot passes its object, from which the runtime finds that vtable's original
+  const v = genFile(built(withAi([HOOK({})]), sites([VSLOT({})])), 'script_api_sites.gen.c');
+  assert.match(v, /sh_hook_site_original\(SH_API_SITE_CORE_AI_THINK, \(const void \*\)p0\)/);
+  // an exclusive hook on a call that returns a value answers it
+  const x = genFile(built(withAi([DHOOK({ compose: 'exclusive', handler: Object.assign({}, DHOOK({}).handler, { returns: ret('integer|nil') }) })]),
+    sites([DAMAGE({ call: { returns: 'int', params: ['idAI2*', 'float', 'const idVec3&', 'bool'] } })])), 'script_api_sites.gen.c');
+  assert.match(x, /lua_tointegerx\(L, first, &isint\) : 0;\n {8}if \(!isint\) return 0;\n {8}f->ret = \(int\)v;\n {4}\}\n {4}f->skip = 1;/);
+  assert.match(x, /return f\.skip \? f\.ret : orig\(f\.p0, f\.p1, f\.p2, f\.p3\);/);
+});
+
+test('a hook on a patched site is refused what the generator cannot write', () => {
+  const H = (compose, returns) => withAi([DHOOK({ compose, handler: Object.assign({}, DHOOK({}).handler, { returns }) })]);
+  refuses(H('notify', ret('boolean|nil')), /is notify on a patched site, so its handler returns nothing/, sites([DAMAGE({})]));
+  refuses(H('filter', []), /is filter on a patched site and declares the one value its handler returns/, sites([DAMAGE({})]));
+  refuses(H('filter', ret('number|nil')), /is filter, so its handler returns false to cancel the call/, sites([DAMAGE({})]));
+  refuses(H('filter', ret('boolean|number|nil', 'self')), /"name" names the number value of the site/, sites([DAMAGE({})]));
+  refuses(H('filter', ret('boolean|table|nil')), /returns boolean\|table\|nil; a hook on a patched site returns/, sites([DAMAGE({})]));
+  refuses(H('exclusive', ret('boolean')), /is exclusive, so its handler returns one type of answer, or nil/, sites([DAMAGE({})]));
+  refuses(H('exclusive', ret('number|nil')), /on a call that returns nothing, so its handler returns boolean\|nil/, sites([DAMAGE({})]));
+  refuses(H('exclusive', ret('boolean|nil')), /this call returns a pointer, so the hook is hand-written/,
+    sites([DAMAGE({ call: { returns: 'idEntity*', params: ['idAI2*', 'float', 'const idVec3&', 'bool'] } })]));
+  refuses(H('exclusive', ret('integer|nil')), /answers integer for a call that returns float; it answers number/,
+    sites([DAMAGE({ call: { returns: 'float', params: ['idAI2*', 'float', 'const idVec3&', 'bool'] } })]));
+  refuses(withAi([DHOOK({ handler: { args: [{ name: 'self', type: 'ai' }, { name: 'amount', type: 'string' }, { name: 'dir', type: 'vec3|nil' }, { name: 'crit', type: 'boolean' }], returns: [] } })]),
+    /is string read from parameter 1 \(float\); a patched site reads/,
+    sites([DAMAGE({ args: [{ name: 'self', type: 'ai', from: 0 }, { name: 'amount', type: 'string', from: 1 }, { name: 'dir', type: 'vec3|nil', from: 2 }, { name: 'crit', type: 'boolean', from: 3 }] })]));
+  refuses(withAi([HOOK({ handler: { args: [{ name: 'self', type: 'ai' }], returns: [] } })]), /a vslot site's first "call" parameter is the object, a pointer/,
+    sites([VSLOT({ call: { returns: 'void', params: ['int'] }, args: [{ name: 'self', type: 'ai', from: 0 }] })]));
+});
+
+// The generated trampolines compile against the product's headers (cl /Zs: a syntax and type check, no link). The
+// prototypes F1 calls in the site runtime come from script_hook_sites.h; until that header declares them,
+// tests/fixtures/sites/site_runtime_decls.h states them, and a conflict with the header fails here.
+test('the generated trampolines compile as C', { skip: !spawnSync('where', ['cl'], { encoding: 'utf8' }).stdout.trim() && 'cl is not on PATH (tests\\run-tests.ps1 imports it)' }, () => {
+  const H = (name, compose, returns) => DHOOK({ name, compose, handler: Object.assign({}, DHOOK({}).handler, { returns }) });
+  const dir = tree(withAi([H('ai_damage', 'notify', []), H('ai_damage_scale', 'filter', ret('boolean|number|nil', 'amount')),
+    H('ai_damage_crit', 'filter', ret('boolean|nil')), HOOK({}), HOOK({ name: 'ai_count', compose: 'exclusive', site: 'core:ai_count',
+      handler: { args: [{ name: 'self', type: 'ai' }, { name: 'name', type: 'string|nil' }], returns: ret('integer|nil') } }),
+    HOOK({ name: 'ai_skip', compose: 'exclusive', site: 'core:ai_think', handler: { args: [{ name: 'self', type: 'ai' }], returns: ret('boolean|nil') } }),
+    HOOK({ name: 'think', bus: 'entity', site: undefined, handler: { args: [{ name: 'self', type: 'entity' }], returns: [] } })]),   // C has no empty array
+    sites([DAMAGE({}), VSLOT({}), DAMAGE({ site: 'ai_count', kind: 'callsite', target: 'AICount', call: { returns: '__int64', params: ['idAI2*', 'const char*'] },
+      args: [{ name: 'self', type: 'ai', from: 0 }, { name: 'name', type: 'string|nil', from: 1 }] })]));
+  try {
+    const out = gen.outputs(dir);
+    const file = path.join(dir, 'script_api_sites.gen.c');
+    fs.writeFileSync(file, genFile(out, 'script_api_sites.gen.c'));
+    fs.writeFileSync(path.join(dir, 'script_api_table.gen.h'), genFile(out, 'script_api_table.gen.h'));
+    const inc = (rel) => `/I${path.join(root, rel)}`;
+    const r = spawnSync('cl', ['/nologo', '/Zs', '/W3', '/WX', `/I${dir}`, inc('src/backend/script'), inc('src/backend'),
+      `/FI${path.join(root, 'tests', 'fixtures', 'sites', 'site_runtime_decls.h')}`, file], { encoding: 'utf8', cwd: dir });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ---------------------------------------------------------------- the ledger projection and the policy tables

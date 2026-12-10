@@ -192,8 +192,9 @@ typedef struct sh_api_site_info {
     const char    *event;         /* event: the engine event the bus delivers; phase: "map_start", "map_end" or "tick" */
     const char    *engine_class;  /* vslot: the class whose vtables are patched */
     const char    *target;        /* inline: the signature that finds the function entry; callsite: the call itself */
-    void          *trampoline;    /* vslot, inline, callsite: the generated function the patch installs, else NULL.
-                                   * The site runtime keeps every original (per vtable, for a vslot). */
+    void          *trampoline;    /* vslot, inline, callsite with a hook: the generated function the patch installs
+                                   * (script_api_sites.gen.c), else NULL, and NULL in a SH_SCRIPT_PURE build. The site
+                                   * runtime keeps every original (per vtable, for a vslot). */
 } sh_api_site_info;
 
 /* ---- Policy tables: what the generic routes may do with each engine item (LEDGER.md "Generic routes"), generated
@@ -325,6 +326,10 @@ extern const sh_api_hook_info      SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_COUNT];
 extern const sh_api_hook_info      SH_API_ENTITY_HOOKS[SH_API_EHOOK_COUNT];
 extern const sh_api_site_info      SH_API_SITES[];   /* SH_API_SITE_COUNT, then an entry whose name is NULL */
 extern const char *const           SH_API_TEARDOWN_NAMES[SH_API_TEARDOWN_COUNT];
+
+/* script_api_sites.gen.c: makes each hook on a vslot, inline or callsite site place its patch the first time a script
+ * registers it (sh_hook_site_place). Called once, after sh_hook_sites_bind; it does nothing in a SH_SCRIPT_PURE build. */
+void sh_api_sites_register(void);
 
 #ifdef __cplusplus
 }
