@@ -907,7 +907,7 @@ int sh_script_event_bus_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
-    if (sig_resolve_one(module_base, &SH_EVENT_BUS_SIGNATURES[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], &r) == SIG_OK && r.addr) {
+    if (sh_sig_resolve_id(module_base, SH_SIG_ProcessEventArgPtr, &r) == SIG_OK && r.addr) {
         g_fn_process = (sh_evbus_orig_fn)r.addr;
         sh_script_event_bus_set_ops(&k_eng_ops);
         sh_script_event_bus_register();

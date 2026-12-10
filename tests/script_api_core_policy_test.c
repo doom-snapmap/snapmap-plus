@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/backend/script/script_policy.h"
+#include "../src/backend/script/script_api_table.gen.h"
 
 static int g_failures, g_checks;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -184,6 +185,45 @@ int main(void)
         longpath[sizeof longpath - 1] = '\0';
         CHECK(walk(&one, 1, NULL) == &k_fields[0]);   /* no key fits: the class default */
         CHECK(walk(NULL, 0, &at) == NULL && at == -1);
+    }
+
+    /* the typed lookups the routes make: the generated tables, or a test's in their place */
+    {
+        static const sh_api_event_policy ev[] = {
+            { "activate", SH_API_CALL_BOTH, 1, 0, 0, 0, NULL },
+            { "postRunSequence", SH_API_CALL_NONE, 0, 0, 0, 0, "it ends the map's sequence for every player" },
+            { NULL, 0, 0, 0, 0, 0, NULL } };
+        static const sh_api_cvar_policy cv[] = {
+            { "g_gravity", SH_API_ACCESS_WRITE_RESTORE, 0, NULL },
+            { "hydra_overrideHydraAPIKey", SH_API_ACCESS_NONE, 0, "online services" },
+            { NULL, 0, 0, NULL } };
+        static const sh_api_command_policy cm[] = { { "noclip", 1, NULL }, { "quit", 0, "it ends the game" }, { NULL, 0, NULL } };
+        static const sh_api_decl_policy dc[] = { { "damage", 1, 1, 1, NULL }, { "entityDef", 1, 0, 1, NULL }, { NULL, 0, 0, 0, NULL } };
+        const sh_api_event_policy *e;
+        CHECK(sh_policy_table_of(SH_POLICY_EVENT) && sh_policy_table_of(SH_POLICY_EVENT)->count == SH_API_EVENT_POLICY_COUNT);
+        CHECK(sh_policy_table_of(SH_POLICY_KINDS) == NULL && sh_policy_table_of(-1) == NULL);
+        CHECK(sh_policy_table_of(SH_POLICY_CVAR)->access_at == offsetof(sh_api_cvar_policy, access));
+        CHECK(sh_policy_table_of(SH_POLICY_FIELD)->access_at == offsetof(sh_api_field_policy, access));
+        sh_policy_override(SH_POLICY_EVENT, ev, 2);
+        sh_policy_override(SH_POLICY_CVAR, cv, 2);
+        sh_policy_override(SH_POLICY_COMMAND, cm, 2);
+        sh_policy_override(SH_POLICY_DECL, dc, 2);
+        e = sh_policy_event("postRunSequence");
+        CHECK(e == &ev[1] && e->call == SH_API_CALL_NONE && !strcmp(e->reason, "it ends the map's sequence for every player"));
+        CHECK(sh_policy_event("activate") == &ev[0]);
+        CHECK(sh_policy_event("Activate") == NULL);                       /* the engine's spelling only */
+        CHECK(sh_policy_cvar("hydra_overrideHydraAPIKey") == &cv[1]);
+        CHECK(sh_policy_cvar("r_fullscreen") == NULL);                    /* absent: refused by the route */
+        CHECK(sh_policy_command("quit") == &cm[1] && !cm[1].run);
+        CHECK(sh_policy_decl("entityDef") == &dc[1] && !dc[1].edit && dc[1].create);
+        CHECK(sh_policy_access(sh_policy_table_of(SH_POLICY_CVAR), sh_policy_cvar("g_gravity")) == SH_API_ACCESS_WRITE_RESTORE);
+        sh_policy_override(SH_POLICY_EVENT, NULL, 0);                     /* back to the generated table */
+        CHECK(sh_policy_table_of(SH_POLICY_EVENT)->first == (const void *)SH_API_EVENT_POLICY);
+        CHECK(sh_policy_event("postRunSequence") == NULL || SH_API_EVENT_POLICY_COUNT > 0);
+        sh_policy_override(SH_POLICY_CVAR, NULL, 0);
+        sh_policy_override(SH_POLICY_COMMAND, NULL, 0);
+        sh_policy_override(SH_POLICY_DECL, NULL, 0);
+        sh_policy_override(SH_POLICY_KINDS, ev, 2);                       /* ignored */
     }
 
     CHECK(!strcmp(sh_policy_access_word(WRITE_RESTORE), "write_restore"));

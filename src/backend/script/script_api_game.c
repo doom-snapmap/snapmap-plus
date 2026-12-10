@@ -850,10 +850,11 @@ int sh_script_api_game_install(const sig_result *results, size_t count, const ui
         g_decl_name, g_signal_number, g_signal_fire, g_cvar_get, g_cvar_set_text, sh_script_combat_decl, g_decl_class,
         g_cvar_archived, g_cvar_journal, g_map_setting
     };
+    (void)results; (void)count;   /* the boot results, read by id (sh_sig_address) */
     sh_script_api_game_register();
     sh_script_api_game_set(&ops);
     g_cvar_slot = module_base ? (const void *)glb_resolve(module_base, "cvar_system_slot", NULL) : NULL;
-    g_cvar_set = (cvar_set_fn)sig_addr_by_name(results, count, "CvarSetString");
+    g_cvar_set = (cvar_set_fn)sh_sig_address(SH_SIG_CvarSetString);
     if (!g_cvar_slot || !g_cvar_set) backend_log("SCRIPTS: console_variable() is unavailable: the game's cvars were not found");
     sh_script_set_signal_ops(signals_known, signals_hook);
     return 1;

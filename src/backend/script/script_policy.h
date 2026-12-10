@@ -70,6 +70,28 @@ const void *sh_policy_field_entry(const sh_policy_context *contexts, unsigned co
 /* The word a policy uses in sentences and in fields(): "none", "read", "write" or "write_restore". */
 const char *sh_policy_access_word(unsigned access);
 
+/* The tables the routes consult: the generated ones (script_api_policy.gen.c), or a test's. */
+enum sh_policy_kind {
+    SH_POLICY_EVENT, SH_POLICY_FIELD, SH_POLICY_DECL_FIELD, SH_POLICY_CVAR, SH_POLICY_COMMAND, SH_POLICY_DECL,
+    SH_POLICY_KINDS
+};
+/* The table of that kind. */
+const sh_policy_table *sh_policy_table_of(int kind);
+/* Use `count` entries from `first` (of the generated entry type of that kind, sorted by key) instead of the generated
+ * table; NULL goes back to it. For tests. */
+void sh_policy_override(int kind, const void *first, size_t count);
+
+/* The entry of the generated type for one engine item, by the name the game registered; NULL when the table has none
+ * (which refuses the item). The pointers are to the generated types of script_api_table.gen.h. */
+struct sh_api_event_policy;
+struct sh_api_cvar_policy;
+struct sh_api_command_policy;
+struct sh_api_decl_policy;
+const struct sh_api_event_policy *sh_policy_event(const char *name);
+const struct sh_api_cvar_policy *sh_policy_cvar(const char *name);
+const struct sh_api_command_policy *sh_policy_command(const char *name);
+const struct sh_api_decl_policy *sh_policy_decl(const char *type);
+
 #ifdef __cplusplus
 }
 #endif

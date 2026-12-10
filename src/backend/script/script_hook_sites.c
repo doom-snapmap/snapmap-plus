@@ -8,6 +8,10 @@
 #include "../hook.h"
 #include "../image_view.h"
 #include "../x64_len.h"
+#include "../backend_log.h"
+#include "../signatures.h"
+#include "script_api_table.gen.h"
+#include "script_runtime.h"
 
 /* ----------------------------------------------------------------- the RTTI index */
 
@@ -591,4 +595,148 @@ int sh_site_patch_call(sh_site_patch *p, uint8_t *call, unsigned stolen, unsigne
         return 0;
     }
     return 1;
+}
+
+/* ----------------------------------------------------------------- the site table */
+
+typedef struct site_state {
+    sh_site_patch  patch;
+    uint8_t       *address;    /* inline: the function entry; callsite: the call instruction; NULL until bound */
+    unsigned char  tried;      /* placement was attempted and refused: never again */
+    char           why[256];   /* the refusal sentence, "<module>:<site>: ..." without the prefix */
+} site_state;
+
+static site_state      *g_site;          /* one per SH_API_SITES entry */
+static unsigned         g_nsite;
+static const uint8_t   *g_module;
+static SRWLOCK          g_site_lock = SRWLOCK_INIT;
+
+static const sh_api_site_info *site_info(unsigned site)
+{
+    return site < g_nsite ? &SH_API_SITES[site] : NULL;
+}
+
+int sh_hook_sites_bind(const uint8_t *module_base, const sig_result *results, size_t count)
+{
+    unsigned n = 0, i;
+    int resolved = 0;
+    while (SH_API_SITES[n].name) n++;
+    AcquireSRWLockExclusive(&g_site_lock);
+    if (!g_site && n) g_site = (site_state *)calloc(n, sizeof *g_site);
+    g_nsite = g_site ? n : 0;
+    g_module = module_base;
+    for (i = 0; i < g_nsite; i++) {
+        const sh_api_site_info *s = &SH_API_SITES[i];
+        site_state *st = &g_site[i];
+        if (st->patch.placed) { resolved++; continue; }
+        if (s->kind == SH_API_SITE_KIND_INLINE || s->kind == SH_API_SITE_KIND_CALLSITE) {
+            st->address = s->target ? (uint8_t *)sig_pointer(results, count, s->target) : NULL;
+            if (st->address) resolved++;
+        } else if (s->kind == SH_API_SITE_KIND_VSLOT) {
+            if (module_base) resolved++;
+        } else {
+            resolved++;   /* event, signal and phase sites patch nothing */
+        }
+    }
+    ReleaseSRWLockExclusive(&g_site_lock);
+    return resolved;
+}
+
+static int refused(site_state *st, const sh_api_site_info *s, const char *why)
+{
+    char line[400];
+    if (why != st->why) _snprintf_s(st->why, sizeof st->why, _TRUNCATE, "%s", why);
+    if (!st->tried) {
+        st->tried = 1;
+        _snprintf_s(line, sizeof line, _TRUNCATE, "hook site %s: %s", s->name, st->why);
+        backend_log(line);
+    }
+    return 0;
+}
+
+int sh_hook_site_place_with(unsigned site, void *trampoline)
+{
+    const sh_api_site_info *s = site_info(site);
+    site_state *st;
+    int ok = 0;
+    if (!s) return 0;
+    st = &g_site[site];
+    if (st->patch.placed) return 1;
+    if (s->kind != SH_API_SITE_KIND_VSLOT && s->kind != SH_API_SITE_KIND_INLINE && s->kind != SH_API_SITE_KIND_CALLSITE)
+        return 1;
+    AcquireSRWLockExclusive(&g_site_lock);
+    if (st->patch.placed) ok = 1;
+    else if (st->tried) ok = 0;
+    else if (!trampoline && !(trampoline = s->trampoline))
+        ok = refused(st, s, "this build has no trampoline for it");
+    else if (s->kind == SH_API_SITE_KIND_VSLOT) {
+        if (!g_module || !sh_rtti_build(g_module, (uintptr_t)g_module))
+            ok = refused(st, s, "the game's RTTI could not be read");
+        else if (s->slot < 0)
+            ok = refused(st, s, "it names no vtable slot");
+        else if (!(ok = sh_site_patch_vslot(&st->patch, s->engine_class, (unsigned)s->slot, s->subtree, trampoline)))
+            refused(st, s, st->patch.why);
+    } else if (!st->address) {
+        char why[200];
+        _snprintf_s(why, sizeof why, _TRUNCATE, "its signature %s did not resolve on this executable",
+                    s->target ? s->target : "(none)");
+        ok = refused(st, s, why);
+    } else {
+        ok = s->kind == SH_API_SITE_KIND_INLINE
+            ? sh_site_patch_entry(&st->patch, st->address, s->stolen, s->fix, s->fix_at, trampoline)
+            : sh_site_patch_call(&st->patch, st->address, s->stolen, s->fix, s->fix_at, trampoline);
+        if (!ok) refused(st, s, st->patch.why);
+    }
+    if (ok) st->why[0] = '\0';
+    ReleaseSRWLockExclusive(&g_site_lock);
+    return ok;
+}
+
+int sh_hook_site_place(unsigned site)
+{
+    return sh_hook_site_place_with(site, NULL);
+}
+
+const char *sh_hook_site_why(unsigned site)
+{
+    return site < g_nsite && !g_site[site].patch.placed ? g_site[site].why : "";
+}
+
+int sh_hook_site_placed(unsigned site)
+{
+    return site < g_nsite && g_site[site].patch.placed;
+}
+
+void *sh_hook_site_original(unsigned site, const void *object)
+{
+    return site < g_nsite ? sh_site_patch_original(&g_site[site].patch, object) : NULL;
+}
+
+int sh_hook_site_from(unsigned site, const void *return_address)
+{
+    return site < g_nsite && sh_site_patch_from(&g_site[site].patch, return_address);
+}
+
+/* A vslot site's slots go back once none of the hooks it delivers has a handler. */
+void sh_hook_sites_idle(void)
+{
+    unsigned i, k;
+    AcquireSRWLockExclusive(&g_site_lock);
+    for (i = 0; i < g_nsite; i++) {
+        int busy = 0;
+        if (SH_API_SITES[i].kind != SH_API_SITE_KIND_VSLOT || !g_site[i].patch.placed) continue;
+        for (k = 0; k < SH_SCRIPT_HOOK_COUNT && !busy; k++)
+            if (SH_SCRIPT_HOOKS[k].site == (short)i && sh_script_hook_active((int)k)) busy = 1;
+        if (!busy) sh_site_patch_restore(&g_site[i].patch);
+    }
+    ReleaseSRWLockExclusive(&g_site_lock);
+}
+
+unsigned sh_hook_sites_list(void (*fn)(void *context, const char *name, int kind, int placed, const char *why),
+                            void *context)
+{
+    unsigned i;
+    for (i = 0; i < g_nsite; i++)
+        if (fn) fn(context, SH_API_SITES[i].name, SH_API_SITES[i].kind, (int)g_site[i].patch.placed, sh_hook_site_why(i));
+    return g_nsite;
 }

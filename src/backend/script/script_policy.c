@@ -108,3 +108,53 @@ const char *sh_policy_access_word(unsigned access)
     default: return "none";
     }
 }
+
+/* ---- the tables ---- */
+#include "script_api_table.gen.h"
+
+static const sh_policy_table k_generated[SH_POLICY_KINDS] = {
+    { SH_API_EVENT_POLICY, sizeof(sh_api_event_policy), SH_API_EVENT_POLICY_COUNT, 0 },
+    { SH_API_FIELD_POLICY, sizeof(sh_api_field_policy), SH_API_FIELD_POLICY_COUNT, offsetof(sh_api_field_policy, access) },
+    { SH_API_DECL_FIELD_POLICY, sizeof(sh_api_field_policy), SH_API_DECL_FIELD_POLICY_COUNT,
+      offsetof(sh_api_field_policy, access) },
+    { SH_API_CVAR_POLICY, sizeof(sh_api_cvar_policy), SH_API_CVAR_POLICY_COUNT, offsetof(sh_api_cvar_policy, access) },
+    { SH_API_COMMAND_POLICY, sizeof(sh_api_command_policy), SH_API_COMMAND_POLICY_COUNT, 0 },
+    { SH_API_DECL_POLICY, sizeof(sh_api_decl_policy), SH_API_DECL_POLICY_COUNT, 0 },
+};
+static sh_policy_table g_override[SH_POLICY_KINDS];
+static unsigned char g_overridden[SH_POLICY_KINDS];
+
+const sh_policy_table *sh_policy_table_of(int kind)
+{
+    if (kind < 0 || kind >= SH_POLICY_KINDS) return NULL;
+    return g_overridden[kind] ? &g_override[kind] : &k_generated[kind];
+}
+
+void sh_policy_override(int kind, const void *first, size_t count)
+{
+    if (kind < 0 || kind >= SH_POLICY_KINDS) return;
+    g_overridden[kind] = first != NULL;
+    g_override[kind] = k_generated[kind];
+    g_override[kind].first = first;
+    g_override[kind].count = first ? count : 0;
+}
+
+const sh_api_event_policy *sh_policy_event(const char *name)
+{
+    return (const sh_api_event_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_EVENT), name);
+}
+
+const sh_api_cvar_policy *sh_policy_cvar(const char *name)
+{
+    return (const sh_api_cvar_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_CVAR), name);
+}
+
+const sh_api_command_policy *sh_policy_command(const char *name)
+{
+    return (const sh_api_command_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_COMMAND), name);
+}
+
+const sh_api_decl_policy *sh_policy_decl(const char *type)
+{
+    return (const sh_api_decl_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_DECL), type);
+}

@@ -117,6 +117,35 @@ static __inline int sh_site_patch_from(const sh_site_patch *p, const void *retur
     return !p->ret || p->ret == return_address;
 }
 
+/* ----------------------------------------------------------------- the site table */
+
+struct sig_result;
+
+/* The sites of the generated table (SH_API_SITES, script_api_sites.gen.c), each placed through the patches above. Bind
+ * resolves each inline and callsite site's signature from the boot results and keeps the module for the RTTI index;
+ * it patches nothing. Returns how many sites can be placed (event, signal and phase sites always can). Called once by
+ * the script hooks' install, before sh_api_sites_register. */
+int sh_hook_sites_bind(const uint8_t *module_base, const struct sig_result *results, size_t count);
+
+/* Places a site's patch with the trampoline the table names: 1 when placed (or already placed, or a site that patches
+ * nothing); 0 when refused, which is logged once ("hook site <module>:<site>: <why>") and never retried. */
+int sh_hook_site_place(unsigned site);
+/* The same with a hand-written trampoline: a site whose handlers a module dispatches itself (the event bus's notice
+ * site), declared in src/sdk/hooks/<module>.json like any other. */
+int sh_hook_site_place_with(unsigned site, void *trampoline);
+/* Why a site was refused; "" while it is placed or was not tried. Never NULL. */
+const char *sh_hook_site_why(unsigned site);
+int sh_hook_site_placed(unsigned site);
+/* The function a site's trampoline continues to (sh_site_patch_original). */
+void *sh_hook_site_original(unsigned site, const void *object);
+/* 1 when a trampoline called with this return address runs its hooks (sh_site_patch_from). */
+int sh_hook_site_from(unsigned site, const void *return_address);
+/* Puts back the slots of every vslot site none of whose hooks has a handler (the runtime's hook-idle callback). */
+void sh_hook_sites_idle(void);
+/* Every site of the table with its state, for sh_scripts hooks; returns the count. */
+unsigned sh_hook_sites_list(void (*fn)(void *context, const char *name, int kind, int placed, const char *why),
+                            void *context);
+
 #ifdef __cplusplus
 }
 #endif

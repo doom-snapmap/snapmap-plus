@@ -1,16 +1,22 @@
 /* script_hook_sites_test.c - the hook-site runtime (src/backend/script/script_hook_sites.h): the RTTI index over a
  * synthetic image (primary and secondary locators, bases, subtree, names), the vslot patch over its vtables, an inline
  * patch and a callsite patch on real code with their refusals, and, given the build 13954591 executables, the index
- * over each: idAI2's vtable, slot count and Think slot, and its bases. */
+ * over each: idAI2's vtable, slot count and Think slot, and its bases. The site table over them: bind, place with the
+ * table's trampoline or a hand-written one, a refusal said once and never retried, the original and return-address
+ * answers by site, and a vslot site standing down when none of its hooks has a handler. */
 #include <windows.h>
 #include <intrin.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/backend/hook.h"
 #include "../src/backend/script/script_hook_sites.h"
+#include "../src/backend/signatures.h"
+#include "../src/backend/script/script_api_table.gen.h"
 #include "image_map.h"
 
-void backend_log(const char *line) { (void)line; }
+static char g_logged[512];
+static int g_nlogged;
+void backend_log(const char *line) { strncpy_s(g_logged, sizeof g_logged, line, _TRUNCATE); g_nlogged++; }
 
 static int g_failures, g_checks;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -218,6 +224,114 @@ static void write_caller(uint8_t *at, const uint8_t *callee)
     memcpy(at + 9, post, 5);
 }
 
+/* ----------------------------------------------------------------- the site table over fixture sites */
+
+static int site_entry_detour(int v, volatile int *t);
+static uint8_t g_vslot_marker[16];
+const sh_api_site_info SH_API_SITES[] = {
+    { "core:a_call", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigCall", (void *)site_entry_detour },
+    { "core:b_entry", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigEntry", (void *)site_entry_detour },
+    { "core:c_event", SH_API_SITE_KIND_EVENT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, -1, "activate", NULL, NULL, NULL },
+    { "core:d_missing", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigMissing", (void *)site_entry_detour },
+    { "core:e_bare", SH_API_SITE_KIND_INLINE, 0, 0, 1, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, "SigBare", NULL },
+    { "core:f_slot", SH_API_SITE_KIND_VSLOT, 1, 0, 1, 0, SH_SITE_FIX_NONE, 0, 2, NULL, "idActor", NULL, g_vslot_marker },
+    { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, NULL }
+};
+enum { S_CALL, S_ENTRY, S_EVENT, S_MISSING, S_BARE, S_SLOT };
+/* Hook 0 is delivered by the vslot site, hook 1 by the entry site; the rest by C. */
+const sh_api_hook_info SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_COUNT] = {
+    { "slot_hook", 0, 0, 1, 0, S_SLOT }, { "entry_hook", 0, 0, 1, 0, S_ENTRY } };
+static int g_active[SH_SCRIPT_HOOK_COUNT];
+int sh_script_hook_active(int kind) { return kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT && g_active[kind]; }
+
+static int site_entry_detour(int v, volatile int *t)
+{
+    return ((scratch_fn)sh_hook_site_original(S_ENTRY, NULL))(v, t) + 2000;
+}
+static int hand_detour(int v, volatile int *t)
+{
+    return ((scratch_fn)sh_hook_site_original(S_BARE, NULL))(v, t) + 3000;
+}
+
+static int g_listed, g_listed_placed;
+static char g_listed_why[200];
+static void list_one(void *context, const char *name, int kind, int placed, const char *why)
+{
+    (void)context; (void)kind;
+    g_listed++;
+    g_listed_placed += placed || kind == SH_API_SITE_KIND_EVENT;
+    if (!strcmp(name, "core:d_missing")) strncpy_s(g_listed_why, sizeof g_listed_why, why, _TRUNCATE);
+}
+
+static void site_table(uint8_t *code)
+{
+    volatile int tag = 0;
+    sig_result results[4];
+    memcpy(code + 0x400, CALLEE, sizeof CALLEE);   /* SigEntry */
+    memcpy(code + 0x500, CALLEE, sizeof CALLEE);   /* SigBare */
+    memset(results, 0, sizeof results);
+    results[0].name = "SigBare";    results[0].status = SIG_OK; results[0].addr = (uintptr_t)(code + 0x500);
+    results[1].name = "SigCall";    results[1].status = SIG_OK; results[1].addr = (uintptr_t)(code + 0x400);  /* no E8 */
+    results[2].name = "SigEntry";   results[2].status = SIG_OK; results[2].addr = (uintptr_t)(code + 0x400);
+    results[3].name = "SigMissing"; results[3].status = SIG_CHANGED;
+
+    CHECK(sh_hook_site_place(S_ENTRY) == 0);                    /* before bind: no table */
+    CHECK(!strcmp(sh_hook_site_why(S_ENTRY), ""));
+    CHECK(sh_hook_sites_bind(g_img, results, 4) == 5);          /* every site but the missing signature */
+    CHECK(!strcmp(sh_hook_site_why(S_ENTRY), "") && !sh_hook_site_placed(S_ENTRY));
+
+    /* an inline site with the table's trampoline */
+    CHECK(sh_hook_site_place(S_ENTRY) == 1 && sh_hook_site_placed(S_ENTRY));
+    CHECK(((scratch_fn)(code + 0x400))(5, &tag) == 2010 && tag == 1);
+    CHECK(sh_hook_site_place(S_ENTRY) == 1);
+    CHECK(sh_hook_site_from(S_ENTRY, (void *)0x1234));          /* an inline site: every caller */
+
+    /* a callsite whose signature lands on something that is no call: refused once, logged once, never retried */
+    g_nlogged = 0;
+    CHECK(sh_hook_site_place(S_CALL) == 0);
+    CHECK(strstr(sh_hook_site_why(S_CALL), "not an E8 call") != NULL);
+    CHECK(g_nlogged == 1 && strstr(g_logged, "hook site core:a_call: the call site is not an E8 call") == g_logged);
+    CHECK(sh_hook_site_place(S_CALL) == 0 && g_nlogged == 1);
+    CHECK(!sh_hook_site_from(S_CALL, (void *)0x1234) || !sh_hook_site_placed(S_CALL));
+
+    /* a signature that did not resolve; a site that patches nothing; a site with no trampoline in this build */
+    CHECK(sh_hook_site_place(S_MISSING) == 0);
+    CHECK(!strcmp(sh_hook_site_why(S_MISSING), "its signature SigMissing did not resolve on this executable"));
+    CHECK(sh_hook_site_place(S_EVENT) == 1);
+    CHECK(sh_hook_site_place_with(S_BARE, NULL) == 0);
+    CHECK(!strcmp(sh_hook_site_why(S_BARE), "this build has no trampoline for it"));
+    CHECK(sh_hook_site_place_with(S_BARE, (void *)hand_detour) == 0);   /* refused once: never again */
+
+    /* out of range */
+    CHECK(sh_hook_site_place(99) == 0 && !strcmp(sh_hook_site_why(99), "") && sh_hook_site_original(99, NULL) == NULL);
+
+    /* a vslot site over the synthetic image: placed, then stood down once its hook has no handler */
+    {
+        const void *const *ai = sh_rtti_vtable("idAI2");
+        void *orig = ai ? (void *)ai[2] : NULL;
+        const void *object = ai;
+        CHECK(ai != NULL);
+        CHECK(sh_hook_site_place(S_SLOT) == 1 && ai && ai[2] == (const void *)g_vslot_marker);
+        CHECK(sh_hook_site_original(S_SLOT, &object) == orig);
+        g_active[0] = 1;
+        sh_hook_sites_idle();
+        CHECK(ai && ai[2] == (const void *)g_vslot_marker);         /* its hook still has a handler */
+        g_active[0] = 0;
+        sh_hook_sites_idle();
+        CHECK(ai && ai[2] == orig && !sh_hook_site_placed(S_SLOT));
+        CHECK(sh_hook_site_place(S_SLOT) == 1 && ai && ai[2] == (const void *)g_vslot_marker);   /* placed again */
+        sh_hook_sites_idle();
+        CHECK(ai && ai[2] == orig);
+        CHECK(sh_hook_site_placed(S_ENTRY));                         /* an inline site stays */
+    }
+
+    /* the listing sh_scripts hooks prints */
+    g_listed = g_listed_placed = 0;
+    g_listed_why[0] = 0;
+    CHECK(sh_hook_sites_list(list_one, NULL) == 6 && g_listed == 6 && g_listed_placed == 2);   /* the entry, the event */
+    CHECK(!strcmp(g_listed_why, "its signature SigMissing did not resolve on this executable"));
+}
+
 static void real_code(void)
 {
     volatile int tag = 0;
@@ -268,6 +382,7 @@ static void real_code(void)
     CHECK(g_hits == 1);
     CHECK(!sh_site_patch_call(&g_other, code + 0x184, 16, SH_SITE_FIX_NONE, 0, (void *)call_detour));
     CHECK(strstr(g_other.why, "already patched by another site") != NULL && g_other.ret == NULL);
+    site_table(code);
     /* the patches stay for the process: no thread may be inside when they come out */
 }
 
@@ -311,7 +426,10 @@ int main(int argc, char **argv)
 {
     int i;
     synthetic();
+    make_headers();
+    CHECK(sh_rtti_build(g_img, IMG_BASE));    /* the index the vslot site of the site table patches */
     real_code();
+    sh_rtti_reset();
     for (i = 1; i < argc; i++) real_image(argv[i]);
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
