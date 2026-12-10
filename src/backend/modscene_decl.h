@@ -135,11 +135,6 @@ sh_scene_pose sh_scene_node_frame(const sh_scene_entry *e, sh_scene_pose node);
  * was turned toward the anchor. */
 sh_scene_pose sh_scene_play_frame(const sh_scene_entry *e, sh_scene_pose node, sh_scene_pose player, int *reaimed);
 
-/* The engine calls a spawn makes (modscene_sigs.c), for the two-image test: SceneCreateEntity (idGameLocal vtable
- * +0x448), SceneFinishSpawn (+0x458) and SceneSyncStart (the interaction link's sync-start helper, detoured);
- * NULL-terminated, in that order. */
-extern const sig_entry SH_MODSCENE_SPAWN_SIGNATURES[];
-
 #ifdef __cplusplus
 }
 #endif

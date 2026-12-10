@@ -1589,6 +1589,9 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     (void)sh_script_event_bus_install(module_base);
     (void)sh_script_net_install(module_base);
     resolve_combat_hooks(r, module_base);
+    /* The generated hook sites (script_api_sites.gen.c): each hook on a patched site asks for its placement at its
+     * first registration. */
+    sh_api_sites_register();
     /* Spawns during Play reach scripts through the companions' CallSpawn
      * detour, resolved and checked at their install (before this one). */
     if (!sh_companions_spawn_ready())

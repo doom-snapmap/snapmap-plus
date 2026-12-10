@@ -45,16 +45,13 @@ static const sh_script_source *g_source;
 
 static sh_script_map_mods_fn g_provider;
 static void     *g_provider_ctx;
-static sh_script_line_fn g_console;
+static sh_script_console_fn g_console;
 static void     *g_console_ctx;
+static unsigned  g_frame;                    /* frames ticked this session: the console's per-frame budget */
 
-static const sh_script_limits k_limits = { SH_SCRIPT_WALL_MS };
-static sh_script_limits g_limits = { SH_SCRIPT_WALL_MS };
+static const sh_script_limits k_limits = { SH_SCRIPT_WALL_MS, SH_SCRIPT_MEM_LIMIT };
+static sh_script_limits g_limits = { SH_SCRIPT_WALL_MS, SH_SCRIPT_MEM_LIMIT };
 
-static sh_script_api_row *g_api;             /* the API table's rows as modules added them; grows */
-static int g_napi, g_capi;
-static const sh_script_api_row **g_api_tables;   /* the row tables added, so one is added once */
-static int g_napi_tables, g_capi_tables;
 static int (*g_kind_of)(uint64_t handle);
 static const char *(*g_class_of)(uint64_t handle);
 
@@ -74,6 +71,17 @@ int sh_script_realm(void)
     return (int)InterlockedCompareExchange(&g_realm, 0, 0);
 }
 
+static int (*volatile g_remote_peers)(void);
+
+void sh_script_set_remote_peers(int (*count)(void)) { g_remote_peers = count; }
+
+int sh_script_remote_peers(void)
+{
+    int (*count)(void) = g_remote_peers;
+    int n = count ? count() : 0;
+    return n > 0 ? n : 0;
+}
+
 void sh_script_limits_set(const sh_script_limits *limits) { if (limits) g_limits = *limits; }
 void sh_script_limits_reset(void) { g_limits = k_limits; }
 
@@ -88,6 +96,8 @@ static void lower(char *s)
 {
     for (; *s; s++) if (*s >= 'A' && *s <= 'Z') *s = (char)(*s + 32);
 }
+
+static int name_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
 static void copyz(char *out, size_t cap, const char *s)
 {
@@ -120,12 +130,32 @@ static void log_free(shs_mod *m)
     m->nlog = m->clog = 0;
 }
 
+/* One line to the console sink, within the mod's budget for this frame: the first SH_SCRIPT_CONSOLE_LINES lines of
+ * a frame pass, then one line says the rest is in the log. A stop line always passes. */
+static void console_line(shs_mod *m, int level, const char *line)
+{
+    sh_script_console_fn fn = g_console;
+    if (!fn) return;
+    if (m && level != SH_SCRIPT_LINE_STOP) {
+        if (m->console_frame != g_frame) { m->console_frame = g_frame; m->console_lines = 0; }
+        if (m->console_lines > SH_SCRIPT_CONSOLE_LINES) return;
+        if (m->console_lines++ == SH_SCRIPT_CONSOLE_LINES) {
+            char *more = sh_textf("Script (%s): more lines this frame are in this mod's script log only", m->name);
+            if (more) { fn(g_console_ctx, SH_SCRIPT_LINE_WARNING, more); free(more); }
+            return;
+        }
+    }
+    fn(g_console_ctx, level, line);
+}
+
 /* The log keeps every line of the map, whole; the window may show a tail. */
 void shs_log(shs_mod *m, const char *line)
 {
     char *kept, *console;
     size_t n = strlen(line), cn;
     int is_stop = strncmp(line, "Script stopped:", 15) == 0;
+    int level = is_stop ? SH_SCRIPT_LINE_STOP : strncmp(line, "Warning: ", 9) == 0 ? SH_SCRIPT_LINE_WARNING
+                                                                                : SH_SCRIPT_LINE_PRINT;
     kept = (char *)malloc(n + 1);
     if (kept) memcpy(kept, line, n + 1);
     AcquireSRWLockExclusive(&g_lock);
@@ -149,11 +179,11 @@ void shs_log(shs_mod *m, const char *line)
 #ifndef SH_SCRIPT_PURE
     backend_log(console);
 #endif
-    if (g_console) g_console(g_console_ctx, console);
+    console_line(m, level, console);
     free(console);
 }
 
-void sh_script_set_console(sh_script_line_fn fn, void *context)
+void sh_script_set_console(sh_script_console_fn fn, void *context)
 {
     g_console = fn;
     g_console_ctx = context;
@@ -167,14 +197,13 @@ void sh_script_set_map_provider(sh_script_map_mods_fn fn, void *context)
 
 /* ----------------------------------------------------------- allocation */
 
-/* Per-mod Lua memory cap (64 MiB). Returning NULL lets Lua run emergency GC before raising LUA_ERRMEM. */
-#define SHS_MEM_LIMIT ((size_t)64u << 20)
-
-/* Counts every byte (sh_script_bytes_in_use) and enforces SHS_MEM_LIMIT per mod. Lua never asks a shrink to fail. */
+/* Counts every byte (sh_script_bytes_in_use) and enforces the memory limit (SH_SCRIPT_MEM_LIMIT, or the test's) per
+ * mod. Returning NULL lets Lua run an emergency collection and retry before it raises LUA_ERRMEM, which stops the
+ * mod. Lua never asks a shrink to fail. */
 static void *shs_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
 {
     shs_mod *m = (shs_mod *)ud;
-    size_t old = ptr ? osize : 0;
+    size_t old = ptr ? osize : 0, limit = g_limits.mem_bytes ? g_limits.mem_bytes : SH_SCRIPT_MEM_LIMIT;
     void *p;
     if (nsize == 0) {
         if (ptr) { m->mem -= old; free(ptr); }
@@ -182,7 +211,7 @@ static void *shs_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
     }
     if (nsize > old) {
         size_t delta = nsize - old;
-        if (delta > SHS_MEM_LIMIT || m->mem > SHS_MEM_LIMIT - delta) return NULL;
+        if (delta > limit || m->mem > limit - delta) return NULL;
     }
     p = realloc(ptr, nsize);
     if (!p) return (nsize <= old) ? ptr : NULL;
@@ -395,7 +424,17 @@ static void stop_from_error(shs_mod *m, lua_State *L, int status)
     int line = 0;
     const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : NULL;
     if (status == LUA_ERRMEM && m->stop < 0) m->stop = SH_SCRIPT_STOP_MEMORY;
-    if (m->stop >= 0) {
+    if (m->stop == SH_SCRIPT_STOP_UNKNOWN_METHOD && m->stop_text) {
+        /* the runtime worded it: the kind's name for the handle and the nearest method it has */
+        char *nl = strchr(m->stop_text, '\n');
+        what = m->stop_text;
+        m->stop_text = NULL;
+        todo = _strdup(nl ? nl + 1 : "");
+        if (nl) *nl = 0;
+        if (m->err_file) { file = _strdup(m->err_file); line = m->err_line; }
+        else if (msg) file = msg_file(msg, &line, NULL);
+        if (!file && m->last_src) { file = _strdup(m->last_src); line = m->last_line; }
+    } else if (m->stop >= 0) {
         sh_script_reason_stop(m->stop, (unsigned long long)g_limits.wall_ms, m->stop_call, &what, &todo);
         if (m->err_file) { file = _strdup(m->err_file); line = m->err_line; }
         else if (msg) file = msg_file(msg, &line, NULL);
@@ -422,7 +461,8 @@ static void stop_from_error(shs_mod *m, lua_State *L, int status)
 static int run_job(shs_mod *m, lua_CFunction job, void *ud)
 {
     lua_State *L = m->L;
-    int base, status;
+    int base, status, outer;
+    long long t0;
     if (!L || m->status != SH_SCRIPT_RUNNING) return 0;
     base = lua_gettop(L);
     lua_pushcfunction(L, shs_msgh);
@@ -431,9 +471,12 @@ static int run_job(shs_mod *m, lua_CFunction job, void *ud)
     free(m->err_file);
     m->err_file = NULL;
     m->err_line = 0;
+    outer = m->charging == 0;
+    t0 = outer ? qpc() : 0;
     call_begin(m);
     status = lua_pcall(L, 1, 0, base + 1);
     if (m->charging > 0) m->charging--;
+    if (outer) m->frame_ticks += qpc() - t0;          /* this frame's script time, measured (sh_script_mod_info) */
     if (status == LUA_OK && m->stop < 0) {
         lua_settop(L, base);
         return 1;
@@ -527,11 +570,11 @@ void sh_script_set_kind_ops(int (*kind_of)(uint64_t handle), const char *(*class
     g_class_of = class_of;
 }
 
-/* The slot of a kind's method table in the list ent_index closes over; the last is the untyped handle's. */
+/* The slot of a kind's method cache in the list ent_index closes over; the last is the untyped handle's. */
 #define SHS_KIND_SLOT(kind) ((lua_Integer)(kind) + 1)
 #define SHS_UNTYPED_SLOT    SHS_KIND_SLOT(SH_API_KIND_COUNT)
 
-/* The slot of an entity object's method table: its handle's kind, asked of the game until it answers and kept
+/* The slot of an entity object's method cache: its handle's kind, asked of the game until it answers and kept
  * from then on, else the untyped one. */
 static lua_Integer ent_slot(shs_entity_ud *e)
 {
@@ -542,43 +585,140 @@ static lua_Integer ent_slot(shs_entity_ud *e)
     return e->kind ? e->kind : SHS_UNTYPED_SLOT;
 }
 
-/* An entity's method, from the table of its handle's kind (upvalue 1: one table per kind, each holding the kind's
- * own methods, its ancestors', and a refusal for every method only other kinds have). */
+/* The table and its resolution (defined with the table, below). */
+typedef struct shs_row shs_row;
+static void rows_seal(void);
+static const shs_row *method_row(int kind, const char *name, int version, const shs_row **newer,
+                                 const shs_row **retired);
+static void push_row_fn(lua_State *L, const shs_row *row);
+static void push_kinds_having(lua_State *L, const char *name, int version, int of_root);
+/* method_row's kind for "any kind under the root of `kind`" (-1 is any entity kind). */
+#define SHS_ANY_OF_ROOT(kind) (-2 - (kind))
+static void refuse_version(lua_State *L, int form, int where, const char *name, const shs_row *newer,
+                           const shs_row *retired);
+static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h);
+static void refuse_missing(lua_State *L, const shs_row *r);
+static const char *nearest_name(int form, int where, const char *name, int version, int *best_d, const char *best);
+static int near_enough(const char *name, int d);
+static int state_version(lua_State *L);
+static int row_gone_false(const shs_row *r);
+static int realm_refuse_client(lua_State *L);
+static int ent_wrong_kind(lua_State *L);
+
+int sh_script_handle_valid(uint64_t handle)
+{
+    return handle && handle <= 0xFFFFFFFFu && sh_script_handle_known((sh_script_handle)handle);
+}
+
+static int gone_nil(lua_State *L) { lua_pushnil(L); return 1; }
+static int gone_false(lua_State *L) { lua_pushboolean(L, 0); return 1; }
+
+int sh_script_gone(lua_State *L, int what)
+{
+    if (what == SH_SCRIPT_GONE_ACTION) lua_pushboolean(L, 0);
+    else lua_pushnil(L);
+    return 1;
+}
+
+/* An entity object whose entity is gone: removed (marked dead), or no longer in the handle table. */
+static int ent_gone(const shs_entity_ud *e)
+{
+    return e->dead || !sh_script_handle_valid(e->handle);
+}
+
+/* The method `key` for an entity of kind slot `slot`, resolved once per state and kept in its kind's cache: the
+ * kind's own row or an ancestor's for this mod's api, else the refusal for a method only other kinds have. A name no
+ * kind has stops the mod with the nearest name the kind has (the API guard; a pcall cannot catch it). Leaves the
+ * function on the stack. */
+static void ent_resolve(lua_State *L, shs_entity_ud *e, lua_Integer slot, const char *key, int cache)
+{
+    int kind = slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, version = state_version(L), k;
+    const shs_row *newer, *retired, *r;
+    rows_seal();
+    r = key ? method_row(kind, key, version, &newer, &retired) : NULL;
+    if (r) {
+        refuse_missing(L, r);
+        push_row_fn(L, r);
+    } else if (key && kind >= 0 && method_row(-1, key, version, NULL, NULL)) {
+        lua_pushstring(L, key);                          /* another kind has it: the wrong-kind sentence */
+        push_kinds_having(L, key, version, SH_API_KIND_ENTITY);
+        lua_pushcclosure(L, ent_wrong_kind, 2);
+    } else {
+        shs_mod *m = shs_mod_of(L);
+        int best_d = 99;
+        const char *best = NULL;
+        if (key) refuse_version(L, SH_SCRIPT_API_METHOD, kind >= 0 ? kind : SH_API_KIND_ENTITY, key, newer, retired);
+        for (k = kind >= 0 ? kind : SH_API_KIND_ENTITY; key && k >= 0; k = SH_API_KINDS[k].parent)
+            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, version, &best_d, best);
+        free(m->stop_text);
+        /* "what" and, after a newline, "what to do" for the stop line; an api-1 mod keeps its own sentence */
+        m->stop_text = version < 2 ? NULL : best && near_enough(key, best_d)
+            ? sh_textf("\"%s\" is not a call of %s handles\nDid you mean \"%s\"? Check the name, or update Snapmap+ if "
+                       "the mod was made for a newer one", key, SH_API_KINDS[kind >= 0 ? kind : SH_API_KIND_ENTITY].label,
+                       best)
+            : sh_textf("\"%s\" is not a call of %s handles\nCheck the name, or update Snapmap+ if the mod was made for "
+                       "a newer one", key ? key : "?", SH_API_KINDS[kind >= 0 ? kind : SH_API_KIND_ENTITY].label);
+        shs_stop_unknown_call(L, SH_SCRIPT_STOP_UNKNOWN_METHOD, key ? key : luaL_typename(L, 2), 1);
+        return;
+    }
+    lua_pushstring(L, key);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, cache);
+    (void)e;
+}
+
+/* An entity's method (upvalue 1: one cache table per kind, filled as names are first used). A handle whose entity
+ * is gone answers by the stale rule when the table says what the method returns: nil for a query, false for an
+ * action; else the method's own check answers. */
 static int ent_index(lua_State *L)
 {
     shs_entity_ud *e = (shs_entity_ud *)lua_touserdata(L, 1);
-    const char *key = lua_tostring(L, 2);
+    const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
+    lua_Integer slot;
+    int cache;
     if (key && strcmp(key, "state") == 0) {
         lua_getiuservalue(L, 1, 1);
         return 1;
     }
-    lua_rawgeti(L, lua_upvalueindex(1), ent_slot(e));
+    slot = ent_slot(e);
+    lua_rawgeti(L, lua_upvalueindex(1), slot);
+    cache = lua_gettop(L);
     lua_pushvalue(L, 2);
-    if (lua_rawget(L, -2) == LUA_TNIL)   /* the API guard: an entity has no method of that name */
-        return shs_stop_unknown_call(L, SH_SCRIPT_STOP_UNKNOWN_METHOD, key ? key : luaL_typename(L, 2), 1);
+    if (lua_rawget(L, cache) == LUA_TNIL) {
+        lua_pop(L, 1);
+        ent_resolve(L, e, slot, key, cache);
+    }
+    /* The stale rule (api 2): on a gone entity a query answers nil and an action false, by the row's first return.
+     * An api-1 mod keeps each row's own check. */
+    if (key && state_version(L) >= 2 && ent_gone(e)) {
+        const shs_row *r = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, key, state_version(L), NULL, NULL);
+        int gone = r ? row_gone_false(r) : -1;
+        if (gone >= 0) lua_pushcfunction(L, gone ? gone_false : gone_nil);
+    }
     return 1;
 }
 
-static int realm_refuse_client(lua_State *L);
-
-/* A method called on a handle of a kind that does not have it (upvalues: the method's name, the kinds that do,
- * the list of method tables). A script may have read the function from one entity and called it on another whose
- * kind has the method: that entity's own function then runs in this call's place. */
+/* A method called on a handle of a kind that does not have it (upvalues: the method's name, the kinds that do). A
+ * script may have read the function from one entity and called it on another whose kind has the method: that
+ * entity's own function then runs in this call's place. */
 static int ent_wrong_kind(lua_State *L)
 {
     const char *name = lua_tostring(L, lua_upvalueindex(1));
     shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
-    lua_CFunction own;
+    const shs_row *own;
     const char *cls;
+    lua_Integer slot;
     if (!e) sh_script_check_entity(L, 1, name);
-    lua_rawgeti(L, lua_upvalueindex(3), ent_slot(e));
-    lua_getfield(L, -1, name);
-    own = lua_tocfunction(L, -1);
-    lua_pop(L, 2);
-    if (own && own != ent_wrong_kind) {
-        if (own == realm_refuse_client)
+    slot = ent_slot(e);
+    own = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, name, state_version(L), NULL, NULL);
+    if (own) {
+        lua_CFunction fn;
+        push_row_fn(L, own);
+        fn = lua_tocfunction(L, -1);
+        lua_pop(L, 1);
+        if (fn == realm_refuse_client)
             return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name);
-        return own(L);
+        if (fn && fn != ent_wrong_kind) return fn(L);
     }
     cls = !e->dead && g_class_of ? g_class_of(e->handle) : NULL;
     if (!cls || !cls[0]) cls = SH_API_KINDS[e->kind ? e->kind - 1 : SH_API_KIND_ENTITY].engine_class;
@@ -597,6 +737,247 @@ static int ent_tostring(lua_State *L)
 {
     shs_entity_ud *e = (shs_entity_ud *)lua_touserdata(L, 1);
     lua_pushstring(L, e->dead ? "entity (removed)" : "entity");
+    return 1;
+}
+
+/* ------------------------------------------------------- other handle kinds */
+
+typedef struct { int kind; uint64_t key; } shs_handle_ud;
+
+static const sh_script_handle_ops *g_handle_ops[SH_API_KIND_COUNT];
+static const sh_script_singleton *g_singletons[SH_API_KIND_COUNT];
+static void *(*g_singleton_resolve)(const sh_script_singleton *s, const char **class_name);
+static int kind_is(int kind, int of);
+
+int sh_script_handle_kind_ops(int kind, const sh_script_handle_ops *ops)
+{
+    if (kind < 0 || kind >= SH_API_KIND_COUNT || kind_is(kind, SH_API_KIND_ENTITY)) return 0;
+    g_handle_ops[kind] = ops;
+    return 1;
+}
+
+void *sh_script_handle_object(int kind, uint64_t key, const char **class_name)
+{
+    int k;
+    if (class_name) *class_name = kind >= 0 && kind < SH_API_KIND_COUNT ? SH_API_KINDS[kind].engine_class : NULL;
+    for (k = kind; k >= 0 && k < SH_API_KIND_COUNT; k = SH_API_KINDS[k].parent)   /* the nearest owner's ops */
+        if (g_handle_ops[k] && g_handle_ops[k]->object) return g_handle_ops[k]->object(kind, key, class_name);
+    return NULL;
+}
+
+/* Gone: its owner's ops find no object now. A kind without ops is never stale. */
+static int handle_gone(const shs_handle_ud *h)
+{
+    int k;
+    for (k = h->kind; k >= 0; k = SH_API_KINDS[k].parent)
+        if (g_handle_ops[k] && g_handle_ops[k]->object) return g_handle_ops[k]->object(h->kind, h->key, NULL) == NULL;
+    return 0;
+}
+
+void sh_script_push_handle(lua_State *L, int kind, uint64_t key)
+{
+    shs_handle_ud *h;
+    if (kind < 0 || kind >= SH_API_KIND_COUNT || kind_is(kind, SH_API_KIND_ENTITY)) { lua_pushnil(L); return; }
+    lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLES);
+    if (lua_rawgeti(L, -1, (lua_Integer)kind + 1) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);                                 /* key -> object, weak: a handle no script holds goes */
+        lua_createtable(L, 0, 1);
+        lua_pushliteral(L, "v");
+        lua_setfield(L, -2, "__mode");
+        lua_setmetatable(L, -2);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, (lua_Integer)kind + 1);
+    }
+    if (lua_rawgeti(L, -1, (lua_Integer)key) != LUA_TUSERDATA) {
+        lua_pop(L, 1);
+        h = (shs_handle_ud *)lua_newuserdatauv(L, sizeof *h, 0);
+        h->kind = kind;
+        h->key = key;
+        luaL_setmetatable(L, SHS_MT_HANDLE);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, (lua_Integer)key);
+    }
+    lua_replace(L, -3);
+    lua_pop(L, 1);
+}
+
+int sh_script_handle_at(lua_State *L, int arg, int *kind, uint64_t *key)
+{
+    shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, arg, SHS_MT_ENTITY);
+    shs_handle_ud *h;
+    if (e) {
+        lua_Integer slot = ent_slot(e);
+        if (kind) *kind = slot == SHS_UNTYPED_SLOT ? SH_API_KIND_ENTITY : (int)slot - 1;
+        if (key) *key = e->dead ? 0 : e->handle;
+        return 1;
+    }
+    if ((h = (shs_handle_ud *)luaL_testudata(L, arg, SHS_MT_HANDLE)) != NULL) {
+        if (kind) *kind = h->kind;
+        if (key) *key = h->key;
+        return 2;
+    }
+    return 0;
+}
+
+static const char *article(const char *word) { return word && strchr("aeiouAEIOU", word[0]) ? "an" : "a"; }
+
+void *sh_script_check_handle(lua_State *L, int arg, int kind, const char *call, uint64_t *key)
+{
+    shs_handle_ud *h = (shs_handle_ud *)luaL_testudata(L, arg, SHS_MT_HANDLE);
+    const char *want = kind >= 0 && kind < SH_API_KIND_COUNT ? SH_API_KINDS[kind].label : "handle";
+    if (!h || !kind_is(h->kind, kind)) {
+        char got[96];
+        if (h) _snprintf_s(got, sizeof got, _TRUNCATE, "%s %s", article(SH_API_KINDS[h->kind].label),
+                           SH_API_KINDS[h->kind].label);
+        else _snprintf_s(got, sizeof got, _TRUNCATE, "%s", luaL_testudata(L, arg, SHS_MT_ENTITY) ? "an entity"
+                         : lua_isnoneornil(L, arg) ? "nothing" : luaL_typename(L, arg));
+        sh_script_refuse(L, "\"%s\" needs %s %s here, got %s", call ? call : "this call", article(want), want, got);
+    }
+    if (key) *key = h->key;
+    return sh_script_handle_object(h->kind, h->key, NULL);
+}
+
+/* The method `key` of a handle of a kind that is not an entity, resolved once per state into its kind's cache as
+ * ent_resolve does. Leaves the function on the stack. */
+static int handle_wrong_kind(lua_State *L);
+static void handle_resolve(lua_State *L, const shs_handle_ud *h, const char *key, int cache)
+{
+    int version = state_version(L), k;
+    const shs_row *newer, *retired, *r;
+    rows_seal();
+    r = key ? method_row(h->kind, key, version, &newer, &retired) : NULL;
+    if (r) {
+        refuse_missing(L, r);
+        push_row_fn(L, r);
+    } else if (key && strcmp(key, "exists") == 0) {
+        lua_pushcfunction(L, sh_script_handle_exists);   /* every kind has it, declared or not */
+    } else if (key && method_row(SHS_ANY_OF_ROOT(h->kind), key, version, NULL, NULL)) {
+        lua_pushstring(L, key);                          /* a kind of the same root has it */
+        push_kinds_having(L, key, version, h->kind);
+        lua_pushcclosure(L, handle_wrong_kind, 2);
+    } else {
+        shs_mod *m = shs_mod_of(L);
+        int best_d = 99;
+        const char *best = NULL;
+        if (key) refuse_version(L, SH_SCRIPT_API_METHOD, h->kind, key, newer, retired);
+        for (k = h->kind; key && k >= 0; k = SH_API_KINDS[k].parent)
+            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, version, &best_d, best);
+        free(m->stop_text);
+        m->stop_text = best && near_enough(key, best_d)
+            ? sh_textf("\"%s\" is not a call of %s handles\nDid you mean \"%s\"? Check the name, or update Snapmap+ if "
+                       "the mod was made for a newer one", key, SH_API_KINDS[h->kind].label, best)
+            : sh_textf("\"%s\" is not a call of %s handles\nCheck the name, or update Snapmap+ if the mod was made for "
+                       "a newer one", key ? key : "?", SH_API_KINDS[h->kind].label);
+        shs_stop_unknown_call(L, SH_SCRIPT_STOP_UNKNOWN_METHOD, key ? key : luaL_typename(L, 2), 1);
+        return;
+    }
+    lua_pushstring(L, key);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, cache);
+}
+
+/* A handle's method (upvalue 1: one cache table per kind). A handle whose object is gone answers by the stale rule
+ * when the table says what the method returns. */
+static int handle_index(lua_State *L)
+{
+    shs_handle_ud *h = (shs_handle_ud *)lua_touserdata(L, 1);
+    const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
+    int cache;
+    lua_rawgeti(L, lua_upvalueindex(1), SHS_KIND_SLOT(h->kind));
+    cache = lua_gettop(L);
+    lua_pushvalue(L, 2);
+    if (lua_rawget(L, cache) == LUA_TNIL) {
+        lua_pop(L, 1);
+        handle_resolve(L, h, key, cache);
+    }
+    if (key && state_version(L) >= 2 && handle_gone(h)) {
+        const shs_row *r = method_row(h->kind, key, state_version(L), NULL, NULL);
+        int gone = r ? row_gone_false(r) : -1;
+        if (gone >= 0) lua_pushcfunction(L, gone ? gone_false : gone_nil);
+    }
+    return 1;
+}
+
+static int handle_wrong_kind(lua_State *L)
+{
+    const char *name = lua_tostring(L, lua_upvalueindex(1));
+    shs_handle_ud *h = (shs_handle_ud *)luaL_testudata(L, 1, SHS_MT_HANDLE);
+    const shs_row *own;
+    if (!h) return sh_script_refuse(L, "\"%s\" is %s call", name, lua_tostring(L, lua_upvalueindex(2)));
+    own = method_row(h->kind, name, state_version(L), NULL, NULL);
+    if (own) {
+        lua_CFunction fn;
+        push_row_fn(L, own);
+        fn = lua_tocfunction(L, -1);
+        lua_pop(L, 1);
+        if (fn == realm_refuse_client)
+            return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name);
+        if (fn && fn != handle_wrong_kind) return fn(L);
+    }
+    return sh_script_refuse(L, "\"%s\" is %s call; this is %s %s", name, lua_tostring(L, lua_upvalueindex(2)),
+                            article(SH_API_KINDS[h->kind].label), SH_API_KINDS[h->kind].label);
+}
+
+static int handle_newindex(lua_State *L)
+{
+    shs_handle_ud *h = (shs_handle_ud *)lua_touserdata(L, 1);
+    const char *key = lua_tostring(L, 2);
+    return sh_script_refuse(L, "%s %s's \"%s\" cannot be set", article(SH_API_KINDS[h->kind].label),
+                            SH_API_KINDS[h->kind].label, key ? key : "?");
+}
+
+static int handle_tostring(lua_State *L)
+{
+    shs_handle_ud *h = (shs_handle_ud *)lua_touserdata(L, 1);
+    lua_pushfstring(L, handle_gone(h) ? "%s (gone)" : "%s", SH_API_KINDS[h->kind].label);
+    return 1;
+}
+
+int sh_script_handle_exists(lua_State *L)
+{
+    shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
+    shs_handle_ud *h = e ? NULL : (shs_handle_ud *)luaL_testudata(L, 1, SHS_MT_HANDLE);
+    if (!e && !h) return sh_script_refuse(L, "\"exists\" is a call of a handle; call it as h:exists()");
+    lua_pushboolean(L, e ? !ent_gone(e) : !handle_gone(h));
+    return 1;
+}
+
+/* Singletons: each kind's entry, and the ops that find its object through the engine side's resolver. */
+static void *singleton_object(int kind, uint64_t key, const char **class_name)
+{
+    (void)key;
+    if (kind < 0 || kind >= SH_API_KIND_COUNT || !g_singletons[kind] || !g_singleton_resolve) return NULL;
+    return g_singleton_resolve(g_singletons[kind], class_name);
+}
+static const sh_script_handle_ops k_singleton_ops = { singleton_object };
+
+int sh_script_add_singletons(const sh_script_singleton *singletons, size_t count)
+{
+    size_t i;
+    for (i = 0; i < count; i++) {
+        int kind = singletons[i].kind;
+        if (kind < 0 || kind >= SH_API_KIND_COUNT || kind_is(kind, SH_API_KIND_ENTITY) || !singletons[i].global ||
+            !singletons[i].root_class) return 0;
+        g_singletons[kind] = &singletons[i];
+        g_handle_ops[kind] = &k_singleton_ops;
+    }
+    return 1;
+}
+
+void sh_script_set_singleton_resolver(void *(*resolve)(const sh_script_singleton *s, const char **class_name))
+{
+    g_singleton_resolve = resolve;
+}
+
+int sh_script_singleton_get(lua_State *L)
+{
+    int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
+    if (kind < 0 || kind >= SH_API_KIND_COUNT || !g_singletons[kind] || !singleton_object(kind, 0, NULL)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    sh_script_push_handle(L, kind, 0);
     return 1;
 }
 
@@ -1210,6 +1591,262 @@ int sh_script_api_add_ticker(sh_script_closer_fn fn)
     return 1;
 }
 
+/* ------------------------------------------------------ teardown journal */
+
+static const sh_script_teardown_ops *g_owners[SH_API_TEARDOWN_COUNT];
+static unsigned g_tear_next;
+static int g_census_all[SH_API_TEARDOWN_COUNT];
+static int g_census_all_taken;
+
+static int tear_class_ok(int c) { return c > SH_API_TEARDOWN_NONE && c < SH_API_TEARDOWN_COUNT; }
+
+/* The mod of this map whose scripts run (or are opening) under `salt`. */
+static shs_mod *running_mod(const char *salt)
+{
+    int i;
+    if (!salt || !salt[0]) return NULL;
+    for (i = 0; i < g_nmods; i++) {
+        shs_mod *m = g_modv[i];
+        if (m->in_map && m->L && m->status == SH_SCRIPT_RUNNING && !_stricmp(m->salt, salt)) return m;
+    }
+    return NULL;
+}
+
+unsigned sh_script_teardown_track(int teardown_class, const char *salt, sh_script_undo_fn undo, void *object)
+{
+    shs_mod *m;
+    unsigned id;
+    if (!tear_class_ok(teardown_class) || !(m = running_mod(salt))) return 0;
+    if (m->ntear == m->ctear) {
+        int cap = m->ctear ? m->ctear * 2 : 16;
+        shs_tear *grown = (shs_tear *)realloc(m->tear, (size_t)cap * sizeof *grown);
+        if (!grown) return 0;
+        AcquireSRWLockExclusive(&g_lock);
+        m->tear = grown;
+        m->ctear = cap;
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+    if (++g_tear_next == 0) g_tear_next = 1;
+    id = g_tear_next;
+    AcquireSRWLockExclusive(&g_lock);
+    m->tear[m->ntear].id = id;
+    m->tear[m->ntear].cls = teardown_class;
+    m->tear[m->ntear].undo = undo;
+    m->tear[m->ntear].object = object;
+    m->ntear++;
+    ReleaseSRWLockExclusive(&g_lock);
+    return id;
+}
+
+int sh_script_teardown_done(unsigned id)
+{
+    int i, k, found = 0;
+    if (!id) return 0;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < g_nmods && !found; i++) {
+        shs_mod *m = g_modv[i];
+        for (k = m->ntear - 1; k >= 0; k--)              /* the newest first: an effect usually ends soon */
+            if (m->tear[k].id == id) {
+                memmove(&m->tear[k], &m->tear[k + 1], (size_t)(m->ntear - k - 1) * sizeof m->tear[0]);
+                m->ntear--;
+                found = 1;
+                break;
+            }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return found;
+}
+
+int sh_script_teardown_open(int teardown_class, const char *salt)
+{
+    int i, k, n = 0;
+    if (!salt) return 0;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_nmods; i++) {
+        shs_mod *m = g_modv[i];
+        if (!m->salt[0] || _stricmp(m->salt, salt)) continue;
+        for (k = 0; k < m->ntear; k++) if (teardown_class < 0 || m->tear[k].cls == teardown_class) n++;
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return n;
+}
+
+int sh_script_teardown_owner(int teardown_class, const sh_script_teardown_ops *ops)
+{
+    if (!tear_class_ok(teardown_class) || !ops) return 0;
+    if (g_owners[teardown_class] && g_owners[teardown_class] != ops) return 0;
+    g_owners[teardown_class] = ops;
+    return 1;
+}
+
+int sh_script_teardown_has_owner(int teardown_class)
+{
+    return tear_class_ok(teardown_class) && g_owners[teardown_class] != NULL;
+}
+
+/* Undo the mod's journal newest first, then each owner's close_mod for it. The state is closed: no script runs. */
+static void tear_close_mod(shs_mod *m)
+{
+    int c;
+    for (;;) {
+        shs_tear t;
+        AcquireSRWLockExclusive(&g_lock);
+        if (m->ntear <= 0) { ReleaseSRWLockExclusive(&g_lock); break; }
+        t = m->tear[--m->ntear];
+        ReleaseSRWLockExclusive(&g_lock);
+        if (t.undo && !t.undo(t.object)) m->tear_failed[t.cls]++;   /* an undo may track or finish others */
+    }
+    for (c = SH_API_TEARDOWN_NONE + 1; c < SH_API_TEARDOWN_COUNT; c++)
+        if (g_owners[c] && g_owners[c]->close_mod) g_owners[c]->close_mod(m->salt);
+}
+
+static void tear_map_start(void)
+{
+    int c;
+    for (c = SH_API_TEARDOWN_NONE + 1; c < SH_API_TEARDOWN_COUNT; c++)
+        if (g_owners[c] && g_owners[c]->map_start) g_owners[c]->map_start();
+}
+
+/* One census line, to the backend log always and to the console when something was left. */
+static void census_line(int n, int cls, const char *who)
+{
+    char *line = sh_textf("Script teardown left %d %s objects (%s)", n, SH_API_TEARDOWN_NAMES[cls], who);
+    if (!line) return;
+#ifndef SH_SCRIPT_PURE
+    backend_log(line);
+#endif
+    if (n && g_console) g_console(g_console_ctx, SH_SCRIPT_LINE_CENSUS, line);
+    free(line);
+}
+
+/* The map ended: every mod closed, every owner's close_all ran. Count what is left per mod and class, log every
+ * line (zeros included, so a reader can tell a whole census from a cut one), then the whole map's. */
+static void tear_census(void)
+{
+    int i, c, any = 0, sum[SH_API_TEARDOWN_COUNT];
+    memset(sum, 0, sizeof sum);
+    for (i = 0; i < g_nmods; i++) {
+        shs_mod *m = g_modv[i];
+        int counts[SH_API_TEARDOWN_COUNT];
+        if (!m->in_map || !m->opened) continue;
+        any = 1;
+        memset(counts, 0, sizeof counts);
+        for (c = SH_API_TEARDOWN_NONE + 1; c < SH_API_TEARDOWN_COUNT; c++) {
+            int n = m->tear_failed[c];
+            if (g_owners[c] && g_owners[c]->live) {
+                int live = g_owners[c]->live(m->salt);
+                if (live > 0) n += live;
+            }
+            counts[c] = n;
+            sum[c] += n;
+            census_line(n, c, m->name);
+        }
+        AcquireSRWLockExclusive(&g_lock);
+        memcpy(m->census, counts, sizeof counts);
+        m->census_taken = 1;
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+    if (!any) return;
+    for (c = SH_API_TEARDOWN_NONE + 1; c < SH_API_TEARDOWN_COUNT; c++) {
+        int n = sum[c];
+        if (g_owners[c] && g_owners[c]->census) {
+            int all = g_owners[c]->census();
+            n = all > 0 ? all : 0;
+            if (sum[c] > n) n = sum[c];
+        }
+        census_line(n, c, "all mods");
+        AcquireSRWLockExclusive(&g_lock);
+        g_census_all[c] = n;
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    g_census_all_taken = 1;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+/* The runtime owns two classes: time (its timers and coroutines) and hooks (the hook bus's registrations and the
+ * entity bus's bindings). Both are dropped with the state, so what is left after close is a fault. */
+static shs_mod *mod_by_salt(const char *salt)
+{
+    int i;
+    for (i = 0; salt && i < g_nmods; i++) if (g_modv[i]->salt[0] && !_stricmp(g_modv[i]->salt, salt)) return g_modv[i];
+    return NULL;
+}
+
+static int time_live(const char *salt) { shs_mod *m = mod_by_salt(salt); return m ? m->ntimers : 0; }
+
+static int time_census(void)
+{
+    int i, n = 0;
+    for (i = 0; i < g_nmods; i++) n += g_modv[i]->ntimers;
+    return n;
+}
+
+static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];
+static void (*g_hook_idle[SH_SCRIPT_HOOK_COUNT])(void);
+
+void sh_script_set_hook_idle(int kind, void (*idle)(void))
+{
+    if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_idle[kind] = idle;
+}
+
+/* Take n handlers off hook `kind`; the last one going tells the hook's site it is idle (sh_script_set_hook_idle). */
+static void hook_count_drop(int kind, LONG n)
+{
+    LONG left;
+    if (n <= 0) return;
+    left = InterlockedExchangeAdd(&g_hook_counts[kind], -n) - n;
+    if (left <= 0 && left + n > 0 && g_hook_idle[kind]) g_hook_idle[kind]();
+}
+
+static int hooks_live(const char *salt)
+{
+    shs_mod *m = mod_by_salt(salt);
+    int k, n;
+    if (!m) return 0;
+    n = m->nregs + m->nbinds;
+    for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) n += m->hook_counts[k] > 0 ? m->hook_counts[k] : 0;
+    return n;
+}
+
+static int hooks_census(void)
+{
+    int k, n = 0;
+    for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) {
+        LONG c = InterlockedCompareExchange(&g_hook_counts[k], 0, 0);
+        if (c > 0) n += (int)c;
+    }
+    return n;
+}
+
+static const sh_script_teardown_ops k_time_owner = { time_live, time_census, NULL, NULL, NULL };
+static const sh_script_teardown_ops k_hooks_owner = { hooks_live, hooks_census, NULL, NULL, NULL };
+
+static void runtime_owners(void)
+{
+    sh_script_teardown_owner(SH_API_TEARDOWN_TIME, &k_time_owner);
+    sh_script_teardown_owner(SH_API_TEARDOWN_HOOKS, &k_hooks_owner);
+}
+
+int sh_script_teardown_census(const char *salt, int counts[SH_API_TEARDOWN_COUNT])
+{
+    int i, found = 0;
+    if (!counts) return 0;
+    memset(counts, 0, sizeof(int) * SH_API_TEARDOWN_COUNT);
+    AcquireSRWLockShared(&g_lock);
+    if (!salt) {
+        if (g_census_all_taken) { memcpy(counts, g_census_all, sizeof g_census_all); found = 1; }
+    } else {
+        for (i = 0; i < g_nmods; i++)
+            if (g_modv[i]->salt[0] && !_stricmp(g_modv[i]->salt, salt) && g_modv[i]->census_taken) {
+                memcpy(counts, g_modv[i]->census, sizeof g_modv[i]->census);
+                found = 1;
+            }
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return found;
+}
+
 static int on_map(lua_State *L, const char *kind)
 {
     if (lua_type(L, 1) != LUA_TFUNCTION)
@@ -1226,8 +1863,8 @@ static int on_map_end(lua_State *L) { return on_map(L, "map_end"); }
 
 /* ------------------------------------------- engine-wide hook bus */
 
-static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];
 static void (*g_hook_wanted[SH_SCRIPT_HOOK_COUNT])(void);
+static sh_script_hook_place_fn g_hook_place[SH_SCRIPT_HOOK_COUNT];
 
 int sh_script_hook_active(int kind)
 {
@@ -1240,6 +1877,11 @@ void sh_script_set_hook_wanted(int kind, void (*wanted)(void))
     if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_wanted[kind] = wanted;
 }
 
+void sh_script_set_hook_place(int kind, sh_script_hook_place_fn place)
+{
+    if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_place[kind] = place;
+}
+
 static int hook_kind_by_name(const char *name)
 {
     int i;
@@ -1249,11 +1891,150 @@ static int hook_kind_by_name(const char *name)
     return -1;
 }
 
-/* Set or remove one named/entity-keyed hook in SHS_REG_HOOKS[kind]. */
-static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char *call)
+static sh_script_subject_ops g_subject;
+
+void sh_script_set_subject_ops(const sh_script_subject_ops *ops)
+{
+    if (ops) g_subject = *ops;
+    else memset(&g_subject, 0, sizeof g_subject);
+}
+
+/* The registration of `kind` under the key (a name, or the entity handle `ent`), or -1. */
+static int reg_find(const shs_mod *m, int kind, const char *key, uint64_t ent)
+{
+    int i;
+    for (i = 0; i < m->nregs; i++) {
+        const shs_hookreg *r = &m->regs[i];
+        if (r->kind != kind) continue;
+        if (ent ? r->ent == ent : (r->key && key && !strcmp(r->key, key))) return i;
+    }
+    return -1;
+}
+
+static void reg_free(shs_hookreg *r)
+{
+    free(r->key);
+    free(r->cls);
+    free(r->def);
+    memset(r, 0, sizeof *r);
+}
+
+static void reg_remove(shs_mod *m, int i)
+{
+    shs_hookreg gone;
+    if (i < 0 || i >= m->nregs) return;
+    AcquireSRWLockExclusive(&g_lock);
+    gone = m->regs[i];
+    memmove(&m->regs[i], &m->regs[i + 1], (size_t)(m->nregs - i - 1) * sizeof m->regs[0]);
+    m->nregs--;
+    ReleaseSRWLockExclusive(&g_lock);
+    reg_free(&gone);
+}
+
+static void regs_free(shs_mod *m)
+{
+    int i;
+    shs_hookreg *regs;
+    int n;
+    AcquireSRWLockExclusive(&g_lock);
+    regs = m->regs;
+    n = m->nregs;
+    m->regs = NULL;
+    m->nregs = m->cregs = 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    for (i = 0; i < n; i++) reg_free(&regs[i]);
+    free(regs);
+}
+
+/* Record or update a registration (the C copy of the Lua bucket). 0 when memory ran out. */
+static int reg_set(shs_mod *m, int kind, const char *key, uint64_t ent, int priority, const char *cls, const char *def)
+{
+    int i = reg_find(m, kind, key, ent);
+    char *k = NULL, *c = NULL, *d = NULL;
+    if ((key && !ent && !(k = _strdup(key))) || (cls && !(c = _strdup(cls))) || (def && !(d = _strdup(def)))) {
+        free(k); free(c); free(d);
+        return 0;
+    }
+    if (i < 0 && m->nregs == m->cregs) {
+        int cap = m->cregs ? m->cregs * 2 : 8;
+        shs_hookreg *grown = (shs_hookreg *)realloc(m->regs, (size_t)cap * sizeof *grown);
+        if (!grown) { free(k); free(c); free(d); return 0; }
+        AcquireSRWLockExclusive(&g_lock);
+        m->regs = grown;
+        m->cregs = cap;
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    if (i < 0) {
+        i = m->nregs++;
+        memset(&m->regs[i], 0, sizeof m->regs[i]);
+        m->regs[i].kind = kind;
+        m->regs[i].ent = ent;
+        m->regs[i].key = k;
+        m->regs[i].seq = ++m->reg_seq;
+        k = NULL;
+    }
+    free(m->regs[i].cls);
+    free(m->regs[i].def);
+    m->regs[i].priority = priority;
+    m->regs[i].cls = c;
+    m->regs[i].def = d;
+    ReleaseSRWLockExclusive(&g_lock);
+    free(k);
+    return 1;
+}
+
+/* A registration's options (api 2), read from the table at `opts` (none or nil: the defaults). */
+typedef struct shs_hook_opts { int priority; const char *cls; const char *def; } shs_hook_opts;
+
+static void hook_opts_read(lua_State *L, int kind, int opts, const char *call, shs_hook_opts *o)
+{
+    memset(o, 0, sizeof *o);
+    if (!opts || lua_isnoneornil(L, opts) || shs_mod_of(L)->api < 2) return;
+    if (lua_type(L, opts) != LUA_TTABLE)
+        sh_script_refuse(L, "\"%s\" takes its options as a table, got %s", call, luaL_typename(L, opts));
+    lua_pushnil(L);
+    while (lua_next(L, opts)) {
+        const char *k = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+        if (k && !strcmp(k, "priority")) {
+            lua_Integer p;
+            int isint = 0;
+            if (SH_SCRIPT_HOOKS[kind].compose == SH_API_COMPOSE_EXCLUSIVE)
+                sh_script_refuse(L, "\"%s\" takes no priority: the map's choice of mod orders an exclusive hook", call);
+            p = lua_tointegerx(L, -1, &isint);
+            if (!isint || p < SH_SCRIPT_HOOK_PRIORITY_MIN || p > SH_SCRIPT_HOOK_PRIORITY_MAX)
+                sh_script_refuse(L, "\"%s\" needs a whole number from %d to %d as its priority", call,
+                                 SH_SCRIPT_HOOK_PRIORITY_MIN, SH_SCRIPT_HOOK_PRIORITY_MAX);
+            o->priority = (int)p;
+        } else if (k && !strcmp(k, "class")) {
+            const char *v = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+            int i, ok = v && v[0];
+            for (i = 0; ok && v[i]; i++)
+                ok = (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z') || v[i] == '_' || v[i] == ':' ||
+                     (i && v[i] >= '0' && v[i] <= '9');
+            if (!ok) sh_script_refuse(L, "\"%s\" needs a kind name or an engine class name as its class", call);
+            o->cls = v;
+            for (i = 0; i < SH_API_KIND_COUNT; i++)       /* a kind name means its engine class */
+                if (!strcmp(SH_API_KINDS[i].name, v) && SH_API_KINDS[i].engine_class) o->cls = SH_API_KINDS[i].engine_class;
+        } else if (k && !strcmp(k, "def")) {
+            const char *v = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+            if (!v || !v[0]) sh_script_refuse(L, "\"%s\" needs an entityDef name as its def", call);
+            o->def = v;
+        } else {
+            sh_script_refuse(L, "\"%s\" does not take the option \"%s\"; its options are priority, class and def", call,
+                             k ? k : luaL_typename(L, -2));
+        }
+        lua_pop(L, 1);
+    }
+}
+
+/* Set or remove one named/entity-keyed hook in SHS_REG_HOOKS[kind]: the bucket holds order = {key...}, fns =
+ * {[key] = fn} and, for a registration with options, prio, cls and def = {[key] = value}. */
+static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, int opts_idx, const char *call)
 {
     shs_mod *m = shs_mod_of(L);
-    shs_entity_ud *ent_key;
+    shs_entity_ud *ent_key = NULL;
+    shs_hook_opts o;
     int removing, existed;
     int t_bucket, t_fns, t_order;
     if (lua_type(L, key_idx) == LUA_TSTRING) {
@@ -1270,6 +2051,15 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
     removing = lua_isnoneornil(L, fn_idx);
     if (!removing && lua_type(L, fn_idx) != LUA_TFUNCTION)
         sh_script_refuse(L, "\"%s\" needs a function (or nil to remove), got %s", call, luaL_typename(L, fn_idx));
+    hook_opts_read(L, kind, removing ? 0 : opts_idx, call, &o);
+    /* A hook whose engine side cannot be placed would never fire: the registration says so instead of keeping a
+     * handler that waits forever. */
+    if (!removing && g_hook_place[kind]) {
+        const char *why = g_hook_place[kind](kind);
+        if (why)
+            sh_script_refuse(L, "\"on.%s\" is not available in this game build: %s", SH_SCRIPT_HOOKS[kind].name,
+                             why[0] ? why : "its engine site could not be placed");
+    }
 
     lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS);
     if (lua_rawgeti(L, -1, kind + 1) != LUA_TTABLE) {
@@ -1277,6 +2067,9 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
         lua_newtable(L);
         lua_newtable(L); lua_setfield(L, -2, "order");
         lua_newtable(L); lua_setfield(L, -2, "fns");
+        lua_newtable(L); lua_setfield(L, -2, "prio");
+        lua_newtable(L); lua_setfield(L, -2, "cls");
+        lua_newtable(L); lua_setfield(L, -2, "def");
         lua_pushvalue(L, -1);
         lua_rawseti(L, -3, kind + 1);
     }
@@ -1295,10 +2088,26 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
             lua_rawset(L, t_fns);
             if (m->hook_counts[kind] > 0) {
                 m->hook_counts[kind]--;
-                InterlockedDecrement(&g_hook_counts[kind]);
+                hook_count_drop(kind, 1);
             }
+            reg_remove(m, reg_find(m, kind, ent_key ? NULL : lua_tostring(L, key_idx), ent_key ? ent_key->handle : 0));
         }
     } else {
+        static const char *const fields[3] = { "prio", "cls", "def" };
+        int f;
+        if (!reg_set(m, kind, ent_key ? NULL : lua_tostring(L, key_idx), ent_key ? ent_key->handle : 0, o.priority,
+                     o.cls, o.def))
+            luaL_error(L, "not enough memory");
+        for (f = 0; f < 3; f++) {
+            lua_getfield(L, t_bucket, fields[f]);
+            lua_pushvalue(L, key_idx);
+            if (f == 0 && o.priority) lua_pushinteger(L, o.priority);
+            else if (f == 1 && o.cls) lua_pushstring(L, o.cls);
+            else if (f == 2 && o.def) lua_pushstring(L, o.def);
+            else lua_pushnil(L);
+            lua_rawset(L, -3);
+            lua_pop(L, 1);
+        }
         lua_pushvalue(L, key_idx);
         lua_pushvalue(L, fn_idx);
         lua_rawset(L, t_fns);
@@ -1330,7 +2139,7 @@ static int on_hook_typed(lua_State *L)
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
     _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_SCRIPT_HOOKS[kind].name);
-    return hook_set(L, kind, 1, 2, call);
+    return hook_set(L, kind, 1, 2, 3, call);
 }
 
 static int on_hook_add(lua_State *L)
@@ -1339,9 +2148,10 @@ static int on_hook_add(lua_State *L)
     int kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
+    refuse_hook_version(L, &SH_SCRIPT_HOOKS[kind]);
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
-    return hook_set(L, kind, 2, 3, "on.add");
+    return hook_set(L, kind, 2, 3, 4, "on.add");
 }
 
 void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx))
@@ -1370,7 +2180,64 @@ static int on_hook_unhook(lua_State *L)
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
     lua_pushnil(L);
-    return hook_set(L, kind, 2, lua_gettop(L), "on.unhook");
+    return hook_set(L, kind, 2, lua_gettop(L), 0, "on.unhook");
+}
+
+/* on.list(): this mod's registrations, { {hook=, key=, priority=, class=, def=}, ... }: the engine bus's in the
+ * table's order of hooks and registration order, then the entity bus's (key: the entityDef) by name. */
+static int on_list(lua_State *L)
+{
+    shs_mod *m = shs_mod_of(L);
+    int k, i, n = 0, out;
+    lua_newtable(L);
+    out = lua_gettop(L);
+    for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) {
+        unsigned last = 0;
+        for (;;) {                                        /* this hook's registrations by seq */
+            const shs_hookreg *r = NULL;
+            for (i = 0; i < m->nregs; i++)
+                if (m->regs[i].kind == k && m->regs[i].seq > last && (!r || m->regs[i].seq < r->seq)) r = &m->regs[i];
+            if (!r) break;
+            last = r->seq;
+            lua_createtable(L, 0, 5);
+            lua_pushstring(L, SH_SCRIPT_HOOKS[k].name); lua_setfield(L, -2, "hook");
+            if (r->ent) sh_script_push_entity(L, r->ent); else lua_pushstring(L, r->key ? r->key : "");
+            lua_setfield(L, -2, "key");
+            lua_pushinteger(L, r->priority); lua_setfield(L, -2, "priority");
+            if (r->cls) { lua_pushstring(L, r->cls); lua_setfield(L, -2, "class"); }
+            if (r->def) { lua_pushstring(L, r->def); lua_setfield(L, -2, "def"); }
+            lua_rawseti(L, out, ++n);
+        }
+    }
+    lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLERS);
+    for (k = 0; k < SH_API_EHOOK_COUNT; k++) {
+        const char **names = NULL;
+        int nn = 0, cn = 0, j;
+        if (lua_getfield(L, -1, SH_API_ENTITY_HOOKS[k].name) != LUA_TTABLE) { lua_pop(L, 1); continue; }
+        lua_pushnil(L);
+        while (lua_next(L, -2)) {                         /* the keys stay in the table while it is on the stack */
+            lua_pop(L, 1);
+            if (lua_type(L, -1) != LUA_TSTRING) continue;
+            if (nn == cn) {
+                const char **grown = (const char **)realloc((void *)names, (size_t)(cn = cn ? cn * 2 : 16) * sizeof *grown);
+                if (!grown) { free((void *)names); return luaL_error(L, "not enough memory"); }
+                names = grown;
+            }
+            names[nn++] = lua_tostring(L, -1);
+        }
+        if (nn) qsort((void *)names, (size_t)nn, sizeof *names, name_cmp);
+        for (j = 0; j < nn; j++) {
+            lua_createtable(L, 0, 3);
+            lua_pushstring(L, SH_API_ENTITY_HOOKS[k].name); lua_setfield(L, -2, "hook");
+            lua_pushstring(L, names[j]); lua_setfield(L, -2, "key");
+            lua_pushinteger(L, 0); lua_setfield(L, -2, "priority");
+            lua_rawseti(L, out, ++n);
+        }
+        free((void *)names);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return 1;
 }
 
 typedef struct shs_hook_req {
@@ -1380,15 +2247,35 @@ typedef struct shs_hook_req {
     sh_script_hook_result_fn consume_result;
     void *ctx;
     int handled;
+    int band;             /* the priority whose handlers this pass runs */
+    void *subject;        /* the engine entity the dispatch is about, or NULL */
+    uint64_t subject_handle;   /* its handle (entity keys), 0 when none */
 } shs_hook_req;
 
 static __declspec(thread) int t_hook_depth;
+
+/* 1 when the registration with these filters runs for this dispatch. */
+static int hook_filter_match(shs_mod *m, const shs_hook_req *rq, const char *cls, const char *def)
+{
+    if (!cls && !def) return 1;
+    if (!rq->subject) return 0;
+    if (cls && (!g_subject.is_a || g_subject.is_a(rq->subject, cls) != 1)) return 0;
+    if (def) {
+        char full[256];
+        if (!g_subject.def_is) return 0;
+        if (g_subject.def_is(rq->subject, def) == 1) return 1;
+        if (_strnicmp(def, "mods/", 5) == 0) return 0;
+        _snprintf_s(full, sizeof full, _TRUNCATE, "mods/%s/%s", m->salt, def);
+        return g_subject.def_is(rq->subject, full) == 1;
+    }
+    return 1;
+}
 
 static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
 {
     shs_mod *m = shs_mod_of(L);
     int base = lua_gettop(L);
-    int t_bucket, t_fns, t_order, t_snap;
+    int t_bucket, t_fns, t_order, t_snap, t_prio, t_cls, t_def;
     lua_Integer i, n, nsnap = 0;
 
     if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS) != LUA_TTABLE) { lua_settop(L, base); return; }
@@ -1396,6 +2283,9 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
     t_bucket = lua_gettop(L);
     lua_getfield(L, t_bucket, "fns"); t_fns = lua_gettop(L);
     lua_getfield(L, t_bucket, "order"); t_order = lua_gettop(L);
+    lua_getfield(L, t_bucket, "prio"); t_prio = lua_gettop(L);
+    lua_getfield(L, t_bucket, "cls"); t_cls = lua_gettop(L);
+    lua_getfield(L, t_bucket, "def"); t_def = lua_gettop(L);
     n = (lua_Integer)lua_rawlen(L, t_order);
     if (n <= 0) { lua_settop(L, base); return; }
 
@@ -1420,6 +2310,14 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
             continue;
         }
         fn_idx = lua_gettop(L);
+        {
+            int prio;
+            lua_pushvalue(L, key_idx);
+            lua_rawget(L, t_prio);
+            prio = (int)lua_tointeger(L, -1);
+            lua_pop(L, 1);
+            if (prio != rq->band) { lua_pop(L, 2); continue; }
+        }
         ent_key = (shs_entity_ud *)luaL_testudata(L, key_idx, SHS_MT_ENTITY);
         if (ent_key) {
             if (ent_key->dead || !ent_key->handle || !sh_script_handle_entity((sh_script_handle)ent_key->handle)) {
@@ -1429,12 +2327,28 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
                 lua_rawset(L, t_fns);
                 if (m->hook_counts[rq->kind] > 0) {
                     m->hook_counts[rq->kind]--;
-                    InterlockedDecrement(&g_hook_counts[rq->kind]);
+                    hook_count_drop(rq->kind, 1);
                 }
+                reg_remove(m, reg_find(m, rq->kind, NULL, ent_key->handle));
                 lua_pop(L, 2);
                 continue;
             }
+            /* about one entity: an entity key answers for that entity only */
+            if (rq->subject && ent_key->handle != rq->subject_handle) { lua_pop(L, 2); continue; }
             is_ent = 1;
+        }
+        {
+            const char *cls, *def;
+            int keep;
+            lua_pushvalue(L, key_idx);
+            lua_rawget(L, t_cls);
+            lua_pushvalue(L, key_idx);
+            lua_rawget(L, t_def);
+            cls = lua_tostring(L, -2);
+            def = lua_tostring(L, -1);
+            keep = hook_filter_match(m, rq, cls, def);
+            lua_pop(L, 2);
+            if (!keep) { lua_pop(L, 2); continue; }
         }
         call_base = lua_gettop(L);
         lua_pushvalue(L, fn_idx);
@@ -1528,11 +2442,43 @@ static int enter_run(void);
 static void leave_run(void);
 static int run_job(shs_mod *m, lua_CFunction job, void *ud);
 
+/* 1 when the mod has a registration of `kind` at priority `band`. */
+static int mod_has_band(const shs_mod *m, int kind, int band)
+{
+    int i;
+    for (i = 0; i < m->nregs; i++) if (m->regs[i].kind == kind && m->regs[i].priority == band) return 1;
+    return 0;
+}
+
+/* The priorities the running mods registered `kind` at, highest first (at most 201 distinct). */
+static int hook_bands(int kind, int out[SH_SCRIPT_HOOK_PRIORITY_MAX - SH_SCRIPT_HOOK_PRIORITY_MIN + 1])
+{
+    unsigned char seen[SH_SCRIPT_HOOK_PRIORITY_MAX - SH_SCRIPT_HOOK_PRIORITY_MIN + 1];
+    int i, k, p, n = 0;
+    memset(seen, 0, sizeof seen);
+    for (i = 0; i < g_nmods; i++) {
+        const shs_mod *m = g_modv[i];
+        if (!m->in_map || m->status != SH_SCRIPT_RUNNING || m->hook_counts[kind] <= 0) continue;
+        for (k = 0; k < m->nregs; k++)
+            if (m->regs[k].kind == kind) seen[m->regs[k].priority - SH_SCRIPT_HOOK_PRIORITY_MIN] = 1;
+    }
+    for (p = SH_SCRIPT_HOOK_PRIORITY_MAX; p >= SH_SCRIPT_HOOK_PRIORITY_MIN; p--)
+        if (seen[p - SH_SCRIPT_HOOK_PRIORITY_MIN]) out[n++] = p;
+    return n;
+}
+
 int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx)
 {
+    return sh_script_hook_dispatch_on(kind, NULL, push_args, consume_result, ctx);
+}
+
+int sh_script_hook_dispatch_on(int kind, void *subject, sh_script_hook_push_fn push_args,
+                               sh_script_hook_result_fn consume_result, void *ctx)
+{
     shs_hook_req req;
-    int i, already_running, step, first, last = -1;
+    int bands[SH_SCRIPT_HOOK_PRIORITY_MAX - SH_SCRIPT_HOOK_PRIORITY_MIN + 1];
+    int i, already_running, step, first, last, b, nbands;
     if (!sh_script_hook_active(kind)) return 0;
     if (t_hook_depth >= 4) return 0;
     already_running = (g_run_tid == GetCurrentThreadId());
@@ -1544,10 +2490,14 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
     req.consume_result = consume_result;
     req.ctx = ctx;
     req.handled = 0;
+    req.subject = subject;
+    req.subject_handle = subject && g_subject.handle_of ? g_subject.handle_of(subject) : 0;
     hook_choices_read();
     first = g_hook_first[kind] < g_nmods ? g_hook_first[kind] : -1;
-    /* the mod the map chose, then the map's mods in the order it lists them */
-    for (step = first >= 0 ? -1 : 0; !req.handled && !g_end_pending; step++) {
+    nbands = hook_bands(kind, bands);
+    /* priority highest first; within one, the mod the map chose, then the map's mods in the order it lists them */
+    for (b = 0; b < nbands && !req.handled && !g_end_pending; b++)
+    for (req.band = bands[b], last = -1, step = first >= 0 ? -1 : 0; !req.handled && !g_end_pending; step++) {
         shs_mod *m;
         if (step < 0) m = g_modv[first];
         else {
@@ -1561,6 +2511,7 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
             last = m->row;
         }
         if (!m->in_map || m->status != SH_SCRIPT_RUNNING || !m->L || m->hook_counts[kind] <= 0) continue;
+        if (!mod_has_band(m, kind, req.band)) continue;
         if (!already_running) {
             (void)run_job(m, hook_dispatch_job, &req);
         } else {
@@ -1619,6 +2570,58 @@ int sh_script_hook_post(int kind, const sh_script_event *ev)
     }
     ReleaseSRWLockShared(&g_lock);
     for (i = 0; i < n; i++) sh_script_queue_push(hooks[i], ev);
+    return n;
+}
+
+int sh_script_hooks_list(sh_script_hook_reg_fn fn, void *context)
+{
+    int k, n = 0;
+    AcquireSRWLockShared(&g_lock);
+    for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) {
+        int p, position = 0, first = g_hook_first[k] < g_nmods ? g_hook_first[k] : -1;
+        for (p = SH_SCRIPT_HOOK_PRIORITY_MAX; p >= SH_SCRIPT_HOOK_PRIORITY_MIN; p--) {
+            int step, last = -1, i;
+            for (step = first >= 0 ? -1 : 0;; step++) {
+                const shs_mod *m;
+                unsigned seq = 0;
+                if (step < 0) m = g_modv[first];
+                else {
+                    int next = -1;
+                    for (i = 0; i < g_nmods; i++) {
+                        if (!g_modv[i]->in_map || i == first || g_modv[i]->row <= last) continue;
+                        if (next < 0 || g_modv[i]->row < g_modv[next]->row) next = i;
+                    }
+                    if (next < 0) break;
+                    m = g_modv[next];
+                    last = m->row;
+                }
+                if (!m->in_map || m->status != SH_SCRIPT_RUNNING) continue;
+                for (;;) {                                /* this mod's registrations at p, by seq */
+                    const shs_hookreg *r = NULL;
+                    char key[48];
+                    sh_script_hook_reg out;
+                    for (i = 0; i < m->nregs; i++) {
+                        const shs_hookreg *c = &m->regs[i];
+                        if (c->kind == k && c->priority == p && c->seq > seq && (!r || c->seq < r->seq)) r = c;
+                    }
+                    if (!r) break;
+                    seq = r->seq;
+                    if (r->ent) _snprintf_s(key, sizeof key, _TRUNCATE, "entity %llu", (unsigned long long)r->ent);
+                    out.mod = m->name;
+                    out.salt = m->salt;
+                    out.hook = SH_SCRIPT_HOOKS[k].name;
+                    out.key = r->ent ? key : (r->key ? r->key : "");
+                    out.priority = r->priority;
+                    out.position = ++position;
+                    out.class_name = r->cls;
+                    out.def = r->def;
+                    if (fn) fn(context, &out);
+                    n++;
+                }
+            }
+        }
+    }
+    ReleaseSRWLockShared(&g_lock);
     return n;
 }
 
@@ -1689,24 +2692,364 @@ static int namespace_newindex(lua_State *L)
     return sh_script_refuse(L, "%s", lua_tostring(L, lua_upvalueindex(1)));
 }
 
-/* Append one row; a row with the form, place and name of an earlier one takes its place. */
-static int api_put(const sh_script_api_row *row)
+/* ------------------------------------------------------------ the table */
+
+/* Every row added (sh_script_api_add_rows, sh_script_api_add), sorted once by form, place, name and since before
+ * the first state opens (rows_seal). A state resolves a name when a script first uses it: a binary search over the
+ * place, then the version its mod declares, then the signatures the row needs; the function is then kept in the
+ * state's own table for that place, so a hot call costs one table hit. Nothing is built per state up front. */
+struct shs_row {
+    const char   *name;
+    lua_CFunction fn;
+    unsigned char form, where, realm, client_callable, teardown;
+    short         since, until;       /* the api versions [since, until) that have it; until 0: every later one */
+    short         upvalue;
+    const char   *replaced_by;        /* what api >= until calls instead, or NULL */
+    const char   *returns;            /* its first return type, or NULL when the table does not say */
+    const char *const *needs;         /* the signatures it needs, nneeds of them */
+    int           nneeds;
+    unsigned      seq;                /* the order it was added in: a later row with the same key takes its place */
+};
+
+static shs_row *g_rows;
+static int g_nrows, g_crows;
+static int g_rows_sorted;
+static unsigned g_row_seq;
+static const sh_script_api_row **g_api_tables;   /* the row tables added, so one is added once */
+static int g_napi_tables, g_capi_tables;
+static int (*g_sig_available)(const char *signature);
+
+void sh_script_set_signature_check(int (*available)(const char *signature)) { g_sig_available = available; }
+
+static int row_append(const sh_script_api_row *r)
+{
+    shs_row *o;
+    if (g_nrows == g_crows) {
+        int cap = g_crows ? g_crows * 2 : 512;
+        shs_row *grown = (shs_row *)realloc(g_rows, (size_t)cap * sizeof *grown);
+        if (!grown) return 0;
+        g_rows = grown;
+        g_crows = cap;
+    }
+    o = &g_rows[g_nrows++];
+    memset(o, 0, sizeof *o);
+    o->name = r->name;
+    o->fn = r->fn;
+    o->form = r->form;
+    o->where = r->where;
+    o->realm = r->realm;
+    o->client_callable = r->client_callable;
+    o->teardown = r->teardown;
+    o->since = r->since > 0 ? r->since : 1;
+    o->upvalue = r->upvalue;
+    o->until = r->until;
+    o->replaced_by = r->replaced_by;
+    o->returns = r->returns;
+    o->needs = r->needs;
+    for (o->nneeds = 0; r->needs && r->needs[o->nneeds]; o->nneeds++) {}
+    o->seq = ++g_row_seq;
+    g_rows_sorted = 0;
+    return 1;
+}
+
+static int key_cmp(int form, int where, const char *name, const shs_row *r)
+{
+    if (form != r->form) return form < r->form ? -1 : 1;
+    if (where != r->where) return where < r->where ? -1 : 1;
+    return strcmp(name, r->name);
+}
+
+static int row_cmp(const void *a, const void *b)
+{
+    const shs_row *x = (const shs_row *)a, *y = (const shs_row *)b;
+    int c = key_cmp(x->form, x->where, x->name, y);
+    if (c) return c;
+    if (x->since != y->since) return x->since < y->since ? -1 : 1;
+    return x->seq < y->seq ? -1 : x->seq > y->seq;
+}
+
+/* The table's index entry of a row (SH_API_ROWS, sorted by form, place, name and since like g_rows), or NULL for a
+ * row the table does not hold (one a test adds). */
+static const sh_api_row_info *row_info(const shs_row *r)
+{
+    int lo = 0, hi = SH_API_ROW_COUNT;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2, c;
+        const sh_api_row_info *x = &SH_API_ROWS[mid];
+        c = r->form != x->form ? (r->form < x->form ? -1 : 1)
+          : r->where != x->where ? (r->where < x->where ? -1 : 1)
+          : strcmp(r->name, x->name);
+        if (!c) c = r->since != x->since ? (r->since < x->since ? -1 : 1) : 0;
+        if (!c) return x;
+        if (c > 0) lo = mid + 1; else hi = mid;
+    }
+    return NULL;
+}
+
+/* Sort the rows and keep, of rows with one form, place, name and since, the one added last; then give each the
+ * versions, replacement and signatures the table's index records for it. */
+static void rows_seal(void)
+{
+    int i, w = 0;
+    if (g_rows_sorted) return;
+    if (g_nrows > 1) qsort(g_rows, (size_t)g_nrows, sizeof *g_rows, row_cmp);
+    for (i = 0; i < g_nrows; i++) {
+        if (w && !key_cmp(g_rows[i].form, g_rows[i].where, g_rows[i].name, &g_rows[w - 1]) &&
+            g_rows[i].since == g_rows[w - 1].since) {
+            g_rows[w - 1] = g_rows[i];                  /* the later one takes its place */
+            continue;
+        }
+        g_rows[w++] = g_rows[i];
+    }
+    g_nrows = w;
+    for (i = 0; i < g_nrows; i++) {
+        shs_row *r = &g_rows[i];
+        const sh_api_row_info *x = row_info(r);
+        if (!x) continue;
+        if (!r->until) r->until = x->until;
+        if (!r->replaced_by) r->replaced_by = x->replaced_by;
+        if (!r->nneeds && x->needs_count) {
+            r->needs = &SH_API_NEEDS[x->needs];
+            r->nneeds = x->needs_count;
+        }
+    }
+    g_rows_sorted = 1;
+}
+
+/* The first row at or after the key form/where/name (name NULL: the first row of the place). */
+static int row_lower(int form, int where, const char *name)
+{
+    int lo = 0, hi = g_nrows;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        const shs_row *r = &g_rows[mid];
+        int c = name ? key_cmp(form, where, name, r)
+                     : (form != r->form ? (form < r->form ? -1 : 1) : where != r->where ? (where < r->where ? -1 : 1) : -1);
+        if (c > 0) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+/* The rows of one place: *first and the count. */
+static int place_rows(int form, int where, int *first)
+{
+    int i = row_lower(form, where, NULL), n = 0;
+    *first = i;
+    while (i + n < g_nrows && g_rows[i + n].form == form && g_rows[i + n].where == where) n++;
+    return n;
+}
+
+static int row_in_version(const shs_row *r, int version)
+{
+    return r->since <= version && (!r->until || version < r->until);
+}
+
+/* The row of form/where/name for api `version`, or NULL; *newer and *retired (may be NULL) get a row of that name
+ * the version is too old for, or one it retired. Of rows whose versions overlap (a row added without its until),
+ * the latest since that the version has wins. */
+static const shs_row *row_find(int form, int where, const char *name, int version, const shs_row **newer,
+                               const shs_row **retired)
 {
     int i;
-    for (i = 0; i < g_napi; i++)
-        if (g_api[i].form == row->form && g_api[i].where == row->where && !strcmp(g_api[i].name, row->name)) {
-            g_api[i] = *row;
-            return 1;
-        }
-    if (g_napi == g_capi) {
-        int cap = g_capi ? g_capi * 2 : 512;
-        sh_script_api_row *grown = (sh_script_api_row *)realloc(g_api, (size_t)cap * sizeof *grown);
-        if (!grown) return 0;
-        g_api = grown;
-        g_capi = cap;
+    const shs_row *found = NULL;
+    if (newer) *newer = NULL;
+    if (retired) *retired = NULL;
+    if (!name) return NULL;
+    for (i = row_lower(form, where, name); i < g_nrows && !key_cmp(form, where, name, &g_rows[i]); i++) {
+        const shs_row *r = &g_rows[i];
+        if (row_in_version(r, version)) found = r;
+        else if (r->since > version) { if (newer && !*newer) *newer = r; }
+        else if (retired) *retired = r;
     }
-    g_api[g_napi++] = *row;
-    return 1;
+    if (found && retired) *retired = NULL;
+    return found;
+}
+
+/* The first signature the row needs that did not resolve, or NULL. */
+static const char *row_missing(const shs_row *r)
+{
+    int i;
+    if (!g_sig_available) return NULL;
+    for (i = 0; i < r->nneeds; i++) if (!g_sig_available(r->needs[i])) return r->needs[i];
+    return NULL;
+}
+
+/* What a call on a gone receiver answers by the stale rule: 1 false (an action: it returns nothing, or first a
+ * boolean), 0 nil (a query), -1 when the table does not say (the row's own check answers). */
+static int row_gone_false(const shs_row *r)
+{
+    if (!r->returns) return -1;
+    return !r->returns[0] || strncmp(r->returns, "boolean", 7) == 0;
+}
+
+/* The name a sentence gives a row: "ns.name" for a namespace's function, else its name. */
+static void row_display(char *out, size_t cap, int form, int where, const char *name)
+{
+    if (form == SH_SCRIPT_API_FIELD && where < SH_API_NS_COUNT)
+        _snprintf_s(out, cap, _TRUNCATE, "%s.%s", SH_API_NAMESPACES[where].name, name);
+    else
+        _snprintf_s(out, cap, _TRUNCATE, "%s", name);
+}
+
+static int state_version(lua_State *L)
+{
+    shs_mod *m = shs_mod_of(L);
+    return m && m->api > 0 ? m->api : SH_SCRIPT_API_VERSION;
+}
+
+/* Raise the version sentence when a row of the name exists for another api; return when none does. */
+static void refuse_version(lua_State *L, int form, int where, const char *name, const shs_row *newer,
+                           const shs_row *retired)
+{
+    char shown[160];
+    row_display(shown, sizeof shown, form, where, name);
+    if (newer)
+        sh_script_refuse(L, "\"%s\" needs api = %d; this mod declares api = %d", shown, newer->since, state_version(L));
+    if (retired) {
+        if (retired->replaced_by)
+            sh_script_refuse(L, "\"%s\" was renamed to \"%s\" in api %d", shown, retired->replaced_by, retired->until);
+        sh_script_refuse(L, "\"%s\" was removed in api %d", shown, retired->until);
+    }
+}
+
+/* Raise the version sentence when hook `h` (either bus) is not in this mod's api. */
+static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h)
+{
+    int version = state_version(L);
+    if (h->since > version)
+        sh_script_refuse(L, "\"on.%s\" needs api = %d; this mod declares api = %d", h->name, h->since, version);
+    if (h->until && version >= h->until)
+        sh_script_refuse(L, "\"on.%s\" was removed in api %d", h->name, h->until);
+}
+
+/* Raise the availability sentence when the row needs a signature this game build lacks. */
+static void refuse_missing(lua_State *L, const shs_row *r)
+{
+    const char *sig = row_missing(r);
+    char shown[160];
+    if (!sig) return;
+    row_display(shown, sizeof shown, r->form, r->where, r->name);
+    sh_script_refuse(L, "\"%s\" is not available in this game build: %s was not found", shown, sig);
+}
+
+int sh_script_api_row_available(int form, int where, const char *name, int version, const char **why)
+{
+    static char sentence[256];
+    const shs_row *newer, *retired, *r;
+    char shown[160];
+    rows_seal();
+    if (why) *why = NULL;
+    r = row_find(form, where, name, version, &newer, &retired);
+    row_display(shown, sizeof shown, form, where, name ? name : "");
+    if (r && !row_missing(r)) return 1;
+    if (r) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" is not available in this game build: %s was not found",
+                       shown, row_missing(r));
+    else if (newer) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" needs api = %d; this mod declares api = %d",
+                                shown, newer->since, version);
+    else if (retired && retired->replaced_by)
+        _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" was renamed to \"%s\" in api %d", shown,
+                    retired->replaced_by, retired->until);
+    else if (retired) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" was removed in api %d", shown, retired->until);
+    else _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" is not a Snapmap+ call", shown);
+    if (why) *why = sentence;
+    return 0;
+}
+
+/* Edit distance, for "did you mean". */
+static int edit_distance(const char *a, const char *b)
+{
+    int la = (int)strlen(a), lb = (int)strlen(b), i, j, row[65];
+    if (la > 64 || lb > 64) return 99;
+    for (j = 0; j <= lb; j++) row[j] = j;
+    for (i = 1; i <= la; i++) {
+        int prev = row[0], cur;
+        row[0] = i;
+        for (j = 1; j <= lb; j++) {
+            int del = row[j] + 1, ins = row[j - 1] + 1, sub = prev + (a[i - 1] != b[j - 1]);
+            cur = row[j];
+            row[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+            prev = cur;
+        }
+    }
+    return row[lb];
+}
+
+/* The nearest name to `name` among the rows of form/where valid for `version` (and, for "on", the hooks), when it
+ * is near enough to be a slip: at most 2 edits, or a third of the name. */
+static const char *nearest_name(int form, int where, const char *name, int version, int *best_d, const char *best)
+{
+    int first, n = place_rows(form, where, &first), i;
+    for (i = first; i < first + n; i++) {
+        int d;
+        if (!row_in_version(&g_rows[i], version)) continue;
+        d = edit_distance(name, g_rows[i].name);
+        if (d < *best_d) { *best_d = d; best = g_rows[i].name; }
+    }
+    if (form == SH_SCRIPT_API_FIELD && where == SH_API_NS_ON) {
+        for (i = 0; i < SH_SCRIPT_HOOK_COUNT; i++) {
+            int d = edit_distance(name, SH_SCRIPT_HOOKS[i].name);
+            if (d < *best_d) { *best_d = d; best = SH_SCRIPT_HOOKS[i].name; }
+        }
+        for (i = 0; i < SH_API_EHOOK_COUNT; i++) {
+            int d = edit_distance(name, SH_API_ENTITY_HOOKS[i].name);
+            if (d < *best_d) { *best_d = d; best = SH_API_ENTITY_HOOKS[i].name; }
+        }
+    }
+    return best;
+}
+
+static int near_enough(const char *name, int d) { return d <= 2 || d * 3 <= (int)strlen(name); }
+
+/* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
+ * allow client and shared rows, server rows explicitly marked client_callable
+ * in src/sdk/api/<module>/*.json, and load-time declarative binders (on.*, fsm.*,
+ * event_hook:remove, destructible) whose C implementations no-op cleanly in
+ * SH_API_REALM_CLIENT so shared mod scripts never terminate their client VM;
+ * refuse all imperative server-mutating rows with one clear sentence. */
+static int row_declarative_noop_in_client(const shs_row *row)
+{
+    if (!row) return 0;
+    if (row->form == SH_SCRIPT_API_FIELD) {
+        if (row->where == SH_API_NS_ON ||
+            row->where == SH_API_NS_FSM ||
+            row->where == SH_API_NS_EVENT_HOOK)
+            return 1;
+    }
+    if (row->form == SH_SCRIPT_API_GLOBAL && row->name &&
+        strcmp(row->name, "destructible") == 0)
+        return 1;
+    return 0;
+}
+
+static int row_allowed_in_client(const shs_row *row)
+{
+    if (!row) return 0;
+    if (row->realm != SH_API_REALM_SERVER) return 1;
+    if (row->client_callable != 0) return 1;
+    return row_declarative_noop_in_client(row);
+}
+
+static int realm_refuse_client(lua_State *L)
+{
+    const char *name = lua_tostring(L, lua_upvalueindex(1));
+    return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name ? name : "?");
+}
+
+/* Push a row's function. A method is always a plain function (the generator gives an upvalue to no method), so
+ * ent_wrong_kind can run one in its own place. */
+static void push_row_fn(lua_State *L, const shs_row *row)
+{
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !row_allowed_in_client(row)) {
+        if (row->form == SH_SCRIPT_API_FIELD && row->where < SH_API_NS_COUNT)
+            lua_pushfstring(L, "%s.%s", SH_API_NAMESPACES[row->where].name, row->name);
+        else
+            lua_pushstring(L, row->name);
+        lua_pushcclosure(L, realm_refuse_client, 1);
+        return;
+    }
+    if (row->upvalue == SH_API_NO_UPVALUE) { lua_pushcfunction(L, row->fn); return; }
+    lua_pushinteger(L, row->upvalue);
+    lua_pushcclosure(L, row->fn, 1);
 }
 
 int sh_script_api_add_rows(const sh_script_api_row *rows, size_t count)
@@ -1723,7 +3066,7 @@ int sh_script_api_add_rows(const sh_script_api_row *rows, size_t count)
         g_api_tables = grown;
         g_capi_tables = cap;
     }
-    for (i = 0; i < count; i++) if (!api_put(&rows[i])) return 0;
+    for (i = 0; i < count; i++) if (!row_append(&rows[i])) return 0;
     g_api_tables[g_napi_tables++] = rows;
     return 1;
 }
@@ -1740,69 +3083,19 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
     row.since = 1;
     row.upvalue = SH_API_NO_UPVALUE;
     row.client_callable = 1;
-    return api_put(&row);
-}
-
-/* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
- * allow client and shared rows, server rows explicitly marked client_callable
- * in src/sdk/api/<module>/*.json, and load-time declarative binders (on.*, fsm.*,
- * event_hook:remove, destructible) whose C implementations no-op cleanly in
- * SH_API_REALM_CLIENT so shared mod scripts never terminate their client VM;
- * refuse all imperative server-mutating rows with one clear sentence. */
-static int row_declarative_noop_in_client(const sh_script_api_row *row)
-{
-    if (!row) return 0;
-    if (row->form == SH_SCRIPT_API_FIELD) {
-        if (row->where == SH_API_NS_ON ||
-            row->where == SH_API_NS_FSM ||
-            row->where == SH_API_NS_EVENT_HOOK)
-            return 1;
-    }
-    if (row->form == SH_SCRIPT_API_GLOBAL && row->name &&
-        strcmp(row->name, "destructible") == 0)
-        return 1;
-    return 0;
-}
-
-static int row_allowed_in_client(const sh_script_api_row *row)
-{
-    if (!row) return 0;
-    if (row->realm != SH_API_REALM_SERVER) return 1;
-    if (row->client_callable != 0) return 1;
-    return row_declarative_noop_in_client(row);
-}
-
-static int realm_refuse_client(lua_State *L)
-{
-    const char *name = lua_tostring(L, lua_upvalueindex(1));
-    return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name ? name : "?");
-}
-
-/* Push a row's function. A method is always a plain function (the generator gives an upvalue to no method), so
- * ent_wrong_kind can run one in its own place. */
-static void push_row_fn(lua_State *L, const sh_script_api_row *row)
-{
-    if (sh_script_realm() == SH_API_REALM_CLIENT && !row_allowed_in_client(row)) {
-        if (row->form == SH_SCRIPT_API_FIELD && row->where < SH_API_NS_COUNT)
-            lua_pushfstring(L, "%s.%s", SH_API_NAMESPACES[row->where].name, row->name);
-        else
-            lua_pushstring(L, row->name);
-        lua_pushcclosure(L, realm_refuse_client, 1);
-        return;
-    }
-    if (row->upvalue == SH_API_NO_UPVALUE) { lua_pushcfunction(L, row->fn); return; }
-    lua_pushinteger(L, row->upvalue);
-    lua_pushcclosure(L, row->fn, 1);
+    return row_append(&row);
 }
 
 void sh_script_api_fill(lua_State *L, int ns)
 {
-    int i;
-    for (i = 0; i < g_napi; i++)
-        if (g_api[i].form == SH_SCRIPT_API_FIELD && g_api[i].where == ns) {
-            push_row_fn(L, &g_api[i]);
-            lua_setfield(L, -2, g_api[i].name);
-        }
+    int first, n, i, version = state_version(L);
+    rows_seal();
+    n = place_rows(SH_SCRIPT_API_FIELD, ns, &first);
+    for (i = first; i < first + n; i++) {
+        if (!row_in_version(&g_rows[i], version) || row_missing(&g_rows[i])) continue;
+        push_row_fn(L, &g_rows[i]);
+        lua_setfield(L, -2, g_rows[i].name);
+    }
 }
 
 /* 1 when `kind` is `of` or descends from it. */
@@ -1812,82 +3105,58 @@ static int kind_is(int kind, int of)
     return 0;
 }
 
-/* The method row `i` is the first of its name. */
-static int method_first(int i)
+static int kind_root(int kind)
 {
-    int j;
-    for (j = 0; j < i; j++)
-        if (g_api[j].form == SH_SCRIPT_API_METHOD && !strcmp(g_api[j].name, g_api[i].name)) return 0;
-    return 1;
+    while (kind >= 0 && SH_API_KINDS[kind].parent >= 0) kind = SH_API_KINDS[kind].parent;
+    return kind;
 }
 
-/* Push the refusal of the method named by row `i`: ent_wrong_kind over its name, the kinds that have it (worded
- * "a player and projectile") and the list of method tables at `list`. */
-static void push_wrong_kind(lua_State *L, int list, int i)
+/* The method `name` a handle of `kind` has (its kind's own or an ancestor's), for api `version`; NULL when it has
+ * none. kind -1: the first entity kind's that has it; SHS_ANY_OF_ROOT(k): the first kind's under k's root. */
+static const shs_row *method_row(int kind, const char *name, int version, const shs_row **newer,
+                                 const shs_row **retired)
+{
+    const shs_row *r = NULL, *nw = NULL, *rt = NULL;
+    int k, root;
+    if (newer) *newer = NULL;
+    if (retired) *retired = NULL;
+    if (kind >= 0) {
+        for (k = kind; k >= 0 && !r; k = SH_API_KINDS[k].parent) {
+            r = row_find(SH_SCRIPT_API_METHOD, k, name, version, &nw, &rt);
+            if (newer && nw && !*newer) *newer = nw;
+            if (retired && rt && !*retired) *retired = rt;
+        }
+        return r;
+    }
+    root = kind == -1 ? SH_API_KIND_ENTITY : kind_root(-2 - kind);
+    for (k = 0; k < SH_API_KIND_COUNT && !r; k++) {
+        if (kind_root(k) != root) continue;
+        r = row_find(SH_SCRIPT_API_METHOD, k, name, version, &nw, &rt);
+        if (newer && nw && !*newer) *newer = nw;
+        if (retired && rt && !*retired) *retired = rt;
+    }
+    return r;
+}
+
+/* The words "a player and projectile" for the kinds under the root of `of_root` that have the method `name` in api
+ * `version`. */
+static void push_kinds_having(lua_State *L, const char *name, int version, int of_root)
 {
     luaL_Buffer b;
-    unsigned char has[SH_API_KIND_COUNT] = { 0 };
-    int j, k, n = 0, total = 0;
-    for (j = i; j < g_napi; j++)
-        if (g_api[j].form == SH_SCRIPT_API_METHOD && !strcmp(g_api[j].name, g_api[i].name) && !has[g_api[j].where]) {
-            has[g_api[j].where] = 1;
+    int k, n = 0, total = 0, root = kind_root(of_root);
+    unsigned char has[SH_API_KIND_COUNT];
+    for (k = 0; k < SH_API_KIND_COUNT; k++)
+        if ((has[k] = kind_root(k) == root && row_find(SH_SCRIPT_API_METHOD, k, name, version, NULL, NULL) != NULL) != 0)
             total++;
-        }
-    lua_pushstring(L, g_api[i].name);
     luaL_buffinit(L, &b);
     luaL_addstring(&b, "a ");
-    for (k = 0; k < SH_API_KIND_COUNT; k++) {          /* in the table's order of kinds, however modules registered */
+    for (k = 0; k < SH_API_KIND_COUNT; k++) {          /* in the table's order of kinds */
         if (!has[k]) continue;
         if (n) luaL_addstring(&b, n == total - 1 ? " and " : ", ");
         luaL_addstring(&b, SH_API_KINDS[k].label);
         n++;
     }
     luaL_pushresult(&b);
-    lua_pushvalue(L, list);
-    lua_pushcclosure(L, ent_wrong_kind, 3);
-}
-
-/* Push the list ent_index closes over: for each kind a table of the methods a handle of that kind has (its own
- * and its ancestors') and a refusal for each method only other kinds have; last the untyped handle's table, where
- * every method is found (the first kind's when several have the name) and answers by its own check. */
-static void push_method_tables(lua_State *L)
-{
-    int list, untyped, i, k;
-    lua_createtable(L, SH_API_KIND_COUNT + 1, 0);
-    list = lua_gettop(L);
-    lua_newtable(L);
-    untyped = lua_gettop(L);
-    for (k = 0; k < SH_API_KIND_COUNT; k++) {
-        lua_newtable(L);
-        for (i = 0; i < g_napi; i++) {
-            if (g_api[i].form != SH_SCRIPT_API_METHOD) continue;
-            if (kind_is(k, g_api[i].where)) {
-                push_row_fn(L, &g_api[i]);
-                lua_setfield(L, -2, g_api[i].name);
-            }
-            if (g_api[i].where != k) continue;
-            if (lua_getfield(L, untyped, g_api[i].name) == LUA_TNIL) {
-                push_row_fn(L, &g_api[i]);
-                lua_setfield(L, untyped, g_api[i].name);
-            }
-            lua_pop(L, 1);
-        }
-        lua_rawseti(L, list, SHS_KIND_SLOT(k));
-    }
-    lua_rawseti(L, list, SHS_UNTYPED_SLOT);
-    for (i = 0; i < g_napi; i++) {
-        if (g_api[i].form != SH_SCRIPT_API_METHOD || !method_first(i)) continue;
-        push_wrong_kind(L, list, i);
-        for (k = 0; k < SH_API_KIND_COUNT; k++) {
-            lua_rawgeti(L, list, SHS_KIND_SLOT(k));
-            if (lua_getfield(L, -1, g_api[i].name) == LUA_TNIL) {
-                lua_pushvalue(L, -3);
-                lua_setfield(L, -3, g_api[i].name);
-            }
-            lua_pop(L, 2);
-        }
-        lua_pop(L, 1);
-    }
 }
 
 static sh_script_opener_fn *g_openers;
@@ -1909,6 +3178,112 @@ int sh_script_api_add_opener(sh_script_opener_fn fn)
     return 1;
 }
 
+/* _G's __index: an API global, resolved for this mod's api and kept in _G; else, as in Lua, nil, remembered with
+ * where it was read so a later call can name it (global_missing). A name another api has raises its sentence. */
+static int global_index(lua_State *L)
+{
+    const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
+    const shs_row *r, *newer, *retired;
+    if (key) {
+        r = row_find(SH_SCRIPT_API_GLOBAL, 0, key, state_version(L), &newer, &retired);
+        if (r) {
+            refuse_missing(L, r);
+            push_row_fn(L, r);
+            lua_pushvalue(L, 2);
+            lua_pushvalue(L, -2);
+            lua_rawset(L, 1);
+            return 1;
+        }
+        refuse_version(L, SH_SCRIPT_API_GLOBAL, 0, key, newer, retired);
+    }
+    return global_missing(L);
+}
+
+static int on_entity(lua_State *L);
+static int on_hook_typed(lua_State *L);
+static int on_list(lua_State *L);
+
+/* A namespace's __index (upvalue: SH_API_NS_*): its function for this mod's api, kept in the namespace's table; for
+ * "on", also the hooks of both buses. Any other name raises, with the nearest name the namespace has. */
+static int ns_index(lua_State *L)
+{
+    int ns = (int)lua_tointeger(L, lua_upvalueindex(1)), version = state_version(L), k;
+    const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
+    const shs_row *r, *newer = NULL, *retired = NULL;
+    if (!key) { lua_pushnil(L); return 1; }
+    r = row_find(SH_SCRIPT_API_FIELD, ns, key, version, &newer, &retired);
+    if (r) {
+        refuse_missing(L, r);
+        push_row_fn(L, r);
+    } else {
+        int hook = -1, ehook = -1;
+        if (ns == SH_API_NS_ON) {
+            for (k = 0; k < SH_SCRIPT_HOOK_COUNT && hook < 0; k++) if (!strcmp(key, SH_SCRIPT_HOOKS[k].name)) hook = k;
+            for (k = 0; k < SH_API_EHOOK_COUNT && ehook < 0; k++) if (!strcmp(key, SH_API_ENTITY_HOOKS[k].name)) ehook = k;
+        }
+        if (ehook >= 0) {
+            refuse_hook_version(L, &SH_API_ENTITY_HOOKS[ehook]);
+            lua_pushinteger(L, ehook);
+            lua_pushcclosure(L, on_entity, 1);
+        } else if (hook >= 0) {
+            refuse_hook_version(L, &SH_SCRIPT_HOOKS[hook]);
+            lua_pushinteger(L, hook);
+            lua_pushcclosure(L, on_hook_typed, 1);
+        } else {
+            int best_d = 99;
+            const char *best;
+            refuse_version(L, SH_SCRIPT_API_FIELD, ns, key, newer, retired);
+            if (version < 2) { lua_pushnil(L); return 1; }   /* api 1: a name the namespace lacks reads nil */
+            best = nearest_name(SH_SCRIPT_API_FIELD, ns, key, version, &best_d, NULL);
+            if (best && near_enough(key, best_d))
+                return sh_script_refuse(L, "\"%s.%s\" is not a call of the %s namespace; did you mean \"%s.%s\"?",
+                                        SH_API_NAMESPACES[ns].name, key, SH_API_NAMESPACES[ns].name,
+                                        SH_API_NAMESPACES[ns].name, best);
+            return sh_script_refuse(L, "\"%s.%s\" is not a call of the %s namespace", SH_API_NAMESPACES[ns].name, key,
+                                    SH_API_NAMESPACES[ns].name);
+        }
+    }
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, 1);
+    return 1;
+}
+
+static int find_ent(shs_mod *m, uint64_t handle);
+
+/* e:data(): this mod's own table for the entity (the e.state table), nil once it is gone. */
+static int ent_data(lua_State *L)
+{
+    shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
+    if (!e) sh_script_check_entity(L, 1, "data");
+    if (ent_gone(e)) { lua_pushnil(L); return 1; }
+    lua_getiuservalue(L, 1, 1);
+    return 1;
+}
+
+/* self:next_think(seconds): the entity's next think waits until then (0: the next frame). */
+static int ent_next_think(lua_State *L)
+{
+    shs_entity_ud *e = (shs_entity_ud *)luaL_testudata(L, 1, SHS_MT_ENTITY);
+    shs_mod *m = shs_mod_of(L);
+    double s;
+    int i;
+    if (!e) sh_script_check_entity(L, 1, "next_think");
+    if (lua_type(L, 2) != LUA_TNUMBER)
+        return sh_script_refuse(L, "\"next_think\" needs the seconds until the next think as a number, got %s",
+                                lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
+    s = lua_tonumber(L, 2);
+    if (!(s >= 0.0 && s <= 3600.0))
+        return sh_script_refuse(L, "\"next_think\" needs seconds from 0 to 3600");
+    if (ent_gone(e)) { lua_pushboolean(L, 0); return 1; }
+    i = find_ent(m, e->handle);
+    if (i < 0)
+        return sh_script_refuse(L, "\"next_think\" needs an entity this mod's on.think drives; this one is not this mod's");
+    m->ents[i].next_think = s > 0.0 ? g_now + s : 0.0;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 /* ------------------------------------------------------------- opening */
 
 #include "script_api_core_runtime.gen.h"
@@ -1920,6 +3295,7 @@ static int job_open(lua_State *L)
     /* the runtime's own rows: on.*, fsm.*, the clock and timers */
     if (!sh_script_api_add_rows(k_api_core_runtime, K_API_CORE_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
     shs_api_register_base();
+    rows_seal();
     shs_open_libs(L, seed);
     /* handler tables */
     lua_newtable(L);
@@ -1939,46 +3315,47 @@ static int job_open(lua_State *L)
     lua_newtable(L);
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_LIVE);
     luaL_newmetatable(L, SHS_MT_ENTITY);
-    push_method_tables(L);
+    lua_createtable(L, SH_API_KIND_COUNT + 1, 0);          /* one method cache per kind, and the untyped one */
+    for (i = 0; i <= SH_API_KIND_COUNT; i++) { lua_newtable(L); lua_rawseti(L, -2, (lua_Integer)i + 1); }
     lua_pushcclosure(L, ent_index, 1); lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, ent_newindex); lua_setfield(L, -2, "__newindex");
     lua_pushcfunction(L, ent_tostring); lua_setfield(L, -2, "__tostring");
     lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);
-    /* the API table's global functions */
-    for (i = 0; i < g_napi; i++) if (g_api[i].form == SH_SCRIPT_API_GLOBAL) {
-        push_row_fn(L, &g_api[i]);
-        lua_setglobal(L, g_api[i].name);
-    }
-    /* what other modules set up in a state themselves (sh_script_api_add_opener) */
-    for (i = 0; i < g_nopeners; i++) g_openers[i](L);
-    /* the API guard's record of the globals read that are not set (global_missing) */
+    /* handles of the kinds that are not entities: one weak table per kind, and their own method caches */
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLES);
+    luaL_newmetatable(L, SHS_MT_HANDLE);
+    lua_createtable(L, SH_API_KIND_COUNT + 1, 0);
+    for (i = 0; i <= SH_API_KIND_COUNT; i++) { lua_newtable(L); lua_rawseti(L, -2, (lua_Integer)i + 1); }
+    lua_pushcclosure(L, handle_index, 1); lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, handle_newindex); lua_setfield(L, -2, "__newindex");
+    lua_pushcfunction(L, handle_tostring); lua_setfield(L, -2, "__tostring");
+    lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
+    lua_pop(L, 1);
+    /* the API table's global functions, resolved when first read (global_index) */
     lua_pushglobaltable(L);
     lua_newtable(L);
-    lua_pushcfunction(L, global_missing);
+    lua_pushcfunction(L, global_index);
     lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
     lua_pop(L, 1);
-    /* the API table's global namespaces; "on" also gets the hook rows of both buses */
+    /* what other modules set up in a state themselves (sh_script_api_add_opener) */
+    for (i = 0; i < g_nopeners; i++) g_openers[i](L);
+    /* the API table's global namespaces, each resolved when a name is first read (ns_index); "on" also has the hooks
+     * of both buses */
     for (i = 0; i < SH_API_NS_COUNT; i++) {
-        int k, rows = i == SH_API_NS_ON;
+        int first;
         if (!SH_API_NAMESPACES[i].global) continue;
-        for (k = 0; k < g_napi && !rows; k++) rows = g_api[k].form == SH_SCRIPT_API_FIELD && g_api[k].where == i;
-        if (!rows) continue;                         /* its module is not part of this build */
+        if (i != SH_API_NS_ON && !place_rows(SH_SCRIPT_API_FIELD, i, &first)) continue;   /* not part of this build */
         lua_newtable(L);
-        sh_script_api_fill(L, i);
-        if (i == SH_API_NS_ON) {
-            for (k = 0; k < SH_API_EHOOK_COUNT; k++) {
-                lua_pushinteger(L, k);
-                lua_pushcclosure(L, on_entity, 1);
-                lua_setfield(L, -2, SH_API_ENTITY_HOOKS[k].name);
-            }
-            for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) {
-                lua_pushinteger(L, k);
-                lua_pushcclosure(L, on_hook_typed, 1);
-                lua_setfield(L, -2, SH_SCRIPT_HOOKS[k].name);
-            }
-        }
+        lua_newtable(L);
+        lua_pushinteger(L, i);
+        lua_pushcclosure(L, ns_index, 1);
+        lua_setfield(L, -2, "__index");
+        lua_pushboolean(L, 0);
+        lua_setfield(L, -2, "__metatable");
+        lua_setmetatable(L, -2);
         if (SH_API_NAMESPACES[i].readonly) {         /* a proxy, so the table itself cannot be edited */
             lua_newtable(L);
             lua_newtable(L);
@@ -1996,7 +3373,6 @@ static int job_open(lua_State *L)
     }
     return 0;
 }
-
 static void open_failed(shs_mod *m, const char *what)
 {
     stop_line(m, "", 0, what, "Restart the map; if it happens again, restart the game");
@@ -2037,8 +3413,6 @@ static void list_cb(void *ctx, const char *relpath)
     if (_stricmp(relpath + n - 4, ".lua") != 0) return;
     list_keep(l, relpath);
 }
-
-static int name_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
 typedef struct { const char *relpath; const char *text; size_t len; } shs_file_job;
 
@@ -2128,8 +3502,9 @@ static int check_api_file(shs_mod *m, const char *relpath, const char *file)
     ok = sh_script_api_declared(text, len, &version, &line);
     if (m->source->release) m->source->release(m->source->context, text);
     if (!ok) {
-        stop_line(m, file, line, "the file does not start with \"api = 1\", so it did not run",
-                  "Add \"api = 1\" as its first line");
+        char todo[64];
+        _snprintf_s(todo, sizeof todo, _TRUNCATE, "Add \"api = %d\" as its first line", SH_SCRIPT_API_VERSION);
+        stop_line(m, file, line, "the file does not start with an api line, so it did not run", todo);
         return 0;
     }
     if (version > SH_SCRIPT_API_VERSION) {
@@ -2141,11 +3516,26 @@ static int check_api_file(shs_mod *m, const char *relpath, const char *file)
         return 0;
     }
     if (version < 1) {
-        char what[160];
+        char what[160], todo[64];
         _snprintf_s(what, sizeof what, _TRUNCATE, "the file asks for scripting version %ld, which does not exist, so it did not run", version);
         what[sizeof what - 1] = 0;
-        stop_line(m, file, line, what, "Write \"api = 1\"");
+        _snprintf_s(todo, sizeof todo, _TRUNCATE, "Write \"api = %d\"", SH_SCRIPT_API_VERSION);
+        stop_line(m, file, line, what, todo);
         return 0;
+    }
+    /* every file of a mod declares one api: the state resolves every name against it */
+    if (m->api && m->api != (int)version) {
+        char *what = sh_textf("this file declares api = %ld but %s declares api = %d, so the mod's scripts did not run",
+                              version, m->api_file ? m->api_file : "its first file", m->api);
+        stop_line(m, file, line, what ? what : "the mod's files declare different api versions",
+                  "Give every entry file of the mod the same api line");
+        free(what);
+        return 0;
+    }
+    if (!m->api) {
+        m->api = (int)version;
+        free(m->api_file);
+        m->api_file = _strdup(file);
     }
     return 1;
 }
@@ -2171,6 +3561,7 @@ static void set_status(shs_mod *m, int status)
  * queue closes, so hooks stop routing records to it. */
 static void close_mod(shs_mod *m, int status)
 {
+    int had_state = m->L != NULL;
     if (m->L) {
         lua_sethook(m->L, NULL, 0, 0);
         lua_close(m->L);
@@ -2188,8 +3579,9 @@ static void close_mod(shs_mod *m, int status)
         int hk;
         for (hk = 0; hk < SH_SCRIPT_HOOK_COUNT; hk++) {
             if (m->hook_counts[hk] > 0) {
-                InterlockedExchangeAdd(&g_hook_counts[hk], -m->hook_counts[hk]);
+                LONG n = m->hook_counts[hk];
                 m->hook_counts[hk] = 0;
+                hook_count_drop(hk, n);
             }
         }
     }
@@ -2204,6 +3596,8 @@ static void close_mod(shs_mod *m, int status)
     m->binds = NULL;
     m->nbinds = m->cbinds = 0;
     ReleaseSRWLockExclusive(&g_lock);
+    regs_free(m);
+    if (had_state) tear_close_mod(m);   /* the journal, newest first, then each owner's close_mod: once per state */
     {
         int mc;
         for (mc = 0; mc < g_nmod_closers; mc++) g_mod_closers[mc](m->salt);
@@ -2221,19 +3615,23 @@ static void open_mod(shs_mod *m)
     m->mem = 0;
     m->files_run = 0;
     m->handlers = 0;
+    m->api = 0;
+    /* every entry file's api line first: the state resolves names against the one version they declare */
+    for (i = 0; i < m->nfiles; i++)
+        if (!check_api(m, m->files[i])) { close_mod(m, SH_SCRIPT_STOPPED); return; }
     m->L = lua_newstate(shs_alloc, m);
     if (!m->L) {
         open_failed(m, "there was not enough memory to start this mod's scripts");
         close_mod(m, SH_SCRIPT_STOPPED);
         return;
     }
+    m->opened = 1;
     *(shs_mod **)lua_getextraspace(m->L) = m;
     lua_sethook(m->L, shs_hook, LUA_MASKCOUNT, SH_SCRIPT_HOOK_STRIDE);
     set_status(m, SH_SCRIPT_RUNNING);
     if (!run_job(m, job_open, &m->seed)) return;
     for (i = 0; i < m->nfiles; i++) {
         shs_file_job f;
-        if (!check_api(m, m->files[i])) { close_mod(m, SH_SCRIPT_STOPPED); return; }
         f.relpath = m->files[i];
         f.text = NULL;
         f.len = 0;
@@ -2340,6 +3738,7 @@ static int find_slot(const char *salt)
 static void start_all(void)
 {
     int i;
+    tear_map_start();                              /* each class's owner takes its baseline */
     for (i = 0; i < g_nmods && !g_end_pending; i++)
         if ((*g_modv[i]).in_map && (*g_modv[i]).prepared) open_mod(&(*g_modv[i]));
     g_started = 1;
@@ -2359,6 +3758,7 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
 {
     int i, prepared = 0;
     if (!g_qpf) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g_qpf = f.QuadPart ? f.QuadPart : 1; }
+    runtime_owners();
     if (!enter_run()) return 0;
     end_all(1);
     sh_script_hooks_mods_reset();
@@ -2383,6 +3783,14 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
         free(m->name);
         free(m->last_src);
         free(m->err_file);
+        free(m->api_file);
+        free(m->tear);
+        free(m->stop_text);
+        {
+            int r;
+            for (r = 0; r < m->nregs; r++) reg_free(&m->regs[r]);
+            free(m->regs);
+        }
         memset(m, 0, sizeof *m);
         copyz(m->salt, sizeof m->salt, salt);
         m->name = _strdup(mods[i].name && mods[i].name[0] ? mods[i].name : salt);
@@ -2455,7 +3863,7 @@ int sh_script_started(void)
 
 static void end_all(int run_end_handlers)
 {
-    int i;
+    int i, c;
     InterlockedExchange(&g_enemy_bindings, 0);
     for (i = 0; i < g_nmods; i++) {
         shs_mod *m = &(*g_modv[i]);
@@ -2465,15 +3873,24 @@ static void end_all(int run_end_handlers)
         if (m->L) close_mod(m, m->status == SH_SCRIPT_STOPPED ? SH_SCRIPT_STOPPED : SH_SCRIPT_ENDED);
         else if (m->prepared) close_mod(m, m->status);   /* prepared, never started: nothing ran */
         free_files(m);
-        AcquireSRWLockExclusive(&g_lock);
-        m->in_map = 0;
-        m->hook = -1;
-        ReleaseSRWLockExclusive(&g_lock);
     }
     g_active = 0;
     g_started = 0;
     InterlockedExchange(&g_script_tid, 0);
+    /* what remains of every mod: each class's owner, then the closers of modules that have no class yet */
+    for (c = SH_API_TEARDOWN_NONE + 1; c < SH_API_TEARDOWN_COUNT; c++)
+        if (g_owners[c] && g_owners[c]->close_all) g_owners[c]->close_all();
     for (i = 0; i < g_nclosers; i++) g_closers[i]();
+    tear_census();
+    for (i = 0; i < g_nmods; i++) {
+        shs_mod *m = g_modv[i];
+        AcquireSRWLockExclusive(&g_lock);
+        m->in_map = 0;
+        m->hook = -1;
+        m->opened = 0;
+        memset(m->tear_failed, 0, sizeof m->tear_failed);
+        ReleaseSRWLockExclusive(&g_lock);
+    }
 }
 
 void sh_script_map_close(int run_end_handlers)
@@ -2805,7 +4222,7 @@ static int job_event(lua_State *L)
     }
 }
 
-typedef struct { uint64_t handle; const char *chain; } shs_ent_job;
+typedef struct { uint64_t handle; const char *chain; double dt; } shs_ent_job;
 
 /* Job: an entity the handle table reported spawned and the mod binds. */
 static int job_spawn(lua_State *L)
@@ -2823,6 +4240,8 @@ static int job_spawn(lua_State *L)
     }
     m->ents[m->nents].handle = j->handle;
     m->ents[m->nents].chain = _strdup(j->chain);
+    m->ents[m->nents].next_think = 0.0;
+    m->ents[m->nents].last_think = g_now;
     if (!m->ents[m->nents].chain) return luaL_error(L, "not enough memory");
     m->nents++;
     lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_LIVE);
@@ -2839,7 +4258,7 @@ static int job_think(lua_State *L)
 {
     shs_ent_job *j = (shs_ent_job *)lua_touserdata(L, 1);
     sh_script_push_entity(L, j->handle);
-    lua_pushnumber(L, g_dt);
+    lua_pushnumber(L, j->dt);
     call_chain(L, "think", j->chain, lua_gettop(L) - 1, 2);
     return 0;
 }
@@ -2998,6 +4417,12 @@ static void tick_mod(shs_mod *m)
     if (!drain(m)) return;
     for (i = 0; i < m->nents; i++) {
         shs_ent_job j;
+        if (m->ents[i].next_think > 0.0) {             /* self:next_think: wait, then dt is the time since the last think */
+            if (g_now < m->ents[i].next_think) continue;
+            j.dt = g_now - m->ents[i].last_think;
+            m->ents[i].next_think = 0.0;
+        } else j.dt = g_dt;
+        m->ents[i].last_think = g_now;
         j.handle = m->ents[i].handle;
         j.chain = m->ents[i].chain;
 #ifdef SH_DIAG
@@ -3021,6 +4446,14 @@ void sh_script_tick(double now, double dt)
     sh_script_queue_set_drain_thread(GetCurrentThreadId());
     g_now = now;
     g_dt = dt;
+    g_frame++;
+    for (i = 0; i < g_nmods; i++) {                  /* the last frame's script time per mod */
+        shs_mod *m = g_modv[i];
+        if (!m->in_map) continue;
+        m->frame_ms = g_qpf ? (double)m->frame_ticks * 1000.0 / (double)g_qpf : 0.0;
+        if (m->frame_ms > m->frame_ms_peak) m->frame_ms_peak = m->frame_ms;
+        m->frame_ticks = 0;
+    }
     if (!g_started) start_all();
     if (!g_end_pending) deliver_changes();
     for (i = 0; i < g_nmods && !g_end_pending; i++)
@@ -3146,6 +4579,10 @@ int sh_script_mod_info_get(const char *salt, sh_script_mod_info *out)
         out->entities = m->nents;
         out->log_lines = m->nlog;
         out->stopped_line = m->stop_line != NULL;
+        out->api = m->api;
+        out->memory = m->mem;
+        out->frame_ms = m->frame_ms;
+        out->frame_ms_peak = m->frame_ms_peak;
         found = 1;
     }
     ReleaseSRWLockShared(&g_lock);
@@ -3216,7 +4653,8 @@ int sh_script_check_files(const char *salt, const char *name, const sh_script_so
         if (len >= 4 && memcmp(text, "\x1bLua", 4) == 0) {
             check_line(fn, context, mod, file, 0, "the file is compiled Lua, not script text", "Put the .lua source text in the file");
         } else if (!strchr(files.names[i], '/') && !sh_script_api_declared(text, len, &version, &line)) {
-            check_line(fn, context, mod, file, line, "the file does not start with \"api = 1\"", "Add \"api = 1\" as its first line");
+            check_line(fn, context, mod, file, line, "the file does not start with an api line such as \"api = 2\"",
+                       SH_SCRIPT_API_VERSION == 2 ? "Add \"api = 2\" as its first line" : "Add an api line as its first line");
         } else {
             size_t m = len;
             if (m >= 3 && (unsigned char)t[0] == 0xEF && (unsigned char)t[1] == 0xBB && (unsigned char)t[2] == 0xBF) { t += 3; m -= 3; }
