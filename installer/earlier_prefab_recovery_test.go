@@ -269,8 +269,8 @@ func TestPrefabRecoveryWaitsWhenDoomCatalogsCannotBeRead(t *testing.T) {
 	}
 	plan := &migrationPlan{needed: map[string]bool{}}
 	if !plan.keepMissingPins("doors.json", err) || len(plan.Deferred) != 1 || !strings.Contains(plan.Deferred[0], "resource catalogs could not be read") ||
-		len(plan.skippedMods) != 1 || plan.skippedMods[0] != "doors" {
-		t.Fatalf("deferred=%v skipped=%v", plan.Deferred, plan.skippedMods)
+		!strings.Contains(plan.itemNotices()[0].Reason, "Original mod files unavailable: doors") {
+		t.Fatalf("deferred=%v", plan.itemNotices())
 	}
 	// A row that names only its own namespace needs no catalog: DOOM has nothing there.
 	own := pinJSON(map[string]any{
@@ -309,7 +309,7 @@ func TestPrefabBoundToAPrototypePackageKeepsItsStockContentAndBlock(t *testing.T
 	if err != nil {
 		t.Fatalf("prototype-bound module prefab: %v", err)
 	}
-	if !res.vanilla {
+	if !res.vanilla || !strings.Contains(res.vanillaReason, "binding") {
 		t.Fatal("a prefab that lost a prototype package's content was not marked for the summary")
 	}
 	got, _ := prefabTestRead(t, res.body)

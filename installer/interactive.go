@@ -215,13 +215,12 @@ func commandLoop(enterCmd string, installerChecked bool) {
 			checked = installerChecked
 			installerChecked = false
 		}
-		if err := runCommand(cmd, fields[1:], checked); err != nil {
-			if errors.Is(err, errUnknownCommand) {
-				ui.Warn("Unknown command %q -- type help for the list, or quit to close.", cmd)
-				continue
-			}
-			ui.Fail("%v", err)
+		err := runCommand(cmd, fields[1:], checked)
+		if errors.Is(err, errUnknownCommand) {
+			ui.Warn("Unknown command %q -- type help for the list, or quit to close.", cmd)
+			continue
 		}
+		ui.finishCommand(err)
 	}
 }
 

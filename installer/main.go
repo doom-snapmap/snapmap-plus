@@ -94,8 +94,8 @@ func main() {
 		restoreConsole()
 		os.Exit(2)
 	}
+	ui.finishCommand(err)
 	if err != nil {
-		ui.Fail("%v", err)
 		restoreConsole()
 		os.Exit(1)
 	}

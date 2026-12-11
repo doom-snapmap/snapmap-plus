@@ -14,22 +14,43 @@ import (
 )
 
 func walkLibrary(root string, fn fs.WalkDirFunc) error {
-	return filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
-		if path == root && errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
+	return visitLibrary(root, fn, func(path string, linked bool, err error) error {
+		if !linked {
 			if path == root {
 				return err
 			}
 			ui.Warn("Skipped unreadable path %s: %v.", path, err)
-			if e != nil && e.IsDir() {
-				return filepath.SkipDir
-			}
+		}
+		return nil
+	})
+}
+
+// Keep a broken entry or library from discarding work staged for its siblings.
+func (p *migrationPlan) walkPlayerLibrary(root, kind string, fn fs.WalkDirFunc) error {
+	return visitLibrary(root, fn, func(path string, linked bool, err error) error {
+		if linked {
+			p.unchangedItem(kind, filepath.Base(path), path, "Linked path left in place")
+		} else {
+			p.skipKind(kind, filepath.Base(path), path, err)
+		}
+		return nil
+	})
+}
+
+func visitLibrary(root string, fn fs.WalkDirFunc, issue func(string, bool, error) error) error {
+	return filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		if path == root && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if !plainPath(path) {
-			if e.IsDir() {
+		linked := err == nil && !plainPath(path)
+		if err == nil && !linked && path == root && !e.IsDir() {
+			err = fmt.Errorf("expected a library folder at %s", path)
+		}
+		if err != nil || linked {
+			if err := issue(path, linked, err); err != nil {
+				return err
+			}
+			if e != nil && e.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
@@ -553,7 +574,7 @@ func hasEarlierPackageSubdir(dir string) bool {
 }
 
 func (p *migrationPlan) modLibrary(root, destination string, overrides bool) error {
-	return walkLibrary(root, func(dir string, e fs.DirEntry, _ error) error {
+	return p.walkPlayerLibrary(root, "Mod", func(dir string, e fs.DirEntry, _ error) error {
 		if !e.IsDir() || dir == root {
 			return nil
 		}
@@ -563,7 +584,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		}
 		doc, descriptor, err := earlierDescriptor(dir)
 		if err != nil {
-			if !hasEarlierPackageSubdir(dir) {
+			if descriptor == "package.json" && !hasEarlierPackageSubdir(dir) {
 				return filepath.SkipDir
 			}
 			if p.Export == "" {
@@ -593,7 +614,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			}
 			target = filepath.Join(destination, rel)
 			if overrides && !samePath(dir, target) && earlierPathExists(target) && p.Export == "" {
-				p.skipItem(e.Name(), dir, fmt.Errorf("already present in %s", target))
+				p.Skipped = append(p.Skipped, migrationSkip{Name: e.Name(), Path: dir, Reason: "Already present in " + target, Kept: true})
 				return filepath.SkipDir
 			}
 			if err = p.convertMod(dir, target, pruned); err != nil {
@@ -622,6 +643,16 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			p.editorAuthors = append(p.editorAuthors, target)
 		}
 		p.noteModChanges(target, start)
+		if len(p.Changes) == start {
+			reason := "No migration needed."
+			if p.held[dir] {
+				reason = "An earlier map still needs this version."
+			} else if !samePath(dir, target) || !samePath(root, destination) {
+				reason = "Left in its original library."
+			}
+			name, _ := doc["name"].(string)
+			p.unchangedItem("Mod", name, dir, reason)
+		}
 		return filepath.SkipDir
 	})
 }

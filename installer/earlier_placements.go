@@ -892,7 +892,7 @@ func (p *migrationPlan) previewPlacementOwners(file string) error {
 			return nil
 		}
 		defer z.Close()
-		doc, _, _, e := earlierArchiveDocument(z)
+		doc, _, _, e := earlierArchiveDocument(z, file)
 		if e != nil {
 			return nil
 		}

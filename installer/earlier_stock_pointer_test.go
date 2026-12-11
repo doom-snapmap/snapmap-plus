@@ -217,12 +217,13 @@ func TestMigrationReportsEveryDeferredItemWithItsReason(t *testing.T) {
 	for i := 0; i < 27; i++ {
 		p.Deferred = append(p.Deferred, "C:\\mods\\folder-"+string(rune('a'+i%26))+strings.Repeat("x", i/26)+": the added asset cannot be translated (reason "+string(rune('a'+i%26))+")")
 	}
-	out := captureStderr(t, p.reportDeferred) + captureStdout(t, p.reportDeferred)
-	if !strings.Contains(out, "Kept 27 earlier items as they are; they were not updated:") {
-		t.Fatalf("no headline: %q", out)
+	out := captureStdout(t, p.reportDeferred)
+	if strings.Count(out, "SKIPPED") != len(p.Deferred) {
+		t.Fatalf("expected a row for every deferred item: %q", out)
 	}
 	for _, note := range p.Deferred {
-		if !strings.Contains(out, note) {
+		path, reason, _ := strings.Cut(note, ": ")
+		if !strings.Contains(out, filepath.Base(path)) || !strings.Contains(out, reason) {
 			t.Errorf("deferred item not reported with its reason: %s", note)
 		}
 	}
@@ -230,8 +231,8 @@ func TestMigrationReportsEveryDeferredItemWithItsReason(t *testing.T) {
 		t.Errorf("the report left items unnamed: %q", out)
 	}
 	one := migrationPlan{Deferred: []string{"C:\\mods\\crucible: unrecognized mod asset path generated/x"}}
-	out = captureStderr(t, one.reportDeferred) + captureStdout(t, one.reportDeferred)
-	if !strings.Contains(out, "Kept one earlier item as it is; it was not updated:") || !strings.Contains(out, one.Deferred[0]) {
+	out = captureStdout(t, one.reportDeferred)
+	if strings.Count(out, "SKIPPED") != 1 || !strings.Contains(out, "crucible") || !strings.Contains(out, "unrecognized mod asset path generated/x") {
 		t.Fatalf("a single kept item is named with its reason: %q", out)
 	}
 }

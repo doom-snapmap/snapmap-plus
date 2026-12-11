@@ -47,7 +47,7 @@ func (p *migrationProgress) step(phase string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.phase, p.item, p.since = phase, "", time.Now()
-	ui.Note("%s", phase)
+	ui.clearActivity()
 }
 
 func (p *migrationProgress) detail(item string) {

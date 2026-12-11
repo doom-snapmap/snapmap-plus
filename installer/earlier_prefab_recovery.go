@@ -393,5 +393,9 @@ func (pins *earlierPins) migratePrefab(original, side []byte, exact error) (migr
 		}
 		return migratedDocument{}, exact
 	}
-	return migratedDocument{body: rec.body, changed: true, vanilla: rec.vanilla, stockMods: rec.stock, missingMods: rec.missing}, nil
+	doc := migratedDocument{body: rec.body, changed: true, vanilla: rec.vanilla, stockMods: rec.stock, missingMods: rec.missing}
+	if rec.vanilla {
+		doc.vanillaReason = vanillaConversionReason(exact)
+	}
+	return doc, nil
 }

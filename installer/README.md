@@ -178,13 +178,11 @@ redirected output never carries escape codes. `--plain`, accepted with any comma
 or on its own for the interactive prompt, and a non-empty `NO_COLOR` turn colour
 off. The changelog renderer stays colourless.
 
-Before confirmation, the migration summary lists each mod it will update once.
-Settings and shared mod data appear separately. Cyan marks planned changes and
-grey marks zero counts. **Make vanilla** names each earlier map that will lose its
-mod content. A missing prefab dependency is reported separately. An earlier
-item the migration cannot update is never dropped silently: **Kept as they
-are** counts them, and each is named with its folder and the reason it was
-kept, however many there are.
+Before confirmation, the installer counts the items it plans to update. It names
+maps and prefabs that will lose mod content so the player can decide whether to
+continue. **Migrating content** then lists each item's outcome and the reason
+for any stock-only conversion, skip or failure. The final **Migration summary**
+contains only counts by category and a total.
 
 ## Layout contract
 
@@ -339,8 +337,24 @@ manual runtime installation link. See
 
 ## Updating earlier mods, maps and prefabs
 
-Install or update first checks the whole library and its pinned dependencies.
-If changes are needed, it lists the affected file counts and asks once.
+Install or update first checks the library and its pinned dependencies. After the
+player confirms, the installer copies and verifies the originals it will replace
+or remove before applying changes. If it cannot back up a player item, it reports
+the failure and continues with independent items.
+
+Under **Migrating content**, green **MIGRATED** marks a verified update. Amber
+**MADE VANILLA** marks a verified conversion that kept the stock content and
+removed mod content. The next line explains why and names unavailable mods when
+known. Amber **SKIPPED** gives the reason an item was left in place. Red **FAILED**
+identifies the item, its location and the error. These labels remain readable
+with color disabled or output redirected. The command ends with a counts-only
+summary with a separate column for each outcome.
+If a file is locked during migration, the installer continues with independent
+items and keeps its journal. Close the program holding the file and repeat the
+command. Running `update` again resumes an interrupted update even when the new
+release is already installed. It verifies and reuses the original backup, skips
+completed items and finishes the remaining files. A fully current library needs
+no migration backup.
 Answer **Y** to apply the migration. Any other answer cancels it. For a manual copy of the earlier versions, copy
 the listed folders before accepting. In automation, `--yes` accepts the plan.
 
@@ -389,10 +403,10 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    when one is here. Otherwise the installer checks the names the row listed
    against DOOM's own files, SnapMap's and the campaign's:
    - When DOOM provides every name, the prefab needs no mod and keeps no row
-     for it. Snapmap+ serves campaign files as stock content. The summary
-     lists these prefabs under **Uses DOOM files**.
+     for it. Snapmap+ serves campaign files as stock content. The installer
+     lists these prefabs under **Uses DOOM files** before migration.
    - When the mod had content of its own, the prefab keeps a row that names
-     the mod and those names, with no units. The summary lists these prefabs
+     the mod and those names, with no units. The installer lists these prefabs
      under **Missing a mod**. The Prefabs tab shows the prefab with the mod
      marked as missing content, and Load / Place says which mod it needs.
    Nothing a prefab places is removed in either case. A module prefab bound

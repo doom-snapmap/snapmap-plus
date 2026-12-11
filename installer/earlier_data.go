@@ -24,13 +24,22 @@ func convertEarlierJSON(original, side []byte) ([]byte, bool, error) {
 }
 
 type migratedDocument struct {
-	body    []byte
-	changed bool
-	vanilla bool
+	body          []byte
+	changed       bool
+	vanilla       bool
+	vanillaReason string
 	// A prefab recovered without its original builds: the earlier mods it no longer needs, DOOM's own files
 	// providing what their rows named, and the ones whose content is not on this computer.
 	stockMods   []string
 	missingMods []string
+}
+
+func vanillaConversionReason(cause error) string {
+	var missing *missingEarlierPins
+	if errors.As(cause, &missing) {
+		return missing.displayReason() + ". Kept the stock content."
+	}
+	return "Kept the stock content because " + strings.TrimSuffix(cause.Error(), ".") + "."
 }
 
 func extractDocumentRows(original, side []byte) []earlierObject {
@@ -119,7 +128,7 @@ func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (m
 			}
 		}
 		if vout, verr := projectVanillaMap(original, pins); verr == nil {
-			return migratedDocument{body: vout, changed: true, vanilla: true}, nil
+			return migratedDocument{body: vout, changed: true, vanilla: true, vanillaReason: vanillaConversionReason(err)}, nil
 		}
 		return migratedDocument{}, err
 	}

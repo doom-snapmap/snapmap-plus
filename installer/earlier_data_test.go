@@ -461,15 +461,17 @@ func TestTolerantSettingsAllocCountAndRowUnits(t *testing.T) {
 	}
 }
 
-func TestKeepMissingPinsAccumulatesSkippedMods(t *testing.T) {
+func TestKeepMissingPinsNamesTheMissingModsForEachItem(t *testing.T) {
 	plan := &migrationPlan{needed: map[string]bool{}}
 	first := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.b", build: strings.Repeat("1", 64)}}}
 	second := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.a", build: strings.Repeat("2", 64)}, {mod: "mod.b", build: strings.Repeat("1", 64)}}}
 	if !plan.keepMissingPins("a.json", first) || !plan.keepMissingPins("b.json", second) {
 		t.Fatal("keepMissingPins declined missingEarlierPins")
 	}
-	if len(plan.skippedMods) != 2 || plan.skippedMods[0] != "mod.a" || plan.skippedMods[1] != "mod.b" {
-		t.Fatalf("expected deduplicated accumulated skippedMods [mod.a mod.b], got %v", plan.skippedMods)
+	notes := plan.itemNotices()
+	if len(notes) != 2 || notes[0].Reason != "Original mod files unavailable: mod.b" ||
+		notes[1].Reason != "Original mod files unavailable: mod.a, mod.b" {
+		t.Fatalf("missing mod reasons: %+v", notes)
 	}
 }
 

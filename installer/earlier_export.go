@@ -48,8 +48,11 @@ func earlierBundleEntry(name string) bool {
 	return strings.HasPrefix(name, "mods/") || path.Base(name) == "bundle.canonical.json"
 }
 
-func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err error) {
+func earlierArchiveDocument(z *zip.ReadCloser, file string) (doc, side, index *zip.File, err error) {
 	var sides []*zip.File
+	// Studio names the document after the archive. A valid unrelated archive can have no map.
+	expected := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) + ".json"
+	var malformed error
 	for _, f := range z.File {
 		name := strings.ToLower(f.Name)
 		if earlierBundleEntry(name) {
@@ -64,7 +67,12 @@ func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err 
 		}
 		body, err := earlierEntry(f)
 		if err != nil {
-			continue
+			return nil, nil, nil, fmt.Errorf("%s: %w", f.Name, err)
+		}
+		if strings.EqualFold(f.Name, expected) {
+			if err := checkMigrationJSON(body); err != nil {
+				malformed = fmt.Errorf("%s: %w", f.Name, err)
+			}
 		}
 		if name == "export.json" && !isSnapMapDocument(body, "Maps") {
 			var info earlierObject
@@ -87,6 +95,9 @@ func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err 
 		doc = f
 	}
 	if doc == nil {
+		if malformed != nil {
+			return nil, nil, nil, malformed
+		}
 		return nil, nil, nil, errNotSnapmapExport
 	}
 	wantSide := strings.TrimSuffix(doc.Name, path.Ext(doc.Name)) + ".meta.json"
@@ -108,7 +119,7 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 		return migratedDocument{}, err
 	}
 	defer z.Close()
-	doc, side, index, err := earlierArchiveDocument(z)
+	doc, side, index, err := earlierArchiveDocument(z, filename)
 	if err != nil {
 		return migratedDocument{}, err
 	}

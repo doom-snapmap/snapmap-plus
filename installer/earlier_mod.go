@@ -56,14 +56,14 @@ func earlierDescriptor(src string) (map[string]any, string, error) {
 	for _, name := range []string{"mod.json", "package.json", "bundle.json"} {
 		file := filepath.Join(src, name)
 		if !plainPath(file) {
-			return nil, "", fmt.Errorf("linked file %s", file)
+			return nil, name, fmt.Errorf("linked file %s", file)
 		}
 		b, err := os.ReadFile(file)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, name, err
 		}
 		if name == "package.json" && len(bytes.TrimSpace(b)) == 0 {
 			// Beta 4 used the presence of this file as the package marker.
@@ -76,8 +76,11 @@ func earlierDescriptor(src string) (map[string]any, string, error) {
 		var doc map[string]any
 		r := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})))
 		r.UseNumber()
-		if err = r.Decode(&doc); err != nil || doc == nil {
-			return nil, "", fmt.Errorf("unreadable %s", file)
+		if err = r.Decode(&doc); err != nil {
+			return nil, name, fmt.Errorf("unreadable %s: %w", file, err)
+		}
+		if doc == nil {
+			return nil, name, fmt.Errorf("unreadable %s", file)
 		}
 		return doc, name, nil
 	}

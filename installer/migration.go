@@ -60,7 +60,8 @@ func preparePlayerMigration(doom, data, explicit string) (*migrationPlan, func()
 }
 
 func preparePlayerMigrationWithScope(doom, data, explicit string, scope migrationScope) (*migrationPlan, func(), error) {
-	ui.Section("Checking earlier content")
+	ui.beginMigration()
+	ui.LazySection("Preparing migration")
 	if explicit == "" {
 		scope = scope.normalized()
 		if !scope.all() {
@@ -83,13 +84,12 @@ func preparePlayerMigrationWithScope(doom, data, explicit string, scope migratio
 			}
 		}
 		if !retry {
-			p.reportDeferred()
-			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 {
+			if !p.ready() {
+				ui.Section("Migrating content")
+				p.reportDeferred()
+			}
+			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 && len(p.Unchanged) == 0 {
 				ui.OK("No earlier content needs migration.")
-				if p.alreadyUpdatedSaves > 0 {
-					ui.Note("%d earlier My Maps save(s) already have updated copies in %s (My Maps opens them automatically).",
-						p.alreadyUpdatedSaves, filepath.Join(data, "rawmaps", "Updated saves"))
-				}
 			}
 			return p, cleanup, nil
 		}
@@ -149,7 +149,7 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 			} else {
 				existing.data, existing.work = data, pending
 				existing.journalHash = journalHash(body)
-				if ierr := existing.inspect(true); ierr != nil {
+				if ierr := existing.inspect(true, nil); ierr != nil {
 					if err := archiveStale(ierr.Error()); err != nil {
 						return nil, func() {}, err
 					}
@@ -372,37 +372,23 @@ func (p *migrationPlan) ready() bool {
 	return len(p.Changes) > 0 || samePath(p.work, migrationJournal(p.data))
 }
 
-func showMigrationCount(label string, n int, names []string) {
-	color := ansiGrey
-	if n > 0 {
-		color = ansiCyan
-	}
-	value := fmt.Sprint(n)
-	if len(names) > 0 {
-		value += "\n" + strings.Join(names, "\n")
-	}
-	ui.field(label, value, color)
-}
-
 func (p *migrationPlan) consent(yes bool) bool {
-	ui.Section("Migration summary")
+	ui.LazySection("Before migration")
 	if samePath(p.work, migrationJournal(p.data)) {
 		ui.Note("Resume the interrupted migration.")
-	} else {
+	} else if !yes {
 		preview := p.modPreview()
-		showMigrationCount("Mods", len(preview.Names), preview.Names)
+		ui.Field("Items to migrate", fmt.Sprint(len(preview.Names)+p.Maps+p.Prefabs))
 		if preview.Settings {
 			ui.field("Settings", "Update config.json", ansiCyan)
 		}
 		if preview.Shared {
 			ui.field("Shared mod data", "Update", ansiCyan)
 		}
-		showMigrationCount("Maps and rawmaps", p.Maps, nil)
-		showMigrationCount("Prefabs", p.Prefabs, nil)
 	}
 	if len(p.VanillaMaps) > 0 {
 		ui.field("Make vanilla", strings.Join(p.VanillaMaps, "\n"), ansiYellow)
-		ui.Note("Earlier mod files are missing. These maps and prefabs will lose their mod content and keep their stock content.")
+		ui.Note("These maps and prefabs will keep their stock content and lose their earlier mod content.")
 	}
 	if len(p.PrefabStock) > 0 {
 		ui.field("Uses DOOM files", strings.Join(p.PrefabStock, "\n"), ansiCyan)
@@ -413,26 +399,6 @@ func (p *migrationPlan) consent(yes bool) bool {
 		ui.Note("Earlier mod files are missing. These prefabs keep everything they place, and the Prefabs tab names the mod each one needs.")
 		if p.BackupDir != "" {
 			ui.Note("To convert one from its original mod files later, restore them, copy the prefab back from the pre-1.0 backup and run the installer again.")
-		}
-	}
-	if len(p.Skipped) > 0 {
-		names := make([]string, 0, len(p.Skipped))
-		for _, s := range p.Skipped {
-			names = append(names, s.Name)
-		}
-		ui.field("Skipped (untouched)", strings.Join(names, "\n"), ansiYellow)
-		ui.Note("These items could not be migrated and were left untouched; the rest will still migrate.")
-	}
-	if len(p.Deferred) > 0 {
-		ui.field("Kept as they are", fmt.Sprint(len(p.Deferred)), ansiYellow)
-		ui.Note("These earlier items were not updated; each is named above with its reason. The rest will still migrate.")
-	}
-	if p.BackupDir != "" {
-		ui.PathField("Pre-1.0 backup", p.BackupDir)
-	}
-	if yes {
-		if p.BackupDir != "" {
-			ui.Note("Untouched pre-1.0 files will be backed up to %s before anything changes.", p.BackupDir)
 		}
 	}
 	prompt := "Continue with migration?"
@@ -472,16 +438,15 @@ func convertWithConsent(data, file string, yes bool) error {
 		var missing *missingEarlierPins
 		var prototype unavailablePrototype
 		var catalog prefabCatalogError
-		if errors.As(err, &catalog) {
-			return catalog
+		switch {
+		case errors.As(err, &catalog):
+			err = catalog
+		case errors.As(err, &missing):
+			err = fmt.Errorf("restore this export's original mod files and try again")
+		case errors.As(err, &prototype):
+			err = fmt.Errorf("this export uses an unrecognized earlier mod record")
 		}
-		if errors.As(err, &missing) {
-			return fmt.Errorf("restore this export's original mod files and try again")
-		}
-		if errors.As(err, &prototype) {
-			return fmt.Errorf("this export uses an unrecognized earlier mod record")
-		}
-		return err
+		return &migrationFileError{file, err}
 	}
 	if !plan.ready() {
 		return nil

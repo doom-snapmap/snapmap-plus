@@ -269,6 +269,20 @@ type missingEarlierPins struct {
 	cause   error
 }
 
+func (e *missingEarlierPins) displayReason() string {
+	var names []string
+	for _, pin := range e.items {
+		if pin.mod != "" {
+			names = append(names, pin.mod)
+		}
+	}
+	if len(names) == 0 {
+		return "Original mod files unavailable"
+	}
+	slices.Sort(names)
+	return "Original mod files unavailable: " + strings.Join(slices.Compact(names), ", ")
+}
+
 func (e *missingEarlierPins) Error() string {
 	items := make([]string, 0, len(e.items))
 	for _, pin := range e.items {

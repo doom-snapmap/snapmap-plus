@@ -22,13 +22,16 @@ type migrationChange struct {
 	Before string
 	After  string
 	Stage  string
-	Move   string `json:",omitempty"`
+	Move   string         `json:",omitempty"`
+	Item   *migrationItem `json:",omitempty"`
 }
 
 type migrationSkip struct {
+	Kind   string `json:"kind,omitempty"`
 	Name   string `json:"name"`
 	Path   string `json:"path,omitempty"`
 	Reason string `json:"reason"`
+	Kept   bool   `json:"kept,omitempty"`
 }
 
 type authorFileEdit struct {
@@ -46,6 +49,7 @@ type migrationCheckpoint struct {
 	prefabStock   int
 	prefabMissing int
 	deferred      int
+	unchanged     int
 	editorAuthors int
 	authorEdits   int
 	keepOverrides bool
@@ -68,16 +72,15 @@ type migrationPlan struct {
 	VanillaMaps   []string `json:",omitempty"`
 	// Prefabs recovered without their original mod builds: the ones that now use DOOM's own files in place of
 	// an earlier mod, and the ones that keep a row for a mod whose content is not on this computer.
-	PrefabStock                []string `json:",omitempty"`
-	PrefabMissing              []string `json:",omitempty"`
-	alreadyUpdatedSaves        int
+	PrefabStock                []string                   `json:",omitempty"`
+	PrefabMissing              []string                   `json:",omitempty"`
+	Unchanged                  []migrationNotice          `json:",omitempty"`
+	DeferredItems              map[string]migrationNotice `json:",omitempty"`
 	modFolders                 map[string]migrationMod
 	editorAuthors              []string
 	authorEdits                []authorFileEdit
 	progress                   *migrationProgress
 	data, work                 string
-	skippedName                string
-	skippedMods                []string
 	journalHash                string
 	pins                       *earlierPins
 	destinations               map[string]int
@@ -490,6 +493,7 @@ func (p *migrationPlan) checkpoint() migrationCheckpoint {
 		prefabStock:   len(p.PrefabStock),
 		prefabMissing: len(p.PrefabMissing),
 		deferred:      len(p.Deferred),
+		unchanged:     len(p.Unchanged),
 		editorAuthors: len(p.editorAuthors),
 		authorEdits:   len(p.authorEdits),
 		keepOverrides: p.keepOverrides,
@@ -525,6 +529,7 @@ func (p *migrationPlan) rollback(cp migrationCheckpoint) {
 	if len(p.Deferred) > cp.deferred {
 		p.Deferred = p.Deferred[:cp.deferred]
 	}
+	p.Unchanged = p.Unchanged[:cp.unchanged]
 	if len(p.editorAuthors) > cp.editorAuthors {
 		p.editorAuthors = p.editorAuthors[:cp.editorAuthors]
 	}
@@ -554,13 +559,17 @@ func (p *migrationPlan) rollbackTo(startChanges, startEmpty int) {
 }
 
 func (p *migrationPlan) skipItem(name, path string, err error) {
+	p.skipKind("", name, path, err)
+}
+
+func (p *migrationPlan) skipKind(kind, name, path string, err error) {
 	if err == nil {
 		return
 	}
 	if strings.TrimSpace(name) == "" {
 		name = filepath.Base(path)
 	}
-	p.Skipped = append(p.Skipped, migrationSkip{Name: name, Path: path, Reason: err.Error()})
+	p.Skipped = append(p.Skipped, migrationSkip{Kind: kind, Name: name, Path: path, Reason: err.Error()})
 }
 
 // What a prefab recovered without its original mod builds now needs, for the summary.
@@ -574,27 +583,6 @@ func (p *migrationPlan) notePrefab(src string, result migratedDocument) {
 	}
 }
 
-func (p *migrationPlan) reportDeferred() {
-	switch {
-	case len(p.Deferred) == 0:
-	case len(p.Deferred) == 1 && p.skippedName != "" && len(p.skippedMods) > 0:
-		ui.Warn("Skipped %s. Its saved mod versions are unavailable.\nMissing versions: %s\nYou can continue. The original stays in place.", p.skippedName, strings.Join(p.skippedMods, ", "))
-	case len(p.Deferred) == 1 && p.skippedName != "":
-		ui.Warn("Skipped %s. Its earlier mod record could not be identified.", p.skippedName)
-	default:
-		// Every kept item is named with its reason, in the one message, so none is left behind unexplained.
-		lines := p.Deferred
-		headline := "Kept one earlier item as it is; it was not updated:"
-		if len(p.Deferred) > 1 {
-			headline = fmt.Sprintf("Kept %d earlier items as they are; they were not updated:", len(p.Deferred))
-		}
-		ui.Warn("%s\n  %s", headline, strings.Join(lines, "\n  "))
-	}
-	for _, s := range p.Skipped {
-		ui.Warn("Skipped %s (%s). The original was left untouched.\n  Reason: %s", s.Name, s.Path, s.Reason)
-	}
-}
-
 func (p *migrationPlan) countDocument(stage string) {
 	switch stage {
 	case "Maps":
@@ -604,19 +592,11 @@ func (p *migrationPlan) countDocument(stage string) {
 	}
 }
 
-func (p *migrationPlan) counts() map[string]int {
-	counts := map[string]int{}
-	for _, c := range p.Changes {
-		counts[c.Stage]++
-	}
-	return counts
-}
-
-func (p *migrationPlan) inspect(applied bool) error {
+func (p *migrationPlan) inspect(applied bool, run *migrationRun) error {
 	p.progress.step("Checking migration files")
 	for i, c := range p.Changes {
 		p.progress.position(i+1, len(p.Changes))
-		if !p.allows(c.Path) || !plainPath(c.Path) || (!pinHash(c.Before) && c.Before != "") ||
+		if !p.allows(c.Path) || (!pinHash(c.Before) && c.Before != "") ||
 			(!pinHash(c.After) && c.After != "") || c.Before == c.After ||
 			(c.Stage != "Mods" && c.Stage != "Maps" && c.Stage != "Prefabs") {
 			return fmt.Errorf("invalid migration item %d", i)
@@ -626,10 +606,17 @@ func (p *migrationPlan) inspect(applied bool) error {
 		}
 		current, err := migrationFileHash(c.Path)
 		if err != nil {
-			return err
-		}
-		if current != c.Before && (!applied || current != c.After) {
-			return fmt.Errorf("%s changed since the migration was prepared", c.Path)
+			// A temporary read failure on one player item does not make the journal stale.
+			// Retry it under the lock, when its siblings can be updated independently.
+			if !(run == nil && applied && c.Item != nil) {
+				if err = run.itemFailure(i, err); err != nil {
+					return err
+				}
+			}
+		} else if current != c.Before && (!applied || current != c.After) {
+			if err := run.itemFailure(i, fmt.Errorf("%s changed since the migration was prepared", c.Path)); err != nil {
+				return err
+			}
 		}
 		if c.Move != "" {
 			if !p.allows(c.Move) || !plainPath(c.Move) || c.Before != "" || !p.cacheMove(c.Move, c.Path) {
@@ -694,7 +681,7 @@ func (p *migrationPlan) persist() error {
 			}
 		}
 	}
-	if err := p.inspect(false); err != nil {
+	if err := p.inspect(false, p.newMigrationRun()); err != nil {
 		return err
 	}
 	b, err := json.Marshal(p)
@@ -824,18 +811,20 @@ func (p *migrationPlan) prepareBackupDir() error {
 	}
 }
 
-func (p *migrationPlan) backupOriginals() error {
+func (p *migrationPlan) backupOriginals(run *migrationRun) error {
 	if p.BackupDir == "" {
 		return nil
 	}
 	if !under(pre10BackupsDir(p.data), p.BackupDir) || !plainPath(p.BackupDir) {
 		return fmt.Errorf("unsafe pre-1.0 backup folder %s", p.BackupDir)
 	}
-	var items []struct {
-		src, dst, before, after string
+	type backupItem struct {
+		index int
+		dst   string
 	}
+	var items []backupItem
 	seenDst := map[string]string{}
-	for _, c := range p.Changes {
+	for i, c := range p.Changes {
 		if c.Before == "" || c.Move != "" {
 			continue
 		}
@@ -857,7 +846,7 @@ func (p *migrationPlan) backupOriginals() error {
 			}
 		}
 		seenDst[key] = c.Path
-		items = append(items, struct{ src, dst, before, after string }{c.Path, dst, c.Before, c.After})
+		items = append(items, backupItem{i, dst})
 	}
 	if len(items) == 0 {
 		return nil
@@ -865,88 +854,64 @@ func (p *migrationPlan) backupOriginals() error {
 	p.progress.step("Backing up pre-1.0 files")
 	for i, it := range items {
 		p.progress.position(i+1, len(items))
-		existing, err := migrationFileHashRetry(it.dst)
-		if err != nil {
-			return err
-		}
-		if existing == it.before {
+		if run.byChange[it.index].err != nil {
 			continue
 		}
-		if existing != "" {
-			return fmt.Errorf("pre-1.0 backup %s already holds different content", it.dst)
-		}
-		current, err := migrationFileHashRetry(it.src)
-		if err != nil {
-			return err
-		}
-		if current == it.after {
-			continue
-		}
-		if current != it.before {
-			return fmt.Errorf("%s changed before backup", it.src)
-		}
-		if err := copyMigrationFile(it.src, it.dst, ""); err != nil {
-			return fmt.Errorf("could not back up %s: %w", it.src, err)
-		}
-		got, err := migrationFileHashRetry(it.dst)
-		if err != nil || got != it.before {
-			return fmt.Errorf("could not verify backup of %s", it.src)
+		if err := backupMigrationChange(p.Changes[it.index], it.dst); err != nil {
+			if err = run.itemFailure(it.index, err); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
+func backupMigrationChange(c migrationChange, dst string) error {
+	existing, err := migrationFileHashRetry(dst)
+	if err != nil {
+		return err
+	}
+	if existing == c.Before {
+		return nil
+	}
+	if existing != "" {
+		return fmt.Errorf("pre-1.0 backup %s already holds different content", dst)
+	}
+	current, err := migrationFileHashRetry(c.Path)
+	if err != nil {
+		return err
+	}
+	if current == c.After {
+		return nil
+	}
+	if current != c.Before {
+		return fmt.Errorf("%s changed before backup", c.Path)
+	}
+	if err := copyMigrationFile(c.Path, dst, ""); err != nil {
+		return fmt.Errorf("could not back up %s: %w", c.Path, err)
+	}
+	got, err := migrationFileHashRetry(dst)
+	if err != nil || got != c.Before {
+		return fmt.Errorf("could not verify backup of %s", c.Path)
+	}
+	return nil
+}
+
 func (p *migrationPlan) apply() error {
-	if err := p.inspect(true); err != nil {
+	run := p.newMigrationRun()
+	if err := p.inspect(true, run); err != nil {
 		return err
 	}
-	if err := p.backupOriginals(); err != nil {
+	if p.BackupDir != "" {
+		ui.Section("Backing up originals")
+		ui.PathField("Backup folder", p.BackupDir)
+	}
+	if err := p.backupOriginals(run); err != nil {
 		return err
 	}
-	counts := p.counts()
-	for _, stage := range []string{"Mods", "Maps", "Prefabs"} {
-		if counts[stage] == 0 {
-			continue
-		}
-		p.progress.step("Updating " + strings.ToLower(stage))
-		processed := 0
-		for i, c := range p.Changes {
-			if c.Stage != stage {
-				continue
-			}
-			processed++
-			p.progress.position(processed, counts[stage])
-			current, err := migrationFileHashRetry(c.Path)
-			if err != nil {
-				return err
-			}
-			if current == c.After {
-				continue
-			}
-			if current != c.Before {
-				return fmt.Errorf("%s was edited during migration", c.Path)
-			}
-			if c.Move != "" {
-				if err = os.MkdirAll(filepath.Dir(c.Path), 0755); err == nil {
-					err = retryMigrationAccess(func() error { return moveMigrationFile(c.Move, c.Path) })
-				}
-			} else if c.After == "" {
-				err = retryMigrationAccess(func() error { return removeMigrationFile(c.Path) })
-			} else {
-				err = copyMigrationFile(filepath.Join(p.work, fmt.Sprintf("new-%d", i)), c.Path, c.Before)
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
-	p.progress.step("Verifying migrated files")
-	for i, c := range p.Changes {
-		p.progress.position(i+1, len(p.Changes))
-		h, err := migrationFileHashRetry(c.Path)
-		if err != nil || h != c.After {
-			return fmt.Errorf("could not verify %s", c.Path)
-		}
+	ui.Section("Migrating content")
+	if err := p.applyMigrationItems(run); err != nil {
+		return err
 	}
 	slices.SortFunc(p.Empty, func(a, b string) int { return len(b) - len(a) })
 	for _, dir := range p.Empty {
@@ -971,8 +936,10 @@ func (p *migrationPlan) apply() error {
 	if err := p.finish(); err != nil {
 		return err
 	}
-	if p.BackupDir != "" {
-		ui.OK("Migration complete. Pre-1.0 originals were backed up to %s.", p.BackupDir)
+	if n := p.failedChecks(); n == 1 {
+		ui.Warn("Migration finished with one failed item. Its original was kept.")
+	} else if n > 1 {
+		ui.Warn("Migration finished with %d failed items. Their originals were kept.", n)
 	} else {
 		ui.OK("Migration complete.")
 	}

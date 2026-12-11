@@ -66,30 +66,39 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 			}
 			cp := p.checkpoint()
 			title, err := nativeSlotTitle(slotDir, id)
+			item := p.describeItem("Map", title, slotDir)
 			if err == nil && title != "" {
 				p.progress.detail(title)
-				err = p.convertNativeSave(slotDir, title, pins)
+				err = p.convertNativeSave(&item, pins)
 			}
-			if err != nil && !(pins != nil && pins.keepMissing != nil && pins.keepMissing(title, err)) {
+			if err != nil {
+				if pins != nil && pins.keepMissing != nil && p.keepMissingItem(item, err) {
+					continue
+				}
 				p.rollback(cp)
 				label := title
 				if label == "" {
 					label = name
 				}
-				p.skipItem(label, slotDir, err)
+				p.skipKind("Map", label, slotDir, err)
+			} else if title != "" {
+				p.markItem(item, cp.changes)
 			}
 		}
 	}
 	return nil
 }
 
-func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins) error {
+func (p *migrationPlan) convertNativeSave(item *migrationItem, pins *earlierPins) error {
+	slot, title := item.Path, item.Name
 	path := filepath.Join(slot, "map.decl")
 	if !plainPath(path) {
+		p.unchangedItem("Map", title, slot, "Linked save file left in place.")
 		return nil
 	}
 	stat, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		p.unchangedItem("Map", title, slot, "No map.decl in this slot.")
 		return nil
 	}
 	if err != nil {
@@ -127,6 +136,7 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 		return fmt.Errorf("unexpected data after map.decl's zlib stream")
 	}
 	if !scan.found {
+		p.unchangedItem("Map", title, slot, "No migration needed.")
 		return nil
 	}
 	if _, err = f.Seek(4, io.SeekStart); err != nil {
@@ -144,6 +154,7 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 		return fmt.Errorf("map changed during conversion")
 	}
 	if !hasHistoricalEvidence(original, nil, pins) {
+		p.unchangedItem("Map", title, slot, "No migration needed.")
 		return nil
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(original))
@@ -153,7 +164,7 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 	}
 	if knownLocal {
 		if _, ok := p.knownNativeCopyRecord(slot, digest); ok || !p.hasNativeCopyRecord(slot, digest) {
-			p.alreadyUpdatedSaves++
+			p.unchangedItem("Map", title, slot, "An updated copy already exists.")
 			return nil
 		}
 	}
@@ -166,13 +177,17 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 			p.countDocument("Maps")
 			return nil
 		}
-		p.alreadyUpdatedSaves++
+		p.unchangedItem("Map", title, slot, "An updated copy already exists.")
 		return nil
 	}
 	result, err := pins.migrateDocument(original, nil, "Maps")
+	if err == nil && !result.changed {
+		p.unchangedItem("Map", title, slot, "No migration needed.")
+	}
 	if err != nil || !result.changed {
 		return err
 	}
+	item.VanillaReason = result.vanillaReason
 	return p.nativeCopy(slot, digest, title, result)
 }
 

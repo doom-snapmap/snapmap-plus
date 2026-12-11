@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -158,41 +157,51 @@ func exportStage(body, side []byte) string {
 }
 
 func olderArchive(file string, pins *earlierPins) (string, error) {
+	stage, needed, err := inspectMigrationArchive(file, pins)
+	if !needed {
+		return "", err
+	}
+	return stage, err
+}
+
+func inspectMigrationArchive(file string, pins *earlierPins) (string, bool, error) {
 	z, err := zip.OpenReader(file)
 	if err != nil {
-		return "", nil
+		return "", false, err
 	}
 	defer z.Close()
-	doc, side, _, err := earlierArchiveDocument(z)
+	doc, side, _, err := earlierArchiveDocument(z, file)
+	if errors.Is(err, errNotSnapmapExport) {
+		return "", false, nil
+	}
 	if err != nil {
-		return "", nil
+		return "", false, err
 	}
 	body, err := earlierEntry(doc)
 	if err != nil {
-		return "", nil
+		return "", false, err
 	}
 	var metadata []byte
 	if side != nil {
-		metadata, _ = earlierEntry(side)
+		metadata, err = earlierEntry(side)
+		if err != nil {
+			return "", false, fmt.Errorf("%s: %w", side.Name, err)
+		}
 	}
-	if hasHistoricalEvidence(body, metadata, pins) {
-		return exportStage(body, metadata), nil
-	}
-	return "", nil
+	return exportStage(body, metadata), hasHistoricalEvidence(body, metadata, pins), nil
 }
 
 func (p *migrationPlan) keepMissingPins(path string, err error) bool {
+	return p.keepMissingItem(p.describeItem("", "", path), err)
+}
+
+func (p *migrationPlan) keepMissingItem(item migrationItem, err error) bool {
 	var absent *missingEarlierPins
 	var prototype unavailablePrototype
 	var conflict prefabMetadataConflict
 	var catalog prefabCatalogError
 	var reason error
 	if errors.As(err, &absent) {
-		for _, pin := range absent.items {
-			p.skippedMods = append(p.skippedMods, pin.mod)
-		}
-		slices.Sort(p.skippedMods)
-		p.skippedMods = slices.Compact(p.skippedMods)
 		for _, source := range absent.sources {
 			p.needed[source] = true
 		}
@@ -209,9 +218,19 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 	default:
 		return false
 	}
-	note := fmt.Sprintf("%s: %s", path, reason)
+	note := fmt.Sprintf("%s: %s", item.Path, reason)
 	p.Deferred = append(p.Deferred, note)
-	p.skippedName = briefItem(filepath.Base(path))
+	detail := reason.Error()
+	if reason == absent {
+		detail = absent.displayReason()
+	}
+	if p.DeferredItems == nil {
+		p.DeferredItems = make(map[string]migrationNotice)
+	}
+	if reason != absent && absent != nil {
+		detail += ". " + absent.displayReason()
+	}
+	p.DeferredItems[note] = migrationNotice{item, detail, "SKIPPED"}
 	return true
 }
 
@@ -230,33 +249,60 @@ func isSnapMapDocument(raw []byte, stage string) bool {
 	return false
 }
 
+func checkMigrationJSON(body []byte) error {
+	text := earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf}))
+	if json.Valid(text) {
+		return nil
+	}
+	var raw json.RawMessage
+	err := json.Unmarshal(text, &raw)
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		before := text[:max(0, syntax.Offset-1)]
+		return fmt.Errorf("unreadable JSON document on line %d: %w", 1+bytes.Count(before, []byte{'\n'}), err)
+	}
+	return err
+}
+
 func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *earlierPins) (err error) {
 	p.progress.detail(filepath.Base(src))
 
-	if pins != nil && pins.keepMissing != nil {
-		defer func() {
-			if err != nil && pins.keepMissing(src, err) {
+	start := len(p.Changes)
+	recognized := false
+	var vanillaReason string
+	unchangedReason := "No migration needed."
+	defer func() {
+		if err != nil {
+			if pins != nil && pins.keepMissing != nil && pins.keepMissing(src, err) {
+				// A deferred document can still stage a recovery archive for its available mods.
 				err = nil
 			}
-		}()
-	}
-
-	start := len(p.Changes)
-	defer func() {
-		if err == nil && len(p.Changes) > start {
+			return
+		}
+		kind := "Map"
+		if stage == "Prefabs" {
+			kind = "Prefab"
+		}
+		if len(p.Changes) > start {
 			p.countDocument(stage)
+			item := p.describeItem(kind, "", src)
+			item.VanillaReason = vanillaReason
+			p.markItem(item, start)
+		} else if recognized {
+			p.unchangedItem(kind, "", src, unchangedReason)
 		}
 	}()
 
 	legacy := !samePath(src, dst)
 	var original string
 	if archive {
-		needed, err := olderArchive(src, pins)
-		if err != nil || needed == "" {
-			return err
-		}
+		detected, needed, err := inspectMigrationArchive(src, pins)
+		recognized = detected != ""
 		if stage == "" {
-			stage = needed
+			stage = detected
+		}
+		if err != nil || !needed {
+			return err
 		}
 		original, err = migrationFileHash(src)
 		if err != nil {
@@ -281,6 +327,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			return err
 		}
 		if result.vanilla {
+			vanillaReason = result.vanillaReason
 			p.VanillaMaps = append(p.VanillaMaps, filepath.Base(src))
 		}
 		p.notePrefab(src, result)
@@ -299,18 +346,23 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		}
 		if !hasHistoricalEvidence(raw, side, pins) {
 			// Report corrupt JSON files in library folders instead of silently ignoring them.
-			if p.Export == "" && !json.Valid(earlierJSONText(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))) {
-				return fmt.Errorf("unreadable JSON document")
+			if err := checkMigrationJSON(raw); err != nil {
+				return err
 			}
 			// Copy valid vanilla SnapMap prefabs and maps non-destructively from legacy homes.
-			if legacy && isSnapMapDocument(raw, stage) && !earlierPathExists(dst) {
-				if stage == "" {
-					stage = exportStage(raw, side)
+			if stage == "" {
+				stage = exportStage(raw, side)
+			}
+			recognized = isSnapMapDocument(raw, stage)
+			if legacy && recognized {
+				if !earlierPathExists(dst) {
+					return p.putBytes(dst, raw, stage, false)
 				}
-				return p.putBytes(dst, raw, stage, false)
+				unchangedReason = "A copy already exists in the current library."
 			}
 			return nil
 		}
+		recognized = true
 		original = fmt.Sprintf("%x", sha256.Sum256(raw))
 		if stage == "" {
 			stage = exportStage(raw, side)
@@ -332,6 +384,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			return err
 		}
 		if result.vanilla {
+			vanillaReason = result.vanillaReason
 			p.VanillaMaps = append(p.VanillaMaps, filepath.Base(src))
 		}
 		p.notePrefab(src, result)
@@ -369,14 +422,8 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 			if sub == "prefabs" {
 				stage = "Prefabs"
 			}
-			err := walkLibrary(root, func(file string, e fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					p.skipItem(filepath.Base(file), file, walkErr)
-					if file != root && e != nil && e.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
+			kind := map[string]string{"maps": "Map", "rawmaps": "Rawmap", "prefabs": "Prefab"}[sub]
+			err := p.walkPlayerLibrary(root, kind, func(file string, e fs.DirEntry, _ error) error {
 				if e.IsDir() {
 					if sub == "rawmaps" && samePath(file, filepath.Join(root, "Updated saves", ".local")) {
 						return filepath.SkipDir
