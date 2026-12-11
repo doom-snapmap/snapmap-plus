@@ -448,6 +448,7 @@ static char ctor_name[96], lb_name[96];
 static void *ecb_cookie;
 static sh_modsound_bank_cb_fn lb_cb;
 static void *lb_cookie;
+static HANDLE lb_thread;
 static char g_lines[16][768];
 static int g_nlines;
 static void sink(const char *line) { if (g_nlines < 16) strcpy_s(g_lines[g_nlines++], sizeof g_lines[0], line); }
@@ -484,7 +485,10 @@ static int32_t fake_lb(const char *name, sh_modsound_bank_cb_fn cb, void *cookie
     if (lb_mode == 2) return 2;
     *id = strstr(name, "_vo_") ? 836159848u : 835849565u;
     if (lb_mode == 0) cb(*id, NULL, lb_result_cb, -1, cookie);
-    else if (lb_mode == 1) { HANDLE h = CreateThread(NULL, 0, late_cb, NULL, 0, NULL); if (h) CloseHandle(h); }
+    else if (lb_mode == 1) {
+        lb_thread = CreateThread(NULL, 0, late_cb, NULL, 0, NULL);
+        if (!lb_thread) return 2;
+    }
     return 1;
 }
 
@@ -524,6 +528,12 @@ static void test_stock(void)
     g_nlines = 0;
     lb_mode = 1;
     CHECK(sh_modsound_test_stock(declared, 1) == 1);
+    /* The bank-ready event can wake the load pass before the worker forwards the engine callback. */
+    if (lb_thread) {
+        CHECK(WaitForSingleObject(lb_thread, INFINITE) == WAIT_OBJECT_0);
+        CloseHandle(lb_thread);
+        lb_thread = NULL;
+    }
     CHECK(n_new == 1 && n_ctor == 1 && n_lb == 1 && !strcmp(ctor_name, "doom_weapon_sp.bnk") && !strcmp(lb_name, "doom_weapon_sp.bnk"));
     CHECK(lb_heap == 1 && heap_depth == 0);
     CHECK(n_ecb == 1 && ecb_cookie == g_cookie_mem);
