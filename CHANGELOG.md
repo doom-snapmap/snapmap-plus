@@ -3,6 +3,18 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.9 -- 2026-12-12 (beta)
+
+**Installer reports each item's migration outcome**
+
+The installer now shows the result for each mod, map, and prefab while upgrading older Snapmap+ content, verifies backups before changing files, and resumes interrupted upgrades on retry.
+
+### Improved
+- The installer lists each migrated, skipped, failed, or stock-only mod, map, and prefab with the reason beside the item, followed by a counts-only summary.
+- Install and update verify backups before changing files, keep upgrading independent items when one fails or is locked, and resume unfinished items on retry.
+
+_Plus 1 smaller fix and internal change._
+
 ## v1.0.0-beta.8 -- 2026-12-10 (beta)
 
 **Campaign models in maps and prefabs**
