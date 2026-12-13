@@ -3,6 +3,26 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.10 -- 2026-12-13 (beta)
+
+**Surface map exports, co-op weapon reloads, and lobby fixes**
+
+Snapmap+ now stays off in Campaign and Multiplayer so you can leave it installed, and GLB and OBJ exports include available normal, roughness, and metalness maps. This update also syncs compatible custom weapon reloads in co-op, improves blocking volume and brush placement, and fixes demon kill and lobby crashes.
+
+### New
+- GLB and OBJ exports include available normal, roughness, and metalness maps, upright Y-up static meshes, and untinted base-color textures.
+- In co-op, custom weapons using ammo from the same mod sync clip and reserve counts on reload when host and joining players are updated.
+
+### Improved
+- Snapmap+ stays off during Campaign and Multiplayer while forwarding controller input, so you can leave it installed outside SnapMap.
+- Hotspot textures auto-tile on blocking volumes, off-origin brush pieces can center on the cursor, and uninstall previews name affected saved maps, rawmaps, and prefabs.
+- When upgrading an older map with missing mod files, the installer keeps other recoverable mods and campaign placements instead of stripping every mod.
+
+### Fixed
+- Co-op demon kills and lobby replays of published maps no longer crash, disbanding a party closes download waits, and decal edits keep custom materials.
+
+_Plus 4 smaller fixes and internal changes._
+
 ## v1.0.0-beta.9 -- 2026-12-12 (beta)
 
 **Installer reports each item's migration outcome**
