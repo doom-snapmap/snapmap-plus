@@ -8,6 +8,7 @@
 #include <string.h>
 #pragma comment(lib, "user32.lib")   /* MessageBoxW: the unsupported-build notice */
 #include "signatures.h"
+#include "game_mode.h"
 #include "hook.h"
 #include "smoke.h"
 #include "rawmap.h"
@@ -830,14 +831,21 @@ static DWORD WINAPI bootstrap_thread(LPVOID p)
 
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 {
+#ifdef SH_DIAG
+    static int diag_started;
+#endif
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
+        /* Campaign and Multiplayer only need the independent XInput proxy.
+         * Switching to SnapMap starts a new process with +com_gameType 1. */
+        if (!sh_game_is_snapmap(GetCommandLineA())) return TRUE;
         backend_set_logpath_from_module(hinst);   /* sh_backend.log under <DOOM>\snapmap-plus\logs\ */
         shield_set_logpath_from_module(hinst);     /* shield_faults.log beside it */
 #ifdef SH_DIAG
         /* Diagnostic builds record faults and environment details without recovering. */
         shield_diag_install(hinst);
+        diag_started = 1;
 #endif
         /* Don't do engine work in DllMain (loader lock). Spin the bootstrap onto its own thread. */
         HANDLE h = CreateThread(NULL, 0, bootstrap_thread, NULL, 0, NULL);
@@ -847,7 +855,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
     }
     else if (reason == DLL_PROCESS_DETACH) {
 #ifdef SH_DIAG
-        shield_diag_detach();   /* record crash-vs-clean-exit in sh_diag.log */
+        if (diag_started) shield_diag_detach();   /* record crash-vs-clean-exit in sh_diag.log */
 #endif
         /* Process exit releases the preview worker and log handle.
          * Waiting or taking their locks here can deadlock the loader. */

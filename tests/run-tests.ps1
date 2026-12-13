@@ -263,6 +263,7 @@ if ($DoomAlt) {
     $tests += @{ name = "globals_test_alt"; src = 'globals_test.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $alt }
 }
 
+$tests += @{ name = "game_mode_test"; src = 'game_mode_test.c' }
 # Executable identity and the raw-RVA gate; hashes the given images too.
 $identityImages = @(@($da, $alt) | Where-Object { $_ })
 $tests += @{ name = "build_identity_test"; src = 'build_identity_test.c ..\src\backend\host_image.c ..\src\backend\signatures.c'; defs = '/DSH_SIGNATURE_SCAN_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }

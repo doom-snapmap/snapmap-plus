@@ -4,6 +4,11 @@ What the clone does, grouped by kind. This is the user-facing feature inventory;
 fit together see [`architecture.md`](architecture.md), and for the intentionally-faithful quirks
 see [`fidelity.md`](fidelity.md).
 
+Snapmap+ activates only in SnapMap (`+com_gameType 1`). You can leave it installed
+while playing Campaign or Multiplayer, including with Campaign mods. In those
+modes it only forwards controller input. The companion window, editor features
+and mod sync stay off.
+
 ## Grid Room dimensions
 
 Classic and modern Grid Rooms expose independent XYZ dimensions in DOOM's native

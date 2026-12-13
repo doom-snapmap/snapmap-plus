@@ -21,11 +21,17 @@ in the snaphak-re findings system.
 | Feedback relay | Files in-app reports as GitHub issues. | [Services](services.md), [feedback](feedback.md) |
 
 The backend is an XInput proxy named `XINPUT1_4.dll`. It forwards controller calls
-to the system library and initializes the editor integration. The frontend is
+to the system library in every mode. The frontend is
 `snapmap-plus-ui.dll`. Both are built and deployed together; mixing their versions
 can call the wrong interface slot. See [packaging](packaging.md).
 
 ## Supported DOOM build
+
+On process attach, `dllmain.c` checks the startup value of `com_gameType` before
+starting either worker or opening logs. Only SnapMap (`+com_gameType 1`) starts
+the backend and companion. Campaign, Multiplayer and the default title menu
+silently forward XInput alone. With stock settings, selecting SnapMap from
+those modes starts a new process that runs the normal build check.
 
 Snapmap+ supports one build of DOOM 2016: the April 2024 update, Steam build
 13954591. Its executables are not SteamStub-wrapped and import `XINPUT1_4.dll` by
