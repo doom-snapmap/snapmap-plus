@@ -270,7 +270,7 @@ static int read_inputs(instance *s, const sh_script_engine *engine) {
     int tick;
     if (!s->ninputs) return 1;
     if (!engine->joint_snapshot(s->entities[0], s->input_joints, s->ninputs, s->published, &tick))
-        return s->published_tick < 0 ? 0 : -1;
+        return 0; /* The roles still resolve. Wait for the next published sample. */
     if (tick < 0 || tick < s->published_tick) return -1;
     s->published_tick = tick;
     for (size_t j = 0; j < s->ninputs; j++) {
@@ -347,7 +347,6 @@ static void dispose(instance *s, int unref) {
     const sh_script_engine *engine=sh_script_api_engine();
     if (s->native_group && engine && engine->pose_unbind) {
         engine->pose_unbind(s->native_group);
-        s->native_group = NULL;
     }
     if (s->models) for (i=0; i<s->nroles; i++) {
         role *r=&s->models[i];

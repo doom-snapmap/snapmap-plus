@@ -2254,6 +2254,10 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
 {
     select_weap_fn orig = (select_weap_fn)g_tramp_select;
     char old_name[256] = "", new_name[256] = "";
+    if (!sh_script_on_owner_thread()) {
+        orig(player, cur_wep, new_wep, instant);
+        return;
+    }
     int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER);
     int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
     if (!want_holster && !want_deploy) {
@@ -2280,7 +2284,7 @@ static unsigned char detour_init_for_fire(void *weapon, void *attacker, void *ta
                                           const float *muzzlePos, const float *muzzleAxis, void *fp)
 {
     init_for_fire_fn orig = (init_for_fire_fn)g_tramp_init_for_fire;
-    if (weapon && sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE)) {
+    if (weapon && sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE) && sh_script_on_owner_thread()) {
         int is_holo = 0;
         if (fp) {
             __try {

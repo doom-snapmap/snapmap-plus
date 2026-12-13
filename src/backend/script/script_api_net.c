@@ -1472,11 +1472,8 @@ static void dispatch_rx_packet(const net_rx_pkt *pkt)
 
 void sh_script_net_pump(void)
 {
-    uint32_t owner_tid;
     sh_script_net_drain();
-    if (!sh_script_active() || !sh_script_started()) return;
-    owner_tid = sh_script_owner_thread();
-    if (!owner_tid || GetCurrentThreadId() != owner_tid) return;
+    if (!sh_script_on_owner_thread() || !sh_script_started()) return;
     if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
 
     for (;;) {
@@ -1540,8 +1537,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     }
     ReleaseSRWLockExclusive(&g_net_lock);
 
-    if (sh_script_active() && sh_script_started() &&
-        GetCurrentThreadId() == sh_script_owner_thread() &&
+    if (sh_script_on_owner_thread() && sh_script_started() &&
         t_net_dispatch_depth < NET_MAX_DISPATCH_DEP) {
         sh_script_net_pump();
     }

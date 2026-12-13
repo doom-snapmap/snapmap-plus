@@ -5,6 +5,7 @@
  *
  *   script_hook_compose_test.exe
  */
+#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,13 @@ static int take_answer(lua_State *L, int base, int nret, void *raw)
     return 1;
 }
 
+static DWORD WINAPI worker_dispatch(void *raw)
+{
+    /* A worker arriving between frames cannot claim the VM by calling tick. */
+    sh_script_tick(0.032, 0.016);
+    return sh_script_hook_dispatch(SH_SCRIPT_HOOK_CAMERA, push_value, take_answer, raw);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -126,6 +134,20 @@ int main(void)
     CHECK(sh_script_status("modaaaa1") == SH_SCRIPT_RUNNING);
     CHECK(sh_script_status("modbbbb2") == SH_SCRIPT_RUNNING);
     CHECK(sh_script_status("modcccc3") == SH_SCRIPT_RUNNING);
+
+    memset(&p, 0, sizeof p);
+    {
+        DWORD result = 1;
+        HANDLE worker = CreateThread(NULL, 0, worker_dispatch, &p, 0, NULL);
+        CHECK(worker != NULL);
+        if (worker) {
+            CHECK(WaitForSingleObject(worker, INFINITE) == WAIT_OBJECT_0);
+            CHECK(GetExitCodeThread(worker, &result) && result == 0);
+            CloseHandle(worker);
+        }
+        CHECK(p.pushes == 0 && p.consumes == 0);
+        CHECK(sh_script_owner_thread() == GetCurrentThreadId());
+    }
 
     /* notify: all three run, though each returned true; no answer is read and nothing is handled. */
     memset(&p, 0, sizeof p);

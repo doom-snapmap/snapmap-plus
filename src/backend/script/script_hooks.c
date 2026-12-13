@@ -557,12 +557,13 @@ static void run_tick(void)
 {
     sh_script_tick_state s;
     int d;
+    if (on_main() != 1) return;
     memset(&s, 0, sizeof s);
     s.open = g_open;
     if (!s.open) return;
     s.in_tick = g_in_tick;
-    s.on_main = on_main();
-    s.is_client = s.on_main == 1 ? is_client() : -1;
+    s.on_main = 1;
+    s.is_client = is_client();
     s.loading = loading();
     s.in_play = editor_inactive();
     s.started = g_started;
@@ -1102,7 +1103,7 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
     char *decl = NULL;
     if (redirect_out) *redirect_out = NULL;
     if (!g_routing || !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE)) return 1;
-    if (!g_main_tid || GetCurrentThreadId() != *g_main_tid) return 1;
+    if (!sh_script_on_owner_thread()) return 1;
     if (t_before_damage_depth >= 4) return 1;
     memset(&ctx, 0, sizeof ctx);
     ctx.victim_h = handle_for(victim);

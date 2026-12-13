@@ -1224,6 +1224,15 @@ static int on_map_end(lua_State *L) { return on_map(L, "map_end"); }
 static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];
 static void (*g_hook_wanted[SH_SCRIPT_HOOK_COUNT])(void);
 
+/* Worker-side notification routing reads the per-mod count under g_lock. */
+static void hook_count_change(shs_mod *m, int kind, int delta)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    m->hook_counts[kind] += delta;
+    InterlockedExchangeAdd(&g_hook_counts[kind], delta);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 int sh_script_hook_active(int kind)
 {
     if (kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT) return 0;
@@ -1288,10 +1297,7 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
             lua_pushvalue(L, key_idx);
             lua_pushnil(L);
             lua_rawset(L, t_fns);
-            if (m->hook_counts[kind] > 0) {
-                m->hook_counts[kind]--;
-                InterlockedDecrement(&g_hook_counts[kind]);
-            }
+            hook_count_change(m, kind, -1);
         }
     } else {
         lua_pushvalue(L, key_idx);
@@ -1300,9 +1306,8 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
         if (!existed) {
             lua_pushvalue(L, key_idx);
             lua_rawseti(L, t_order, (lua_Integer)lua_rawlen(L, t_order) + 1);
-            m->hook_counts[kind]++;
+            hook_count_change(m, kind, 1);
             m->handlers++;
-            InterlockedIncrement(&g_hook_counts[kind]);
             if (g_hook_wanted[kind]) g_hook_wanted[kind]();
         }
     }
@@ -1422,10 +1427,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
                 lua_pushvalue(L, key_idx);
                 lua_pushnil(L);
                 lua_rawset(L, t_fns);
-                if (m->hook_counts[rq->kind] > 0) {
-                    m->hook_counts[rq->kind]--;
-                    InterlockedDecrement(&g_hook_counts[rq->kind]);
-                }
+                hook_count_change(m, rq->kind, -1);
                 lua_pop(L, 2);
                 continue;
             }
@@ -1528,7 +1530,7 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
 {
     shs_hook_req req;
     int i, already_running, step, first, last = -1;
-    if (!sh_script_hook_active(kind)) return 0;
+    if (!sh_script_hook_active(kind) || !sh_script_on_owner_thread()) return 0;
     if (t_hook_depth >= 4) return 0;
     already_running = (g_run_tid == GetCurrentThreadId());
     if (!already_running && !enter_run()) return 0;
@@ -1622,14 +1624,35 @@ uint32_t sh_script_owner_thread(void)
     return (uint32_t)InterlockedCompareExchange(&g_script_tid, 0, 0);
 }
 
+int sh_script_on_owner_thread(void)
+{
+    if (GetCurrentThreadId() != sh_script_owner_thread()) return 0;
+#ifndef SH_SCRIPT_PURE
+    return sh_script_hooks_on_game_thread();
+#else
+    return 1;
+#endif
+}
+
+/* The Play gate establishes the VM owner. A frame or engine callback must
+ * never transfer ownership. Pure hosts designate the thread opening Play. */
+static int on_map_thread(void)
+{
+#ifdef SH_SCRIPT_PURE
+    DWORD owner = sh_script_owner_thread();
+    return !owner || owner == GetCurrentThreadId();
+#else
+    return sh_script_hooks_on_game_thread();
+#endif
+}
+
 int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud)
 {
     shs_mod *m;
     DWORD tid;
     int already_running, ok = 0;
-    if (!L || !job || !g_active || g_end_pending) return 0;
+    if (!L || !job || !sh_script_on_owner_thread() || !g_active || g_end_pending) return 0;
     tid = GetCurrentThreadId();
-    if (tid != (DWORD)InterlockedCompareExchange(&g_script_tid, 0, 0)) return 0;
     already_running = (g_run_tid == tid);
     if (!already_running && !enter_run()) return 0;
     if (g_active && !g_end_pending) {
@@ -2353,6 +2376,7 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
                           uint64_t seed)
 {
     int i, prepared = 0;
+    if (!on_map_thread()) return 0;
     if (!g_qpf) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g_qpf = f.QuadPart ? f.QuadPart : 1; }
     if (!enter_run()) return 0;
     end_all(1);
@@ -2403,7 +2427,7 @@ int sh_script_map_open(void)
     const sh_script_source *source = NULL;
     uint64_t seed = 0;
     int n, cap = 32, r;
-    if (!g_provider) return 0;
+    if (!on_map_thread() || !g_provider) return 0;
     for (;;) {
         sh_script_mod_desc *grown = (sh_script_mod_desc *)realloc(d, (size_t)cap * sizeof *d);
         if (!grown) { free(d); return -1; }
@@ -2423,7 +2447,7 @@ int sh_script_map_start(const sh_script_mod_desc *mods, int n, const sh_script_s
 {
     int i, running = 0;
     sh_script_map_prepare(mods, n, source, seed);
-    if (!enter_run()) return 0;
+    if (!sh_script_on_owner_thread() || !enter_run()) return 0;
     g_now = now;
     start_all();
     leave_run();
@@ -2473,6 +2497,7 @@ static void end_all(int run_end_handlers)
 
 void sh_script_map_close(int run_end_handlers)
 {
+    if (!on_map_thread()) return;
 #ifdef SH_DIAG
     sh_diag_hold_entity = NULL;               /* a development hold ends with the map */
 #endif
@@ -3011,8 +3036,7 @@ static void tick_mod(shs_mod *m)
 void sh_script_tick(double now, double dt)
 {
     int i;
-    if (!enter_run()) return;
-    InterlockedExchange(&g_script_tid, (LONG)GetCurrentThreadId());
+    if (!sh_script_on_owner_thread() || !enter_run()) return;
     sh_script_queue_set_drain_thread(GetCurrentThreadId());
     g_now = now;
     g_dt = dt;
@@ -3030,7 +3054,7 @@ int sh_script_fsm_call(const char *salt, sh_script_fsm_request *rq)
 {
     shs_mod *m = NULL;
     int i, ok = 0;
-    if (!salt || !rq || !rq->name || rq->kind < 0 || rq->kind >= SH_FSM_KINDS) return 0;
+    if (!sh_script_on_owner_thread() || !salt || !rq || !rq->name || rq->kind < 0 || rq->kind >= SH_FSM_KINDS) return 0;
     /* A script call that made the engine ask this class: Lua cannot be entered again. */
     if (!enter_run()) return 0;
     for (i = 0; i < g_nmods; i++) {

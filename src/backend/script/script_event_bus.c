@@ -436,7 +436,6 @@ static void decode_event(const void *ev, const void *args, void *verified_ent, e
 int sh_script_event_bus_dispatch(void *self, uint32_t evnum, const void *ev, const void *args)
 {
     const sh_script_engine *eng;
-    uint32_t owner_tid;
     uint32_t self_sid = SH_SCRIPT_SPAWN_ID_NONE;
     void *verified_ent = NULL;
     int entity_checked = 0;
@@ -451,11 +450,7 @@ int sh_script_event_bus_dispatch(void *self, uint32_t evnum, const void *ev, con
     evbus_decoded decoded;
 
     if (evnum >= SH_EVBUS_MAX_EVENTS) return 1;
-    if (!g_ev_heads_init) return 1;
-
-    /* Main-thread safety: never touch Lua from background engine worker threads. */
-    owner_tid = sh_script_owner_thread();
-    if (!owner_tid || GetCurrentThreadId() != owner_tid) return 1;
+    if (!sh_script_on_owner_thread() || !g_ev_heads_init) return 1;
 
     /* Re-entrancy guard: bound depth and break same-(self, evnum) cycles. */
     if (t_depth >= SH_EVBUS_MAX_DEPTH) return 1;

@@ -15,6 +15,7 @@
 #include "../entity.h"
 #include "../hook.h"
 #include "script_api_reflect.h"
+#include "script_hooks.h"
 #endif
 
 static const sh_script_player_engine *g_pe;
@@ -1038,7 +1039,7 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
     ucmd_hook_ctx ctx;
     uint32_t raw_buttons, prev = 0u;
     player_input_slot *islot;
-    if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
+    if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT) || !sh_script_on_owner_thread()) return;
     if (sh_script_realm() != SH_API_REALM_CLIENT)
         sh_script_api_net_ensure_recv();
     raw_buttons = buttons ? *buttons : 0u;
@@ -1830,9 +1831,10 @@ static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
 static void detour_filter_ucmd(void *player, uint8_t *cmd)
 {
     ((filter_ucmd_fn)g_tramp_filter)(player, cmd);
-    if (!cmd) return;
+    if (!cmd || !sh_script_hooks_on_game_thread()) return;
     if (g_move_command_observer) g_move_command_observer(player, !cmd[SH_UCMD_INHIBITED_OFF] &&
                          (cmd[SH_UCMD_FORWARD_OFF] || cmd[SH_UCMD_RIGHT_OFF]));
+    if (!sh_script_on_owner_thread()) return;
     if (sh_script_realm() == SH_API_REALM_CLIENT) {
         void *lp = sh_entity_local_player();
         if (!lp || player != lp) return;
@@ -1893,7 +1895,7 @@ static int consume_move(lua_State *L, int base, int nret, void *raw)
 static unsigned char detour_phys_eval(void *phys, int dt_ms, int end_ms)
 {
     phys_eval_fn orig = (phys_eval_fn)g_tramp_eval;
-    if (phys && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_MOVE)) {
+    if (phys && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_MOVE) && sh_script_on_owner_thread()) {
         uint32_t off = player_phys_offset();
         void *player = (uint8_t *)phys - off;
         if (off && sh_script_api_kind(player) == SH_SCRIPT_KIND_PLAYER) {

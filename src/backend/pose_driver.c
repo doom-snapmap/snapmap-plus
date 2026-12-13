@@ -48,6 +48,7 @@ typedef struct pd_role {
 
 struct sh_pose_group {
     struct sh_pose_group *next;
+    uint64_t generation;
     size_t nroles;
     pd_role *roles;
     SRWLOCK phase_lock;
@@ -58,6 +59,7 @@ struct sh_pose_group {
 
 static SRWLOCK g_list_lock = SRWLOCK_INIT;
 static sh_pose_group *g_groups;
+static uint64_t g_generation; /* assigned under g_list_lock */
 static volatile LONG g_active_groups;
 
 static void *g_eval_tramp;
@@ -95,9 +97,8 @@ static int pd_av_only(DWORD code)
     return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
 }
 
-/* Walk an idMD6Node blend tree in CompileAnimGraph left-to-right order and
- * rebase any phase-synced idMD6LeafPlay (syncGroup != 0) onto the owner's
- * normalized phase before the engine compiles role-local frame sets. */
+/* The pose binding pairs projected models across entities. Its play leaves
+ * can use separate local clocks even when the native sync group is zero. */
 static void sync_follower_tree(uint8_t *node, int tick, int timebase,
                                const sh_pose_leaf_phase *owner, int owner_count,
                                int *leaf_idx, int depth)
@@ -114,14 +115,12 @@ static void sync_follower_tree(uint8_t *node, int tick, int timebase,
         const uint8_t *anim = *(const uint8_t *const *)(node + 0x10);
         const uint8_t *clip = anim ? *(const uint8_t *const *)(anim + 0x58) : NULL;
         uint16_t frames;
-        uint8_t sync_group;
         int idx;
         if (!clip) return;
         frames = *(const uint16_t *)(clip + 0x10);
-        sync_group = node[0x40];
         idx = (*leaf_idx)++;
-        if (sync_group != 0 && frames > 1) {
-            float norm = sh_pose_driver_match_phase(owner, owner_count, idx, frames);
+        if (frames > 1) {
+            float norm = sh_pose_driver_match_phase(owner, owner_count, idx, frames, node[0x40]);
             if (norm >= 0.0f) {
                 g_set_normalized_phase(node, tick, timebase, norm);
                 InterlockedIncrement(&g_phase_synced_count);
@@ -196,7 +195,7 @@ static int detour_compile_anim_graph(
     uint8_t *root_node, uint8_t *commands, int max_commands,
     void *bounds_out, void *p10, void *p11, void *outputs, uint16_t flags)
 {
-    sh_pose_group *owner_group = NULL;
+    uint64_t owner_generation = 0;
     sh_pose_leaf_phase owner_copy[PD_MAX_SYNC_LEAVES];
     int owner_count = 0;
     int is_follower = 0;
@@ -210,7 +209,7 @@ static int detour_compile_anim_graph(
             for (i = 0; i < g->nroles; i++) {
                 if (g->roles[i].commands != commands) continue;
                 if (i == 0) {
-                    owner_group = g;
+                    owner_generation = g->generation;
                 } else {
                     is_follower = 1;
                     AcquireSRWLockShared(&g->phase_lock);
@@ -223,7 +222,7 @@ static int detour_compile_anim_graph(
                 }
                 break;
             }
-            if (owner_group || is_follower) break;
+            if (owner_generation || is_follower) break;
         }
         ReleaseSRWLockShared(&g_list_lock);
     }
@@ -239,7 +238,7 @@ static int detour_compile_anim_graph(
     count = g_comp_orig(p1, model, prev_tick, tick, timebase, root_node,
                         commands, max_commands, bounds_out, p10, p11, outputs, flags);
 
-    if (owner_group && count >= 2) {
+    if (owner_generation && count >= 2) {
         sh_pose_leaf_phase parsed[PD_MAX_SYNC_LEAVES];
         int nleaves = 0;
         sh_pose_group *g;
@@ -250,7 +249,9 @@ static int detour_compile_anim_graph(
         }
         AcquireSRWLockShared(&g_list_lock);
         for (g = g_groups; g; g = g->next) {
-            if (g != owner_group) continue;
+            /* The original group may have retired while the graph compiled.
+             * A new group can occupy the same allocation. */
+            if (g->generation != owner_generation) continue;
             AcquireSRWLockExclusive(&g->phase_lock);
             g->owner_leaf_count = nleaves;
             g->owner_tick = tick;
@@ -380,6 +381,7 @@ sh_pose_group *sh_pose_driver_bind(const sh_pose_role_keys *roles, size_t nroles
         InitializeSRWLock(&g->roles[i].buf_lock);
     }
     AcquireSRWLockExclusive(&g_list_lock);
+    g->generation = ++g_generation;
     g->next = g_groups;
     g_groups = g;
     InterlockedIncrement(&g_active_groups);

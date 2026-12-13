@@ -2495,9 +2495,33 @@ for the engine-capability facility once it carries hook rows.
 ### Mod scripts
 
 A mod may carry Lua scripts: `scripts/*.lua` (entry files)
-and `scripts/lib/*.lua` (loaded only by `require`). They run during Play, on
-the host only, one sandboxed state per mod per map, and only inside one tick
-on the game thread: every engine hook posts a record and the tick delivers it.
+and `scripts/lib/*.lua` (loaded only by `require`). Each mod runs in a sandbox
+on the host or in the joiner's presentation realm. The Play gate establishes
+the game thread as the owner of those states. Hooks that need an immediate
+answer can enter Lua on that thread. On another thread the engine keeps its
+ordinary result. Damage, death, and projectile notifications can queue records
+from worker threads for delivery on the game thread.
+
+For a multipart actor, the host binds each child to the owner. A joiner can
+read that relationship with `child:parent()` after both entities arrive.
+Each peer can then call `owner:bind_pose(program, parts)` with the same role
+order. Within a bound pose, projected play leaves in corresponding slots
+with matching clip lengths follow the owner's clock even when their native
+sync group is zero. A temporarily missing skeletal sample is retried while
+the role entities remain valid. An entry that supplies a placed object's
+pose declares `owns("relative/entity")` so its code and required libraries
+travel with that object's published unit.
+
+Custom `idAI2` actors use `AI_MONSTER_GENERIC`, whose stock `idAI2::Spawn`
+skips `idGoreComponent::Init`, while `idAI2::GetGoreComponent` always returns
+the embedded subobject even when `goreGraph` is `NULL`. During modded Play,
+`ai_gore.c` initializes `idGoreComponent` at the end of `idAI2::Spawn` on both
+host and joiner whenever a generic demon carries a `goreGraph`, and guards
+`idDeclGoreContainer::GetSubGraphIndex`, `FindGoreNode`, and
+`idGoreComponent::SpawnRandomBloodPool` when `goreGraph` is `NULL` so Co-op
+`idClientGameMsg_AIKilled` serialization and wound/blood-pool queries never
+dereference a null container.
+
 The code is `src/backend/script/` on the vendored Lua 5.4.9 core
 (`src/third_party/lua`, its README records the version, hashes and the one
 local change). The complete 380-call / 21-module Engine API is declared in

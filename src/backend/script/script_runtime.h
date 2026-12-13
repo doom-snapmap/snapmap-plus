@@ -2,9 +2,8 @@
  * hook writes into, and the one tick that delivers it. Scripts are a mod's assets\mods\<salt>\scripts\*.lua
  * entry files and scripts\lib\*.lua (loaded only through require), read through the serving layer. */
 /* A map's scripted mods are prepared at the Play gate (sh_script_map_open, no script code runs); the first tick
- * runs every entry file once in byte-wise name order, then the on.map_start handlers. After that Lua runs only
- * inside sh_script_tick, never re-entrantly, while hooks on any thread post to the mod's queue (script_queue.h) and
- * the spawn subscriber records entities in the handle table (script_handles.h). */
+ * runs every entry file once in byte-wise name order, then the on.map_start handlers. Synchronous hooks run on
+ * the owning game thread. Worker notifications post to the mod's queue (script_queue.h) for a later tick. */
 /* The sandbox (script_lib_base.c) offers base (no dofile, loadfile, load, require, collectgarbage except "count"),
  * string (no dump), table, math (no randomseed), utf8 and coroutine; no io, os, debug or package. Chunks load as
  * text only, and require(name) loads scripts\lib\<name>.lua of the same mod once. */
@@ -18,8 +17,8 @@
  * That line, prints and warnings form the mod's script log, kept until its next map start. Other mods keep running. */
 /* Threads: sh_script_map_start, sh_script_tick and sh_script_map_close run Lua under one lock (a call made while
  * Lua runs on the same thread is deferred: map end waits for the running call, a nested tick is skipped);
- * sh_script_binds, sh_script_entity_owner and the log queries are any-thread. The caller runs none of this on a
- * client. SH_SCRIPT_PURE builds without the backend log. */
+ * sh_script_binds, sh_script_entity_owner and the log queries are any-thread. A joiner runs its scripts in the
+ * client presentation realm. SH_SCRIPT_PURE builds without the backend log. */
 #ifndef SH_SCRIPT_RUNTIME_H
 #define SH_SCRIPT_RUNTIME_H
 
@@ -257,6 +256,8 @@ int sh_script_hook_post(int kind, const sh_script_event *ev);
 
 /* Thread ID of the main game thread that owns the active Play script session, or 0 when inactive. Any thread. */
 uint32_t sh_script_owner_thread(void);
+/* True only for the calling thread that opened this Play on DOOM's main thread. */
+int sh_script_on_owner_thread(void);
 
 /* Run a protected C job on one specific live mod state on the owning script thread (handling both top-level and
  * nested re-entrant calls cleanly without deadlocking g_run). Returns 1 if the job ran without error, 0 otherwise. */

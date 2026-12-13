@@ -205,6 +205,8 @@ void sh_phase_sync_play_begin(void) {}
 void sh_phase_sync_map_end(void) {}
 void sh_pose_driver_play_begin(void) {}
 void sh_pose_driver_map_end(void) {}
+void sh_ai_gore_play_begin(void) {}
+void sh_ai_gore_map_end(void) {}
 
 /* ------------------------------------------------------------------ the faked engine */
 
