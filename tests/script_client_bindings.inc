@@ -44,17 +44,33 @@
 /* anim body */
 "script_api_anim_body.gen.h sync_partner l_sync_partner SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_anim_body.gen.h break_constraint l_break_constraint SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_body.gen.h ragdoll_constraints l_ragdoll_constraints SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* anim combat */
 "script_api_anim_combat.gen.h tag l_tag SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_anim_combat.gen.h tag_frame l_tag_frame SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
+/* anim channel */
+"script_api_anim_channel.gen.h clip_info l_clip_info SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+
+/* anim model */
+"script_api_anim_model.gen.h joints l_joints SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h joint_transform l_joint_transform SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h surfaces l_surfaces SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h is_surface_visible l_is_surface_visible SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h set_surface_visible l_set_surface_visible SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h surface_material l_surface_material SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h set_surface_material l_set_surface_material SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h damage_skin l_damage_skin SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_model.gen.h set_damage_skin l_set_damage_skin SH_SCRIPT_API_METHOD SH_API_KIND_ANIMATED SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+
 /* anim pose */
 "script_api_anim_pose.gen.h joint_snapshot l_joint_snapshot SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_anim_pose.gen.h animation_snapshot l_animation_snapshot SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
-"script_api_anim_pose.gen.h pose_program l_program SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_pose.gen.h pose_program l_program SH_SCRIPT_API_FIELD SH_API_NS_ANIM SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_anim_pose.gen.h bind_pose l_bind SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_anim_pose.gen.h unbind_pose l_unbind SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_anim_pose.gen.h is_pose_bound l_is_pose_bound SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* audio */
 "script_api_audio.gen.h id l_audio_id SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",

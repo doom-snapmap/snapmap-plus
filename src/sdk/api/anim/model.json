@@ -1,0 +1,142 @@
+{
+  "doc": "The skeleton, published joint transforms and appearance of one animated entity.",
+  "api": [
+    {
+      "name": "joints", "form": "method", "on": "animated", "c": "l_joints",
+      "args": [],
+      "returns": [
+        { "name": "joints", "type": "table|nil", "doc": "one {index, name, parent} per joint, with zero-based indices and -1 for a root" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["AnimJointName"],
+      "covers": ["anim.idDeclMD6.joints"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); a=d:joints()", "expect": "a[1].index==0 and a[1].parent==-1 and #a[1].name>0 and #d:joints()==#a", "frames": 3 },
+      "doc": "Lists the joints in skeleton order."
+    },
+    {
+      "name": "joint_transform", "form": "method", "on": "animated", "c": "l_joint_transform",
+      "args": [
+        { "name": "joint", "type": "integer|string", "doc": "a zero-based joint index or name" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "name": "origin", "type": "vec3|nil" },
+        { "name": "forward", "type": "vec3|string", "doc": "the forward axis or the reason on failure" },
+        { "name": "left", "type": "vec3|nil" },
+        { "name": "up", "type": "vec3|nil" }
+      ],
+      "opts": [
+        { "name": "space", "type": "string", "doc": "world (default), model or local to the parent joint, with roots local to the model" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["AnimJointName"],
+      "covers": ["anim.idAnimatedEntity.joint_transform_space"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); j=d:joints()[1]; p,f,l,u=d:joint_transform(j.index,{space='local'}); m=d:joint_snapshot({j.name})", "expect": "p.x==m[1][4] and f.y==m[1][5] and l.z==m[1][10] and u.x==m[1][3] and d:joint_transform(j.name)~=nil", "frames": 3 },
+      "doc": "Reads the origin and axes of a joint from the last published pose."
+    },
+    {
+      "name": "surfaces", "form": "method", "on": "animated", "c": "l_surfaces",
+      "args": [],
+      "returns": [
+        { "name": "surfaces", "type": "table|nil", "doc": "one {index, name, material, visible} per mesh, in zero-based index order" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["anim.idMD6Model.surfaces"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); s=d:surfaces()[1]; v=d:is_surface_visible(s.index)", "expect": "s.index==0 and type(s.name)=='string' and s.visible==v and d:surface_material(s.index)==s.material", "frames": 3 },
+      "doc": "Lists the model meshes with their effective materials and visibility."
+    },
+    {
+      "name": "is_surface_visible", "form": "method", "on": "animated", "c": "l_is_surface_visible",
+      "args": [
+        { "name": "surface", "type": "integer|string", "doc": "a zero-based mesh index or name from surfaces()" }
+      ],
+      "returns": [
+        { "name": "visible", "type": "boolean|nil" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["anim.idTreeAnimator.surface_visible"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); s=d:surfaces()[1]; v=d:is_surface_visible(s.index)", "expect": "type(v)=='boolean' and v==s.visible and d:is_surface_visible(s.index)==v", "frames": 3 },
+      "doc": "Checks the mesh visibility bit on this animator."
+    },
+    {
+      "name": "set_surface_visible", "form": "method", "on": "animated", "c": "l_set_surface_visible",
+      "args": [
+        { "name": "surface", "type": "integer|string", "doc": "a zero-based mesh index or name from surfaces()" },
+        { "name": "visible", "type": "boolean" }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "covers": ["anim.idTreeAnimator.surface_visible"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); s=d:surfaces()[1]; ok=d:set_surface_visible(s.index,not s.visible)", "expect": "ok and d:is_surface_visible(s.index)==not s.visible and d:surfaces()[1].visible==not s.visible", "frames": 3 },
+      "doc": "Shows or hides one mesh on this entity locally until teardown."
+    },
+    {
+      "name": "surface_material", "form": "method", "on": "animated", "c": "l_surface_material",
+      "args": [
+        { "name": "surface", "type": "integer|string", "doc": "a zero-based mesh index or name from surfaces()" }
+      ],
+      "returns": [
+        { "name": "material", "type": "string|nil", "doc": "effective material name" },
+        { "name": "overridden", "type": "boolean|string", "doc": "whether this instance overrides the mesh material, or the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["anim.idTreeAnimator.surface_material"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); s=d:surfaces()[1]; v,o=d:surface_material(s.index)", "expect": "v==s.material and type(o)=='boolean' and d:surface_material(s.index)==v", "frames": 3 },
+      "doc": "Reads the material selected for a mesh."
+    },
+    {
+      "name": "set_surface_material", "form": "method", "on": "animated", "c": "l_set_surface_material",
+      "args": [
+        { "name": "surface", "type": "integer|string", "doc": "a zero-based mesh index or name from surfaces()" },
+        { "name": "material", "type": "string|nil", "doc": "a loaded material name or nil to remove the override" }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "needs": ["AnimSetMeshMaterial"],
+      "covers": ["anim.idTreeAnimator.surface_material"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,m in ipairs(d:surfaces()) do if m.material then s=m; break end end; ok=d:set_surface_material(s.index,s.material)", "expect": "ok and (function() local v,o=d:surface_material(s.index); return o==true and v==s.material end)()", "frames": 3 },
+      "doc": "Overrides one material on this entity locally until teardown."
+    },
+    {
+      "name": "damage_skin", "form": "method", "on": "animated", "c": "l_damage_skin",
+      "args": [],
+      "returns": [
+        { "name": "name", "type": "string|nil", "doc": "the selected damage skin or nil for none" },
+        { "name": "weight", "type": "number|string", "doc": "the morph weight or the reason on failure" },
+        { "name": "skins", "type": "string[]|nil", "doc": "available skin names" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["anim.idTreeAnimator.damage_skin"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); n,w,a=d:damage_skin()", "expect": "type(w)=='number' and type(a)=='table' and select(2,d:damage_skin())==w", "frames": 3 },
+      "doc": "Reads the current damage skin, morph weight and available skins."
+    },
+    {
+      "name": "set_damage_skin", "form": "method", "on": "animated", "c": "l_set_damage_skin",
+      "args": [
+        { "name": "name", "type": "string|nil", "doc": "a name returned by damage_skin() or nil to clear" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "opts": [
+        { "name": "weight", "type": "number", "doc": "morph weight from 0 to 1, default 1 with a name or 0 without one" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "needs": ["AnimSkinIndex", "AnimSetDamageSkin"],
+      "covers": ["anim.idTreeAnimator.damage_skin"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); local _,_,a=d:damage_skin(); n=a[1]; ok=d:set_damage_skin(n,{weight=0.375})", "expect": "ok and d:damage_skin()==n and select(2,d:damage_skin())==0.375", "frames": 3 },
+      "doc": "Selects the damage skin and morph weight on this entity locally until teardown."
+    }
+  ]
+}

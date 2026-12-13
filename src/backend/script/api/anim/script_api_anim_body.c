@@ -14,10 +14,12 @@
 #include "../../script_api_common.h"
 #include "../../script_api_reflect.h"
 #include "script_api_body.h"
-
+#include "script_anim.h"
 
 static sh_body_delete_fn g_delete;
 static sh_body_gravity_fn g_gravity;
+static void (*g_model_cleanup)(uint32_t);
+void sh_script_body_set_model_cleanup(void (*fn)(uint32_t)) { g_model_cleanup = fn; }
 
 void sh_script_api_body_set_delete(sh_body_delete_fn fn) { g_delete = fn; }
 void sh_script_api_body_set_gravity(sh_body_gravity_fn fn) { g_gravity = fn; }
@@ -319,6 +321,7 @@ static void gravity_gone(sh_script_handle handle, uint32_t spawn_id)
 {
     af_scale *s;
     (void)spawn_id;
+    if (g_model_cleanup) g_model_cleanup(handle);
     AcquireSRWLockExclusive(&g_scale_lock);
     for (s = g_scales; s; s = s->next) {
         if (s->owner == handle) { unlink_scale(s); break; }
@@ -332,6 +335,19 @@ static af_scale *find_scale(sh_script_handle owner)
     af_scale *s;
     for (s = g_scales; s; s = s->next) if (s->owner == owner) break;
     return s;
+}
+
+static int l_ragdoll_gravity_factor(lua_State *L)
+{
+    sh_script_handle owner;
+    if (!sh_script_api_entity(L, 1, "ragdoll_gravity_factor", &owner))
+        return sh_anim_fail(L, 0, "the entity is gone");
+    AcquireSRWLockShared(&g_scale_lock);
+    af_scale *s = find_scale(owner);
+    float factor = s ? s->factor : 1.f;
+    ReleaseSRWLockShared(&g_scale_lock);
+    lua_pushnumber(L, factor);
+    return 1;
 }
 
 static int l_ragdoll_gravity(lua_State *L)
@@ -404,11 +420,10 @@ static int l_ragdoll_gravity(lua_State *L)
     return 1;
 }
 
-/* e:break_constraint(name, [impulse]) -> true | false, why */
-static int l_break_constraint(lua_State *L)
+/* The engine deletes by the address of the matching name in this figure. */
+static int constraints(lua_State *L, const char *want)
 {
-    const char *want = sh_script_api_check_text(L, 2, "break_constraint", "the constraint's name", SH_SCRIPT_TEXT_ANY);
-    float impulse[3];
+    const char *call = want ? "break_constraint" : "ragdoll_constraints";
     void *ent;
     const sh_rf_host *h;
     const char *cls;
@@ -416,43 +431,43 @@ static int l_break_constraint(lua_State *L)
     long long n;
     uint32_t i;
     int found = 0, ran = 0;
-    (void)sh_script_api_opt_vec(L, 3, "break_constraint", "the impulse", impulse);
-    ent = sh_script_api_entity(L, 1, "break_constraint", NULL);
+    ent = sh_script_api_entity(L, 1, call, NULL);
     h = sh_script_reflect_host();
-    if (!ent) { lua_pushboolean(L, 0); lua_pushstring(L, "the entity is gone"); return 2; }
+    if (!ent) return sh_anim_fail(L, want != NULL, "the entity is gone");
     if (!h) {
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "the game's type information could not be read in this session");
-        return 2;
+        return sh_anim_fail(L, want != NULL, "the game's type information could not be read in this session");
     }
     cls = sh_script_reflect_class_of(ent);
     if (!figure_physics(h, ent, cls, &physics)) {
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "this entity has no articulated figure");
-        return 2;
+        return sh_anim_fail(L, want != NULL, "this entity has no articulated figure");
     }
-    if (!g_delete) {
+    if (want && !g_delete) {
         sh_rf_loc_free(&physics);
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "this Snapmap+ could not find the game's constraint removal in this executable");
-        return 2;
+        return sh_anim_fail(L, want != NULL, "this Snapmap+ could not find the game's constraint removal in this executable");
     }
     if (!at(h, physics.addr, physics.type, "constraints", &list) || list.kind != SH_RF_LIST) {
         sh_rf_loc_free(&physics);
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "the articulated figure's constraints could not be read");
-        return 2;
+        return sh_anim_fail(L, want != NULL, "the articulated figure's constraints could not be read");
     }
+    int count = 0, readable = 1;
+    if (!want) lua_newtable(L);
     n = sh_rf_count(h, &list);
     for (i = 0; n > 0 && i < (uint32_t)n && !found; i++) {
         sh_rf_loc el, name;
         char err[160];
         const void *c;
-        if (!sh_rf_element(h, &list, i, &el, err, sizeof err)) break;
+        if (!sh_rf_element(h, &list, i, &el, err, sizeof err)) { readable = 0; break; }
         c = el.kind == SH_RF_POINTER ? read_ptr(h, el.addr) : NULL;
         if (c && at(h, c, el.type, "name", &name)) {
             const char *text = (const char *)read_ptr(h, name.addr);   /* idAtomicString: the interned text */
-            if (text) {
+            if (text && !want) {
+                luaL_Buffer buf;
+                char ch;
+                luaL_buffinit(L, &buf);
+                while ((readable = h->read(h->ctx, text++, &ch, 1)) && ch) luaL_addchar(&buf, ch);
+                luaL_pushresult(&buf);
+                lua_rawseti(L, -2, ++count);
+            } else if (text) {
                 /* the game's name against the script's, character by character, whatever its length */
                 size_t k;
                 int same = 1;
@@ -470,14 +485,24 @@ static int l_break_constraint(lua_State *L)
             sh_rf_loc_free(&name);
         }
         sh_rf_loc_free(&el);
+        if (!readable) break;
     }
     sh_rf_loc_free(&list);
     sh_rf_loc_free(&physics);
+    if (!readable || n < 0) return sh_anim_fail(L, want != NULL, "the constraint list is unreadable");
+    if (!want) return 1;
     if (found && ran) { lua_pushboolean(L, 1); return 1; }
     lua_pushboolean(L, 0);
     if (found) lua_pushstring(L, "the game's constraint removal could not run");
     else lua_pushfstring(L, "the articulated figure has no constraint named \"%s\" (it may be broken already)", want);
     return 2;
+}
+
+static int l_ragdoll_constraints(lua_State *L) { return constraints(L, NULL); }
+
+static int l_break_constraint(lua_State *L)
+{
+    return constraints(L, sh_script_api_check_text(L, 2, "break_constraint", "the constraint's name", SH_SCRIPT_TEXT_ANY));
 }
 
 #include "script_api_anim_body.gen.h"
@@ -499,6 +524,14 @@ void sh_script_api_body_register(void)
 #include "../../../signatures.h"
 #include "../ai/script_api_ai.h"
 #include "../../../backend_log.h"
+#include "../../../entity.h"
+#include "../../script_event_bus.h"
+
+static const void *loaded_clip(const char *name)
+{
+    const sh_script_event_bus_ops *ops = sh_script_event_bus_ops_get();
+    return ops && ops->clip_find ? ops->clip_find(name) : NULL;
+}
 
 typedef void (*af_delete_fn)(void *physics, void *name);
 static af_delete_fn g_af_delete;
@@ -515,7 +548,9 @@ static int e_delete(void *physics, void *name_field)
 
 int sh_script_api_body_install(const uint8_t *module_base)
 {
+    static const sh_anim_host host = { sh_entity_gamemgr, loaded_clip };
     sh_script_api_body_register();
+    sh_anim_register(&host);
     sh_script_ai_set_gore_owner_test(sh_script_body_has_gore);
     if (module_base) {
         sig_result r;

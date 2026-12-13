@@ -16,10 +16,9 @@ function Entity:sync_partner() end
 ---Removes one named constraint from an entity's ragdoll so the body comes apart there.
 ---Realm: server. Leaves behind: entity.
 ---@param name string the constraint's name in the ragdoll, compared without case
----@param impulse? Vec3 accepted and checked but not applied
 ---@return boolean broken
 ---@return string|nil why # the reason when the first value is false
-function Entity:break_constraint(name, impulse) end
+function Entity:break_constraint(name) end
 
 ---Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs.
 ---Realm: server. Leaves behind: entity.
@@ -27,6 +26,18 @@ function Entity:break_constraint(name, impulse) end
 ---@return boolean ok
 ---@return string|nil why # the reason when the first value is false
 function Entity:ragdoll_gravity(factor) end
+
+---Reads the gravity multiplier configured for this ragdoll, including while it is inactive.
+---Realm: server. Leaves behind: none.
+---@return number|nil factor # the configured multiplier, default 1
+---@return string|nil why # the reason on failure
+function Entity:ragdoll_gravity_factor() end
+
+---Lists the constraints still present on this articulated figure.
+---Realm: server. Leaves behind: none.
+---@return string[]|nil names # the remaining constraint names in figure order
+---@return string|nil why # the reason on failure
+function Entity:ragdoll_constraints() end
 
 ---Answers the world position and facing of a model tag or joint of this entity.
 ---Realm: server. Leaves behind: none.
@@ -58,7 +69,7 @@ function Entity:animation_snapshot() end
 
 ---Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame.
 ---Realm: server. Leaves behind: entity.
----@param program PoseProgram a program from pose_program
+---@param program PoseProgram a program from anim.pose_program
 ---@param roles Entity[] the other render entities, in role order after this one; all must belong to this mod
 ---@return boolean|nil ok # true when bound
 ---@return string why # the reason when the first value is nil
@@ -70,11 +81,128 @@ function Entity:bind_pose(program, roles) end
 ---@return string why # the reason when the first value is nil
 function Entity:unbind_pose() end
 
+---Checks whether this entity owns an active shared pose.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil bound
+---@return string|nil why # the reason on failure
+function Entity:is_pose_bound() end
+
+---An entity with an animation stack and a skeletal model.
+---@class Animated : Entity
+local Animated = {}
+
+---Reads the first compatible loaded variant of an alias or a named clip.
+---Realm: server. Leaves behind: none.
+---@param clip string a loaded clip name or model alias for this skeleton
+---@return table|nil info # frames, fps, duration in seconds, root_translation (vec3), root_rotation (angles in degrees) and looped (whether currently repeating on this entity)
+---@return string|nil why # the reason on failure
+function Animated:clip_info(clip) end
+
+---Replaces this mod's layer on the entity, which must be local while remote peers are connected because a replicated layer shifts client slots.
+---Realm: server. Leaves behind: entity.
+---@param clip string a loaded clip name or model alias for this skeleton
+---@param opts? { loop?: boolean, blend_in?: number, blend_out?: number, weight?: number, rate?: number, start_phase?: number, joint_group?: string, filter_group?: string, blend?: string, origin_blend?: string }
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:play_animation(clip, opts) end
+
+---Fades out and removes this mod's animation layer.
+---Realm: server. Leaves behind: entity.
+---@param opts? { blend_out?: number }
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:stop_animation(opts) end
+
+---Reads the cycle position of this mod's playing layer.
+---Realm: server. Leaves behind: none.
+---@return number|nil fraction # a fraction from 0 to 1
+---@return string|nil why # the reason on failure
+function Animated:animation_phase() end
+
+---Seeks only this mod's playing layer.
+---Realm: server. Leaves behind: entity.
+---@param fraction number cycle position from 0 to 1
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:set_animation_phase(fraction) end
+
+---Lists the joints in skeleton order.
+---Realm: server. Leaves behind: none.
+---@return table|nil joints # one {index, name, parent} per joint, with zero-based indices and -1 for a root
+---@return string|nil why # the reason on failure
+function Animated:joints() end
+
+---Reads the origin and axes of a joint from the last published pose.
+---Realm: server. Leaves behind: none.
+---@param joint integer|string a zero-based joint index or name
+---@param opts? { space?: string }
+---@return Vec3|nil origin
+---@return Vec3|string forward # the forward axis or the reason on failure
+---@return Vec3|nil left
+---@return Vec3|nil up
+function Animated:joint_transform(joint, opts) end
+
+---Lists the model meshes with their effective materials and visibility.
+---Realm: server. Leaves behind: none.
+---@return table|nil surfaces # one {index, name, material, visible} per mesh, in zero-based index order
+---@return string|nil why # the reason on failure
+function Animated:surfaces() end
+
+---Checks the mesh visibility bit on this animator.
+---Realm: server. Leaves behind: none.
+---@param surface integer|string a zero-based mesh index or name from surfaces()
+---@return boolean|nil visible
+---@return string|nil why # the reason on failure
+function Animated:is_surface_visible(surface) end
+
+---Shows or hides one mesh on this entity locally until teardown.
+---Realm: server. Leaves behind: entity.
+---@param surface integer|string a zero-based mesh index or name from surfaces()
+---@param visible boolean
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:set_surface_visible(surface, visible) end
+
+---Reads the material selected for a mesh.
+---Realm: server. Leaves behind: none.
+---@param surface integer|string a zero-based mesh index or name from surfaces()
+---@return string|nil material # effective material name
+---@return boolean|string overridden # whether this instance overrides the mesh material, or the reason on failure
+function Animated:surface_material(surface) end
+
+---Overrides one material on this entity locally until teardown.
+---Realm: server. Leaves behind: entity.
+---@param surface integer|string a zero-based mesh index or name from surfaces()
+---@param material string|nil a loaded material name or nil to remove the override
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:set_surface_material(surface, material) end
+
+---Reads the current damage skin, morph weight and available skins.
+---Realm: server. Leaves behind: none.
+---@return string|nil name # the selected damage skin or nil for none
+---@return number|string weight # the morph weight or the reason on failure
+---@return string[]|nil skins # available skin names
+function Animated:damage_skin() end
+
+---Selects the damage skin and morph weight on this entity locally until teardown.
+---Realm: server. Leaves behind: entity.
+---@param name string|nil a name returned by damage_skin() or nil to clear
+---@param opts? { weight?: number }
+---@return boolean ok
+---@return string|nil why # the reason on failure
+function Animated:set_damage_skin(name, opts) end
+
+---Programs that share skeletal poses and cloth across render entities.
+---@class AnimApi
+anim = {}
+
 ---Compiles which source joints and cloth each render entity takes so bind_pose can drive them.
 ---Realm: server. Leaves behind: none.
 ---@param cloth string|nil cloth data, or nil for none
 ---@param joint_names string[] the source skeleton's joint names
 ---@param physical_joints integer[] 1-based indices of source joints that are simulated
 ---@param roles table one list per render entity of 1-based source joint indices (1 to 256 each)
+---@param opts? { teleport_distance?: number }
 ---@return PoseProgram
-function pose_program(cloth, joint_names, physical_joints, roles) end
+function anim.pose_program(cloth, joint_names, physical_joints, roles, opts) end

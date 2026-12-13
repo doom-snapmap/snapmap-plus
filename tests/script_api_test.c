@@ -991,7 +991,7 @@ static void test_shared_pose(void)
     sh_script_engine test_engine = k_engine;
     const char *source =
         "api = 1\n"
-        "local rig=pose_program(nil,{'body'},{1},{{1},{1}})\n"
+        "local rig=anim.pose_program(nil,{'body'},{1},{{1},{1}})\n"
         "on.spawn('ai/brute',function(self)\n"
         "  local denied,why=self:bind_pose(rig,{ent(1)})\n"
         "  print('foreign',denied,why)\n"
@@ -1021,10 +1021,10 @@ static void test_shared_pose(void)
     pose_room=128;
     run("api = 1\n"
         "local n,i={},{}; for j=1,65 do n[j]='j'..j; i[j]=j end\n"
-        "local dup=pcall(pose_program,nil,n,{},{{1},{2,2}})\n"
+        "local dup=pcall(anim.pose_program,nil,n,{},{{1},{2,2}})\n"
         "local long={}; for j=1,257 do long[j]=1 end\n"
-        "local wide=pcall(pose_program,nil,n,{},{{1},long})\n"
-        "local rig=pose_program(nil,n,i,{i,i})\n"
+        "local wide=pcall(anim.pose_program,nil,n,{},{{1},long})\n"
+        "local rig=anim.pose_program(nil,n,i,{i,i})\n"
         "on.spawn('ai/brute',function(self)\n"
         "  print('invalid roles',dup,wide)\n"
         "  print('large',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
@@ -1097,7 +1097,7 @@ static void test_shared_pose(void)
     frame(16);
     CHECK(snapshot_calls==7 && pose_sets==8 && pose_clears==2);
     pose_room=4;
-    run("api = 1\nlocal p=pose_program(nil,{'body','jaw'},{1,2},{{1,2},{1,2}})\n"
+    run("api = 1\nlocal p=anim.pose_program(nil,{'body','jaw'},{1,2},{{1,2},{1,2}})\n"
         "on.spawn('ai/brute',function(self) print('both',self:bind_pose(p,{spawn('props/crate',{0,0,0})})) end)\n");
     CHECK(has(log_now(),"both\ttrue"));
     snapshot_calls=pose_sets=0;
@@ -1115,7 +1115,7 @@ static void test_shared_pose(void)
     pose_tick = 60;
     run("api = 1\n"
         "local n,i={},{}; for j=1,137 do n[j]='j'..j; i[j]=j end\n"
-        "local rig=pose_program(nil,n,i,{i,i})\n"
+        "local rig=anim.pose_program(nil,n,i,{i,i})\n"
         "on.spawn('ai/brute',function(self)\n"
         "  print('native137',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
         "end)\n");
@@ -1324,7 +1324,7 @@ static void test_client_pose_on_replicated_mod_entity(void)
      * ent(1) is stock ai/demon/imp and must still be refused as foreign. */
     run("api = 1\n"
         "on.spawn('ai/brute', function() error('server spawn hook must not run on client') end)\n"
-        "local rig = pose_program(nil, {'body'}, {1}, {{1}, {1}})\n"
+        "local rig = anim.pose_program(nil, {'body'}, {1}, {{1}, {1}})\n"
         "on.map_start(function()\n"
         "  local host_ent = ent(0)\n"
         "  local stock_ent = ent(1)\n"

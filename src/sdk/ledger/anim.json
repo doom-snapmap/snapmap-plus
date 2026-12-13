@@ -17,26 +17,32 @@
     "args": [],
     "returns": [
      {
+      "name": "joints",
       "type": "table|nil",
-      "doc": "{ {name, index, parent}, ... } in skeleton order; nil when the entity has no skeleton"
+      "doc": "one {index, name, parent} per joint, with zero-based indices and -1 for a root"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
     "realm": "server",
-    "teardown": "none",
-    "covers": [
-     "anim.idDeclMD6.joints"
-    ],
-    "doc": "Lists the joints of the entity's skeleton with their names, indexes and parents.",
     "client_callable": true,
+    "teardown": "none",
     "needs": [
      "AnimJointName"
     ],
+    "covers": [
+     "anim.idDeclMD6.joints"
+    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local j = d:joints(); r = j ~= nil and #j > 0 and type(j[1].name) == 'string' and j[1].index == 0",
-     "expect": "r == true",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); a=d:joints()",
+     "expect": "a[1].index==0 and a[1].parent==-1 and #a[1].name>0 and #d:joints()==#a",
+     "frames": 3
+    },
+    "doc": "Lists the joints in skeleton order."
    }
   },
   {
@@ -47,49 +53,63 @@
    "disposition": "wrap",
    "route": {
     "module": "anim",
-    "name": "joint_snapshot",
+    "name": "joint_transform",
     "form": "method",
-    "on": "entity",
+    "on": "animated",
     "args": [
      {
-      "name": "joints",
-      "type": "string[]",
-      "doc": "1 to 256 joint names, as in api 1"
+      "name": "joint",
+      "type": "integer|string",
+      "doc": "a zero-based joint index or name"
      },
      {
-      "name": "space",
-      "type": "string",
-      "doc": "\"model\" (the api-1 behaviour and the default), \"world\" or \"parent\"",
+      "name": "opts",
+      "type": "table",
       "optional": true
      }
     ],
     "returns": [
      {
-      "type": "table|nil",
-      "doc": "one 12-number joint matrix per name in the asked space; nil on failure"
+      "name": "origin",
+      "type": "vec3|nil"
      },
      {
-      "type": "integer|string",
-      "doc": "the pose's animation tick, or the reason when the first value is nil"
+      "name": "forward",
+      "type": "vec3|string",
+      "doc": "the forward axis or the reason on failure"
+     },
+     {
+      "name": "left",
+      "type": "vec3|nil"
+     },
+     {
+      "name": "up",
+      "type": "vec3|nil"
+     }
+    ],
+    "opts": [
+     {
+      "name": "space",
+      "type": "string",
+      "doc": "world (default), model or local to the parent joint, with roots local to the model"
      }
     ],
     "realm": "server",
+    "client_callable": true,
     "teardown": "none",
+    "needs": [
+     "AnimJointName"
+    ],
     "covers": [
      "anim.idAnimatedEntity.joint_transform_space"
     ],
-    "doc": "Reads the final pose of named joints in model, world or parent space.",
-    "client_callable": true,
-    "replaces": "the api-1 row pose:joint_snapshot, which takes until = 2",
-    "needs": [
-     "AnimJointLocalTransform"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local n = d:joints()[1].name; r = d:joint_snapshot({n}, 'world') ~= nil; r2 = d:joint_snapshot({n}, 'parent') ~= nil",
-     "expect": "r == true and r2 == true",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); j=d:joints()[1]; p,f,l,u=d:joint_transform(j.index,{space='local'}); m=d:joint_snapshot({j.name})",
+     "expect": "p.x==m[1][4] and f.y==m[1][5] and l.z==m[1][10] and u.x==m[1][3] and d:joint_transform(j.name)~=nil",
+     "frames": 3
+    },
+    "doc": "Reads the origin and axes of a joint from the last published pose."
    }
   },
   {
@@ -106,27 +126,29 @@
     "args": [],
     "returns": [
      {
+      "name": "surfaces",
       "type": "table|nil",
-      "doc": "{ {name, index, material, visible, mins, maxs}, ... }, material being the one drawn (an override if set); nil without an animated model"
+      "doc": "one {index, name, material, visible} per mesh, in zero-based index order"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
     "realm": "server",
+    "client_callable": true,
     "teardown": "none",
     "covers": [
      "anim.idMD6Model.surfaces"
     ],
-    "doc": "Lists the surfaces of the entity's model with name, material, visibility and bounds.",
-    "client_callable": true,
-    "needs": [
-     "AnimMeshBounds",
-     "AnimMeshIndex"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local s = first('ai'):surfaces(); r = s ~= nil and #s > 0 and type(s[1].name) == 'string' and type(s[1].visible) == 'boolean'",
-     "expect": "r == true",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); s=d:surfaces()[1]; v=d:is_surface_visible(s.index)",
+     "expect": "s.index==0 and type(s.name)=='string' and s.visible==v and d:surface_material(s.index)==s.material",
+     "frames": 3
+    },
+    "doc": "Lists the model meshes with their effective materials and visibility."
    }
   },
   {
@@ -143,37 +165,38 @@
     "args": [
      {
       "name": "surface",
-      "type": "string|integer",
-      "doc": "surface name or index from surfaces()"
+      "type": "integer|string",
+      "doc": "a zero-based mesh index or name from surfaces()"
      },
      {
       "name": "visible",
-      "type": "boolean",
-      "doc": "true shows, false hides"
+      "type": "boolean"
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when applied; false when the entity is gone"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
-    "realm": "shared",
+    "realm": "server",
     "teardown": "entity",
     "covers": [
      "anim.idTreeAnimator.surface_visible"
     ],
-    "doc": "Shows or hides one surface of the entity's model.",
-    "write_only": "surfaces() reports each surface's visibility; no single-surface getter is added",
-    "needs": [
-     "AnimHideShowMesh"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local n = d:surfaces()[1].name; r = d:set_surface_visible(n, false); r2 = d:surfaces()[1].visible",
-     "expect": "r == true and r2 == false",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); s=d:surfaces()[1]; ok=d:set_surface_visible(s.index,not s.visible)",
+     "expect": "ok and d:is_surface_visible(s.index)==not s.visible and d:surfaces()[1].visible==not s.visible",
+     "frames": 3
+    },
+    "doc": "Shows or hides one mesh on this entity locally until teardown.",
+    "client_callable": true
    }
   },
   {
@@ -190,38 +213,42 @@
     "args": [
      {
       "name": "surface",
-      "type": "string|integer",
-      "doc": "surface name or index"
+      "type": "integer|string",
+      "doc": "a zero-based mesh index or name from surfaces()"
      },
      {
       "name": "material",
       "type": "string|nil",
-      "doc": "a material decl name; nil restores the model's own"
+      "doc": "a loaded material name or nil to remove the override"
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when applied; false when the entity is gone"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
-    "realm": "shared",
+    "realm": "server",
     "teardown": "entity",
+    "needs": [
+     "AnimSetMeshMaterial"
+    ],
     "covers": [
      "anim.idTreeAnimator.surface_material"
     ],
-    "doc": "Replaces or restores the material on one surface of the entity's model.",
-    "write_only": "surfaces() reports each surface's drawn material; no single-surface getter is added",
-    "needs": [
-     "AnimSetMeshMaterial",
-     "AnimMeshIndex"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local s = d:surfaces(); r = d:set_surface_material(s[1].name, s[#s].material); r2 = d:surfaces()[1].material == s[#s].material",
-     "expect": "r == true and r2 == true",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); for _,m in ipairs(d:surfaces()) do if m.material then s=m; break end end; ok=d:set_surface_material(s.index,s.material)",
+     "expect": "ok and (function() local v,o=d:surface_material(s.index); return o==true and v==s.material end)()",
+     "frames": 3
+    },
+    "doc": "Overrides one material on this entity locally until teardown.",
+    "client_callable": true
    }
   },
   {
@@ -237,40 +264,51 @@
     "on": "animated",
     "args": [
      {
-      "name": "skin",
-      "type": "string",
-      "doc": "damage skin name of the entity's model"
+      "name": "name",
+      "type": "string|nil",
+      "doc": "a name returned by damage_skin() or nil to clear"
      },
      {
-      "name": "weight",
-      "type": "number",
-      "doc": "0 to 1; default 1",
+      "name": "opts",
+      "type": "table",
       "optional": true
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when applied; false when the entity is gone"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
-    "realm": "shared",
+    "opts": [
+     {
+      "name": "weight",
+      "type": "number",
+      "doc": "morph weight from 0 to 1, default 1 with a name or 0 without one"
+     }
+    ],
+    "realm": "server",
     "teardown": "entity",
+    "needs": [
+     "AnimSkinIndex",
+     "AnimSetDamageSkin"
+    ],
     "covers": [
      "anim.idTreeAnimator.damage_skin"
     ],
-    "doc": "Applies a named damage skin to the entity's model at a weight.",
-    "write_only": "the engine resolves the name to an index and keeps no name to read back",
-    "needs": [
-     "AnimSetDamageSkin",
-     "AnimSkinIndexByName"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); r = pcall(d.set_damage_skin, d, 'no_such_damage_skin')",
-     "expect": "r == false",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); local _,_,a=d:damage_skin(); n=a[1]; ok=d:set_damage_skin(n,{weight=0.375})",
+     "expect": "ok and d:damage_skin()==n and select(2,d:damage_skin())==0.375",
+     "frames": 3
+    },
+    "doc": "Selects the damage skin and morph weight on this entity locally until teardown.",
+    "client_callable": true
    }
   },
   {
@@ -288,83 +326,98 @@
      {
       "name": "clip",
       "type": "string",
-      "doc": "an animation alias of the entity's md6Def, or a clip resource name"
+      "doc": "a loaded clip name or model alias for this skeleton"
      },
      {
       "name": "opts",
       "type": "table",
-      "doc": "options, keys below",
       "optional": true
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when playing; false when the entity is gone"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
-    "realm": "server",
-    "teardown": "entity",
-    "covers": [
-     "anim.idAnimStack.play"
-    ],
-    "doc": "Plays a clip on the entity as a layer over its animation web, blending in and out.",
     "opts": [
      {
       "name": "loop",
       "type": "boolean",
-      "doc": "repeat until stopped; default false"
-     },
-     {
-      "name": "rate",
-      "type": "number",
-      "doc": "playback rate; default 1"
-     },
-     {
-      "name": "weight",
-      "type": "number",
-      "doc": "layer weight 0 to 1 (the animator's alpha); default 1"
-     },
-     {
-      "name": "phase",
-      "type": "number",
-      "doc": "0 to 1: where in the clip to start; default 0"
+      "doc": "repeat until stopped, default false"
      },
      {
       "name": "blend_in",
       "type": "number",
-      "doc": "seconds to blend in; default 0.2"
+      "doc": "fade time in seconds from 0 to 32.767 at 30 Hz, default 0.2"
      },
      {
       "name": "blend_out",
       "type": "number",
-      "doc": "seconds to blend out at the end or on stop; default 0.2"
+      "doc": "fade time in seconds from 0 to 32.767, default 0.2"
      },
      {
-      "name": "group",
-      "type": "enum:md6WeightGroup_t",
-      "doc": "body part the layer drives (the animator's weight group), for example MD6_WEIGHTGROUP_TORSO; default MD6_WEIGHTGROUP_ALL"
+      "name": "weight",
+      "type": "number",
+      "doc": "layer weight from 0 to 1, default 1"
+     },
+     {
+      "name": "rate",
+      "type": "number",
+      "doc": "positive playback multiplier, default 1"
+     },
+     {
+      "name": "start_phase",
+      "type": "number",
+      "doc": "initial cycle fraction from 0 to 1, default 0"
+     },
+     {
+      "name": "joint_group",
+      "type": "string",
+      "doc": "all (default), legs, torso, head, face, mouth, eyelids or user0"
+     },
+     {
+      "name": "filter_group",
+      "type": "string",
+      "doc": "weight group used as the blend filter, same choices as joint_group, default all"
      },
      {
       "name": "blend",
-      "type": "enum:idMD6Blend::blendOp_t",
-      "doc": "how the layer combines with the pose below (BOP_LERP replaces, BOP_ADD_* adds); default BOP_LERP"
+      "type": "string",
+      "doc": "BOP_LERP (default), BOP_NO, BOP_REF_LERP, BOP_ADD_LEFT, BOP_ADD_RIGHT, BOP_SUB_LEFT, BOP_SUB_RIGHT, BOP_BLEND or BOP_BLENDA"
+     },
+     {
+      "name": "origin_blend",
+      "type": "string",
+      "doc": "root motion from branch (default), left or right"
      }
     ],
+    "realm": "server",
+    "teardown": "entity",
     "needs": [
-     "AnimatorRegister",
-     "AnimStackAdd",
-     "AnimStackRemove",
+     "AnimChannelInit",
+     "AnimChannelParms",
+     "AnimRegister",
+     "AnimUnregister",
      "AnimChannelPlay",
-     "AnimAliasLookup",
+     "EntityBecomeActive",
      "SetNormalizedPhase"
+    ],
+    "covers": [
+     "anim.idAnimStack.play"
     ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local c; for _, x in ipairs(d:animation_snapshot().commands) do if x.clip then c = x.clip; break end end; local function n() local k = 0; for _, x in ipairs(d:animation_snapshot().commands) do if x.clip == c then k = k + 1 end end; return k end; n0 = n(); r = d:play_animation(c, {loop = true, group = 'MD6_WEIGHTGROUP_TORSO'}); timer.after(0.5, function() n1 = n(); r2 = d:stop_animation(c, 0) end)",
-     "expect": "r == true and n1 > n0 and r2 == true",
-     "frames": 60
-    }
+     "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0});",
+     "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and d:clip_info(c).looped and d:animation_phase()>=0.24 and d:animation_phase()<0.5)",
+     "frames": 3
+    },
+    "doc": "Replaces this mod's layer on the entity, which must be local while remote peers are connected because a replicated layer shifts client slots."
    }
   },
   {
@@ -380,33 +433,44 @@
     "on": "animated",
     "args": [
      {
-      "name": "clip",
-      "type": "string",
-      "doc": "the clip play_animation was given"
-     },
-     {
-      "name": "blend_out",
-      "type": "number",
-      "doc": "seconds to blend out; default the play call's",
+      "name": "opts",
+      "type": "table",
       "optional": true
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when stopped; false when the entity is gone or this mod is not playing that clip on it"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
+     }
+    ],
+    "opts": [
+     {
+      "name": "blend_out",
+      "type": "number",
+      "doc": "fade in seconds from 0 to 32.767, default the playback setting, 0 for immediate removal"
      }
     ],
     "realm": "server",
     "teardown": "entity",
+    "needs": [
+     "AnimUnregister"
+    ],
     "covers": [
      "anim.idAnimStack.stop"
     ],
-    "doc": "Stops a clip play_animation started on the entity and removes it.",
-    "needs": [
-     "AnimStackRemove"
-    ],
-    "probe": "via anim:play_animation"
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0}); if ok then removed=d:stop_animation({blend_out=0}) end",
+     "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and removed and d:animation_phase()==nil)",
+     "frames": 3
+    },
+    "doc": "Fades out and removes this mod's animation layer."
    }
   },
   {
@@ -422,38 +486,37 @@
     "on": "animated",
     "args": [
      {
-      "name": "clip",
-      "type": "string",
-      "doc": "a clip play_animation started on the entity"
-     },
-     {
-      "name": "phase",
+      "name": "fraction",
       "type": "number",
-      "doc": "0 to 1: the point in the clip's cycle"
+      "doc": "cycle position from 0 to 1"
      }
     ],
     "returns": [
      {
-      "type": "boolean",
-      "doc": "true when moved; false when the entity is gone or this mod is not playing that clip on it"
+      "name": "ok",
+      "type": "boolean"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
     "realm": "server",
     "teardown": "entity",
-    "covers": [
-     "anim.idMD6LeafPlay.phase"
-    ],
-    "doc": "Moves a clip play_animation started to a point in its cycle.",
-    "write_only": "animation_snapshot() reports each playing clip's frame",
     "needs": [
      "SetNormalizedPhase"
     ],
+    "covers": [
+     "anim.idMD6LeafPlay.phase"
+    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local c; for _, x in ipairs(d:animation_snapshot().commands) do if x.clip then c = x.clip; break end end; r = d:play_animation(c, {loop = true, rate = 0}); r2 = d:set_animation_phase(c, 0.5); timer.after(0.2, function() for _, x in ipairs(d:animation_snapshot().commands) do if x.clip == c and x.frames and math.abs(x.frame - x.frames / 2) < 2 then seen = true end end; d:stop_animation(c, 0) end)",
-     "expect": "r == true and r2 == true and seen == true",
-     "frames": 30
-    }
+     "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0}); if ok then moved=d:set_animation_phase(0.625) end",
+     "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and moved and d:animation_phase()>=0.62 and d:animation_phase()<0.875)",
+     "frames": 3
+    },
+    "doc": "Seeks only this mod's playing layer."
    }
   },
   {
@@ -471,31 +534,37 @@
      {
       "name": "clip",
       "type": "string",
-      "doc": "an animation alias of the entity's md6Def, or a clip resource name"
+      "doc": "a loaded clip name or model alias for this skeleton"
      }
     ],
     "returns": [
      {
+      "name": "info",
       "type": "table|nil",
-      "doc": "{frames, fps, length, delta = vec3, delta_yaw}; nil when unknown"
+      "doc": "frames, fps, duration in seconds, root_translation (vec3), root_rotation (angles in degrees) and looped (whether currently repeating on this entity)"
+     },
+     {
+      "name": "why",
+      "type": "string|nil",
+      "doc": "the reason on failure"
      }
     ],
     "realm": "server",
+    "client_callable": true,
     "teardown": "none",
+    "needs": [
+     "AiAnimDelta"
+    ],
     "covers": [
      "anim.idMD6Anim.clip_info"
     ],
-    "doc": "Answers a clip's frames, frame rate, length and root motion.",
-    "client_callable": true,
-    "needs": [
-     "AnimAliasLookup"
-    ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first('ai'); local c; for _, x in ipairs(d:animation_snapshot().commands) do if x.clip then c = x.clip; break end end; local i = d:clip_info(c); r = i ~= nil and i.frames > 0 and i.fps > 0 and i.length > 0",
-     "expect": "r == true",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); a=d:clip_info(c)",
+     "expect": "a.frames>1 and a.fps>0 and a.duration==(a.frames-1)/a.fps and type(a.root_rotation.yaw)=='number' and type(a.root_translation.x)=='number' and type(a.looped)=='boolean' and d:clip_info(c).frames==a.frames",
+     "frames": 3
+    },
+    "doc": "Reads the first compatible loaded variant of an alias or a named clip."
    }
   },
   {
@@ -3417,7 +3486,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsSuppressAllAdditiveAnims",
     "policy": {
@@ -3427,7 +3496,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsSuppressAllAdditiveAnims', enable)"
+    "example": "player:run_event('ae_handsSuppressAllAdditiveAnims', enable)"
    }
   },
   {
@@ -3501,7 +3570,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsEndMeleeTrace",
     "policy": {
@@ -3511,7 +3580,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsEndMeleeTrace')"
+    "example": "player:run_event('ae_handsEndMeleeTrace')"
    }
   },
   {
@@ -3522,7 +3591,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_startMeleeLunge",
     "policy": {
@@ -3532,7 +3601,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_startMeleeLunge')"
+    "example": "player:run_event('ae_startMeleeLunge')"
    }
   },
   {
@@ -3543,7 +3612,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_stopMeleeLunge",
     "policy": {
@@ -3553,7 +3622,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_stopMeleeLunge')"
+    "example": "player:run_event('ae_stopMeleeLunge')"
    }
   },
   {
@@ -3564,7 +3633,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_testGloryKill",
     "policy": {
@@ -3574,7 +3643,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_testGloryKill')"
+    "example": "player:run_event('ae_testGloryKill')"
    }
   },
   {
@@ -3585,7 +3654,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_startAdvancedScreenShake",
     "policy": {
@@ -3595,7 +3664,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_startAdvancedScreenShake', shakeDecl)"
+    "example": "player:run_event('ae_startAdvancedScreenShake', shakeDecl)"
    }
   },
   {
@@ -3606,7 +3675,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_startScreenShake",
     "policy": {
@@ -3616,7 +3685,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_startScreenShake', shakeDecl)"
+    "example": "player:run_event('ae_startScreenShake', shakeDecl)"
    }
   },
   {
@@ -3627,7 +3696,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_fireWeaponRight",
     "policy": {
@@ -3637,7 +3706,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_fireWeaponRight')"
+    "example": "player:run_event('ae_fireWeaponRight')"
    }
   },
   {
@@ -3648,7 +3717,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_dryfireWeaponRight",
     "policy": {
@@ -3658,7 +3727,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_dryfireWeaponRight')"
+    "example": "player:run_event('ae_dryfireWeaponRight')"
    }
   },
   {
@@ -3669,7 +3738,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_fireWeaponRightPrimaryOnly",
     "policy": {
@@ -3679,7 +3748,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_fireWeaponRightPrimaryOnly')"
+    "example": "player:run_event('ae_fireWeaponRightPrimaryOnly')"
    }
   },
   {
@@ -3690,7 +3759,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_fireWeaponRightSecondaryOnly",
     "policy": {
@@ -3700,7 +3769,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_fireWeaponRightSecondaryOnly')"
+    "example": "player:run_event('ae_fireWeaponRightSecondaryOnly')"
    }
   },
   {
@@ -3711,7 +3780,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_fireWeaponRightForceSecondary",
     "policy": {
@@ -3721,7 +3790,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_fireWeaponRightForceSecondary')"
+    "example": "player:run_event('ae_fireWeaponRightForceSecondary')"
    }
   },
   {
@@ -3732,7 +3801,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_releaseWeaponTrigger",
     "policy": {
@@ -3742,7 +3811,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_releaseWeaponTrigger')"
+    "example": "player:run_event('ae_releaseWeaponTrigger')"
    }
   },
   {
@@ -3753,7 +3822,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_fireWeaponRightBurstShot",
     "policy": {
@@ -3763,7 +3832,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_fireWeaponRightBurstShot')"
+    "example": "player:run_event('ae_fireWeaponRightBurstShot')"
    }
   },
   {
@@ -3774,7 +3843,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_reloadWeaponRightSavedAmmo",
     "policy": {
@@ -3784,7 +3853,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_reloadWeaponRightSavedAmmo')"
+    "example": "player:run_event('ae_reloadWeaponRightSavedAmmo')"
    }
   },
   {
@@ -3795,7 +3864,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_reloadWeaponRight",
     "policy": {
@@ -3805,7 +3874,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_reloadWeaponRight')"
+    "example": "player:run_event('ae_reloadWeaponRight')"
    }
   },
   {
@@ -3816,7 +3885,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_reloadWeaponRightForce",
     "policy": {
@@ -3826,7 +3895,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_reloadWeaponRightForce')"
+    "example": "player:run_event('ae_reloadWeaponRightForce')"
    }
   },
   {
@@ -3837,7 +3906,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_reloadWeaponFullAmmoRight",
     "policy": {
@@ -3847,7 +3916,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_reloadWeaponFullAmmoRight')"
+    "example": "player:run_event('ae_reloadWeaponFullAmmoRight')"
    }
   },
   {
@@ -3858,7 +3927,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsEquipInventoryItem",
     "policy": {
@@ -3868,7 +3937,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsEquipInventoryItem', item)"
+    "example": "player:run_event('ae_handsEquipInventoryItem', item)"
    }
   },
   {
@@ -3879,7 +3948,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsUnequipInventoryItem",
     "policy": {
@@ -3889,7 +3958,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsUnequipInventoryItem', item)"
+    "example": "player:run_event('ae_handsUnequipInventoryItem', item)"
    }
   },
   {
@@ -3900,7 +3969,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsUnequipInventoryItemInSlot",
     "policy": {
@@ -3910,7 +3979,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsUnequipInventoryItemInSlot', slotName)"
+    "example": "player:run_event('ae_handsUnequipInventoryItemInSlot', slotName)"
    }
   },
   {
@@ -3921,7 +3990,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_attachTempInventoryItem",
     "policy": {
@@ -3931,7 +4000,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_attachTempInventoryItem', slotName, inventoryItem)"
+    "example": "player:run_event('ae_attachTempInventoryItem', slotName, inventoryItem)"
    }
   },
   {
@@ -3942,7 +4011,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_detachTempInventoryItem",
     "policy": {
@@ -3952,7 +4021,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_detachTempInventoryItem', slotName)"
+    "example": "player:run_event('ae_detachTempInventoryItem', slotName)"
    }
   },
   {
@@ -4013,7 +4082,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_throwWeapon",
     "policy": {
@@ -4023,7 +4092,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_throwWeapon')"
+    "example": "player:run_event('ae_throwWeapon')"
    }
   },
   {
@@ -4076,7 +4145,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_useQueuedEquipmentItem",
     "policy": {
@@ -4086,7 +4155,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_useQueuedEquipmentItem')"
+    "example": "player:run_event('ae_useQueuedEquipmentItem')"
    }
   },
   {
@@ -4118,7 +4187,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_hideHandsInstantly",
     "policy": {
@@ -4128,7 +4197,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_hideHandsInstantly')"
+    "example": "player:run_event('ae_hideHandsInstantly')"
    }
   },
   {
@@ -4139,7 +4208,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_hideMeshForSlot",
     "policy": {
@@ -4149,7 +4218,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_hideMeshForSlot', slotName, meshName)"
+    "example": "player:run_event('ae_hideMeshForSlot', slotName, meshName)"
    }
   },
   {
@@ -4160,7 +4229,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_showMeshForSlot",
     "policy": {
@@ -4170,7 +4239,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_showMeshForSlot', slotName, meshName)"
+    "example": "player:run_event('ae_showMeshForSlot', slotName, meshName)"
    }
   },
   {
@@ -4181,7 +4250,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_clearItem",
     "policy": {
@@ -4191,7 +4260,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_clearItem', slotName)"
+    "example": "player:run_event('ae_clearItem', slotName)"
    }
   },
   {
@@ -4202,7 +4271,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_setUpdateItemPosition",
     "policy": {
@@ -4212,7 +4281,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_setUpdateItemPosition', slotName, shouldPositionUpdate)"
+    "example": "player:run_event('ae_setUpdateItemPosition', slotName, shouldPositionUpdate)"
    }
   },
   {
@@ -4223,7 +4292,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_flagPlanted",
     "policy": {
@@ -4233,7 +4302,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_flagPlanted', slotName)"
+    "example": "player:run_event('ae_flagPlanted', slotName)"
    }
   },
   {
@@ -4244,7 +4313,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_zoomIn",
     "policy": {
@@ -4254,7 +4323,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_zoomIn')"
+    "example": "player:run_event('ae_zoomIn')"
    }
   },
   {
@@ -4265,7 +4334,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_zoomOut",
     "policy": {
@@ -4275,7 +4344,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_zoomOut')"
+    "example": "player:run_event('ae_zoomOut')"
    }
   },
   {
@@ -4286,7 +4355,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_zoomInhibitOn",
     "policy": {
@@ -4296,7 +4365,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_zoomInhibitOn')"
+    "example": "player:run_event('ae_zoomInhibitOn')"
    }
   },
   {
@@ -4307,7 +4376,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_zoomInhibitOff",
     "policy": {
@@ -4317,7 +4386,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_zoomInhibitOff')"
+    "example": "player:run_event('ae_zoomInhibitOff')"
    }
   },
   {
@@ -4328,7 +4397,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_hideInhibitOn",
     "policy": {
@@ -4338,7 +4407,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_hideInhibitOn')"
+    "example": "player:run_event('ae_hideInhibitOn')"
    }
   },
   {
@@ -4349,7 +4418,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_hideInhibitOff",
     "policy": {
@@ -4359,7 +4428,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_hideInhibitOff')"
+    "example": "player:run_event('ae_hideInhibitOff')"
    }
   },
   {
@@ -4391,7 +4460,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_setInterruptible",
     "policy": {
@@ -4401,7 +4470,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_setInterruptible', val)"
+    "example": "player:run_event('ae_setInterruptible', val)"
    }
   },
   {
@@ -4412,7 +4481,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_setNewModUsable",
     "policy": {
@@ -4422,7 +4491,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_setNewModUsable', val)"
+    "example": "player:run_event('ae_setNewModUsable', val)"
    }
   },
   {
@@ -4433,7 +4502,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_meleeNextStageWindowOpen",
     "policy": {
@@ -4443,7 +4512,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_meleeNextStageWindowOpen')"
+    "example": "player:run_event('ae_meleeNextStageWindowOpen')"
    }
   },
   {
@@ -4454,7 +4523,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_meleeNextStageWindowClose",
     "policy": {
@@ -4464,7 +4533,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_meleeNextStageWindowClose')"
+    "example": "player:run_event('ae_meleeNextStageWindowClose')"
    }
   },
   {
@@ -4475,7 +4544,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_equipWeapon",
     "policy": {
@@ -4485,7 +4554,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_equipWeapon', weaponDecl)"
+    "example": "player:run_event('ae_equipWeapon', weaponDecl)"
    }
   },
   {
@@ -4496,7 +4565,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_unequipWeapon",
     "policy": {
@@ -4506,7 +4575,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_unequipWeapon', weaponDecl)"
+    "example": "player:run_event('ae_unequipWeapon', weaponDecl)"
    }
   },
   {
@@ -4517,7 +4586,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponGUIShow",
     "policy": {
@@ -4527,7 +4596,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponGUIShow', show)"
+    "example": "player:run_event('ae_weaponGUIShow', show)"
    }
   },
   {
@@ -4538,7 +4607,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_equipDefaultMeleeWeapon",
     "policy": {
@@ -4548,7 +4617,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_equipDefaultMeleeWeapon')"
+    "example": "player:run_event('ae_equipDefaultMeleeWeapon')"
    }
   },
   {
@@ -4559,7 +4628,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_unequipDefaultMeleeWeapon",
     "policy": {
@@ -4569,7 +4638,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_unequipDefaultMeleeWeapon')"
+    "example": "player:run_event('ae_unequipDefaultMeleeWeapon')"
    }
   },
   {
@@ -4580,7 +4649,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_equipNextWeaponRight",
     "policy": {
@@ -4590,7 +4659,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_equipNextWeaponRight')"
+    "example": "player:run_event('ae_equipNextWeaponRight')"
    }
   },
   {
@@ -4601,7 +4670,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_equipNextWeaponLeft",
     "policy": {
@@ -4611,7 +4680,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_equipNextWeaponLeft')"
+    "example": "player:run_event('ae_equipNextWeaponLeft')"
    }
   },
   {
@@ -4622,7 +4691,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_hideHandsItem",
     "policy": {
@@ -4632,7 +4701,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_hideHandsItem')"
+    "example": "player:run_event('ae_hideHandsItem')"
    }
   },
   {
@@ -4811,7 +4880,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_sprintTransitionPlaying",
     "policy": {
@@ -4821,7 +4890,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_sprintTransitionPlaying', playing)"
+    "example": "player:run_event('ae_sprintTransitionPlaying', playing)"
    }
   },
   {
@@ -4832,7 +4901,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_forceLandingEffect",
     "policy": {
@@ -4842,7 +4911,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_forceLandingEffect')"
+    "example": "player:run_event('ae_forceLandingEffect')"
    }
   },
   {
@@ -4874,7 +4943,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_startTeamFXAtOwnerPos",
     "policy": {
@@ -4884,7 +4953,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_startTeamFXAtOwnerPos', fxDecl)"
+    "example": "player:run_event('ae_startTeamFXAtOwnerPos', fxDecl)"
    }
   },
   {
@@ -4895,7 +4964,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShell",
     "policy": {
@@ -4905,7 +4974,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShell')"
+    "example": "player:run_event('ae_ejectShell')"
    }
   },
   {
@@ -4916,7 +4985,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShell2",
     "policy": {
@@ -4926,7 +4995,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShell2')"
+    "example": "player:run_event('ae_ejectShell2')"
    }
   },
   {
@@ -4937,7 +5006,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellLeft",
     "policy": {
@@ -4947,7 +5016,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellLeft')"
+    "example": "player:run_event('ae_ejectShellLeft')"
    }
   },
   {
@@ -4958,7 +5027,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellRight",
     "policy": {
@@ -4968,7 +5037,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellRight')"
+    "example": "player:run_event('ae_ejectShellRight')"
    }
   },
   {
@@ -4979,7 +5048,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellPrimaryOnly",
     "policy": {
@@ -4989,7 +5058,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellPrimaryOnly')"
+    "example": "player:run_event('ae_ejectShellPrimaryOnly')"
    }
   },
   {
@@ -5000,7 +5069,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellLeftPrimaryOnly",
     "policy": {
@@ -5010,7 +5079,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellLeftPrimaryOnly')"
+    "example": "player:run_event('ae_ejectShellLeftPrimaryOnly')"
    }
   },
   {
@@ -5021,7 +5090,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellRightPrimaryOnly",
     "policy": {
@@ -5031,7 +5100,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellRightPrimaryOnly')"
+    "example": "player:run_event('ae_ejectShellRightPrimaryOnly')"
    }
   },
   {
@@ -5042,7 +5111,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellSecondaryOnly",
     "policy": {
@@ -5052,7 +5121,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellSecondaryOnly')"
+    "example": "player:run_event('ae_ejectShellSecondaryOnly')"
    }
   },
   {
@@ -5063,7 +5132,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellLeftSecondaryOnly",
     "policy": {
@@ -5073,7 +5142,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellLeftSecondaryOnly')"
+    "example": "player:run_event('ae_ejectShellLeftSecondaryOnly')"
    }
   },
   {
@@ -5084,7 +5153,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_ejectShellRightSecondaryOnly",
     "policy": {
@@ -5094,7 +5163,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_ejectShellRightSecondaryOnly')"
+    "example": "player:run_event('ae_ejectShellRightSecondaryOnly')"
    }
   },
   {
@@ -5105,7 +5174,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponClearCollapsibleJoints",
     "policy": {
@@ -5115,7 +5184,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponClearCollapsibleJoints')"
+    "example": "player:run_event('ae_weaponClearCollapsibleJoints')"
    }
   },
   {
@@ -5126,7 +5195,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponAnimUpdateAmmo",
     "policy": {
@@ -5136,7 +5205,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponAnimUpdateAmmo')"
+    "example": "player:run_event('ae_weaponAnimUpdateAmmo')"
    }
   },
   {
@@ -5147,7 +5216,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponAnimFireAmmo",
     "policy": {
@@ -5157,7 +5226,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponAnimFireAmmo')"
+    "example": "player:run_event('ae_weaponAnimFireAmmo')"
    }
   },
   {
@@ -5168,7 +5237,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponAnimReloadAmmo",
     "policy": {
@@ -5178,7 +5247,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponAnimReloadAmmo')"
+    "example": "player:run_event('ae_weaponAnimReloadAmmo')"
    }
   },
   {
@@ -5189,7 +5258,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponAnimResetAmmo",
     "policy": {
@@ -5199,7 +5268,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponAnimResetAmmo')"
+    "example": "player:run_event('ae_weaponAnimResetAmmo')"
    }
   },
   {
@@ -5210,7 +5279,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponRequiresReload",
     "policy": {
@@ -5220,7 +5289,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponRequiresReload', flag)"
+    "example": "player:run_event('ae_weaponRequiresReload', flag)"
    }
   },
   {
@@ -5231,7 +5300,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponThrowIgnoresIsReloading",
     "policy": {
@@ -5241,7 +5310,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponThrowIgnoresIsReloading')"
+    "example": "player:run_event('ae_weaponThrowIgnoresIsReloading')"
    }
   },
   {
@@ -5252,7 +5321,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_weaponSwitchOnEmpty",
     "policy": {
@@ -5262,7 +5331,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_weaponSwitchOnEmpty', shader)"
+    "example": "player:run_event('ae_weaponSwitchOnEmpty', shader)"
    }
   },
   {
@@ -5294,7 +5363,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_chainsawPullCord",
     "policy": {
@@ -5304,7 +5373,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_chainsawPullCord')"
+    "example": "player:run_event('ae_chainsawPullCord')"
    }
   },
   {
@@ -5315,7 +5384,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_changeHandsFOVScale",
     "policy": {
@@ -5325,7 +5394,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_changeHandsFOVScale', fovScaleToChangeTo)"
+    "example": "player:run_event('ae_changeHandsFOVScale', fovScaleToChangeTo)"
    }
   },
   {
@@ -5336,7 +5405,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_resetHandsFOVScale",
     "policy": {
@@ -5346,7 +5415,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_resetHandsFOVScale')"
+    "example": "player:run_event('ae_resetHandsFOVScale')"
    }
   },
   {
@@ -5357,7 +5426,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_forceInhibitControl",
     "policy": {
@@ -5367,7 +5436,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_forceInhibitControl', val)"
+    "example": "player:run_event('ae_forceInhibitControl', val)"
    }
   },
   {
@@ -5420,7 +5489,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_setHandsDepthHack",
     "policy": {
@@ -5430,7 +5499,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_setHandsDepthHack', val)"
+    "example": "player:run_event('ae_setHandsDepthHack', val)"
    }
   },
   {
@@ -5441,7 +5510,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_resetHandsDepthHack",
     "policy": {
@@ -5451,7 +5520,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_resetHandsDepthHack')"
+    "example": "player:run_event('ae_resetHandsDepthHack')"
    }
   },
   {
@@ -5462,7 +5531,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_handsWeaponFireFinished",
     "policy": {
@@ -5472,7 +5541,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_handsWeaponFireFinished')"
+    "example": "player:run_event('ae_handsWeaponFireFinished')"
    }
   },
   {
@@ -5483,7 +5552,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_virtualGui_PointSelect",
     "policy": {
@@ -5493,7 +5562,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_virtualGui_PointSelect')"
+    "example": "player:run_event('ae_virtualGui_PointSelect')"
    }
   },
   {
@@ -5504,7 +5573,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_virtualGui_Back",
     "policy": {
@@ -5514,7 +5583,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_virtualGui_Back')"
+    "example": "player:run_event('ae_virtualGui_Back')"
    }
   },
   {
@@ -13715,7 +13784,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "ae_bringUpComplete",
     "policy": {
@@ -13725,7 +13794,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "hands:run_event('ae_bringUpComplete')"
+    "example": "player:run_event('ae_bringUpComplete')"
    }
   },
   {
@@ -15131,6 +15200,13 @@
    "owner": "body",
    "name": "l_ragdoll_gravity",
    "disposition": "wrapped"
+  },
+  {
+   "id": "anim.idSyncEntity.sync_partner",
+   "kind": "system",
+   "disposition": "wrapped",
+   "owner": "idSyncEntity",
+   "name": "activeParticipants"
   }
  ]
 }

@@ -13,6 +13,7 @@ extern "C" {
 enum sh_api_kind {
     SH_API_KIND_ENTITY,
     SH_API_KIND_AI,
+    SH_API_KIND_ANIMATED,
     SH_API_KIND_PLAYER,
     SH_API_KIND_PROJECTILE,
     SH_API_KIND_TIMELINE,
@@ -25,6 +26,7 @@ enum sh_api_kind {
 enum sh_api_namespace {
     SH_API_NS_FSM,
     SH_API_NS_BOT,
+    SH_API_NS_ANIM,
     SH_API_NS_AUDIO,
     SH_API_NS_TIMER,
     SH_API_NS_DECL,
@@ -139,7 +141,9 @@ enum sh_api_part {
     SH_API_PART_AI_FSM,
     SH_API_PART_AI_SUMMON,
     SH_API_PART_ANIM_BODY,
+    SH_API_PART_ANIM_CHANNEL,
     SH_API_PART_ANIM_COMBAT,
+    SH_API_PART_ANIM_MODEL,
     SH_API_PART_ANIM_POSE,
     SH_API_PART_AUDIO,
     SH_API_PART_AUDIO_COMBAT,
@@ -342,8 +346,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   385
-#define SH_API_PLACE_COUNT 25
+#define SH_API_ROW_COUNT   402
+#define SH_API_PLACE_COUNT 27
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

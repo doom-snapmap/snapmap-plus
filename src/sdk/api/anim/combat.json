@@ -1,6 +1,6 @@
 {
   "source": "api/render/script_api_render_combat.c",
-  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "doc": "World transforms of model tags and joints.",
   "api": [
     {
       "name": "tag", "form": "method", "on": "entity", "c": "l_tag",
@@ -12,7 +12,8 @@
         { "type": "vec3|nil", "name": "forward", "doc": "the direction the tag or joint faces" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.idAI2.slot347_GetMuzzleTransform", "entity.idEntity.slot260_GetJointCount", "entity.idEntity.slot264_HasTag"],
+      "covers": ["anim.idAnimatedEntity.joint_transform_space", "ai.idAI2.slot347_GetMuzzleTransform", "entity.idEntity.slot260_GetJointCount", "entity.idEntity.slot264_HasTag"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); j=d:joints()[1]; p,f=d:tag(j.name)", "expect": "type(p.x)=='number' and type(f.z)=='number' and d:tag(j.name)~=nil", "frames": 3 },
       "doc": "Answers the world position and facing of a model tag or joint of this entity."
     },
     {
@@ -27,7 +28,8 @@
         { "type": "vec3", "name": "up" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.idAI2.slot347_GetMuzzleTransform"],
+      "covers": ["anim.idAnimatedEntity.joint_transform_space", "ai.idAI2.slot347_GetMuzzleTransform"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,x in ipairs({'muzzle','laser_source_1','head','origin'}) do if d:tag_frame(x) then tag=x; break end end; missing=d:tag_frame('__probe_missing__')", "expect": "missing==nil and (function() if not tag then return d:tag_frame('__probe_missing__')==nil end; local o,x,y,z=d:tag_frame(tag); return o.x==d:tag(tag).x and type(x.y+y.z+z.x)=='number' end)()", "frames": 3 },
       "doc": "Answers the world position and the full forward, left and up axes of a demon's model tag."
     }
   ]

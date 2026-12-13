@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "animated", "parent": "entity", "class": "idAnimatedEntity", "label": "animated entity", "lua": "Animated", "var": "animated",
+      "doc": "An entity with an animation stack and a skeletal model." }
+  ]
+}

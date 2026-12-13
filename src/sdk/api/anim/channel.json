@@ -1,0 +1,93 @@
+{
+  "doc": "Playback, cycle position and root motion for loaded animation clips.",
+  "api": [
+    {
+      "name": "clip_info", "form": "method", "on": "animated", "c": "l_clip_info",
+      "args": [
+        { "name": "clip", "type": "string", "doc": "a loaded clip name or model alias for this skeleton" }
+      ],
+      "returns": [
+        { "name": "info", "type": "table|nil", "doc": "frames, fps, duration in seconds, root_translation (vec3), root_rotation (angles in degrees) and looped (whether currently repeating on this entity)" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["AiAnimDelta"],
+      "covers": ["anim.idMD6Anim.clip_info"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); a=d:clip_info(c)", "expect": "a.frames>1 and a.fps>0 and a.duration==(a.frames-1)/a.fps and type(a.root_rotation.yaw)=='number' and type(a.root_translation.x)=='number' and type(a.looped)=='boolean' and d:clip_info(c).frames==a.frames", "frames": 3 },
+      "doc": "Reads the first compatible loaded variant of an alias or a named clip."
+    },
+    {
+      "name": "play_animation", "form": "method", "on": "animated", "c": "l_play_animation",
+      "args": [
+        { "name": "clip", "type": "string", "doc": "a loaded clip name or model alias for this skeleton" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "opts": [
+        { "name": "loop", "type": "boolean", "doc": "repeat until stopped, default false" },
+        { "name": "blend_in", "type": "number", "doc": "fade time in seconds from 0 to 32.767 at 30 Hz, default 0.2" },
+        { "name": "blend_out", "type": "number", "doc": "fade time in seconds from 0 to 32.767, default 0.2" },
+        { "name": "weight", "type": "number", "doc": "layer weight from 0 to 1, default 1" },
+        { "name": "rate", "type": "number", "doc": "positive playback multiplier, default 1" },
+        { "name": "start_phase", "type": "number", "doc": "initial cycle fraction from 0 to 1, default 0" },
+        { "name": "joint_group", "type": "string", "doc": "all (default), legs, torso, head, face, mouth, eyelids or user0" },
+        { "name": "filter_group", "type": "string", "doc": "weight group used as the blend filter, same choices as joint_group, default all" },
+        { "name": "blend", "type": "string", "doc": "BOP_LERP (default), BOP_NO, BOP_REF_LERP, BOP_ADD_LEFT, BOP_ADD_RIGHT, BOP_SUB_LEFT, BOP_SUB_RIGHT, BOP_BLEND or BOP_BLENDA" },
+        { "name": "origin_blend", "type": "string", "doc": "root motion from branch (default), left or right" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["AnimChannelInit", "AnimChannelParms", "AnimRegister", "AnimUnregister", "AnimChannelPlay", "EntityBecomeActive", "SetNormalizedPhase"],
+      "covers": ["anim.idAnimStack.play"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0});", "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and d:clip_info(c).looped and d:animation_phase()>=0.24 and d:animation_phase()<0.5)", "frames": 3 },
+      "doc": "Replaces this mod's layer on the entity, which must be local while remote peers are connected because a replicated layer shifts client slots."
+    },
+    {
+      "name": "stop_animation", "form": "method", "on": "animated", "c": "l_stop_animation",
+      "args": [
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "opts": [
+        { "name": "blend_out", "type": "number", "doc": "fade in seconds from 0 to 32.767, default the playback setting, 0 for immediate removal" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["AnimUnregister"],
+      "covers": ["anim.idAnimStack.stop"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0}); if ok then removed=d:stop_animation({blend_out=0}) end", "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and removed and d:animation_phase()==nil)", "frames": 3 },
+      "doc": "Fades out and removes this mod's animation layer."
+    },
+    {
+      "name": "animation_phase", "form": "method", "on": "animated", "c": "l_animation_phase",
+      "args": [],
+      "returns": [
+        { "name": "fraction", "type": "number|nil", "doc": "a fraction from 0 to 1" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["anim.idMD6LeafPlay.phase"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); before=d:animation_phase(); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0});", "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and d:animation_phase()>=0.24 and d:animation_phase()<0.5)", "frames": 3 },
+      "doc": "Reads the cycle position of this mod's playing layer."
+    },
+    {
+      "name": "set_animation_phase", "form": "method", "on": "animated", "c": "l_set_animation_phase",
+      "args": [
+        { "name": "fraction", "type": "number", "doc": "cycle position from 0 to 1" }
+      ],
+      "returns": [
+        { "name": "ok", "type": "boolean" },
+        { "name": "why", "type": "string|nil", "doc": "the reason on failure" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["SetNormalizedPhase"],
+      "covers": ["anim.idMD6LeafPlay.phase"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); for _,x in ipairs(d:animation_snapshot().commands) do if x.clip and x.frames and x.frames>1 and d:clip_info(x.clip) then c=x.clip; break end end; assert(c); ok,why=d:play_animation(c,{loop=true,rate=0.01,start_phase=0.25,blend_in=0,blend_out=0}); if ok then moved=d:set_animation_phase(0.625) end", "expect": "(net.is_multiplayer() and ok==false and why:find('client slots',1,true)~=nil and d:animation_phase()==nil) or (ok and moved and d:animation_phase()>=0.62 and d:animation_phase()<0.875)", "frames": 3 },
+      "doc": "Seeks only this mod's playing layer."
+    }
+  ]
+}
