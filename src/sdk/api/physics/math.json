@@ -1,0 +1,122 @@
+{
+  "doc": "Vectors, orientations and coordinate conversions.",
+  "api": [
+    {
+      "name": "physics.vec3", "form": "field", "c": "l_vec3",
+      "args": [
+        { "name": "x", "type": "number" },
+        { "name": "y", "type": "number" },
+        { "name": "z", "type": "number" }
+      ],
+      "returns": [
+        { "type": "vec3" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.vector"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.vec3(3,4,0)", "expect": "r:length()==5 and r:dot(u)==0 and (2*r-r)==r and r:cross(u).x==4", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Builds a vector with arithmetic, length, normalized, dot, cross and distance methods."
+    },
+    {
+      "name": "physics.angle_vectors", "form": "field", "c": "l_angle_vectors",
+      "args": [
+        { "name": "angles", "type": "angles" }
+      ],
+      "returns": [
+        { "type": "vec3" },
+        { "type": "vec3" },
+        { "type": "vec3" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.angle_vectors"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; f,r,z=physics.angle_vectors(a)", "expect": "f.x==1 and r.y==-1 and z.z==1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns forward, right and up for pitch, yaw and roll in degrees."
+    },
+    {
+      "name": "physics.to_angles", "form": "field", "c": "l_to_angles",
+      "args": [
+        { "name": "direction", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "angles" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.to_angles"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.to_angles(physics.vec3(0,1,0))", "expect": "math.abs(r.yaw-90)<0.01", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Converts a nonzero direction to pitch and yaw in degrees with zero roll."
+    },
+    {
+      "name": "physics.slerp", "form": "field", "c": "l_slerp",
+      "args": [
+        { "name": "from", "type": "angles" },
+        { "name": "to", "type": "angles" },
+        { "name": "fraction", "type": "number" }
+      ],
+      "returns": [
+        { "type": "angles" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.slerp"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.slerp(a,{pitch=0,yaw=90,roll=0},0.5)", "expect": "math.abs(r.yaw-45)<0.01", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Interpolates degree orientations along the shortest quaternion arc for a fraction from zero to one."
+    },
+    {
+      "name": "physics.box_contains", "form": "field", "c": "l_box_contains",
+      "args": [
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" },
+        { "name": "point", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.box"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.box_contains(-v,v,u)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests a point against inclusive axis-aligned bounds."
+    },
+    {
+      "name": "physics.boxes_intersect", "form": "field", "c": "l_boxes_intersect",
+      "args": [
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" },
+        { "name": "other_mins", "type": "vec3" },
+        { "name": "other_maxs", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["physics.idlib.box"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.boxes_intersect(-v,v,v,v*2)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests two axis-aligned boxes including touching faces."
+    },
+    {
+      "name": "to_world", "form": "method", "on": "entity", "c": "l_to_world",
+      "args": [
+        { "name": "point", "type": "vec3" },
+        { "name": "direction", "type": "boolean", "optional": true }
+      ],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idlib.local_world"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:to_local(e:to_world(v))", "expect": "r:distance(v)<0.01", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Transforms a point to world space, skipping translation for a direction."
+    },
+    {
+      "name": "to_local", "form": "method", "on": "entity", "c": "l_to_local",
+      "args": [
+        { "name": "point", "type": "vec3" },
+        { "name": "direction", "type": "boolean", "optional": true }
+      ],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idlib.local_world"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:to_local(e:to_world(v))", "expect": "r:distance(v)<0.01", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Transforms a point to local space, skipping translation for a direction."
+    }
+  ]
+}

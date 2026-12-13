@@ -617,19 +617,19 @@ static void test_world(void)
 {
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  local near = entities_near(self, 260)\n"
+        "  local near = physics.entities_near(self, 260)\n"
         "  local d = {}\n"
         "  for i, e in ipairs(near) do d[i] = e:definition() end\n"
         "  print('near', #near, table.concat(d, ' '))\n"
-        "  print('none', #entities_near({x = -9000, y = 0, z = 0}, 10))\n"
-        "  local hit = trace({x = 0, y = 0, z = 0}, {x = 200, y = 0, z = 0})\n"
+        "  print('none', #physics.entities_near({x = -9000, y = 0, z = 0}, 10))\n"
+        "  local hit = physics.trace({x = 0, y = 0, z = 0}, {x = 200, y = 0, z = 0})\n"
         "  print('hit', hit.position.x, hit.normal.x, hit.fraction, hit.entity:definition())\n"
-        "  print('miss', trace({x = 0, y = 0, z = 0}, {x = 50, y = 0, z = 0}))\n"
-        "  print('beside', trace({x = 0, y = 60, z = 0}, {x = 200, y = 60, z = 0}))\n"
-        "  local thick = trace({x = 0, y = 60, z = 0}, {x = 200, y = 60, z = 0}, 20)\n"
+        "  print('miss', physics.trace({x = 0, y = 0, z = 0}, {x = 50, y = 0, z = 0}))\n"
+        "  print('beside', physics.trace({x = 0, y = 60, z = 0}, {x = 200, y = 60, z = 0}))\n"
+        "  local thick = physics.trace({x = 0, y = 60, z = 0}, {x = 200, y = 60, z = 0}, {radius=20})\n"
         "  print('thick', thick and thick.position.x, thick and thick.position.y)\n"
-        "  print('ignored', trace({x = 0, y = 0, z = 0}, {x = 200, y = 0, z = 0}, 0, ent(5)))\n"
-        "  print('from entity', trace(self, {x = 200, y = 0, z = 0}).position.x)\n"
+        "  print('ignored', physics.trace({x = 0, y = 0, z = 0}, {x = 200, y = 0, z = 0}, {ignore=ent(5)}))\n"
+        "  print('from entity', physics.trace(self, {x = 200, y = 0, z = 0}).position.x)\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "near\t4\tai/brute props/crate decor/wall player/sp"));
@@ -640,9 +640,9 @@ static void test_world(void)
     CHECK(has(g_log, "thick\t100.0\t60.0"));
     CHECK(has(g_log, "ignored\tnil"));
     CHECK(has(g_log, "from entity\t100.0"));
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  trace(self, self, -1)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  physics.trace(self, self, {radius=-1})\nend)\n",
             "3", "\"trace\" needs a radius of 0 or more, got -1");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  entities_near(self)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  physics.entities_near(self)\nend)\n",
             "3", "\"entities_near\" needs the radius as a number, got nothing");
 }
 
@@ -664,10 +664,10 @@ static void test_ground_and_difficulty(void)
     CHECK(sh_script_api_ground_trace(NULL, pos, out) == 0);
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  local g = ground_below({x = 5, y = 6, z = 100})\n"
+        "  local g = physics.ground_below({x = 5, y = 6, z = 100})\n"
         "  print('ground', g.x, g.y, g.z)\n"
-        "  print('steep', ground_below({x = 1500, y = 0, z = 100}))\n"
-        "  print('under self', ground_below(self).z)\n"
+        "  print('steep', physics.ground_below({x = 1500, y = 0, z = 100}))\n"
+        "  print('under self', physics.ground_below(self).z)\n"
         "  print('difficulty', difficulty())\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -676,7 +676,7 @@ static void test_ground_and_difficulty(void)
     CHECK(has(g_log, "under self\t0.0"));
     CHECK(has(g_log, "difficulty\t2"));
     /* notes: no listener in this build, so noting() is false and note() does nothing */
-    run("api = 1\non.spawn('ai/brute', function(self) note('a line') print('noting', noting()) end)\n");
+    run("api = 1\non.spawn('ai/brute', function(self) physics.note('a line') print('noting', physics.noting()) end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "noting\tfalse"));
     g_difficulty = -1;
@@ -685,7 +685,7 @@ static void test_ground_and_difficulty(void)
     g_difficulty = 2;
     refused("api = 1\non.spawn('ai/brute', function(self)\n  difficulty(1)\nend)\n",
             "3", "\"difficulty\" takes no values; call it as difficulty()");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  ground_below(5)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  physics.ground_below(5)\nend)\n",
             "3", "\"ground_below\" needs the position to look under");
 }
 
@@ -801,16 +801,16 @@ static void test_trace_as_demon(void)
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
         "  local a, b = {x = 0, y = 0, z = 10}, {x = 200, y = 0, z = 10}\n"
-        "  print('shot', trace(a, b).position.x)\n"
+        "  print('shot', physics.trace(a, b).position.x)\n"
         "  assert(self:sweep_body(a).fraction == 1)\n"
         "  local body=self:sweep_body(b); assert(body.fraction < 1 and body.normal.x == -1)\n"
-        "  print('demon', trace(a, b, nil, nil, 'demon').position.x, trace(a, b, 0, nil, 'demon').normal.x)\n"
+        "  print('demon', physics.trace(a, b, {mask='MASK_DEMON'}).position.x, physics.trace(a, b, {mask='MASK_DEMON'}).normal.x)\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "shot\t100.0"));
     CHECK(has(g_log, "demon\t50.0\t-1.0"));
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  trace({x = 0, y = 0, z = 0}, {x = 9, y = 0, z = 0}, nil, nil, 'player')\nend)\n",
-            "3", "\"trace\" takes \"demon\" as its fifth value");
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  physics.trace({x = 0, y = 0, z = 0}, {x = 9, y = 0, z = 0}, {mask='player'})\nend)\n",
+            "3", "\"trace\" has no mask named \"player\"");
     sh_script_api_set_engine(&k_engine);
 }
 
@@ -1209,9 +1209,9 @@ static void test_spatial_queries(void)
     sh_script_api_set_engine(&k_engine);
     run("api = 1\n"
         "on.map_start(function()\n"
-        "  assert(#overlap_box({0,0,0}, {100,100,100}) == 0)\n"
-        "  assert(#overlap_sphere({0,0,0}, 100) == 0)\n"
-        "  assert(#sweep_capsule({0,0,0}, {100,0,0}, 20) == 0)\n"
+        "  assert(#physics.overlap_box({0,0,0}, {100,100,100}) == 0)\n"
+        "  assert(#physics.overlap_sphere({0,0,0}, 100) == 0)\n"
+        "  assert(#physics.sweep_capsule({0,0,0}, {100,0,0}, 20) == 0)\n"
         "  print('unavail_ok')\n"
         "end)\n");
     CHECK(has(log_now(), "unavail_ok"));
@@ -1244,20 +1244,20 @@ static void test_spatial_queries(void)
         "  local ply = ent(2)\n"
         "  local prop = ent(3)\n"
         "  -- 1. overlap_box: deduplicates ai0's 2 clip models, respects ignore & content_mask & max_results\n"
-        "  local box = overlap_box({50, 10, 0}, {50, 30, 20})\n"
+        "  local box = physics.overlap_box({50, 10, 0}, {50, 30, 20})\n"
         "  assert(#box == 3, 'expected 3 distinct entities, got ' .. #box)\n"
         "  local seen_ai0 = 0\n"
         "  for i = 1, #box do if box[i] == ai0 then seen_ai0 = seen_ai0 + 1 end end\n"
         "  assert(seen_ai0 == 1, 'ai0 must be deduplicated')\n"
-        "  local box_ign = overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = ai0 })\n"
+        "  local box_ign = physics.overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = ai0 })\n"
         "  assert(#box_ign == 2)\n"
-        "  local box_ign_list = overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = { ai0, prop } })\n"
+        "  local box_ign_list = physics.overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = { ai0, prop } })\n"
         "  assert(#box_ign_list == 1 and box_ign_list[1] == ai1)\n"
-        "  local box_mask = overlap_box({50, 10, 0}, {50, 30, 20}, { content_mask = 0x0400 })\n"
+        "  local box_mask = physics.overlap_box({50, 10, 0}, {50, 30, 20}, { content_mask = 0x0400 })\n"
         "  assert(#box_mask == 2)\n"
-        "  local box_cap = overlap_box({50, 10, 0}, {50, 30, 20}, { max_results = 1 })\n"
+        "  local box_cap = physics.overlap_box({50, 10, 0}, {50, 30, 20}, { max_results = 1 })\n"
         "  assert(#box_cap == 1)\n"
-        "  local box_empty = overlap_box({-500, -500, 0}, {10, 10, 10})\n"
+        "  local box_empty = physics.overlap_box({-500, -500, 0}, {10, 10, 10})\n"
         "  assert(#box_empty == 0)\n"
         "  -- 2. overlap_sphere: exact AABB-to-sphere radius filtering + nearest-first order\n"
         "  -- Center (0,0,0), radius 45:\n"
@@ -1265,24 +1265,24 @@ static void test_spatial_queries(void)
         "  --   ai0 cm1 [30,15,-10]..[45,25,10] -> closest (30,15,0), dist = sqrt(1125) ~= 33.54\n"
         "  --   ai0 cm0 [40,10,-10]..[60,30,10] -> closest (40,10,0), dist = sqrt(1700) ~= 41.23\n"
         "  --   prop    [50,25,-10]..[60,35,10] -> closest (50,25,0), dist = sqrt(3125) ~= 55.90 (outside 45!)\n"
-        "  local sph = overlap_sphere({0, 0, 0}, 45)\n"
+        "  local sph = physics.overlap_sphere({0, 0, 0}, 45)\n"
         "  assert(#sph == 2, 'sphere expected 2, got ' .. #sph)\n"
         "  assert(sph[1] == ai1 and sph[2] == ai0, 'sphere must be nearest-first')\n"
         "  -- Sphere radius 35 includes ai1 (10) and ai0 via cm1 (33.54), excludes prop (55.90)\n"
-        "  local sph_tight = overlap_sphere({0, 0, 0}, 35)\n"
+        "  local sph_tight = physics.overlap_sphere({0, 0, 0}, 35)\n"
         "  assert(#sph_tight == 2 and sph_tight[1] == ai1 and sph_tight[2] == ai0)\n"
         "  -- 3. sweep_capsule: segment (0,0,0)->(100,0,0) radius 20\n"
         "  --   ai1: slab hit at t=0.10, dist=0\n"
         "  --   ai0: cm1 hit at t=0.30 (dist=15), cm0 hit at t=0.40 (dist=10) -> earliest fraction 0.30 wins!\n"
         "  --   ply: end-cap hit at t=1.00, dist=15\n"
         "  --   prop: dist=25 > 20 -> filtered out!\n"
-        "  local sw = sweep_capsule({0, 0, 0}, {100, 0, 0}, 20)\n"
+        "  local sw = physics.sweep_capsule({0, 0, 0}, {100, 0, 0}, 20)\n"
         "  assert(#sw == 3, 'sweep expected 3 hits, got ' .. #sw)\n"
         "  assert(sw[1].entity == ai1 and math.abs(sw[1].fraction - 0.1) < 1e-4 and sw[1].distance < 1e-4)\n"
         "  assert(sw[2].entity == ai0 and math.abs(sw[2].fraction - 0.3) < 1e-4 and math.abs(sw[2].distance - 15) < 1e-3)\n"
         "  assert(sw[3].entity == ply and math.abs(sw[3].fraction - 1.0) < 1e-4 and math.abs(sw[3].distance - 15) < 1e-3)\n"
         "  assert(math.abs(sw[3].point.x - 115) < 1e-3 and math.abs(sw[3].point.y) < 1e-3)\n"
-        "  local sw_ign = sweep_capsule({0, 0, 0}, {100, 0, 0}, 20, { ignore = { ai1, ply } })\n"
+        "  local sw_ign = physics.sweep_capsule({0, 0, 0}, {100, 0, 0}, 20, { ignore = { ai1, ply } })\n"
         "  assert(#sw_ign == 1 and sw_ign[1].entity == ai0)\n"
         "  print('spatial_ok')\n"
         "end)\n");
@@ -1292,11 +1292,11 @@ static void test_spatial_queries(void)
     /* Refusals */
     run("api = 1\n"
         "on.map_start(function()\n"
-        "  assert(not pcall(overlap_box, {0,0,0}, {-1, 1, 1}))\n"
-        "  assert(not pcall(overlap_sphere, {0,0,0}, -5))\n"
-        "  assert(not pcall(sweep_capsule, {0,0,0}, {10,0,0}, -1))\n"
-        "  assert(not pcall(overlap_box, {0,0,0}, {1,1,1}, 'bad'))\n"
-        "  assert(not pcall(overlap_box, {0,0,0}, {1,1,1}, { max_results = 0 }))\n"
+        "  assert(not pcall(physics.overlap_box, {0,0,0}, {-1, 1, 1}))\n"
+        "  assert(not pcall(physics.overlap_sphere, {0,0,0}, -5))\n"
+        "  assert(not pcall(physics.sweep_capsule, {0,0,0}, {10,0,0}, -1))\n"
+        "  assert(not pcall(physics.overlap_box, {0,0,0}, {1,1,1}, 'bad'))\n"
+        "  assert(not pcall(physics.overlap_box, {0,0,0}, {1,1,1}, { max_results = 0 }))\n"
         "  print('spatial_refusals_ok')\n"
         "end)\n");
     CHECK(has(log_now(), "spatial_refusals_ok"));

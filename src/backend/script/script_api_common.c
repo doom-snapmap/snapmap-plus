@@ -469,12 +469,15 @@ const char *sh_script_api_check_text(lua_State *L, int arg, const char *call, co
     return s;
 }
 
+#include "api/physics/vec3.h"
+
 void sh_script_api_push_vec(lua_State *L, const float v[3])
 {
     lua_createtable(L, 0, 3);
     lua_pushnumber(L, v[0]); lua_setfield(L, -2, "x");
     lua_pushnumber(L, v[1]); lua_setfield(L, -2, "y");
     lua_pushnumber(L, v[2]); lua_setfield(L, -2, "z");
+    vec_metatable(L);
 }
 
 sh_script_earg sh_script_earg_int(int v)

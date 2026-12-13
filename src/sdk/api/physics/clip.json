@@ -1,0 +1,133 @@
+{
+  "doc": "Clip model, material and visibility queries.",
+  "api": [
+    {
+      "name": "physics.trace_box", "form": "field", "c": "l_trace_box",
+      "args": [
+        { "name": "from", "type": "vec3|entity" },
+        { "name": "to", "type": "vec3|entity" },
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss." }
+      ],
+      "opts": [
+        { "name": "mask", "type": "integer|string", "doc": "A 32-bit mask or a MASK_ or CONTENTS_ name." },
+        { "name": "ignore", "type": "entity|entity[]", "doc": "One entity or an array to skip, defaulting to the start entity." },
+        { "name": "angles", "type": "angles", "doc": "Initial box orientation in degrees." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["PhysicsSetupBox", "PhysicsContentsImmediate", "ClipTranslationModel", "PhysicsTranslate"],
+      "covers": ["physics.idClip.Translation"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.trace_box(p+u*100,p-u*200,-v,v,{ignore=e})", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Sweeps a box with local bounds and optional initial angles."
+    },
+    {
+      "name": "physics.sweep_rotation", "form": "field", "c": "l_sweep_rotation",
+      "args": [
+        { "name": "start", "type": "vec3|entity" },
+        { "name": "pivot", "type": "vec3" },
+        { "name": "axis", "type": "vec3" },
+        { "name": "degrees", "type": "number" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss." }
+      ],
+      "opts": [
+        { "name": "mask", "type": "integer|string", "doc": "A 32-bit mask or a MASK_ or CONTENTS_ name." },
+        { "name": "ignore", "type": "entity|entity[]", "doc": "One entity or an array to skip, defaulting to the start entity." },
+        { "name": "mins", "type": "vec3", "doc": "Local low corner, paired with maxs." },
+        { "name": "maxs", "type": "vec3", "doc": "Local high corner, paired with mins." },
+        { "name": "angles", "type": "angles", "doc": "Initial box orientation in degrees." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["PhysicsSetupBox", "PhysicsContentsImmediate", "ClipTranslationModel", "ClipRotation", "PhysicsRotate"],
+      "covers": ["physics.idClip.Rotation"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.sweep_rotation(p+u*100,p,u,30,{mins=-v,maxs=v,ignore=e})", "expect": "r==nil or r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Sweeps a point or box about a world pivot by an angle in degrees."
+    },
+    {
+      "name": "physics.point_contents", "form": "field", "c": "l_point_contents",
+      "args": [
+        { "name": "point", "type": "vec3|entity" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "opts": [
+        { "name": "mask", "type": "integer|string", "doc": "A 32-bit mask or a MASK_ or CONTENTS_ name." },
+        { "name": "ignore", "type": "entity|entity[]", "doc": "One entity or an array to skip, defaulting to the start entity." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["PhysicsSetupBox", "PhysicsContentsImmediate", "ClipTranslationModel", "ClipContents", "PhysicsContents"],
+      "covers": ["physics.idClip.Contents"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.point_contents(p)", "expect": "type(r)=='number' and r>=0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the contents bits at the supplied world point."
+    },
+    {
+      "name": "physics.box_contents", "form": "field", "c": "l_box_contents",
+      "args": [
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "opts": [
+        { "name": "mask", "type": "integer|string", "doc": "A 32-bit mask or a MASK_ or CONTENTS_ name." },
+        { "name": "ignore", "type": "entity|entity[]", "doc": "One entity or an array to skip, defaulting to the start entity." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["PhysicsSetupBox", "PhysicsContentsImmediate", "ClipTranslationModel", "ClipContents", "PhysicsContents"],
+      "covers": ["physics.idClip.Contents"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.box_contents(p-v,p+v)", "expect": "type(r)=='number' and r>=0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the contents bits at the supplied world bounds."
+    },
+    {
+      "name": "physics.in_pvs", "form": "field", "c": "l_in_pvs",
+      "args": [
+        { "name": "point", "type": "vec3|entity" }
+      ],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["InPlayerPVS", "PVSInCurrentPVS"],
+      "covers": ["physics.idGameLocal.InPlayerPVS", "physics.idPVS.InCurrentPVS"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.in_pvs(e)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests whether the point lies in the current player visibility set."
+    },
+    {
+      "name": "physics.material_surface", "form": "field", "c": "l_material_surface",
+      "args": [
+        { "name": "material_name", "type": "string" }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["PhysicsParmInteger"],
+      "covers": ["physics.material.contentflags", "physics.material.surfaceflags", "physics.material.surfacetype"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.material_surface('_tracemodel')", "expect": "r and type(r.surface_type)=='number' and type(r.surface_flags)=='number' and type(r.content_flags)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads content_flags, surface_flags and surface_type from a loaded material parameter block."
+    },
+    {
+      "name": "physics.world", "form": "field", "c": "l_world",
+      "args": [
+        { "name": "path", "type": "string" }
+      ],
+      "returns": [
+        { "type": "any" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.world.traces"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.world('clip.world.contents')", "expect": "type(r)=='number'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "clip.world.contents" }, "field": "value", "op": "exists" } },
+      "doc": "Reads a reflected clip or pvs field of the active world by dotted path."
+    }
+  ]
+}

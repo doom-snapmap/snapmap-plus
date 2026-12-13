@@ -11,7 +11,8 @@
         { "type": "boolean", "doc": "true when attached" }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["ai.idAI2.slot181_BindHook"],
+      "covers": ["physics.bind.hierarchy", "ai.idAI2.slot181_BindHook"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); r=e:bind(m)", "expect": "r and e:parent()==m", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "exists" } },
       "doc": "Attaches this entity to another so it follows it."
     },
     {
@@ -25,7 +26,8 @@
         { "type": "boolean", "doc": "true when attached" }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idAttachmentCollection.attachments", "entity.idEntity.slot261_GetJointHandle"],
+      "covers": ["physics.bind.hierarchy", "anim.idAttachmentCollection.attachments", "entity.idEntity.slot261_GetJointHandle"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); r=e:bind_to_joint(m,'__missing_joint')", "expect": "r==false and e:parent()~=m", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "gone" } },
       "doc": "Attaches this entity to a joint of another entity."
     },
     {
@@ -39,7 +41,8 @@
         { "type": "boolean", "doc": "true when attached" }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idAttachmentCollection.attachments"],
+      "covers": ["physics.bind.hierarchy", "anim.idAttachmentCollection.attachments"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); r=e:bind_to_tag(m,'__missing_tag')", "expect": "r==false and e:parent()~=m", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "gone" } },
       "doc": "Attaches this entity to a named tag of another entity."
     },
     {
@@ -50,6 +53,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["physics.bind.hierarchy"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); assert(e:bind(m)); r=e:unbind()", "expect": "r and not e:parent()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "gone" } },
       "doc": "Detaches this entity from whatever it is attached to."
     },
     {
@@ -60,6 +64,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["physics.bind.hierarchy"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); assert(e:bind(m)); r=e:parent()", "expect": "r==m", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "exists" } },
       "doc": "Returns the entity this one is attached to."
     },
     {
@@ -70,6 +75,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["physics.bind.hierarchy"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; m=assert(fixture_entity('mover')); assert(e:bind(m)); r=m:children()", "expect": "r[1]==e", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idProp", "path": "bindInfo.bindMaster.ptr" }, "field": "value", "op": "exists" } },
       "doc": "Returns the entities attached to this one."
     }
   ]

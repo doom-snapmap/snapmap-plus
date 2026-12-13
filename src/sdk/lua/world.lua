@@ -283,13 +283,13 @@ end
 
 -- Synchronous box query returning distinct entities touching the AABB, with optional opts.filter.
 function M.entities_in_box(center, half_extents, opts)
-    local ents = overlap_box(center, half_extents, extract_query_opts(opts))
+    local ents = physics.overlap_box(center, half_extents, extract_query_opts(opts))
     return filter_list(ents, type(opts) == "table" and opts.filter or nil)
 end
 
 -- Synchronous sphere query returning distinct entities nearest first, with optional opts.filter.
 function M.entities_in_sphere(center, radius, opts)
-    local ents = overlap_sphere(center, radius, extract_query_opts(opts))
+    local ents = physics.overlap_sphere(center, radius, extract_query_opts(opts))
     return filter_list(ents, type(opts) == "table" and opts.filter or nil)
 end
 
@@ -328,7 +328,7 @@ function M.volume_watcher(center, half_extents, callbacks)
         if dt < 0 then dt = 0 end
         last_t = t
 
-        local hits = overlap_box(cur_center, cur_half, qopts)
+        local hits = physics.overlap_box(cur_center, cur_half, qopts)
         local present = {}
         for i = 1, #hits do
             local ent = hits[i]

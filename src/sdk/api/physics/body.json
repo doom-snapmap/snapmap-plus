@@ -1,0 +1,810 @@
+{
+  "doc": "Simulation bodies, contacts, articulated constraints and physics callbacks.",
+  "api": [
+    {
+      "name": "body_count", "form": "method", "on": "entity", "c": "l_body_count",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:body_count()", "expect": "r>=1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Counts addressable bodies of the active physics object."
+    },
+    {
+      "name": "physics_body", "form": "method", "on": "entity", "c": "l_physics_body",
+      "args": [
+        { "name": "index", "type": "integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "physics_body|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:physics_body()", "expect": "r:exists() and r:owner()==e", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Opens the body at a zero-based index, default zero."
+    },
+    {
+      "name": "body_index", "form": "method", "on": "physics_body", "c": "l_body_index",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:body_index()", "expect": "r==0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the zero-based body index."
+    },
+    {
+      "name": "owner", "form": "method", "on": "physics_body", "c": "l_owner",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:owner()", "expect": "r==e", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the entity owning this body."
+    },
+    {
+      "name": "body_name", "form": "method", "on": "physics_body", "c": "l_body_name",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idAFConstraint.GetCenter"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:body_name()", "expect": "r==nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the articulated body name when available."
+    },
+    {
+      "name": "mass", "form": "method", "on": "entity", "c": "l_mass",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:mass()", "expect": "r>0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.mass", "op": "gt", "value": 0 } },
+      "doc": "Reads total mass in kilograms, summed across articulated bodies."
+    },
+    {
+      "name": "mass", "form": "method", "on": "physics_body", "c": "l_body_mass",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:mass()", "expect": "r>0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.mass", "op": "gt", "value": 0 } },
+      "doc": "Reads the mass of this body in kilograms."
+    },
+    {
+      "name": "set_mass", "form": "method", "on": "entity", "c": "l_set_mass",
+      "args": [
+        { "name": "mass", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.SetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:set_mass(17.25)", "expect": "r and e:mass()==17.25", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.mass", "op": "near", "value": 17.25 } },
+      "doc": "Sets total mass in kilograms, preserving articulated mass ratios until map end."
+    },
+    {
+      "name": "set_mass", "form": "method", "on": "physics_body", "c": "l_body_set_mass",
+      "args": [
+        { "name": "mass", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.SetMass"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:set_mass(17.25)", "expect": "r and b:mass()==17.25", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.mass", "op": "near", "value": 17.25 } },
+      "doc": "Sets positive mass in kilograms and restores it at map end."
+    },
+    {
+      "name": "position", "form": "method", "on": "physics_body", "c": "l_position",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idlib.local_world"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:position()", "expect": "type(r.x)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads the world position."
+    },
+    {
+      "name": "set_position", "form": "method", "on": "physics_body", "c": "l_set_position",
+      "args": [
+        { "name": "value", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idlib.local_world"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:set_position(p+u*8); got=b:position()", "expect": "r and math.abs(got.x-(p+u*8).x)<0.1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "exists" } },
+      "doc": "Sets the world position."
+    },
+    {
+      "name": "velocity", "form": "method", "on": "physics_body", "c": "l_velocity",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idlib.vector"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:velocity()", "expect": "type(r.x)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads the linear velocity in units per second."
+    },
+    {
+      "name": "set_velocity", "form": "method", "on": "physics_body", "c": "l_set_velocity",
+      "args": [
+        { "name": "value", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idlib.vector"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); assert(e:wake_physics()); r=b:set_velocity(u*120); got=b:velocity()", "expect": "r and math.abs(got.x-(u*120).x)<0.1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.velocity.2", "op": "gt", "value": 0 } },
+      "doc": "Sets the linear velocity in units per second."
+    },
+    {
+      "name": "angular_velocity", "form": "method", "on": "physics_body", "c": "l_angular_velocity",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idlib.vector"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:angular_velocity()", "expect": "type(r.x)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads the angular velocity in radians per second."
+    },
+    {
+      "name": "set_angular_velocity", "form": "method", "on": "physics_body", "c": "l_set_angular_velocity",
+      "args": [
+        { "name": "value", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idlib.vector"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); assert(e:wake_physics()); r=b:set_angular_velocity(u); got=b:angular_velocity()", "expect": "r and math.abs(got.x-(u).x)<0.1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.angular_velocity.2", "op": "gt", "value": 0 } },
+      "doc": "Sets the angular velocity in radians per second."
+    },
+    {
+      "name": "angles", "form": "method", "on": "entity", "c": "l_angles",
+      "args": [],
+      "returns": [
+        { "type": "angles|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.SetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:angles()", "expect": "type(r.yaw)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads the orientation in degrees."
+    },
+    {
+      "name": "angles", "form": "method", "on": "physics_body", "c": "l_body_angles",
+      "args": [],
+      "returns": [
+        { "type": "angles|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.SetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:angles()", "expect": "type(r.yaw)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads the orientation in degrees."
+    },
+    {
+      "name": "set_angles", "form": "method", "on": "entity", "c": "l_set_angles",
+      "args": [
+        { "name": "value", "type": "angles" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.SetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:set_angles(a); got=e:angles()", "expect": "r and math.abs(got.yaw-(a).yaw)<0.1", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.current.worldAxis" }, "field": "value.0", "op": "near", "value": 1 } },
+      "doc": "Sets the orientation in degrees."
+    },
+    {
+      "name": "set_angles", "form": "method", "on": "physics_body", "c": "l_body_set_angles",
+      "args": [
+        { "name": "value", "type": "angles" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.SetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:set_angles(a); got=b:angles()", "expect": "r and math.abs(got.yaw-(a).yaw)<0.1", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.current.worldAxis" }, "field": "value.0", "op": "near", "value": 1 } },
+      "doc": "Sets the orientation in degrees."
+    },
+    {
+      "name": "rotate", "form": "method", "on": "entity", "c": "l_rotate",
+      "args": [
+        { "name": "pivot", "type": "vec3" },
+        { "name": "axis", "type": "vec3" },
+        { "name": "degrees", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.Rotate"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:rotate(p,u,15)", "expect": "r", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.current.worldAxis" }, "field": "value", "op": "exists" } },
+      "doc": "Rotates about a world pivot and nonzero axis by an angle in degrees."
+    },
+    {
+      "name": "rotate", "form": "method", "on": "physics_body", "c": "l_body_rotate",
+      "args": [
+        { "name": "pivot", "type": "vec3" },
+        { "name": "axis", "type": "vec3" },
+        { "name": "degrees", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.Rotate"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:rotate(p,u,15)", "expect": "r", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.current.worldAxis" }, "field": "value", "op": "exists" } },
+      "doc": "Rotates about a world pivot and nonzero axis by an angle in degrees."
+    },
+    {
+      "name": "impact_info", "form": "method", "on": "entity", "c": "l_impact_info",
+      "args": [
+        { "name": "point", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetImpactInfo"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:impact_info(p)", "expect": "r.inverse_mass>0 and #r.inverse_inertia==3", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns inverse_mass, inverse_inertia, relative position and velocity at a world point."
+    },
+    {
+      "name": "impact_info", "form": "method", "on": "physics_body", "c": "l_body_impact_info",
+      "args": [
+        { "name": "point", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetImpactInfo"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:impact_info(p)", "expect": "r.inverse_mass>0 and #r.inverse_inertia==3", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns inverse_mass, inverse_inertia, relative position and velocity at a world point."
+    },
+    {
+      "name": "apply_impulse", "form": "method", "on": "entity", "c": "l_apply_impulse",
+      "args": [
+        { "name": "impulse", "type": "vec3" },
+        { "name": "point", "type": "vec3", "optional": true, "doc": "World point of application, defaulting to the body origin." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:apply_impulse(u*1000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Applies an instantaneous impulse at a world point."
+    },
+    {
+      "name": "apply_impulse", "form": "method", "on": "physics_body", "c": "l_body_apply_impulse",
+      "args": [
+        { "name": "impulse", "type": "vec3" },
+        { "name": "point", "type": "vec3", "optional": true, "doc": "World point of application, defaulting to the body origin." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:apply_impulse(u*1000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Applies an instantaneous impulse at a world point."
+    },
+    {
+      "name": "add_force", "form": "method", "on": "entity", "c": "l_add_force",
+      "args": [
+        { "name": "force", "type": "vec3" },
+        { "name": "point", "type": "vec3", "optional": true, "doc": "World point of application, defaulting to the body origin." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:add_force(u*1000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Applies a force for one simulation step at a world point."
+    },
+    {
+      "name": "add_force", "form": "method", "on": "physics_body", "c": "l_body_add_force",
+      "args": [
+        { "name": "force", "type": "vec3" },
+        { "name": "point", "type": "vec3", "optional": true, "doc": "World point of application, defaulting to the body origin." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:add_force(u*1000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Applies a force for one simulation step at a world point."
+    },
+    {
+      "name": "wake_physics", "form": "method", "on": "entity", "c": "l_wake_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.Activate", "physics.idPhysicsCallbacks.ActivatePhysics"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; e:set_velocity(u*100); r=e:wake_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Wakes the physics simulation."
+    },
+    {
+      "name": "wake_physics", "form": "method", "on": "physics_body", "c": "l_body_wake_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.Activate", "physics.idPhysicsCallbacks.ActivatePhysics"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); e:set_velocity(u*100); r=b:wake_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "doc": "Wakes the physics simulation."
+    },
+    {
+      "name": "sleep_physics", "form": "method", "on": "entity", "c": "l_sleep_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.PutToRest", "physics.idPhysicsCallbacks.PutPhysicsToRest"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sleep_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "ge", "value": 0 } },
+      "doc": "Puts the simulation to rest."
+    },
+    {
+      "name": "sleep_physics", "form": "method", "on": "physics_body", "c": "l_body_sleep_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.PutToRest", "physics.idPhysicsCallbacks.PutPhysicsToRest"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:sleep_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "ge", "value": 0 } },
+      "doc": "Puts the simulation to rest."
+    },
+    {
+      "name": "is_pushable", "form": "method", "on": "entity", "c": "l_is_pushable",
+      "args": [
+        { "name": "excluded_flags", "type": "integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.IsPushable"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:is_pushable(0)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Checks whether the body can be pushed with the supplied exclusion bits."
+    },
+    {
+      "name": "sweep", "form": "method", "on": "entity", "c": "l_sweep",
+      "args": [
+        { "name": "displacement", "type": "vec3" },
+        { "name": "against", "type": "entity|physics_body", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["ClipTranslationModel"],
+      "covers": ["physics.idPhysics.ClipTranslation", "physics.idClip.TranslationModel"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sweep(-u*120)", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests a displacement against the world or just one other clip model."
+    },
+    {
+      "name": "sweep_rotation", "form": "method", "on": "entity", "c": "l_sweep_rotation",
+      "args": [
+        { "name": "pivot", "type": "vec3" },
+        { "name": "axis", "type": "vec3" },
+        { "name": "degrees", "type": "number" },
+        { "name": "against", "type": "entity|physics_body", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.ClipRotation"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sweep_rotation(p,u,15)", "expect": "r==nil or r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests a rotation against the world or just one other clip model."
+    },
+    {
+      "name": "touching_contents", "form": "method", "on": "entity", "c": "l_touching_contents",
+      "args": [
+        { "name": "mask", "type": "integer|string", "optional": true },
+        { "name": "against", "type": "entity|physics_body", "optional": true }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "needs": ["ClipContentsModel"],
+      "covers": ["physics.idPhysics.ClipContents", "physics.idClip.ContentsModel"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:touching_contents('MASK_ALL')", "expect": "type(r)=='number'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads overlapping contents against the world or one other clip model."
+    },
+    {
+      "name": "contacts", "form": "method", "on": "entity", "c": "l_contacts",
+      "args": [],
+      "returns": [
+        { "type": "table[]|nil", "doc": "Points, normals, entities, body and joint ids, surface_type, surface_flags, content_flags, material and model features when available." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetNumContacts", "physics.idPhysics.GetContact"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:contacts()", "expect": "type(r)=='table' and (not r[1] or r[1].normal:length()>0)", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Lists the current contacts and their surface and feature data."
+    },
+    {
+      "name": "resting_entities", "form": "method", "on": "entity", "c": "l_resting_entities",
+      "args": [],
+      "returns": [
+        { "type": "entity[]|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetNumContactEntities", "physics.idPhysics.GetContactEntity"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:resting_entities()", "expect": "type(r)=='table'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Lists live entities resting against this entity."
+    },
+    {
+      "name": "wake_resting", "form": "method", "on": "entity", "c": "l_wake_resting",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.ActivateContactEntities"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:wake_resting()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Wakes the entities resting against this entity."
+    },
+    {
+      "name": "physics.is_on_ground", "form": "field", "c": "l_is_on_ground",
+      "args": [
+        { "name": "entity", "type": "entity" },
+        { "name": "other", "type": "entity", "optional": true },
+        { "name": "clip", "type": "integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.HasGroundContacts", "physics.idPhysics.IsGroundEntity", "physics.idPhysics.IsGroundClipModel"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.is_on_ground(e)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests for ground contact, optionally restricted to an entity and its clip index."
+    },
+    {
+      "name": "blocked_by", "form": "method", "on": "mover", "c": "l_blocked_by",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.GetBlockingEntity"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; mv=assert(fixture_entity('mover')); r=mv:blocked_by()", "expect": "not r or r:exists()", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idMover" }, "where": { "class": "idMover" }, "field": "physics", "op": "exists" } },
+      "doc": "Returns the entity blocking this mover or nil."
+    },
+    {
+      "name": "is_solid", "form": "method", "on": "entity", "c": "l_is_solid",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.DisableClip", "physics.idPhysics.EnableClip"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:is_solid()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads collision for the whole object."
+    },
+    {
+      "name": "set_solid", "form": "method", "on": "entity", "c": "l_set_solid",
+      "args": [
+        { "name": "enabled", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics.DisableClip", "physics.idPhysics.EnableClip"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; assert(e:set_solid(false) and not e:is_solid()); ok=e:set_solid(true); r,s,z=e:is_solid()", "expect": "ok and r==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.clipModel.enabled" }, "field": "value", "op": "eq", "value": 1 } },
+      "doc": "Sets collision for the whole object until map end."
+    },
+    {
+      "name": "friction", "form": "method", "on": "entity", "c": "l_friction",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" },
+        { "type": "number|nil" },
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetFriction"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:friction()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads linear, angular and contact friction from zero to one."
+    },
+    {
+      "name": "set_friction", "form": "method", "on": "entity", "c": "l_set_friction",
+      "args": [
+        { "name": "linear", "type": "number" },
+        { "name": "angular", "type": "number" },
+        { "name": "contact", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetFriction"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:set_friction(0.25,0.5,0.75); r,s,z=e:friction()", "expect": "ok and r==0.25 and s==0.5 and z==0.75", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.angularFriction" }, "field": "value", "op": "near", "value": 0.5 } },
+      "doc": "Sets linear, angular and contact friction from zero to one until map end."
+    },
+    {
+      "name": "bounce", "form": "method", "on": "entity", "c": "l_bounce",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetBouncyness"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:bounce()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads bounciness from zero to one."
+    },
+    {
+      "name": "set_bounce", "form": "method", "on": "entity", "c": "l_set_bounce",
+      "args": [
+        { "name": "factor", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetBouncyness"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:set_bounce(0.25); r,s,z=e:bounce()", "expect": "ok and r==0.25", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.bouncyness" }, "field": "value", "op": "near", "value": 0.25 } },
+      "doc": "Sets bounciness from zero to one until map end."
+    },
+    {
+      "name": "inertia_scale", "form": "method", "on": "entity", "c": "l_inertia_scale",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetInertiaScale"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:inertia_scale()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads positive inertia scales for the three axes."
+    },
+    {
+      "name": "set_inertia_scale", "form": "method", "on": "entity", "c": "l_set_inertia_scale",
+      "args": [
+        { "name": "scale", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetInertiaScale"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:set_inertia_scale(v); r,s,z=e:inertia_scale()", "expect": "ok and r==v", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.inertiaScale" }, "field": "value.2", "op": "near", "value": 3 } },
+      "doc": "Sets positive inertia scales for the three axes until map end."
+    },
+    {
+      "name": "no_impact", "form": "method", "on": "entity", "c": "l_no_impact",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetNoImpact"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:no_impact()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads suppression of impacts."
+    },
+    {
+      "name": "set_no_impact", "form": "method", "on": "entity", "c": "l_set_no_impact",
+      "args": [
+        { "name": "enabled", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetNoImpact"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:set_no_impact(true); r,s,z=e:no_impact()", "expect": "ok and r==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapDroppable", "path": "physicsObj.fl.noImpact" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Sets suppression of impacts until map end."
+    },
+    {
+      "name": "drop_to_floor", "form": "method", "on": "entity", "c": "l_drop_to_floor",
+      "args": [
+        { "name": "enabled", "type": "boolean", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.DropToFloor"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:drop_to_floor(true)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "exists" } },
+      "doc": "Requests or cancels a drop to the floor on the next rigid body evaluation."
+    },
+    {
+      "name": "is_outside_world", "form": "method", "on": "entity", "c": "l_is_outside_world",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.IsOutsideWorld"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:is_outside_world()", "expect": "r==false", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Checks whether the physics bounds are outside the world."
+    },
+    {
+      "name": "collision_model", "form": "method", "on": "entity", "c": "l_collision_model",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idCollisionModel.info"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:collision_model()", "expect": "r and r.bounds.mins.x<=r.bounds.maxs.x", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces."
+    },
+    {
+      "name": "collision_model", "form": "method", "on": "physics_body", "c": "l_body_collision_model",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idCollisionModel.info"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:collision_model()", "expect": "r and r.bounds.mins.x<=r.bounds.maxs.x", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces."
+    },
+    {
+      "name": "joint_bodies", "form": "method", "on": "entity", "c": "l_joint_bodies",
+      "args": [
+        { "name": "name", "type": "string" }
+      ],
+      "returns": [
+        { "type": "physics_body|nil" },
+        { "type": "physics_body|nil" },
+        { "type": "vec3|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idAFConstraint.GetCenter"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(first('ai')); names=e:ragdoll_constraints() or {}; k=names[1] or '__missing__'; a,b,c=e:joint_bodies(k)", "expect": "(not a and not b and not c) or (a:owner()==e and type(c.z)=='number')", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "ai:0", "path": "afProperties.physicsObj.totalMass" }, "field": "value", "op": "exists" } },
+      "doc": "Reads both endpoints and the center of a named articulated constraint."
+    },
+    {
+      "name": "set_joint_bodies", "form": "method", "on": "entity", "c": "l_set_joint_bodies",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "first", "type": "physics_body" },
+        { "name": "second", "type": "physics_body", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idAFConstraint.SetBody1", "physics.idAFConstraint.SetBody2"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(first('ai')); names=e:ragdoll_constraints() or {}; k=names[1] or '__missing__'; a,b,c=e:joint_bodies(k); r=e:set_joint_bodies(k,a or assert(e:physics_body()),b)", "expect": "(a and r and e:joint_bodies(k)==a) or (not a and r==false)", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "ai:0", "path": "afProperties.physicsObj.totalMass" }, "field": "value", "op": "exists" } },
+      "doc": "Connects a named constraint to two distinct bodies of this entity or to the world until map end."
+    },
+    {
+      "name": "physics_update", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "entity", "type": "entity" },
+          { "name": "step", "type": "number" },
+          { "name": "end_time", "type": "number" },
+          { "name": "changed", "type": "boolean" }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "site": "physics:physics_update",
+      "realm": "server", "teardown": "hooks",
+      "covers": ["physics.idPhysics.physics_update"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); hits=0; on.physics_update('physics_probe',function(x,id,h,v) if x==e then hits=hits+1 end end); e:wake_physics(); e:apply_impulse(physics.vec3(0,0,-5000))", "expect": "hits>0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.contacts", "op": "exists" } },
+      "doc": "Reports the owner, step and end time in seconds and change flag after a physics evaluation."
+    },
+    {
+      "name": "collide", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "entity", "type": "entity" },
+          { "name": "physics_id", "type": "integer" },
+          { "name": "hit", "type": "table" },
+          { "name": "velocity", "type": "vec3" }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "site": "physics:collide",
+      "realm": "server", "teardown": "hooks",
+      "covers": ["physics.idPhysicsCallbacks.Collide"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); hits=0; on.collide('physics_probe',function(x,id,h,v) if x==e then hits=hits+1 end end); e:wake_physics(); e:apply_impulse(physics.vec3(0,0,-5000))", "expect": "hits>0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.contacts", "op": "exists" } },
+      "doc": "Reports an entity collision, its physics id, hit and incoming velocity before the engine responds."
+    },
+    {
+      "name": "is_on_ground", "form": "method", "on": "physics_body", "c": "l_body_is_on_ground",
+      "args": [
+        { "name": "other", "type": "entity", "optional": true },
+        { "name": "clip", "type": "integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics.HasGroundContacts", "physics.idPhysics.IsGroundEntity", "physics.idPhysics.IsGroundClipModel"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:physics_body():is_on_ground()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Tests for ground contact, optionally restricted to an entity and its clip index."
+    },
+    {
+      "name": "friction", "form": "method", "on": "physics_body", "c": "l_body_friction",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" },
+        { "type": "number|nil" },
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetFriction"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:physics_body():friction()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads linear, angular and contact friction from zero to one."
+    },
+    {
+      "name": "set_friction", "form": "method", "on": "physics_body", "c": "l_body_set_friction",
+      "args": [
+        { "name": "linear", "type": "number" },
+        { "name": "angular", "type": "number" },
+        { "name": "contact", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetFriction"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:physics_body():set_friction(0.25,0.5,0.75); r,s,z=e:physics_body():friction()", "expect": "ok and r==0.25 and s==0.5 and z==0.75", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Sets linear, angular and contact friction from zero to one until map end."
+    },
+    {
+      "name": "bounce", "form": "method", "on": "physics_body", "c": "l_body_bounce",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["physics.idPhysics_DynamicBase.SetBouncyness"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:physics_body():bounce()", "expect": "r~=nil", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Reads bounciness from zero to one."
+    },
+    {
+      "name": "set_bounce", "form": "method", "on": "physics_body", "c": "l_body_set_bounce",
+      "args": [
+        { "name": "factor", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["physics.idPhysics_DynamicBase.SetBouncyness"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; ok=e:physics_body():set_bounce(0.25); r,s,z=e:physics_body():bounce()", "expect": "ok and r==0.25", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "doc": "Sets bounciness from zero to one until map end."
+    }
+  ]
+}
