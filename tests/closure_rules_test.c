@@ -210,9 +210,9 @@ static void scan_cb(void *context, int what, const char *event, const char *name
 static void test_scan(void)
 {
     static const char text[] =
-        "api = 1 -- spawn(\"c1\") uses(\"c2\")\n"                                             /* 1 */
+        "api = 1 -- entity.spawn(\"c1\") uses(\"c2\")\n"                                             /* 1 */
         "local s = \"sound(e, 'in a string')\" --[[ native(\"c3\") ]]\n"                      /* 2 */
-        "spawn(\"gib\", pos) spawn(native(\"campaign/boss\"), pos) spawn(name, pos)\n"        /* 3 */
+        "entity.spawn(\"gib\", pos) entity.spawn(native(\"campaign/boss\"), pos) entity.spawn(name, pos)\n"        /* 3 */
         "play_effect(\"fx/sparks\", at) play_effect(self, \"FX_HIT\")\n"                      /* 4 */
         "sound(self, \"crate/creak\", \"voice\") sound(self, native(\"play_alarm\")) sound(self, pick())\n"  /* 5 */
         "decl(\"damage\", \"claw\") decl(\"fx\", native(\"fx/boom\")) decl(kind, \"x\") decl(\"damage\")\n"  /* 6 */
@@ -255,8 +255,8 @@ static void test_build_feed(const char *top)
              "api = 1\n"
              "local W = require(\"weapon\")\n"
              "on.spawn(\"crate\", function(e)\n"
-             "  spawn(native(\"campaign/s3_boss\"), e:origin())\n"
-             "  spawn(native(\"campaign/s3_missing\"), e:origin())\n"
+             "  entity.spawn(native(\"campaign/s3_boss\"), e:origin())\n"
+             "  entity.spawn(native(\"campaign/s3_missing\"), e:origin())\n"
              "  local fx = native(\"fx/s3_boom\")\n"
              "  local mega = native(\"maps/game/sp/intro/intro/s3_mega.decl\")\n"
              "  decl(\"damage\", native(\"s3_claw\"))\n"
@@ -320,7 +320,7 @@ static void test_closure(const char *top)
              "  audio.play_speech(\"lines/hello\")\n"
              "  uses(\"materials/loose_\")\n"
              "  local prefix = \"materials/other_\"\n"                /* a prefix in a string reaches nothing by itself */
-             "  spawn(\"gib\", e:origin())\n"
+             "  entity.spawn(\"gib\", e:origin())\n"
              "  decl(\"damage\", \"claw\")\n"
              "end)\n");
     mt_write(folder, "scripts\\barrel.lua",
@@ -379,7 +379,7 @@ static void test_closure(const char *top)
     mt_write(folder, "entities\\beacon.decl", "{\n  class = \"idProp_Coop\";\n}\n");
     mt_write(folder, "scripts\\director.lua",
              "api = 1\n"
-             "on.map_start(function() spawn(\"beacon\", { x = 0, y = 0, z = 0 }) audio.play_speech(\"lines/bye\") end)\n");
+             "on.map_start(function() entity.spawn(\"beacon\", { x = 0, y = 0, z = 0 }) audio.play_speech(\"lines/bye\") end)\n");
     if (build(folder, &b)) {
         if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
             CHECK(kept(&b, &u, "scripts/director.lua") == 1);

@@ -180,7 +180,11 @@
 "script_api_entity.gen.h animation_finished l_anim_finished SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_entity.gen.h current_animation l_anim_current SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_entity.gen.h animation_event l_anim_event SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
-"script_api_entity.gen.h entities l_entities SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_entity.gen.h all l_entities SH_SCRIPT_API_FIELD SH_API_NS_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_entity.gen.h responds_to l_responds_to SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_entity.gen.h team l_team SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_entity.gen.h is_enabled l_is_enabled SH_SCRIPT_API_METHOD SH_API_KIND_TRIGGER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_entity_actors.gen.h health_fraction l_health_fraction SH_SCRIPT_API_METHOD SH_API_KIND_ACTOR SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* game rules */
 "script_api_game_rules.gen.h difficulty l_difficulty SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",

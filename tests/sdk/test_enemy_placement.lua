@@ -30,7 +30,7 @@ local function ent(t)
   world[#world + 1] = e
   return e
 end
-function entities() return world end
+entity = { all = function() return world end }
 function players() error("the SDK chose a target by listing players; the engine's relations decide") end
 
 local rel = {}           -- [demon] = the engine's relation rows of that demon (ai:relations)
@@ -289,8 +289,8 @@ end
 do
   local P = fresh()
   local A = adapter()
-  local save = entities
-  entities = nil
+  local save = entity
+  entity = nil
   local d = ent({ demon = true, pos = { x = 0, y = 0, z = 0 } })
   d.get = nil; d.class = nil
   local player = ent({ player = true, pos = { x = 100, y = 0, z = 0 } })
@@ -298,13 +298,13 @@ do
   rel[d] = { row(player) }
   local s = P.of(d)
   P.acquire(A, d)
-  check("without e:get and entities() the demon is default and still takes the engine's enemy",
+  check("without e:get and entity.all() the demon is default and still takes the engine's enemy",
         s.behavior == "default" and enemy[d] == player)
   A.relations = nil
   enemy[d] = nil
   P.acquire(A, d)
   check("without ai:relations, in the adapter or on the entity, it finds no enemy", enemy[d] == nil)
-  entities = save
+  entity = save
 end
 
 print(string.format("%d cases, %d passed, %d failed", cases, cases - failed, failed))

@@ -1137,7 +1137,7 @@ static void test_m2_client_realm_enforcement(void)
         "end\n"
         "expect_host_only('net.show_message', function() net.show_message('all', 'nope') end)\n"
         "expect_host_only('net.set_var', function() net.set_var('k', 1) end)\n"
-        "expect_host_only('spawn', function() spawn('ai/imp', {x=0,y=0,z=0}) end)\n"
+        "expect_host_only('entity.spawn', function() entity.spawn('ai/imp', {x=0,y=0,z=0}) end)\n"
         "expect_host_only('set_position', function() ps[1]:set_position({x=1,y=2,z=3}) end)\n"
         "expect_host_only('set_health', function() ps[1]:set_health(50) end)\n"
         "expect_host_only('time_scale', function() time_scale(0.5) end)\n"

@@ -66,7 +66,8 @@ end
 
 --- The placed object that spawned demon e, or nil (spawned by a script or a Spawn Encounter node).
 function P.placeable(e)
-  local list = rawget(_G, "entities")
+  local api = rawget(_G, "entity")
+  local list = api and api.all
   if not list then return nil end
   for _, x in ipairs(list()) do
     local ok, cls = pcall(function() return x:class() end)

@@ -1,6 +1,30 @@
 {
   "kinds": [
-    { "name": "entity", "class": "idEntity", "label": "entity", "lua": "Entity", "var": "e",
-      "doc": "Any entity of the map. Every other handle kind is an entity too and has all of its calls." }
+    {
+      "name": "entity",
+      "class": "idEntity",
+      "label": "entity",
+      "lua": "Entity",
+      "var": "e",
+      "doc": "Any entity in the current map."
+    },
+    {
+      "name": "actor",
+      "parent": "animated",
+      "class": "idActor",
+      "label": "actor",
+      "lua": "Actor",
+      "var": "act",
+      "doc": "A character such as a player or a demon."
+    },
+    {
+      "name": "trigger",
+      "parent": "entity",
+      "class": "idTrigger",
+      "label": "trigger",
+      "lua": "Trigger",
+      "var": "trig",
+      "doc": "A trigger that can be enabled or disabled."
+    }
   ]
 }

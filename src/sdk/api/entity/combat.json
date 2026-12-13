@@ -1,6 +1,6 @@
 {
   "source": "api/render/script_api_render_combat.c",
-  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "doc": "Damage from a declaration or an individual hit.",
   "api": [
     {
       "name": "damage", "form": "method", "on": "entity", "c": "l_damage",
@@ -14,6 +14,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot118_DamageFromDecl", "entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); h=e:health(); ok=e:damage(native('damage/player/coop/loadout/combat_shotgun_mp_base'),players()[1])", "expect": "ok and (not e:alive() or e:health()<h)", "frames": 3 },
       "doc": "Deals damage from a damage decl to this entity, credited to the attacker."
     },
     {
@@ -25,40 +26,9 @@
         { "type": "boolean", "name": "landed", "doc": "true when the entity's health fell (or, for an entity without health, when the damage ran)" }
       ],
       "realm": "server", "teardown": "none",
-      "covers": ["ai.idAI2.slot130_Damage"],
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); h=e:health(); ok=e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "ok and e:health()<h", "frames": 3 },
       "doc": "Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl."
-    },
-    {
-      "name": "before_damage", "form": "hook", "bus": "engine",
-      "args": [],
-      "returns": [],
-      "handler": {
-        "args": [
-          { "name": "victim", "type": "entity" },
-          { "name": "hit", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string (damage decl name), scale = number (damage multiplier), direction = vec3 (only when known) }" }
-        ],
-        "returns": [
-          { "type": "boolean|number|table|nil", "name": "verdict", "doc": "nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those" }
-        ]
-      },
-      "compose": "filter", "realm": "server", "teardown": "hooks",
-      "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "player.idPlayer.Damage"],
-      "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
-    },
-    {
-      "name": "kill", "form": "hook", "bus": "engine",
-      "args": [],
-      "returns": [],
-      "handler": {
-        "args": [
-          { "name": "victim", "type": "entity", "doc": "The actor that died." },
-          { "name": "info", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string|nil, damage_types = integer, pos = vec3|nil }." }
-        ],
-        "returns": []
-      },
-      "compose": "notify", "realm": "server", "teardown": "hooks",
-      "covers": ["ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage"],
-      "doc": "Calls the handler once whenever any actor dies in the map, whether stock or modded."
     }
   ]
 }

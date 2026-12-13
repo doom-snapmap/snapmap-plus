@@ -1,6 +1,24 @@
 {
   "doc": [
-    "The entity module's engine functions."
+    "Entity lifetime, build 13954591."
   ],
-  "signatures": []
+  "signatures": [
+    {
+      "name": "EntityDtorBody",
+      "doc": "Base entity destructor before unregistering the spawn id.",
+      "pattern": [
+        "48 8B C4 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 48 C7 45 D0 FE",
+        "FF FF FF 48 89 58 10 48 89 70 18 48 89 78 20 48 8B D9"
+      ],
+      "rva_vk": "0x816AA0",
+      "rva_gl": "0x815BD0"
+    },
+    {
+      "name": "EntityPoolReturn",
+      "doc": "Pool return before releasing the live entity slot.",
+      "pattern": "40 53 48 83 EC 20 48 8B 01 B2 01 48 8B D9 FF 90 D8 01 00 00",
+      "rva_vk": "0x824FE0",
+      "rva_gl": "0x8241A0"
+    }
+  ]
 }

@@ -1,0 +1,32 @@
+{
+  "sites": [
+    {
+      "site": "entity_dtor",
+      "kind": "inline",
+      "doc": "Base entity destructor before unregistering the spawn id.",
+      "target": "EntityDtorBody",
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*"
+        ]
+      },
+      "stolen": 15,
+      "args": []
+    },
+    {
+      "site": "pool_return",
+      "kind": "inline",
+      "doc": "Pool return before releasing the live entity slot.",
+      "target": "EntityPoolReturn",
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*"
+        ]
+      },
+      "stolen": 14,
+      "args": []
+    }
+  ]
+}
