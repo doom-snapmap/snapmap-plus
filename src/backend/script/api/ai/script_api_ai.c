@@ -224,6 +224,8 @@ static void push_vec(lua_State *L, const float v[3])
     lua_pushnumber(L, v[0]); lua_setfield(L, -2, "x");
     lua_pushnumber(L, v[1]); lua_setfield(L, -2, "y");
     lua_pushnumber(L, v[2]); lua_setfield(L, -2, "z");
+    lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+    lua_setmetatable(L, -2);
 }
 
 static int is_entity(lua_State *L, int idx)

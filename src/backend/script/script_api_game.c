@@ -1176,19 +1176,27 @@ static int l_console_variable(lua_State *L)
 static int l_console_run(lua_State *L)
 {
     const char *text = sh_script_api_check_text(L, 1, "console.run", "one command", SH_SCRIPT_TEXT_ANY);
-    const char *why = NULL, *name;
+    const char *why = NULL, *name, *dispatch = text;
     mod_command *cmd;
     if (strpbrk(text, ";\r\n\"") || strlen(text) != lua_rawlen(L, 1))
         return sh_script_refuse(L, "console.run needs one command without quotes or separators");
     name = lua_pushlstring(L, text, strcspn(text, " \t"));
     cmd = command_find(name);
+    if (!cmd && identifier(name)) {
+        mod_command *own = command_find(lua_pushfstring(L, "%s_%s", sh_script_salt(L), name));
+        lua_pop(L, 1);
+        if (own && own->L == shs_mod_of(L)->L) {
+            cmd = own;
+            dispatch = lua_pushfstring(L, "%s_%s", sh_script_salt(L), text);
+        }
+    }
     /* The engine command policy includes gameplay mutations. A client can
      * invoke its own VM's commands, never a native command on the host. */
     if (!cmd && sh_script_realm() == SH_API_REALM_CLIENT)
         return sh_script_refuse(L, "console.run cannot run an engine command on a client");
     if (!identifier(name) || (cmd ? cmd->L != shs_mod_of(L)->L : !sh_policy_command_runs(name, &why)))
         return sh_script_refuse(L, "console.run cannot run %s: %s", name, why ? why : "use a command registered by this mod");
-    lua_pushboolean(L, OP(run_command) && g_ops.run_command(lua_pushfstring(L, "%s\n", text)));
+    lua_pushboolean(L, OP(run_command) && g_ops.run_command(lua_pushfstring(L, "%s\n", dispatch)));
     return 1;
 }
 

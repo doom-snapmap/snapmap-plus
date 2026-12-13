@@ -82,6 +82,11 @@ int main(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
     CHECK(ANIM_AT(uint64_t, tree, 0xee8) == 5 && !ANIM_AT(int, tree, 0xed8));
     CHECK(ANIM_AT(int16_t, tree, 0xefe) == -1 && ANIM_AT(float, tree, 0xef8) == 0.25f);
+    ANIM_AT(int, skin_list, 0x60) = 0;
+    run("api = 1\nlocal e=ent(); local ok,why=e:set_damage_skin(nil,{weight=0.375})\n"
+        "assert(ok==false and why=='the model has no damage skins')\n");
+    sh_script_map_end();
+    ANIM_AT(int, skin_list, 0x60) = 1;
     run("api = 1\nlocal e=ent(); assert(e:set_surface_visible(0,false)); remove_actor()\n"
         "assert(not e:joints() and not e:joint_transform(1) and not e:surfaces())\n"
         "assert(e:is_surface_visible(0)==nil and not e:set_surface_visible(0,true))\n"

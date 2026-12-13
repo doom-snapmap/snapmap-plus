@@ -686,7 +686,7 @@ static int damage_landed(void *victim, void *decl, const float dir[3], void *att
 }
 
 /* damage(e, damage, [attacker], [from]) and e:damage(damage, [attacker], [from]) */
-static int do_damage(lua_State *L, int target, const char *call)
+int sh_script_combat_apply_damage(lua_State *L, int target, const char *call)
 {
     float from[3], to[3], dir[3];
     int have_from;
@@ -704,12 +704,6 @@ static int do_damage(lua_State *L, int target, const char *call)
     dir[0] = to[0] - from[0]; dir[1] = to[1] - from[1]; dir[2] = to[2] - from[2];
     if (!normalize(dir)) { dir[0] = 0; dir[1] = 0; dir[2] = -1; }
     return bool1(L, damage_landed(victim, decl, dir, attacker, !lua_isnoneornil(L, target + 2)));
-}
-
-/* The global and the method take the same values: damage(e, ...) and e:damage(...). */
-static int l_damage(lua_State *L)
-{
-    return do_damage(L, 1, "damage");
 }
 
 static void *resolve_damage_spec(lua_State *L, int idx, const char *call, const char *what)
@@ -798,16 +792,15 @@ static int damage_event_scaled(void *victim, void *decl, const float dir[3], voi
 /* damage_hit(target, options) and e:damage_hit(options) -> boolean
  * Weapon-agnostic damage mapping: routes through a stock archetype decl (baseDamageDecl +0x670 / declGoreBehavior)
  * with per-hit temporary idDamageParms overrides (amount, gore, impulse, falter, force_gib) and zero decl mutation. */
-static int l_damage_hit(lua_State *L)
+int sh_script_combat_apply_hit(lua_State *L, void *victim)
 {
-    void *victim, *decl = NULL, *arch_decl = NULL, *attacker, *inflictor;
+    void *decl = NULL, *arch_decl = NULL, *attacker, *inflictor;
     sh_script_damage_hit hit;
     float dir[3] = { 0, 0, -1 }, from[3], pt[3], to[3];
     int have_dir = 0, have_from = 0, have_point = 0, named_attacker = 0;
     int measured, ok = 0;
     float before = 0, after = 0, max = 0;
 
-    victim = sh_script_api_entity(L, 1, "damage_hit", NULL);
     if (lua_type(L, 2) != LUA_TTABLE)
         sh_script_refuse(L, "\"damage_hit\" needs an options table, got %s",
                          lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
@@ -1040,10 +1033,12 @@ static int l_radius_damage(lua_State *L)
  * Leaves the entity (or nil) on the stack. */
 static void call_spawn(lua_State *L, int name_arg, const float pos[3], double yaw)
 {
-    lua_getglobal(L, "spawn");
+    if (lua_getglobal(L, "entity") != LUA_TTABLE)
+        sh_script_refuse(L, "the effect needs the entity module");
+    lua_getfield(L, -1, "spawn");
+    lua_remove(L, -2);
     if (!lua_iscfunction(L, -1))
-        sh_script_refuse(L, "the effect could not be placed because \"spawn\" was replaced by the script; do not "
-                            "assign to spawn");
+        sh_script_refuse(L, "the effect needs entity.spawn");
     lua_pushvalue(L, name_arg);
     sh_script_api_push_vec(L, pos);
     lua_pushnumber(L, yaw);
@@ -2488,7 +2483,7 @@ static int l_incoming(lua_State *L)
 
 #include "script_api_render_combat.gen.h"
 #include "script_api_weapon_combat.gen.h"
-#include "script_api_entity_combat.gen.h"
+extern void sh_script_entity_damage_register(void);
 #include "script_api_audio_combat.gen.h"
 #include "script_api_anim_combat.gen.h"
 #include "script_api_ai_combat.gen.h"
@@ -2501,7 +2496,7 @@ void sh_script_combat_register(void)
     sh_script_summon_register();
     sh_script_api_add_rows(k_api_render_combat, K_API_RENDER_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_weapon_combat, K_API_WEAPON_COMBAT_COUNT);
-    sh_script_api_add_rows(k_api_entity_combat, K_API_ENTITY_COMBAT_COUNT);
+    sh_script_entity_damage_register();
     sh_script_api_add_rows(k_api_audio_combat, K_API_AUDIO_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_anim_combat, K_API_ANIM_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_ai_combat, K_API_AI_COMBAT_COUNT);

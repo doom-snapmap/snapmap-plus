@@ -184,17 +184,9 @@ static int l_render_parm(lua_State *L)
 
 static int l_environment(lua_State *L)
 {
-    const sh_script_engine *e = sh_script_api_engine();
-    char name[1024];
     if (lua_getfield(L, LUA_REGISTRYINDEX, "sh.sdk.environment") == LUA_TNIL) return 1;
-    void *em = sh_script_api_entity(L, lua_gettop(L), "environment", NULL);
-    if (!em || !e || !e->def_name || !e->def_name(em, name, sizeof name)) return missing(L);
-    const char *local = strstr(name, "mods/");
-    if (local && !strncmp(local+5, sh_script_salt(L), strlen(sh_script_salt(L)))) {
-        local = strchr(local+5, '/');
-        if (local) { lua_pushstring(L, local+1); return 1; }
-    }
-    lua_pushstring(L, name);
+    if (!sh_script_api_entity(L, lua_gettop(L), "environment", NULL)) return missing(L);
+    lua_getfield(L, LUA_REGISTRYINDEX, "sh.sdk.environment.name");
     return 1;
 }
 

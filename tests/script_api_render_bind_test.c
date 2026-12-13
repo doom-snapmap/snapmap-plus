@@ -18,6 +18,7 @@ int main(void)
     sh_script_bind_register();
     checked_run(
         "assert(e:set_opacity(.5) and e:set_render_parm('color',{.5,.25,0}))\n"
+        "assert(e:set_render_parm('color',.5,{y=.25,z=0,w=1}) and not e:set_render_parm(-1,1))\n"
         "assert(not pcall(function() e:set_render_parm('color',false) end))\n"
         "assert(not pcall(function() e:set_opacity(false) end))\n"
         "assert(not pcall(function() e:mirror_parent_looks(0) end))\n");

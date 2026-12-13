@@ -59,7 +59,7 @@ function Entity:summon(definition, tag, bind, use_tag_axis) end
 function Entity:release_summon() end
 
 ---A demon or any other AI actor.
----@class AI : Animated
+---@class AI : Actor
 local AI = {}
 
 ---Orders the demon to walk or run to a position and takes it under script control.

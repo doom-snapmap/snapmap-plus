@@ -64,7 +64,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.pose.procedural_layers"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=anim.pose_program(nil,{d:joints()[1].name},{},{{1}}); if net.is_client() then ok,w=d:bind_pose(p,{}) else local pos=d:position(); pos.x=pos.x+96; e=assert(spawn(native(d:definition()),pos)); ok=e:bind_pose(p,{}) end", "expect": "(function() if net.is_client() then return ok==nil and w=='every render entity must belong to this mod' and not d:is_pose_bound() end; local retained=e:is_pose_bound(); e:unbind_pose(); e:remove(); return ok and retained end)()", "frames": 3 },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=anim.pose_program(nil,{d:joints()[1].name},{},{{1}}); if net.is_client() then ok,w=d:bind_pose(p,{}) else local pos=d:position(); pos.x=pos.x+96; e=assert(entity.spawn(native(d:definition()),pos)); ok=e:bind_pose(p,{}) end", "expect": "(function() if net.is_client() then return ok==nil and w=='every render entity must belong to this mod' and not d:is_pose_bound() end; local retained=e:is_pose_bound(); e:unbind_pose(); e:remove(); return ok and retained end)()", "frames": 3 },
       "doc": "Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame."
     },
     {
@@ -76,7 +76,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.pose.procedural_layers"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); if net.is_client() then ok,w=d:unbind_pose() else p=anim.pose_program(nil,{d:joints()[1].name},{},{{1}}); local pos=d:position(); pos.x=pos.x+96; e=assert(spawn(native(d:definition()),pos)); assert(e:bind_pose(p,{}) and e:is_pose_bound()); ok=e:unbind_pose() end", "expect": "(function() if net.is_client() then return ok==nil and w=='the pose must belong to this mod' end; local b=e:is_pose_bound(); e:remove(); return ok and b==false end)()", "frames": 3 },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); if net.is_client() then ok,w=d:unbind_pose() else p=anim.pose_program(nil,{d:joints()[1].name},{},{{1}}); local pos=d:position(); pos.x=pos.x+96; e=assert(entity.spawn(native(d:definition()),pos)); assert(e:bind_pose(p,{}) and e:is_pose_bound()); ok=e:unbind_pose() end", "expect": "(function() if net.is_client() then return ok==nil and w=='the pose must belong to this mod' end; local b=e:is_pose_bound(); e:remove(); return ok and b==false end)()", "frames": 3 },
       "doc": "Ends the shared pose this entity owns and releases its render entities."
     },
     {

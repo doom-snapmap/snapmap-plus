@@ -273,7 +273,9 @@ static int apply_look(const sh_anim_model *m, int kind, int index, const look *v
                 ANIM_AT(int, tree, 0xed8) = n-1;
             }
         } else {
-            if (!ANIM_PTR(tree, 0xe98)) return 0;
+            void *skins = ((skin_list_fn)sh_anim_slot(tree, 0x38))(tree);
+            if (!ANIM_PTR(tree, 0xe98) || !skins || !ANIM_PTR(skins, 0x58) || ANIM_AT(int, skins, 0x60) <= 0)
+                return 0;
             /* A null name updates morph buffers without looking up a name.
              * This also restores the no-skin sentinel safely. */
             ANIM_AT(int16_t, tree, 0xefe) = (int16_t)value->skin;
@@ -422,6 +424,8 @@ static int l_set_damage_skin(lua_State *L)
     if (!sh_anim_model_of(L, "set_damage_skin", &m) ||
         !skin_info(&m, &state, want, &value.skin, &name, &list, &count))
         return sh_anim_fail(L, 1, "choose a name from damage_skin() or nil to clear the skin");
+    if (count <= 0)
+        return sh_anim_fail(L, 1, "the model has no damage skins");
     return change_look(L, &m, SKIN, 0, &state, &value);
 }
 

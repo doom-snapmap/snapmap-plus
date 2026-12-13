@@ -14,10 +14,11 @@ function Entity:set_opacity(opacity) end
 
 ---Sets a shader parameter on the entity's render model.
 ---Realm: server. Leaves behind: entity.
----@param name string Numeric renderParm name.
+---@param name_or_index string|integer Numeric renderParm name or zero-based store index.
 ---@param value number|table A scalar or array of up to four numbers.
+---@param opts? { y?: number, z?: number, w?: number }
 ---@return boolean # true when applied
-function Entity:set_render_parm(name, value) end
+function Entity:set_render_parm(name_or_index, value, opts) end
 
 ---Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights.
 ---Realm: server. Leaves behind: entity.
@@ -232,8 +233,9 @@ function render.remove_decal(handle) end
 ---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
 ---Realm: server. Leaves behind: environment.
 ---@param name string The name of one of this mod's environments (environments/<name>.decl).
+---@param opts? { origin?: Vec3, yaw?: number }
 ---@return boolean|nil # true when the environment is set, nil when it could not be (no room for another entity)
-function render.set_environment(name) end
+function render.set_environment(name, opts) end
 
 ---Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it.
 ---Realm: server. Leaves behind: environment.

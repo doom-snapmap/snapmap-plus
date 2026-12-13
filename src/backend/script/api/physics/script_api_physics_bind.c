@@ -247,89 +247,6 @@ static int l_children(lua_State *L)
     return 1;
 }
 
-static int l_set_opacity(lua_State *L)
-{
-    void *ent = sh_script_api_entity(L, 1, "set_opacity", NULL);
-    double alpha = sh_script_api_check_number(L, 2, "set_opacity", "opacity");
-    int ok = 0;
-    if (alpha < 0.0) alpha = 0.0;
-    if (alpha > 1.0) alpha = 1.0;
-    if (!ent || !g_bind_eng || !g_bind_eng->set_opacity) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    ok = g_bind_eng->set_opacity(ent, (float)alpha);
-    lua_pushboolean(L, ok != 0);
-    return 1;
-}
-
-static int l_set_render_parm(lua_State *L)
-{
-    void *ent = sh_script_api_entity(L, 1, "set_render_parm", NULL);
-    const char *parm = sh_script_api_check_text(L, 2, "set_render_parm", "a renderParm name", SH_SCRIPT_TEXT_ANY);
-    float v[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    int ok = 0;
-    if (lua_type(L, 3) == LUA_TTABLE) {
-        int i;
-        for (i = 0; i < 4; i++) {
-            lua_rawgeti(L, 3, i + 1);
-            if (lua_type(L, -1) == LUA_TNUMBER) {
-                double x = lua_tonumber(L, -1);
-                if (x == x && isfinite(x)) v[i] = (float)x;
-            }
-            lua_pop(L, 1);
-        }
-    } else if (lua_type(L, 3) == LUA_TNUMBER) {
-        v[0] = (float)sh_script_api_check_number(L, 3, "set_render_parm", "x");
-        v[1] = lua_isnoneornil(L, 4) ? v[0] : (float)sh_script_api_check_number(L, 4, "set_render_parm", "y");
-        v[2] = lua_isnoneornil(L, 5) ? v[0] : (float)sh_script_api_check_number(L, 5, "set_render_parm", "z");
-        v[3] = lua_isnoneornil(L, 6) ? 1.0f : (float)sh_script_api_check_number(L, 6, "set_render_parm", "w");
-    } else {
-        sh_script_refuse(L, "\"set_render_parm\" needs numbers or a {x,y,z,w} table");
-    }
-    if (!ent || !g_bind_eng || !g_bind_eng->set_render_parm) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    ok = g_bind_eng->set_render_parm(ent, parm, v);
-    lua_pushboolean(L, ok != 0);
-    return 1;
-}
-
-static int l_mirror_parent_looks(lua_State *L)
-{
-    void *child = sh_script_api_entity(L, 1, "mirror_parent_looks", NULL);
-    const sh_script_engine *e = sh_script_api_engine();
-    int enable;
-    uint32_t cid, pid = SH_SCRIPT_SPAWN_ID_NONE;
-    void *parent = NULL, *pmodel = NULL;
-    int ok = 0;
-    if (!lua_isboolean(L, 2))
-        sh_script_refuse(L, "\"mirror_parent_looks\" needs true or false");
-    enable = lua_toboolean(L, 2);
-    if (!child || !e || !e->spawn_id || !g_bind_eng || !g_bind_eng->parent) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    cid = e->spawn_id(child);
-    if (!enable) {
-        ok = sh_script_bind_mirror_set(cid, SH_SCRIPT_SPAWN_ID_NONE, NULL, 0);
-        lua_pushboolean(L, ok != 0);
-        return 1;
-    }
-    parent = g_bind_eng->parent(child);
-    if (!parent) { lua_pushboolean(L, 0); return 1; }
-    pid = e->spawn_id(parent);
-    pmodel = g_bind_eng->render_model ? g_bind_eng->render_model(parent) : NULL;
-    if (g_bind_eng->ensure_mirror_hooks && !g_bind_eng->ensure_mirror_hooks()) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    ok = sh_script_bind_mirror_set(cid, pid, pmodel, 1);
-    lua_pushboolean(L, ok != 0);
-    return 1;
-}
-
 static void on_bind_entity_gone(sh_script_handle h, uint32_t spawn_id)
 {
     (void)h;
@@ -338,14 +255,14 @@ static void on_bind_entity_gone(sh_script_handle h, uint32_t spawn_id)
 }
 
 #include "script_api_physics_bind.gen.h"
-#include "script_api_render_bind.gen.h"
+void sh_render_bind_register(const sh_script_bind_engine **engine);
 
 void sh_script_bind_register(void)
 {
     if (g_bind_registered) return;
     g_bind_registered = 1;
     sh_script_api_add_rows(k_api_physics_bind, K_API_PHYSICS_BIND_COUNT);
-    sh_script_api_add_rows(k_api_render_bind, K_API_RENDER_BIND_COUNT);
+    sh_render_bind_register(&g_bind_eng);
     sh_script_api_add_closer(sh_script_bind_reset);
     sh_script_handles_on_gone(on_bind_entity_gone);
 }

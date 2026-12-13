@@ -890,7 +890,7 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
                            sh_mb_script_call_fn fn, void *context, char forced)
 {
     static const struct { const char *word; int arg; } plain[] = {
-        { "spawn", 1 }, { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 }, { "owns", 1 } };
+        { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 }, { "owns", 1 } };
     static const char *const audio[] = { "post_event", "play_wav", "play_speech" };
     const char *call = NULL, *name = NULL, *first = NULL;
     char callee[96];
@@ -902,6 +902,7 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
     if (!call) {
         size_t e;
         if (lib) {}
+        else if (wl == 6 && !memcmp(t + s, "entity", 6)) lib = 'E';
         else if (wl == 5 && !memcmp(t + s, "audio", 5)) lib = 'a';
         else if (wl == 3 && !memcmp(t + s, "hud", 3)) lib = 'h';
         for (k = 0; !lib && k < (size_t)st->naliases; k++)
@@ -911,7 +912,8 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
         if (j >= n || t[j] != '.' || (j + 1 < n && t[j + 1] == '.')) return;
         j = mbs_skip_space(t, n, j + 1, &l2);
         for (e = j; e < n && mbs_ident(t[e]); e++) {}
-        if (lib == 'e' && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
+        if (lib == 'E' && e - j == 5 && !memcmp(t + j, "spawn", 5)) call = "spawn";
+        else if (lib == 'e' && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
         else if (lib == 'w' && e - j == 8 && !memcmp(t + j, "register", 8)) call = "weapon.register";
         else if (lib == 'h' && e - j == 5 && !memcmp(t + j, "image", 5)) call = "hud.image";
         else if (lib == 'h' && e - j == 9 && !memcmp(t + j, "image_rot", 9)) call = "hud.image_rot";

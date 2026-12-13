@@ -118,6 +118,39 @@ static void label(void *p, const char *text, const float *pos, float scale, floa
     ++draws;
 }
 
+
+/* Two mods make independent journal entries for the same portal on one map. */
+static int both_list(void *ctx, const char *salt, sh_script_file_fn fn, void *fnctx)
+{
+    (void)salt;
+    return src_list(ctx, SALT, fn, fnctx);
+}
+static int both_read(void *ctx, const char *salt, const char *rel, char **text, size_t *len)
+{
+    const char *state = strcmp(salt, SALT) ? "2" : "1";
+    sprintf_s(g_text,sizeof g_text,"api=1\non.map_start(function() assert(render.set_portal_state(0,%s)) end)",state);
+    return src_read(ctx, SALT, rel, text, len);
+}
+static void two_mods(void)
+{
+    sh_script_mod_desc mods[2] = {{SALT,"First"}, {"render02","Second"}};
+    sh_script_source both={NULL,both_list,both_read,src_release};
+    FIELD(areas,0x70,int) = 1;
+    FIELD(portals,0x10,int) = 4;
+    writes = 0;
+    world();
+    sh_script_map_start(mods, 2, &both, 3, 5.0);
+    sh_script_api_frame();
+    sh_script_tick(5.0, .016);
+    CHECK(sh_script_status(SALT)==SH_SCRIPT_RUNNING);
+    CHECK(sh_script_status("render02")==SH_SCRIPT_RUNNING);
+    CHECK(sh_script_teardown_open(SH_API_TEARDOWN_ENVIRONMENT,SALT)==1);
+    CHECK(sh_script_teardown_open(SH_API_TEARDOWN_ENVIRONMENT,"render02")==1);
+    CHECK(writes == 2 && FIELD(portals,0x10,int) != 4);
+    sh_script_map_end();
+    CHECK(writes == 3 && FIELD(portals,0x10,int) == 4);
+}
+
 int main(void)
 {
     sh_script_engine e = k_engine;
@@ -203,5 +236,6 @@ int main(void)
     FIELD(areas,0x70,int) = 0;
     sh_script_map_end();
     CHECK(writes == 4 && lamp[0xf78]);
+    two_mods();
     return finish_render();
 }

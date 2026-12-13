@@ -1,6 +1,6 @@
 {
   "kinds": [
-    { "name": "player", "parent": "animated", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
+    { "name": "player", "parent": "actor", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
       "doc": "A player." }
   ]
 }

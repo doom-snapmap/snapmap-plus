@@ -1,3 +1,4 @@
+// run-tests: ..\src\backend\script\api\render\script_api_render_combat.c ..\src\backend\script\api\ai\script_api_ai_summon.c
 // run-tests: ..\src\backend\script\script_event_bus.c
 #define main event_bus_cases
 #include "script_event_bus_test.c"

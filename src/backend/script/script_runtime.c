@@ -3415,7 +3415,10 @@ static int job_open(lua_State *L)
         int first;
         if (!SH_API_NAMESPACES[i].global) continue;
         if (i != SH_API_NS_ON && !place_rows(SH_SCRIPT_API_FIELD, i, &first)) continue;   /* not part of this build */
-        lua_newtable(L);
+        /* An opener can seed the backing table with constants. */
+        lua_pushfstring(L, "snapmap.namespace.%s", SH_API_NAMESPACES[i].name);
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); }
         lua_newtable(L);
         lua_pushinteger(L, i);
         lua_pushcclosure(L, ns_index, 1);
@@ -4049,6 +4052,8 @@ static void push_vec3(lua_State *L, const float *v)
     lua_pushnumber(L, v[0]); lua_setfield(L, -2, "x");
     lua_pushnumber(L, v[1]); lua_setfield(L, -2, "y");
     lua_pushnumber(L, v[2]); lua_setfield(L, -2, "z");
+    lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+    lua_setmetatable(L, -2);
 }
 
 static void push_hit(lua_State *L, const sh_script_event *ev, sh_script_handle attacker)

@@ -310,6 +310,11 @@ static int start(layer *l, const options *o, int now)
         ANIM_AT(uint8_t, blend, 0x21) = (uint8_t)o->origin;
         if (!ANIM_FN(AnimChannelPlay, play_fn)(l->native, l->model.tree, l->asset.resource, now,
                 o->rate, o->blend, o->loop, blend, o->loop ? -1 : o->fade_ms, &l->leaf, 0) || !l->leaf) return 0;
+        /* Pooled idMD6LeafPlay nodes retain prior idAnimWeb sync-group bytes (+0x34, +0x40, +0x41);
+         * clear them so idAnimStack::Evaluate never phase-locks a script layer to the base web. */
+        ANIM_AT(int32_t, l->leaf, 0x34) = -1;
+        ANIM_AT(uint8_t, l->leaf, 0x40) = 0;
+        ANIM_AT(uint8_t, l->leaf, 0x41) = 0;
         if (o->phase > 0) ANIM_FN(SetNormalizedPhase, seek_fn)(l->leaf, now, hz, o->phase);
         ANIM_FN(EntityBecomeActive, active_fn)(l->model.entity, 4);
         return 1;

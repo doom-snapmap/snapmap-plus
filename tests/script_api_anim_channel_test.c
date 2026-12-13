@@ -67,6 +67,9 @@ static unsigned char play(void *p, void *t, const void *a, int time, float rate,
     ANIM_AT(int, leaf, 0x28) = time;
     ANIM_AT(float, leaf, 0x2c) = -1;
     ANIM_AT(float, leaf, 0x30) = rate;
+    ANIM_AT(int32_t, leaf, 0x34) = 3;
+    ANIM_AT(uint8_t, leaf, 0x40) = 1;
+    ANIM_AT(uint8_t, leaf, 0x41) = 1;
     *out = leaf;
     return 1;
 }
@@ -120,6 +123,7 @@ int main(void)
         "assert(e:set_animation_phase(0.75) and e:animation_phase()==0.75)\n"
         "assert(e:stop_animation())\n");
     CHECK(added == 1 && slot && !removed && fade == -1 && blend == 15);
+    CHECK(ANIM_AT(int32_t, leaf, 0x34) == -1 && !ANIM_AT(uint8_t, leaf, 0x40) && !ANIM_AT(uint8_t, leaf, 0x41));
     CHECK(goal == 0.75f && group == 2 && filter == 3 && op == 4 && root == 2);
     CHECK(ANIM_AT(float, branch, 0x34) == 7.5f);
     now += 99; sh_script_api_frame(); CHECK(slot);

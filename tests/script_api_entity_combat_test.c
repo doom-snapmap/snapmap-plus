@@ -23,9 +23,12 @@ static void combat_hooks(void)
     sh_script_handle victim;
     run("api=1\n"
         "on.before_damage('deny',function(v,h) assert(v==ent(1) and h.scale==.75); print('filter hit'); return false end)\n"
+        "on.after_damage('after',function(v,h) assert(v==ent(1) and h.scale==.75); print('after hit') end)\n"
         "on.kill('once',function(v,i) assert(v==ent(1) and i.damage_types==16); print('kill hit') end)\n");
     CHECK(sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_BEFORE_DAMAGE, g_ents + 1, push_hit, deny_hit, g_ents + 1) == 1);
     CHECK(has(log_now(), "filter hit"));
+    CHECK(sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_AFTER_DAMAGE, g_ents + 1, push_hit, NULL, g_ents + 1) == 0);
+    CHECK(has(log_now(), "after hit"));
     victim = sh_script_api_handle_of(g_ents + 1);
     CHECK(sh_script_combat_post_kill(victim, 0, 0, "damage/rock", 16, pos) == 1);
     CHECK(sh_script_combat_post_kill(victim, 0, 0, "damage/rock", 16, pos) == 0);

@@ -1105,6 +1105,8 @@ static int push_before_damage(lua_State *L, void *raw)
         lua_pushnumber(L, c->dir[0]); lua_setfield(L, -2, "x");
         lua_pushnumber(L, c->dir[1]); lua_setfield(L, -2, "y");
         lua_pushnumber(L, c->dir[2]); lua_setfield(L, -2, "z");
+        lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+        lua_setmetatable(L, -2);
         lua_setfield(L, -2, "direction");
     }
     return 2;
@@ -1186,6 +1188,65 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
     return 1;
 }
 
+typedef struct after_damage_ctx {
+    before_damage_ctx base;
+    float dealt;
+    float health;
+    int has_health;
+    int killed;
+} after_damage_ctx;
+
+static int push_after_damage(lua_State *L, void *raw)
+{
+    after_damage_ctx *c = (after_damage_ctx *)raw;
+    push_before_damage(L, &c->base);
+    lua_pushnumber(L, (lua_Number)c->dealt);
+    lua_setfield(L, -2, "dealt");
+    if (c->has_health) {
+        lua_pushnumber(L, (lua_Number)c->health);
+        lua_setfield(L, -2, "health");
+    }
+    lua_pushboolean(L, c->killed);
+    lua_setfield(L, -2, "killed");
+    return 2;
+}
+
+static __declspec(thread) int t_after_damage_depth;
+
+static void after_damage_notify(void *victim, void *inflictor, void *attacker, void *parms,
+                                float scale, const float *dir, float dealt)
+{
+    after_damage_ctx ctx;
+    const sh_script_engine *engine;
+    char *decl = NULL;
+    float cur = 0.0f, max = 0.0f;
+    if (!g_routing || !sh_script_hook_active(SH_SCRIPT_HOOK_AFTER_DAMAGE)) return;
+    if (!sh_script_on_owner_thread() || t_after_damage_depth >= 4) return;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.base.victim_h = handle_for(victim);
+    if (!ctx.base.victim_h) return;
+    ctx.base.attacker_h = handle_for(attacker);
+    ctx.base.inflictor_h = handle_for(inflictor);
+    decl = decl_name(read_ptr(parms, SH_COMBAT_PARMS_DECL));
+    ctx.base.decl = decl;
+    ctx.base.scale = scale;
+    if (dir) {
+        __try { memcpy(ctx.base.dir, dir, sizeof ctx.base.dir); ctx.base.has_dir = 1; }
+        __except (av_only(GetExceptionCode())) { ctx.base.has_dir = 0; }
+    }
+    ctx.dealt = dealt;
+    engine = sh_script_api_engine();
+    if (engine && engine->ai_health && engine->ai_health(victim, &cur, &max)) {
+        ctx.has_health = 1;
+        ctx.health = cur;
+        ctx.killed = cur <= 0.0f;
+    }
+    t_after_damage_depth++;
+    sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_AFTER_DAMAGE, victim, push_after_damage, NULL, &ctx);
+    t_after_damage_depth--;
+    free(decl);
+}
+
 /* Damage as every actor class's virtual slot takes it: seven arguments, one hit record. idAI2's slot hands that
  * record to its body with a count of 1; only the body takes a count, and only its one direct caller gives more. */
 typedef float (*actor_damage_slot_fn)(void *, void *, void *, void *, float, const float *, void *);
@@ -1198,6 +1259,7 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
     typedef float (*ai_damage_fn)(void *, void *, void *, void *, float, const float *, void *, int);
     ai_damage_fn apply = (ai_damage_fn)g_ch[CH_AI_DAMAGE].tramp;
     void *redirect = NULL;
+    float dealt;
     if (!before_damage_check(ai, inflictor, attacker, parms, &scale, direction, &redirect)) return 0.0f;
     if (redirect) {
         void *slot = NULL;
@@ -1207,7 +1269,9 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
             return ((actor_damage_slot_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, traces);
         }
     }
-    return apply(ai, inflictor, attacker, parms, scale, direction, traces, num_traces);
+    dealt = apply(ai, inflictor, attacker, parms, scale, direction, traces, num_traces);
+    after_damage_notify(ai, inflictor, attacker, parms, scale, direction, dealt);
+    return dealt;
 }
 
 static float player_damage_detour(void *player, void *inflictor, void *attacker, void *parms, float scale,
@@ -1232,7 +1296,9 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
         ev.self = sh_script_hooks_handle_of(player, &victim);
     }
     if ((source < 0 && victim < 0 && !current.outer) || !player_vitality(player, &current.before)) {
-        return apply(player, inflictor, attacker, parms, scale, direction, hit);
+        dealt = apply(player, inflictor, attacker, parms, scale, direction, hit);
+        after_damage_notify(player, inflictor, attacker, parms, scale, direction, dealt);
+        return dealt;
     }
     if (source >= 0 || victim >= 0) {
         if (!ev.self) ev.self = handle_for(player);
@@ -1251,6 +1317,7 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
         }
         free(decl);
     }
+    after_damage_notify(player, inflictor, attacker, parms, scale, direction, dealt);
     return dealt;
 }
 

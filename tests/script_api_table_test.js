@@ -334,7 +334,7 @@ test('a module declares the non-entity kinds it owns in kinds/<module>.json (arc
 
 test('a method with "on": "*" is on every root kind, written once as handle:<name> and on Handle in the stubs', () => {
   const widget = { name: 'widget', entity: false, class: 'idSWF', label: 'widget', lua: 'Widget', var: 'w', doc: 'A widget.' };
-  const kinds = (extra) => ({ core: { kinds: [KINDS.get('entity'), KINDS.get('animated'), KINDS.get('ai'), widget, ...(extra || [])] } });
+  const kinds = (extra) => ({ core: { kinds: [KINDS.get('entity'), KINDS.get('animated'), KINDS.get('actor'), KINDS.get('ai'), widget, ...(extra || [])] } });
   const poke = (over) => row(Object.assign({ form: 'method', on: '*', name: 'poke', c: 'l_poke' }, over));
   const wake = row({ form: 'method', on: 'ai', name: 'wake', c: 'l_wake' });
   // widget has no call of its own: the method of every kind is one
@@ -349,7 +349,7 @@ test('a method with "on": "*" is on every root kind, written once as handle:<nam
   assert.match(stubs, /---@class Entity : Handle\n/);
   assert.match(stubs, /---@class Widget : Handle\n/);
   assert.match(stubs, /---@class Animated : Entity\n/);
-  assert.match(stubs, /---@class AI : Animated\n/);
+  assert.match(stubs, /---@class AI : Actor\n/);
   assert.doesNotMatch(stubs, /function (Entity|Widget):poke/);
   const merged = JSON.parse(out.merged).api.filter((r) => r.name === 'poke');
   assert.deepStrictEqual(merged.map((r) => [r.on, r.signature]), [['*', 'handle:poke()']]);
@@ -990,7 +990,7 @@ test('enum:<Name> names an engine enum the ledger lets scripts use, and a kind\'
   const chain = [{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: 'idAnimatedEntity' }, { name: 'idAnimatedEntity', parent: 'idEntity' }, { name: 'idEntity', parent: 'idClass' }];
   assert.ok(built(base([ai]), { files: types(chain) }));
   refuses(base([ai]), /kind "ai": has the engine class "idAI2", which is no reflected type/, { files: types(chain.slice(1)) });
-  refuses(base([ai]), /kind "ai": descends from "animated", but idAI2 does not descend from idAnimatedEntity/,
+  refuses(base([ai]), /kind "actor": descends from "animated", but idActor does not descend from idAnimatedEntity/,
     { files: types([{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: null }, { name: 'idAnimatedEntity', parent: 'idEntity' }, { name: 'idEntity', parent: null }]) });
   refuses(base([row({})]), /types\.json: "idAI2": has the unknown field "ancestry"/, { files: types([{ name: 'idAI2', parent: null, ancestry: [] }]) });
 });

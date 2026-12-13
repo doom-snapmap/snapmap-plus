@@ -398,7 +398,7 @@ function on.input(node, handler) end
 
 ---Calls the handler whenever any entity of the map fires that SnapMap event.
 ---Realm: server. Handlers combine: notify.
----@param event string A SnapMap event name in lower case, without the SNAP_EVENT_ prefix, such as "ai_killed"; an unknown name raises an error.
+---@param event string A SnapMap event name in lower case, without the SNAP_EVENT_ prefix, such as "ai_spawned"; an unknown name raises an error.
 ---@param handler fun(self: Entity|nil, activator: Entity|nil)
 function on.signal(event, handler) end
 

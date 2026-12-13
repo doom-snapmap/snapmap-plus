@@ -410,7 +410,12 @@ static int push_checked(lua_State *L, const sh_rf_loc *loc, char *err, size_t ca
         return 1;
     }
     case SH_RF_STRUCT:
-        return push_fields(L, loc->addr, loc->type, err, cap, root, path);
+        if (!push_fields(L, loc->addr, loc->type, err, cap, root, path)) return 0;
+        if (!strcmp(loc->type, "idVec3")) {
+            lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+            lua_setmetatable(L, -2);
+        }
+        return 1;
     case SH_RF_POINTER: {
         const void *p = NULL;
         if (!rd(loc->addr, (void *)&p, sizeof p)) break;

@@ -32,6 +32,22 @@
       "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
     },
     {
+      "name": "after_damage", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "victim", "type": "entity" },
+          { "name": "hit", "type": "table", "doc": "As before_damage's hit, plus dealt = number, health = number (what remains) and killed = boolean." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=nil; h=e:health(); on.after_damage('obs',function(v,x) if v==e then seen=x end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "(function() on.after_damage('obs',nil); return seen~=nil and type(seen.health)=='number' and seen.health<h and seen.killed==false end)()", "frames": 3 },
+      "doc": "Calls the handler after an entity has taken damage, with what was applied."
+    },
+    {
       "name": "kill", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],

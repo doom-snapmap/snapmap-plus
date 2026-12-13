@@ -459,9 +459,6 @@ static int action(lua_State *L, int slot, const char *call)
 }
 
 static int l_apply_impulse(lua_State *L) { return action(L,32,"apply_impulse"); }
-static int l_add_force(lua_State *L) { return action(L,33,"add_force"); }
-static int l_wake_physics(lua_State *L) { return action(L,34,"wake_physics"); }
-static int l_sleep_physics(lua_State *L) { return action(L,35,"sleep_physics"); }
 static int l_wake_resting(lua_State *L) { return action(L,59,"wake_resting"); }
 
 static int l_drop_to_floor(lua_State *L)
@@ -652,9 +649,9 @@ static int l_body_set_angles(lua_State *L) { return l_set_angles(L); }
 static int l_body_rotate(lua_State *L) { return l_rotate(L); }
 static int l_body_impact_info(lua_State *L) { return l_impact_info(L); }
 static int l_body_apply_impulse(lua_State *L) { return l_apply_impulse(L); }
-static int l_body_add_force(lua_State *L) { return l_add_force(L); }
-static int l_body_wake_physics(lua_State *L) { return l_wake_physics(L); }
-static int l_body_sleep_physics(lua_State *L) { return l_sleep_physics(L); }
+static int l_body_add_force(lua_State *L) { return action(L,33,"add_force"); }
+static int l_body_wake_physics(lua_State *L) { return action(L,34,"wake_physics"); }
+static int l_body_sleep_physics(lua_State *L) { return action(L,35,"sleep_physics"); }
 static int l_body_collision_model(lua_State *L) { return l_collision_model(L); }
 
 #include "script_api_physics_body.gen.h"

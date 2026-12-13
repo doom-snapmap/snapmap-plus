@@ -13,13 +13,17 @@ extern "C" {
 enum sh_api_kind {
     SH_API_KIND_ENTITY,
     SH_API_KIND_ANIMATED,
+    SH_API_KIND_ACTOR,
     SH_API_KIND_AI,
     SH_API_KIND_PLAYER,
+    SH_API_KIND_MOVER,
     SH_API_KIND_PROJECTILE,
     SH_API_KIND_EFFECT,
     SH_API_KIND_LIGHT,
     SH_API_KIND_TIMELINE,
+    SH_API_KIND_TRIGGER,
     SH_API_KIND_PEER,
+    SH_API_KIND_PHYSICS_BODY,
     SH_API_KIND_VIEW,
     SH_API_KIND_COUNT
 };
@@ -37,9 +41,11 @@ enum sh_api_namespace {
     SH_API_NS_ON,
     SH_API_NS_STORE,
     SH_API_NS_STORE_SCOPE,
+    SH_API_NS_ENTITY,
     SH_API_NS_GAME,
     SH_API_NS_NET,
     SH_API_NS_NET_HOOK,
+    SH_API_NS_PHYSICS,
     SH_API_NS_CMD,
     SH_API_NS_ENV_AREA,
     SH_API_NS_RENDER,
@@ -86,7 +92,12 @@ enum sh_api_compose {
 /* The keyed hook bus: on.<name>(key, fn). */
 enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_BEFORE_DAMAGE,
+    SH_SCRIPT_HOOK_AFTER_DAMAGE,
     SH_SCRIPT_HOOK_KILL,
+    SH_SCRIPT_HOOK_ENTITY_CREATED,
+    SH_SCRIPT_HOOK_ENTITY_REMOVED,
+    SH_SCRIPT_HOOK_PHYSICS_UPDATE,
+    SH_SCRIPT_HOOK_COLLIDE,
     SH_SCRIPT_HOOK_CAMERA,
     SH_SCRIPT_HOOK_PLAYER_ANIM,
     SH_SCRIPT_HOOK_PLAYER_INPUT,
@@ -129,6 +140,22 @@ typedef struct sh_script_singleton {
 } sh_script_singleton;
 extern const sh_script_singleton SH_API_SINGLETONS[];
 extern const size_t SH_API_SINGLETON_COUNT;
+typedef struct site_physics_collide {
+    void *p0;
+    int p1;
+    void *p2;
+    void *p3;
+    unsigned char ret;
+    int skip;
+} site_physics_collide;
+
+typedef struct site_physics_physics_update {
+    void *p0;
+    int p1;
+    int p2;
+    unsigned char ret;
+    int skip;
+} site_physics_physics_update;
 #define SH_API_TABLE_VERSION 1
 
 /* Where a row sits, as SH_SCRIPT_API_GLOBAL, _METHOD and _FIELD number it (a hook a function registers is a field of
@@ -156,12 +183,16 @@ enum sh_api_part {
     SH_API_PART_CORE_REFLECT,
     SH_API_PART_CORE_RUNTIME,
     SH_API_PART_CORE_STORE,
+    SH_API_PART_ENTITY_ACTORS,
     SH_API_PART_ENTITY_COMBAT,
     SH_API_PART_ENTITY,
     SH_API_PART_GAME_RULES,
     SH_API_PART_NET,
     SH_API_PART_NET_PEER,
     SH_API_PART_PHYSICS_BIND,
+    SH_API_PART_PHYSICS_BODY,
+    SH_API_PART_PHYSICS_CLIP,
+    SH_API_PART_PHYSICS_MATH,
     SH_API_PART_PHYSICS_WORLD,
     SH_API_PART_PLAYER_CAMERA,
     SH_API_PART_PLAYER,
@@ -213,6 +244,10 @@ enum sh_api_site_kind {
 enum sh_api_site {
     SH_API_SITE_CORE_POST_NOTICE,
     SH_API_SITE_CORE_PROCESS_EVENT,
+    SH_API_SITE_ENTITY_ENTITY_DTOR,
+    SH_API_SITE_ENTITY_POOL_RETURN,
+    SH_API_SITE_PHYSICS_COLLIDE,
+    SH_API_SITE_PHYSICS_PHYSICS_UPDATE,
     SH_API_SITE_COUNT
 };
 
@@ -350,8 +385,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   441
-#define SH_API_PLACE_COUNT 30
+#define SH_API_ROW_COUNT   537
+#define SH_API_PLACE_COUNT 36
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

@@ -101,6 +101,17 @@
     1.75
    ],
    "doc": "A SnapMap GUI screen (screen_5)."
+  },
+  "base_trigger": {
+   "class": "idTrigger",
+   "inherit": "snapmaps/unknown",
+   "uid": 71,
+   "at": [
+    -900,
+    1300,
+    0.25
+   ],
+   "doc": "Base trigger with its own clip box for checking enable and disable independently of the SnapMap volume."
   }
  }
 }

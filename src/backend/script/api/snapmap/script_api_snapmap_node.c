@@ -1068,6 +1068,8 @@ static void push_prop_bag(lua_State *L, const sh_node_prop_bag *bag)
             lua_pushnumber(L, (lua_Number)e->v[0]); lua_setfield(L, -2, "x");
             lua_pushnumber(L, (lua_Number)e->v[1]); lua_setfield(L, -2, "y");
             lua_pushnumber(L, (lua_Number)e->v[2]); lua_setfield(L, -2, "z");
+            lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+            lua_setmetatable(L, -2);
             break;
         case SH_NODE_PROP_COLOR:
             lua_newtable(L);

@@ -1,5 +1,5 @@
 {
-  "source": "api/render/script_api_render_combat.c",
+  "source": "api/entity/script_api_entity_combat.c",
   "doc": "Damage from a declaration or an individual hit.",
   "api": [
     {

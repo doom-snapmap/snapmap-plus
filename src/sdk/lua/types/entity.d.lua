@@ -266,6 +266,13 @@ function entity.all(filter_or_opts) end
 ---@param opts? table Priority, class or entityDef filter.
 function on.before_damage(key, handler, opts) end
 
+---Calls the handler after an entity has taken damage, with what was applied.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(victim: Entity, hit: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.after_damage(key, handler, opts) end
+
 ---Calls the handler once whenever any actor dies in the map, whether stock or modded.
 ---Realm: server. Handlers combine: notify.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.

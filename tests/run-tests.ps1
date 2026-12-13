@@ -537,6 +537,12 @@ foreach ($test in $tests) {
         $path = '..\src\backend\script\api\weapon\script_weapon_hooks.c'
         if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
     }
+    if ($test.src -match '\\script_api_render_combat\.c(?: |$)') {
+        $path = '..\src\backend\script\api\entity\script_api_entity_combat.c'
+        if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
+    }
+    if ($test.src -match '\\script_api_entity\.c(?: |$)' -and $test.src -notmatch '\\script_api_render_environment\.c(?: |$)') { $test.src += ' ..\src\backend\script\api\render\script_api_render_environment.c' }
+    if ($test.src -match '\\script_api_physics_bind\.c(?: |$)' -and $test.src -notmatch '\\script_api_render_bind\.c(?: |$)') { $test.src += ' ..\src\backend\script\api\render\script_api_render_bind.c' }
     # The runtime registers what the script API table generates (tools\gen_script_api.js).
     # SnapMap signals and typed event calls share the engine seams of the game and reflection modules.
     if ($test.src -match '\\(?:script_api_snapmap|script_api_game|script_event_bus)\.c(?: |$)') {

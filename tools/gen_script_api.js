@@ -100,7 +100,8 @@ function load(root, opts = {}) {
     list.forEach((v, i) => {
       const at = `${where}: ${what}[${i}]`;
       if (named || v.name !== undefined) {
-        if (v.name !== '...' && !IDENT.test(v.name || '')) fail(at, `needs a lower-case name, got "${v.name}"`);
+        const constant = what === 'fields' && v.type === 'integer' && /^[A-Z][A-Z0-9_]*$/.test(v.name || '');
+        if (v.name !== '...' && !constant && !IDENT.test(v.name || '')) fail(at, `needs a lower-case name, got "${v.name}"`);
         if (v.name === '...' && i !== list.length - 1) fail(at, '"..." comes last');
       }
       checkType(at, v.type);

@@ -11,7 +11,7 @@ Per-model visibility and shader parameters.
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:set_opacity(opacity)` | `boolean` | server | entity | Sets how see-through the entity is. |
-| `e:set_render_parm(name, value)` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
+| `e:set_render_parm(name_or_index, value [, opts])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. Options: `y` (number) Override the y component; `z` (number) Override the z component; `w` (number) Override the w component. |
 | `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
 
 ## render/combat
@@ -44,7 +44,7 @@ Environment emitters, areas and customization colors.
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
-| `render.set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
+| `render.set_environment(name [, opts])` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. Options: `origin` (vec3) Emitter position, default world origin; `yaw` (number) Emitter heading in degrees, default zero. |
 | `render.environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
 | `render.clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
 | `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |

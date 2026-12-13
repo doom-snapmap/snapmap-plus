@@ -25,7 +25,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.body.ragdoll"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); if net.is_client() then e=d else local pos=d:position(); pos.x=pos.x+96; e=assert(spawn(native(d:definition()),pos)); end; local names=e:ragdoll_constraints(); n=#names; target=not net.is_client() and names[1] or '__probe_missing__'; ok,w=e:break_constraint(target)", "expect": "(function() local names=e:ragdoll_constraints(); if not net.is_client() then e:remove() end; if target=='__probe_missing__' then return ok==false and w:find('no constraint named')~=nil and #names==n end; for _,x in ipairs(names) do if x==target then return false end end; return ok and #names==n-1 end)()", "frames": 3 },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); if net.is_client() then e=d else local pos=d:position(); pos.x=pos.x+96; e=assert(entity.spawn(native(d:definition()),pos)); end; local names=e:ragdoll_constraints(); n=#names; target=not net.is_client() and names[1] or '__probe_missing__'; ok,w=e:break_constraint(target)", "expect": "(function() local names=e:ragdoll_constraints(); if not net.is_client() then e:remove() end; if target=='__probe_missing__' then return ok==false and w:find('no constraint named')~=nil and #names==n end; for _,x in ipairs(names) do if x==target then return false end end; return ok and #names==n-1 end)()", "frames": 3 },
       "doc": "Removes one named constraint from an entity's ragdoll so the body comes apart there."
     },
     {

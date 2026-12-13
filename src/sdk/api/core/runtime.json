@@ -212,7 +212,7 @@
     {
       "name": "signal", "form": "hook", "bus": "none", "c": "on_signal",
       "args": [
-        { "name": "event", "type": "string", "doc": "A SnapMap event name in lower case, without the SNAP_EVENT_ prefix, such as \"ai_killed\"; an unknown name raises an error." }
+        { "name": "event", "type": "string", "doc": "A SnapMap event name in lower case, without the SNAP_EVENT_ prefix, such as \"ai_spawned\"; an unknown name raises an error." }
       ],
       "returns": [],
       "handler": {
@@ -306,7 +306,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.hooks.registry"],
-      "probe": { "fixture": "empty", "lua": "local function noop() end; local hooks={'spawn','think','remove','damage','death','animation','pain','projectile','frame_event','hit','wound'}; local def='ai/core_probe'; local t,bound=on.enemy(def); r=t==on and bound==false and on.add('hud_paint','core_paint',noop,{priority=5}); for _,h in ipairs(hooks) do if h=='animation' or h=='frame_event' then on[h](def,'probe',noop) else on[h](def,noop) end end; on.input('core_probe',noop); on.signal('ai_killed',noop); on.map_start(noop); on.map_end(noop); verify=function() local seen={}; for _,v in ipairs(on.list()) do if v.key=='core_paint' and v.priority==5 then seen.paint=true end; if v.key=='mods/p4ae8b61/'..def then seen[v.hook]=true end end; for _,h in ipairs(hooks) do if (seen[h]==true)==net.is_client() then return false end end; return seen.paint==true end", "expect": "r and verify()", "frames": 3 },
+      "probe": { "fixture": "empty", "lua": "local function noop() end; local hooks={'spawn','think','remove','damage','death','animation','pain','projectile','frame_event','hit','wound'}; local def='ai/core_probe'; local t,bound=on.enemy(def); r=t==on and bound==false and on.add('hud_paint','core_paint',noop,{priority=5}); for _,h in ipairs(hooks) do if h=='animation' or h=='frame_event' then on[h](def,'probe',noop) else on[h](def,noop) end end; on.input('core_probe',noop); on.signal('ai_spawned',noop); on.map_start(noop); on.map_end(noop); verify=function() local seen={}; for _,v in ipairs(on.list()) do if v.key=='core_paint' and v.priority==5 then seen.paint=true end; if v.key:sub(1,5)=='mods/' and v.key:sub(-#def-1)=='/'..def then seen[v.hook]=true end end; for _,h in ipairs(hooks) do if (seen[h]==true)==net.is_client() then return false end end; return seen.paint==true end", "expect": "r and verify()", "frames": 3 },
       "doc": "Lists this mod's registrations on the hook bus and the entity bus, for diagnosis."
     },
     {

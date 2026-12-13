@@ -78,7 +78,7 @@ int main(void)
            "assert(b:set_angular_velocity(z) and b:angular_velocity()==z)\n"
            "assert(b:set_angles({pitch=0,yaw=90,roll=0}) and math.abs(e:angles().yaw-90)<0.01)\n"
            "assert(b:rotate(z,u,45) and e:impact_info(z).velocity.z==7)\n"
-           "assert(e:apply_impulse(u,z) and b:add_force(u) and e:wake_physics() and b:sleep_physics())\n"
+           "assert(e:apply_impulse(u,z) and b:add_force(u) and b:wake_physics() and b:sleep_physics())\n"
            "assert(e:is_pushable() and e:drop_to_floor() and e:is_outside_world())\n"
            "assert(e:sweep(u,b).fraction==0.5 and e:sweep_rotation(z,u,15).surface_type==6)\n"
            "assert(e:touching_contents(7,b)==7 and e:collision_model().enabled)\n"

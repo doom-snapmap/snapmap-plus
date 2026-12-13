@@ -10,7 +10,9 @@ int main(void)
     test_ground_and_difficulty();
     test_trace_as_demon();
     ph_host=&adapter;
-    verify("local t=physics.trace(e,u,{ignore={e,ent(1)},mins=-u,maxs=u})\n"
+    verify("assert(physics.MASK_SHOT==0x103085 and physics.CONTENTS_WATER==4)\n"
+           "assert(not pcall(function() physics.MASK_SHOT=0 end))\n"
+           "local t=physics.trace(e,u,{ignore={e,ent(1)},mins=-u,maxs=u})\n"
            "assert(t.pos==e:position()*0.75+u*0.25 and t.model_feature==2 and t.surface_flags==1)\n"
            "assert(physics.trace(e,u).model_feature==1 and physics.mask('CONTENTS_WATER')==4)\n"
            "assert(physics.ground_below(z,{raise=8,depth=90})==u*8)\n"

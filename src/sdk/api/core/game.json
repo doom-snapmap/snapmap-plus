@@ -207,7 +207,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.idCmdSystem.console_run"],
-      "probe": { "fixture": "empty", "lua": "key='queued '..tostring(clock()); r=not pcall(console.run,'quit') and console.command('core_echo',function(a) heard=a[1]; if heard=='hello' then print(key) end end) and console.run('p4ae8b61_core_echo hello')", "expect": "r and heard=='hello'", "frames": 5, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
+      "probe": { "fixture": "empty", "lua": "key='queued '..tostring(clock()); r=not pcall(console.run,'quit') and console.command('core_echo',function(a) heard=a[1]; if heard=='hello' then print(key) end end) and console.run('core_echo hello')", "expect": "r and heard=='hello'", "frames": 5, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
       "doc": "Queues one allowed command or one of this mod's own commands."
     },
     {
@@ -271,7 +271,7 @@
       ],
       "realm": "server", "teardown": "command",
       "covers": ["core.idCVarSystem.mod_variables"],
-      "probe": { "fixture": "empty", "lua": "key='core variable '..tostring(clock()); r=console.variable('core_rate',3,{type='integer',min=1,max=9,description='Probe rate'}) and console.set('core_rate',4) and console.get('core_rate')==4 and not pcall(console.set,'core_rate',10) and console.run('p4ae8b61_core_rate 5'); run(function() for i=1,5 do wait(); if console.get('core_rate')==5 then print(key); return end end end)", "expect": "r and console.get('p4ae8b61_core_rate')==5", "frames": 6, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
+      "probe": { "fixture": "empty", "lua": "key='core variable '..tostring(clock()); r=console.variable('core_rate',3,{type='integer',min=1,max=9,description='Probe rate'}) and console.set('core_rate',4) and console.get('core_rate')==4 and not pcall(console.set,'core_rate',10) and console.run('core_rate 5'); run(function() for i=1,5 do wait(); if console.get('core_rate')==5 then print(key); return end end end)", "expect": "r and console.get('core_rate')==5", "frames": 6, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
       "doc": "Registers a map-local variable read or set by name with console.get and console.set, or by typing <salt>_<name> with an optional value in the console."
     }
   ]

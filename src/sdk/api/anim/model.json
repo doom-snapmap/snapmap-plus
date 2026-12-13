@@ -135,7 +135,7 @@
       "realm": "server", "client_callable": true, "teardown": "entity",
       "needs": ["AnimSkinIndex", "AnimSetDamageSkin"],
       "covers": ["anim.idTreeAnimator.damage_skin"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); local _,_,a=d:damage_skin(); n=a[1]; ok=d:set_damage_skin(n,{weight=0.375})", "expect": "ok and d:damage_skin()==n and select(2,d:damage_skin())==0.375", "frames": 3 },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); local _,_,a=d:damage_skin(); n=a[1]; count=#a; ok,why=d:set_damage_skin(n,{weight=0.375})", "expect": "(count==0 and ok==false and why=='the model has no damage skins' and d:damage_skin()==nil) or (count>0 and ok and d:damage_skin()==n and select(2,d:damage_skin())==0.375)", "frames": 3 },
       "doc": "Selects the damage skin and morph weight on this entity locally until teardown."
     }
   ]

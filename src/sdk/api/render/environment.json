@@ -1,5 +1,4 @@
 {
-  "source": "api/entity/script_api_entity.c",
   "doc": "Environment emitters, areas and customization colors.",
   "namespaces": [
     {
@@ -24,10 +23,15 @@
     {
       "name": "render.set_environment", "form": "field", "c": "l_set_environment",
       "args": [
-        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments (environments/<name>.decl)." }
+        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments (environments/<name>.decl)." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean|nil", "doc": "true when the environment is set, nil when it could not be (no room for another entity)" }
+      ],
+      "opts": [
+        { "name": "origin", "type": "vec3", "doc": "Emitter position, default world origin." },
+        { "name": "yaw", "type": "number", "doc": "Emitter heading in degrees, default zero." }
       ],
       "realm": "server", "teardown": "environment",
       "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],

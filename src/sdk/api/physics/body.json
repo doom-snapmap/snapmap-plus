@@ -311,20 +311,6 @@
       "doc": "Applies an instantaneous impulse at a world point."
     },
     {
-      "name": "add_force", "form": "method", "on": "entity", "c": "l_add_force",
-      "args": [
-        { "name": "force", "type": "vec3" },
-        { "name": "point", "type": "vec3", "optional": true, "doc": "World point of application, defaulting to the body origin." }
-      ],
-      "returns": [
-        { "type": "boolean" }
-      ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:add_force(u*1000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
-      "doc": "Applies a force for one simulation step at a world point."
-    },
-    {
       "name": "add_force", "form": "method", "on": "physics_body", "c": "l_body_add_force",
       "args": [
         { "name": "force", "type": "vec3" },
@@ -339,17 +325,6 @@
       "doc": "Applies a force for one simulation step at a world point."
     },
     {
-      "name": "wake_physics", "form": "method", "on": "entity", "c": "l_wake_physics",
-      "args": [],
-      "returns": [
-        { "type": "boolean" }
-      ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.Activate", "physics.idPhysicsCallbacks.ActivatePhysics"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; e:set_velocity(u*100); r=e:wake_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
-      "doc": "Wakes the physics simulation."
-    },
-    {
       "name": "wake_physics", "form": "method", "on": "physics_body", "c": "l_body_wake_physics",
       "args": [],
       "returns": [
@@ -359,17 +334,6 @@
       "covers": ["physics.idPhysics.Activate", "physics.idPhysicsCallbacks.ActivatePhysics"],
       "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); e:set_velocity(u*100); r=b:wake_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
       "doc": "Wakes the physics simulation."
-    },
-    {
-      "name": "sleep_physics", "form": "method", "on": "entity", "c": "l_sleep_physics",
-      "args": [],
-      "returns": [
-        { "type": "boolean" }
-      ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.PutToRest", "physics.idPhysicsCallbacks.PutPhysicsToRest"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sleep_physics()", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "ge", "value": 0 } },
-      "doc": "Puts the simulation to rest."
     },
     {
       "name": "sleep_physics", "form": "method", "on": "physics_body", "c": "l_body_sleep_physics",

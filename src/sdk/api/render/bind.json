@@ -1,5 +1,4 @@
 {
-  "source": "api/physics/script_api_physics_bind.c",
   "doc": "Per-model visibility and shader parameters.",
   "api": [
     {
@@ -18,11 +17,17 @@
     {
       "name": "set_render_parm", "form": "method", "on": "entity", "c": "l_set_render_parm",
       "args": [
-        { "name": "name", "type": "string", "doc": "Numeric renderParm name." },
-        { "name": "value", "type": "number|table", "doc": "A scalar or array of up to four numbers." }
+        { "name": "name_or_index", "type": "string|integer", "doc": "Numeric renderParm name or zero-based store index." },
+        { "name": "value", "type": "number|table", "doc": "A scalar or array of up to four numbers." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "true when applied" }
+      ],
+      "opts": [
+        { "name": "y", "type": "number", "doc": "Override the y component." },
+        { "name": "z", "type": "number", "doc": "Override the z component." },
+        { "name": "w", "type": "number", "doc": "Override the w component." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["render.idRenderModel.SetParmVec4", "entity.event.setRenderParm"],

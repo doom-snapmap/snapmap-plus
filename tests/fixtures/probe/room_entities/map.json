@@ -537,13 +537,63 @@
    "restrictionMask": 0,
    "uniqueId": 70,
    "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "base_trigger",
+   "entityDef": {
+    "className": "idTrigger",
+    "inherit": "snapmaps/unknown",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -900,
+       "y": 1300,
+       "z": 0.25
+      },
+      "clipModelInfo": {
+       "type": "CLIPMODEL_BOX",
+       "size": {
+        "x": 64.0,
+        "y": 64.0,
+        "z": 64.0
+       }
+      },
+      "playerCanActivate": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 71,
+   "~type": "idSnapEntity"
   }
  ],
  "instanceEntities": {
   "keyValues": [
    0,
-   12,
-   12
+   13,
+   13
   ],
   "values": [
    56,
@@ -557,7 +607,8 @@
    67,
    68,
    69,
-   70
+   70,
+   71
   ],
   "~type": "idIndexMultimap"
  },

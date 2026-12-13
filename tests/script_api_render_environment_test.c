@@ -9,8 +9,8 @@ int main(void)
     setup_render(&k_engine, &k_combat, &render);
     sh_script_set_sdk_runtime(&rt);
     checked_run(
-        "assert(render.environment()==nil and render.set_environment('hell'))\n"
-        "assert(render.environment() and not pcall(render.set_environment,'unknown'))\n"
+        "assert(render.environment()==nil and render.set_environment('hell',{origin={1,2,3},yaw=90}))\n"
+        "assert(render.environment()=='hell' and not pcall(render.set_environment,'unknown'))\n"
         "assert(render.clear_environment() and render.environment()==nil)\n"
         "local area=assert(render.environment_area('hell',{1,2,0},{6,5,1}))\n"
         "assert(area:remove() and area:remove())\n"

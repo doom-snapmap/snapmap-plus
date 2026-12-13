@@ -98,23 +98,6 @@ function Entity:impact_info(point) end
 ---@return boolean
 function Entity:apply_impulse(impulse, point) end
 
----Applies a force for one simulation step at a world point.
----Realm: server. Leaves behind: entity.
----@param force Vec3
----@param point? Vec3 World point of application, defaulting to the body origin.
----@return boolean
-function Entity:add_force(force, point) end
-
----Wakes the physics simulation.
----Realm: server. Leaves behind: entity.
----@return boolean
-function Entity:wake_physics() end
-
----Puts the simulation to rest.
----Realm: server. Leaves behind: entity.
----@return boolean
-function Entity:sleep_physics() end
-
 ---Checks whether the body can be pushed with the supplied exclusion bits.
 ---Realm: server. Leaves behind: none.
 ---@param excluded_flags? integer
@@ -432,6 +415,59 @@ function PhysicsBody:set_bounce(factor) end
 
 ---World collision, contents, visibility and vector math.
 ---@class PhysicsApi
+---@field CONTENTS_SOLID integer 0x00000001 on build 13954591.
+---@field CONTENTS_OPAQUE integer 0x00000002 on build 13954591.
+---@field CONTENTS_WATER integer 0x00000004 on build 13954591.
+---@field CONTENTS_PLAYERCLIP integer 0x00000008 on build 13954591.
+---@field CONTENTS_MONSTERCLIP integer 0x00000010 on build 13954591.
+---@field CONTENTS_HOLOGRAM integer 0x00000020 on build 13954591.
+---@field CONTENTS_MOVEABLECLIP integer 0x00000040 on build 13954591.
+---@field CONTENTS_SHOTCLIP integer 0x00000080 on build 13954591.
+---@field CONTENTS_IKCLIP integer 0x00000100 on build 13954591.
+---@field CONTENTS_AIAWARE integer 0x00000200 on build 13954591.
+---@field CONTENTS_AI integer 0x00000400 on build 13954591.
+---@field CONTENTS_PROJECTILE integer 0x00000800 on build 13954591.
+---@field CONTENTS_CORPSE integer 0x00001000 on build 13954591.
+---@field CONTENTS_BREAKABLE integer 0x00002000 on build 13954591.
+---@field CONTENTS_TRIGGER integer 0x00004000 on build 13954591.
+---@field CONTENTS_PLAYER integer 0x00008000 on build 13954591.
+---@field CONTENTS_TEAM_ONE integer 0x00010000 on build 13954591.
+---@field CONTENTS_OBSTACLE integer 0x00020000 on build 13954591.
+---@field CONTENTS_TEAM_TWO integer 0x00040000 on build 13954591.
+---@field CONTENTS_PLAYERCOVERCLIP integer 0x00080000 on build 13954591.
+---@field CONTENTS_SOLIDPUSHABLE integer 0x00100000 on build 13954591.
+---@field CONTENTS_PLAYERFOCUS integer 0x00200000 on build 13954591.
+---@field CONTENTS_PUSHABLE integer 0x00400000 on build 13954591.
+---@field CONTENTS_NO_TELEPORT integer 0x00800000 on build 13954591.
+---@field CONTENTS_WALL_GRAB_CLIP integer 0x01000000 on build 13954591.
+---@field CONTENTS_TEAM_THREE integer 0x02000000 on build 13954591.
+---@field CONTENTS_AAS_SOLID integer 0x04000000 on build 13954591.
+---@field CONTENTS_AAS_OBSTACLE integer 0x08000000 on build 13954591.
+---@field CONTENTS_AAS_CLUSTER_PORTAL integer 0x10000000 on build 13954591.
+---@field CONTENTS_TEAM_FOUR integer 0x20000000 on build 13954591.
+---@field CONTENTS_NOCOVER integer 0x40000000 on build 13954591.
+---@field CONTENTS_DO_NOT_USE integer 0x80000000 on build 13954591.
+---@field CONTENTS_REMOVE_UTIL integer 0xEBFFFFFF on build 13954591.
+---@field MASK_SOLID integer 0x00100001 on build 13954591.
+---@field MASK_MONSTERSOLID integer 0x0010A011 on build 13954591.
+---@field MASK_PLAYERSOLID integer 0x00108409 on build 13954591.
+---@field MASK_PLAYERREPULSOR integer 0x00100409 on build 13954591.
+---@field MASK_NPCSOLID integer 0x00100011 on build 13954591.
+---@field MASK_PLAYERDEADSOLID integer 0x00100009 on build 13954591.
+---@field MASK_WATER integer 0x00000004 on build 13954591.
+---@field MASK_OPAQUE integer 0x00100003 on build 13954591.
+---@field MASK_PLAYERFOCUS integer 0x0030B8C3 on build 13954591.
+---@field MASK_FOCUSTRACKER integer 0x0030A8C3 on build 13954591.
+---@field MASK_SHOT integer 0x00103085 on build 13954591.
+---@field MASK_PROJECTILE integer 0x00103081 on build 13954591.
+---@field MASK_RADIUS_DAMAGE integer 0x00102881 on build 13954591.
+---@field MASK_THIRDPERSONCROSSHAIR integer 0x0012A401 on build 13954591.
+---@field MASK_AI_TRACE integer 0x00103487 on build 13954591.
+---@field MASK_AI_VISIBILITY integer 0x00001403 on build 13954591.
+---@field MASK_AI_SOLID integer 0x00100013 on build 13954591.
+---@field MASK_BOT_VISIBILITY integer 0x00000083 on build 13954591.
+---@field MASK_ALL integer 0xFFFFFFFF on build 13954591.
+---@field MASK_DEMON integer 0x00123095 on build 13954591.
 physics = {}
 
 ---Tests for ground contact, optionally restricted to an entity and its clip index.

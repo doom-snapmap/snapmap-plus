@@ -895,8 +895,22 @@ static int l_note(lua_State *L)
 #include "script_api_physics_world.gen.h"
 #include "script_api_game_rules.gen.h"
 
+static void open_physics(lua_State *L)
+{
+    const float zero[3] = {0};
+    sh_script_api_push_vec(L, zero); /* Install Vec3 before the first hook or reflected read. */
+    lua_pop(L, 1);
+    lua_newtable(L);
+    for (size_t i = 0; i < sizeof ph_masks / sizeof *ph_masks; i++) {
+        lua_pushinteger(L, ph_masks[i].value);
+        lua_setfield(L, -2, ph_masks[i].name);
+    }
+    lua_setfield(L, LUA_REGISTRYINDEX, "snapmap.namespace.physics");
+}
+
 void sh_script_api_world_register(void)
 {
+    sh_script_api_add_opener(open_physics);
     sh_script_api_add_rows(k_api_physics_world, K_API_PHYSICS_WORLD_COUNT);
     sh_script_api_add_rows(k_api_game_rules, K_API_GAME_RULES_COUNT);
     sh_script_api_add_closer(sh_script_time_reset);

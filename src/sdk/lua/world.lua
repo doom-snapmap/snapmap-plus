@@ -495,8 +495,8 @@ function M.stop_fx(target, condition)
     return render.stop_effect(target, condition)
 end
 
-function M.set_environment(name)
-    return render.set_environment(name)
+function M.set_environment(name, opts)
+    return render.set_environment(name, opts)
 end
 
 function M.clear_environment()

@@ -16,8 +16,60 @@ void sh_api_sites_register(void) {}
 #include "script_api_common.h"
 #define SH_API_TRAMPOLINE(fn) ((void *)(fn))
 
+/* physics:collide: slot 3 of idPhysicsCallbacks and its subtree. bool (idPhysicsCallbacks*, int, trace_t*, const idVec3*) */
+extern int ph_push_collide(lua_State *, void *);
+static unsigned char tramp_physics_collide(void *p0, int p1, void *p2, void *p3)
+{
+    unsigned char (*orig)(void *, int, void *, void *) = (unsigned char (*)(void *, int, void *, void *))sh_hook_site_original(SH_API_SITE_PHYSICS_COLLIDE, (const void *)p0);
+    site_physics_collide f;
+    if (!sh_hook_site_from(SH_API_SITE_PHYSICS_COLLIDE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_COLLIDE))) {
+        return orig(p0, p1, p2, p3);
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    f.p2 = p2;
+    f.p3 = p3;
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_COLLIDE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_COLLIDE, ph_push_collide, NULL, &f);
+    return f.skip ? f.ret : orig(f.p0, f.p1, f.p2, f.p3);
+}
+
+static const char *place_physics_collide(int kind)
+{
+    (void)kind;
+    return sh_hook_site_place(SH_API_SITE_PHYSICS_COLLIDE) ? NULL : sh_hook_site_why(SH_API_SITE_PHYSICS_COLLIDE);
+}
+
+/* physics:physics_update: slot 40 of idPhysics and its subtree. bool (idPhysics*, int, int) */
+extern int ph_push_physics_update(lua_State *, void *);
+static unsigned char tramp_physics_physics_update(void *p0, int p1, int p2)
+{
+    unsigned char (*orig)(void *, int, int) = (unsigned char (*)(void *, int, int))sh_hook_site_original(SH_API_SITE_PHYSICS_PHYSICS_UPDATE, (const void *)p0);
+    site_physics_physics_update f;
+    if (!sh_hook_site_from(SH_API_SITE_PHYSICS_PHYSICS_UPDATE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_PHYSICS_UPDATE))) {
+        return orig(p0, p1, p2);
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    f.p2 = p2;
+    f.ret = orig(f.p0, f.p1, f.p2);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_PHYSICS_UPDATE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_PHYSICS_UPDATE, ph_push_physics_update, NULL, &f);
+    return f.ret;
+}
+
+static const char *place_physics_physics_update(int kind)
+{
+    (void)kind;
+    return sh_hook_site_place(SH_API_SITE_PHYSICS_PHYSICS_UPDATE) ? NULL : sh_hook_site_why(SH_API_SITE_PHYSICS_PHYSICS_UPDATE);
+}
+
 void sh_api_sites_register(void)
 {
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_COLLIDE, place_physics_collide);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_PHYSICS_UPDATE, place_physics_physics_update);
 }
 #endif
 
@@ -26,5 +78,7 @@ const sh_api_site_info SH_API_SITES[] = {
     { "core:process_event", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ProcessEventArgPtr, NULL },
     { "entity:entity_dtor", SH_API_SITE_KIND_INLINE, 0, 0, 0, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityDtorBody, NULL },
     { "entity:pool_return", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityPoolReturn, NULL },
+    { "physics:collide", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 3, NULL, "idPhysicsCallbacks", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_collide) },
+    { "physics:physics_update", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 40, NULL, "idPhysics", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_physics_update) },
     { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };
