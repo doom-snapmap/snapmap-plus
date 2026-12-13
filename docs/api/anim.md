@@ -6,31 +6,64 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## anim/body
 
-An entity's sync partners, open wounds and ragdoll constraints and gravity.
+An entity's sync partners, ragdoll constraints and gravity.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:sync_partner()` | `entity\|nil, entity\|string\|nil, entity\|nil` | server | none | Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill. |
-| `e:break_constraint(name [, impulse])` | `boolean, string\|nil` | server | entity | Removes one named constraint from an entity's ragdoll so the body comes apart there. |
+| `e:break_constraint(name)` | `boolean, string\|nil` | server | entity | Removes one named constraint from an entity's ragdoll so the body comes apart there. |
 | `e:ragdoll_gravity(factor)` | `boolean, string\|nil` | server | entity | Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs. |
+| `e:ragdoll_gravity_factor()` | `number\|nil, string\|nil` | server | none | Reads the gravity multiplier configured for this ragdoll, including while it is inactive. |
+| `e:ragdoll_constraints()` | `string[]\|nil, string\|nil` | server | none | Lists the constraints still present on this articulated figure. |
+
+## anim/channel
+
+Playback, cycle position and root motion for loaded animation clips.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `animated:clip_info(clip)` | `table\|nil, string\|nil` | server | none | Reads the first compatible loaded variant of an alias or a named clip. |
+| `animated:play_animation(clip [, opts])` | `boolean, string\|nil` | server | entity | Replaces this mod's layer on the entity, which must be local while remote peers are connected because a replicated layer shifts client slots. Options: `loop` (boolean) repeat until stopped, default false; `blend_in` (number) fade time in seconds from 0 to 32.767 at 30 Hz, default 0.2; `blend_out` (number) fade time in seconds from 0 to 32.767, default 0.2; `weight` (number) layer weight from 0 to 1, default 1; `rate` (number) positive playback multiplier, default 1; `start_phase` (number) initial cycle fraction from 0 to 1, default 0; `joint_group` (string) all (default), legs, torso, head, face, mouth, eyelids or user0; `filter_group` (string) weight group used as the blend filter, same choices as joint_group, default all; `blend` (string) BOP_LERP (default), BOP_NO, BOP_REF_LERP, BOP_ADD_LEFT, BOP_ADD_RIGHT, BOP_SUB_LEFT, BOP_SUB_RIGHT, BOP_BLEND or BOP_BLENDA; `origin_blend` (string) root motion from branch (default), left or right. |
+| `animated:stop_animation([opts])` | `boolean, string\|nil` | server | entity | Fades out and removes this mod's animation layer. Options: `blend_out` (number) fade in seconds from 0 to 32.767, default the playback setting, 0 for immediate removal. |
+| `animated:animation_phase()` | `number\|nil, string\|nil` | server | none | Reads the cycle position of this mod's playing layer. |
+| `animated:set_animation_phase(fraction)` | `boolean, string\|nil` | server | entity | Seeks only this mod's playing layer. |
 
 ## anim/combat
 
-Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+World transforms of model tags and joints.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
 | `e:tag_frame(name)` | `vec3\|nil, vec3, vec3, vec3` | server | none | Answers the world position and the full forward, left and up axes of a demon's model tag. |
 
+## anim/model
+
+The skeleton, published joint transforms and appearance of one animated entity.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `animated:joints()` | `table\|nil, string\|nil` | server | none | Lists the joints in skeleton order. |
+| `animated:joint_transform(joint [, opts])` | `vec3\|nil, vec3\|string, vec3\|nil, vec3\|nil` | server | none | Reads the origin and axes of a joint from the last published pose. Options: `space` (string) world (default), model or local to the parent joint, with roots local to the model. |
+| `animated:surfaces()` | `table\|nil, string\|nil` | server | none | Lists the model meshes with their effective materials and visibility. |
+| `animated:is_surface_visible(surface)` | `boolean\|nil, string\|nil` | server | none | Checks the mesh visibility bit on this animator. |
+| `animated:set_surface_visible(surface, visible)` | `boolean, string\|nil` | server | entity | Shows or hides one mesh on this entity locally until teardown. |
+| `animated:surface_material(surface)` | `string\|nil, boolean\|string` | server | none | Reads the material selected for a mesh. |
+| `animated:set_surface_material(surface, material)` | `boolean, string\|nil` | server | entity | Overrides one material on this entity locally until teardown. |
+| `animated:damage_skin()` | `string\|nil, number\|string, string[]\|nil` | server | none | Reads the current damage skin, morph weight and available skins. |
+| `animated:set_damage_skin(name [, opts])` | `boolean, string\|nil` | server | entity | Selects the damage skin and morph weight on this entity locally until teardown. Options: `weight` (number) morph weight from 0 to 1, default 1 with a name or 0 without one. |
+
 ## anim/pose
 
 Sharing one demon's skeletal pose and cloth with extra render entities.
+
+`anim`: Programs that share skeletal poses and cloth across render entities.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:joint_snapshot(joints)` | `table\|nil, integer\|string` | server | none | Reads the final skeletal pose of named joints of an entity. |
 | `e:animation_snapshot()` | `table\|nil` | server | none | Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf. |
-| `pose_program(cloth, joint_names, physical_joints, roles)` | `pose_program` | server | none | Compiles which source joints and cloth each render entity takes so bind_pose can drive them. |
+| `anim.pose_program(cloth, joint_names, physical_joints, roles [, opts])` | `pose_program` | server | none | Compiles which source joints and cloth each render entity takes so bind_pose can drive them. Options: `teleport_distance` (number) nonnegative distance in world units beyond which cloth resets at the owner, default 150. |
 | `e:bind_pose(program, roles)` | `boolean\|nil, string` | server | entity | Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame. |
 | `e:unbind_pose()` | `boolean\|nil, string` | server | entity | Ends the shared pose this entity owns and releases its render entities. |
+| `e:is_pose_bound()` | `boolean\|nil, string\|nil` | server | none | Checks whether this entity owns an active shared pose. |

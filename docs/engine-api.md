@@ -59,6 +59,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | Kind | Written as | Engine class | What it is |
 |---|---|---|---|
 | `entity` | `e` | `idEntity` | Any entity of the map. Every other handle kind is an entity too and has all of its calls. |
+| `animated` | `animated` | `idAnimatedEntity` | An entity with an animation stack and a skeletal model. |
 | `ai` | `ai` | `idAI2` | A demon or any other AI actor. |
 | `player` | `ply` | `idPlayer` | A player. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
@@ -108,7 +109,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | Module | Parts | Calls | Hooks |
 |---|---|---|---|
 | [`ai`](api/ai.md) | `ai`, `body`, `combat`, `fsm`, `summon` | 85 | 0 |
-| [`anim`](api/anim.md) | `body`, `combat`, `pose` | 10 | 0 |
+| [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
 | [`entity`](api/entity.md) | `combat`, `entity` | 31 | 2 |

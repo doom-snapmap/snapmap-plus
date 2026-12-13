@@ -6,6 +6,7 @@
 #include <string.h>
 #include "../../script_api_common.h"
 #include "script_pose.h"
+#include "script_anim.h"
 #include "../../animation_sample.h"
 #include "../../pose_layer.h"
 #include "cloth/cloth.h"
@@ -19,6 +20,7 @@
 typedef struct program {
     df_cloth_program *cloth;
     size_t joints, roles;
+    double teleport_distance;
     char **names;
     unsigned char *usage;
     size_t *role_offsets;
@@ -90,6 +92,8 @@ static size_t source_index(lua_State *L, int table, size_t item, size_t limit) {
 static int l_program(lua_State *L) {
     size_t count,i,r,roles;
     size_t *next;
+    static const char *const keys[] = { "teleport_distance", NULL };
+    sh_anim_options(L, 5, "anim.pose_program", keys);
     int top = lua_gettop(L);
     program *p;
     luaL_checktype(L,2,LUA_TTABLE);
@@ -104,6 +108,7 @@ static int l_program(lua_State *L) {
     luaL_setmetatable(L,POSE_PROGRAM);
     p->joints = count;
     p->roles = roles;
+    p->teleport_distance = sh_anim_number(L, 5, "anim.pose_program", "teleport_distance", 150, FLT_MAX);
     if (!lua_isnil(L,1)) {
         size_t len;
         const char *blob = luaL_checklstring(L,1,&len);
@@ -437,7 +442,7 @@ static int step(instance *s, int now) {
         float dy = s->frames[7] - s->last_origin[1];
         float dz = s->frames[11] - s->last_origin[2];
         /* Teleport threshold (~2.85 m in a single tick): re-anchor cloth cleanly so hair never stretches. */
-        if (dx*dx + dy*dy + dz*dz > 150.f * 150.f) {
+        if (dx*dx + dy*dy + dz*dz > s->spec->teleport_distance * s->spec->teleport_distance) {
             if (!reset_cloth_at_owner(s)) return 0;
         }
     }
@@ -626,10 +631,19 @@ static int l_bind(lua_State *L) {
     return fail(L,"a render role's model, declared joint, or game clock is unavailable");
 }
 
+static int l_is_pose_bound(lua_State *L) {
+    sh_script_handle owner;
+    if (!sh_script_api_entity(L,1,"is_pose_bound",&owner)) return fail(L,"the entity is gone");
+    instance *s=active;
+    while (s && s->roles[0]!=owner) s=s->next;
+    lua_pushboolean(L,s!=NULL);
+    return 1;
+}
+
 static int l_unbind(lua_State *L) {
     sh_script_handle owner;
     instance **link=&active;
-    sh_script_api_entity(L,1,"unbind_pose",&owner);
+    if (!sh_script_api_entity(L,1,"unbind_pose",&owner)) return fail(L,"the entity is gone");
     if (!sh_script_api_owns(L,owner)) return fail(L,"the pose must belong to this mod");
     while (*link) {
         instance *s=*link;

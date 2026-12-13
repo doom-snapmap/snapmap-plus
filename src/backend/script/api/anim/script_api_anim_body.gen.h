@@ -4,6 +4,8 @@ static const sh_script_api_row k_api_anim_body[] = {
     { "sync_partner", l_sync_partner, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "break_constraint", l_break_constraint, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 1 },
     { "ragdoll_gravity", l_ragdoll_gravity, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
+    { "ragdoll_gravity_factor", l_ragdoll_gravity_factor, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 0 },
+    { "ragdoll_constraints", l_ragdoll_constraints, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_ANIM_BODY_COUNT (sizeof k_api_anim_body / sizeof k_api_anim_body[0])
 #define K_API_ANIM_BODY_PART  SH_API_PART_ANIM_BODY

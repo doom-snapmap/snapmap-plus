@@ -197,7 +197,7 @@ function Player:weapon_spin_impulse(dps, target_degs) end
 function Player:weapon_set_render_parm(parm, r, g, b, a, slot) end
 
 ---A projectile in flight.
----@class Projectile : Entity
+---@class Projectile : Animated
 local Projectile = {}
 
 ---Turns a projectile this mod launched to fly toward a target.

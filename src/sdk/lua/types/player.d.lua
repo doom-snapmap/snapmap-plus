@@ -3,7 +3,7 @@
 -- The Snapmap+ script API's player module for the Lua language server: point its workspace.library at this folder.
 
 ---A player.
----@class Player : Entity
+---@class Player : Animated
 local Player = {}
 
 ---Returns the entity that is the player's third-person body.

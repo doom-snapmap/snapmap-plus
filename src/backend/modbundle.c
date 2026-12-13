@@ -1,5 +1,6 @@
 /* modbundle.c -- bundle lifecycle, descriptor, stock ops, folder walk, build, tree hash and record. */
 #include "modbundle_internal.h"
+#include "mod_anim_events.h"
 
 /* ------------------------------------------------------ bundle helpers ---- */
 
@@ -1799,8 +1800,13 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
                 if (bound) { free(text); text = (unsigned char *)bound; }
             }
             if (!stock_text && !(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
+            const char *blocked = NULL;
             if (!sh_decl_text_well_formed(text, len)) {
                 mb_error(b, "%s is not a well-formed decl (unbalanced braces, quotes or comments, or a NUL byte)", f->path);
+            } else if (!stock_text && (blocked = mb_forbidden_anim_event((const char *)text, len)) != NULL) {
+                mb_error(b, "Remove %s from %s because this animation event changes settings or achievements outside the map.",
+                         blocked, f->path);
+                cacheable = 0;
             } else if (f->is_module) {
                 /* A module's entity texts are quoted strings: nothing to scan. */
             } else if (f->ptype && !strcmp(f->ptype, "handsSubweb")) {

@@ -259,9 +259,9 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
   const t = gen.load(root);
-  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'ai', 'player', 'projectile', 'timeline', 'peer', 'view']);
+  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'ai', 'player', 'projectile', 'timeline', 'peer', 'view']);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
-  assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
+  assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
 });
 
 test('a kinds file is named after a module, and its kinds descend from the entity unless they are not entities', () => {
@@ -334,7 +334,7 @@ test('a module declares the non-entity kinds it owns in kinds/<module>.json (arc
 
 test('a method with "on": "*" is on every root kind, written once as handle:<name> and on Handle in the stubs', () => {
   const widget = { name: 'widget', entity: false, class: 'idSWF', label: 'widget', lua: 'Widget', var: 'w', doc: 'A widget.' };
-  const kinds = (extra) => ({ core: { kinds: [KINDS.get('entity'), KINDS.get('ai'), widget, ...(extra || [])] } });
+  const kinds = (extra) => ({ core: { kinds: [KINDS.get('entity'), KINDS.get('animated'), KINDS.get('ai'), widget, ...(extra || [])] } });
   const poke = (over) => row(Object.assign({ form: 'method', on: '*', name: 'poke', c: 'l_poke' }, over));
   const wake = row({ form: 'method', on: 'ai', name: 'wake', c: 'l_wake' });
   // widget has no call of its own: the method of every kind is one
@@ -348,7 +348,8 @@ test('a method with "on": "*" is on every root kind, written once as handle:<nam
   assert.match(stubs, /---@class Handle\nlocal Handle = \{\}\n\n---Does a thing\.\n[^]*function Handle:poke\(\) end/);
   assert.match(stubs, /---@class Entity : Handle\n/);
   assert.match(stubs, /---@class Widget : Handle\n/);
-  assert.match(stubs, /---@class AI : Entity\n/);
+  assert.match(stubs, /---@class Animated : Entity\n/);
+  assert.match(stubs, /---@class AI : Animated\n/);
   assert.doesNotMatch(stubs, /function (Entity|Widget):poke/);
   const merged = JSON.parse(out.merged).api.filter((r) => r.name === 'poke');
   assert.deepStrictEqual(merged.map((r) => [r.on, r.signature]), [['*', 'handle:poke()']]);
@@ -575,7 +576,7 @@ test('a vslot site over a subtree may leave the subtrees below it alone, each a 
   assert.doesNotMatch(genFile(built(withAi([HOOK({})]), sites([VSLOT({})])), 'script_api_sites.gen.c'), /k_except_/);
   // with types.json each is a strict descendant of the site's class; a parent with no entry ends a chain
   const types = { 'src/sdk/ledger/types.json': JSON.stringify({ build: '13954591', generated_by: 'test', types: [
-    { name: 'idEntity', parent: 'idClass' }, { name: 'idActor', parent: 'idEntity' }, { name: 'idAI2', parent: 'idActor' },
+    { name: 'idEntity', parent: 'idClass' }, { name: 'idActor', parent: 'idAnimatedEntity' }, { name: 'idAnimatedEntity', parent: 'idEntity' }, { name: 'idAI2', parent: 'idActor' },
     { name: 'idAI2_Imp', parent: 'idAI2' }, { name: 'idProp', parent: 'idEntity' }] }) };
   const typed = (list) => Object.assign(sub({ except_subtrees: list }), { files: types });
   refuses(withAi([HOOK({})]), /"except_subtrees" names idProp, which does not descend from idActor/, typed(['idAI2', 'idProp']));
@@ -986,11 +987,11 @@ test('enum:<Name> names an engine enum the ledger lets scripts use, and a kind\'
   // entry of its own ends the chain
   const types = (list) => ({ 'src/sdk/ledger/types.json': JSON.stringify({ build: '13954591', generated_by: 'test', types: list }) });
   const ai = row({ form: 'method', on: 'ai', name: 'wake', c: 'l_wake' });
-  const chain = [{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: 'idEntity' }, { name: 'idEntity', parent: 'idClass' }];
+  const chain = [{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: 'idAnimatedEntity' }, { name: 'idAnimatedEntity', parent: 'idEntity' }, { name: 'idEntity', parent: 'idClass' }];
   assert.ok(built(base([ai]), { files: types(chain) }));
   refuses(base([ai]), /kind "ai": has the engine class "idAI2", which is no reflected type/, { files: types(chain.slice(1)) });
-  refuses(base([ai]), /kind "ai": descends from "entity", but idAI2 does not descend from idEntity/,
-    { files: types([{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: null }, { name: 'idEntity', parent: null }]) });
+  refuses(base([ai]), /kind "ai": descends from "animated", but idAI2 does not descend from idAnimatedEntity/,
+    { files: types([{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: null }, { name: 'idAnimatedEntity', parent: 'idEntity' }, { name: 'idEntity', parent: null }]) });
   refuses(base([row({})]), /types\.json: "idAI2": has the unknown field "ancestry"/, { files: types([{ name: 'idAI2', parent: null, ancestry: [] }]) });
 });
 

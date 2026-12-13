@@ -3,9 +3,10 @@
 static const sh_script_api_row k_api_anim_pose[] = {
     { "joint_snapshot", l_joint_snapshot, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "animation_snapshot", l_animation_snapshot, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
-    { "pose_program", l_program, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
+    { "pose_program", l_program, SH_SCRIPT_API_FIELD, SH_API_NS_ANIM, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "bind_pose", l_bind, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 1 },
     { "unbind_pose", l_unbind, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 1 },
+    { "is_pose_bound", l_is_pose_bound, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_ANIM_POSE_COUNT (sizeof k_api_anim_pose / sizeof k_api_anim_pose[0])
 #define K_API_ANIM_POSE_PART  SH_API_PART_ANIM_POSE

@@ -1,6 +1,7 @@
 /* Script access to an entity's sync partners, wounds and articulated figure. */
 #ifndef SH_SCRIPT_API_BODY_H
 #define SH_SCRIPT_API_BODY_H
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,12 +19,13 @@ void sh_script_body_af_started(void *figure);
 
 /* Register the body methods. */
 void sh_script_api_body_register(void);
+/* The handle sweeper has one slot per domain. */
+void sh_script_body_set_model_cleanup(void (*fn)(uint32_t));
 
 /* 1 when the entity has a gore component the game's types describe. */
 int sh_script_body_has_gore(void *ent);
 
 #ifndef SH_SCRIPT_PURE
-#include <stdint.h>
 /* Resolve the engine call, register, and let wound_hides take a gore entity. */
 int sh_script_api_body_install(const uint8_t *module_base);
 #endif
