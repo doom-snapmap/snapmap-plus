@@ -1,5 +1,11 @@
 {
-  "doc": "The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.",
+  "doc": "Entity queries, transforms, physics, interaction and lifetime notifications.",
+  "namespaces": [
+    {
+      "name": "entity", "global": true, "call": ".", "lua": "EntityApi", "readonly": "entity is a read-only module table",
+      "doc": "Find entities in the current map and spawn new instances."
+    }
+  ],
   "api": [
     {
       "name": "show_text", "form": "global", "c": "l_show_text",
@@ -18,18 +24,26 @@
       "doc": "Shows a line of text in one of three places on a player's screen, optionally for a number of seconds."
     },
     {
-      "name": "spawn", "form": "global", "c": "l_spawn",
+      "name": "entity.spawn", "form": "field", "c": "l_spawn",
       "args": [
         { "name": "definition", "type": "string", "doc": "The name of one of this mod's entity definitions, or a game definition written native(name)." },
         { "name": "position", "type": "vec3", "doc": "Where to spawn it." },
-        { "name": "yaw", "type": "number", "optional": true, "doc": "Facing in degrees; 0 by default." }
+        { "name": "yaw_or_opts", "type": "number|table", "optional": true, "doc": "Facing in degrees or the options table." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "entity|nil", "doc": "The new entity, or nil when the game could not spawn it" }
       ],
+      "opts": [
+        { "name": "yaw", "type": "number", "doc": "Overrides positional yaw, in degrees." },
+        { "name": "angles", "type": "vec3", "doc": "Full pitch, yaw and roll in degrees, overriding yaw." },
+        { "name": "scale", "type": "number|vec3", "doc": "Positive uniform scale or scale on each model axis." },
+        { "name": "args", "type": "table", "doc": "Writable inline edit properties by reflected path, with boolean, numeric or enum values. Invalid edits reject the whole spawn." }
+      ],
       "realm": "server", "teardown": "entity",
-      "covers": ["entity.classes.actor", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.snapmap", "entity.classes.sound", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_point", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_spot", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
-      "doc": "Spawns an entity from a definition at a position and facing, and returns it."
+      "covers": ["entity.idGameLocal.SpawnEdit", "entity.classes.actor", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.snapmap", "entity.classes.sound", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_point", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_spot", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.x=p.x+96; d=e:definition(); b=assert(entity.spawn(native(d),p,{angles={0,37,0},scale=1,args={usableState=0}})); ", "expect": "(function() local ok=b:definition()==d and b:get(\"usableState\")==\"USABLE_NOT_USABLE\" and b:distance(p)<16 and math.abs(b:yaw()-37)<2; b:remove(); return ok end)()", "frames": 3 },
+      "doc": "Creates an instance owned by the calling mod and applies its edits before spawn callbacks run."
     },
     {
       "name": "players", "form": "global", "c": "l_players",
@@ -59,6 +73,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot042_GetRenderOriginAndAxis", "entity.idEntity.slot104_GetOrigin", "entity.idEntity.slot110_GetPhysicsOrigin", "entity.idEntity.slot225_GetEyePosition", "entity.idEntity.slot227_GetAimPoint", "physics.idPhysics.GetOrigin"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:position()", "expect": "v.x and e:distance(v)<2", "frames": 3 },
       "doc": "Returns the entity's position in game units."
     },
     {
@@ -66,9 +81,12 @@
       "args": [
         { "name": "position", "type": "vec3", "doc": "The new position in game units." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot103_SetOrigin", "entity.idEntity.slot120_ActivatePhysics", "physics.idPhysics.SetOrigin", "physics.idPhysics.Translate", "snapmap.system.player_state"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.x=p.x+48; ok=e:set_position(p)", "expect": "ok and e:distance(p)<8", "frames": 3 },
       "doc": "Moves the entity to a position, keeping its facing."
     },
     {
@@ -79,6 +97,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot109_GetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:yaw()", "expect": "math.abs(e:yaw()-v)<0.1", "frames": 3 },
       "doc": "Returns the direction the entity faces, in degrees around the vertical axis."
     },
     {
@@ -86,9 +105,12 @@
       "args": [
         { "name": "yaw", "type": "number", "doc": "The new facing in degrees." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot107_SetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); ok=e:set_yaw(64)", "expect": "ok and math.abs(e:yaw()-64)<1", "frames": 3 },
       "doc": "Turns the entity to face a direction in degrees around the vertical axis, keeping its position."
     },
     {
@@ -102,7 +124,8 @@
         { "type": "boolean", "doc": "true when the entity was turned" }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["ai.idAI2.slot284_UpdateOrientation"],
+      "covers": ["entity.idEntity.slot107_SetAxis", "ai.idAI2.slot284_UpdateOrientation"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.y=p.y+128; ok=e:face_body(p,1,0)", "expect": "ok and e:axis().forward.y>0.98", "frames": 3 },
       "doc": "Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around."
     },
     {
@@ -113,6 +136,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot042_GetRenderOriginAndAxis", "entity.idEntity.slot109_GetAxis", "entity.idEntity.slot230_GetRenderAxisConst", "entity.idEntity.slot231_GetRenderAxis", "physics.idPhysics.GetAxis"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:axis()", "expect": "math.abs(v.up.z)>0.95 and math.abs(e:axis().up.z)>0.95", "frames": 3 },
       "doc": "Returns the entity's orientation as its forward, left and up direction vectors."
     },
     {
@@ -122,7 +146,8 @@
         { "type": "vec3|nil", "doc": "game units per second; nil when it cannot be read" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["physics.idPhysics.GetLinearVelocity"],
+      "covers": ["entity.classes.base", "physics.idPhysics.GetLinearVelocity"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:velocity()", "expect": "math.abs(v.z)<2 and math.abs(e:velocity().z)<2", "frames": 3 },
       "doc": "Returns the entity's velocity."
     },
     {
@@ -130,9 +155,12 @@
       "args": [
         { "name": "velocity", "type": "vec3", "doc": "The new velocity in game units per second." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.SetLinearVelocity"],
+      "covers": ["entity.classes.base", "physics.idPhysics.SetLinearVelocity"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); ok=e:set_velocity({0,0,350})", "expect": "ok and e:position().z>p.z and e:velocity().z>0", "frames": 3 },
       "doc": "Sets the entity's velocity."
     },
     {
@@ -142,7 +170,8 @@
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.idAI2.slot149_GetHealthComponent", "ai.idAI2.slot150_GetHealthComponentConst", "player.idPlayer.getPlayerHealth", "player.idPlayer.fields_write"],
+      "covers": ["entity.classes.actor", "ai.idAI2.slot149_GetHealthComponent", "ai.idAI2.slot150_GetHealthComponentConst", "player.idPlayer.getPlayerHealth", "player.idPlayer.fields_write"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); v=e:health()", "expect": "v>0 and e:health()<=e:max_health()", "frames": 3 },
       "doc": "Returns the entity's current health."
     },
     {
@@ -152,7 +181,8 @@
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.getPlayerMaxHealth", "player.idPlayer.fields_write"],
+      "covers": ["entity.classes.actor", "ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.getPlayerMaxHealth", "player.idPlayer.fields_write"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); v=e:max_health()", "expect": "v>0 and e:max_health()==v", "frames": 3 },
       "doc": "Returns the maximum health of a player or demon."
     },
     {
@@ -160,9 +190,12 @@
       "args": [
         { "name": "health", "type": "number", "doc": "The new health, 0 or more." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
-      "covers": ["ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.fields_write", "snapmap.system.player_state", "weapon.idDamageableEntity.SetHealth"],
+      "covers": ["entity.classes.actor", "ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.fields_write", "snapmap.system.player_state", "weapon.idDamageableEntity.SetHealth"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); h=e:health()-1; ok=e:set_health(h)", "expect": "ok and math.abs(e:health()-h)<.01", "frames": 3 },
       "doc": "Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill."
     },
     {
@@ -172,7 +205,8 @@
         { "type": "boolean", "doc": "false when the entity is gone or its health is 0 or less" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.idAI2.slot217_IsAlive", "ai.idAI2.slot218_IsDead", "player.idPlayer.IsDead"],
+      "covers": ["entity.classes.actor", "ai.idAI2.slot217_IsAlive", "ai.idAI2.slot218_IsDead", "player.idPlayer.IsDead"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); v=e:alive()", "expect": "v and e:alive()", "frames": 3 },
       "doc": "Tells whether the entity still exists and, for a demon or player, has health left."
     },
     {
@@ -183,6 +217,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot002_GetEntityDef"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:definition()", "expect": "#v>0 and e:definition()==v", "frames": 3 },
       "doc": "Returns the name of the entity definition the entity was made from, as a script writes it."
     },
     {
@@ -195,6 +230,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot104_GetOrigin"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:distance(e:position())", "expect": "v<0.01 and e:distance(e)<0.01", "frames": 3 },
       "doc": "Returns the straight-line distance from the entity to a position or another entity."
     },
     {
@@ -205,27 +241,33 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.handles.player_kind"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:is_player()", "expect": "v==false and players()[1]:is_player()", "frames": 3 },
       "doc": "Tells whether the entity is a player."
     },
     {
       "name": "remove", "form": "method", "on": "entity", "c": "l_remove",
       "args": [],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot011_Remove", "entity.idEntity.slot271_RemoveSelf", "ai.idAI2.slot001_~idAI2", "render.idRenderWorldLocal.FreeRenderModelAtIndex"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.x=p.x+96; d=e:definition(); b=assert(entity.spawn(native(d),p,{angles={0,37,0},scale=1,args={usableState=0}})); ok=b:remove()", "expect": "ok and b:position()==nil and not b:remove()", "frames": 6 },
       "doc": "Removes the entity from the map."
     },
     {
       "name": "view_angle_to", "form": "method", "on": "entity", "c": "l_view_angle_to",
       "args": [
         { "name": "target", "type": "vec3|entity", "doc": "A position or an entity." },
-        { "name": "from_eye", "type": "boolean", "optional": true, "doc": "For a player, measure from the eye instead of the body's position." }
+        { "name": "from_eye", "type": "boolean", "optional": true, "doc": "For a player, measure from the eye instead of the body's position." },
+        { "name": "include_weapon_kick", "type": "boolean", "optional": true, "doc": "Include player weapon kick in the view direction." }
       ],
       "returns": [
         { "type": "number|nil", "doc": "degrees from 0 to 180; nil when it cannot be worked out" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.view_angle"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=players()[1]:view_angle_to(e,true)", "expect": "v>=0 and v<=180 and players()[1]:view_angle_to(e)>=0", "frames": 3 },
       "doc": "Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target."
     },
     {
@@ -234,9 +276,12 @@
         { "name": "node", "type": "string", "doc": "An animWeb node, \"subweb/state\" or the state alone in the demon's current subweb." },
         { "name": "via", "type": "string", "optional": true, "doc": "A node to pass through on the way." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot081_GetAnimator", "entity.idEntity.slot091_GetAnimWeb", "entity.idEntity.slot092_GetAnimWeb", "entity.idEntity.slot220_GetAnimWebController", "entity.idEntity.slot221_GetAnimWebController", "ai.idAI2.event.ssaction_ChangeAnimState", "ai.idAI2.event.ssaction_ChangeAnimStateVia"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); node=assert(e:current_animation()); v=e:animation_state(node)", "expect": "v and e:current_animation()==node", "frames": 3 },
       "doc": "Asks the entity to change to an animWeb animation node, optionally passing through another node first."
     },
     {
@@ -245,9 +290,12 @@
         { "name": "node", "type": "string", "doc": "An animWeb node, \"subweb/state\" or the state alone in the demon's current subweb." },
         { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; 0 by default." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "true for a live entity when the request was accepted, false when gone or unavailable" }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot081_GetAnimator", "ai.idAI2.event.ssaction_ForceAnimState"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); node=assert(e:current_animation()); v=e:force_animation(node,0.03)", "expect": "v and e:current_animation()==node", "frames": 3 },
       "doc": "Forces the entity into an animWeb animation node, blending over a number of seconds."
     },
     {
@@ -257,7 +305,8 @@
         { "type": "boolean|nil", "doc": "nil when the entity is gone or the game cannot answer" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["anim.idAnimatedEntity.animation_snapshot"],
+      "covers": ["entity.idEntity.slot081_GetAnimator", "anim.idAnimatedEntity.animation_snapshot"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); node=assert(e:current_animation()); v=e:animation_finished()", "expect": "type(v)=='boolean' and type(e:animation_finished())=='boolean'", "frames": 3 },
       "doc": "Tells whether the animation last requested with animation_state or force_animation has finished."
     },
     {
@@ -268,6 +317,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot082_GetAnimator", "anim.idAnimatedEntity.animation_snapshot"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); node=assert(e:current_animation()); v=e:current_animation()", "expect": "type(v)=='string' and #v>0 and e:current_animation()~=nil", "frames": 3 },
       "doc": "Returns the animWeb node a demon is currently playing, or nil for any other entity."
     },
     {
@@ -279,7 +329,8 @@
         { "type": "boolean|nil", "doc": "true when that event has happened for the requested animation" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["anim.idAnimatedEntity.animation_snapshot", "anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify"],
+      "covers": ["entity.idEntity.slot081_GetAnimator", "anim.idAnimatedEntity.animation_snapshot", "anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); node=assert(e:current_animation()); v=e:animation_event('FINISHED')", "expect": "type(v)=='boolean' and type(e:animation_event('FINISHED'))=='boolean'", "frames": 3 },
       "doc": "Tells whether a stage of a demon's requested animation has been reached; nil for any other entity."
     },
     {
@@ -295,6 +346,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot035_SetColor", "render.idRenderModel.SetParmVec4"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); ok=e:tint(.2,.6,1,.02)", "expect": "ok and e:position()~=nil", "frames": 5 },
       "doc": "Tints the entity's colour, fading over a number of seconds."
     },
     {
@@ -311,17 +363,277 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot266_UpdateOutline", "entity.idEntity.slot267_GetOutlineRecord", "entity.idEntity.slot268_GetOutlineRecord", "render.idRenderModel.SetParmVec4"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); ok=e:glow(.2,.6,1,.02)", "expect": "ok and e:position()~=nil", "frames": 5 },
       "doc": "Makes the entity glow in a colour, fading over a number of seconds."
     },
     {
-      "name": "entities", "form": "global", "c": "l_entities",
-      "args": [],
+      "name": "entity.all", "form": "field", "c": "l_entities",
+      "args": [
+        { "name": "filter_or_opts", "type": "string|table", "optional": true, "doc": "An engine class or handle kind, or { class = name, def = exactDefinition, tag = modelTagOrJoint }." }
+      ],
       "returns": [
         { "type": "entity[]", "doc": "every entity of the map, players first" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["ai.typeinfo.reflected_types", "ai.typeinfo.reflected_types.shared", "snapmap.idGameChallenge_Coop.HaltSnapLogic", "snapmap.system.iterators", "snapmap.system.modules", "snapmap.palette.toybox", "snapmap.palette.hidden"],
-      "doc": "Returns every entity in the map."
+      "covers": ["entity.classes.base", "ai.typeinfo.reflected_types", "ai.typeinfo.reflected_types.shared", "snapmap.idGameChallenge_Coop.HaltSnapLogic", "snapmap.system.iterators", "snapmap.system.modules", "snapmap.palette.toybox", "snapmap.palette.hidden"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); d=e:definition(); a=entity.all({class='idProp',def=d})", "expect": "a[1]==e and entity.all('idProp')[1]==e and #entity.all({class='idProp',def='missing_probe_def'})==0", "frames": 3 },
+      "doc": "Lists live map entities in slot order, including subclasses and matching all supplied filters."
+    },
+    {
+      "name": "responds_to", "form": "method", "on": "entity", "c": "l_responds_to",
+      "args": [
+        { "name": "event_name", "type": "string" },
+        { "name": "base_only", "type": "boolean", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.slot005_RespondsTo", "entity.idEntity.slot006_RespondsTo"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:responds_to('remove')", "expect": "v and not e:responds_to('__missing_event__')", "frames": 3 },
+      "doc": "Tests whether the entity handles a named event, optionally using the base event predicate."
+    },
+    {
+      "name": "team", "form": "method", "on": "entity", "c": "l_team",
+      "args": [],
+      "returns": [
+        { "type": "enum:gameTeam_t|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.slot046_GetTeam"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); v=e:team()", "expect": "type(v)=='string' and v==e:team()", "frames": 3 },
+      "doc": "Returns the team member name, or nil for a gone handle or unknown team."
+    },
+    {
+      "name": "set_team", "form": "method", "on": "entity", "c": "l_set_team",
+      "args": [
+        { "name": "team", "type": "enum:gameTeam_t" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot045_SetTeam"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); t=e:team()=='TEAM_TWO' and 'TEAM_ONE' or 'TEAM_TWO'; ok=e:set_team(t)", "expect": "ok and e:team()==t", "frames": 3 },
+      "doc": "Changes team through the game so it can issue the team change notice."
+    },
+    {
+      "name": "is_enabled", "form": "method", "on": "trigger", "c": "l_is_enabled",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.classes.trigger_volume", "physics.idPhysics.GetContents"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('trigger')[1],'fixture needs an idTrigger'); v=e:is_enabled()", "expect": "type(v)=='boolean' and e:is_enabled()==v", "frames": 3 },
+      "doc": "Tests whether this trigger is currently enabled."
+    },
+    {
+      "name": "set_enabled", "form": "method", "on": "trigger", "c": "l_set_enabled",
+      "args": [
+        { "name": "enabled", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.classes.trigger_volume", "physics.idPhysics.SetContents"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('trigger')[1],'fixture needs an idTrigger'); v=e:is_enabled(); ok=e:set_enabled(not v)", "expect": "(function() local changed=e:is_enabled()~=v; e:set_enabled(v); return ok and changed end)()", "frames": 3 },
+      "doc": "Sends the enable or disable event to the trigger."
+    },
+    {
+      "name": "add_force", "form": "method", "on": "entity", "c": "l_add_force",
+      "args": [
+        { "name": "force", "type": "vec3" },
+        { "name": "point", "type": "vec3", "optional": true },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "body", "type": "integer", "doc": "Physics body index, default zero." },
+        { "name": "source", "type": "entity", "doc": "Entity exerting the force, omitted for the world." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot117_AddForce"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); e:wake_physics(); ok=e:add_force({0,0,900000},p,{body=0})", "expect": "ok and e:position().z>p.z", "frames": 3 },
+      "doc": "Applies a world-space force at the given point or at the entity origin."
+    },
+    {
+      "name": "wake_physics", "form": "method", "on": "entity", "c": "l_wake_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot120_ActivatePhysics"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.z=p.z+80; e:set_position(p); e:sleep_physics(); ok=e:wake_physics()", "expect": "ok and e:position().z<p.z", "frames": 6 },
+      "doc": "Wakes the physics object."
+    },
+    {
+      "name": "sleep_physics", "form": "method", "on": "entity", "c": "l_sleep_physics",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot121_PutPhysicsToRest"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); e:set_velocity({0,0,70}); ok=e:sleep_physics()", "expect": "ok and math.abs(e:velocity().z)<2", "frames": 3 },
+      "doc": "Puts the physics object to rest."
+    },
+    {
+      "name": "is_usable", "form": "method", "on": "entity", "c": "l_is_usable",
+      "args": [
+        { "name": "by", "type": "entity", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot180_GetInteractionType", "entity.idEntity.slot181_CanBeUsedBy", "entity.idEntity.slot183_IsPlayerUsable"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=players()[1]; v=e:is_usable(p)", "expect": "type(v)=='boolean' and e:is_usable(p)==v", "frames": 3 },
+      "doc": "Checks interaction eligibility with an origin-to-origin focus trace, including the native player restriction, defaulting to the local player."
+    },
+    {
+      "name": "use", "form": "method", "on": "entity", "c": "l_use",
+      "args": [
+        { "name": "activator_or_opts", "type": "entity|table", "optional": true },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "activator", "type": "entity", "doc": "Who is using the entity, default the local player." },
+        { "name": "mode", "type": "string", "doc": "Omit for direct use, default for the default action, try to check eligibility first, or purchase for a station." },
+        { "name": "secondary", "type": "boolean", "doc": "Use the secondary purchase menu." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.idEntity.slot188_Use", "entity.idEntity.slot189_UseDefault", "entity.idEntity.slot201_TryUse", "entity.idEntity.slot202_TryPurchaseUse"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:use({mode='try',activator=players()[1]})", "expect": "v==false and not e:is_usable(players()[1])", "frames": 3 },
+      "doc": "Uses the entity directly or requests a specific interaction and returns its result."
+    },
+    {
+      "name": "touch", "form": "hook", "bus": "none", "c": "l_on_touch",
+      "args": [
+        { "name": "key", "type": "string|entity" },
+        { "name": "fn", "type": "function|nil" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" },
+          { "name": "other", "type": "entity|nil" },
+          { "name": "clip", "type": "integer" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.on_touch"],
+      "probe": { "fixture": "room_entities", "lua": "v=assert(entity.all('idVolume_Gravity')[1]); e=assert(entity.all('idSnapDroppable')[1]); seen=0; on.touch(v,function(s,o,i) if s==v and o==e and type(i)=='number' then seen=seen+1 end end); p=v:position(); p.z=p.z+450; e:set_position(p); e:set_velocity({0,0,-500})", "expect": "seen>0", "frames": 120 },
+      "doc": "Observes touch through on.event, sharing its keys and filters and ignoring all callback returns."
+    },
+    {
+      "name": "untouch", "form": "hook", "bus": "none", "c": "l_on_untouch",
+      "args": [
+        { "name": "key", "type": "string|entity" },
+        { "name": "fn", "type": "function|nil" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" },
+          { "name": "other", "type": "entity|nil" },
+          { "name": "clip", "type": "integer" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.on_untouch"],
+      "probe": { "fixture": "room_entities", "lua": "v=assert(entity.all('idVolume_Gravity')[1]); e=assert(entity.all('idSnapDroppable')[1]); seen=0; on.untouch(v,function(s,o,i) if s==v and o==e and type(i)=='number' then seen=seen+1 end end); p=v:position(); p.z=p.z+450; e:set_position(p); e:set_velocity({0,0,-500})", "expect": "seen>0", "frames": 120 },
+      "doc": "Observes untouch through on.event, sharing its keys and filters and ignoring all callback returns."
+    },
+    {
+      "name": "start_touch", "form": "hook", "bus": "none", "c": "l_on_start_touch",
+      "args": [
+        { "name": "key", "type": "string|entity" },
+        { "name": "fn", "type": "function|nil" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" },
+          { "name": "other", "type": "entity|nil" },
+          { "name": "clip", "type": "integer" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.on_start_touch"],
+      "probe": { "fixture": "room_entities", "lua": "v=assert(entity.all('idVolume_Gravity')[1]); e=assert(entity.all('idSnapDroppable')[1]); seen=0; on.start_touch(v,function(s,o,i) if s==v and o==e and type(i)=='number' then seen=seen+1 end end); p=v:position(); p.z=p.z+450; e:set_position(p); e:set_velocity({0,0,-500})", "expect": "seen>0", "frames": 120 },
+      "doc": "Observes start touch through on.event, sharing its keys and filters and ignoring all callback returns."
+    },
+    {
+      "name": "activate", "form": "hook", "bus": "none", "c": "l_on_activate",
+      "args": [
+        { "name": "key", "type": "string|entity" },
+        { "name": "fn", "type": "function|nil" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" },
+          { "name": "activator", "type": "entity|nil" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.on_activate"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=players()[1]; seen=false; on.activate(e,function(s,o) seen=s==e and o==p end); e:run_event('activate',p)", "expect": "seen", "frames": 3 },
+      "doc": "Observes activate through on.event, sharing its keys and filters and ignoring all callback returns."
+    },
+    {
+      "name": "entity_created", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idClass.CallSpawn.hook"],
+      "probe": { "fixture": "room_entities", "lua": "seen={}; on.entity_created('check',function(e) seen[e]=(seen[e] or 0)+1 end,{class='idProp'}) ; e=assert(entity.all('idProp')[1]); p=e:position(); p.x=p.x+96; d=e:definition(); b=assert(entity.spawn(native(d),p,{angles={0,37,0},scale=1,args={usableState=0}})); ", "expect": "seen[b]==1 and b:remove()", "frames": 6 },
+      "doc": "Observes completed spawns and replays existing map entities at the first tick."
+    },
+    {
+      "name": "entity_removed", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "subject", "type": "entity" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.removed.hook"],
+      "probe": { "fixture": "room_entities", "lua": "seen={}; on.entity_removed('check',function(e) seen[e]=(seen[e] or 0)+1 end,{class='idProp'}) ; e=assert(entity.all('idProp')[1]); p=e:position(); p.x=p.x+96; d=e:definition(); b=assert(entity.spawn(native(d),p,{angles={0,37,0},scale=1,args={usableState=0}})); b:remove()", "expect": "seen[b]==1 and b:position()==nil", "frames": 6 },
+      "doc": "Observes a live entity before destruction or return to its pool."
     }
   ]
 }

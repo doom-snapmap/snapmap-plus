@@ -1,30 +1,6 @@
-/* script_api_entity.c -- the entity and animation calls of mod scripts
- * (API version 1): spawn, players, and the entity methods
- *   e:position() e:set_position(v) e:yaw() e:set_yaw(deg) e:axis() e:velocity()
- *   e:set_velocity(v) e:health() e:set_health(n) e:alive() e:definition()
- *   e:distance(other) e:is_player() e:remove() e:view_angle_to(other, [use_view_pos])
- *   e:animation_state(node, [via]) e:force_animation(node, [blend]) e:animation_finished()
- *   e:current_animation() e:animation_event(name) e:tint(r, g, b, [seconds]) e:glow(r, g, b, [seconds])
- * Reads work on any entity; a call that changes an entity works only on the mod's own (placed from its entityDefs
- * or spawned by its scripts), except that any mod may heal a player. A removed entity answers nil (alive and
- * is_player answer false). Every refusal is one plain sentence at the calling script line, raised before the
- * engine is touched.
- *
- * Engine paths (script_api_common.h has the build 13954591 facts):
- *   position, axis    physics +0x808, vtable +0x80 / +0x88; set: SetOrigin +0x338, SetAxis +0x358, UpdateVisuals +0x3C0
- *   velocity          getLinearVelocity / setLinearVelocity events
- *   health            idAI2: its idAIHealth (heal through Heal, lower by the field, never to 0: death comes from
- *                     damage); idPlayer: getPlayerHealth / getPlayerMaxHealth / increaseHealth events
- *   remove            the engine's remove event, queued
- *   animation         idAI2: ssaction_ChangeAnimState(Via) / ssaction_ForceAnimState (they act while the AI is
- *                     parked in its script state; the stock events 326..331 have no idAI2 case); other entities:
- *                     changeAnimState(Via) / forceAnimState / animState_IsFinished
- *   current_animation the idAI2 animWeb's current node; animation_event and animation_finished observe it every
- *                     frame against the last request (script_api_common.c)
- *   view angle        idPlayer: getViewAngles and getViewPos; other entities: the axis forward
- *   tint, glow        the lerpRenderParmFrom event on the parms color, bloomcolor and highlightcolor, found as
- *                     renderParm decls by name (script_api_tint.h)
- *   spawn             idGameLocal +0x448 create, the pose, +0x458 finish, as idTarget_Spawn does */
+/* Entity queries and actions for mod scripts. Server-side calls affect the
+ * current map. Spawn names and edited values are resolved before creation.
+ * SetOrigin and SetAxis wake the physics object through ActivatePhysics. */
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -35,6 +11,7 @@
 #include "../../script_hooks.h"
 #include "../ai/script_api_ai.h"   /* a demon's animation goes through its park (sh_script_ai_anim) */
 #include "script_api_tint.h"
+#include "script_api_entity_ops.h"
 
 #define PLAYER_SLOTS       64      /* players take the first entity numbers */
 #define PI                 3.14159265358979323846
@@ -63,6 +40,12 @@ static int axis_of(void *ent, float out[9])
     return ent && e && e->axis && e->axis(ent, out);
 }
 
+static int answer(lua_State *L, int yes)
+{
+    lua_pushboolean(L, yes);
+    return 1;
+}
+
 static int l_pos(lua_State *L)
 {
     float v[3];
@@ -79,8 +62,7 @@ static int l_set_pos(lua_State *L)
     void *ent;
     sh_script_api_check_vec(L, 2, "set_position", "the new position", v);
     ent = sh_script_api_entity(L, 1, "set_position", NULL);
-    if (ent && e && e->place) e->place(ent, v, NULL);
-    return 0;
+    return answer(L, ent && e && e->place && e->place(ent, v, NULL));
 }
 
 static double yaw_of_axis(const float ax[9])
@@ -104,14 +86,13 @@ static int l_set_yaw(lua_State *L)
     float ax[9];
     double r;
     void *ent = sh_script_api_entity(L, 1, "set_yaw", NULL);
-    if (!ent || !e || !e->place) return 0;
+    if (!ent || !e || !e->place) return answer(L, 0);
     deg = fmod(deg, 360.0);
     r = deg * (PI / 180.0);
     ax[0] = (float)cos(r);  ax[1] = (float)sin(r); ax[2] = 0;
     ax[3] = -(float)sin(r); ax[4] = (float)cos(r); ax[5] = 0;
     ax[6] = 0;              ax[7] = 0;             ax[8] = 1;
-    e->place(ent, NULL, ax);
-    return 0;
+    return answer(L, e->place(ent, NULL, ax));
 }
 
 static int l_axis(lua_State *L)
@@ -195,14 +176,13 @@ static int l_set_velocity(lua_State *L)
     void *ent;
     sh_script_api_check_vec(L, 2, "set_velocity", "the new velocity", v);
     ent = sh_script_api_entity(L, 1, "set_velocity", NULL);
-    if (!ent) return 0;
+    if (!ent) return answer(L, 0);
     if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER &&
         sh_script_api_player_set_velocity(ent, v)) {
-        return 0;
+        return answer(L, 1);
     }
     a = sh_script_earg_vec(v);
-    sh_script_api_event(ent, "setLinearVelocity", &a, 1, NULL);
-    return 0;
+    return answer(L, sh_script_api_event(ent, "setLinearVelocity", &a, 1, NULL));
 }
 
 static int l_distance(lua_State *L)
@@ -261,27 +241,26 @@ static int l_set_health(lua_State *L)
     float cur, max;
     int kind;
     if (n < 0) sh_script_refuse(L, "\"set_health\" needs a health of 0 or more, got %g", n);
-    if (!ent) return 0;
+    if (!ent) return answer(L, 0);
     kind = sh_script_api_kind(ent);
     if (kind == SH_SCRIPT_KIND_PLAYER) {
         sh_script_earg a;
-        if (!health_of(ent, &cur, &max)) return 0;
+        if (!health_of(ent, &cur, &max)) return answer(L, 0);
         if (n < cur)
             sh_script_refuse(L, "\"set_health\" can only heal a player; hurt players with damage(...) and this "
                                 "mod's damage decl");
         if (n > max) n = max;
-        if (n <= cur) return 0;
+        if (n <= cur) return answer(L, 1);
         a = sh_script_earg_float((float)(n - cur));
-        sh_script_api_event(ent, "increaseHealth", &a, 1, NULL);
-        return 0;
+        return answer(L, sh_script_api_event(ent, "increaseHealth", &a, 1, NULL));
     }
     if (kind != SH_SCRIPT_KIND_AI || !health_of(ent, &cur, &max))
         sh_script_refuse(L, "\"set_health\" was given an entity that has no health");
     if (n < 1)
         sh_script_refuse(L, "\"set_health\" cannot take health to 0; kill with damage(...) so the death plays");
-    if (n > cur) { if (e->ai_heal) e->ai_heal(ent, (float)(n - cur)); }
-    else if (n < cur) { if (e->ai_set_health) e->ai_set_health(ent, (float)n); }
-    return 0;
+    if (n > cur) return answer(L, e->ai_heal && e->ai_heal(ent, (float)(n - cur)));
+    if (n < cur) return answer(L, e->ai_set_health && e->ai_set_health(ent, (float)n));
+    return answer(L, 1);
 }
 
 static int l_alive(lua_State *L)
@@ -328,8 +307,7 @@ static int l_is_player(lua_State *L)
 static int l_remove(lua_State *L)
 {
     void *ent = sh_script_api_entity(L, 1, "remove", NULL);
-    if (ent) sh_script_api_post(ent, "remove", NULL, 0);
-    return 0;
+    return answer(L, ent && sh_script_api_post(ent, "remove", NULL, 0));
 }
 
 static void angles_dir(const float ang[3], float dir[3])
@@ -349,7 +327,7 @@ static int l_view_angle_to(lua_State *L)
     double tx, ty, tz, len, dot;
     if (!have || !ent || !origin_of(ent, origin)) return nil1(L);
     if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) {
-        sh_script_earg a = sh_script_earg_int(0), r;   /* includeWeaponKick = false */
+        sh_script_earg a = sh_script_earg_int(lua_toboolean(L, 4)), r;
         if (!sh_script_api_event(ent, "getViewAngles", &a, 1, &r) || r.type != 'v') return nil1(L);
         angles_dir(r.v, dir);
         if (use_view && sh_script_api_event(ent, "getViewPos", NULL, 0, &r) && r.type == 'v')
@@ -409,7 +387,7 @@ static int l_anim_state(lua_State *L)
     sh_script_handle h = 0;
     void *ent = sh_script_api_entity(L, 1, "animation_state", &h);
     char *dest, *vpath = NULL;
-    if (!ent) return 0;
+    if (!ent) return answer(L, 0);
     dest = anim_path(ent, node);
     if (via) vpath = anim_path(ent, via);
     if (!dest || (via && !vpath)) { free(dest); free(vpath); return luaL_error(L, "not enough memory"); }
@@ -435,7 +413,7 @@ static int l_anim_state(lua_State *L)
     }
     free(dest);
     free(vpath);
-    return 0;
+    return answer(L, 1);
 }
 
 static int l_anim_force(lua_State *L)
@@ -447,10 +425,10 @@ static int l_anim_force(lua_State *L)
     char *dest;
     sh_script_earg a[4];
     int ms;
-    if (sh_script_api_opt_number(L, 3, "force_animation", "the blend time in seconds", &blend) && !(blend >= 0))
-        sh_script_refuse(L, "\"force_animation\" needs a blend time of 0 seconds or more, got %g", blend);
+    if (sh_script_api_opt_number(L, 3, "force_animation", "the blend time in seconds", &blend) && (!(blend >= 0) || blend > 2147483.647))
+        sh_script_refuse(L, "\"force_animation\" needs a non-negative blend time that fits in milliseconds, got %g", blend);
     ent = sh_script_api_entity(L, 1, "force_animation", &h);
-    if (!ent) return 0;
+    if (!ent) return answer(L, 0);
     ms = (int)(blend * 1000.0 + 0.5);
     dest = anim_path(ent, node);
     if (!dest) return luaL_error(L, "not enough memory");
@@ -466,7 +444,7 @@ static int l_anim_force(lua_State *L)
         sh_script_api_post(ent, "forceAnimState", a, 3);
     }
     free(dest);
-    return 0;
+    return answer(L, 1);
 }
 
 static int l_anim_current(lua_State *L)
@@ -544,9 +522,11 @@ static int l_anim_finished(lua_State *L)
     }
 }
 
+#include "script_api_entity_spawn.h"
+
 /* Spawns `def` and records it for the mod; `is_game` when the name is one of the game's (or one the product
  * serves), which the spawn hook does not record by itself. `shown` names it in a refusal. */
-static int spawn_recorded(lua_State *L, const char *def, const char *shown, const float pos[3], double yaw, int is_game)
+static int spawn_recorded(lua_State *L, const char *def, const char *shown, const float pos[3], double yaw, int is_game, spawn_edit *edit)
 {
     const sh_script_engine *e = eng();
     const char *why = NULL;
@@ -554,7 +534,9 @@ static int spawn_recorded(lua_State *L, const char *def, const char *shown, cons
     int mod = -1;
     sh_script_handle h;
     if (!e || !e->spawn) return nil1(L);
-    ent = e->spawn(def, pos, (float)fmod(yaw, 360.0), &why);
+    if (edit && (edit->rotated || edit->scaled || edit->args))
+        ent = spawn_edited(L, def, pos, edit, &why);
+    else ent = e->spawn(def, pos, (float)fmod(yaw, 360.0), &why);
     if (!ent) {
         if (why) sh_script_refuse(L, "\"spawn\" could not spawn \"%s\": %s", shown, why);
         return nil1(L);
@@ -563,7 +545,7 @@ static int spawn_recorded(lua_State *L, const char *def, const char *shown, cons
     if (is_game && e->spawn_id && (!h || mod != sh_script_hooks_mod_find(sh_script_salt(L)))) {
         /* one of the game's own entityDefs: the script that spawned it owns it */
         mod = sh_script_hooks_mod_find(sh_script_salt(L));
-        h = mod >= 0 ? sh_script_handles_add_named(mod, e->spawn_id(ent), def, NULL) : 0;
+        h = mod >= 0 ? sh_script_handles_claim(mod, e->spawn_id(ent), def, NULL) : 0;
     }
     if (!h || mod != sh_script_hooks_mod_find(sh_script_salt(L))) {
         /* the spawn hook could not record it for this mod (no memory) */
@@ -576,7 +558,7 @@ static int spawn_recorded(lua_State *L, const char *def, const char *shown, cons
 
 int sh_script_api_spawn_def(lua_State *L, const char *def, const float pos[3], double yaw)
 {
-    return spawn_recorded(L, def, def, pos, yaw, 1);
+    return spawn_recorded(L, def, def, pos, yaw, 1, NULL);
 }
 
 static int l_spawn(lua_State *L)
@@ -587,9 +569,16 @@ static int l_spawn(lua_State *L)
     int is_game = 0;
     def = sh_script_check_name(L, 1, "spawn", 1, &is_game);
     sh_script_api_check_vec(L, 2, "spawn", "where to spawn", pos);
-    sh_script_api_opt_number(L, 3, "spawn", "the facing in degrees", &yaw);
+    spawn_edit edit = { 0 };
+    if (lua_istable(L, 3)) {
+        if (!lua_isnoneornil(L, 4)) return sh_script_refuse(L, "entity.spawn takes only one options table");
+        read_spawn_edit(L, 3, &edit, &yaw);
+    } else {
+        sh_script_api_opt_number(L, 3, "spawn", "the facing in degrees", &yaw);
+        if (!lua_isnoneornil(L, 4)) read_spawn_edit(L, 4, &edit, &yaw);
+    }
     sh_script_api_check_room(L, "spawn");
-    return spawn_recorded(L, def, lua_tostring(L, 1), pos, yaw, is_game);
+    return spawn_recorded(L, def, lua_tostring(L, 1), pos, yaw, is_game, &edit);
 }
 
 static int l_players(lua_State *L)
@@ -1029,12 +1018,213 @@ static int l_clear_environment(lua_State *L)
 static int l_tint(lua_State *L) { return tint_call(L, "tint", 0); }
 static int l_glow(lua_State *L) { return tint_call(L, "glow", 1); }
 
+static int l_responds_to(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "responds_to", NULL);
+    const char *name = sh_script_api_check_text(L, 2, "responds_to", "the event", SH_SCRIPT_TEXT_ANY);
+    if (!lua_isnoneornil(L, 3) && !lua_isboolean(L, 3))
+        return sh_script_refuse(L, "responds_to expects a boolean for base_only");
+    return answer(L, ent && entity_responds(ent, name, lua_toboolean(L, 3)));
+}
+
+static int l_team(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "team", NULL);
+    void **vt = entity_table(ent);
+    const char *name = NULL;
+    __try { if (vt && vt[46]) name = entity_team_name(((entity_read_int)vt[46])(ent)); }
+    __except (entity_fault(GetExceptionCode())) { name = NULL; }
+    lua_pushstring(L, name);
+    return 1;
+}
+
+static int l_set_team(lua_State *L)
+{
+    int team = entity_team_arg(L, 2), ok = 0;
+    void *ent = sh_script_api_entity(L, 1, "set_team", NULL);
+    void **vt = entity_table(ent);
+    __try {
+        if (vt && vt[45]) {
+            ((entity_write_int)vt[45])(ent, team);
+            ok = 1;
+        }
+    } __except (entity_fault(GetExceptionCode())) { ok = 0; }
+    return answer(L, ok);
+}
+
+static int l_is_enabled(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "is_enabled", NULL);
+    sh_script_earg result;
+    /* Both idTrigger event handlers change the physics contents. Slot 144
+     * reads exitAfterTeleport instead, which survives enable/disable. */
+    return answer(L, ent && sh_script_api_event(ent, "getContents", NULL, 0, &result) &&
+                     result.type == 'i' && (result.i & 0x4000));
+}
+
+static int l_set_enabled(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "set_enabled", NULL);
+    if (!lua_isboolean(L, 2)) return sh_script_refuse(L, "set_enabled expects a boolean");
+    return answer(L, ent && sh_script_api_event(ent, lua_toboolean(L, 2) ? "enable" : "disable", NULL, 0, NULL));
+}
+
+static int l_add_force(lua_State *L)
+{
+    float force[3], point[3];
+    int ok = 0, body = 0;
+    void *ent = sh_script_api_entity(L, 1, "add_force", NULL), *source = NULL;
+    void **vt = entity_table(ent);
+    sh_script_api_check_vec(L, 2, "add_force", "the force", force);
+    if (!lua_isnoneornil(L, 3)) sh_script_api_check_vec(L, 3, "add_force", "the point", point);
+    else if (!origin_of(ent, point)) return answer(L, 0);
+    if (!lua_isnoneornil(L, 4)) {
+        entity_options(L, 4, "add_force", "body source");
+        if (entity_option(L, 4, "body")) {
+            double index = sh_script_api_check_number(L, -1, "add_force", "body");
+            if (index < 0 || index > INT_MAX || index != floor(index))
+                return sh_script_refuse(L, "add_force expects a non-negative integer body");
+            body = (int)index;
+            lua_pop(L, 1);
+        }
+        if (entity_option(L, 4, "source")) {
+            source = sh_script_api_entity(L, -1, "add_force", NULL);
+            if (!source) return answer(L, 0);
+            lua_pop(L, 1);
+        }
+    }
+    __try {
+        if (vt && vt[117]) {
+            ((entity_force)vt[117])(ent, source, body, point, force);
+            ok = 1;
+        }
+    } __except (entity_fault(GetExceptionCode())) { ok = 0; }
+    return answer(L, ok);
+}
+
+static int physics_action(lua_State *L, const char *name, int slot)
+{
+    void *ent = sh_script_api_entity(L, 1, name, NULL);
+    void **vt = entity_table(ent);
+    int ok = 0;
+    __try {
+        if (vt && vt[slot]) {
+            ((entity_action)vt[slot])(ent);
+            ok = 1;
+        }
+    } __except (entity_fault(GetExceptionCode())) { ok = 0; }
+    return answer(L, ok);
+}
+
+static int l_wake_physics(lua_State *L) { return physics_action(L, "wake_physics", 120); }
+static int l_sleep_physics(lua_State *L) { return physics_action(L, "sleep_physics", 121); }
+
+static int l_is_usable(lua_State *L)
+{
+    int state = 0;
+    void *ent = sh_script_api_entity(L, 1, "is_usable", NULL);
+    void *by = lua_isnoneornil(L, 2) ? sh_script_api_local_player() : sh_script_api_entity(L, 2, "is_usable", NULL);
+    return answer(L, ent && entity_use_check(ent, by, &state));
+}
+
+static int l_use(lua_State *L)
+{
+    int options = lua_istable(L, 2) ? 2 : 3, mode = 188, secondary = 0;
+    void *ent = sh_script_api_entity(L, 1, "use", NULL), *by = NULL;
+    int positional = options != 2 && !lua_isnoneornil(L, 2);
+    if (positional) by = sh_script_api_entity(L, 2, "use", NULL);
+    else by = sh_script_api_local_player();
+    if (options == 2 && !lua_isnoneornil(L, 3)) return sh_script_refuse(L, "use takes only one options table");
+    if (!lua_isnoneornil(L, options)) {
+        entity_options(L, options, "use", "mode activator secondary");
+        if (entity_option(L, options, "mode")) {
+            const char *s = sh_script_api_check_text(L, -1, "use", "mode", SH_SCRIPT_TEXT_ANY);
+            if (!strcmp(s, "default")) mode = 189;
+            else if (!strcmp(s, "try")) mode = 201;
+            else if (!strcmp(s, "purchase")) mode = 202;
+            else return sh_script_refuse(L, "use mode must be default, try or purchase");
+            lua_pop(L, 1);
+        }
+        if (entity_option(L, options, "activator")) {
+            if (positional) return sh_script_refuse(L, "use takes only one activator");
+            by = sh_script_api_entity(L, -1, "use", NULL);
+            lua_pop(L, 1);
+        }
+        if (entity_option(L, options, "secondary")) {
+            if (!lua_isboolean(L, -1) || mode != 202)
+                return sh_script_refuse(L, "use takes secondary as a boolean in purchase mode");
+            secondary = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+    }
+    return answer(L, ent && by && entity_do_use(ent, by, mode, secondary));
+}
+
+/* Use the event bus's observer list so priorities, filters, key replacement,
+ * mod teardown and error isolation match on.event. Drop all verdicts. */
+static int contact_notify(lua_State *L)
+{
+    int clip = lua_toboolean(L, lua_upvalueindex(2));
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushvalue(L, 1);
+    lua_rawgeti(L, 2, 1);
+    if (clip) lua_rawgeti(L, 2, 2);
+    lua_call(L, clip ? 3 : 2, 0);
+    return 0;
+}
+
+static int contact_register(lua_State *L, const char *event, int clip)
+{
+    lua_settop(L, 3);
+    lua_getglobal(L, "on");
+    lua_getfield(L, -1, "event");
+    lua_pushstring(L, event);
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    if (lua_isfunction(L, 2)) {
+        lua_pushboolean(L, clip);
+        lua_pushcclosure(L, contact_notify, 2);
+    }
+    lua_pushvalue(L, 3);
+    lua_call(L, 4, 1);
+    return 1;
+}
+
+static int l_on_touch(lua_State *L) { return contact_register(L, "touch", 1); }
+static int l_on_untouch(lua_State *L) { return contact_register(L, "untouch", 1); }
+static int l_on_start_touch(lua_State *L) { return contact_register(L, "startTouch", 1); }
+static int l_on_activate(lua_State *L) { return contact_register(L, "activate", 0); }
+
+
+#include "script_api_entity_lifetime.h"
+
 static int l_entities(lua_State *L)
 {
     const sh_script_engine *e = sh_script_api_engine();
     int num, n = 0, slots;
+    char own[SH_SCRIPT_SALT_CAP + 8], *name = NULL;
+    size_t prefix = 0, size = 0;
+    const char *cls = NULL, *def = NULL, *tag = NULL;
+    if (lua_istable(L, 1)) {
+        entity_options(L, 1, "entity.all", "class def tag");
+        cls = filter_name(L, "class");
+        def = filter_name(L, "def");
+        tag = filter_name(L, "tag");
+    } else if (!lua_isnoneornil(L, 1)) {
+        cls = sh_script_api_check_text(L, 1, "entity.all", "the class", SH_SCRIPT_TEXT_ANY);
+    }
+    for (int k = 0; cls && k < SH_API_KIND_COUNT; k++)
+        if (!strcmp(SH_API_KINDS[k].name, cls) && SH_API_KINDS[k].engine_class)
+            cls = SH_API_KINDS[k].engine_class;
     lua_newtable(L);
     if (!e || !e->slot_spawn_id || !e->resolve || !e->slots) return 1;
+    if (def) {
+        _snprintf_s(own, sizeof own, _TRUNCATE, "mods/%s/", sh_script_salt(L));
+        prefix = strlen(own);
+        size = strlen(def) + prefix + 256;
+        name = lua_newuserdatauv(L, size, 0);
+        lua_insert(L, -2);
+    }
     slots = e->slots();
     for (num = 0; num < slots; num++) {
         uint32_t id = e->slot_spawn_id(num);
@@ -1042,7 +1232,17 @@ static int l_entities(lua_State *L)
         sh_script_handle h;
         if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
         ent = e->resolve(id);
-        h = ent ? sh_script_api_handle_of(ent) : 0;
+        if (!ent) continue;
+        if (cls && (!e->is_class || e->is_class(ent, cls) != 1)) continue;
+        if (def) {
+            if (!e->def_name || !e->def_name(ent, name, size)) continue;
+            if (_stricmp(name, def) && (_strnicmp(name, own, prefix) || _stricmp(name + prefix, def))) continue;
+        }
+        if (tag) {
+            float at[3], ax[9];
+            if (!e->tag || e->tag(ent, tag, at, ax) != 1) continue;
+        }
+        h = sh_script_api_handle_of(ent);
         if (!h) continue;
         sh_script_push_entity(L, h);
         lua_rawseti(L, -2, (lua_Integer)++n);
@@ -1055,6 +1255,11 @@ static int l_entities(lua_State *L)
 
 void sh_script_api_entity_register(void)
 {
+#ifndef SH_SCRIPT_PURE
+    extern void sh_script_entity_combat_register(void);
+    sh_script_entity_combat_register();
+#endif
+    lifetime_register();
     sh_script_api_add_rows(k_api_entity, K_API_ENTITY_COUNT);
     sh_script_api_add_rows(k_api_render_environment, K_API_RENDER_ENVIRONMENT_COUNT);
 }

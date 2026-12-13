@@ -4,52 +4,81 @@
 
 How to read a call, the handle kinds, realms, teardown classes and how hooks combine are in [the reference](../engine-api.md#engine-api-reference).
 
-## entity/combat
+## entity/actors
 
-Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+Actor health and combat notifications.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
-| `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
+| `act:health_fraction()` | `number\|nil` | server | none | Returns current health divided by maximum health, or nil without a positive maximum. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.before_damage(key, fn(victim, hit) [, opts])` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity. |
 | `on.kill(key, fn(victim, info) [, opts])` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
 
+## entity/combat
+
+Damage from a declaration or an individual hit.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
+| `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
+
 ## entity/entity
 
-The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
+Entity queries, transforms, physics, interaction and lifetime notifications.
+
+`entity`: Find entities in the current map and spawn new instances.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
-| `spawn(definition, position [, yaw])` | `entity\|nil` | server | entity | Spawns an entity from a definition at a position and facing, and returns it. |
+| `entity.spawn(definition, position [, yaw_or_opts [, opts]])` | `entity\|nil` | server | entity | Creates an instance owned by the calling mod and applies its edits before spawn callbacks run. Options: `yaw` (number) Overrides positional yaw, in degrees; `angles` (vec3) Full pitch, yaw and roll in degrees, overriding yaw; `scale` (number\|vec3) Positive uniform scale or scale on each model axis; `args` (table) Writable inline edit properties by reflected path, with boolean, numeric or enum values. Invalid edits reject the whole spawn. |
 | `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
 | `local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
 | `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
-| `e:set_position(position)` |  | server | entity | Moves the entity to a position, keeping its facing. |
+| `e:set_position(position)` | `boolean` | server | entity | Moves the entity to a position, keeping its facing. |
 | `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |
-| `e:set_yaw(yaw)` |  | server | entity | Turns the entity to face a direction in degrees around the vertical axis, keeping its position. |
+| `e:set_yaw(yaw)` | `boolean` | server | entity | Turns the entity to face a direction in degrees around the vertical axis, keeping its position. |
 | `e:face_body(target [, blend [, min_angle]])` | `boolean` | server | entity | Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around. |
 | `e:axis()` | `table\|nil` | server | none | Returns the entity's orientation as its forward, left and up direction vectors. |
 | `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
-| `e:set_velocity(velocity)` |  | server | entity | Sets the entity's velocity. |
+| `e:set_velocity(velocity)` | `boolean` | server | entity | Sets the entity's velocity. |
 | `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
 | `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
-| `e:set_health(health)` |  | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
+| `e:set_health(health)` | `boolean` | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
 | `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |
 | `e:definition()` | `string\|nil` | server | none | Returns the name of the entity definition the entity was made from, as a script writes it. |
 | `e:distance(to)` | `number\|nil` | server | none | Returns the straight-line distance from the entity to a position or another entity. |
 | `e:is_player()` | `boolean` | server | none | Tells whether the entity is a player. |
-| `e:remove()` |  | server | entity | Removes the entity from the map. |
-| `e:view_angle_to(target [, from_eye])` | `number\|nil` | server | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
-| `e:animation_state(node [, via])` |  | server | entity | Asks the entity to change to an animWeb animation node, optionally passing through another node first. |
-| `e:force_animation(node [, blend])` |  | server | entity | Forces the entity into an animWeb animation node, blending over a number of seconds. |
+| `e:remove()` | `boolean` | server | entity | Removes the entity from the map. |
+| `e:view_angle_to(target [, from_eye [, include_weapon_kick]])` | `number\|nil` | server | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
+| `e:animation_state(node [, via])` | `boolean` | server | entity | Asks the entity to change to an animWeb animation node, optionally passing through another node first. |
+| `e:force_animation(node [, blend])` | `boolean` | server | entity | Forces the entity into an animWeb animation node, blending over a number of seconds. |
 | `e:animation_finished()` | `boolean\|nil` | server | none | Tells whether the animation last requested with animation_state or force_animation has finished. |
 | `e:current_animation()` | `string\|nil` | server | none | Returns the animWeb node a demon is currently playing, or nil for any other entity. |
 | `e:animation_event(event)` | `boolean\|nil` | server | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
 | `e:tint(red, green, blue [, seconds])` | `boolean\|nil` | server | entity | Tints the entity's colour, fading over a number of seconds. |
 | `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
-| `entities()` | `entity[]` | server | none | Returns every entity in the map. |
+| `entity.all([filter_or_opts])` | `entity[]` | server | none | Lists live map entities in slot order, including subclasses and matching all supplied filters. |
+| `e:responds_to(event_name [, base_only])` | `boolean` | server | none | Tests whether the entity handles a named event, optionally using the base event predicate. |
+| `e:team()` | `enum:gameTeam_t\|nil` | server | none | Returns the team member name, or nil for a gone handle or unknown team. |
+| `e:set_team(team)` | `boolean` | server | none | Changes team through the game so it can issue the team change notice. |
+| `trig:is_enabled()` | `boolean` | server | none | Tests whether this trigger is currently enabled. |
+| `trig:set_enabled(enabled)` | `boolean` | server | none | Sends the enable or disable event to the trigger. |
+| `e:add_force(force [, point [, opts]])` | `boolean` | server | none | Applies a world-space force at the given point or at the entity origin. Options: `body` (integer) Physics body index, default zero; `source` (entity) Entity exerting the force, omitted for the world. |
+| `e:wake_physics()` | `boolean` | server | none | Wakes the physics object. |
+| `e:sleep_physics()` | `boolean` | server | none | Puts the physics object to rest. |
+| `e:is_usable([by])` | `boolean` | server | none | Checks interaction eligibility with an origin-to-origin focus trace, including the native player restriction, defaulting to the local player. |
+| `e:use([activator_or_opts [, opts]])` | `boolean` | server | none | Uses the entity directly or requests a specific interaction and returns its result. Options: `activator` (entity) Who is using the entity, default the local player; `mode` (string) Omit for direct use, default for the default action, try to check eligibility first, or purchase for a station; `secondary` (boolean) Use the secondary purchase menu. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.touch(key, fn [, opts])` |  | notify | server | Observes touch through on.event, sharing its keys and filters and ignoring all callback returns. |
+| `on.untouch(key, fn [, opts])` |  | notify | server | Observes untouch through on.event, sharing its keys and filters and ignoring all callback returns. |
+| `on.start_touch(key, fn [, opts])` |  | notify | server | Observes start touch through on.event, sharing its keys and filters and ignoring all callback returns. |
+| `on.activate(key, fn [, opts])` |  | notify | server | Observes activate through on.event, sharing its keys and filters and ignoring all callback returns. |
+| `on.entity_created(key, fn(subject) [, opts])` |  | notify | server | Observes completed spawns and replays existing map entities at the first tick. |
+| `on.entity_removed(key, fn(subject) [, opts])` |  | notify | server | Observes a live entity before destruction or return to its pool. |

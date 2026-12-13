@@ -23,6 +23,17 @@
 ---A compiled plan of which joints and cloth each render entity takes, as pose_program makes it.
 ---@class PoseProgram
 
+---The engine enum gameTeam_t: one of its member names.
+---@alias gameTeam_t
+---| "TEAM_INVALID"
+---| "TEAM_ONE"
+---| "TEAM_TWO"
+---| "TEAM_THREE"
+---| "TEAM_FOUR"
+---| "TEAM_NONE"
+---| "TEAM_SPECTATOR"
+---| "TEAM_NUMBER_MAX"
+
 ---Every handle, whatever its kind: each kind with no parent inherits these calls, and so every kind does.
 ---@class Handle
 local Handle = {}

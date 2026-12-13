@@ -196,6 +196,8 @@ typedef enum sh_sig_id {
     SH_SIG_EntityDefCtor,
     SH_SIG_EntityDefDtor,
     SH_SIG_EntityDeshare,
+    SH_SIG_EntityDtorBody,
+    SH_SIG_EntityPoolReturn,
     SH_SIG_EntitySetOpacity,
     SH_SIG_Error6,
     SH_SIG_EvaluateJob,

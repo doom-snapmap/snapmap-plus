@@ -581,7 +581,7 @@ static void test_spawn(void)
 {
     run("api = 1\n"
         "on.map_start(function()\n"
-        "  local c = spawn('props/crate', {x = 7, y = 8, z = 9}, 90)\n"
+        "  local c = entity.spawn('props/crate', {x = 7, y = 8, z = 9}, 90)\n"
         "  print('spawned', c ~= nil, c:position().x, math.floor(c:yaw() + 0.5), c:definition())\n"
         "  c:set_position({x = 1, y = 1, z = 1}); print('own', c:position().x)\n"
         "end)\n"
@@ -592,14 +592,14 @@ static void test_spawn(void)
     frame(16);
     CHECK(has(log_now(), "spawn handler\tprops/crate"));
     /* another mod's content and game content are refused before the engine */
-    refused("api = 1\non.map_start(function()\n  spawn('mods/othermod/x', {0, 0, 0})\nend)\n",
+    refused("api = 1\non.map_start(function()\n  entity.spawn('mods/othermod/x', {0, 0, 0})\nend)\n",
             "3", "\"spawn\" can only use this mod's own content; \"mods/othermod/x\" belongs to another mod");
-    refused("api = 1\non.map_start(function()\n  spawn('props/missing', {0, 0, 0})\nend)\n",
+    refused("api = 1\non.map_start(function()\n  entity.spawn('props/missing', {0, 0, 0})\nend)\n",
             "3", "\"spawn\" could not spawn \"props/missing\": it is not an entityDef of this mod's build");
     /* no count or rate of its own: 200 in one call, 400 alive */
     run("api = 1\n"
         "local n = 0\n"
-        "every(1.5, function() for i = 1, 200 do if spawn('props/crate', {i, 0, 0}) then n = n + 1 end end; print('n', n) end)\n");
+        "every(1.5, function() for i = 1, 200 do if entity.spawn('props/crate', {i, 0, 0}) then n = n + 1 end end; print('n', n) end)\n");
     frame(1600);
     frame(1600);
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -995,7 +995,7 @@ static void test_shared_pose(void)
         "on.spawn('ai/brute',function(self)\n"
         "  local denied,why=self:bind_pose(rig,{ent(1)})\n"
         "  print('foreign',denied,why)\n"
-        "  local child=spawn('props/crate',{7,8,9},90)\n"
+        "  local child=entity.spawn('props/crate',{7,8,9},90)\n"
         "  local ok,why=self:bind_pose(rig,{child})\n"
         "  print('bound',ok,why)\n"
         "  print('same',self:bind_pose(rig,{child}))\n"
@@ -1027,7 +1027,7 @@ static void test_shared_pose(void)
         "local rig=anim.pose_program(nil,n,i,{i,i})\n"
         "on.spawn('ai/brute',function(self)\n"
         "  print('invalid roles',dup,wide)\n"
-        "  print('large',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
+        "  print('large',self:bind_pose(rig,{entity.spawn('props/crate',{1,2,3})}))\n"
         "end)\n");
     CHECK(has(log_now(),"large\tnil\tpose model 2 needs 130 joint events per frame (engine limit 128)"));
     CHECK(has(log_now(),"invalid roles\tfalse\tfalse"));
@@ -1098,7 +1098,7 @@ static void test_shared_pose(void)
     CHECK(snapshot_calls==7 && pose_sets==8 && pose_clears==2);
     pose_room=4;
     run("api = 1\nlocal p=anim.pose_program(nil,{'body','jaw'},{1,2},{{1,2},{1,2}})\n"
-        "on.spawn('ai/brute',function(self) print('both',self:bind_pose(p,{spawn('props/crate',{0,0,0})})) end)\n");
+        "on.spawn('ai/brute',function(self) print('both',self:bind_pose(p,{entity.spawn('props/crate',{0,0,0})})) end)\n");
     CHECK(has(log_now(),"both\ttrue"));
     snapshot_calls=pose_sets=0;
     frame(16);
@@ -1117,7 +1117,7 @@ static void test_shared_pose(void)
         "local n,i={},{}; for j=1,137 do n[j]='j'..j; i[j]=j end\n"
         "local rig=anim.pose_program(nil,n,i,{i,i})\n"
         "on.spawn('ai/brute',function(self)\n"
-        "  print('native137',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
+        "  print('native137',self:bind_pose(rig,{entity.spawn('props/crate',{1,2,3})}))\n"
         "end)\n");
     CHECK(has(log_now(), "native137\ttrue"));
     CHECK(native_binds == 1 && native_publishes >= 2 && native_last_role_count[1] == 137);
