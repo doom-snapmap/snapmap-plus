@@ -12389,6 +12389,48 @@
      "upgradeHealthCapacity"
     ]
    }
+  },
+  {
+   "id": "player.camera.view",
+   "kind": "system",
+   "owner": "camera",
+   "name": "SH_SCRIPT_HOOK_CAMERA",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "player.idPlayer.body_yaw",
+   "kind": "system",
+   "owner": "idPlayer",
+   "name": "l_set_body_yaw",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "player.idPhysics_Player.movement_mode",
+   "kind": "system",
+   "owner": "idPhysics_Player",
+   "name": "l_move_type",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "player.usercmd.frame",
+   "kind": "system",
+   "owner": "usercmd",
+   "name": "cmd_key_held",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "player.idPhysics_Player.evaluate",
+   "kind": "system",
+   "owner": "idPhysics_Player",
+   "name": "SH_SCRIPT_HOOK_PLAYER_MOVE",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "player.idPhysics_Player.impulse",
+   "kind": "system",
+   "owner": "idPhysics_Player",
+   "name": "l_add_impulse",
+   "disposition": "wrapped"
   }
  ]
 }

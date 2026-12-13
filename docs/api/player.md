@@ -19,8 +19,8 @@ The player's view: camera override, third-person body and animation, first-perso
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.camera(key, fn(player, view))` | `table\|nil` A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler. | exclusive | client | Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing. |
-| `on.player_anim(key, fn(player, body))` | `boolean\|nil` false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run. | exclusive | client | Calls the handler before the game updates the player's third-person animation; returning false takes over that animation. |
+| `on.camera(key, fn(player, view) [, opts])` | `table\|nil` A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler. | exclusive | client | Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing. |
+| `on.player_anim(key, fn(player, body) [, opts])` | `boolean\|nil` false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run. | exclusive | client | Calls the handler before the game updates the player's third-person animation; returning false takes over that animation. |
 
 ## player/player
 
@@ -52,13 +52,11 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `cmd:pressed(button)` | `boolean` | server | none | Returns true on the rising edge when the button is newly pressed this frame. |
 | `cmd:released(button)` | `boolean` | server | none | Returns true on the falling edge when the button is released this frame. |
 | `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
-| `cmd:set(button)` |  | server | none | Api 1 only; api 2 calls `cmd.set_button` instead. Presses the button in this frame's input; the short name of cmd:set_button. |
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
-| `cmd:clear(button)` |  | server | none | Api 1 only; api 2 calls `cmd.clear_button` instead. Releases the button in this frame's input; the short name of cmd:clear_button. |
 | `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
 | `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.player_input(key, fn(player, cmd))` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
-| `on.player_move(key, fn(player, move))` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
+| `on.player_input(key, fn(player, cmd) [, opts])` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
+| `on.player_move(key, fn(player, move) [, opts])` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |

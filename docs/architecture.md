@@ -47,7 +47,7 @@ input"), shows a message box once from its bootstrap thread naming the supported
 and telling the player to run the installer again (a DOOM update is otherwise silent),
 then only forwards XInput. Only the installer knows the final 2018 release.
 Every engine constant is a build 13954591 value: struct and slot offsets in
-`engine_build.h`, function RVAs as Vulkan/OpenGL pairs in the signature table, and
+`engine_build.h`, function RVAs as Vulkan/OpenGL pairs in the signature tables (`src/sdk/sigs`), and
 global RVAs in the generated globals table. Raw RVAs are applied only on a
 recognized executable, for its own renderer, so no address can reach another image.
 
@@ -60,18 +60,25 @@ See [packaging](packaging.md#supported-build-and-the-final-2018-release).
 ## Engine resolution and patching
 
 The game build is pinned by the executable's hash, so every engine function is
-where the signature table records it. At run time `sig_resolve_one` checks each
+where its signature table records it. At boot `sh_sigs_resolve` checks each
 signature at its recorded RVA for the host's renderer and accepts it only when the
-whole masked pattern holds there; nothing is scanned and nothing is guessed. A
+whole masked pattern holds there and the entry's checks hold; nothing is scanned and
+nothing is guessed. Code names a signature by its generated id (`SH_SIG_<name>`) and
+asks `sh_sig_available` and `sh_sig_address` for it. A
 function whose bytes differ there (`SIG_CHANGED`: another program has changed the
 game's code, typically an overlay or another mod's detour) is not resolved, and the
 features that need it are recorded off (see "Features off this session" below).
-Checking the whole table takes well under a millisecond; the whole-image scan it
-replaced took about five seconds (nine seconds over a mapped file, `sig_test`).
+Checking every entry takes well under a millisecond; the whole-image scan it
+replaced took about five seconds.
 
-The scan, `sig_scan_one`, is the developer tool that derives and audits the table:
-`sig_test` (and `tools/signatures/sigscan.py`) prove that every pattern matches
-exactly once in each executable, at the recorded RVA. Contributor changes to
+The signatures live in JSON tables, `src/sdk/sigs/<module>.json` for the script API's
+modules and `src/sdk/sigs/backend/<feature>.json` for the backend's own features;
+`tools/signatures/gen_signatures.js` generates the ids and the C tables from them
+([tools/signatures](../tools/signatures/README.md) describes an entry and how to add
+one). `sig_test` (and `tools/signatures/sigscan.py`) prove, in one pass over each
+executable's code, that every pattern matches only at its recorded RVA, or that its
+checks tell that match apart from the others, and that every detour window is safe.
+Contributor changes to
 signatures or anchors require that two-image test gate in
 [contributing](contributing.md#7-run-the-tests). The globals table's anchors are
 checked the same way: each row records the RVA of its anchor's code site on both
@@ -2044,7 +2051,7 @@ answers unscaled, the scale is applied when the model is drawn, and the forces
 that depend on a place see unscaled places.
 
 `particlemotion.c` detours the function that writes one particle's vertices
-on both renderers (`particlemotion_sigs.c`) and returns to the game's code for
+on both renderers (`src/sdk/sigs/backend/particlemotion.json`) and returns to the game's code for
 every stage that does not ask. For one that does, the game writes the quad as
 always; the detour asks the game's own origin function where the particle was
 born, its launch velocity and where the game put it, integrates
@@ -2062,7 +2069,7 @@ staging file `generated/temp/<path>.%4X.tmp` renamed into place, and
 ahead of the game folder, so a cache file written there is found by the
 engine's readers with no further change. `cachewrites.c` detours the one
 function every such write goes through, the engine's atomic write
-(`cachewrites_sigs.c`, both renderers), and hands it the absolute path
+(`src/sdk/sigs/backend/cachewrites.json`, both renderers), and hands it the absolute path
 `<Saved Games>\id Software\DOOM\base\<rel>` for a write under `generated/` or
 a `.flight` file under `maps/` (`cachewrites_rule.c`, pure), making the
 folders below that root first. An absolute path makes the engine put its
@@ -2099,7 +2106,7 @@ a mod's own namespace. Existing native turbulence keeps its normal interpretatio
 
 A mod adds animation event rows to its own clips when they play on a game
 model, without replacing any game file (`clip_events.{c,h}`,
-`clip_events_rule.c`, `clip_events_sigs.c`). Both clip events and attachment tags use
+`clip_events_rule.c`, `src/sdk/sigs/backend/clip_events.json`). Both clip events and attachment tags use
 `md6_registry.c` for registry rows and `md6_registry_engine.c` for per-Play carrier lookup. It writes an md6Def of its own,
 the carrier, that inherits the model the clip plays on
 (`init { inherit "player/mp/tp_body_mp.md6" }`) and lists the rows in its
@@ -2205,7 +2212,7 @@ the lookalikes, the walk they share and the windows on both executables;
 
 A mod gives the tag info for an animated attachment of its own on a game
 model, without replacing any game file (`attach_tags.{c,h}`,
-`attach_tags_rule.c`, `attach_tags_sigs.c`). An attachment is attached to a
+`attach_tags_rule.c`, `src/sdk/sigs/backend/attach_tags.json`). An attachment is attached to a
 host model at a tag by an `ae_animatedAttachment_Attach` clip event, and
 `idAttachmentCollection::AddAttachment` reads the tag info for (the attached
 md6Def's name, the tag's name) from the HOST model's `props` table through one
@@ -2334,7 +2341,7 @@ against the installed game's web offline.
 
 Every participant of a mod demon's sync (a glory kill, a berserk kill) runs on
 the player's animation clock (`sync_clock.{c,h}`, `sync_clock_rule.c`,
-`sync_clock_sigs.c`). When the game's tick rate changes (the adaptive tick,
+`src/sdk/sigs/backend/sync_clock.json`). When the game's tick rate changes (the adaptive tick,
 nearly every frame of a SnapMap Play), the engine re-anchors every running
 animation leaf so it keeps its frame: a loop in idGameLocal's frame calls one
 re-anchor for the local player's animators and for each entity of the game's
@@ -2442,8 +2449,9 @@ Map entities reach CallSpawn after `SpawnEntitiesForLayers` has registered all
 of them, so companions number after the map's own. A companion's own
 companions are spawned once more, no deeper. Nothing is spawned when the game
 is a network client. Access violations inside the pass are contained and
-counted; an engine exception propagates to the engine. The signatures are
-private to `companion_sigs.c` and checked on both executables by
+counted; an engine exception propagates to the engine. The signatures are in
+`src/sdk/sigs/backend/companion.json` (two it shares with the script API are in
+`core.json` and `physics.json`) and checked on both executables by
 `companion_test`. The capability name `snapmap.owner_companions` is reserved
 for the engine-capability facility once it carries hook rows.
 
@@ -2701,7 +2709,7 @@ the demon and the node's parameter-set number. A condition answers true or false
 transition the code of the link it fires or false, a state's `enter` or `update` a code for
 its machine or nothing. The mod's decl names such a class
 `smp.<kind>.<salt>.<class>.<n>`. The type lookup (`TypeInfoByName`, VK 0x141583B20 / GL
-0x141584BB0, `script_fsm_sigs.c`) is detoured at boot: that name answers a record copied
+0x141584BB0, `src/sdk/sigs/core.json`) is detoured at boot: that name answers a record copied
 from a stock class of the same kind, whose create and clone build the stock object and give
 it a copy of the stock vtable in which the kind's one virtual calls the script
 (`script_fsm.c`; conditions and snippets slot 2, transitions slot 12, states slots 25, 26
@@ -2807,17 +2815,22 @@ No script code runs anywhere else.
   `sh_scripts reload` either ends and prepares the open Play's mods again
   (they start at the next frame) or, outside Play, compiles every script of
   the open map's mods (`sh_script_check_files`) and prints each error in the
-  stop line's words. A mod with a script file that no longer matches its build
+  stop line's words. During Play, `sh_scripts realm client` restricts host
+  scripts to client presentation from the next `sh_scripts reload`. The
+  selection survives reloads in that Play. `sh_scripts realm auto` followed
+  by a reload restores the detected role. Leaving Play clears the selection.
+  A real client always keeps its client permissions.
+  A mod with a script file that no longer matches its build
   is not started; the reload and the status say so in one sentence naming the
   file ("<mod>: scripts\door.lua no longer matches the mod's last build, so its
   scripts will not start; run 'sh_mods rescan' (or press Refresh in the Mods
   tab) to rebuild it, then play the map again."), and the reload counts only
   the mods that can start. DOOM also rebuilds a changed mod when it starts.
 
-The signatures are private to `script_sigs.c` (the tick, the spawn-id lookup,
+The signatures are in `src/sdk/sigs/core.json` (the tick, the spawn-id lookup,
 IsClient, and the OnDamage, Killed and Relay DoAction sites for the event
-hooks; OnAnimNotify shares its bytes with OnMoverNotify and is resolved by the
-callback name it loads). `script_sigs_test` checks all of them, their detour
+hooks; OnAnimNotify shares its bytes with OnMoverNotify and its entry's check
+tells it apart by the callback name it loads). `script_sigs_test` checks all of them, their detour
 windows, the tick's single caller and the resolver's vtable slots on both
 executables; `script_hooks_test` covers the queues, the handle table, the mod
 table and the tick's guards; `script_e2e_test` runs fixture mod folders from
@@ -2870,7 +2883,7 @@ the map, as any error does).
   entity stands for its position wherever a position is asked for.
 - **Engine.** Every call goes through one table of engine operations
   (`sh_script_engine`), filled at boot by `sh_script_api_install` from private
-  signatures (`script_api_sigs.c`, checked on both executables by
+  signatures (`src/sdk/sigs/core.json`, checked on both executables by
   `tests/script_api_sigs_test.c`) and faked by `tests/script_api_test.c`.
   Positions and axes are the physics' (`+0x808`, vtable `+0x80`/`+0x88`) and are
   set the way the engine's setOrigin event sets them (SetOrigin, SetAxis,
@@ -3373,7 +3386,7 @@ is touched, and a removed demon answers nil.
   from eye height, unless `visible = false`, scored by distance band and path
   length).
 - **The calls a full enemy brain needs** (each made of the engine part named;
-  every address is in `script_ai_sigs.c` with its pattern on both
+  every address is in `src/sdk/sigs/ai.json` with its pattern on both
   executables, and a call whose part is missing refuses plainly):
   `recoil(alpha)` writes the float at ai+0x24EB0 that the engine's recoil play
   (VK 0x1403D9300) multiplies into the recoil animator's weight, the field the
@@ -3402,7 +3415,7 @@ is touched, and a removed demon answers nil.
   `ai:reset_motion_correction()` clears accumulated animation translation and
   rotation correction using the demon's current native pose. It returns false
   if the demon or its animation controller is gone.
-  `ai:on_ground()` reads ground contact from the demon's current AI physics. It returns
+  `ai:is_on_ground()` reads ground contact from the demon's current AI physics. It returns
   true on support, false in the air, and nil while a different body controls the entity.
   `ai:flight_enabled()` reads the native flight controller. Pass a boolean to enable or
   suspend its movement updates. `ai:flight_traversal()` reports whether the controller
@@ -3566,14 +3579,12 @@ engine.
   editor properties are fields of its `idPlaceableSnapAIEncounter`
   (`spawnBehavior`, `gameTeam`, `encounterMods.healthMod`, `staggerEnabled`,
   `entity` for the demon it spawned).
-- **Engine events** (`script_api_game.c`). `entity:run_event(name, ...)` runs any of the
-  game's events on an entity and returns its result; `entity:queue_event(name, ...)`
-  queues it; `event_arguments(name)` lists what it takes. The argument format is
-  the game's own, read from the live registry at the call (whole numbers,
-  true/false, numbers, positions, angles, colors, text, entities, decls); the
-  leading "animation" argument of an `ae_` event is filled in. Only the few
-  events that carry a kill record (`notice_` events with a `7`) cannot be
-  sent.
+- **Engine events** (`script_api_game.c`). `events.info(name)` reports the engine's argument
+  names, C++ classes, result, help and policy. `receiver:run_event(name, ...)` returns the result,
+  true for a void event or nil for a gone receiver. `receiver:queue_event(name, ...)` posts an
+  allowed event for later. Both routes check the argument types and the event's call policy.
+  `on.event(name, key, fn, opts)` observes delivery. `on.before_event` can cancel it when policy
+  permits. The optional table supplies a priority and class or entityDef filters.
 - **SnapMap events.** `entity:signal(event[, activator])` fires one of SnapMap's
   own events on an object, so everything wired to that output runs
   (`FireOutput`); `on.signal(event, fn)` hears every object of the map fire
@@ -3581,9 +3592,10 @@ engine.
   first asks). Event names are the editor's (`ai_killed`, `trigger_touched`,
   `logic_fired`: the `snapListenerEvent_t` enum, any case, with or without
   `SNAP_EVENT_`).
-- **Cvars and decls.** `console_variable(name)` reads and `console_variable(name, value)` sets a cvar;
-  `decl(type, name)` gives a decl object with `get`, `set`, `fields`, `name`
-  and `type` (its class is the game's `idDecl<Type>`). Both outlive a map, so
+- **Cvars and decls.** `console.get(name)` reads a cvar and `console.set(name, value)` holds an
+  allowed change. `console.command` registers a mod command and `console.run` submits one allowed command.
+  `decl(type, name)` looks up a declaration and reads its class from the engine registry.
+  `create_decl(type, name, text_or_table)` uses a name in the mod's namespace. For fields and cvars,
   what a script sets is put back when the map ends (the runtime runs each
   module's closer after the states close). A write into a decl (directly, or
   through a pointer from an entity to a decl) is recorded by the decl's class
@@ -3779,8 +3791,8 @@ damage comes from the world entity, as a trigger's does.
   (`weaponSlot`) holds one, so `equip` writes one line to the mod's log when
   it puts a weapon in the other hand: until the decl names that hand, the
   demon launches nothing and `on.projectile` has nothing to report.
-- **Hooks.** Six detours, resolved at boot from `script_sigs.c` and
-  `script_combat_sigs.c` (both checked on both executables by
+- **Hooks.** Six detours, resolved at boot from `src/sdk/sigs/core.json` and
+  `src/sdk/sigs/render.json` (both checked on both executables by
   `tests/script_sigs_test.c` and `tests/script_combat_sigs_test.c`; one not
   found turns the events row of the feature registry off, naming it),
   committed with the frame hook at the first Play with scripts and never
@@ -6438,7 +6450,7 @@ is closed or minimized at that publish (`eng_window_open`: this process's
 `SnapmapPlusStudioWebView` window), the publish's notice adds "Your publishing
 key was made. Open Snapmap+ to save a backup of it." At each publish
 the account name is read on the main thread with the game's
-`GetProfileUsername` (VK 0x141209920, GL 0x141208c50, `signatures.c`), the
+`GetProfileUsername` (VK 0x141209920, GL 0x141208c50, `src/sdk/sigs/backend/engine.json`), the
 name the main menu's "Signed in as" shows, and the key's requests present it
 (`X-Publisher-Name`, D31); signed out, none is sent.
 

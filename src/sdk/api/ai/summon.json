@@ -13,7 +13,7 @@
         { "type": "entity|nil", "name": "demon", "doc": "the summoned demon, nil when it could not be made" },
         { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn"],
       "doc": "Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint."
     },
@@ -23,7 +23,7 @@
       "returns": [
         { "type": "boolean", "name": "released", "doc": "true when the demon is free of its binding" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.summon_and_spawn"],
       "doc": "Unbinds a demon that summon bound to its summoner so it moves on its own."
     }

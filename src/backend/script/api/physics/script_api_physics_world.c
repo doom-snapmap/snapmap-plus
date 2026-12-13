@@ -621,6 +621,8 @@ static int l_difficulty(lua_State *L)
 
 static int g_time_dirty;
 
+void sh_script_time_changed(void) { g_time_dirty = 1; }
+
 void sh_script_time_reset(void)
 {
     const sh_script_engine *e = sh_script_api_engine();
@@ -749,9 +751,11 @@ static int l_note(lua_State *L)
 }
 
 #include "script_api_physics_world.gen.h"
+#include "script_api_game_rules.gen.h"
 
 void sh_script_api_world_register(void)
 {
     sh_script_api_add_rows(k_api_physics_world, K_API_PHYSICS_WORLD_COUNT);
+    sh_script_api_add_rows(k_api_game_rules, K_API_GAME_RULES_COUNT);
     sh_script_api_add_closer(sh_script_time_reset);
 }

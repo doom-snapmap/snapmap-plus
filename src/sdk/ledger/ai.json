@@ -1499,6 +1499,37 @@
    "disposition": "wrapped"
   },
   {
+   "id": "ai.idInfluenceSpawnPlayerCmd.vtable",
+   "kind": "method",
+   "owner": "idInfluenceSpawnPlayerCmd",
+   "disposition": "exclude",
+   "reason": "Player respawn plumbing the spawn manager drives every time a client needs a body: a script that queued or ran a command would spawn or re-spawn a peer's player outside the game rules, and slot 7 re-queues on failure. Where and when players spawn reaches a script through the game and player lanes' spawn-rule rows.",
+   "set": {
+    "selector": "every slot of the idInfluenceSpawnPlayerCmd vtable (VK 0x1422bcb58 / GL 0x1422d6888)",
+    "count": 18,
+    "members": [
+     "idInfluenceSpawnPlayerCmd.slot_0",
+     "idInfluenceSpawnPlayerCmd.slot_1",
+     "idInfluenceSpawnPlayerCmd.slot_2",
+     "idInfluenceSpawnPlayerCmd.slot_3",
+     "idInfluenceSpawnPlayerCmd.slot_4",
+     "idInfluenceSpawnPlayerCmd.slot_5",
+     "idInfluenceSpawnPlayerCmd.slot_6",
+     "idInfluenceSpawnPlayerCmd.slot_7",
+     "idInfluenceSpawnPlayerCmd.slot_8",
+     "idInfluenceSpawnPlayerCmd.slot_9",
+     "idInfluenceSpawnPlayerCmd.slot_10",
+     "idInfluenceSpawnPlayerCmd.slot_11",
+     "idInfluenceSpawnPlayerCmd.slot_12",
+     "idInfluenceSpawnPlayerCmd.slot_13",
+     "idInfluenceSpawnPlayerCmd.slot_14",
+     "idInfluenceSpawnPlayerCmd.slot_15",
+     "idInfluenceSpawnPlayerCmd.slot_16",
+     "idInfluenceSpawnPlayerCmd.slot_17"
+    ]
+   }
+  },
+  {
    "id": "ai.idObstacleAvoidanceManager.vtable",
    "kind": "method",
    "owner": "idObstacleAvoidanceManager",
@@ -16984,7 +17015,7 @@
    "reason": "No reflection describes them and no handle reaches them, so there is nothing a script can read or call directly; what they do reaches scripts through the rows that call or hook them (ai.idAAS2.PointAreaNum, ai.idAAS2.RouteToGoalArea, ai.idAIFSM.on_state, ai.idAI2.state).",
    "set": {
     "selector": "polymorphic AI classes (RTTI on both renderers) whose name is the AI's and that the reflection schema does not describe",
-    "count": 21,
+    "count": 17,
     "members": [
      "idClass::idAAS2Callback_AvoidLocation",
      "idClass::idAAS2Callback_FindFlaggedArea",
@@ -17002,11 +17033,7 @@
      "idClass::idBotPrimaryPickupItemsList",
      "idClass::idBotTargetableEntityList",
      "idClass::idBotTargetsDebugGui",
-     "idClass::idBotWorldDebugGui",
-     "idClass::idSpawnManager::Command",
-     "idClass::idSpawnManager::CommandExecutor",
-     "idClass::idSpawnManager::CommandExecutorT<class idSpawnAICmdData>",
-     "idClass::idSpawnManager::CommandExecutorT<class idSpawnPlayerCmdData>"
+     "idClass::idBotWorldDebugGui"
     ]
    }
   },

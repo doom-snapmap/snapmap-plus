@@ -10,7 +10,7 @@
  *   4. Filter / suppression semantics: return false suppresses orig (zeroes and
  *      returns retbuf) & short-circuits later handlers; nil/true lets orig run
  *   5. Multi-mod filter chaining + single-mod error isolation (__gc cleanup)
- *   6. Unhooking via handle:remove(), on.unhook(handle), on.unhook("event", handle)
+ *   6. Unhooking by event name and registration key.
  *   7. Loud Lua error on unknown event_name and invalid arguments
  *   8. Re-entrancy: nested different event dispatches cleanly; self-recursion on
  *      same (self, evnum) breaks cleanly; mutual recursion bounded by MAX_DEPTH
@@ -25,6 +25,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/script_policy.h"
 #include "script/script_event_bus.h"
 #include "script/script_handles.h"
 
@@ -260,18 +261,18 @@ static void test_filtering_and_non_entity(void)
     start_one(
         "api = 1\n"
         "local p, imp, baron = test_ent(0), test_ent(1), test_ent(2)\n"
-        "on.event(nil, 'Activate', function(e, args, name)\n"
-        "    print('ANY', e == p, e == imp, e == nil, name)\n"
+        "on.event('Activate', 'k263', function(e, args, name)\n"
+        "    print('ANY', e == p, e == imp, e ~= p and e ~= imp and e ~= baron, name)\n"
         "end)\n"
-        "on.event(imp, 'activate', function(e, args, name)\n"
+        "on.event('activate', imp, function(e, args, name)\n"
         "    print('ENT_IMP', e == imp, name)\n"
         "end)\n"
-        "on.event('idActor', 'activate', function(e, args, name)\n"
+        "on.event('activate', 'k269', function(e, args, name)\n"
         "    print('CLS_ACTOR', e == imp, e == baron)\n"
-        "end)\n"
-        "on.event('ai/demon/baron', 'activate', function(e, args, name)\n"
+        "end, {class='idActor'})\n"
+        "on.event('activate', 'k272', function(e, args, name)\n"
         "    print('DEF_BARON', e == baron)\n"
-        "end)\n"
+        "end, {def='ai/demon/baron'})\n"
     );
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
     CHECK(sh_script_event_bus_active());
@@ -325,7 +326,7 @@ static void test_arg_decoding(void)
     start_one(
         "api = 1\n"
         "local imp = test_ent(1)\n"
-        "on.event(nil, 'fullArgs', function(e, a, name)\n"
+        "on.event('fullArgs', 'k328', function(e, a, name)\n"
         "    assert(a[1] == -42, 'int')\n"
         "    assert(a[2] == true, 'bool-from-i')\n"
         "    assert(math.abs(a[3] - 3.5) < 0.001, 'float')\n"
@@ -336,7 +337,7 @@ static void test_arg_decoding(void)
         "    assert(a[8].r == 0.25 and a[8].g == 0.5 and a[8].b == 0.75 and a[8].a == 1.0, 'color')\n"
         "    print('FULL_ARGS_OK')\n"
         "end)\n"
-        "on.event(nil, 'extraArgs', function(e, a, name)\n"
+        "on.event('extraArgs', 'k339', function(e, a, name)\n"
         "    assert(a[1].pitch == 15 and a[1].yaw == 90 and a[1].roll == -5, 'angles')\n"
         "    assert(a[2] == imp, 'entity-r')\n"
         "    assert(a[3] == nil, 'anim-4-nil')\n"
@@ -380,16 +381,16 @@ static void test_suppression_and_filter_chaining(void)
 
     start_two(
         "api = 1\n"
-        "on.event(nil, 'damage', function(e, args, name)\n"
+        "on.before_event('damage', 'k383', function(e, args, name)\n"
         "    print('MODA_1')\n"
         "    return true\n"
         "end)\n"
-        "on.event(nil, 'damage', function(e, args, name)\n"
+        "on.before_event('damage', 'k387', function(e, args, name)\n"
         "    print('MODA_2_BLOCK')\n"
         "    return false\n"
         "end)\n",
         "api = 1\n"
-        "on.event(nil, 'damage', function(e, args, name)\n"
+        "on.before_event('damage', 'k392', function(e, args, name)\n"
         "    print('MODB_SHOULD_NOT_RUN')\n"
         "end)\n"
     );
@@ -405,9 +406,9 @@ static void test_suppression_and_filter_chaining(void)
     /* Now test returning nil / true lets orig run and both mods run */
     start_two(
         "api = 1\n"
-        "on.event(nil, 'damage', function() print('A_PASS') end)\n",
+        "on.before_event('damage', 'k408', function() print('A_PASS') end)\n",
         "api = 1\n"
-        "on.event(nil, 'damage', function() print('B_PASS'); return true end)\n"
+        "on.before_event('damage', 'k410', function() print('B_PASS'); return true end)\n"
     );
     memset(&ret, 0, sizeof ret);
     CHECK(sh_script_event_bus_intercept(&g_ents[0], &ret, dmg, NULL, fake_orig) == &ret);
@@ -425,12 +426,12 @@ static void test_single_mod_stop_isolation(void)
 
     start_two(
         "api = 1\n"
-        "on.event(nil, 'activate', function()\n"
+        "on.event('activate', 'k428', function()\n"
         "    error('boom in mod A')\n"
         "end)\n",
         "api = 1\n"
         "local count = 0\n"
-        "on.event(nil, 'activate', function()\n"
+        "on.event('activate', 'k433', function()\n"
         "    count = count + 1\n"
         "    print('MODB_COUNT', count)\n"
         "end)\n"
@@ -449,7 +450,7 @@ static void test_single_mod_stop_isolation(void)
     CHECK(strstr(read_log("modb"), "MODB_COUNT\t2") != NULL);
 }
 
-/* ---- 6. Unhooking: h:remove(), on.unhook(h), on.unhook('event', h) ----- */
+/* ---- 6. Unhooking by key ----- */
 static void test_unhook_and_bitmask_clearing(void)
 {
     sh_evbus_def *act = evdef_by_name("activate");
@@ -459,13 +460,14 @@ static void test_unhook_and_bitmask_clearing(void)
 
     start_one(
         "api = 1\n"
-        "local h1 = on.event(nil, 'activate', function() print('H1') end)\n"
-        "local h2 = on.event(nil, 'damage',   function() print('H2') end)\n"
-        "local h3 = on.event(nil, 'setColor', function() print('H3') end)\n"
-        "h1:remove()\n"
-        "h1:remove()\n" /* idempotent double-remove */
-        "on.unhook(h2)\n"
-        "on.unhook('event', h3)\n"
+        "local h1 = on.event('activate', 'k462', function() print('H1') end)\n"
+        "local h2 = on.event('damage', 'k463',   function() print('H2') end)\n"
+        "local h3 = on.event('setColor', 'k464', function() print('H3') end)\n"
+        "local seen=0; for _,h in ipairs(on.list()) do if h.hook=='event' then seen=seen+1 end end; assert(seen==3)\n"
+        "on.unhook('event', 'activate', 'k462')\n"
+        "on.unhook('event', 'activate', 'k462')\n" /* idempotent double-remove */
+        "on.unhook('event', 'damage', 'k463')\n"
+        "on.event('setColor', 'k464', nil)\n"
     );
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
     CHECK(!sh_script_event_bus_active());
@@ -487,7 +489,7 @@ static void test_error_refusals(void)
 
     /* Unknown event name */
     sh_script_map_end();
-    g_src_a = "api = 1\non.event(nil, 'NoSuchEventXYZ', function() end)\n";
+    g_src_a = "api = 1\non.event('NoSuchEventXYZ', 'k490', function() end)\n";
     g_src_b = NULL;
     sh_script_map_start(&m, 1, &g_src, 1, 0.0);
     CHECK(sh_script_status("moda") == SH_SCRIPT_STOPPED);
@@ -499,20 +501,20 @@ static void test_error_refusals(void)
 
     /* Non-function handler */
     sh_script_map_end();
-    g_src_a = "api = 1\non.event(nil, 'activate', 123)\n";
+    g_src_a = "api = 1\non.event('activate', 'k502', 123)\n";
     sh_script_map_start(&m, 1, &g_src, 1, 0.0);
     CHECK(sh_script_status("moda") == SH_SCRIPT_STOPPED);
     stop = sh_script_stop_line_dup("moda");
-    CHECK(stop && strstr(stop, "needs a function as its third value") != NULL);
+    CHECK(stop && strstr(stop, "needs a function (or nil to remove) as its third value") != NULL);
     free(stop);
 
     /* Invalid target type */
     sh_script_map_end();
-    g_src_a = "api = 1\non.event(42, 'activate', function() end)\n";
+    g_src_a = "api = 1\non.event('activate', 42, function() end)\n";
     sh_script_map_start(&m, 1, &g_src, 1, 0.0);
     CHECK(sh_script_status("moda") == SH_SCRIPT_STOPPED);
     stop = sh_script_stop_line_dup("moda");
-    CHECK(stop && strstr(stop, "needs nil, an entity, or a class/entityDef name") != NULL);
+    CHECK(stop && strstr(stop, "needs a key, a name") != NULL);
     free(stop);
 }
 
@@ -527,7 +529,7 @@ static void test_reentrancy(void)
         "api = 1\n"
         "local p = test_ent(0)\n"
         "local self_hits = 0\n"
-        "on.event(nil, 'activate', function(e)\n"
+        "on.event('activate', 'k530', function(e)\n"
         "    self_hits = self_hits + 1\n"
         "    print('ACT_ENTER', self_hits)\n"
         "    -- Different event MUST dispatch cleanly while inside Activate:\n"
@@ -537,17 +539,17 @@ static void test_reentrancy(void)
         "    local r2 = test_fire(e, 'activate')\n"
         "    print('SELF_REC_RET', r2, self_hits)\n"
         "end)\n"
-        "on.event(nil, 'setColor', function(e)\n"
+        "on.before_event('setColor', 'k540', function(e)\n"
         "    print('SETCOLOR_HANDLED')\n"
         "    return false\n" /* suppress inner setColor -> r1 == 0 */
         "end)\n"
         "local ping_hits = 0\n"
-        "on.event(nil, 'ping', function(e)\n"
+        "on.event('ping', 'k545', function(e)\n"
         "    ping_hits = ping_hits + 1\n"
         "    test_fire(test_ent(1), 'pong')\n"
         "    print('PING_DONE', ping_hits)\n"
         "end)\n"
-        "on.event(nil, 'pong', function(e)\n"
+        "on.event('pong', 'k550', function(e)\n"
         "    test_fire(test_ent(0), 'ping')\n"
         "end)\n"
     );
@@ -571,7 +573,7 @@ static void test_reentrancy(void)
     start_one(
         "api = 1\n"
         "local co = coroutine.create(function()\n"
-        "    on.event(nil, 'activate', function(e)\n"
+        "    on.event('activate', 'k574', function(e)\n"
         "        print('CORO_LISTENER_FIRED')\n"
         "        return false\n"
         "    end)\n"
@@ -609,7 +611,7 @@ static void test_main_thread_safety(void)
 
     start_one(
         "api = 1\n"
-        "on.event(nil, 'activate', function()\n"
+        "on.event('activate', 'k612', function()\n"
         "    print('WORKER_SHOULD_NOT_CALL_LUA')\n"
         "    return false\n"
         "end)\n"
@@ -636,7 +638,7 @@ static void test_map_end_teardown(void)
 
     start_one(
         "api = 1\n"
-        "on.event(nil, 'activate', function() return false end)\n"
+        "on.before_event('activate', 'k639', function() return false end)\n"
     );
     CHECK(sh_script_event_bus_active());
     CHECK(sh_script_event_bus_bit_set(act->eventnum));
@@ -688,7 +690,7 @@ static void test_microbenchmark(void)
     /* Case B: 50 hooks registered on bench_0..bench_49, firing unfiltered setOrigin */
     off += (size_t)_snprintf_s(script + off, sizeof script - off, _TRUNCATE, "api = 1\nlocal f = function() end\n");
     for (i = 0; i < 50; i++)
-        off += (size_t)_snprintf_s(script + off, sizeof script - off, _TRUNCATE, "on.event(nil, 'bench_%d', f)\n", i);
+        off += (size_t)_snprintf_s(script + off, sizeof script - off, _TRUNCATE, "on.event('bench_%d', 'k691', f)\n", i);
     start_one(script);
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
     CHECK(sh_script_event_bus_active());
@@ -718,13 +720,13 @@ static void test_client_realm_event_noop(void)
     sh_script_set_realm(SH_API_REALM_CLIENT);
     g_src_a =
         "api = 1\n"
-        "local h1 = on.event(nil, 'activate', function() error('must not fire on client') end)\n"
-        "local h2 = on.event('idPlayer', 'NoSuchEventOnClientAllowed', function() end)\n"
+        "local h1 = on.event('activate', 'k721', function() error('must not fire on client') end)\n"
+        "local h2 = on.event('damage', 'k722', function() end)\n"
         "assert(h1 ~= nil and h2 ~= nil)\n"
-        "h1:remove()\n"
-        "h1:remove()\n"
-        "on.unhook(h2)\n"
-        "on.unhook('event', h1)\n";
+        "on.unhook('event', 'activate', 'k721')\n"
+        "on.unhook('event', 'activate', 'k721')\n"
+        "on.unhook('event', 'damage', 'k722')\n"
+        "on.event('activate', 'k721', nil)\n";
     g_src_b = NULL;
     CHECK(sh_script_map_start(&m, 1, &g_src, 1, 0.0) == 1);
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
@@ -736,6 +738,72 @@ static void test_client_realm_event_noop(void)
 
 int main(void)
 {
+    static const sh_api_event_policy events[] = {
+        { "activate", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_0", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_1", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_10", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_11", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_12", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_13", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_14", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_15", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_16", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_17", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_18", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_19", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_2", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_20", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_21", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_22", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_23", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_24", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_25", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_26", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_27", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_28", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_29", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_3", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_30", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_31", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_32", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_33", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_34", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_35", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_36", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_37", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_38", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_39", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_4", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_40", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_41", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_42", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_43", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_44", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_45", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_46", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_47", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_48", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_49", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_5", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_6", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_7", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_8", SH_API_CALL_BOTH, 1, 1 },
+        { "bench_9", SH_API_CALL_BOTH, 1, 1 },
+        { "damage", SH_API_CALL_BOTH, 1, 1 },
+        { "extraArgs", SH_API_CALL_BOTH, 1, 1 },
+        { "fullArgs", SH_API_CALL_BOTH, 1, 1 },
+        { "ping", SH_API_CALL_BOTH, 1, 1 },
+        { "pong", SH_API_CALL_BOTH, 1, 1 },
+        { "setColor", SH_API_CALL_BOTH, 1, 1 },
+        { "setOrigin", SH_API_CALL_BOTH, 1, 1 },
+        { "startTouch", SH_API_CALL_BOTH, 1, 1 },
+        { "testNotice", SH_API_CALL_NONE, 1, 0 },
+        { "touch", SH_API_CALL_BOTH, 1, 0 },
+        { "untouch", SH_API_CALL_BOTH, 1, 0 },
+    };
+    sh_policy_override(SH_POLICY_EVENT, events, sizeof events / sizeof *events);
+
     sh_script_engine eng;
     sh_script_event_bus_ops ebops;
     int i;
@@ -749,6 +817,10 @@ int main(void)
     add_evdef(501, "extraArgs", "ar42");
     add_evdef(502, "ping",      "");
     add_evdef(503, "pong",      "");
+    add_evdef(504, "startTouch", "e");
+    add_evdef(505, "touch", "e");
+    add_evdef(506, "untouch", "e");
+    add_evdef(507, "testNotice", "ri");
     for (i = 0; i < 50; i++) {
         char nm[32];
         _snprintf_s(nm, sizeof nm, _TRUNCATE, "bench_%d", i);
@@ -785,6 +857,29 @@ int main(void)
 
     test_zero_hook_fast_path();
     test_filtering_and_non_entity();
+    {
+        sh_evbus_arg value = {0}, ret = {0};
+        const sh_evbus_arg *args[] = { &value };
+        start_one("api = 1\nlocal saved\n"
+            "on.before_event('startTouch','stop',function() return false end)\n"
+            "on.event('testNotice','watch',function(e,a) assert(a[1] == e and a[2] == 7); print('NOTICE') end)\n"
+            "on.event('ping','view',function(e) assert(e:exists()); saved=e end)\n"
+            "on.event('pong','expiry',function() assert(saved and not saved:exists()); print('EXPIRED') end)\n");
+        value.type = 'e';
+        value.value = g_ents[1].id;
+        sh_script_event_bus_intercept(&g_ents[0], &ret, evdef_by_name("startTouch"), &value, fake_orig);
+        CHECK(sh_script_touch_pairs() == 1);
+        sh_script_event_bus_intercept(&g_ents[0], &ret, evdef_by_name("touch"), &value, fake_orig);
+        sh_script_event_bus_intercept(&g_ents[0], &ret, evdef_by_name("untouch"), &value, fake_orig);
+        CHECK(sh_script_touch_pairs() == 0 && !g_orig_calls);
+        value.type = 'i';
+        value.value = 7;
+        sh_script_event_bus_notice(&g_ents[0], evdef_by_name("testNotice"), 1, args);
+        sh_script_event_bus_intercept(&g_non_ent, &ret, evdef_by_name("ping"), NULL, fake_orig);
+        sh_script_event_bus_intercept(&g_ents[0], &ret, evdef_by_name("pong"), NULL, fake_orig);
+        CHECK(strstr(read_log("moda"), "NOTICE") && strstr(read_log("moda"), "EXPIRED"));
+        CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
+    }
     test_arg_decoding();
     test_suppression_and_filter_chaining();
     test_single_mod_stop_isolation();

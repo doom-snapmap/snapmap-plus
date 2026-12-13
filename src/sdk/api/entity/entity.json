@@ -1,60 +1,6 @@
 {
   "doc": "The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.",
-  "namespaces": [
-    {
-      "name": "env_area", "global": false, "call": ":", "lua": "EnvironmentArea",
-      "doc": "A box of the world lit by one of this mod's environments, as environment_area returns it."
-    }
-  ],
   "api": [
-    {
-      "name": "recolour", "form": "method", "on": "entity", "c": "l_recolour",
-      "args": [
-        { "name": "colours", "type": "table", "doc": "Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time." }
-      ],
-      "returns": [
-        { "type": "boolean|nil", "doc": "true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached" }
-      ],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["render.snapmap.idSnapMapAction_SetColor", "render.system.material_override"],
-      "doc": "Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds."
-    },
-    {
-      "name": "set_environment", "form": "global", "c": "l_set_environment",
-      "args": [
-        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments (environments/<name>.decl)." }
-      ],
-      "returns": [
-        { "type": "boolean|nil", "doc": "true when the environment is set, nil when it could not be (no room for another entity)" }
-      ],
-      "realm": "server", "teardown": "environment", "since": 1,
-      "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],
-      "doc": "Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment."
-    },
-    {
-      "name": "environment_area", "form": "global", "c": "l_environment_area",
-      "args": [
-        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments." },
-        { "name": "corner_a", "type": "vec3", "doc": "One corner of the box." },
-        { "name": "corner_b", "type": "vec3", "doc": "The opposite corner of the box." }
-      ],
-      "returns": [
-        { "type": "env_area|nil", "doc": "The area, or nil when the environment could not be applied." }
-      ],
-      "realm": "server", "teardown": "environment", "since": 1,
-      "covers": ["render.idRenderWorldLocal.AddEnvironmentArea", "render.message.idClientGameMsg_SetModuleEnvironment", "render.snapmap.idSnapMapAction_Module_SetEnvironment"],
-      "doc": "Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it."
-    },
-    {
-      "name": "clear_environment", "form": "global", "c": "l_clear_environment",
-      "args": [],
-      "returns": [
-        { "type": "boolean", "doc": "always true" }
-      ],
-      "realm": "server", "teardown": "environment", "since": 1,
-      "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride"],
-      "doc": "Removes the environment set with set_environment, blending the level's own lighting back."
-    },
     {
       "name": "show_text", "form": "global", "c": "l_show_text",
       "args": [
@@ -67,7 +13,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when the text was shown or removed, false when the player is gone or the game refused it" }
       ],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["game.Snapmap+.Messages", "ui.idSWF.show_text"],
       "doc": "Shows a line of text in one of three places on a player's screen, optionally for a number of seconds."
     },
@@ -81,8 +27,8 @@
       "returns": [
         { "type": "entity|nil", "doc": "The new entity, or nil when the game could not spawn it" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "entity.classes.actor", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.snapmap", "entity.classes.sound", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_point", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_spot", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
+      "realm": "server", "teardown": "entity",
+      "covers": ["entity.classes.actor", "entity.classes.ai_support", "entity.classes.animated", "entity.classes.base", "entity.classes.camera", "entity.classes.destructible", "entity.classes.environment", "entity.classes.fx_emitter", "entity.classes.game_rules", "entity.classes.gore_corpse", "entity.classes.hazard", "entity.classes.info_marker", "entity.classes.interactable", "entity.classes.light", "entity.classes.mover_door", "entity.classes.prop", "entity.classes.snapmap", "entity.classes.sound", "entity.classes.target_relay", "entity.classes.teleport_portal", "entity.classes.trigger_volume", "entity.subclass_slots.render", "ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn", "anim.idAttachmentCollection.attachments", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.music_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker", "audio.node.snapmaps.callout.callout", "game.Snapmap+.CampaignContent", "player.idDemonPlayer.become", "render.entities.decals.fields", "render.entities.emitters.fields", "render.entities.fx.fields", "render.entities.guis.fields", "render.entities.lights.fields", "render.entities.looks.fields", "render.entities.markers_text.fields", "render.entities.models.fields", "render.entities.portals_env.fields", "render.entities.visibility.fields", "render.idGuiEntity.new_virtuals", "render.idRenderSystemLocal.bink", "render.idRenderSystemLocal.render_to_image", "render.idRenderWorldLocal.AddRenderLight", "render.idRenderWorldLocal.AddRenderLightAtIndex", "render.idRenderWorldLocal.AddRenderModel", "render.idRenderWorldLocal.AddRenderModelByName", "render.idRenderWorldLocal.AllocRenderModel", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_point", "render.snapmap.idSnapMapGameEntity_Light.user_dynamic_spot", "render.snapmap.idSnapMapGameEntity_SnapPoiSettings", "render.snapmap.idSnapMapGameEntity_WorldText", "render.snapmap.idSnapMapLensFlare", "render.snapmap.idSnapMapParticleEmitter", "render.system.client_visual", "render.system.dynamic_light", "render.system.render_target", "render.system.world_text", "snapmap.mechanism.place", "snapmap.palette.toybox", "snapmap.palette.hidden"],
       "doc": "Spawns an entity from a definition at a position and facing, and returns it."
     },
     {
@@ -91,7 +37,7 @@
       "returns": [
         { "type": "player[]", "doc": "every player in the map" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["snapmap.system.iterators"],
       "doc": "Returns a list of the players currently in the map."
     },
@@ -101,7 +47,7 @@
       "returns": [
         { "type": "player|nil", "doc": "this machine's player, or nil when none is in the map" }
       ],
-      "realm": "shared", "teardown": "none", "since": 1,
+      "realm": "shared", "teardown": "none",
       "covers": ["player.idPlayer.IsLocallyControlled"],
       "doc": "Returns this machine's local player, or nil when none is in the map."
     },
@@ -111,7 +57,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "nil when the entity is gone" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot042_GetRenderOriginAndAxis", "entity.idEntity.slot104_GetOrigin", "entity.idEntity.slot110_GetPhysicsOrigin", "entity.idEntity.slot225_GetEyePosition", "entity.idEntity.slot227_GetAimPoint", "physics.idPhysics.GetOrigin"],
       "doc": "Returns the entity's position in game units."
     },
@@ -121,7 +67,7 @@
         { "name": "position", "type": "vec3", "doc": "The new position in game units." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot103_SetOrigin", "entity.idEntity.slot120_ActivatePhysics", "physics.idPhysics.SetOrigin", "physics.idPhysics.Translate", "snapmap.system.player_state"],
       "doc": "Moves the entity to a position, keeping its facing."
     },
@@ -131,7 +77,8 @@
       "returns": [
         { "type": "number|nil", "doc": "degrees; nil when the entity is gone" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.slot109_GetAxis"],
       "doc": "Returns the direction the entity faces, in degrees around the vertical axis."
     },
     {
@@ -140,7 +87,7 @@
         { "name": "yaw", "type": "number", "doc": "The new facing in degrees." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot107_SetAxis"],
       "doc": "Turns the entity to face a direction in degrees around the vertical axis, keeping its position."
     },
@@ -154,7 +101,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when the entity was turned" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot284_UpdateOrientation"],
       "doc": "Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around."
     },
@@ -164,7 +111,7 @@
       "returns": [
         { "type": "table|nil", "doc": "{ forward, left, up }, each a vec3; nil when the entity is gone" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot042_GetRenderOriginAndAxis", "entity.idEntity.slot109_GetAxis", "entity.idEntity.slot230_GetRenderAxisConst", "entity.idEntity.slot231_GetRenderAxis", "physics.idPhysics.GetAxis"],
       "doc": "Returns the entity's orientation as its forward, left and up direction vectors."
     },
@@ -174,7 +121,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "game units per second; nil when it cannot be read" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["physics.idPhysics.GetLinearVelocity"],
       "doc": "Returns the entity's velocity."
     },
@@ -184,7 +131,7 @@
         { "name": "velocity", "type": "vec3", "doc": "The new velocity in game units per second." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["physics.idPhysics.SetLinearVelocity"],
       "doc": "Sets the entity's velocity."
     },
@@ -194,7 +141,7 @@
       "returns": [
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.slot149_GetHealthComponent", "ai.idAI2.slot150_GetHealthComponentConst", "player.idPlayer.getPlayerHealth", "player.idPlayer.fields_write"],
       "doc": "Returns the entity's current health."
     },
@@ -204,7 +151,7 @@
       "returns": [
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.getPlayerMaxHealth", "player.idPlayer.fields_write"],
       "doc": "Returns the maximum health of a player or demon."
     },
@@ -214,7 +161,7 @@
         { "name": "health", "type": "number", "doc": "The new health, 0 or more." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot149_GetHealthComponent", "player.idPlayer.fields_write", "snapmap.system.player_state", "weapon.idDamageableEntity.SetHealth"],
       "doc": "Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill."
     },
@@ -224,7 +171,7 @@
       "returns": [
         { "type": "boolean", "doc": "false when the entity is gone or its health is 0 or less" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.slot217_IsAlive", "ai.idAI2.slot218_IsDead", "player.idPlayer.IsDead"],
       "doc": "Tells whether the entity still exists and, for a demon or player, has health left."
     },
@@ -234,7 +181,7 @@
       "returns": [
         { "type": "string|nil", "doc": "nil when the entity is gone" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.slot002_GetEntityDef"],
       "doc": "Returns the name of the entity definition the entity was made from, as a script writes it."
     },
@@ -246,7 +193,8 @@
       "returns": [
         { "type": "number|nil", "doc": "game units; nil when either end is gone" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.slot104_GetOrigin"],
       "doc": "Returns the straight-line distance from the entity to a position or another entity."
     },
     {
@@ -255,15 +203,16 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.handles.player_kind"],
       "doc": "Tells whether the entity is a player."
     },
     {
       "name": "remove", "form": "method", "on": "entity", "c": "l_remove",
       "args": [],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.slot001_~idAI2", "entity.idEntity.slot011_Remove", "entity.idEntity.slot271_RemoveSelf", "render.idRenderWorldLocal.FreeRenderModelAtIndex"],
+      "realm": "server", "teardown": "entity",
+      "covers": ["entity.idEntity.slot011_Remove", "entity.idEntity.slot271_RemoveSelf", "ai.idAI2.slot001_~idAI2", "render.idRenderWorldLocal.FreeRenderModelAtIndex"],
       "doc": "Removes the entity from the map."
     },
     {
@@ -275,7 +224,8 @@
       "returns": [
         { "type": "number|nil", "doc": "degrees from 0 to 180; nil when it cannot be worked out" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.view_angle"],
       "doc": "Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target."
     },
     {
@@ -285,8 +235,8 @@
         { "name": "via", "type": "string", "optional": true, "doc": "A node to pass through on the way." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.event.ssaction_ChangeAnimState", "ai.idAI2.event.ssaction_ChangeAnimStateVia", "entity.idEntity.slot081_GetAnimator", "entity.idEntity.slot091_GetAnimWeb", "entity.idEntity.slot092_GetAnimWeb", "entity.idEntity.slot220_GetAnimWebController", "entity.idEntity.slot221_GetAnimWebController"],
+      "realm": "server", "teardown": "entity",
+      "covers": ["entity.idEntity.slot081_GetAnimator", "entity.idEntity.slot091_GetAnimWeb", "entity.idEntity.slot092_GetAnimWeb", "entity.idEntity.slot220_GetAnimWebController", "entity.idEntity.slot221_GetAnimWebController", "ai.idAI2.event.ssaction_ChangeAnimState", "ai.idAI2.event.ssaction_ChangeAnimStateVia"],
       "doc": "Asks the entity to change to an animWeb animation node, optionally passing through another node first."
     },
     {
@@ -296,8 +246,8 @@
         { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; 0 by default." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["ai.idAI2.event.ssaction_ForceAnimState", "entity.idEntity.slot081_GetAnimator"],
+      "realm": "server", "teardown": "entity",
+      "covers": ["entity.idEntity.slot081_GetAnimator", "ai.idAI2.event.ssaction_ForceAnimState"],
       "doc": "Forces the entity into an animWeb animation node, blending over a number of seconds."
     },
     {
@@ -306,7 +256,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the entity is gone or the game cannot answer" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Tells whether the animation last requested with animation_state or force_animation has finished."
     },
@@ -316,8 +266,8 @@
       "returns": [
         { "type": "string|nil", "doc": "\"subweb/state\"; nil when the demon has none" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["anim.idAnimatedEntity.animation_snapshot", "entity.idEntity.slot082_GetAnimator"],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.idEntity.slot082_GetAnimator", "anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Returns the animWeb node a demon is currently playing, or nil for any other entity."
     },
     {
@@ -328,7 +278,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "true when that event has happened for the requested animation" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["anim.idAnimatedEntity.animation_snapshot", "anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify"],
       "doc": "Tells whether a stage of a demon's requested animation has been reached; nil for any other entity."
     },
@@ -343,7 +293,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "true when the engine took the change, false when it did not, nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot035_SetColor", "render.idRenderModel.SetParmVec4"],
       "doc": "Tints the entity's colour, fading over a number of seconds."
     },
@@ -359,19 +309,19 @@
       "returns": [
         { "type": "boolean|nil", "doc": "true when the engine took the change, false when it did not, nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["entity.idEntity.slot266_UpdateOutline", "entity.idEntity.slot267_GetOutlineRecord", "entity.idEntity.slot268_GetOutlineRecord", "render.idRenderModel.SetParmVec4"],
       "doc": "Makes the entity glow in a colour, fading over a number of seconds."
     },
     {
-      "name": "env_area.remove", "form": "field", "c": "env_area_remove",
+      "name": "entities", "form": "global", "c": "l_entities",
       "args": [],
       "returns": [
-        { "type": "boolean" }
+        { "type": "entity[]", "doc": "every entity of the map, players first" }
       ],
-      "realm": "server", "teardown": "environment", "since": 1,
-      "covers": ["render.idRenderWorldLocal.AddEnvironmentArea"],
-      "doc": "Ends the area so the level's own lighting returns inside its box."
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.typeinfo.reflected_types", "ai.typeinfo.reflected_types.shared", "snapmap.idGameChallenge_Coop.HaltSnapLogic", "snapmap.system.iterators", "snapmap.system.modules", "snapmap.palette.toybox", "snapmap.palette.hidden"],
+      "doc": "Returns every entity in the map."
     }
   ]
 }

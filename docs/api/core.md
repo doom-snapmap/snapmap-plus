@@ -24,17 +24,12 @@ The game clock, references to DOOM's own decls, and timers and coroutines that r
 
 ## core/event_bus
 
-Universal engine event receive bus (idClass::ProcessEventArgPtr) with O(1) per-event filtering and suppression.
-
-`event_hook`: A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
-
-| Call | Returns | Realm | Leaves | What it does |
-|---|---|---|---|---|
-| `event_hook:remove()` |  | server | hooks | Unregisters this on.event listener; removing twice does nothing. |
+Observes and filters approved events and notices on their receivers.
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.event(target, event_name, fn(entity, args, event_name))` | `boolean\|nil` false suppresses the engine event and stops later handlers; nil or true lets it proceed. | filter | server | Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution. |
+| `on.event(name, key, fn [, opts])` |  | notify | shared | Observes an engine event without changing delivery. |
+| `on.before_event(name, key, fn [, opts])` | `boolean\|nil` Return false to stop delivery. | filter | shared | Filters a cancellable engine event before delivery. |
 
 ## core/game
 
@@ -42,21 +37,28 @@ Calls that reach the whole game: engine and SnapMap events, console variables, m
 
 `decl`: The object decl(type, name) returns, with calls to read and write one decl.
 
+`console`: Reads and changes approved map settings and registers commands for this mod.
+
+`events`: Describes engine events and their access rules.
+
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:run_event(name [, ...])` | `any` | server | entity | Runs a named engine event on the entity at once and returns its answer. |
-| `e:queue_event(name [, ...])` | `boolean\|nil` | server | entity | Queues a named engine event on the entity to run later. |
-| `e:signal(event [, activator])` | `boolean\|nil` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
-| `event_arguments(name)` | `string[]\|nil` | server | none | Lists the kinds of value an engine event takes. |
-| `console_variable(name [, value])` | `number\|string\|boolean` | server | cvar | Reads a console variable, or sets it for the rest of the map. |
-| `map_setting(id)` | `boolean` | server | none | Reads one of this mod's true-or-false map settings. |
+| `handle:run_event(name [, ...])` | `any` | server | entity, time | Runs a named engine event on the receiver at once and returns its answer. |
+| `handle:queue_event(name [, ...])` | `boolean\|nil` | server | entity, time | Queues a named engine event on the receiver to run later. |
+| `events.info(name)` | `table\|nil` | server | none | Describes the arguments, result, documentation and permitted operations of an engine event. |
 | `decl(type, name)` | `decl` | server | none | Looks up a decl by type and name and returns an object to read and write it. |
-| `entities()` | `entity[]` | server | none | Returns every entity in the map. |
 | `decl:get([path])` | `any` | server | none | Reads one of the decl's fields by name. |
 | `decl:set(path, value)` | `boolean` | server | decl | Writes one of the decl's fields by name; the change is put back when the map ends. |
 | `decl:fields([path])` | `table` | server | none | Lists the fields the decl (or the object at a path in it) has. |
 | `decl:name()` | `string\|nil` | server | none | Returns the decl's name. |
 | `decl:type()` | `string` | server | none | Returns the decl's type, as it was named in the call that made it. |
+| `decl:exists()` | `boolean` | server | none | Returns true while the declaration is registered under its original name. |
+| `decl:class()` | `string\|nil` | server | none | Returns the declaration's reflected class when the registry describes it. |
+| `console.get(name)` | `number\|string\|boolean\|nil` | shared | none | Reads an offered console variable or returns nil when unavailable. |
+| `console.set(name, value)` | `boolean` | shared | cvar | Changes a writable variable for this map and restores it at map end. |
+| `console.command(name, fn [, help])` | `boolean` | shared | command | Registers a command under the mod salt and calls its handler with an array of arguments next tick. |
+| `console.run(text)` | `boolean` | shared | none | Queues one allowed command or one of this mod's own commands. |
+| `create_decl(type, name, text_or_table)` | `decl\|nil` | shared | decl | Creates a fileless declaration under this mod or reuses its own declaration after reload. |
 
 ## core/reflect
 
@@ -64,10 +66,10 @@ Reading and writing the game's own fields by name, and its enumerations.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:get([path])` | `any` | server | none | Reads one of the entity's engine fields by name. |
-| `e:set(path, value)` | `boolean` | server | decl | Writes one of the entity's engine fields by name. |
-| `e:fields([path])` | `table\|nil` | server | none | Lists the engine fields the entity (or the object at a path in it) has. |
-| `e:class()` | `string\|nil` | server | none | Returns the name of the entity's engine class. |
+| `handle:get([path])` | `any` | server | none | Reads one of the handle's engine fields by name. |
+| `handle:set(path, value)` | `boolean` | server | decl | Writes one of the handle's engine fields by name. |
+| `handle:fields([path])` | `table\|nil` | server | none | Lists the engine fields the entity (or the object at a path in it) has. |
+| `handle:class()` | `string\|nil` | server | none | Returns the name of the handle's engine class. |
 | `e:bounds()` | `vec3\|nil, vec3\|nil` | server | none | Returns the corners of the entity's bounding box, or nil when it cannot be read. |
 | `enum(name)` | `table` | server | none | Returns a game enumeration as a table from member name to number. |
 
@@ -77,17 +79,15 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 
 `on`: Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
 
-`fsm`: Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
-
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `on.enemy(entitydef)` | `on` | server | hooks | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
-| `on.add(hook, key [, handler])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
-| `on.unhook(hook [, key])` |  | server | hooks | Removes the handler registered on a named hook under a key, or an event_hook from on.event. |
-| `fsm.condition(name, fn)` |  | server | hooks | Registers a condition class that a demon's state machine can test. |
-| `fsm.snippet(name, fn)` |  | server | hooks | Registers a snippet class, a piece of code a demon's state machine runs. |
-| `fsm.transition(name, fn)` |  | server | hooks | Registers a transition class that decides whether a demon's state machine moves on and by which link. |
-| `fsm.state(name, state)` |  | server | hooks | Registers a state class that a demon's state machine can enter, update and leave. |
+| `on.add(hook, key [, handler [, opts]])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
+| `on.unhook(hook, key [, event_key])` |  | server | hooks | Removes a hook by key, or both event registrations with on.unhook("event", name, key). |
+| `on.list()` | `table` | shared | none | Lists this mod's registrations on the hook bus and the entity bus, for diagnosis. |
+| `handle:exists()` | `boolean` | shared | none | Returns true while this handle still resolves to its object. |
+| `e:data()` | `table\|nil` | shared | none | Returns a table private to this mod where the script keeps its own values for the entity, dropped with the entity. |
+| `e:next_think(seconds)` | `boolean` | server | time | Delays the next on.think call of an entity this mod's on.think drives, after which it thinks every frame again and its dt is the game time since its previous think. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
@@ -106,3 +106,19 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 | `on.signal(event, fn(self, activator))` |  | notify | server | Calls the handler whenever any entity of the map fires that SnapMap event. |
 | `on.map_start(fn())` |  | notify | shared | Calls the handler once, when the map's scripts start. |
 | `on.map_end(fn())` |  | notify | shared | Calls the handler once, when the map ends and before the script is shut down. |
+
+## core/store
+
+A mod's saved data, kept between plays on this computer: store.mod for every map, store.map for the map being played and store.player for this machine's own player.
+
+`store`: The three stores of the calling mod, each written to its own file under the Snapmap+ data folder at map end. It carries `store.mod` (store_scope: This mod's data in every map, at most 262144 bytes), `store.map` (store_scope: This mod's data in the map being played, at most 65536 bytes; a map with no saved or published identity keeps it until the map ends), `store.player` (store_scope: This mod's data for this machine's own player, kept on this machine only, at most 262144 bytes).
+
+`store_scope`: One store (store.mod, store.map or store.player): keys of at most 64 printable ASCII characters holding nil, booleans, numbers, strings and tables of these up to 8 deep.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `store_scope:get(key [, default])` | `any` | shared | none | Reads a saved value; a table comes back as a new table each call, so changing it saves nothing until set. |
+| `store_scope:set(key, value)` | `boolean, string\|nil` | shared | none | Saves a value under a key; the file is written by a worker thread at map end and every 60 seconds while it has changes. |
+| `store_scope:remove(key)` | `boolean` | shared | none | Removes a key and its value from the store. |
+| `store_scope:keys()` | `string[]` | shared | none | Lists the store's keys. |
+| `store_scope:usage()` | `integer, integer` | shared | none | Reports how much of its size the store uses. |

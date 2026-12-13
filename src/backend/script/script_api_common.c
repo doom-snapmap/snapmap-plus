@@ -826,7 +826,7 @@ static const sh_sig_id API_SIG_ID[API_SIG_ALL] = {
 #define ENT_SPAWN_POSE      0x3A8u      /* spawnPosition, spawnOrientation rows at +0x3B4 */
 #define VSLOT_SET_ORIGIN    0x338u
 #define VSLOT_SET_AXIS      0x358u
-#define VSLOT_UPDATE_VISUALS 0x3C0u
+#define VSLOT_ACTIVATE_PHYSICS 0x3C0u  /* idEntity slot 120: VK 0x140817bf0 / GL 0x140816d20 */
 #define PSLOT_GET_ORIGIN    0x80u
 #define PSLOT_GET_AXIS      0x88u
 #define PSLOT_ABS_BOUNDS    0x58u
@@ -1128,18 +1128,18 @@ static int e_body_axis(void *ent, float out[9])
 }
 
 /* The pair the engine's setOrigin event makes: the entity's SetOrigin /
- * SetAxis, then UpdateVisuals. */
+ * SetAxis, then ActivatePhysics. */
 static int e_place(void *ent, const float *origin, const float *axis)
 {
     set_vec_fn set_origin = (set_vec_fn)vfn(ent, VSLOT_SET_ORIGIN);
     set_vec_fn set_axis = (set_vec_fn)vfn(ent, VSLOT_SET_AXIS);
-    vfn0_fn update = (vfn0_fn)vfn(ent, VSLOT_UPDATE_VISUALS);
+    vfn0_fn activate = (vfn0_fn)vfn(ent, VSLOT_ACTIVATE_PHYSICS);
     int ok = 0;
-    if (!set_origin || !set_axis || !update) return 0;
+    if (!set_origin || !set_axis || !activate) return 0;
     __try {
         if (origin) set_origin(ent, origin);
         if (axis) set_axis(ent, axis);
-        update(ent);
+        activate(ent);
         ok = 1;
     } __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
@@ -1905,19 +1905,7 @@ static void console_sink(void *context, int level, const char *line)
     if (line && line[0]) sh_printf("%s\n", line);
 }
 
-/* ---- per-signature availability: whether a signature a row needs resolved in this executable. A signature answers
- * from the boot's resolution of every table (sh_sigs_resolve), an engine global from its anchors. */
 static sig_result g_api_sig[API_SIG_ALL];
-
-static int api_sig_available(const char *name)
-{
-    sh_sig_id id;
-    glb_status st = GLB_UNKNOWN_NAME;
-    if (!name || !name[0]) return 0;
-    id = sh_sig_find(name);
-    if (id != SH_SIG_NONE) return sh_sig_available(id);
-    return g_base && glb_resolve(g_base, name, &st) != 0;
-}
 
 /* ---- singletons (sh_script_set_singleton_resolver): the global's slot, once; then at every call the root it holds,
  * its class, and the members of the path, each an embedded member (an offset) or a pointer (one read). The steps
@@ -2101,7 +2089,7 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     sh_script_hud_bind(results, count);
     sh_script_api_set_engine(&engine);
     sh_script_api_register();
-    sh_script_set_signature_check(api_sig_available);
+    sh_script_set_signature_check(sh_sig_available, sh_sig_name);   /* the boot's resolution of every table */
     sh_script_set_singleton_resolver(e_singleton);
     sh_script_set_console(console_sink, NULL);
     backend_log(usable ? "SCRIPTS: entity, animation, world and time calls resolved"

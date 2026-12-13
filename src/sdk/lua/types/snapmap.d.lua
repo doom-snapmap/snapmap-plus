@@ -18,6 +18,13 @@ function Entity:fire_output(output_pin, activator) end
 ---@return table # A table of the entity's typed sh_props values; empty when none are declared.
 function Entity:node_props() end
 
+---Fires a SnapMap event from the entity, so the nodes wired to it run.
+---Realm: server. Leaves behind: entity.
+---@param event string The SnapMap event's name, such as "ai_killed".
+---@param activator? Entity The entity credited as the one that triggered it.
+---@return boolean|nil # true when it fired; nil when the entity is gone
+function Entity:signal(event, activator) end
+
 ---The snapmap module's calls on the ai kind, which the ai module declares.
 ---@class AI
 local AI = {}
@@ -104,10 +111,17 @@ function on.node_input(node_type, input_pin, handler) end
 ---The handler may return boolean|nil: false stops the node from running and stops later handlers; anything else lets it run.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(node: Entity|nil, activator: Entity|nil, info: table): boolean|nil
-function on.snapmap_action(key, handler) end
+---@param opts? table Priority, class or entityDef filter.
+function on.snapmap_action(key, handler, opts) end
 
 ---Returns a handle for the Script nodes of the map that have this name, so the script can fire them.
 ---Realm: shared. Leaves behind: none.
 ---@param name string The name given to a Script node in the editor; case does not matter.
 ---@return Node
 function node(name) end
+
+---Reads one of this mod's true-or-false map settings.
+---Realm: server. Leaves behind: none.
+---@param id string The setting's ID.
+---@return boolean # the setting's value for this map; false when unknown
+function map_setting(id) end

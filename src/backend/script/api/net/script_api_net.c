@@ -3,6 +3,8 @@
  * messaging & replicated variables over vanilla-safe wire byte 0x32 (Phase 6
  * Lane M3), held back while a peer's reliable queue is full and capped on
  * receipt; scope 0 of 0x32 carries the product's own lobby control frames.
+ * Typed, directed channels (net.on opts), entity net vars, the late joiner's
+ * state (pulled by the client with SYNC_REQ) and the session's people.
  *
  * Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
@@ -12,12 +14,14 @@
 #include <string.h>
 #include "script_api_net.h"
 #include "../../script_api_common.h"
+#include "../../script_internal.h"   /* SHS_MT_ENTITY: an entity value in a payload */
 
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
 #include "../../../engine_globals.h"
 #include "../../../entity.h"
 #include "../../../hook.h"
+#include "../../script_store.h"
 #endif
 
 /* Verify exact 48-byte DOOM 2016 idBitMsg binary layout at compile time. */
@@ -55,11 +59,37 @@ typedef struct net_tx_queue {
 #define NET_TX_HOST     SH_NET_MAX_PEERS           /* the target a client's sends go to */
 #define NET_TX_TARGETS  (SH_NET_MAX_PEERS + 1)
 
+/* What a listener hears: a channel (net.on), a map variable (net.on_var) or an entity's net var (on.net_var). */
+#define NET_LISTEN_MSG  0
+#define NET_LISTEN_VAR  1
+#define NET_LISTEN_ENT  2
+
+/* net.on opts.from */
+#define NET_FROM_ANY    0
+#define NET_FROM_HOST   1
+#define NET_FROM_CLIENT 2
+
+/* net.on opts.args types; NET_ARG_OPTIONAL marks one that also takes nil ("entity?"). */
+enum {
+    NET_ARG_ANY = 1, NET_ARG_NIL, NET_ARG_BOOLEAN, NET_ARG_NUMBER, NET_ARG_INTEGER, NET_ARG_STRING, NET_ARG_VEC3,
+    NET_ARG_TABLE, NET_ARG_ENTITY, NET_ARG_PLAYER
+};
+#define NET_ARG_OPTIONAL 0x80u
+static const char *const k_net_arg_names[] = {
+    "", "any", "nil", "boolean", "number", "integer", "string", "vec3", "table", "entity", "player"
+};
+
 typedef struct net_listener {
     uint32_t   id;
-    int        is_var;
+    int        kind;                              /* NET_LISTEN_* */
     char       salt[SH_NET_MAX_SALT_LEN + 1];
     char       key[SH_NET_MAX_CHANNEL_LEN + 1];
+    uint32_t   net_id;                            /* NET_LISTEN_ENT: the entity's net id */
+    int        from;                              /* NET_FROM_* */
+    int        nargs;                             /* -1: untyped */
+    uint8_t    args[SH_NET_MAX_ARGS];
+    uint64_t   warn_ms;                           /* the last drop line, and the drops since */
+    uint32_t   dropped;
     lua_State *L;
 } net_listener;
 
@@ -75,11 +105,51 @@ typedef struct net_var_entry {
     size_t  val_len;
 } net_var_entry;
 
+/* One entity net var: (mod, net id, key) -> encoded value. `full` is the spawn id the host set it on, which the host
+ * checks to clear the entry when the entity leaves (0 on a client, which clears on the host's ENT_CLEAR). */
+typedef struct net_ent_var {
+    int      used;
+    char     salt[SH_NET_MAX_SALT_LEN + 1];
+    uint32_t id;
+    uint32_t full;
+    char     key[SH_NET_MAX_CHANNEL_LEN + 1];
+    uint8_t *val;
+    size_t   val_len;
+} net_ent_var;
+
 typedef struct net_rx_pkt {
-    int     sender_peer;
+    int     sender_peer;   /* the sender, numbered as peer:index() numbers it: -1 the host */
+    int     from_host;
     size_t  len;
     uint8_t data[SH_NET_CUSTOM_MAX_PACKET];
 } net_rx_pkt;
+
+/* A person of the session and the presence generation they were last seen in. */
+typedef struct net_person {
+    uint64_t key;
+    uint32_t gen;
+    int      present;
+} net_person;
+
+/* The late joiner's state owed to one peer for one mod: map variables (phase 0), then entity net vars (phase 1);
+ * done (phase 2) is kept for NET_SYNC_REPEAT_MS so a repeated request is not answered again. */
+#define NET_SYNC_JOBS       32
+#define NET_SYNC_REPEAT_MS  10000u
+typedef struct net_sync_job {
+    int      used;
+    int      peer;
+    char     salt[SH_NET_MAX_SALT_LEN + 1];
+    int      phase;
+    int      cursor;
+    uint64_t done_ms;
+} net_sync_job;
+
+/* A client's request for a mod's state, sent once that mod's scripts run. */
+#define NET_SYNC_WANTS 32
+typedef struct net_sync_want {
+    char salt[SH_NET_MAX_SALT_LEN + 1];
+    int  sent;
+} net_sync_want;
 
 static const sh_script_net_engine *g_ne;
 static int             g_net_registered;
@@ -109,13 +179,52 @@ static net_rx_pkt     *g_rx_queue = NULL;
 static int             g_rx_head = 0;
 static int             g_rx_count = 0;
 
+/* Entity net vars, every mod's. */
+static net_ent_var    *g_evars = NULL;
+static int             g_nevars = 0;
+static int             g_cevars = 0;
+static int             g_evar_count = 0;
+static uint64_t        g_evar_check_ms = 0;
+
+/* The session's people, and the next presence generation. */
+static net_person      g_people[2 * SH_NET_MAX_USERS];
+static int             g_npeople = 0;
+static uint32_t        g_person_gen = 1;
+static uint64_t        g_people_ms = 0;
+
+static net_sync_job    g_sync_jobs[NET_SYNC_JOBS];
+static net_sync_want   g_sync_wants[NET_SYNC_WANTS];
+static int             g_nsync_wants = 0;
+
 static __declspec(thread) int t_net_dispatch_depth = 0;
 
-void sh_script_net_set_engine(const sh_script_net_engine *engine) { g_ne = engine; }
+/* The other machines in the session (the engine's peer count less this one), for the runtime's co-op checks. */
+static int net_remote_peers(void)
+{
+    int n = (g_ne && g_ne->peer_count) ? g_ne->peer_count() - 1 : 0;
+    return n > 0 ? n : 0;
+}
+
+void sh_script_net_set_engine(const sh_script_net_engine *engine)
+{
+    g_ne = engine;
+    sh_script_set_remote_peers(engine ? net_remote_peers : NULL);
+}
 
 void sh_script_net_reset(void)
 {
     AcquireSRWLockExclusive(&g_net_lock);
+    for (int i = 0; i < g_nevars; i++) free(g_evars[i].val);
+    free(g_evars);
+    g_evars = NULL;
+    g_nevars = g_cevars = g_evar_count = 0;
+    g_evar_check_ms = 0;
+    memset(g_people, 0, sizeof g_people);
+    g_npeople = 0;
+    g_people_ms = 0;
+    memset(g_sync_jobs, 0, sizeof g_sync_jobs);
+    memset(g_sync_wants, 0, sizeof g_sync_wants);
+    g_nsync_wants = 0;
     for (int t = 0; t < NET_TX_TARGETS; t++) {
         net_tx_node *n = g_tx[t].head;
         while (n) { net_tx_node *next = n->next; free(n); n = next; }
@@ -687,13 +796,25 @@ static int parse_target(lua_State *L, int idx, const char *call, uint16_t *out_m
         }
         sh_script_refuse(L, "\"%s\" peer index must be -1 or 0..15", call);
     }
+    if (t == LUA_TUSERDATA && sh_script_net_is_peer(L, idx, NULL)) {
+        /* A person: the host's people are this machine (the host sends), a client's their peer. */
+        sh_net_user u;
+        if (!sh_script_net_check_peer(L, idx, call, &u)) return 0;
+        if (u.peer < 0) {
+            *out_local = 1;
+            return 1;
+        }
+        if (u.peer >= SH_NET_MAX_PEERS) return 0;
+        *out_mask = (uint16_t)(1u << (unsigned)u.peer);
+        return 1;
+    }
     {
         void *ent = sh_script_api_entity(L, idx, call, NULL);
         uint16_t mask = 0;
         int is_local = 0;
         if (!ent) return 0;
         if (sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER)
-            sh_script_refuse(L, "\"%s\" target must be a player, peer index, \"all\", \"remote\", \"local\", or nil", call);
+            sh_script_refuse(L, "\"%s\" target must be a player, a peer, a peer index, \"all\", \"remote\", \"local\", or nil", call);
         if (!g_ne || !g_ne->player_target || !g_ne->player_target(ent, &mask, &is_local, NULL))
             return 0;
         *out_mask = mask;
@@ -814,6 +935,14 @@ static int nbr_bytes(net_buf_r *r, void *dst, size_t n)
     return 1;
 }
 
+/* The entity a net id names on this machine, or NULL: the id read back as the engine reads a networked spawn id. */
+static void *net_entity_of(uint32_t id)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    if (!e || !e->resolve || id > SH_NET_ID_MASK) return NULL;
+    return e->resolve(id | SH_NET_ID_NETWORKED);
+}
+
 static int is_vec3_table(lua_State *L, int idx, float out[3])
 {
     int have_x = 0, have_y = 0, have_z = 0;
@@ -925,6 +1054,25 @@ static int encode_lua_val(lua_State *L, int idx, net_buf_w *w, int depth, char *
         }
         return 1;
     }
+    case LUA_TUSERDATA:
+        if (luaL_testudata(L, idx, SHS_MT_ENTITY)) {
+            /* An entity travels as its net id; one that is gone travels as nil, as it would arrive. */
+            const sh_script_engine *e = sh_script_api_engine();
+            void *ent = sh_script_api_entity(L, idx, "net", NULL);
+            uint32_t sid = (ent && e && e->spawn_id) ? e->spawn_id(ent) : SH_SCRIPT_SPAWN_ID_NONE, id;
+            if (sid == SH_SCRIPT_SPAWN_ID_NONE) {
+                if (!nbw_u8(w, SH_NET_TAG_NIL)) goto overflow;
+                return 1;
+            }
+            if (!SH_NET_IS_NETWORKED(sid)) {
+                net_err(err, err_cap, "payload holds an entity that exists on this machine only (it is not networked)");
+                return 0;
+            }
+            id = sid & SH_NET_ID_MASK;
+            if (!nbw_u8(w, SH_NET_TAG_ENTITY) || !nbw_bytes(w, &id, sizeof id)) goto overflow;
+            return 1;
+        }
+        /* fall through: any other object cannot travel */
     default:
         if (err && err_cap > 0 && !err[0])
             _snprintf_s(err, err_cap, _TRUNCATE, "payload contains unsupported type %s", lua_typename(L, t));
@@ -954,6 +1102,11 @@ static int validate_typed_val(net_buf_r *r, int depth)
     }
     case SH_NET_TAG_VEC3:
         return nbr_bytes(r, NULL, 3u * sizeof(float));
+    case SH_NET_TAG_ENTITY: {
+        uint32_t id = 0;
+        if (!nbr_bytes(r, &id, sizeof id) || id > SH_NET_ID_MASK) { r->err = 1; return 0; }
+        return 1;
+    }
     case SH_NET_TAG_TABLE: {
         uint16_t count = 0, i;
         if (depth + 1 > SH_NET_MAX_TABLE_DEPTH) { r->err = 1; return 0; }
@@ -1023,6 +1176,12 @@ static int decode_lua_val(lua_State *L, net_buf_r *r, int depth)
         sh_script_api_push_vec(L, vec);
         return 1;
     }
+    case SH_NET_TAG_ENTITY: {
+        uint32_t id = 0;
+        if (!nbr_bytes(r, &id, sizeof id) || id > SH_NET_ID_MASK) { r->err = 1; return 0; }
+        sh_script_api_push_engine_entity(L, net_entity_of(id));
+        return 1;
+    }
     case SH_NET_TAG_TABLE: {
         uint16_t count = 0, i;
         int base = lua_gettop(L);
@@ -1067,7 +1226,7 @@ int sh_net_custom_parse_header(const uint8_t *pkt, size_t len, sh_net_custom_hdr
 
     if (!nbr_u8(&r, &m0) || !nbr_u8(&r, &m1) || !nbr_u8(&r, &ver) || !nbr_u8(&r, &subop)) return 0;
     if (m0 != SH_NET_CUSTOM_MAGIC_0 || m1 != SH_NET_CUSTOM_MAGIC_1 || ver != SH_NET_CUSTOM_VERSION) return 0;
-    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET && subop != SH_NET_SUBOP_VAR_SYNC) return 0;
+    if (subop < SH_NET_SUBOP_MSG || subop > SH_NET_SUBOP_SYNC_REQ) return 0;
 
     if (!nbr_u8(&r, &salt_len) || salt_len == 0 || salt_len > SH_NET_MAX_SALT_LEN) return 0;
     if (r.pos + salt_len > r.len) return 0;
@@ -1083,7 +1242,11 @@ int sh_net_custom_parse_header(const uint8_t *pkt, size_t len, sh_net_custom_hdr
     }
     r.pos += salt_len;
 
-    if (subop == SH_NET_SUBOP_MSG || subop == SH_NET_SUBOP_VAR_SET) {
+    switch (subop) {
+    case SH_NET_SUBOP_MSG:
+    case SH_NET_SUBOP_VAR_SET:
+    case SH_NET_SUBOP_CALL:
+    case SH_NET_SUBOP_ENT_SET:
         if (!nbr_u8(&r, &chan_len) || chan_len == 0 || chan_len > SH_NET_MAX_CHANNEL_LEN) return 0;
         if (r.pos + chan_len >= r.len) return 0; /* must have >= 1 byte typed payload */
         if (out) {
@@ -1091,17 +1254,28 @@ int sh_net_custom_parse_header(const uint8_t *pkt, size_t len, sh_net_custom_hdr
             out->channel[chan_len] = '\0';
         }
         r.pos += chan_len;
-    } else {
+        break;
+    case SH_NET_SUBOP_VAR_SYNC:
+    case SH_NET_SUBOP_ENT_SYNC:
         if (r.pos >= r.len) return 0; /* must have pair_count byte */
+        break;
+    case SH_NET_SUBOP_ENT_CLEAR:
+        if (r.len - r.pos != 4u) return 0; /* the net id */
+        break;
+    default: /* SH_NET_SUBOP_SYNC_REQ */
+        if (r.pos != r.len) return 0;
+        break;
     }
     if (out) out->payload_off = r.pos;
     return 1;
 }
 
-int sh_net_custom_encode_lua(lua_State *L, int val_idx, uint8_t subop,
-                             const char *salt, const char *channel,
-                             uint8_t *out_buf, size_t out_cap, size_t *out_len,
-                             char *err_out, size_t err_cap)
+/* One mod frame: the header (magic, version, subop, salt, then the channel or key), then for CALL the value count,
+ * for ENT_SET the entity's net id, then `count` values from stack index `first` (none is one nil for MSG, VAR_SET
+ * and ENT_SET). */
+static int net_encode_frame(lua_State *L, int first, int count, uint8_t subop, const char *salt, const char *channel,
+                            uint32_t net_id, uint8_t *out_buf, size_t out_cap, size_t *out_len,
+                            char *err_out, size_t err_cap)
 {
     net_buf_w w;
     size_t salt_len, chan_len, i;
@@ -1109,7 +1283,12 @@ int sh_net_custom_encode_lua(lua_State *L, int val_idx, uint8_t subop,
     if (out_len) *out_len = 0;
     if (err_out && err_cap > 0) err_out[0] = '\0';
     if (!L || !out_buf || !salt || !channel) { net_err(err_out, err_cap, "invalid arguments"); return 0; }
-    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET) { net_err(err_out, err_cap, "invalid sub-opcode"); return 0; }
+    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET && subop != SH_NET_SUBOP_CALL &&
+        subop != SH_NET_SUBOP_ENT_SET) { net_err(err_out, err_cap, "invalid sub-opcode"); return 0; }
+    if (count < 0 || count > SH_NET_MAX_ARGS || (subop != SH_NET_SUBOP_CALL && count > 1)) {
+        net_err(err_out, err_cap, "carries more than 16 values");
+        return 0;
+    }
 
     salt_len = strlen(salt);
     chan_len = strlen(channel);
@@ -1134,17 +1313,37 @@ int sh_net_custom_encode_lua(lua_State *L, int val_idx, uint8_t subop,
         !nbw_u8(&w, (uint8_t)salt_len) ||
         !nbw_bytes(&w, low_salt, salt_len) ||
         !nbw_u8(&w, (uint8_t)chan_len) ||
-        !nbw_bytes(&w, channel, chan_len)) {
+        !nbw_bytes(&w, channel, chan_len) ||
+        (subop == SH_NET_SUBOP_CALL && !nbw_u8(&w, (uint8_t)count)) ||
+        (subop == SH_NET_SUBOP_ENT_SET && !nbw_bytes(&w, &net_id, sizeof net_id))) {
         net_err(err_out, err_cap, "packet header exceeds buffer capacity");
         return 0;
     }
-    if (!encode_lua_val(L, val_idx, &w, 0, err_out, err_cap)) return 0;
+    if (count == 0 && subop != SH_NET_SUBOP_CALL) {
+        if (!nbw_u8(&w, SH_NET_TAG_NIL)) { net_err(err_out, err_cap, "packet header exceeds buffer capacity"); return 0; }
+    }
+    for (int k = 0; k < count; k++)
+        if (!encode_lua_val(L, first + k, &w, 0, err_out, err_cap)) return 0;
     if (w.overflow || w.pos > SH_NET_CUSTOM_MAX_PACKET) {
         net_err(err_out, err_cap, "payload exceeds maximum 1024-byte packet size");
         return 0;
     }
     if (out_len) *out_len = w.pos;
     return 1;
+}
+
+int sh_net_custom_encode_lua(lua_State *L, int val_idx, uint8_t subop,
+                             const char *salt, const char *channel,
+                             uint8_t *out_buf, size_t out_cap, size_t *out_len,
+                             char *err_out, size_t err_cap)
+{
+    if (L) val_idx = lua_absindex(L, val_idx);
+    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET) {
+        if (out_len) *out_len = 0;
+        net_err(err_out, err_cap, "invalid sub-opcode");
+        return 0;
+    }
+    return net_encode_frame(L, val_idx, 1, subop, salt, channel, 0, out_buf, out_cap, out_len, err_out, err_cap);
 }
 
 int sh_net_custom_decode_lua(lua_State *L, const uint8_t *pkt, size_t len, sh_net_custom_hdr *out_hdr)
@@ -1168,6 +1367,33 @@ int sh_net_custom_decode_lua(lua_State *L, const uint8_t *pkt, size_t len, sh_ne
 }
 
 /* ============================================================ mod-scoped var store & listeners */
+
+static int  net_is_client_now(void);
+static int  net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
+static void net_ensure_recv_hook(void);
+
+#define NET_EVAR_CHECK_MS     200u
+#define NET_PEOPLE_REFRESH_MS 250u
+#define NET_PEOPLE_CAP        (2 * SH_NET_MAX_USERS)
+#define NET_DROP_LINE_MS      1000u
+
+/* The first bytes of every mod frame: magic, version, sub-opcode and the salt (lower case). 0 when the salt is not
+ * 1..16 bytes; `out` holds at least 5 + SH_NET_MAX_SALT_LEN bytes. */
+static size_t net_head(uint8_t *out, uint8_t subop, const char *salt)
+{
+    size_t n = salt ? strlen(salt) : 0, i;
+    if (n == 0 || n > SH_NET_MAX_SALT_LEN) return 0;
+    out[0] = SH_NET_CUSTOM_MAGIC_0;
+    out[1] = SH_NET_CUSTOM_MAGIC_1;
+    out[2] = SH_NET_CUSTOM_VERSION;
+    out[3] = subop;
+    out[4] = (uint8_t)n;
+    for (i = 0; i < n; i++) {
+        char c = salt[i];
+        out[5 + i] = (uint8_t)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+    }
+    return 5 + n;
+}
 
 static void net_var_store_set(const char *salt, const char *key, const uint8_t *val, size_t val_len)
 {
@@ -1242,6 +1468,329 @@ static int net_var_store_get(const char *salt, const char *key, uint8_t *out, si
     return found;
 }
 
+/* ---- entity net vars ----------------------------------------------------------------------------------------- */
+
+static int evar_find_locked(const char *salt, uint32_t id, const char *key)
+{
+    int i;
+    for (i = 0; i < g_nevars; i++)
+        if (g_evars[i].used && g_evars[i].id == id && !strcmp(g_evars[i].key, key) && !_stricmp(g_evars[i].salt, salt))
+            return i;
+    return -1;
+}
+
+/* 1 when (salt, id, key) can take a value: it holds one already, or the store has room. */
+static int evar_room(const char *salt, uint32_t id, const char *key)
+{
+    int ok;
+    AcquireSRWLockShared(&g_net_lock);
+    ok = g_evar_count < SH_NET_MAX_ENT_VARS || evar_find_locked(salt, id, key) >= 0;
+    ReleaseSRWLockShared(&g_net_lock);
+    return ok;
+}
+
+/* Sets one entity net var; a nil value clears it. `full` is the spawn id on the host, 0 on a client. 0 when the store
+ * holds SH_NET_MAX_ENT_VARS already or memory ran out. */
+static int evar_set(const char *salt, uint32_t id, uint32_t full, const char *key, const uint8_t *val, size_t len)
+{
+    int clear = !val || len == 0 || (len == 1u && val[0] == SH_NET_TAG_NIL);
+    uint8_t *copy = NULL;
+    int i, slot = -1, ok = 1;
+    if (!salt || !salt[0] || !key || !key[0] || len > SH_NET_CUSTOM_MAX_PACKET) return 0;
+    if (!clear) {
+        copy = (uint8_t *)malloc(len);
+        if (!copy) return 0;
+        memcpy(copy, val, len);
+    }
+    AcquireSRWLockExclusive(&g_net_lock);
+    i = evar_find_locked(salt, id, key);
+    if (i >= 0) {
+        free(g_evars[i].val);
+        if (clear) {
+            memset(&g_evars[i], 0, sizeof g_evars[i]);
+            g_evar_count--;
+        } else {
+            g_evars[i].val = copy;
+            g_evars[i].val_len = len;
+            if (full) g_evars[i].full = full;
+            copy = NULL;
+        }
+    } else if (!clear) {
+        if (g_evar_count >= SH_NET_MAX_ENT_VARS) {
+            ok = 0;
+        } else {
+            for (i = 0; i < g_nevars; i++) if (!g_evars[i].used) { slot = i; break; }
+            if (slot < 0) {
+                if (g_nevars == g_cevars) {
+                    int cap = g_cevars ? g_cevars * 2 : 64;
+                    net_ent_var *grown;
+                    if (cap > SH_NET_MAX_ENT_VARS) cap = SH_NET_MAX_ENT_VARS;
+                    grown = (net_ent_var *)realloc(g_evars, (size_t)cap * sizeof *grown);
+                    if (grown) { g_evars = grown; g_cevars = cap; } else ok = 0;
+                }
+                if (ok) slot = g_nevars++;
+            }
+            if (ok) {
+                net_ent_var *v = &g_evars[slot];
+                memset(v, 0, sizeof *v);
+                v->used = 1;
+                _snprintf_s(v->salt, sizeof v->salt, _TRUNCATE, "%s", salt);
+                _snprintf_s(v->key, sizeof v->key, _TRUNCATE, "%s", key);
+                v->id = id;
+                v->full = full;
+                v->val = copy;
+                v->val_len = len;
+                copy = NULL;
+                g_evar_count++;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    free(copy);
+    return ok;
+}
+
+static int evar_get(const char *salt, uint32_t id, const char *key, uint8_t *out, size_t cap, size_t *out_len)
+{
+    int i, found = 0;
+    *out_len = 0;
+    AcquireSRWLockShared(&g_net_lock);
+    i = evar_find_locked(salt, id, key);
+    if (i >= 0 && g_evars[i].val_len <= cap) {
+        memcpy(out, g_evars[i].val, g_evars[i].val_len);
+        *out_len = g_evars[i].val_len;
+        found = 1;
+    }
+    ReleaseSRWLockShared(&g_net_lock);
+    return found;
+}
+
+/* Every net var of entity `id` for mod `salt`. */
+static void evar_drop(const char *salt, uint32_t id)
+{
+    int i;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nevars; i++) {
+        if (g_evars[i].used && g_evars[i].id == id && !_stricmp(g_evars[i].salt, salt)) {
+            free(g_evars[i].val);
+            memset(&g_evars[i], 0, sizeof g_evars[i]);
+            g_evar_count--;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+/* The host: the net vars of entities that left the map go, and the peers are told (one ENT_CLEAR per mod and
+ * entity). Run by the pump at most every NET_EVAR_CHECK_MS; only the owner thread changes the host's entries. */
+typedef struct net_clear_item { char salt[SH_NET_MAX_SALT_LEN + 1]; uint32_t id; } net_clear_item;
+
+static void evar_check_removed(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    uint64_t now = net_now_ms();
+    uint32_t *fulls = NULL;
+    uint8_t *gone = NULL;
+    net_clear_item *clears = NULL;
+    int n, i, k, nclear = 0, mp;
+    if (!e || !e->resolve || net_is_client_now()) return;
+    if (g_evar_check_ms && now >= g_evar_check_ms && now - g_evar_check_ms < NET_EVAR_CHECK_MS) return;
+    g_evar_check_ms = now ? now : 1;
+    AcquireSRWLockShared(&g_net_lock);
+    n = g_evar_count ? g_nevars : 0;
+    ReleaseSRWLockShared(&g_net_lock);
+    if (n <= 0) return;
+    fulls = (uint32_t *)calloc((size_t)n, sizeof *fulls);
+    gone = (uint8_t *)calloc((size_t)n, 1);
+    clears = (net_clear_item *)calloc((size_t)n, sizeof *clears);
+    if (!fulls || !gone || !clears) goto done;
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < n && i < g_nevars; i++) fulls[i] = g_evars[i].used ? g_evars[i].full : 0;
+    ReleaseSRWLockShared(&g_net_lock);
+    for (i = 0; i < n; i++) {
+        if (!fulls[i]) continue;
+        for (k = 0; k < i && fulls[k] != fulls[i]; k++) {}
+        gone[i] = (uint8_t)(k < i ? gone[k] : (e->resolve(fulls[i]) == NULL));
+    }
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < n && i < g_nevars; i++) {
+        net_ent_var *v = &g_evars[i];
+        if (!gone[i] || !v->used || v->full != fulls[i]) continue;
+        for (k = 0; k < nclear && !(clears[k].id == v->id && !_stricmp(clears[k].salt, v->salt)); k++) {}
+        if (k == nclear) {
+            memcpy(clears[nclear].salt, v->salt, sizeof clears[nclear].salt);
+            clears[nclear].id = v->id;
+            nclear++;
+        }
+        free(v->val);
+        memset(v, 0, sizeof *v);
+        g_evar_count--;
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    mp = (g_ne && g_ne->is_multiplayer && g_ne->is_multiplayer()) ? 1 : 0;
+    for (i = 0; mp && i < nclear; i++) {
+        uint8_t pkt[5 + SH_NET_MAX_SALT_LEN + 4];
+        size_t len = net_head(pkt, SH_NET_SUBOP_ENT_CLEAR, clears[i].salt);
+        if (!len) continue;
+        memcpy(pkt + len, &clears[i].id, 4);
+        (void)net_send_custom_wire(pkt, len + 4, 0, 0xFFFFu);
+    }
+done:
+    free(fulls);
+    free(gone);
+    free(clears);
+}
+
+/* ---- the session's people ------------------------------------------------------------------------------------ */
+
+/* Reads the people (lobby order) into users[SH_NET_MAX_USERS] with their presence generations, and notes who came
+ * back: a person absent at the last read who is present now starts a new presence. A session without lobby users has
+ * one person, the local one (key 0). */
+static int net_people_read(sh_net_user *users, uint32_t *gens)
+{
+    uint8_t seen[NET_PEOPLE_CAP];
+    int n = (g_ne && g_ne->users) ? g_ne->users(users, SH_NET_MAX_USERS) : 0;
+    int i, j;
+    if (n < 0) n = 0;
+    if (n > SH_NET_MAX_USERS) n = SH_NET_MAX_USERS;
+    if (n == 0) {
+        memset(&users[0], 0, sizeof users[0]);
+        users[0].peer = -1;
+        n = 1;
+    }
+    memset(seen, 0, sizeof seen);
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < n; i++) {
+        int at = -1;
+        for (j = 0; j < g_npeople; j++) if (g_people[j].key == users[i].key) { at = j; break; }
+        if (at < 0) {
+            if (g_npeople < NET_PEOPLE_CAP) at = g_npeople++;
+            else for (j = 0; j < g_npeople; j++) if (!g_people[j].present && !seen[j]) { at = j; break; }
+            if (at < 0) { gens[i] = 0; continue; }
+            g_people[at].key = users[i].key;
+            g_people[at].present = 0;
+        }
+        if (!g_people[at].present && !seen[at]) {
+            g_people[at].gen = g_person_gen++;
+            if (!g_person_gen) g_person_gen = 1;
+        }
+        seen[at] = 1;
+        gens[i] = g_people[at].gen;
+    }
+    for (j = 0; j < g_npeople; j++) g_people[j].present = seen[j];
+    ReleaseSRWLockExclusive(&g_net_lock);
+    return n;
+}
+
+int sh_script_net_people(sh_net_user *out, uint32_t *gens, int cap)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t g[SH_NET_MAX_USERS];
+    int n = net_people_read(users, g), i;
+    if (n > cap) n = cap;
+    for (i = 0; i < n; i++) {
+        if (out) out[i] = users[i];
+        if (gens) gens[i] = g[i];
+    }
+    return n;
+}
+
+int sh_script_net_person(uint32_t gen, sh_net_user *out)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t g[SH_NET_MAX_USERS];
+    int n = net_people_read(users, g), i;
+    for (i = 0; i < n && gen != 0; i++) {
+        if (g[i] == gen) {
+            if (out) *out = users[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void *sh_script_net_presence(uint32_t gen)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t g[SH_NET_MAX_USERS];
+    void *at = NULL;
+    int j;
+    (void)net_people_read(users, g);
+    AcquireSRWLockShared(&g_net_lock);
+    for (j = 0; j < g_npeople && gen != 0; j++)
+        if (g_people[j].present && g_people[j].gen == gen) { at = &g_people[j]; break; }
+    ReleaseSRWLockShared(&g_net_lock);
+    return at;
+}
+
+int sh_script_net_check_peer(lua_State *L, int idx, const char *call, sh_net_user *out)
+{
+    uint64_t key = 0;
+    (void)sh_script_check_handle(L, idx, SH_API_KIND_PEER, call, &key);
+    return key <= 0xFFFFFFFFu && sh_script_net_person((uint32_t)key, out);
+}
+
+int sh_script_net_is_peer(lua_State *L, int idx, uint32_t *gen)
+{
+    int kind = -1;
+    uint64_t key = 0;
+    if (sh_script_handle_at(L, idx, &kind, &key) != 2 || kind != SH_API_KIND_PEER) return 0;
+    if (gen) *gen = (uint32_t)key;
+    return 1;
+}
+
+int sh_script_net_slot_of(void *player)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    uint32_t sid;
+    int s;
+    if (!player || !e || !e->spawn_id || !e->slot_spawn_id) return -1;
+    sid = e->spawn_id(player);
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return -1;
+    for (s = 0; s < SH_NET_MAX_PLAYERS; s++) if (e->slot_spawn_id(s) == sid) return s;
+    return -1;
+}
+
+void *sh_script_net_slot_player(int slot)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    uint32_t sid;
+    void *ent;
+    if (slot < 0 || slot >= SH_NET_MAX_PLAYERS || !e || !e->slot_spawn_id || !e->resolve) return NULL;
+    sid = e->slot_spawn_id(slot);
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return NULL;
+    ent = e->resolve(sid);
+    return (ent && sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) ? ent : NULL;
+}
+
+int sh_script_net_slot_key(int slot, uint64_t *key)
+{
+    uint64_t k = 0;
+    if (slot < 0 || slot >= SH_NET_MAX_PLAYERS || !g_ne || !g_ne->slot_user) return 0;
+    if (!g_ne->slot_user(slot, &k)) return 0;
+    if (key) *key = k;
+    return 1;
+}
+
+/* A player's peer index as every machine numbers it (-1 the host's people), through its slot's lobby user. */
+static int net_player_index(void *player, int *out)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t gens[SH_NET_MAX_USERS];
+    uint64_t key = 0;
+    int slot = sh_script_net_slot_of(player), n, i;
+    if (slot < 0 || !sh_script_net_slot_key(slot, &key)) return 0;
+    n = net_people_read(users, gens);
+    for (i = 0; i < n; i++) {
+        if (users[i].key == key) {
+            *out = users[i].peer;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ---- listeners ------------------------------------------------------------------------------------------------- */
+
 static void listener_remove_by_id(uint32_t id, lua_State *clear_L)
 {
     int i;
@@ -1276,11 +1825,14 @@ static void listener_remove_all_for_state(lua_State *L)
     ReleaseSRWLockExclusive(&g_net_lock);
 }
 
-static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const char *key, int fn_idx)
+/* A listener of `kind` on (salt, key[, net id]) calling the function at fn_idx; `nargs` -1 is untyped. */
+static uint32_t listener_add(lua_State *L, int kind, const char *salt, const char *key, uint32_t net_id, int from,
+                             int nargs, const uint8_t *args, int fn_idx)
 {
     int i, slot = -1;
     uint32_t id;
     lua_State *main_L;
+    fn_idx = lua_absindex(L, fn_idx);
     lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
     main_L = lua_tothread(L, -1);
     lua_pop(L, 1);
@@ -1303,9 +1855,13 @@ static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const c
     if (!id) id = g_next_listener_id++;
     memset(&g_listeners[slot], 0, sizeof g_listeners[slot]);
     g_listeners[slot].id = id;
-    g_listeners[slot].is_var = is_var ? 1 : 0;
+    g_listeners[slot].kind = kind;
     _snprintf_s(g_listeners[slot].salt, sizeof g_listeners[slot].salt, _TRUNCATE, "%s", salt);
     _snprintf_s(g_listeners[slot].key, sizeof g_listeners[slot].key, _TRUNCATE, "%s", key);
+    g_listeners[slot].net_id = net_id;
+    g_listeners[slot].from = from;
+    g_listeners[slot].nargs = nargs;
+    if (nargs > 0 && args) memcpy(g_listeners[slot].args, args, (size_t)nargs);
     g_listeners[slot].L = main_L;
     ReleaseSRWLockExclusive(&g_net_lock);
 
@@ -1321,19 +1877,148 @@ static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const c
     return id;
 }
 
+/* A message a listener did not take: one line in its mod's log, at most once a second, with the count since. */
+static void listener_drop(uint32_t id, lua_State *L, const char *channel, const char *why)
+{
+    uint64_t now = net_now_ms();
+    uint32_t count = 0;
+    int i, say = 0;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nlisteners; i++) {
+        net_listener *l = &g_listeners[i];
+        if (l->id != id) continue;
+        l->dropped++;
+        if (!l->warn_ms || now < l->warn_ms || now - l->warn_ms >= NET_DROP_LINE_MS) {
+            say = 1;
+            count = l->dropped;
+            l->dropped = 0;
+            l->warn_ms = now ? now : 1;
+        }
+        break;
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    if (say && L) {
+        char line[320];
+        _snprintf_s(line, sizeof line, _TRUNCATE, "net.on \"%s\" dropped %u message%s: %s", channel, (unsigned)count,
+                    count == 1 ? "" : "s", why);
+        lua_warning(L, line, 0);
+    }
+}
+
+static const char *net_tag_name(uint8_t tag)
+{
+    switch (tag) {
+    case SH_NET_TAG_NIL:    return "nil";
+    case SH_NET_TAG_FALSE:
+    case SH_NET_TAG_TRUE:   return "a boolean";
+    case SH_NET_TAG_NUMBER: return "a number";
+    case SH_NET_TAG_INT:    return "an integer";
+    case SH_NET_TAG_STRING: return "a string";
+    case SH_NET_TAG_VEC3:   return "a vec3";
+    case SH_NET_TAG_TABLE:  return "a table";
+    case SH_NET_TAG_ENTITY: return "an entity";
+    default:                return "an unknown value";
+    }
+}
+
+/* Whether one value (tag at `v`) is of type `type`: 1, or 0 with *why. An entity value must exist on this machine
+ * (a player one must be a player); an optional type also takes nil and an entity that does not exist here. */
+static int net_arg_fits(uint8_t type, const uint8_t *v, int pos, char *why, size_t cap)
+{
+    int opt = (type & NET_ARG_OPTIONAL) != 0, t = type & ~NET_ARG_OPTIONAL;
+    uint8_t tag = v[0];
+    const char *want = (t > 0 && t <= NET_ARG_PLAYER) ? k_net_arg_names[t] : "?";
+    void *ent = NULL;
+    if (tag == SH_NET_TAG_NIL) {
+        if (opt || t == NET_ARG_NIL) return 1;
+        _snprintf_s(why, cap, _TRUNCATE, "value %d should be of type %s, got nil", pos, want);
+        return 0;
+    }
+    switch (t) {
+    case NET_ARG_ANY:     return 1;
+    case NET_ARG_BOOLEAN: if (tag == SH_NET_TAG_TRUE || tag == SH_NET_TAG_FALSE) return 1; break;
+    case NET_ARG_NUMBER:  if (tag == SH_NET_TAG_NUMBER || tag == SH_NET_TAG_INT) return 1; break;
+    case NET_ARG_INTEGER:
+        if (tag == SH_NET_TAG_INT) return 1;
+        if (tag == SH_NET_TAG_NUMBER) {
+            double d;
+            memcpy(&d, v + 1, sizeof d);
+            if (d == floor(d) && d >= -9.2233720368547758e18 && d < 9.2233720368547758e18) return 1;
+        }
+        break;
+    case NET_ARG_STRING:  if (tag == SH_NET_TAG_STRING) return 1; break;
+    case NET_ARG_VEC3:    if (tag == SH_NET_TAG_VEC3) return 1; break;
+    case NET_ARG_TABLE:   if (tag == SH_NET_TAG_TABLE || tag == SH_NET_TAG_VEC3) return 1; break;
+    case NET_ARG_ENTITY:
+    case NET_ARG_PLAYER:
+        if (tag != SH_NET_TAG_ENTITY) break;
+        {
+            uint32_t id;
+            memcpy(&id, v + 1, sizeof id);
+            ent = net_entity_of(id);
+        }
+        if (!ent) {
+            if (opt) return 1;
+            _snprintf_s(why, cap, _TRUNCATE, "value %d names an entity that does not exist on this machine", pos);
+            return 0;
+        }
+        if (t == NET_ARG_ENTITY || sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) return 1;
+        _snprintf_s(why, cap, _TRUNCATE, "value %d should be a player, got another entity", pos);
+        return 0;
+    default: break;
+    }
+    _snprintf_s(why, cap, _TRUNCATE, "value %d should be of type %s, got %s", pos, want, net_tag_name(tag));
+    return 0;
+}
+
+/* Whether `nvals` encoded values fit a typed listener's `nargs` types: 1, or 0 with *why. Trailing nils past the
+ * types do not count, and a missing value is nil. */
+static int net_check_args(const uint8_t *vals, size_t len, int nvals, int nargs, const uint8_t *args,
+                          char *why, size_t cap)
+{
+    net_buf_r r;
+    int i, last = 0;
+    r.buf = vals;
+    r.len = len;
+    r.pos = 0;
+    r.err = 0;
+    for (i = 0; i < nvals; i++) {
+        size_t start = r.pos;
+        if (!validate_typed_val(&r, 0)) { _snprintf_s(why, cap, _TRUNCATE, "it is not well formed"); return 0; }
+        if (vals[start] != SH_NET_TAG_NIL) last = i + 1;
+        if (i < nargs && !net_arg_fits(args[i], vals + start, i + 1, why, cap)) return 0;
+    }
+    if (last > nargs) {
+        _snprintf_s(why, cap, _TRUNCATE, "it carries %d values and the channel takes %d", last, nargs);
+        return 0;
+    }
+    for (; i < nargs; i++) {
+        uint8_t nil = SH_NET_TAG_NIL;
+        if (!net_arg_fits(args[i], &nil, i + 1, why, cap)) return 0;
+    }
+    return 1;
+}
+
 typedef struct net_dispatch_ctx {
     uint32_t       listener_id;
-    int            is_var;
+    int            kind;
     int            sender_peer;
-    const char    *channel;
-    const uint8_t *val_bytes;
-    size_t         val_len;
+    const char    *key;
+    uint32_t       net_id;
+    const uint8_t *vals;
+    size_t         len;
+    int            nvals;
+    int            nargs;
+    const uint8_t *args;
 } net_dispatch_ctx;
 
+/* net.on: fn(sender, values..., channel); net.on_var: fn(value, key); on.net_var: fn(entity, value, key). A typed
+ * listener gets exactly its types' count of values (nil for those not sent). */
 static int net_dispatch_job(lua_State *L)
 {
     const net_dispatch_ctx *ctx = (const net_dispatch_ctx *)lua_touserdata(L, 1);
     net_buf_r r;
+    int base, give, i;
     if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS) != LUA_TTABLE) {
         lua_pop(L, 1);
         return 0;
@@ -1342,98 +2027,147 @@ static int net_dispatch_job(lua_State *L)
         lua_pop(L, 2);
         return 0;
     }
-    lua_remove(L, -2); /* drop registry table, keep callback fn */
-
-    r.buf = ctx->val_bytes;
-    r.len = ctx->val_len;
+    lua_remove(L, -2);
+    base = lua_gettop(L);
+    r.buf = ctx->vals;
+    r.len = ctx->len;
     r.pos = 0;
     r.err = 0;
-    if (ctx->is_var) {
-        /* fn(value, key) */
-        if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
-            lua_pop(L, 1);
-            return 0;
-        }
-        lua_pushstring(L, ctx->channel);
-        lua_call(L, 2, 0);
-    } else {
-        /* fn(sender_peer, payload, channel) */
+    if (ctx->kind == NET_LISTEN_ENT) {
+        void *ent = net_entity_of(ctx->net_id);
+        if (!ent) { lua_settop(L, base - 1); return 0; }
+        sh_script_api_push_engine_entity(L, ent);
+    } else if (ctx->kind == NET_LISTEN_MSG) {
         lua_pushinteger(L, (lua_Integer)ctx->sender_peer);
-        if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
-            lua_pop(L, 2);
-            return 0;
-        }
-        lua_pushstring(L, ctx->channel);
-        lua_call(L, 3, 0);
     }
+    give = ctx->nargs >= 0 ? ctx->nargs : ctx->nvals;
+    for (i = 0; i < give; i++) {
+        if (i >= ctx->nvals) { lua_pushnil(L); continue; }
+        if (!decode_lua_val(L, &r, 0) || r.err) { lua_settop(L, base - 1); return 0; }
+        if (ctx->nargs >= 0 && (ctx->args[i] & ~NET_ARG_OPTIONAL) == NET_ARG_INTEGER && lua_type(L, -1) == LUA_TNUMBER &&
+            !lua_isinteger(L, -1)) {
+            lua_Integer iv = 0;
+            if (lua_numbertointeger(lua_tonumber(L, -1), &iv)) {
+                lua_pop(L, 1);
+                lua_pushinteger(L, iv);
+            }
+        }
+    }
+    lua_pushstring(L, ctx->key);
+    lua_call(L, lua_gettop(L) - base, 0);
     return 0;
 }
 
-static void dispatch_listeners(int is_var, int sender_peer, const char *salt, const char *key,
-                               const uint8_t *val_bytes, size_t val_len)
+/* Calls the listeners of `kind` on (salt, key[, net id]) with `nvals` encoded values. A channel's `from` and types
+ * are checked first; what a listener does not take goes to its mod's log (listener_drop). */
+static void dispatch_listeners(int kind, int sender_peer, int from_host, const char *salt, const char *key,
+                               uint32_t net_id, const uint8_t *vals, size_t len, int nvals)
 {
-    uint32_t ids[64];
-    lua_State *states[64];
+    typedef struct pick { uint32_t id; lua_State *L; int from; int nargs; uint8_t args[SH_NET_MAX_ARGS]; } pick;
+    pick picks[64];
     int n = 0, i;
-    if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
+    if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP || nvals < 0) return;
     AcquireSRWLockShared(&g_net_lock);
     for (i = 0; i < g_nlisteners && n < 64; i++) {
-        if (g_listeners[i].id &&
-            g_listeners[i].is_var == is_var &&
-            !_stricmp(g_listeners[i].salt, salt) &&
-            !strcmp(g_listeners[i].key, key)) {
-            ids[n] = g_listeners[i].id;
-            states[n] = g_listeners[i].L;
-            n++;
-        }
+        const net_listener *l = &g_listeners[i];
+        if (!l->id || l->kind != kind || strcmp(l->key, key) != 0 || _stricmp(l->salt, salt) != 0) continue;
+        if (kind == NET_LISTEN_ENT && l->net_id != net_id) continue;
+        picks[n].id = l->id;
+        picks[n].L = l->L;
+        picks[n].from = l->from;
+        picks[n].nargs = l->nargs;
+        memcpy(picks[n].args, l->args, sizeof picks[n].args);
+        n++;
     }
     ReleaseSRWLockShared(&g_net_lock);
 
     t_net_dispatch_depth++;
     for (i = 0; i < n; i++) {
         net_dispatch_ctx ctx;
-        /* Verify listener was not removed by an earlier handler. */
+        char why[160];
         int still_live = 0, j;
         AcquireSRWLockShared(&g_net_lock);
         for (j = 0; j < g_nlisteners; j++) {
-            if (g_listeners[j].id == ids[i] && g_listeners[j].L == states[i]) {
-                still_live = 1;
-                break;
-            }
+            if (g_listeners[j].id == picks[i].id && g_listeners[j].L == picks[i].L) { still_live = 1; break; }
         }
         ReleaseSRWLockShared(&g_net_lock);
         if (!still_live) continue;
-
-        ctx.listener_id = ids[i];
-        ctx.is_var = is_var;
+        if (kind == NET_LISTEN_MSG) {
+            if (picks[i].from == NET_FROM_HOST && !from_host) {
+                listener_drop(picks[i].id, picks[i].L, key, "it came from a client and the channel takes the host's only");
+                continue;
+            }
+            if (picks[i].from == NET_FROM_CLIENT && from_host) {
+                listener_drop(picks[i].id, picks[i].L, key, "it came from the host and the channel takes clients' only");
+                continue;
+            }
+            why[0] = '\0';
+            if (picks[i].nargs >= 0 &&
+                !net_check_args(vals, len, nvals, picks[i].nargs, picks[i].args, why, sizeof why)) {
+                listener_drop(picks[i].id, picks[i].L, key, why);
+                continue;
+            }
+        }
+        ctx.listener_id = picks[i].id;
+        ctx.kind = kind;
         ctx.sender_peer = sender_peer;
-        ctx.channel = key;
-        ctx.val_bytes = val_bytes;
-        ctx.val_len = val_len;
-        (void)sh_script_call_on_state(states[i], net_dispatch_job, &ctx);
+        ctx.key = key;
+        ctx.net_id = net_id;
+        ctx.vals = vals;
+        ctx.len = len;
+        ctx.nvals = nvals;
+        ctx.nargs = kind == NET_LISTEN_MSG ? picks[i].nargs : -1;
+        ctx.args = picks[i].args;
+        (void)sh_script_call_on_state(picks[i].L, net_dispatch_job, &ctx);
     }
     t_net_dispatch_depth--;
 }
 
-static int validate_and_apply_var_sync(const char *salt, const uint8_t *pkt, size_t len, size_t off, int apply)
+/* A frame this machine sent to itself (net.send "all" or "local"): the sender is this machine's own number. */
+static void net_dispatch_local(const uint8_t *pkt, size_t len)
+{
+    sh_net_custom_hdr hdr;
+    int me = (g_ne && g_ne->local_peer) ? g_ne->local_peer() : -1;
+    int from_host = !net_is_client_now();
+    if (!sh_net_custom_parse_header(pkt, len, &hdr)) return;
+    if (hdr.subop == SH_NET_SUBOP_MSG)
+        dispatch_listeners(NET_LISTEN_MSG, me, from_host, hdr.salt, hdr.channel, 0,
+                           pkt + hdr.payload_off, len - hdr.payload_off, 1);
+    else if (hdr.subop == SH_NET_SUBOP_CALL)
+        dispatch_listeners(NET_LISTEN_MSG, me, from_host, hdr.salt, hdr.channel, 0,
+                           pkt + hdr.payload_off + 1, len - hdr.payload_off - 1, pkt[hdr.payload_off]);
+}
+
+/* A batch's pairs: VAR_SYNC (key, value) or ENT_SYNC (net id, key, value). Validates the whole batch (apply 0), then
+ * stores it (apply 1) or calls the listeners of each pair (apply 2). */
+static int net_walk_sync(int ent, const char *salt, const uint8_t *pkt, size_t len, size_t off, int apply,
+                         int sender, int from_host)
 {
     net_buf_r r;
-    uint8_t pair_count = 0, i;
+    uint8_t pairs = 0, i;
     r.buf = pkt;
     r.len = len;
     r.pos = off;
     r.err = 0;
-    if (!nbr_u8(&r, &pair_count) || pair_count > NET_MAX_SYNC_PAIRS) return 0;
-    for (i = 0; i < pair_count; i++) {
+    if (!nbr_u8(&r, &pairs) || pairs > NET_MAX_SYNC_PAIRS) return 0;
+    for (i = 0; i < pairs; i++) {
         uint8_t klen = 0;
+        uint32_t id = 0;
         char key[SH_NET_MAX_CHANNEL_LEN + 1];
         size_t val_start;
+        if (ent && (!nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK)) return 0;
         if (!nbr_u8(&r, &klen) || klen == 0 || klen > SH_NET_MAX_CHANNEL_LEN) return 0;
         if (!nbr_bytes(&r, key, klen)) return 0;
         key[klen] = '\0';
         val_start = r.pos;
         if (!validate_typed_val(&r, 0)) return 0;
-        if (apply) net_var_store_set(salt, key, r.buf + val_start, r.pos - val_start);
+        if (apply == 1) {
+            if (ent) (void)evar_set(salt, id, 0, key, r.buf + val_start, r.pos - val_start);
+            else net_var_store_set(salt, key, r.buf + val_start, r.pos - val_start);
+        } else if (apply == 2) {
+            dispatch_listeners(ent ? NET_LISTEN_ENT : NET_LISTEN_VAR, sender, from_host, salt, key, id,
+                               r.buf + val_start, r.pos - val_start, 1);
+        }
     }
     return !r.err && r.pos == r.len;
 }
@@ -1441,43 +2175,226 @@ static int validate_and_apply_var_sync(const char *salt, const uint8_t *pkt, siz
 static void dispatch_rx_packet(const net_rx_pkt *pkt)
 {
     sh_net_custom_hdr hdr;
+    const uint8_t *body;
+    size_t body_len;
     if (!sh_net_custom_parse_header(pkt->data, pkt->len, &hdr)) return;
-    if (hdr.subop == SH_NET_SUBOP_MSG) {
-        dispatch_listeners(0, pkt->sender_peer, hdr.salt, hdr.channel,
-                           pkt->data + hdr.payload_off, pkt->len - hdr.payload_off);
-    } else if (hdr.subop == SH_NET_SUBOP_VAR_SET) {
-        dispatch_listeners(1, pkt->sender_peer, hdr.salt, hdr.channel,
-                           pkt->data + hdr.payload_off, pkt->len - hdr.payload_off);
-    } else if (hdr.subop == SH_NET_SUBOP_VAR_SYNC) {
-        net_buf_r r;
-        uint8_t pair_count = 0, i;
-        r.buf = pkt->data;
-        r.len = pkt->len;
-        r.pos = hdr.payload_off;
-        r.err = 0;
-        if (!nbr_u8(&r, &pair_count) || pair_count > NET_MAX_SYNC_PAIRS) return;
-        for (i = 0; i < pair_count; i++) {
-            uint8_t klen = 0;
-            char key[SH_NET_MAX_CHANNEL_LEN + 1];
-            size_t val_start;
-            if (!nbr_u8(&r, &klen) || klen == 0 || klen > SH_NET_MAX_CHANNEL_LEN) return;
-            if (!nbr_bytes(&r, key, klen)) return;
-            key[klen] = '\0';
-            val_start = r.pos;
-            if (!validate_typed_val(&r, 0)) return;
-            dispatch_listeners(1, pkt->sender_peer, hdr.salt, key, r.buf + val_start, r.pos - val_start);
+    body = pkt->data + hdr.payload_off;
+    body_len = pkt->len - hdr.payload_off;
+    switch (hdr.subop) {
+    case SH_NET_SUBOP_SYNC_REQ:
+        /* Answer only when the owner drains the receive queue. A peer may
+         * have left between receipt and this tick. */
+        if (pkt->sender_peer >= 0 && pkt->sender_peer < SH_NET_MAX_PEERS)
+            (void)sh_script_net_sync_vars(hdr.salt, (uint16_t)(1u << (unsigned)pkt->sender_peer));
+        break;
+    case SH_NET_SUBOP_MSG:
+        dispatch_listeners(NET_LISTEN_MSG, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
+        break;
+    case SH_NET_SUBOP_CALL:
+        dispatch_listeners(NET_LISTEN_MSG, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body + 1,
+                           body_len - 1, body[0]);
+        break;
+    case SH_NET_SUBOP_VAR_SET:
+        dispatch_listeners(NET_LISTEN_VAR, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
+        break;
+    case SH_NET_SUBOP_ENT_SET: {
+        uint32_t id;
+        memcpy(&id, body, sizeof id);
+        dispatch_listeners(NET_LISTEN_ENT, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, id, body + 4,
+                           body_len - 4, 1);
+        break;
+    }
+    case SH_NET_SUBOP_VAR_SYNC:
+    case SH_NET_SUBOP_ENT_SYNC:
+        (void)net_walk_sync(hdr.subop == SH_NET_SUBOP_ENT_SYNC, hdr.salt, pkt->data, pkt->len, hdr.payload_off, 2,
+                            pkt->sender_peer, pkt->from_host);
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- the late joiner's state --------------------------------------------------------------------------------- */
+
+/* One batch of a job's current phase into pkt, advancing its cursor (and its phase once the phase's entries are
+ * done). The length, or 0 when the batch is empty. Lock held. */
+static size_t net_sync_pack_locked(net_sync_job *j, uint8_t *pkt)
+{
+    int ent = j->phase == 1;
+    size_t pos = net_head(pkt, ent ? SH_NET_SUBOP_ENT_SYNC : SH_NET_SUBOP_VAR_SYNC, j->salt), count_pos;
+    int total = ent ? g_nevars : g_nvars;
+    uint8_t pairs = 0;
+    if (!pos) { j->phase = 2; j->done_ms = net_now_ms(); return 0; }
+    count_pos = pos++;
+    while (j->cursor < total) {
+        const char *salt = ent ? g_evars[j->cursor].salt : g_vars[j->cursor].salt;
+        int used = ent ? g_evars[j->cursor].used : g_vars[j->cursor].used;
+        if (used && !_stricmp(salt, j->salt)) {
+            const char *key = ent ? g_evars[j->cursor].key : g_vars[j->cursor].key;
+            const uint8_t *val = ent ? g_evars[j->cursor].val : g_vars[j->cursor].val;
+            size_t vlen = ent ? g_evars[j->cursor].val_len : g_vars[j->cursor].val_len;
+            size_t klen = strlen(key), need = (ent ? 4u : 0u) + 1u + klen + vlen;
+            if (pos + need > SH_NET_CUSTOM_MAX_PACKET || pairs >= NET_MAX_SYNC_PAIRS) {
+                if (pairs == 0) { j->cursor++; continue; }   /* cannot travel at all */
+                break;
+            }
+            if (ent) { memcpy(pkt + pos, &g_evars[j->cursor].id, 4); pos += 4; }
+            pkt[pos++] = (uint8_t)klen;
+            memcpy(pkt + pos, key, klen);
+            pos += klen;
+            memcpy(pkt + pos, val, vlen);
+            pos += vlen;
+            pairs++;
+        }
+        j->cursor++;
+    }
+    if (j->cursor >= total) {
+        j->phase++;
+        j->cursor = 0;
+        if (j->phase >= 2) j->done_ms = net_now_ms();
+    }
+    pkt[count_pos] = pairs;
+    return pairs ? pos : 0;
+}
+
+/* Sends what job `i` owes while its peer's local queue is at most half full; the pump resumes it. A job whose peer
+ * left ends (and a finished one is forgotten then, so the peer's return asks afresh). */
+static void net_sync_advance(int i)
+{
+    for (;;) {
+        uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
+        size_t len;
+        int peer;
+        AcquireSRWLockExclusive(&g_net_lock);
+        if (!g_sync_jobs[i].used) { ReleaseSRWLockExclusive(&g_net_lock); return; }
+        peer = g_sync_jobs[i].peer;
+        if (g_ne && g_ne->peer_unacked && tx_unacked(peer) < 0) {
+            g_sync_jobs[i].used = 0;
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return;
+        }
+        if (g_sync_jobs[i].phase >= 2 || g_tx[peer].bytes > SH_NET_TX_QUEUE_BYTES / 2u) {
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return;
+        }
+        len = net_sync_pack_locked(&g_sync_jobs[i], pkt);
+        ReleaseSRWLockExclusive(&g_net_lock);
+        if (len) (void)net_send_custom_wire(pkt, len, 0, (uint16_t)(1u << (unsigned)peer));
+    }
+}
+
+static void net_sync_advance_all(void)
+{
+    int i;
+    if (net_is_client_now()) return;
+    for (i = 0; i < NET_SYNC_JOBS; i++) net_sync_advance(i);
+}
+
+/* A job for `peer` and `salt`, unless one runs or finished less than NET_SYNC_REPEAT_MS ago. 1 when one runs. */
+static int net_sync_schedule(int peer, const char *salt)
+{
+    uint64_t now = net_now_ms();
+    int i, slot = -1, oldest = -1;
+    if (peer < 0 || peer >= SH_NET_MAX_PEERS || !salt || !salt[0] || strlen(salt) > SH_NET_MAX_SALT_LEN) return 0;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < NET_SYNC_JOBS; i++) {
+        net_sync_job *j = &g_sync_jobs[i];
+        if (!j->used) { if (slot < 0) slot = i; continue; }
+        if (j->peer == peer && !_stricmp(j->salt, salt)) {
+            if (j->phase < 2 || (now >= j->done_ms && now - j->done_ms < NET_SYNC_REPEAT_MS)) {
+                ReleaseSRWLockExclusive(&g_net_lock);
+                return 1;
+            }
+            slot = i;
+            oldest = -1;
+            break;
+        }
+        if (j->phase >= 2 && (oldest < 0 || j->done_ms < g_sync_jobs[oldest].done_ms)) oldest = i;
+    }
+    if (slot < 0) slot = oldest;
+    if (slot >= 0) {
+        net_sync_job *j = &g_sync_jobs[slot];
+        memset(j, 0, sizeof *j);
+        j->used = 1;
+        j->peer = peer;
+        _snprintf_s(j->salt, sizeof j->salt, _TRUNCATE, "%s", salt);
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    return slot >= 0;
+}
+
+int sh_script_net_sync_pending(int peer)
+{
+    int i, pending = 0;
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < NET_SYNC_JOBS; i++)
+        if (g_sync_jobs[i].used && g_sync_jobs[i].peer == peer && g_sync_jobs[i].phase < 2) pending = 1;
+    ReleaseSRWLockShared(&g_net_lock);
+    return pending;
+}
+
+/* The client: this mod's state is asked of the host once its scripts run (open_net records the mod). */
+static void net_sync_want_add(const char *salt)
+{
+    int i;
+    if (!salt || !salt[0] || strlen(salt) > SH_NET_MAX_SALT_LEN) return;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nsync_wants && _stricmp(g_sync_wants[i].salt, salt) != 0; i++) {}
+    if (i == g_nsync_wants && g_nsync_wants < NET_SYNC_WANTS) {
+        _snprintf_s(g_sync_wants[i].salt, sizeof g_sync_wants[i].salt, _TRUNCATE, "%s", salt);
+        g_sync_wants[i].sent = 0;
+        g_nsync_wants++;
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+static void net_sync_send_wants(void)
+{
+    int i;
+    if (!net_is_client_now() || !g_ne || !g_ne->send_custom) return;
+    if (g_ne->is_multiplayer && !g_ne->is_multiplayer()) return;
+    if (!g_ne->host_peer || g_ne->host_peer() < 0) return;
+    for (i = 0; i < NET_SYNC_WANTS; i++) {
+        uint8_t pkt[5 + SH_NET_MAX_SALT_LEN];
+        size_t len = 0;
+        AcquireSRWLockShared(&g_net_lock);
+        if (i < g_nsync_wants && !g_sync_wants[i].sent) len = net_head(pkt, SH_NET_SUBOP_SYNC_REQ, g_sync_wants[i].salt);
+        ReleaseSRWLockShared(&g_net_lock);
+        if (!len) continue;
+        net_ensure_recv_hook();
+        if (net_send_custom_wire(pkt, len, 1, 0)) {
+            AcquireSRWLockExclusive(&g_net_lock);
+            g_sync_wants[i].sent = 1;
+            ReleaseSRWLockExclusive(&g_net_lock);
         }
     }
 }
+
+/* ---- the pump -------------------------------------------------------------------------------------------------- */
 
 void sh_script_net_pump(void)
 {
     uint32_t owner_tid;
     sh_script_net_drain();
+    net_sync_advance_all();
     if (!sh_script_active() || !sh_script_started()) return;
     owner_tid = sh_script_owner_thread();
     if (!owner_tid || GetCurrentThreadId() != owner_tid) return;
     if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
+
+    {
+        /* Presence is noted on every read; reading it here too sees a person who left and came back between a mod's
+         * reads. */
+        uint64_t now = net_now_ms();
+        if (!g_people_ms || now < g_people_ms || now - g_people_ms >= NET_PEOPLE_REFRESH_MS) {
+            sh_net_user users[SH_NET_MAX_USERS];
+            uint32_t gens[SH_NET_MAX_USERS];
+            g_people_ms = now ? now : 1;
+            (void)net_people_read(users, gens);
+        }
+    }
+    net_sync_send_wants();
+    evar_check_removed();
 
     for (;;) {
         net_rx_pkt item;
@@ -1495,50 +2412,93 @@ void sh_script_net_pump(void)
     }
 }
 
-/* Replicated variables are the host's: a write is accepted only from the host's peer index in this peer's lobby
- * (a host has none, so it accepts no remote write). */
+/* Replicated state is the host's: a write is accepted only from the host's peer index in this peer's lobby (a host
+ * has none, so it accepts no remote write). */
 static int net_from_host(int sender_peer)
 {
     int host = (g_ne && g_ne->host_peer) ? g_ne->host_peer() : -1;
     return host >= 0 && sender_peer == host;
 }
 
+/* `n` well-formed values from r's position to the end. */
+static int net_values_end(net_buf_r *r, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) if (!validate_typed_val(r, 0)) return 0;
+    return !r->err && r->pos == r->len;
+}
+
 int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
 {
     sh_net_custom_hdr hdr;
+    net_buf_r r;
+    int from_host, sender, queue = 1;
     if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
+    from_host = net_from_host(sender_peer);
+    /* Senders are numbered as every machine numbers them: the host -1, a client its peer index on the host. */
+    sender = from_host ? -1 : sender_peer;
+    r.buf = pkt;
+    r.len = len;
+    r.pos = hdr.payload_off;
+    r.err = 0;
 
-    if (hdr.subop == SH_NET_SUBOP_MSG || hdr.subop == SH_NET_SUBOP_VAR_SET) {
-        net_buf_r r;
-        r.buf = pkt;
-        r.len = len;
-        r.pos = hdr.payload_off;
-        r.err = 0;
-        if (!validate_typed_val(&r, 0) || r.err || r.pos != r.len) return 0;
-        if (hdr.subop == SH_NET_SUBOP_VAR_SET) {
-            if (!net_from_host(sender_peer)) return 0;
-            net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, len - hdr.payload_off);
-        }
-    } else if (hdr.subop == SH_NET_SUBOP_VAR_SYNC) {
-        if (!net_from_host(sender_peer)) return 0;
-        if (!validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 0)) return 0;
-        (void)validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 1);
-    } else {
+    switch (hdr.subop) {
+    case SH_NET_SUBOP_MSG:
+        if (!net_values_end(&r, 1)) return 0;
+        break;
+    case SH_NET_SUBOP_CALL: {
+        uint8_t count = 0;
+        if (!nbr_u8(&r, &count) || count > SH_NET_MAX_ARGS || !net_values_end(&r, count)) return 0;
+        break;
+    }
+    case SH_NET_SUBOP_VAR_SET:
+        if (!from_host || !net_values_end(&r, 1)) return 0;
+        net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, len - hdr.payload_off);
+        break;
+    case SH_NET_SUBOP_VAR_SYNC:
+    case SH_NET_SUBOP_ENT_SYNC: {
+        int ent = hdr.subop == SH_NET_SUBOP_ENT_SYNC;
+        if (!from_host || !net_walk_sync(ent, hdr.salt, pkt, len, hdr.payload_off, 0, sender, from_host)) return 0;
+        (void)net_walk_sync(ent, hdr.salt, pkt, len, hdr.payload_off, 1, sender, from_host);
+        break;
+    }
+    case SH_NET_SUBOP_ENT_SET: {
+        uint32_t id = 0;
+        size_t start;
+        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK) return 0;
+        start = r.pos;
+        if (!net_values_end(&r, 1)) return 0;
+        (void)evar_set(hdr.salt, id, 0, hdr.channel, pkt + start, len - start);
+        break;
+    }
+    case SH_NET_SUBOP_ENT_CLEAR: {
+        uint32_t id = 0;
+        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK) return 0;
+        evar_drop(hdr.salt, id);
+        queue = 0;
+        break;
+    }
+    case SH_NET_SUBOP_SYNC_REQ:
+        if (net_is_client_now() || sender_peer < 0 || sender_peer >= SH_NET_MAX_PEERS) return 0;
+        /* The owner thread sends the snapshot through dispatch_rx_packet. */
+        break;
+    default:
         return 0;
     }
 
-    AcquireSRWLockExclusive(&g_net_lock);
-    if (!g_rx_queue) {
-        g_rx_queue = (net_rx_pkt *)calloc(NET_MAX_RX_QUEUE, sizeof *g_rx_queue);
+    if (queue) {
+        AcquireSRWLockExclusive(&g_net_lock);
+        if (!g_rx_queue) g_rx_queue = (net_rx_pkt *)calloc(NET_MAX_RX_QUEUE, sizeof *g_rx_queue);
+        if (g_rx_queue && g_rx_count < NET_MAX_RX_QUEUE) {
+            int tail = (g_rx_head + g_rx_count) % NET_MAX_RX_QUEUE;
+            g_rx_queue[tail].sender_peer = sender;
+            g_rx_queue[tail].from_host = from_host;
+            g_rx_queue[tail].len = len;
+            memcpy(g_rx_queue[tail].data, pkt, len);
+            g_rx_count++;
+        }
+        ReleaseSRWLockExclusive(&g_net_lock);
     }
-    if (g_rx_queue && g_rx_count < NET_MAX_RX_QUEUE) {
-        int tail = (g_rx_head + g_rx_count) % NET_MAX_RX_QUEUE;
-        g_rx_queue[tail].sender_peer = sender_peer;
-        g_rx_queue[tail].len = len;
-        memcpy(g_rx_queue[tail].data, pkt, len);
-        g_rx_count++;
-    }
-    ReleaseSRWLockExclusive(&g_net_lock);
 
     if (sh_script_active() && sh_script_started() &&
         GetCurrentThreadId() == sh_script_owner_thread() &&
@@ -1547,8 +2507,6 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     }
     return 1;
 }
-
-static int net_is_client_now(void);
 
 int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
 {
@@ -1672,61 +2630,15 @@ static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uin
 
 int sh_script_net_sync_vars(const char *salt, uint16_t peer_mask)
 {
-    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
-    net_buf_w w;
-    size_t salt_len, count_pos;
-    uint8_t pair_count = 0;
-    int i, sent_any = 1;
-    char low_salt[SH_NET_MAX_SALT_LEN + 1];
-    if (!salt || !salt[0] || peer_mask == 0) return 0;
-    salt_len = strlen(salt);
-    if (salt_len > SH_NET_MAX_SALT_LEN) return 0;
-    for (i = 0; i < (int)salt_len; i++) {
-        char c = salt[i];
-        low_salt[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    int p, any = 0;
+    if (!salt || !salt[0] || peer_mask == 0 || net_is_client_now()) return 0;
+    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
+        if (!(peer_mask & (uint16_t)(1u << (unsigned)p))) continue;
+        if (g_ne && g_ne->peer_unacked && g_ne->peer_unacked(p) < 0) continue;
+        if (net_sync_schedule(p, salt)) any = 1;
     }
-    low_salt[salt_len] = '\0';
-
-    /* Snapshot matching var entries under lock, then pack into <=1024 B VAR_SYNC packets. */
-    w.buf = pkt; w.cap = sizeof pkt; w.pos = 0; w.overflow = 0;
-    nbw_u8(&w, SH_NET_CUSTOM_MAGIC_0);
-    nbw_u8(&w, SH_NET_CUSTOM_MAGIC_1);
-    nbw_u8(&w, SH_NET_CUSTOM_VERSION);
-    nbw_u8(&w, SH_NET_SUBOP_VAR_SYNC);
-    nbw_u8(&w, (uint8_t)salt_len);
-    nbw_bytes(&w, low_salt, salt_len);
-    count_pos = w.pos;
-    nbw_u8(&w, 0);
-
-    AcquireSRWLockShared(&g_net_lock);
-    for (i = 0; i < g_nvars; i++) {
-        size_t klen, need;
-        if (!g_vars[i].used || _stricmp(g_vars[i].salt, low_salt) != 0) continue;
-        klen = strlen(g_vars[i].key);
-        need = 1u + klen + g_vars[i].val_len;
-        if (pair_count > 0 && (w.pos + need > SH_NET_CUSTOM_MAX_PACKET || pair_count >= NET_MAX_SYNC_PAIRS)) {
-            pkt[count_pos] = pair_count;
-            ReleaseSRWLockShared(&g_net_lock);
-            if (!net_send_custom_wire(pkt, w.pos, 0, peer_mask)) sent_any = 0;
-            AcquireSRWLockShared(&g_net_lock);
-            w.pos = count_pos + 1u;
-            w.overflow = 0;
-            pair_count = 0;
-        }
-        if (w.pos + need <= SH_NET_CUSTOM_MAX_PACKET && i < g_nvars && g_vars[i].used) {
-            nbw_u8(&w, (uint8_t)klen);
-            nbw_bytes(&w, g_vars[i].key, klen);
-            nbw_bytes(&w, g_vars[i].val, g_vars[i].val_len);
-            pair_count++;
-        }
-    }
-    ReleaseSRWLockShared(&g_net_lock);
-
-    if (pair_count > 0) {
-        pkt[count_pos] = pair_count;
-        if (!net_send_custom_wire(pkt, w.pos, 0, peer_mask)) sent_any = 0;
-    }
-    return sent_any;
+    net_sync_advance_all();
+    return any;
 }
 
 static int net_is_client_now(void)
@@ -1787,6 +2699,11 @@ static int l_net_player_peer(lua_State *L)
     if (!ent) { lua_pushnil(L); return 1; }
     if (sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER)
         sh_script_refuse(L, "\"net.player_peer\" requires a player handle");
+    /* The player's slot names its lobby user, whose peer index is the same number on every machine. */
+    if (net_player_index(ent, &peer)) {
+        lua_pushinteger(L, (lua_Integer)peer);
+        return 1;
+    }
     if (!g_ne || !g_ne->player_target || !g_ne->player_target(ent, &mask, &is_local, &peer)) {
         lua_pushnil(L);
         return 1;
@@ -1796,7 +2713,8 @@ static int l_net_player_peer(lua_State *L)
         lua_pushinteger(L, (lua_Integer)lp);
         return 1;
     }
-    if (peer < 0) {
+    /* Without the slot table a remote player's number is known on the host only (its peer mask). */
+    if (peer < 0 || net_is_client_now()) {
         lua_pushnil(L);
         return 1;
     }
@@ -2011,7 +2929,8 @@ static int l_net_hook_remove(lua_State *L)
         listener_remove_by_id(u->id, L);
         u->id = 0;
     }
-    return 0;
+    lua_pushboolean(L, 1);
+    return 1;
 }
 
 static int l_net_send(lua_State *L)
@@ -2022,11 +2941,12 @@ static int l_net_send(lua_State *L)
     size_t pkt_len = 0;
     char err[160] = { 0 };
     int is_client = net_is_client_now();
-    int to_host = 0, also_local = 0;
+    int to_host = 0, also_local = 0, top = lua_gettop(L), count;
     uint16_t mask = 0;
     int ok = 1;
 
     if (is_client) {
+        /* A client sends to the host (nil, "host", -1 or the host's peer), or to itself ("local"). */
         int t = lua_type(L, 1);
         if (t == LUA_TNONE || t == LUA_TNIL) {
             to_host = 1;
@@ -2034,14 +2954,27 @@ static int l_net_send(lua_State *L)
             const char *s = lua_tostring(L, 1);
             if (!strcmp(s, "host") || !strcmp(s, "server")) to_host = 1;
             else if (!strcmp(s, "local")) also_local = 1;
-            else sh_script_refuse(L, "\"net.send\" on a client sends to the host (pass nil or \"host\")");
+            else sh_script_refuse(L, "\"net.send\" on a client sends to the host (nil, \"host\" or -1) or to \"local\"");
+        } else if (t == LUA_TNUMBER) {
+            int is_int = 0;
+            lua_Integer p = lua_tointegerx(L, 1, &is_int);
+            if (is_int && p == -1) to_host = 1;
+            else sh_script_refuse(L, "\"net.send\" on a client sends to the host (nil, \"host\" or -1) or to \"local\"");
+        } else if (sh_script_net_is_peer(L, 1, NULL)) {
+            sh_net_user u;
+            if (!sh_script_net_check_peer(L, 1, "net.send", &u)) {
+                lua_pushboolean(L, 0);
+                return 1;
+            }
+            if (u.peer == -1) to_host = 1;
+            else sh_script_refuse(L, "\"net.send\" on a client sends to the host; this peer is another client");
         } else {
-            sh_script_refuse(L, "\"net.send\" on a client sends to the host (pass nil or \"host\")");
+            sh_script_refuse(L, "\"net.send\" on a client sends to the host (nil, \"host\" or -1) or to \"local\"");
         }
     } else {
         int t = lua_type(L, 1);
         if (t == LUA_TNONE || t == LUA_TNIL) {
-            /* On host: nil targets all remote peers (consistent with M3 spec). */
+            /* On the host nil is every remote peer. */
             mask = 0xFFFFu;
             also_local = 0;
         } else if (!parse_target(L, 1, "net.send", &mask, &also_local)) {
@@ -2051,10 +2984,13 @@ static int l_net_send(lua_State *L)
     }
 
     channel = check_channel_arg(L, 2, "net.send", "channel");
-    if (!sh_net_custom_encode_lua(L, 3, SH_NET_SUBOP_MSG, salt, channel,
-                                  pkt, sizeof pkt, &pkt_len, err, sizeof err)) {
+    count = top > 2 ? top - 2 : 0;
+    if (count > SH_NET_MAX_ARGS)
+        sh_script_refuse(L, "\"net.send\" sends at most %d values, got %d", SH_NET_MAX_ARGS, count);
+    /* One value (or none) is a MSG frame, for one payload; several are a CALL frame. */
+    if (!net_encode_frame(L, 3, count, count >= 2 ? SH_NET_SUBOP_CALL : SH_NET_SUBOP_MSG, salt, channel, 0,
+                          pkt, sizeof pkt, &pkt_len, err, sizeof err))
         sh_script_refuse(L, "\"net.send\" %s", err[0] ? err : "could not encode payload");
-    }
 
     net_ensure_recv_hook();
 
@@ -2065,15 +3001,66 @@ static int l_net_send(lua_State *L)
             return 1;
         }
     }
-    if (also_local) {
-        sh_net_custom_hdr hdr;
-        int local_peer = (g_ne && g_ne->local_peer) ? g_ne->local_peer() : -1;
-        if (sh_net_custom_parse_header(pkt, pkt_len, &hdr)) {
-            dispatch_listeners(0, local_peer, hdr.salt, hdr.channel,
-                               pkt + hdr.payload_off, pkt_len - hdr.payload_off);
-        }
-    }
+    if (also_local) net_dispatch_local(pkt, pkt_len);
     lua_pushboolean(L, ok);
+    return 1;
+}
+
+/* net.on's options: args (a list of up to 16 type names, each with "?" to take nil too) and from. */
+static void net_on_opts(lua_State *L, int idx, int *from, int *nargs, uint8_t *args)
+{
+    if (lua_type(L, idx) != LUA_TTABLE)
+        sh_script_refuse(L, "\"net.on\" options are a table, got %s", luaL_typename(L, idx));
+    lua_pushnil(L);
+    while (lua_next(L, idx) != 0) {
+        const char *k;
+        if (lua_type(L, -2) != LUA_TSTRING)
+            sh_script_refuse(L, "\"net.on\" options are named: args and from");
+        k = lua_tostring(L, -2);
+        if (!strcmp(k, "from")) {
+            const char *v = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+            if (v && !strcmp(v, "any")) *from = NET_FROM_ANY;
+            else if (v && !strcmp(v, "host")) *from = NET_FROM_HOST;
+            else if (v && !strcmp(v, "client")) *from = NET_FROM_CLIENT;
+            else sh_script_refuse(L, "\"net.on\" from is \"host\", \"client\" or \"any\"");
+        } else if (!strcmp(k, "args")) {
+            lua_Integer n, i;
+            if (lua_type(L, -1) != LUA_TTABLE)
+                sh_script_refuse(L, "\"net.on\" args is a list of type names, got %s", luaL_typename(L, -1));
+            n = (lua_Integer)lua_rawlen(L, -1);
+            if (n > SH_NET_MAX_ARGS) sh_script_refuse(L, "\"net.on\" args lists at most %d types", SH_NET_MAX_ARGS);
+            for (i = 1; i <= n; i++) {
+                size_t len = 0;
+                const char *s;
+                char name[16];
+                int t, opt = 0;
+                lua_rawgeti(L, -1, i);
+                s = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : NULL;
+                if (s && len > 1 && s[len - 1] == '?') { opt = 1; len--; }
+                if (s && len < sizeof name) { memcpy(name, s, len); name[len] = '\0'; }
+                else name[0] = '\0';
+                for (t = NET_ARG_ANY; t <= NET_ARG_PLAYER && strcmp(name, k_net_arg_names[t]) != 0; t++) {}
+                if (t > NET_ARG_PLAYER)
+                    sh_script_refuse(L, "\"net.on\" args[%d] is not a type: any, nil, boolean, number, integer, string, "
+                                        "vec3, table, entity or player, each with ? to take nil too", (int)i);
+                args[i - 1] = (uint8_t)(t | (opt ? NET_ARG_OPTIONAL : 0));
+                lua_pop(L, 1);
+            }
+            *nargs = (int)n;
+        } else {
+            sh_script_refuse(L, "\"net.on\" has no option \"%s\"; it takes args and from", k);
+        }
+        lua_pop(L, 1);
+    }
+}
+
+static int net_push_hook(lua_State *L, uint32_t id)
+{
+    net_hook_ud *u;
+    if (!id) return luaL_error(L, "not enough memory");
+    u = (net_hook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
+    u->id = id;
+    luaL_setmetatable(L, SHS_MT_NET_HOOK);
     return 1;
 }
 
@@ -2081,18 +3068,15 @@ static int l_net_on(lua_State *L)
 {
     const char *salt = sh_script_salt(L);
     const char *channel = check_channel_arg(L, 1, "net.on", "channel");
-    uint32_t id;
-    net_hook_ud *u;
+    int from = NET_FROM_ANY, nargs = -1;
+    uint8_t args[SH_NET_MAX_ARGS];
     if (lua_type(L, 2) != LUA_TFUNCTION)
         sh_script_refuse(L, "\"net.on\" needs a handler function as its second value, got %s",
                          lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
+    memset(args, 0, sizeof args);
+    if (!lua_isnoneornil(L, 3)) net_on_opts(L, 3, &from, &nargs, args);
     net_ensure_recv_hook();
-    id = listener_add(L, 0, salt, channel, 2);
-    if (!id) return luaL_error(L, "not enough memory");
-    u = (net_hook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
-    u->id = id;
-    luaL_setmetatable(L, SHS_MT_NET_HOOK);
-    return 1;
+    return net_push_hook(L, listener_add(L, NET_LISTEN_MSG, salt, channel, 0, from, nargs, args, 2));
 }
 
 static int l_net_set_var(lua_State *L)
@@ -2128,15 +3112,17 @@ static int l_net_set_var(lua_State *L)
     }
 
     net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, pkt_len - hdr.payload_off);
-    dispatch_listeners(1, -1, hdr.salt, hdr.channel, pkt + hdr.payload_off, pkt_len - hdr.payload_off);
+    dispatch_listeners(NET_LISTEN_VAR, -1, 1, hdr.salt, hdr.channel, 0, pkt + hdr.payload_off,
+                       pkt_len - hdr.payload_off, 1);
     lua_pushboolean(L, 1);
     return 1;
 }
 
-static int l_net_get_var(lua_State *L)
+/* net.var reads a map variable. */
+static int l_net_map_var(lua_State *L)
 {
     const char *salt = sh_script_salt(L);
-    const char *key = check_channel_arg(L, 1, "net.get_var", "key");
+    const char *key = check_channel_arg(L, 1, "net.var", "key");
     uint8_t val[SH_NET_CUSTOM_MAX_PACKET];
     size_t val_len = 0;
     net_buf_r r;
@@ -2161,18 +3147,143 @@ static int l_net_on_var(lua_State *L)
 {
     const char *salt = sh_script_salt(L);
     const char *key = check_channel_arg(L, 1, "net.on_var", "key");
-    uint32_t id;
-    net_hook_ud *u;
     if (lua_type(L, 2) != LUA_TFUNCTION)
         sh_script_refuse(L, "\"net.on_var\" needs a handler function as its second value, got %s",
                          lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
     net_ensure_recv_hook();
-    id = listener_add(L, 1, salt, key, 2);
-    if (!id) return luaL_error(L, "not enough memory");
-    u = (net_hook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
-    u->id = id;
-    luaL_setmetatable(L, SHS_MT_NET_HOOK);
+    return net_push_hook(L, listener_add(L, NET_LISTEN_VAR, salt, key, 0, NET_FROM_ANY, -1, NULL, 2));
+}
+
+static void net_limit(lua_State *L, const char *name, lua_Integer v)
+{
+    lua_pushinteger(L, v);
+    lua_setfield(L, -2, name);
+}
+
+static int l_net_limits(lua_State *L)
+{
+    lua_createtable(L, 0, 14);
+    net_limit(L, "packet", SH_NET_CUSTOM_MAX_PACKET);
+    net_limit(L, "values", SH_NET_MAX_ARGS);
+    net_limit(L, "string", SH_NET_MAX_STRING_LEN);
+    net_limit(L, "table_depth", SH_NET_MAX_TABLE_DEPTH);
+    net_limit(L, "table_entries", SH_NET_MAX_TABLE_ENTRIES);
+    net_limit(L, "name", SH_NET_MAX_CHANNEL_LEN);
+    net_limit(L, "unacked", SH_NET_UNACKED_LIMIT);
+    net_limit(L, "engine_queue", SH_NET_ENGINE_MAX_MSG);
+    net_limit(L, "held", SH_NET_TX_QUEUE_BYTES);
+    net_limit(L, "receive", SH_NET_RX_BUDGET_BYTES);
+    net_limit(L, "peers", SH_NET_MAX_PEERS);
+    net_limit(L, "players", SH_NET_MAX_PLAYERS);
+    net_limit(L, "map_vars", NET_MAX_VARS);
+    net_limit(L, "entity_vars", SH_NET_MAX_ENT_VARS);
     return 1;
+}
+
+/* The net id of the entity at `idx` (and its spawn id), refusing one that is not networked: 0 when it is gone. */
+static int net_check_networked(lua_State *L, int idx, const char *call, uint32_t *id, uint32_t *full)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *ent = sh_script_api_entity(L, idx, call, NULL);
+    uint32_t sid;
+    if (!ent || !e || !e->spawn_id) return 0;
+    sid = e->spawn_id(ent);
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return 0;
+    if (!SH_NET_IS_NETWORKED(sid))
+        sh_script_refuse(L, "\"%s\" needs a networked entity; this one exists on this machine only", call);
+    *id = sid & SH_NET_ID_MASK;
+    *full = sid;
+    return 1;
+}
+
+static int l_set_net_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key;
+    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
+    size_t pkt_len = 0, off;
+    char err[160] = { 0 };
+    sh_net_custom_hdr hdr;
+    uint32_t id = 0, full = 0;
+    int mp;
+    if (!net_check_networked(L, 1, "set_net_var", &id, &full)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    key = check_channel_arg(L, 2, "set_net_var", "key");
+    if (net_is_client_now()) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (!net_encode_frame(L, 3, 1, SH_NET_SUBOP_ENT_SET, salt, key, id, pkt, sizeof pkt, &pkt_len, err, sizeof err))
+        sh_script_refuse(L, "\"set_net_var\" %s", err[0] ? err : "could not encode value");
+    if (!sh_net_custom_parse_header(pkt, pkt_len, &hdr)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    off = hdr.payload_off + 4u;
+    if (!evar_room(hdr.salt, id, key)) {
+        lua_pushboolean(L, 0);
+        lua_pushfstring(L, "the map holds %d entity net vars already", SH_NET_MAX_ENT_VARS);
+        return 2;
+    }
+    net_ensure_recv_hook();
+    mp = (g_ne && g_ne->is_multiplayer && g_ne->is_multiplayer()) ? 1 : 0;
+    if (mp && !net_send_custom_wire(pkt, pkt_len, 0, 0xFFFFu)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (!evar_set(hdr.salt, id, full, key, pkt + off, pkt_len - off)) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, "not enough memory");
+        return 2;
+    }
+    dispatch_listeners(NET_LISTEN_ENT, -1, 1, hdr.salt, key, id, pkt + off, pkt_len - off, 1);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_net_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key;
+    uint8_t val[SH_NET_CUSTOM_MAX_PACKET];
+    size_t val_len = 0;
+    uint32_t id = 0, full = 0;
+    net_buf_r r;
+    if (!net_check_networked(L, 1, "net_var", &id, &full)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    key = check_channel_arg(L, 2, "net_var", "key");
+    net_ensure_recv_hook();
+    if (!evar_get(salt, id, key, val, sizeof val, &val_len)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    r.buf = val;
+    r.len = val_len;
+    r.pos = 0;
+    r.err = 0;
+    if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) lua_pushnil(L);
+    return 1;
+}
+
+static int l_on_net_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key;
+    uint32_t id = 0, full = 0;
+    if (!net_check_networked(L, 1, "on.net_var", &id, &full)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    key = check_channel_arg(L, 2, "on.net_var", "key");
+    if (lua_type(L, 3) != LUA_TFUNCTION)
+        sh_script_refuse(L, "\"on.net_var\" needs a handler function as its third value, got %s",
+                         lua_isnoneornil(L, 3) ? "nothing" : luaL_typename(L, 3));
+    net_ensure_recv_hook();
+    return net_push_hook(L, listener_add(L, NET_LISTEN_ENT, salt, key, id, NET_FROM_ANY, -1, NULL, 3));
 }
 
 static void open_net(lua_State *L)
@@ -2198,6 +3309,9 @@ static void open_net(lua_State *L)
     (void)lua_newuserdatauv(L, sizeof(int), 0);
     luaL_setmetatable(L, SHS_MT_NET_GC);
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_GC);
+
+    /* A client asks the host for this mod's replicated state once its scripts run (the pump sends it). */
+    net_sync_want_add(sh_script_salt(L));
 }
 
 #include "script_api_net.gen.h"
@@ -2337,10 +3451,77 @@ static int eng_peer_count(void)
     return 1 + remote;
 }
 
+/* This machine's peer index on the host: -1 on the host (idLobby vtable +0x8, IsHost) and with no lobby; a client's
+ * idLobby +0x1E94, written from the host's hello ack (idLobby::HandleHelloAck, VK 0x1418010D0 / GL 0x141801CD0). */
 static int eng_local_peer(void)
 {
-    /* On the host, idLobby represents the local host peer as -1 (SendToUser / SendToPeers). */
-    return -1;
+    void *lobby = eng_acting_lobby();
+    int peer = -1;
+    if (!lobby) return -1;
+    __try {
+        void **vt = *(void ***)lobby;
+        if (vt && !((net_lobby_bool_fn)vt[NET_LOBBY_IS_HOST_VOFF / sizeof(void *)])(lobby))
+            peer = *(const int *)((const uint8_t *)lobby + SH_NET_LOBBY_PEER_ON_HOST_OFF);
+    } __except (av_only(GetExceptionCode())) {
+        peer = -1;
+    }
+    return (peer >= 0 && peer < SH_NET_MAX_PEERS) ? peer : -1;
+}
+
+/* The acting lobby's users (idLobby +0x4E20 lobbyUser_t*, count +0x4E28; the list is compacted when a user leaves,
+ * idLobby::RemoveUsersWithDisconnectedPeers VK 0x141985920 / GL 0x141979FF0), those with a lobbyUserID. */
+static int eng_users(sh_net_user *out, int cap)
+{
+    void *lobby = eng_acting_lobby();
+    int n = 0;
+    if (!lobby || !out || cap <= 0) return 0;
+    __try {
+        const uint8_t *lb = (const uint8_t *)lobby;
+        const uint8_t *const *list = *(const uint8_t *const *const *)(lb + SH_NET_LOBBY_USERS_OFF);
+        int count = *(const int *)(lb + SH_NET_LOBBY_USER_COUNT_OFF), i;
+        if (!list || count <= 0 || count > 64) return 0;
+        for (i = 0; i < count && n < cap; i++) {
+            const uint8_t *u = list[i];
+            uint32_t lo;
+            uint8_t hi;
+            size_t k;
+            if (!u) continue;
+            lo = *(const uint32_t *)(u + SH_NET_USER_ID_OFF);
+            hi = *(const uint8_t *)(u + SH_NET_USER_ID_HI_OFF);
+            if (lo == 0 || hi == 0xFFu) continue;
+            out[n].key = (uint64_t)lo | ((uint64_t)hi << 32);
+            out[n].peer = *(const int *)(u + SH_NET_USER_PEER_OFF);
+            for (k = 0; k < SH_NET_NAME_MAX; k++) {
+                char c = (char)u[SH_NET_USER_NAME_OFF + k];
+                if (!c) break;
+                out[n].name[k] = ((unsigned char)c < 0x20u || c == 0x7F) ? '?' : c;
+            }
+            out[n].name[k] = '\0';
+            n++;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        n = 0;
+    }
+    return n;
+}
+
+/* The lobbyUserID of a player slot: idGameLocal +0x49D494 + slot * 8, a u32 then a u8 (0 / 0xFF is none), written by
+ * SetupPlayer (VK 0x1403B6BC0 / GL 0x1403B62E0) and read by VK 0x140392E60 / GL 0x140392730. */
+static int eng_slot_user(int slot, uint64_t *key)
+{
+    const uint8_t *gm = (const uint8_t *)sh_entity_gamemgr();
+    uint32_t lo = 0;
+    uint8_t hi = 0xFFu;
+    if (!gm || !key || slot < 0 || slot >= SH_NET_MAX_PLAYERS) return 0;
+    __try {
+        lo = *(const uint32_t *)(gm + SH_NET_GAME_SLOT_USERS_OFF + (size_t)slot * 8u);
+        hi = *(const uint8_t *)(gm + SH_NET_GAME_SLOT_USERS_OFF + (size_t)slot * 8u + 4u);
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+    if (lo == 0 || hi == 0xFFu) return 0;
+    *key = (uint64_t)lo | ((uint64_t)hi << 32);
+    return 1;
 }
 
 static int eng_player_target(void *player, uint16_t *out_mask, int *out_is_local, int *out_peer_index)
@@ -2645,7 +3826,9 @@ static const sh_script_net_engine k_net_engine = {
     eng_send_custom,
     eng_ensure_recv_hook,
     eng_host_peer,
-    eng_peer_unacked
+    eng_peer_unacked,
+    eng_users,
+    eng_slot_user
 };
 
 static void **decode_rip_slot(const uint8_t *site)
@@ -2742,6 +3925,9 @@ int sh_script_net_install(const uint8_t *module_base)
 
     sh_script_net_set_engine(&k_net_engine);
     sh_script_net_register();
+    sh_script_net_peer_register();
+    /* A mod's saved data (store.mod, store.map, store.player) installs with the session's services. */
+    (void)sh_script_store_install();
     if (ok >= 3 && g_session_slot && g_game_slot && g_common_slot) {
         backend_log(custom_ok >= 2
             ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 recv)"

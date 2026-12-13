@@ -44,28 +44,6 @@ function Entity:parent() end
 ---@return Entity[] # at most 64 entities
 function Entity:children() end
 
----Sets how see-through the entity is.
----Realm: server. Leaves behind: entity.
----@param opacity number 0 invisible to 1 solid; values outside are clamped.
----@return boolean # true when applied
-function Entity:set_opacity(opacity) end
-
----Sets a shader parameter on the entity's render model.
----Realm: server. Leaves behind: entity.
----@param name string The render parm's name.
----@param x number|table A { x, y, z, w } table, or the first number.
----@param y? number Second number; defaults to x.
----@param z? number Third number; defaults to x.
----@param w? number Fourth number; 1 by default.
----@return boolean # true when applied
-function Entity:set_render_parm(name, x, y, z, w) end
-
----Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights.
----Realm: server. Leaves behind: entity.
----@param enable boolean true to start mirroring, false to stop.
----@return boolean # true when the mirroring was set or cleared
-function Entity:mirror_parent_looks(enable) end
-
 ---Sweeps a demon's body from where it stands to a point and returns what would stop it.
 ---Realm: server. Leaves behind: none.
 ---@param to Vec3|Entity Where the actor would finish.
@@ -119,11 +97,6 @@ function trace(from, to, radius, ignore, as) end
 ---@param position Vec3|Entity A position or an entity.
 ---@return Vec3|nil # nil when there is no ground under it
 function ground_below(position) end
-
----Returns the game's difficulty.
----Realm: server. Leaves behind: none.
----@return integer|nil # 0 easy, 1 medium, 2 hard, 3 ultra-violent, 4 nightmare; nil when it cannot be read
-function difficulty() end
 
 ---Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends.
 ---Realm: server. Leaves behind: time.

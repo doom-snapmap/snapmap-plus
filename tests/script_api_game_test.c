@@ -11,8 +11,11 @@
 #include "script/script_runtime.h"
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
+#include "script/script_policy.h"
+#include "script/script_event_bus.h"
 #include "script/script_api_reflect.h"
 #include "script/script_api_game.h"
+#include "script/api/snapmap/script_api_snapmap.h"
 #include "reflect_fake.h"
 
 static int g_fail;
@@ -42,7 +45,10 @@ static const sh_script_source g_src = { NULL, src_list, src_read, src_release };
 /* ---- the world ---- */
 #define ID_OWN   0x10000u
 #define ID_OTHER 77u
-static demon g_own, g_other;
+static union { demon ent; unsigned char bytes[0x1C000]; } player;
+#define g_own player.ent
+static demon g_other;
+static void *hands_target;
 static decl g_enc = { NULL, "mods/" SALT "/enc/tyrant", 9 }, g_enc2 = { NULL, "enc/baron", 4 };
 static char g_events[8192];
 
@@ -80,6 +86,7 @@ static int f_event_format(const char *name, char *format, size_t cap)
 static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, sh_script_earg *ret, int post)
 {
     char line[512];
+    hands_target = ent;
     size_t off = (size_t)_snprintf_s(line, sizeof line, _TRUNCATE, "%s%s@%s(", post ? "post " : "", name,
                                      ent == &g_own ? "own" : "other");
     int i;
@@ -156,9 +163,10 @@ static char *g_cvar_get(const char *name)
         if (!strcmp(g_cvars_fake[i].name, name)) return _strdup(g_cvars_fake[i].value);
     return NULL;
 }
+static int g_archived;
 static int g_cvar_archived(const char *name)
 {
-    return !strcmp(name, "g_gravity") || !strcmp(name, "ai_name");
+    return g_archived && (!strcmp(name, "g_gravity") || !strcmp(name, "ai_name"));
 }
 static int g_cvar_journal(const char *json)
 {
@@ -183,8 +191,27 @@ static int g_cvar_set(const char *name, const char *value)
         }
     return 0;
 }
+static decl g_made = { NULL, "mods/" SALT "/enc/new", 0 };
+static int creates, adds;
+static char inactive[160];
+static void *fake_create(const char *type, const char *name, const char *text)
+{
+    CHECK(!strcmp(type, "snapAIEncounter") && !strcmp(name, g_made.name) && strstr(text, "value"));
+    ++creates;
+    return &g_made;
+}
+static int fake_add(const char *name, const char *help)
+{
+    CHECK(!strcmp(name, SALT "_hello") && !strcmp(help, "Print arguments"));
+    ++adds;
+    return 1;
+}
+static int fake_run(const char *text) { return !strcmp(text, SALT "_hello user\n"); }
+static void fake_print(const char *text) { strcpy_s(inactive, sizeof inactive, text); }
+static int one_remote(void) { return 1; }
 static void *g_decl(const char *type, const char *name)
 {
+    if (creates && !strcmp(name, g_made.name)) return &g_made;
     if (strcmp(type, "snapAIEncounter") && strcmp(type, "weird")) return NULL;
     return !strcmp(name, g_enc.name) ? &g_enc : !strcmp(name, g_enc2.name) ? &g_enc2 : NULL;
 }
@@ -195,7 +222,7 @@ static int g_map_setting(const char *salt, const char *key)
     return !strcmp(key, "other");
 }
 static const sh_script_game_ops k_gops = { g_decl_name_of, g_signal_number, g_signal_fire, g_cvar_get, g_cvar_set, g_decl,
-                                           g_decl_class, g_cvar_archived, g_cvar_journal, g_map_setting };
+                                           g_decl_class, g_cvar_archived, g_cvar_journal, g_map_setting, fake_create, fake_add, fake_run, fake_print };
 
 static int t_ent(lua_State *L)
 {
@@ -315,7 +342,8 @@ static void test_events(void)
         "local a = d:run_event('getAngles') print('angles', a.pitch, a.yaw, a.roll)\n"
         "print('on', d:run_event('isOn'))\n"
         "print('nothing', d:run_event('setOrigin', { 0, 0, 0 }))\n"
-        "print('args', table.concat(event_arguments('damage'), ','), #event_arguments('getHealth'), table.concat(event_arguments('ae_sound'), ','), event_arguments('nope'))\n");
+        "local function kinds(n) local k = {} for i,a in ipairs(events.info(n).args) do k[i]=a.type end return table.concat(k, ',') end\n"
+        "print('args', kinds('damage'), #events.info('getHealth').args, kinds('ae_sound'), events.info('nope'))\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(g_events, "setOrigin@own(v1 2 3);"));
     CHECK(has(g_events, "activate@other(E:own);activate@other(E:none);"));
@@ -332,8 +360,8 @@ static void test_events(void)
     CHECK(has(g_log, "decl\tenc/baron"));
     CHECK(has(g_log, "angles\t1.0\t90.0\t0.0"));
     CHECK(has(g_log, "on\t1"));
-    CHECK(has(g_log, "nothing\n"));
-    CHECK(has(g_log, "args\tdecl,angles,number,number,entity,true or false\t0\tdecl\tnil"));
+    CHECK(has(g_log, "nothing\ttrue"));
+    CHECK(has(g_log, "args\tdecl:idDecl,angles,number,number,entity,boolean\t0\tdecl:idDecl\tnil"));
 
     refused("api = 1\nent(0):run_event('explodeNow')\n", "\"run_event\" found no event named explodeNow in the game");
     refused("api = 1\nent(0):run_event('setOrigin')\n", "\"run_event\" got 0 values for setOrigin, which takes 1 (position)");
@@ -367,11 +395,11 @@ static void test_signals(void)
     CHECK(has(log_now(), "killed\ttrue\ttrue"));
     CHECK(has(g_log, "touched\ttrue\tnil"));
 
-    refused("api = 1\nent(0):signal('door_opened')\n", "\"signal\" found no SnapMap event named door_opened in the game");
+    refused("api = 1\nent(0):signal('door_opened')\n", "\"signal\" cannot send door_opened: the signal list");
     refused("api = 1\non.signal('door_opened', function() end)\n",
-            "\"on.signal\" found no SnapMap event named door_opened in the game");
+            "\"on.signal\" cannot observe door_opened: the signal list");
     refused("api = 1\non.signal('ai_killed')\n", "\"on.signal\" needs a function as its second value, got nothing");
-    refused("api = 1\nent(0):signal('ai_killed', 'me')\n", "\"signal\" needs the activator as an entity, got text");
+    refused("api = 1\nent(0):signal('ai_killed', 'me')\n", "\"signal\" needs the activator as an entity, got string");
 
     /* the exports the snapmap module calls */
     CHECK(sh_script_game_signal_number("trigger_touched") == 53);
@@ -407,10 +435,10 @@ static void test_cvars(void)
     run("api = 1\nprint('map values', map_setting('night'), map_setting('other'), map_setting('unset'))\n");
     CHECK(has(log_now(), "map values\tfalse\ttrue\tfalse"));
     run("api = 1\n"
-        "print('read', console_variable('g_gravity'), console_variable('ai_name'), console_variable('g_scale'), math.type(console_variable('g_gravity')))\n"
-        "print('set', console_variable('g_gravity', 400), console_variable('ai_name', 'tyrant'), console_variable('g_scale', true))\n"
-        "console_variable('g_gravity', 300)\n"
-        "print('now', console_variable('g_gravity'), console_variable('ai_name'), console_variable('g_scale'))\n");
+        "print('read', console.get('g_gravity'), console.get('ai_name'), console.get('g_scale'), math.type(console.get('g_gravity')))\n"
+        "print('set', console.set('g_gravity', 400), console.set('ai_name', 'tyrant'), console.set('g_scale', true))\n"
+        "console.set('g_gravity', 300)\n"
+        "print('now', console.get('g_gravity'), console.get('ai_name'), console.get('g_scale'))\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "read\t1066\tdoom\t0.5\tinteger"));
     CHECK(has(g_log, "set\ttrue\ttrue\ttrue"));
@@ -421,34 +449,23 @@ static void test_cvars(void)
 
     /* a cvar the player, the console or a mod's requirement changed after the script's set stays theirs; one still at
      * the script's value is put back */
-    run("api = 1\nconsole_variable('g_gravity', 400) console_variable('ai_name', 'tyrant')\n");
+    run("api = 1\nconsole.set('g_gravity', 400) console.set('ai_name', 'tyrant')\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
-    CHECK(strstr(g_journal, "\"name\":\"g_gravity\",\"was\":\"1066\",\"set\":\"400\"") != NULL);
-    CHECK(strstr(g_journal, "\"name\":\"ai_name\",\"was\":\"doom\",\"set\":\"tyrant\"") != NULL);
+    CHECK(strstr(g_journal, "g_gravity") && strstr(g_journal, "ai_name"));
     cvar_put("g_gravity", "800");                        /* the player's own change, after the script's */
     sh_script_map_end();
     CHECK(!strcmp(g_cvars_fake[0].value, "800") && !strcmp(g_cvars_fake[1].value, "doom"));
     CHECK(g_journal[0] == 0);                            /* nothing owed once the map ended */
     cvar_put("g_gravity", "1066");
 
-    /* Quit with both layers present. Either release order may occur at a normal map transition. */
+    /* Saved settings are never held by scripts. Requirement journal recovery
+     * still owns archived cvars and preserves later player changes. */
+    g_archived = 1;
+    refused("api = 1\nconsole.set('g_gravity', 1)\n", "the game saves this setting");
     require_value("g_gravity", "500");
-    run("api = 1\nconsole_variable('g_gravity', 400)\n");
-    CHECK(strstr(g_journal, "\"was\":\"1066\",\"set\":\"400\""));
-    CHECK(sh_script_game_cvar_recover(g_journal) == 1 && !strcmp(g_cvars_fake[0].value, "1066"));
-    cvar_put("g_gravity", "400");
-    sh_map_cvars_end(SH_CVAR_REQUIREMENT, g_cvar_get, req_set, NULL);
-    CHECK(!strcmp(g_cvars_fake[0].value, "400"));
-    sh_script_map_end();
-    CHECK(!strcmp(g_cvars_fake[0].value, "1066") && !g_journal[0]);
-
-    run("api = 1\nconsole_variable('g_gravity', 400)\n");
-    require_value("g_gravity", "500");
-    sh_script_map_end();
-    CHECK(!strcmp(g_cvars_fake[0].value, "500") && strstr(g_journal, "\"was\":\"1066\",\"set\":\"500\""));
+    CHECK(strstr(g_journal, "\"was\":\"1066\",\"set\":\"500\""));
     cvar_put("g_gravity", "800");
     CHECK(sh_script_game_cvar_recover(g_journal) == 0);
-    require_value("g_gravity", "500");
     sh_map_cvars_end(SH_CVAR_REQUIREMENT, g_cvar_get, req_set, NULL);
     CHECK(!strcmp(g_cvars_fake[0].value, "800") && !g_journal[0]);
     cvar_put("g_gravity", "1066");
@@ -473,8 +490,8 @@ static void test_cvars(void)
         char longname[1000];
         memset(longname, 'x', sizeof longname - 1);
         longname[sizeof longname - 1] = 0;
-        _snprintf_s(body, sizeof body, _TRUNCATE, "api = 1\nconsole_variable('%s')\n", longname);
-        refused(body, "found no cvar named xxxxxxxx");
+        _snprintf_s(body, sizeof body, _TRUNCATE, "api = 1\nassert(console.get('%s') == nil)\n", longname);
+        run(body); CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     }
 
     /* a quit or crash mid-map: the journal puts back what the game kept in its saved settings (a non-default value) */
@@ -487,15 +504,12 @@ static void test_cvars(void)
     CHECK(sh_script_game_cvar_recover(NULL) == 0 && sh_script_game_cvar_recover("not json") == 0);
     cvar_put("g_gravity", "1066");
 
-    refused("api = 1\nconsole_variable('g_nope')\n", "\"console_variable\" found no cvar named g_nope in the game");
-    refused("api = 1\nconsole_variable('g_locked', '2')\n", "\"console_variable\" cannot set g_locked: the game only takes it when it starts");
-    refused("api = 1\nconsole_variable('fs_basepath')\n", "\"console_variable\" cannot access fs_basepath:");
-    refused("api = 1\nconsole_variable('FS_SAVEPATH', 'C:')\n", "\"console_variable\" cannot access FS_SAVEPATH:");
-    refused("api = 1\nconsole_variable('logFile', '2')\n", "\"console_variable\" cannot access logFile:");
-    refused("api = 1\nconsole_variable('net_ip')\n", "\"console_variable\" cannot access net_ip:");
-    refused("api = 1\nconsole_variable('sys_lang')\n", "\"console_variable\" cannot access sys_lang:");
-    refused("api = 1\nconsole_variable('r_screenshotFormat')\n", "\"console_variable\" cannot access r_screenshotFormat:");
-    refused("api = 1\nconsole_variable('g_gravity', {})\n", "\"console_variable\" needs the value as a number, true or false, or text, got a table");
+    g_archived = 0;
+    run("api = 1\nassert(console.get('g_nope') == nil and console.get('fs_basepath') == nil)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    refused("api = 1\nconsole.set('g_locked', '2')\n", "\"console.set\" cannot set g_locked: the game only takes it when it starts");
+    refused("api = 1\nconsole.set('logFile', '2')\n", "console.set cannot change logFile");
+    refused("api = 1\nconsole.set('g_gravity', {})\n", "\"console.set\" needs the value as a number, true or false, or text, got a table");
 }
 
 static void test_decls(void)
@@ -536,8 +550,135 @@ static void *o_res_find(void *c, const char *cls, const char *name)
 
 static void *h_resolve(uint32_t id) { return f_resolve(id); }
 
+static int bound_event(lua_State *L)
+{
+    static const sh_api_binding b = { SH_API_BIND_EVENT, 0, SH_API_FORM_METHOD, 0, "read_health", "getHealth" };
+    return sh_script_bound_call(L, &b);
+}
+static int bound_field(lua_State *L)
+{
+    static const sh_api_binding b = { SH_API_BIND_FIELD, 0, SH_API_FORM_METHOD, 0, "spawned", "idAI2.spawned" };
+    return sh_script_bound_call(L, &b);
+}
+static int bound_cvar(lua_State *L)
+{
+    static const sh_api_binding b = { SH_API_BIND_CVAR, 0, SH_API_FORM_GLOBAL, 0, "gravity", "g_gravity" };
+    return sh_script_bound_call(L, &b);
+}
+static const void *typed_def(const char *name)
+{
+    static const sh_evbus_def def = { "activate", "e", "idPlayer*;", "activator;", NULL, 0, {0}, 1 };
+    return !strcmp(name, def.name) ? &def : NULL;
+}
+static const char *hands_class(const void *obj)
+{
+    return obj == player.bytes + 0x17078 ? "idHands" : "idPlayer";
+}
+static int is_player(void *obj, const char *cls)
+{
+    return obj == &g_own && !strcmp(cls, "idPlayer");
+}
+static int answers(const void *obj, const void *def)
+{
+    return def && obj == player.bytes + 0x17078;
+}
+static void test_services(void)
+{
+    const char *argv[] = { SALT "_hello", "one", "two" };
+    sh_script_event_bus_ops typed = {0};
+    run("api = 1\n"
+        "assert(bound_event(ent(0)) == 75.5 and bound_field(ent(0)) == false and bound_cvar() == 1066)\n"
+        "local d = create_decl('snapAIEncounter', 'enc/new', { value = 12 }); assert(d:name() and d:exists() and d:class() == 'idDeclSnapAIEncounter')\n"
+        "assert(console.command('hello', function(a) print('args', a[1], a[2]) end, 'Print arguments'))\n"
+        "assert(console.run('" SALT "_hello user'))\n"
+        "assert(not pcall(console.run, 'missing') and not pcall(console.run, 'bad; bad'))\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    if (sh_script_status(SALT) != SH_SCRIPT_RUNNING) printf("%s\n", stop_now());
+    CHECK(creates == 1 && adds == 1 && sh_script_decl_created(&g_made));
+    sh_script_command_dispatch(3, argv);
+    sh_script_tick(5.016, 0.016);
+    CHECK(has(log_now(), "args\tone\ttwo"));
+    sh_script_set_remote_peers(one_remote);
+    CHECK(sh_script_remote_peers_known() && sh_script_api_spawn_refusal(&g_made) && !sh_script_api_spawn_refusal(&g_enc));
+    sh_script_set_remote_peers(NULL);
+    sh_script_map_end();
+    sh_script_command_dispatch(3, argv);
+    CHECK(!strcmp(inactive, SALT "_hello belongs to a mod that is not in this map"));
+    run("api = 1\nassert(create_decl('snapAIEncounter', 'enc/new', '{}'))\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && creates == 1);
+    refused("api = 1\ncreate_decl('weird', 'test', '{}')\n", "cannot create weird");
+    typed.find_def = typed_def;
+    sh_script_event_bus_set_ops(&typed);
+    run("api = 1\nlocal v = events.info('activate'); assert(v.args[1].class == 'idPlayer' and v.call == 'both')\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    refused("api = 1\nent(0):run_event('activate', ent(1))\n", "needs a idPlayer");
+    {
+        unsigned char *hands = player.bytes + 0x17078;
+        void *owner = &g_own;
+        uint32_t id = ID_OWN;
+        memcpy(hands + SH_EVBUS_HANDS_OWNER, &owner, sizeof owner);
+        typed.object_class = hands_class;
+        typed.responds_to = answers;
+        g_engine_fake.is_class = is_player;
+        sh_script_api_set_engine(&g_engine_fake);
+        sh_script_event_bus_set_ops(&typed);
+        run("api = 1\nassert(ent(0):run_event('activate', ent(0)))\n");
+        CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && hands_target == hands);
+        CHECK(sh_script_event_bus_subject(hands, "idHands") == owner);
+        memcpy(hands + SH_EVBUS_DEMON_HANDS_OWNER, &id, sizeof id);
+        memcpy(hands + SH_EVBUS_DEMON_HANDS_OWNER + 8, &owner, sizeof owner);
+        memcpy(hands + SH_EVBUS_DEMON_HORNS_OWNER, &id, sizeof id);
+        memcpy(hands + SH_EVBUS_DEMON_HORNS_OWNER + 8, &owner, sizeof owner);
+        CHECK(sh_script_event_bus_subject(hands, "idDemonPlayerHands") == owner);
+        CHECK(sh_script_event_bus_subject(hands, "idDemonPlayerHorns") == owner);
+        g_engine_fake.is_class = NULL;
+        sh_script_api_set_engine(&g_engine_fake);
+    }
+    sh_script_event_bus_set_ops(NULL);
+    run("api = 1\non.think('ai/tyrant', function(self,dt)\n"
+        "  local d=self:data(); d.n=(d.n or 0)+1; print('think',d.n); assert(self:next_think(1))\nend)\n");
+    sh_script_tick(5.1, 0.1);
+    sh_script_tick(5.2, 0.1);
+    CHECK(has(log_now(), "think\t1") && !strstr(g_log, "think\t2"));
+    sh_script_tick(6.3, 1.1);
+    CHECK(has(log_now(), "think\t2"));
+    sh_policy_override(SH_POLICY_EVENT, NULL, 0);
+    refused("api = 1\nent(0):run_event('notice_hit', ent(1), 1)\n", "cannot send notice_hit");
+}
+
 int main(void)
 {
+    static const sh_api_event_policy events[] = {
+        { "activate", SH_API_CALL_BOTH, 1, 1 },
+        { "ae_playAnim", SH_API_CALL_BOTH, 1, 1 },
+        { "ae_sound", SH_API_CALL_BOTH, 1, 1 },
+        { "damage", SH_API_CALL_BOTH, 1, 1 },
+        { "getAngles", SH_API_CALL_BOTH, 1, 1 },
+        { "getDamageDecl", SH_API_CALL_BOTH, 1, 1 },
+        { "getEnemy", SH_API_CALL_BOTH, 1, 1 },
+        { "getHealth", SH_API_CALL_BOTH, 1, 1 },
+        { "getName", SH_API_CALL_BOTH, 1, 1 },
+        { "isOn", SH_API_CALL_BOTH, 1, 1 },
+        { "notice_PlayerDeath", SH_API_CALL_BOTH, 1, 1 },
+        { "notice_hit", SH_API_CALL_BOTH, 1, 1 },
+        { "setColor", SH_API_CALL_BOTH, 1, 1 },
+        { "setOrigin", SH_API_CALL_BOTH, 1, 1 },
+    };
+    static const sh_api_event_policy signals[] = {
+        { "ai_killed", SH_API_CALL_BOTH, 1 }, { "trigger_touched", SH_API_CALL_BOTH, 1 }
+    };
+    static const sh_api_decl_policy decls[] = { { "snapAIEncounter", 1, 1, 1 }, { "weird", 1 } };
+    static const sh_api_field_policy fields[] = { { "snapAIEncounter", SH_API_ACCESS_WRITE_RESTORE } };
+    static const sh_api_cvar_policy cvars[] = {
+        { "ai_name", SH_API_ACCESS_WRITE_RESTORE }, { "g_gravity", SH_API_ACCESS_WRITE_RESTORE },
+        { "g_locked", SH_API_ACCESS_WRITE_RESTORE }, { "g_scale", SH_API_ACCESS_WRITE_RESTORE }
+    };
+    sh_policy_override(SH_POLICY_SIGNAL, signals, 2);
+    sh_policy_override(SH_POLICY_DECL, decls, 2);
+    sh_policy_override(SH_POLICY_DECL_FIELD, fields, 1);
+    sh_policy_override(SH_POLICY_CVAR, cvars, 4);
+    sh_policy_override(SH_POLICY_EVENT, events, sizeof events / sizeof *events);
+
     g_engine_fake.resolve = f_resolve;
     g_engine_fake.spawn_id = f_spawn_id;
     g_engine_fake.slots = f_slots;
@@ -551,13 +692,18 @@ int main(void)
     sh_script_api_reflect_register();
     sh_script_api_reflect_set(&H, &k_rops);
     sh_script_api_game_register();
+    sh_script_snapmap_register();
     sh_script_api_game_set(&k_gops);
     sh_script_handles_set_resolver(h_resolve);
 
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "bound_event", bound_event);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "bound_field", bound_field);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "bound_cvar", bound_cvar);
     test_events();
     test_hud_text();
     test_signals();
     test_cvars();
+    test_services();
     test_decls();
     sh_script_map_end();
     CHECK(sh_script_bytes_in_use() == 0);

@@ -1,5 +1,8 @@
 /* script_api_net.h -- Host-driven stock SnapMap co-op presentation messages
- * (opcodes 0x18 and 0x7D-0x85) and session/peer inspection (Phase 2 Lane M1).
+ * (opcodes 0x18 and 0x7D-0x85) and session/peer inspection (Phase 2 Lane M1);
+ * mod-scoped messages (typed, directed channels), replicated map variables and
+ * entity net vars over wire byte 0x32, with the late joiner's state; the
+ * session's people (peer handles) and player slots.
  *
  * All wire layouts are statically verified on DOOM 2016 build 13954591 (VK & GL)
  * against idClientGameMsg_*::Serialize and idBitMsg::WriteBits/ReadBits/WriteString.
@@ -25,9 +28,14 @@ struct lua_State;
 #define SH_NET_CUSTOM_MAGIC_1        0x48u  /* 'H' */
 #define SH_NET_CUSTOM_VERSION        1u
 
-#define SH_NET_SUBOP_MSG             0x01u  /* net.send -> net.on */
+#define SH_NET_SUBOP_MSG             0x01u  /* net.send with one value -> net.on */
 #define SH_NET_SUBOP_VAR_SET         0x02u  /* net.set_var -> cache + net.on_var */
 #define SH_NET_SUBOP_VAR_SYNC        0x03u  /* host -> peer replicated var sync batch */
+#define SH_NET_SUBOP_ENT_SET         0x04u  /* host -> peers: one entity net var (key, u32 net id, value; nil clears) */
+#define SH_NET_SUBOP_ENT_SYNC        0x05u  /* host -> peer: entity net var batch (count, then net id, key, value) */
+#define SH_NET_SUBOP_ENT_CLEAR       0x06u  /* host -> peers: an entity was removed; its net vars are gone (u32 net id) */
+#define SH_NET_SUBOP_CALL            0x07u  /* net.send with several values -> net.on (channel, count, values) */
+#define SH_NET_SUBOP_SYNC_REQ        0x08u  /* client -> host: send this mod's replicated state (no body) */
 /* Scope 0 (salt length 0) is the product's own: control frames no mod can send or receive. */
 #define SH_NET_SUBOP_PRODUCT         0x10u
 #define SH_NET_PRODUCT_MAX_BODY      32u
@@ -51,6 +59,19 @@ struct lua_State;
 #define SH_NET_MAX_TABLE_ENTRIES     128    /* safety cap per table */
 #define SH_NET_CUSTOM_MAX_PACKET     1024u  /* strict <= 1024 byte total packet cap */
 #define SH_NET_MAX_PEERS             16
+#define SH_NET_MAX_PLAYERS           12     /* player slots, entity numbers 0..11 */
+#define SH_NET_MAX_ARGS              16     /* values in one net.send, types in one net.on args list */
+#define SH_NET_MAX_ENT_VARS          1024   /* entity net vars held at once, every mod together */
+#define SH_NET_MAX_USERS             32     /* lobby users read at once */
+#define SH_NET_NAME_MAX              64     /* a person's name, bytes */
+
+/* A spawn id is networked when its top byte is 1..0x7F: idGameLocal::UnregisterManagedObject (VK 0x1403BE440 /
+ * GL 0x1403BDDA0) counts the others as local objects, and the spawn id serializer (VK 0x140B3BE70 / GL 0x1408D0360)
+ * refuses them ("non-networked spawn ID"), writes the low 24 bits and reads them back as low24 | 0x01000000. The
+ * low 24 bits are the entity's net id, the same on every machine. */
+#define SH_NET_ID_MASK               0x00FFFFFFu
+#define SH_NET_ID_NETWORKED          0x01000000u
+#define SH_NET_IS_NETWORKED(spawn_id) (((spawn_id) & 0xFF000000u) != 0 && (int32_t)(spawn_id) > 0)
 
 enum sh_net_val_tag {
     SH_NET_TAG_NIL    = 0x00,
@@ -60,8 +81,24 @@ enum sh_net_val_tag {
     SH_NET_TAG_STRING = 0x04, /* u16 LE length (0..512) + UTF-8/ASCII bytes */
     SH_NET_TAG_VEC3   = 0x05, /* 3 x IEEE-754 little-endian float (12 bytes) */
     SH_NET_TAG_TABLE  = 0x06, /* u16 LE count (0..128) + count * (key, val) */
-    SH_NET_TAG_INT    = 0x07  /* 64-bit signed little-endian integer (8 bytes) */
+    SH_NET_TAG_INT    = 0x07, /* 64-bit signed little-endian integer (8 bytes) */
+    SH_NET_TAG_ENTITY = 0x08  /* u32 LE net id (low 24 bits of a networked spawn id); nil where it does not exist */
 };
+
+/* One person in the session: a user of the acting idLobby (+0x4E20 the lobbyUser_t* list, +0x4E28 its count).
+ * key is the lobbyUserID (user +0x14 u32 | user +0x18 u8 << 32); peer is the user's peerIndexOnHost (user +0x10, -1
+ * for the host's own people), the same number on every machine (idLobby::RemoveUsersWithDisconnectedPeers dumps it as
+ * "peerIndexOnHost", VK 0x141985920 / GL 0x141979FF0); name is user +0x681. Key 0 is the local person of a session
+ * without lobby users (solo play). */
+typedef struct sh_net_user {
+    uint64_t key;
+    int      peer;
+    char     name[SH_NET_NAME_MAX + 1];
+} sh_net_user;
+
+/* A peer handle is a handle of kind SH_API_KIND_PEER (sh_script_push_handle) whose key is the presence generation
+ * it was made in: every arrival of a person gets a new one, never reused in the process, so a person who leaves and
+ * comes back is a new presence and an old handle stays stale (R-architecture 3.2, corrected 2026-12-10). */
 
 /* Stock SnapMap reliable game message IDs (wire type = game_id + SH_NET_WIRE_BASE). */
 #define SH_NET_WIRE_BASE             0x33u
@@ -173,6 +210,8 @@ typedef struct sh_script_net_engine {
     int       (*is_host)(void);
     int       (*is_multiplayer)(void);
     int       (*peer_count)(void);
+    /* This machine's peer index on the host: idLobby +0x1E94 (peerIndexOnHost, set from the host's hello ack by
+     * idLobby::HandleHelloAck, VK 0x1418010D0 / GL 0x141801CD0); -1 on the host, in solo play or with no lobby. */
     int       (*local_peer)(void);
     /* Maps an idPlayer* to its remote peer mask (1<<peer or 0) and local flag (0/1).
      * Returns 1 on valid player, 0 when unreadable. */
@@ -192,11 +231,41 @@ typedef struct sh_script_net_engine {
     /* A connected peer's queued, unacknowledged reliable bytes (the counter QueueReliableMessage checks), or -1
      * when that peer is not connected. NULL: sends are not held. */
     int       (*peer_unacked)(int peer);
+    /* The acting lobby's users with a valid lobbyUserID, in lobby order: the count written (0 with no lobby or no
+     * users). NULL: the session has no people but the local one. */
+    int       (*users)(sh_net_user *out, int cap);
+    /* The lobbyUserID a player slot (0..11) belongs to: idGameLocal +0x49D494 + slot * 8 (u32, then u8; 0 / 0xFF is
+     * none), written by SetupPlayer and the snapshot reader on every machine. 1 with *key, 0 when the slot is free. */
+    int       (*slot_user)(int slot, uint64_t *key);
 } sh_script_net_engine;
 
+/* Sets the engine seam, and tells the runtime how many other machines the session has (sh_script_set_remote_peers:
+ * peer_count less this one). */
 void sh_script_net_set_engine(const sh_script_net_engine *engine);
 void sh_script_net_register(void);
 void sh_script_net_reset(void);
+/* The peer part (script_api_net_peer.c): net.peers, net.peer, net.slot_player, player:slot and the peer methods. */
+void sh_script_net_peer_register(void);
+
+/* ---- people (the peer part, script_api_net_peer.c, builds its rows on these) ---- */
+
+/* Read the session's people and note who came and went: a person seen again after an absence gets a new presence
+ * generation. Writes up to `cap` present people (lobby order) with their generations; returns the count. */
+int  sh_script_net_people(sh_net_user *out, uint32_t *gens, int cap);
+/* 1 with *out when the presence `gen` is in the session now; 0 when that person left (or left and came back). */
+int  sh_script_net_person(uint32_t gen, sh_net_user *out);
+/* The session's record of the presence `gen` (the object behind a peer handle), or NULL once that person left. */
+void *sh_script_net_presence(uint32_t gen);
+/* The person a peer handle at `idx` names, refreshed: 1 with *out, 0 when stale. Raises when it is no peer handle. */
+int  sh_script_net_check_peer(struct lua_State *L, int idx, const char *call, sh_net_user *out);
+/* 1 with the presence in *gen when the value at `idx` is a peer handle; 0 otherwise. */
+int  sh_script_net_is_peer(struct lua_State *L, int idx, uint32_t *gen);
+/* The player slot (0..11) of a player entity, or -1. */
+int  sh_script_net_slot_of(void *player);
+/* The player entity in a slot, or NULL. */
+void *sh_script_net_slot_player(int slot);
+/* The person a player slot belongs to: 1 with *key. */
+int  sh_script_net_slot_key(int slot, uint64_t *key);
 
 /* Incoming wire byte 0x32 intercept (called by idLobby::HandleReliableMsg detour & pure tests).
  * Returns 1 when msg carried wire byte 0x32 with 'SH' magic and was consumed, 0 to forward to orig. */
@@ -205,8 +274,14 @@ int  sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg);
 int  sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len);
 /* Drains any queued incoming 0x32 packets on the owning script thread (registered as a per-frame ticker). */
 void sh_script_net_pump(void);
-/* Packs and sends cached replicated variables for `salt` as VAR_SYNC (0x03) packets to `peer_mask`. */
+/* A late joiner's state: sends `salt`'s replicated variables (VAR_SYNC) and then its entity net vars (ENT_SYNC) to
+ * each peer in `peer_mask`, as much as that peer's local queue has room for now (half of SH_NET_TX_QUEUE_BYTES, the
+ * other half kept for live traffic); the pump sends the rest as acknowledgements make room. A client asks for it with
+ * SYNC_REQ once its own scripts run, so nothing is sent before it can be received. 0 when no peer in the mask is
+ * connected. */
 int  sh_script_net_sync_vars(const char *salt, uint16_t peer_mask);
+/* Sync work still owed to `peer` (any mod), for tests and the census: 1 while a job remains. */
+int  sh_script_net_sync_pending(int peer);
 /* Sends what the local queue holds as each peer's acknowledgements make room (also run by the per-frame pump). */
 void sh_script_net_drain(void);
 /* Bytes the local queue holds for a peer (0..15), or for the host (SH_NET_MAX_PEERS). */
@@ -266,6 +341,14 @@ int sh_script_net_lobby_peer_unacked(void *lobby, int peer);
                                                 * (lobby rcx, peerIndex edx, idBitMsg *r8); the body keeps
                                                 * rdi = lobby, r12 = movsxd peer, r15 = msg (bytes at +0x48) */
 #define SH_NET_LOBBY_HOST_PEER_OFF     0x1E90u /* idLobby::hostPeer (int) verified in SendToHost (VK & GL) */
+#define SH_NET_LOBBY_PEER_ON_HOST_OFF  0x1E94u /* idLobby::peerIndexOnHost (int), HandleHelloAck (VK & GL) */
+#define SH_NET_LOBBY_USERS_OFF         0x4E20u /* lobbyUser_t ** (idList data), compacted on removal (VK & GL) */
+#define SH_NET_LOBBY_USER_COUNT_OFF    0x4E28u /* int */
+#define SH_NET_USER_PEER_OFF           0x10u   /* lobbyUser_t::peerIndexOnHost (int) */
+#define SH_NET_USER_ID_OFF             0x14u   /* lobbyUserID: u32, then u8 at +0x18; 0 / 0xFF is none */
+#define SH_NET_USER_ID_HI_OFF          0x18u
+#define SH_NET_USER_NAME_OFF           0x681u  /* char[], the name the lobby prints for the user */
+#define SH_NET_GAME_SLOT_USERS_OFF     0x49D494u /* idGameLocal: 12 x 8-byte lobbyUserID per player slot (VK & GL) */
 
 #ifdef __cplusplus
 }

@@ -16,21 +16,28 @@ enum sh_api_kind {
     SH_API_KIND_PLAYER,
     SH_API_KIND_PROJECTILE,
     SH_API_KIND_TIMELINE,
+    SH_API_KIND_PEER,
+    SH_API_KIND_VIEW,
     SH_API_KIND_COUNT
 };
 
 /* The tables field rows fill: global ones every state gets, the others a module hands to a script. */
 enum sh_api_namespace {
+    SH_API_NS_FSM,
+    SH_API_NS_BOT,
     SH_API_NS_AUDIO,
     SH_API_NS_TIMER,
-    SH_API_NS_EVENT_HOOK,
     SH_API_NS_DECL,
+    SH_API_NS_CONSOLE,
+    SH_API_NS_EVENTS,
     SH_API_NS_ON,
-    SH_API_NS_FSM,
-    SH_API_NS_ENV_AREA,
+    SH_API_NS_STORE,
+    SH_API_NS_STORE_SCOPE,
+    SH_API_NS_GAME,
     SH_API_NS_NET,
     SH_API_NS_NET_HOOK,
     SH_API_NS_CMD,
+    SH_API_NS_ENV_AREA,
     SH_API_NS_VARS,
     SH_API_NS_NODE,
     SH_API_NS_HUD,
@@ -73,15 +80,15 @@ enum sh_api_compose {
 
 /* The keyed hook bus: on.<name>(key, fn). */
 enum sh_script_hook_kind {
+    SH_SCRIPT_HOOK_BEFORE_DAMAGE,
+    SH_SCRIPT_HOOK_KILL,
     SH_SCRIPT_HOOK_CAMERA,
     SH_SCRIPT_HOOK_PLAYER_ANIM,
     SH_SCRIPT_HOOK_PLAYER_INPUT,
     SH_SCRIPT_HOOK_PLAYER_MOVE,
-    SH_SCRIPT_HOOK_BEFORE_DAMAGE,
-    SH_SCRIPT_HOOK_KILL,
-    SH_SCRIPT_HOOK_PROJECTILE_IMPACT,
     SH_SCRIPT_HOOK_SNAPMAP_ACTION,
     SH_SCRIPT_HOOK_HUD_PAINT,
+    SH_SCRIPT_HOOK_PROJECTILE_IMPACT,
     SH_SCRIPT_HOOK_WEAPON_DEPLOY,
     SH_SCRIPT_HOOK_WEAPON_HOLSTER,
     SH_SCRIPT_HOOK_WEAPON_FIRE,
@@ -107,8 +114,17 @@ enum sh_api_entity_hook {
     SH_API_EHOOK_COUNT
 };
 
-/* The api version this table describes: a row is in the states of api [since, until). */
-#define SH_API_TABLE_VERSION 2
+#include <stddef.h>
+typedef struct sh_script_singleton {
+    int         kind;         /* SH_API_KIND_* */
+    const char *global;       /* the engine global's name in the signature tables */
+    int         deref;        /* 1: the global holds a pointer to the root object; 0: the global is the root object */
+    const char *root_class;   /* the root object's reflected class, checked at every resolve */
+    const char *path;         /* dotted reflected members from the root to the object; NULL or "" for the root */
+} sh_script_singleton;
+extern const sh_script_singleton SH_API_SINGLETONS[];
+extern const size_t SH_API_SINGLETON_COUNT;
+#define SH_API_TABLE_VERSION 1
 
 /* Where a row sits, as SH_SCRIPT_API_GLOBAL, _METHOD and _FIELD number it (a hook a function registers is a field of
  * "on"). */
@@ -118,25 +134,37 @@ enum sh_api_bind { SH_API_BIND_NONE, SH_API_BIND_EVENT, SH_API_BIND_FIELD, SH_AP
 /* The part files, each one C file's rows (src/sdk/api/<module>/<part>.json). */
 enum sh_api_part {
     SH_API_PART_AI,
+    SH_API_PART_AI_BODY,
+    SH_API_PART_AI_COMBAT,
+    SH_API_PART_AI_FSM,
     SH_API_PART_AI_SUMMON,
     SH_API_PART_ANIM_BODY,
+    SH_API_PART_ANIM_COMBAT,
     SH_API_PART_ANIM_POSE,
     SH_API_PART_AUDIO,
+    SH_API_PART_AUDIO_COMBAT,
     SH_API_PART_CORE_BASE,
     SH_API_PART_CORE_EVENT_BUS,
     SH_API_PART_CORE_GAME,
     SH_API_PART_CORE_REFLECT,
     SH_API_PART_CORE_RUNTIME,
+    SH_API_PART_CORE_STORE,
+    SH_API_PART_ENTITY_COMBAT,
     SH_API_PART_ENTITY,
+    SH_API_PART_GAME_RULES,
     SH_API_PART_NET,
+    SH_API_PART_NET_PEER,
     SH_API_PART_PHYSICS_BIND,
     SH_API_PART_PHYSICS_WORLD,
     SH_API_PART_PLAYER_CAMERA,
     SH_API_PART_PLAYER,
+    SH_API_PART_RENDER_BIND,
     SH_API_PART_RENDER_COMBAT,
+    SH_API_PART_RENDER_ENVIRONMENT,
     SH_API_PART_SNAPMAP_NODE,
     SH_API_PART_SNAPMAP,
     SH_API_PART_UI_HUD,
+    SH_API_PART_WEAPON_COMBAT,
     SH_API_PART_WEAPON,
     SH_API_PART_COUNT
 };
@@ -159,7 +187,6 @@ typedef struct sh_api_hook_info {
     const char   *name;
     unsigned char compose;      /* SH_API_COMPOSE_* */
     unsigned char realm;        /* SH_API_REALM_* */
-    short         since, until; /* the api versions [since, until) that have it; until 0: every later one */
     short         site;         /* SH_API_SITE_* that delivers it, -1 when hand-written C does */
 } sh_api_hook_info;
 
@@ -251,14 +278,14 @@ typedef struct sh_api_decl_policy {
 } sh_api_decl_policy;
 
 #define SH_API_EVENT_POLICY_COUNT      1669
-#define SH_API_FIELD_POLICY_COUNT      15199
+#define SH_API_FIELD_POLICY_COUNT      15200
 #define SH_API_DECL_FIELD_POLICY_COUNT 8857
 #define SH_API_CVAR_POLICY_COUNT       6583
 #define SH_API_COMMAND_POLICY_COUNT    286
 #define SH_API_DECL_POLICY_COUNT       374
 #define SH_API_ENUM_COUNT              1677
-#define SH_API_NODE_POLICY_COUNT       39
-#define SH_API_SIGNAL_POLICY_COUNT     0
+#define SH_API_NODE_POLICY_COUNT       245
+#define SH_API_SIGNAL_POLICY_COUNT     67
 
 /* Each table ends with an entry whose key is NULL, past its count, so an empty table is still an array. */
 extern const sh_api_event_policy   SH_API_EVENT_POLICY[];
@@ -269,7 +296,7 @@ extern const sh_api_command_policy SH_API_COMMAND_POLICY[];
 extern const sh_api_decl_policy    SH_API_DECL_POLICY[];
 extern const char *const           SH_API_ENUMS[];   /* the engine enums a script may read by name */
 /* SnapMap logic, in the event policy's shape: a node class (call: fire its inputs; observe: its outputs) and a
- * SnapMap signal (call: e:signal sends it; observe: on.signal sees it). At api 2 a node or signal with no entry is
+ * SnapMap signal (call: e:signal sends it; observe: on.signal sees it). A node or signal with no entry is
  * refused as an event with none is, and so is an observer of one whose entry has observe 0. */
 extern const sh_api_event_policy   SH_API_NODE_POLICY[];
 extern const sh_api_event_policy   SH_API_SIGNAL_POLICY[];
@@ -281,8 +308,7 @@ typedef struct sh_api_row_info {
     unsigned char  where;         /* SH_API_KIND_* of a method, SH_API_NS_* of a field, 0 for a global */
     unsigned char  realm;         /* SH_API_REALM_* */
     unsigned char  bind;          /* SH_API_BIND_* */
-    short          since, until;  /* the api versions [since, until) that have it; until 0: every later one */
-    const char    *replaced_by;   /* what a state of api >= until calls instead, or NULL */
+    const char    *returns;        /* first return type, empty for no return */
     unsigned int   teardown;      /* one bit, 1u << SH_API_TEARDOWN_*, per class it can leave behind */
     unsigned short part;          /* SH_API_PART_*: the part whose table holds its function */
     unsigned short row;           /* its index in that table (k_api_<part>) */
@@ -316,12 +342,10 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   359
-#define SH_API_PLACE_COUNT 21
+#define SH_API_ROW_COUNT   385
+#define SH_API_PLACE_COUNT 25
 
-/* Every row with a function, sorted by form, then place, then name (byte order), then since: a binary search finds
- * a name, and the rows of one place are adjacent. A part's table and this index name a row alike: form, where,
- * name and since. */
+/* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];
 extern const sh_api_place          SH_API_PLACES[SH_API_PLACE_COUNT];
 extern const sh_sig_id             SH_API_NEEDS[];   /* then SH_SIG_NONE */

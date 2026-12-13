@@ -136,3 +136,11 @@ function audio.set_voice_pitch(voice_id, pitch) end
 ---@param voice_id integer A voice id returned by audio.play_wav.
 ---@return boolean # True while the voice is still active in the mixer.
 function audio.is_voice_playing(voice_id) end
+
+---Plays a sound decl from an entity on one of its sound channels.
+---Realm: server. Leaves behind: audio.
+---@param target Entity
+---@param sound string name of a sound decl
+---@param channel? string any, voice, body, weapon or item; default any
+---@return boolean started
+function sound(target, sound, channel) end

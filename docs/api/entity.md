@@ -4,18 +4,26 @@
 
 How to read a call, the handle kinds, realms, teardown classes and how hooks combine are in [the reference](../engine-api.md#engine-api-reference).
 
+## entity/combat
+
+Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
+| `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.before_damage(key, fn(victim, hit) [, opts])` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity. |
+| `on.kill(key, fn(victim, info) [, opts])` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
+
 ## entity/entity
 
 The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
 
-`env_area`: A box of the world lit by one of this mod's environments, as environment_area returns it.
-
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
-| `set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
-| `environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
-| `clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
 | `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
 | `spawn(definition, position [, yaw])` | `entity\|nil` | server | entity | Spawns an entity from a definition at a position and facing, and returns it. |
 | `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
@@ -44,4 +52,4 @@ The calls on any entity: its position, facing, velocity, health, animation and l
 | `e:animation_event(event)` | `boolean\|nil` | server | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
 | `e:tint(red, green, blue [, seconds])` | `boolean\|nil` | server | entity | Tints the entity's colour, fading over a number of seconds. |
 | `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
-| `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
+| `entities()` | `entity[]` | server | none | Returns every entity in the map. |

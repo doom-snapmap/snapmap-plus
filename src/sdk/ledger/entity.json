@@ -32,6 +32,34 @@
    "disposition": "wrapped"
   },
   {
+   "id": "entity.events.query_read_only",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "run",
+     "cancel": false,
+     "observe": true,
+     "realm": "server",
+     "teardown": "none"
+    },
+    "example": "local c = e:run_event(\"getColor\")"
+   },
+   "set": {
+    "selector": "Retained query events with read only policy",
+    "count": 2,
+    "members": [
+     "getColor",
+     "getSmokeSystemRate"
+    ]
+   }
+  },
+  {
    "id": "entity.events.query",
    "kind": "event",
    "owner": "idEventDef",
@@ -48,11 +76,11 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "local c = e:run_event(\"getColor\")"
+    "example": "local name = e:run_event(\"getName\")"
    },
    "set": {
     "selector": "events of the registry in policy group 'query'",
-    "count": 95,
+    "count": 93,
     "members": [
      "findEntity",
      "getName",
@@ -63,7 +91,6 @@
      "getModel",
      "getContents",
      "getClipMask",
-     "getColor",
      "isHidden",
      "getWorldOrigin",
      "getOrigin",
@@ -107,7 +134,6 @@
      "isDone",
      "isRotating",
      "randomPath",
-     "getSmokeSystemRate",
      "numOfItemTypeInInventory",
      "getInventorySlotCount",
      "getInventoryDeclByIndex",
@@ -213,7 +239,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "event name (each member)",
     "policy": {
@@ -221,7 +247,7 @@
      "observe": true,
      "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "hooks"
     },
     "example": "on.event(\"notice_PlayerDeath\", \"deaths\", function(e, args) end)"
    },
@@ -373,7 +399,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event(\"doCheckpoint\", \"cp\", function(e) end)"
+    "example": "on.event(\"saveCorpseToMap\", \"log\", function(e, args) end)"
    },
    "set": {
     "selector": "events of the registry in policy group 'sandbox'",
@@ -417,16 +443,44 @@
      "call": "none",
      "observe": true,
      "cancel": false,
-     "realm": "client",
+     "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event(\"showHUDElement\", \"hud\", function(e, args) end)"
+    "example": "on.event(\"animWeb_SyncEnd\", \"sync\", function(e, args) end)"
    },
    "set": {
     "selector": "events of the registry in policy group 'shared'",
     "count": 1,
     "members": [
      "animWeb_SyncEnd"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.plumbing_contact",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "cancel": false,
+     "observe": true,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"untouch\", \"log\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "Retained plumbing events with contact policy",
+    "count": 2,
+    "members": [
+     "untouch",
+     "startTouch"
     ]
    }
   },
@@ -451,12 +505,156 @@
    },
    "set": {
     "selector": "events of the registry in policy group 'plumbing'",
-    "count": 4,
+    "count": 2,
     "members": [
      "postSpawn",
-     "setCallback",
-     "untouch",
-     "startTouch"
+     "setCallback"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.action_uncancellable",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_call",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "both",
+     "cancel": false,
+     "observe": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "example": "e:run_event(\"setColor\", 1, 0, 0)"
+   },
+   "set": {
+    "selector": "Retained action events with uncancellable policy",
+    "count": 59,
+    "members": [
+     "enableOutline",
+     "setShaderParms",
+     "setColorAndAlpha",
+     "setColor",
+     "hide",
+     "show",
+     "setHighlight",
+     "lerpRenderParm",
+     "lerpRenderParmFrom",
+     "stopAllFX",
+     "localStopAllFX",
+     "setJointPos",
+     "setJointAngle",
+     "hideShowMesh",
+     "addProxyAnimator",
+     "changeAnimState",
+     "changeAnimStateVia",
+     "forceAnimState",
+     "changeAnimStateVia2",
+     "changeAnimState2",
+     "setBlendScalar",
+     "syncStart",
+     "applyWeaponCustomization",
+     "syncChangeState",
+     "syncBindParticipant",
+     "startSlowMotion",
+     "abortSync",
+     "emitSmokeDecl",
+     "fade",
+     "fadeNoStipple",
+     "setSmokeSystemRate",
+     "setRenderModelScale",
+     "openPortal",
+     "closePortal",
+     "setHeaderColor",
+     "setBodyColor",
+     "setPaneBackgroundColor",
+     "pieceFadeStart",
+     "reset",
+     "swapFaction",
+     "setShader",
+     "setLightParms",
+     "setRadiusXYZ",
+     "setRadius",
+     "on",
+     "off",
+     "fadeOutLight",
+     "fadeInLight",
+     "fadeWithTable",
+     "pulse",
+     "action_MoveToPointNoFail",
+     "action_MoveToEntityNoFail",
+     "action_MoveToPathPointNoFail",
+     "targetAction",
+     "intro_KillAI",
+     "snapControlPointShowFx",
+     "applyPlayerRestorePoint",
+     "showModel",
+     "hideModel"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.action_notifications",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "cancel": false,
+     "observe": true,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.event(\"notifyOfCollision\", \"log\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "Retained action events with notifications policy",
+    "count": 8,
+    "members": [
+     "notifyOfCollision",
+     "animWeb_SetBlendVar",
+     "teamBlocked",
+     "partBlocked",
+     "crush",
+     "reachedPos",
+     "reachedAng",
+     "reachedSplineEnd"
+    ]
+   }
+  },
+  {
+   "id": "entity.events.action_sequence",
+   "kind": "event",
+   "owner": "idEventDef",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "event_hook",
+    "exists": true,
+    "table": "events",
+    "key": "event name (each member)",
+    "policy": {
+     "call": "none",
+     "cancel": false,
+     "observe": true,
+     "realm": "server",
+     "teardown": "none"
+    },
+    "example": "on.event(\"postRunSequence\", \"log\", function(e, args) end)"
+   },
+   "set": {
+    "selector": "Retained action events with sequence policy",
+    "count": 1,
+    "members": [
+     "postRunSequence"
     ]
    }
   },
@@ -477,13 +675,12 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event(\"setColor\", 1, 0, 0) ; on.event(\"setColor\", \"log\", function(e, args) end)"
+    "example": "e:run_event(\"setName\", \"my_prop\")"
    },
    "set": {
     "selector": "every idEventDef of the build (the census list of events); the action policy covers the members no other entity.events.* row (except) and no lane's own row takes",
-    "count": 363,
+    "count": 295,
     "members": [
-     "enableOutline",
      "dropEntity",
      "setName",
      "activate",
@@ -508,11 +705,6 @@
      "setClipMask",
      "addClipMaskFlag",
      "removeClipMaskFlag",
-     "setShaderParms",
-     "setColorAndAlpha",
-     "setColor",
-     "hide",
-     "show",
      "hideRenderModel",
      "showRenderModel",
      "startSoundShader",
@@ -520,7 +712,6 @@
      "fadeSound",
      "fadePitch",
      "playVoiceOver",
-     "setHighlight",
      "setWorldOrigin",
      "setOrigin",
      "setAngles",
@@ -532,8 +723,6 @@
      "teleport",
      "testFunctionality",
      "spawnBind",
-     "lerpRenderParm",
-     "lerpRenderParmFrom",
      "lerpRenderScale",
      "setTakesDamage",
      "break",
@@ -541,26 +730,6 @@
      "damage",
      "setGravity",
      "applyImpulse",
-     "notifyOfCollision",
-     "stopAllFX",
-     "localStopAllFX",
-     "setJointPos",
-     "setJointAngle",
-     "hideShowMesh",
-     "addProxyAnimator",
-     "animWeb_SetBlendVar",
-     "changeAnimState",
-     "changeAnimStateVia",
-     "forceAnimState",
-     "changeAnimStateVia2",
-     "changeAnimState2",
-     "setBlendScalar",
-     "syncStart",
-     "applyWeaponCustomization",
-     "syncChangeState",
-     "syncBindParticipant",
-     "startSlowMotion",
-     "abortSync",
      "beginFadeCorpse",
      "beginCorpseRemoval",
      "setupCloneGore",
@@ -598,45 +767,27 @@
      "pauseSpline",
      "stopSpline",
      "deactivate",
-     "emitSmokeDecl",
      "enableInfluence",
      "disableInfluence",
      "breakConstraint",
      "restConstraint",
      "impaleFinished",
-     "teamBlocked",
-     "partBlocked",
-     "crush",
-     "reachedPos",
-     "reachedAng",
-     "reachedSplineEnd",
      "setRotateSpeed",
-     "fade",
-     "fadeNoStipple",
      "mimicEntity",
      "triggerShow",
-     "setSmokeSystemRate",
-     "setRenderModelScale",
      "resetTarget",
      "addSpline",
-     "openPortal",
-     "closePortal",
      "postClone",
      "setHeaderText",
      "setHeaderBehavior",
-     "setHeaderColor",
      "setHeaderAlignment",
      "setBodyText",
      "setBodyBehavior",
-     "setBodyColor",
      "setBodyAlignment",
-     "setPaneBackgroundColor",
      "kill",
      "breakPiece",
      "breakAll",
-     "pieceFadeStart",
      "touch",
-     "reset",
      "leftFoot",
      "rightFoot",
      "enableWalkIK",
@@ -650,21 +801,11 @@
      "showAttachment",
      "increaseHealth",
      "decreaseHealth",
-     "swapFaction",
      "pauseWeapon",
      "unpauseWeapon",
      "gibbed",
      "unequipAndDeleteDroppedItem",
      "setupCorpse",
-     "setShader",
-     "setLightParms",
-     "setRadiusXYZ",
-     "setRadius",
-     "on",
-     "off",
-     "fadeOutLight",
-     "fadeInLight",
-     "fadeWithTable",
      "postOff",
      "setDebugTarget",
      "reallyDeactivate",
@@ -692,7 +833,6 @@
      "setUsePercent",
      "setRateOfIncrease",
      "setRateOfDecrease",
-     "pulse",
      "breakIt",
      "clearProhibitedPlayerMask",
      "spawnSingleAI",
@@ -762,11 +902,8 @@
      "action_Empty",
      "action_Move",
      "action_MoveToPoint",
-     "action_MoveToPointNoFail",
      "action_MoveToEntity",
-     "action_MoveToEntityNoFail",
      "action_MoveToPathPoint",
-     "action_MoveToPathPointNoFail",
      "action_UseZipline",
      "action_SetMovePushStatus",
      "action_Idle",
@@ -833,19 +970,12 @@
      "stopKilling",
      "spawnEncounter",
      "processSnapAIDamageEvents",
-     "targetAction",
      "modifyCount",
-     "intro_KillAI",
      "calloutDone",
-     "snapControlPointShowFx",
      "onMessageFinished",
-     "applyPlayerRestorePoint",
      "giveTakeLoadoutAbility",
-     "postRunSequence",
      "setElevatorPauseState",
-     "releasePlayer",
-     "showModel",
-     "hideModel"
+     "releasePlayer"
     ]
    }
   },
@@ -972,7 +1102,6 @@
     ],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idEntity.on_touch"
     ],
@@ -1046,7 +1175,6 @@
     "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idEntity.on_untouch"
     ],
@@ -1116,19 +1244,14 @@
       "type": "integer"
      }
     ],
-    "compose": "filter",
-    "returns": [
-     {
-      "type": "boolean|nil"
-     }
-    ],
+    "compose": "notify",
+    "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idEntity.on_start_touch"
     ],
-    "doc": "Calls the handler when another entity begins touching a trigger, with the toucher and its clip model; returning false stops it.",
+    "doc": "Reports when another entity begins touching a trigger, with the toucher and its clip model.",
     "binds": {
      "event": "startTouch"
     },
@@ -1152,9 +1275,9 @@
      ],
      "hook": {
       "name": "start_touch",
-      "compose": "filter",
+      "compose": "notify",
       "realm": "server",
-      "doc": "Calls the handler when another entity begins touching a trigger, with the toucher and its clip model; returning false stops it."
+      "doc": "Reports when another entity begins touching a trigger, with the toucher and its clip model."
      }
     },
     "needs": [
@@ -1198,7 +1321,6 @@
     ],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idEntity.on_activate"
     ],
@@ -1259,7 +1381,6 @@
     "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idClass.CallSpawn.hook"
     ],
@@ -1314,7 +1435,6 @@
     "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "entity.idEntity.removed.hook"
     ],
@@ -1401,7 +1521,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "entity.idGameLocal.SpawnEdit"
     ],
@@ -1531,7 +1650,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot005_RespondsTo"
     ],
@@ -1569,7 +1687,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot006_RespondsTo"
     ],
@@ -1892,7 +2009,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot045_SetTeam"
     ],
@@ -1925,7 +2041,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot046_GetTeam"
     ],
@@ -2484,7 +2599,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot117_AddForce"
     ],
@@ -2539,7 +2653,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot121_PutPhysicsToRest"
     ],
@@ -2699,7 +2812,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot138_IsUsable"
     ],
@@ -3058,7 +3170,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot181_CanBeUsedBy"
     ],
@@ -3104,7 +3215,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot183_IsPlayerUsable"
     ],
@@ -3173,7 +3283,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot188_Use"
     ],
@@ -3211,7 +3320,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot189_UseDefault"
     ],
@@ -3327,7 +3435,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot201_TryUse"
     ],
@@ -3365,7 +3472,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "entity.idEntity.slot202_TryPurchaseUse"
     ],
@@ -5373,8 +5479,8 @@
     "example": "local e = entity.spawn(\"<entityDef>\", vec3(0, 0, 64)); e:fields(); e:run_event(\"activate\", entity.local_player())"
    },
    "set": {
-    "selector": "entity-lane classes of family 'trigger_volume'",
-    "count": 83,
+    "selector": "Trigger and volume classes and their reflected possession record",
+    "count": 84,
     "members": [
      "idAIDeathVolume",
      "idCombatVolume",
@@ -5416,6 +5522,7 @@
      "idVolume_DamageOverTime",
      "idVolume_DemonicBait",
      "idVolume_DemonicPossession",
+     "idVolume_DemonicPossession_possessedInfo_t",
      "idVolume_DeployedLaser",
      "idVolume_Domination",
      "idVolume_EmpField",
@@ -5902,6 +6009,89 @@
      "idVolume_ItemGroup.slot_285"
     ]
    }
+  },
+  {
+   "id": "entity.idSpawnManager.vtables",
+   "kind": "method",
+   "owner": "idSpawnManager",
+   "disposition": "exclude",
+   "reason": "Internal steps of the spawn manager, called only by its own queue with engine-built command records that have no script handle kind; out of order they corrupt the queue. The rest are destructors, empty or constant bodies and pure-virtual stubs. Spawning reaches scripts through entity:spawn (demons and entities) and the player lane's respawn rows; a spawn is observed through runtime:spawn.",
+   "set": {
+    "selector": "virtual slots the spawn manager's classes define themselves",
+    "count": 49,
+    "members": [
+     "idDoomSpawnManager.slot_0",
+     "idDoomSpawnManager.slot_1",
+     "idDoomSpawnManager.slot_2",
+     "idDoomSpawnManager.slot_3",
+     "idDoomSpawnManager.slot_4",
+     "idDoomSpawnManager.slot_5",
+     "idDoomSpawnManager.slot_6",
+     "idSpawnAICmd.slot_0",
+     "idSpawnAICmd.slot_1",
+     "idSpawnAICmd.slot_2",
+     "idSpawnAICmd.slot_3",
+     "idSpawnAICmd.slot_4",
+     "idSpawnAICmd.slot_7",
+     "idSpawnAICmd.slot_8",
+     "idSpawnManager.slot_0",
+     "idSpawnManager.slot_1",
+     "idSpawnManager.slot_2",
+     "idSpawnManager.slot_3",
+     "idSpawnManager.slot_4",
+     "idSpawnManager.slot_5",
+     "idSpawnManager::Command.slot_0",
+     "idSpawnManager::CommandExecutor.slot_0",
+     "idSpawnManager::CommandExecutor.slot_1",
+     "idSpawnManager::CommandExecutor.slot_2",
+     "idSpawnManager::CommandExecutor.slot_3",
+     "idSpawnManager::CommandExecutor.slot_4",
+     "idSpawnManager::CommandExecutor.slot_5",
+     "idSpawnManager::CommandExecutor.slot_6",
+     "idSpawnManager::CommandExecutor.slot_7",
+     "idSpawnManager::CommandExecutor.slot_8",
+     "idSpawnPlayerCmd.slot_0",
+     "idSpawnPlayerCmd.slot_1",
+     "idSpawnPlayerCmd.slot_2",
+     "idSpawnPlayerCmd.slot_3",
+     "idSpawnPlayerCmd.slot_4",
+     "idSpawnPlayerCmd.slot_7",
+     "idSpawnPlayerCmd.slot_8",
+     "idSpawnPlayerCmd.slot_9",
+     "idSpawnPlayerCmdBase.slot_0",
+     "idSpawnPlayerCmdBase.slot_1",
+     "idSpawnPlayerCmdBase.slot_2",
+     "idSpawnPlayerCmdBase.slot_9",
+     "idSpawnPlayerCmdBase.slot_10",
+     "idSpawnPlayerCmdBase.slot_11",
+     "idSpawnPlayerCmdBase.slot_12",
+     "idSpawnPlayerCmdBase.slot_13",
+     "idSpawnPlayerCmdBase.slot_14",
+     "idSpawnPlayerCmdBase.slot_15",
+     "idSpawnPlayerCmdBase.slot_16"
+    ]
+   }
+  },
+  {
+   "id": "entity.idEntity.removal_notice",
+   "kind": "system",
+   "owner": "idEntity",
+   "name": "SH_SCRIPT_EV_REMOVED",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.handles.player_kind",
+   "kind": "system",
+   "owner": "handles",
+   "name": "l_is_player",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "entity.idEntity.view_angle",
+   "kind": "system",
+   "owner": "idEntity",
+   "name": "l_view_angle_to",
+   "disposition": "wrapped"
   }
  ]
 }

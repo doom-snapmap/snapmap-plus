@@ -591,8 +591,8 @@ static int lb_int(void *lobby, size_t off)
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
-/* A game lobby (host or peer) whose map a gate of this process saw with content rows: its item and revision. */
-static int lb_lobby_modded(void *lobby, char *item, size_t icap, char *rev, size_t rcap)
+/* A game lobby's published map: its item and revision from the launch parameters. */
+static int lb_lobby_ids(void *lobby, char *item, size_t icap, char *rev, size_t rcap)
 {
     const uint8_t *parameters = NULL;
     item[0] = rev[0] = 0;
@@ -600,9 +600,13 @@ static int lb_lobby_modded(void *lobby, char *item, size_t icap, char *rev, size
     __try {
         parameters = ((const uint8_t *(*)(void *))(*(void ***)lobby)[LB_PARAMETERS / sizeof(void *)])(lobby);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
-    if (!parameters || !lb_idstr(parameters + LB_PARAM_ITEM, item, icap) || !lb_idstr(parameters + LB_PARAM_REV, rev, rcap))
-        return 0;
-    return sh_modpub_lobby_map_modded(item, rev);
+    return parameters && lb_idstr(parameters + LB_PARAM_ITEM, item, icap) && lb_idstr(parameters + LB_PARAM_REV, rev, rcap);
+}
+
+/* A game lobby (host or peer) whose map a gate of this process saw with content rows: its item and revision. */
+static int lb_lobby_modded(void *lobby, char *item, size_t icap, char *rev, size_t rcap)
+{
+    return lb_lobby_ids(lobby, item, icap, rev, rcap) && sh_modpub_lobby_map_modded(item, rev);
 }
 
 /* This machine hosts a game lobby whose map a gate saw with content rows: its item and revision. */
@@ -649,6 +653,16 @@ int sh_modlobby_scope_state(void)
     if (state == 4 || state == 5 || state == 6) return 1;
     if (state == 2 || state == 7) return 2;
     return 0;
+}
+
+int sh_modlobby_session_item(char *item, size_t cap)
+{
+    char rev[128];
+    if (!item || !cap) return 0;
+    item[0] = 0;
+    if (sh_modlobby_scope_state() != 1) return 0;
+    if (!lb_lobby_ids(lb_game_lobby(), item, cap, rev, sizeof rev) || !item[0]) { item[0] = 0; return 0; }
+    return 1;
 }
 
 int sh_modlobby_in_lobby(void)

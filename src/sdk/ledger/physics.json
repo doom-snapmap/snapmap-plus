@@ -63,7 +63,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets the entity's mass, or one ragdoll body's (idPhysics::SetMass).",
     "covers": [
      "physics.idPhysics.SetMass"
@@ -101,7 +100,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the entity's mass, or one ragdoll body's (idPhysics::GetMass).",
     "covers": [
@@ -183,7 +181,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "entity:axis returns the orientation as forward, left and up vectors; physics.to_angles turns a direction into angles.",
     "doc": "Sets the entity's pitch, yaw and roll (idPhysics::SetAxis).",
     "covers": [
@@ -229,7 +226,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "entity:axis returns the orientation as forward, left and up vectors; physics.to_angles turns a direction into angles.",
     "doc": "Sets the entity's pitch, yaw and roll (idPhysics::SetAxis).",
     "covers": [
@@ -380,7 +376,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns what an impact at a point of the entity would meet (idPhysics::GetImpactInfo).",
     "covers": [
@@ -429,7 +424,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Pushes the entity with a one-off impulse at a point (idPhysics::ApplyImpulse; GMod PhysObj:ApplyForceOffset).",
     "covers": [
      "physics.idPhysics.ApplyImpulse",
@@ -477,7 +471,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Adds a force to the entity for its next physics step; call it every frame for a steady force (idPhysics::AddForce).",
     "covers": [
      "physics.idPhysics.AddForce",
@@ -510,7 +503,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Wakes the entity so its physics runs again (idPhysics::Activate; GMod PhysObj:Wake).",
     "covers": [
      "physics.idPhysics.Activate",
@@ -543,7 +535,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Puts the entity at rest until something touches or wakes it (idPhysics::PutToRest; GMod PhysObj:Sleep).",
     "covers": [
      "physics.idPhysics.PutToRest",
@@ -583,7 +574,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether movers and players can push the entity (idPhysics::IsPushable).",
     "covers": [
@@ -661,7 +651,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Sweeps the entity's own collision shape toward a point and returns what would stop it first (idPhysics::ClipTranslation).",
     "covers": [
@@ -706,7 +695,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Turns the entity's collision shape toward angles and returns what would stop it first (idPhysics::ClipRotation).",
     "covers": [
@@ -746,7 +734,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the content flags of everything the entity's collision shape overlaps (idPhysics::ClipContents).",
     "covers": [
@@ -784,7 +771,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Solidity is readable through physics:touching_contents and the getContents event.",
     "doc": "Makes the entity solid or lets everything pass through it (idPhysics::EnableClip / DisableClip).",
     "covers": [
@@ -823,7 +809,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Solidity is readable through physics:touching_contents and the getContents event.",
     "doc": "Makes the entity solid or lets everything pass through it (idPhysics::EnableClip / DisableClip).",
     "covers": [
@@ -896,7 +881,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Lists what the entity touched on its last physics step (idPhysics::GetContact).",
     "covers": [
@@ -932,7 +916,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Lists what the entity touched on its last physics step (idPhysics::GetContact).",
     "covers": [
@@ -991,7 +974,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Lists the entities resting on this one (idPhysics::GetContactEntity).",
     "covers": [
@@ -1025,7 +1007,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Lists the entities resting on this one (idPhysics::GetContactEntity).",
     "covers": [
@@ -1059,7 +1040,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Wakes every entity resting on this one (idPhysics::ActivateContactEntities).",
     "covers": [
      "physics.idPhysics.ActivateContactEntities"
@@ -1098,7 +1078,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
     "covers": [
@@ -1140,7 +1119,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
     "covers": [
@@ -1182,7 +1160,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether the entity rests on the ground, or on the given entity (idPhysics::HasGroundContacts).",
     "covers": [
@@ -1268,7 +1245,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the entity that blocks a moving entity, or nil (idPhysics::GetBlockingEntity).",
     "covers": [
@@ -1365,7 +1341,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "The three values are readable with e:get on the physics object (linearFriction, angularFriction, contactFriction).",
     "doc": "Sets the entity's linear, angular and contact friction, each 0 to 1 (SetFriction).",
     "covers": [
@@ -1403,7 +1378,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Readable with e:get on the physics object (bouncyness).",
     "doc": "Sets how much the entity bounces, 0 to 1 (SetBouncyness).",
     "covers": [
@@ -1441,7 +1415,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Readable with e:get on the physics object (inertiaScale).",
     "doc": "Scales how hard the entity is to spin about each axis (SetInertiaScale).",
     "covers": [
@@ -1486,7 +1459,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "The flag is readable with e:get(\"physics.fl\").",
     "doc": "Makes the entity ignore impacts, or react to them again (SetNoImpact).",
     "covers": [
@@ -1519,7 +1491,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Drops the entity onto the floor below it on its next physics step (DropToFloor).",
     "covers": [
      "physics.idPhysics_DynamicBase.DropToFloor"
@@ -1551,7 +1522,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether the entity has left the world (IsOutsideWorld).",
     "covers": [
@@ -1721,7 +1691,6 @@
     "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "bus": "engine",
     "compose": "notify",
     "handler": {
@@ -1833,7 +1802,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Pushes the entity with a one-off impulse at a point (idPhysics::ApplyImpulse; GMod PhysObj:ApplyForceOffset).",
     "covers": [
      "physics.idPhysics.ApplyImpulse",
@@ -1881,7 +1849,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Adds a force to the entity for its next physics step; call it every frame for a steady force (idPhysics::AddForce).",
     "covers": [
      "physics.idPhysics.AddForce",
@@ -1929,7 +1896,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Wakes the entity so its physics runs again (idPhysics::Activate; GMod PhysObj:Wake).",
     "covers": [
      "physics.idPhysics.Activate",
@@ -1962,7 +1928,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Puts the entity at rest until something touches or wakes it (idPhysics::PutToRest; GMod PhysObj:Sleep).",
     "covers": [
      "physics.idPhysics.PutToRest",
@@ -2021,7 +1986,6 @@
     "returns": [],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "bus": "entity",
     "compose": "notify",
     "handler": {
@@ -2120,7 +2084,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Traces a line or a thick line with an optional content mask and returns what it hits first, with its contents, surface type and body (idClip::Translation; GMod util.TraceLine).",
     "covers": [
@@ -2180,7 +2143,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Sweeps a box from one point to another and returns what it hits first (idClip::TranslationModel; GMod util.TraceHull).",
     "covers": [
@@ -2228,7 +2190,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Turns the entity's collision shape toward angles and returns what would stop it first (idPhysics::ClipRotation).",
     "covers": [
@@ -2271,7 +2232,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the content flags at a point: solid, water, player clip and the rest (idClip::Contents; GMod util.PointContents).",
     "covers": [
@@ -2320,7 +2280,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the content flags of everything inside a box (idClip::ContentsModel).",
     "covers": [
@@ -2402,7 +2361,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether a point or entity is in a player's potentially visible set (GMod ent:TestPVS).",
     "covers": [
@@ -2449,7 +2407,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Tells whether a point or entity is in a player's potentially visible set (GMod ent:TestPVS).",
     "covers": [
@@ -2487,7 +2444,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Describes the entity's collision model: its type, bounds, contents and surface materials.",
     "covers": [
@@ -2548,7 +2504,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Traces a line or a thick line with an optional content mask and returns what it hits first, with its contents, surface type and body (idClip::Translation; GMod util.TraceLine).",
     "covers": [
@@ -2668,7 +2623,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Readable through physics:joints.",
     "doc": "Reattaches one named joint of the entity's ragdoll to other bodies (idAFConstraint::SetBody1/2).",
     "covers": [
@@ -2717,7 +2671,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "write_only": "Readable through physics:joints.",
     "doc": "Reattaches one named joint of the entity's ragdoll to other bodies (idAFConstraint::SetBody1/2).",
     "covers": [
@@ -2753,7 +2706,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Lists the joints of the entity's ragdoll with their bodies and world positions.",
     "covers": [
@@ -3697,7 +3649,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "The engine's collision constants as fields of the physics namespace: physics.MASK_SOLID, physics.CONTENTS_WATER and the rest (GMod MASK_* and CONTENTS_* enums).",
     "covers": [
      "physics.idlib.collision_constants"
@@ -3978,7 +3929,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Makes a vec3 carrying the shared Vec3 metatable of R-architecture section 2 (+, -, *, :dot, :cross, :length, :normalized, :distance).",
     "covers": [
      "physics.idlib.vector"
@@ -4023,7 +3973,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the forward, right and up directions of angles.",
     "covers": [
      "physics.idlib.angle_vectors"
@@ -4059,7 +4008,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the angles that face along a direction.",
     "covers": [
      "physics.idlib.to_angles"
@@ -4103,7 +4051,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns a point given in a frame (origin and angles) in world coordinates; physics.to_local does the reverse.",
     "covers": [
      "physics.idlib.local_world"
@@ -4147,7 +4094,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Interpolates between two orientations along the shortest arc.",
     "covers": [
      "physics.idlib.slerp"
@@ -4191,7 +4137,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Tells whether a box contains a point; physics.boxes_intersect tests two boxes.",
     "covers": [
      "physics.idlib.box"
@@ -4652,7 +4597,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
     "covers": [
@@ -4693,7 +4637,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
     "covers": [
@@ -4734,7 +4677,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "client_callable": true,
     "doc": "Returns the collision properties a material carries: its content flags, surface flags and surface type (the values a collision model copies when it is built from the material).",
     "covers": [
@@ -5163,6 +5105,27 @@
     },
     "example": "e:set(\"physics.clipModels[1].enabled\", ...)"
    }
+  },
+  {
+   "id": "physics.bind.hierarchy",
+   "kind": "system",
+   "owner": "bind",
+   "name": "l_parent",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.world.notes",
+   "kind": "system",
+   "owner": "world",
+   "name": "l_noting",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "physics.world.traces",
+   "kind": "system",
+   "owner": "world",
+   "name": "l_trace",
+   "disposition": "wrapped"
   }
  ]
 }

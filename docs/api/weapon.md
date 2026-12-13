@@ -4,6 +4,27 @@
 
 How to read a call, the handle kinds, realms, teardown classes and how hooks combine are in [the reference](../engine-api.md#engine-api-reference).
 
+## weapon/combat
+
+Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
+| `explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
+| `e:emp_stun([enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. |
+| `e:set_burn([enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. |
+| `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
+| `ai:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved. |
+| `e:incoming_projectiles(size)` | `table` | server | none | Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive. |
+| `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile this mod launched to fly toward a target. |
+| `p:explode()` | `boolean\|nil` | server | none | Detonates a projectile this mod launched at once. |
+| `p:gravity([gravity])` | `number\|boolean\|nil` | server | entity | Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.projectile_impact(key, fn(projectile, info) [, opts])` |  | notify | server | Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces. |
+
 ## weapon/weapon
 
 A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.
@@ -37,6 +58,6 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.weapon_deploy(key, fn(player, weapon))` |  | notify | server | Calls the handler after the player has switched to a weapon. |
-| `on.weapon_holster(key, fn(player, weapon, next))` | `boolean\|nil` false blocks the weapon switch and stops later handlers; anything else lets it go ahead. | filter | server | Calls the handler before the player switches away from a weapon; returning false blocks the switch. |
-| `on.weapon_fire(key, fn(player, weapon, info))` | `boolean\|nil` false stops the weapon's own firing and later handlers; anything else lets it fire. | exclusive | server | Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own. |
+| `on.weapon_deploy(key, fn(player, weapon) [, opts])` |  | notify | server | Calls the handler after the player has switched to a weapon. |
+| `on.weapon_holster(key, fn(player, weapon, next) [, opts])` | `boolean\|nil` false blocks the weapon switch and stops later handlers; anything else lets it go ahead. | filter | server | Calls the handler before the player switches away from a weapon; returning false blocks the switch. |
+| `on.weapon_fire(key, fn(player, weapon, info) [, opts])` | `boolean\|nil` false stops the weapon's own firing and later handlers; anything else lets it fire. | exclusive | server | Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own. |

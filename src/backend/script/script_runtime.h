@@ -38,9 +38,8 @@
 extern "C" {
 #endif
 
-/* The newest api a mod's files may declare ("api = 2"). Every file of a mod declares the same one; a state resolves
- * every name against it (sh_script_api_row since and until). */
-#define SH_SCRIPT_API_VERSION   2
+/* Entry scripts all declare api = 1. */
+#define SH_SCRIPT_API_VERSION   1
 #define SH_SCRIPT_SALT_CAP      16
 
 #define SH_SCRIPT_HOOK_STRIDE   1000       /* VM instructions between clock reads */
@@ -118,6 +117,38 @@ int  sh_script_realm(void);
  * binds the lobby (sh_script_set_remote_peers); unset (solo, a test), 0. Any thread. */
 void sh_script_set_remote_peers(int (*count)(void));
 int  sh_script_remote_peers(void);
+/* 1 once the net module has bound the query: until then "no peers" is not known (sh_scripts realm refuses). */
+int  sh_script_remote_peers_known(void);
+
+/* ----------------------------------------------------------- touch pairs */
+
+/* startTouch and untouch are paired in the engine: the trigger-touch routine (VK 0x140a91ab0 / GL 0x140a90d60) records
+ * a touch whatever its startTouch delivery did, then sends touch while the pair stays in contact and untouch (VK
+ * 0x140a91870 / GL 0x140a91040) when it parts, and a gravity volume's untouch undoes what its startTouch applied. So
+ * a startTouch a script stopped must leave no trace: the event route records the pair here and drops that pair's
+ * touch and untouch until it parts; a later contact is a new startTouch. Pairs are spawn ids: the trigger is the
+ * event's receiver, the toucher its first argument. Any thread. The ledger outlives a script reload (the engine's
+ * records do) and is cleared when the map's entities go (sh_script_touch_reset). */
+#define SH_SCRIPT_TOUCH_START   0
+#define SH_SCRIPT_TOUCH_TOUCH   1
+#define SH_SCRIPT_TOUCH_UNTOUCH 2
+#define SH_SCRIPT_TOUCH_CAP     512
+
+/* A startTouch was stopped: 1 when the pair is recorded (or already was); 0 when it cannot be (a spawn id is none, or
+ * the ledger is full of pairs whose entities all remain), and the caller then delivers the startTouch after all. */
+int  sh_script_touch_stopped(uint32_t trigger, uint32_t toucher);
+/* Before delivering event `which` (SH_SCRIPT_TOUCH_*) of a pair: 1 to drop it. A recorded pair's touch is dropped, its
+ * untouch is dropped and ends the record, and its startTouch (the engine lost the contact without an untouch) ends the
+ * record and is delivered. 0 at once when no pair is recorded. */
+int  sh_script_touch_swallow(int which, uint32_t trigger, uint32_t toucher);
+/* Pairs recorded now (0 is the event route's fast path); startTouches delivered because the ledger was full. */
+int  sh_script_touch_pairs(void);
+int  sh_script_touch_overflows(void);
+/* The map's entities are gone (a map gate, the end of Play): forget every pair. */
+void sh_script_touch_reset(void);
+/* The engine side: 1 while a spawn id names an entity. A full ledger first drops each pair with a gone entity (the
+ * engine removed it without an untouch). Unset, none is dropped. */
+void sh_script_touch_set_alive(int (*alive)(uint32_t spawn_id));
 
 /* ---------------------------------------------------------------- events */
 
@@ -200,15 +231,12 @@ typedef struct sh_script_api_row {
     unsigned char where;           /* SH_API_KIND_* of a method, SH_API_NS_* of a field */
     unsigned char realm;           /* SH_API_REALM_* */
     unsigned char teardown;        /* SH_API_TEARDOWN_* */
-    short         since;           /* the api version that introduced it */
     short         upvalue;         /* the whole number the function closes over, or SH_API_NO_UPVALUE */
     unsigned char client_callable; /* 1 when callable in SH_API_REALM_CLIENT (client/shared or opt-in server row) */
     /* Optional (zero: none). The generated rows leave these zero and the runtime reads them from the table's index
-     * (SH_API_ROWS, by form, where, name and since); a row added from elsewhere (a test, a host) states them here. */
-    short         until;           /* the api version that no longer has it; 0: every later one does */
-    const char   *replaced_by;     /* what a state of api >= until calls instead, or NULL */
+     * (SH_API_ROWS, by form, where, name); a row added from elsewhere (a test, a host) states them here. */
     const char   *returns;         /* its first return type ("" for none), for the stale rule; NULL: the row's own check */
-    const char *const *needs;      /* the signatures it needs, NULL-terminated, or NULL */
+    const sh_sig_id *needs;        /* the signatures it needs, SH_SIG_NONE-terminated, or NULL */
 } sh_script_api_row;
 
 /* Add a module's rows to every state opened afterwards. Call before sh_script_map_start, from one thread; the rows
@@ -238,9 +266,10 @@ int sh_script_api_add_opener(sh_script_opener_fn fn);
 
 /* SnapMap events: `known` answers 1 for an event name the game has (lower case, without SNAP_EVENT_; NULL accepts
  * any); `wanted` runs when a script registers on.signal, so the engine side installs its hook then. */
-void sh_script_set_signal_ops(int (*known)(const char *event), void (*wanted)(void));
+void sh_script_set_signal_ops(int (*known)(const char *event, const char **why), void (*wanted)(void));
 /* fsm.condition / snippet / transition / state (kind SH_FSM_*): registers the mod's state-machine class. A
  * script call; the ai module's fsm rows call it (script_api_ai_fsm.c). */
+int sh_script_fsm_register_rows(void);
 int sh_script_fsm_register(lua_State *L, int kind);
 /* Queue a SnapMap event for every running mod that handles it: the number of
  * mods it reached. Any thread. */
@@ -295,7 +324,7 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
 /* The compose rule alone: 1 when a handler whose consume_result returned `answered` stops the chain. */
 int sh_script_hook_compose_stops(int compose, int answered);
 
-/* Registration options (api 2): on.<hook>(key, fn, { priority = n, class = "...", def = "..." }).
+/* Registration options: on.<hook>(key, fn, { priority = n, class = "...", def = "..." }).
  *   priority  a whole number from SH_SCRIPT_HOOK_PRIORITY_MIN to _MAX, default 0; an exclusive hook refuses it (the
  *             map's choice orders it).
  *   class     a kind name ("ai") or an engine class name ("idAI2"): the handler runs only for a dispatch whose subject
@@ -303,7 +332,7 @@ int sh_script_hook_compose_stops(int compose, int answered);
  *   def       an entityDef name: the handler runs only for a dispatch whose subject's entityDef is that one or
  *             inherits it (the name as written, or this mod's "mods/<salt>/<name>").
  * An entity as the key runs the handler only for a dispatch whose subject is that entity (and is removed with it); a
- * dispatch without a subject runs it as api 1 did, with the entity as its first argument. A filtered registration
+ * dispatch without a subject runs it with the entity as its first argument. A filtered registration
  * never runs for a dispatch without a subject. An unknown option key raises. */
 #define SH_SCRIPT_HOOK_PRIORITY_MIN (-100)
 #define SH_SCRIPT_HOOK_PRIORITY_MAX 100
@@ -390,12 +419,17 @@ int sh_script_teardown_census(const char *salt, int counts[SH_API_TEARDOWN_COUNT
 
 /* Per-row availability. A row that needs engine signatures (its `needs`) is in a state only when every one resolved
  * in this game build; any other use raises "\"x\" is not available in this game build: <signature> was not found".
- * `available(name)` answers 1 when the signature resolved; unset (a test without an engine), every one has. */
-void sh_script_set_signature_check(int (*available)(const char *signature));
+ * A row's needs are signature ids (the table's SH_API_NEEDS, or an added row's own list). `available(id)` answers 1
+ * when the signature resolved (sh_sig_available) and `name_of(id)` names it for the sentence (sh_sig_name); with
+ * `available` unset (a test without an engine) every one has. */
+void sh_script_set_signature_check(int (*available)(sh_sig_id id), const char *(*name_of)(sh_sig_id id));
 
-/* 1 when the API row form/where/name exists for api `version` and every signature it needs resolved; else 0 with,
+/* The entry declaration for this state. */
+int sh_script_state_api(lua_State *L);
+
+/* 1 when the API row form/where/name exists and every signature it needs resolved; else 0 with,
  * in *why (may be NULL), the sentence a script would get (static storage, until the next call). */
-int sh_script_api_row_available(int form, int where, const char *name, int version, const char **why);
+int sh_script_api_row_available(int form, int where, const char *name, const char **why);
 
 /* ---------------------------------------------------------------- handles */
 
@@ -438,13 +472,6 @@ void *sh_script_handle_object(int kind, uint64_t key, const char **class_name);
  * every call, never kept: the global (an engine global of the signature tables, resolved on both renderers), the
  * pointer it holds when deref is 1, its class checked by reflection, then the reflected members of `path`. A handle
  * whose object is not there now (no map, the game tearing down) is stale: queries answer nil, actions false. */
-typedef struct sh_script_singleton {
-    int         kind;         /* SH_API_KIND_* */
-    const char *global;       /* the engine global's name in the signature tables */
-    int         deref;        /* 1: the global holds a pointer to the root object; 0: the global is the root object */
-    const char *root_class;   /* the root object's reflected class, checked at every resolve */
-    const char *path;         /* dotted reflected members from the root to the object; NULL or "" for the root */
-} sh_script_singleton;
 int  sh_script_add_singletons(const sh_script_singleton *singletons, size_t count);
 /* The engine side: the object a singleton names now and its class, or NULL. Unset (a test without an engine), no
  * singleton resolves. */
@@ -466,6 +493,7 @@ uint32_t sh_script_owner_thread(void);
 int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud);
 
 /* Optional unhook callback for on.event handles passed to on.unhook(handle) or on.unhook("event", handle). */
+void sh_script_set_event_list(void (*fn)(lua_State *L, int out, int n));
 void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx));
 
 /* A function run at every map end, after every state closed (a module undoes

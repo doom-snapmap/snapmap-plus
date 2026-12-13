@@ -45,7 +45,7 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   `swf_textedit_test`, `modhud_test`, `companion_test`, `script_node_test`
   and `script_ai_sigs_test`, beside the decoder tests that already ran the
   product's code (`modswf_test`, `modsound_test`, `modvt_test` and the
-  private signature tables' tests).
+  per-feature signature tests).
 - `nav_menu_test.c` checks native action ordering, progress and completion,
   repeated requests, cancellation, and rollback after a partial installation.
   `nav_bake_test.c` collects background builds without preview drawing.
@@ -72,8 +72,11 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
 - `config_json_test.c` separates strict UTF-8 documents from native byte strings,
   preserving every high byte and mixed text while rejecting invalid syntax,
   escapes, duplicate keys, raw controls and excess nesting.
-- `sig_test.c` and `globals_test.c` use optional local game images; `sig_test` also
-  times the whole-image scan against the recorded-RVA check the backend uses.
+- `sig_test.c` and `globals_test.c` use optional local game images. `sig_test` checks
+  every entry of `src/sdk/sigs` in one pass over each image's code, names the table
+  file and entry of each failure with what to change, and prints the time of that
+  pass and of the recorded-RVA resolution the backend uses; `--synthetic N` adds N
+  synthetic signatures to time both at scale.
 - `feature_health_test.c` checks the features-off list, its one line and the
   refusal sentence.
 - `serialized_entities_guard_test.c` executes the serialized-list cleanup guard

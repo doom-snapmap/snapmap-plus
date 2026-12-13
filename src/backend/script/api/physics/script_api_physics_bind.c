@@ -338,12 +338,14 @@ static void on_bind_entity_gone(sh_script_handle h, uint32_t spawn_id)
 }
 
 #include "script_api_physics_bind.gen.h"
+#include "script_api_render_bind.gen.h"
 
 void sh_script_bind_register(void)
 {
     if (g_bind_registered) return;
     g_bind_registered = 1;
     sh_script_api_add_rows(k_api_physics_bind, K_API_PHYSICS_BIND_COUNT);
+    sh_script_api_add_rows(k_api_render_bind, K_API_RENDER_BIND_COUNT);
     sh_script_api_add_closer(sh_script_bind_reset);
     sh_script_handles_on_gone(on_bind_entity_gone);
 }

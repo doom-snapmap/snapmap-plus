@@ -11,9 +11,17 @@ An entity's sync partners, open wounds and ragdoll constraints and gravity.
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:sync_partner()` | `entity\|nil, entity\|string\|nil, entity\|nil` | server | none | Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill. |
-| `e:wounds_open()` | `string[]\|nil, string\|nil` | server | none | Lists the gore nodes where a demon has an open or pending wound. |
 | `e:break_constraint(name [, impulse])` | `boolean, string\|nil` | server | entity | Removes one named constraint from an entity's ragdoll so the body comes apart there. |
 | `e:ragdoll_gravity(factor)` | `boolean, string\|nil` | server | entity | Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs. |
+
+## anim/combat
+
+Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
+| `e:tag_frame(name)` | `vec3\|nil, vec3, vec3, vec3` | server | none | Answers the world position and the full forward, left and up axes of a demon's model tag. |
 
 ## anim/pose
 

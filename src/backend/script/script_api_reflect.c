@@ -7,11 +7,75 @@
 #include <string.h>
 #include "script_api_common.h"
 #include "script_api_reflect.h"
+#include "script_policy.h"
+#include <math.h>
 
 static sh_rf_host g_host;
 static sh_rf_bounds_layout g_bounds;
 static sh_script_reflect_ops g_ops;
 static int g_bound;
+
+static int enum_known(const char *type)
+{
+    int lo = 0, hi = SH_API_ENUM_COUNT;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2, cmp = strcmp(type, SH_API_ENUMS[mid]);
+        if (!cmp) return 1;
+        if (cmp < 0) hi = mid; else lo = mid + 1;
+    }
+    return 0;
+}
+
+const char *sh_script_enum_member_name(const char *type, long long value)
+{
+    return type && enum_known(type) && g_host.enum_name ? g_host.enum_name(g_host.ctx, type, value) : NULL;
+}
+int sh_script_enum_value(const char *type, const char *name, long long *value)
+{
+    return type && enum_known(type) && g_host.enum_value && g_host.enum_value(g_host.ctx, type, name, value);
+}
+
+/* A declaration is indexed by its registry type, then by its reflected class.
+ * Array subscripts select an element without changing the policy key. */
+static const sh_api_field_policy *field_policy(const char *cls, const char *path, const char *decl_type)
+{
+    const char *names[514];
+    char key[256];
+    unsigned i = 0;
+    sh_policy_context ctx = { 0 };
+    static const sh_api_field_policy invalid = { "", SH_API_ACCESS_NONE, 0, 0, 0, 0, "the field path is invalid" };
+    while (*path) {
+        if (*path == '[') {
+            path = strchr(path, ']');
+            if (!path) return &invalid;
+        } else {
+            if (i + 1 == sizeof key) return &invalid;
+            key[i++] = *path;
+        }
+        ++path;
+    }
+    key[i] = 0;
+    ctx.table = sh_policy_table_of(decl_type ? SH_POLICY_DECL_FIELD : SH_POLICY_FIELD);
+    ctx.names = names;
+    ctx.path = key;
+    ctx.named = 1;
+    if (decl_type) names[ctx.count++] = decl_type;
+    while (cls && *cls && ctx.count < 514) {
+        const char *parent = g_host.class_super ? g_host.class_super(g_host.ctx, cls) : NULL;
+        names[ctx.count++] = cls;
+        if (!parent || !strcmp(parent, cls)) break;
+        cls = parent;
+    }
+    return (const sh_api_field_policy *)sh_policy_field_entry(&ctx, 1, NULL);
+}
+
+static unsigned field_access(const sh_api_field_policy *policy)
+{
+    if (!policy) return SH_API_ACCESS_READ;
+    if (sh_script_realm() == SH_API_REALM_CLIENT && policy->realm == SH_API_REALM_SERVER &&
+        policy->access > SH_API_ACCESS_READ) return SH_API_ACCESS_READ;
+    return policy->access;
+}
 
 void sh_script_api_reflect_set(const sh_rf_host *host, const sh_script_reflect_ops *ops)
 {
@@ -248,9 +312,56 @@ static int write_int(const sh_rf_loc *loc, long long v)
     return wr(loc->addr, &v, n);          /* little-endian: the low bytes are the value */
 }
 
-static int push_fields(lua_State *L, const uint8_t *object, const char *cls, char *err, size_t cap);
+/* A table assignment or whole-object read visits the same paths a dotted
+ * lookup would visit. Keep the root while descending into items and structs. */
+typedef struct field_root {
+    const void *object;
+    const char *cls, *decl;
+} field_root;
+
+static const sh_api_field_policy *path_policy(const field_root *root, const char *path)
+{
+    const sh_api_field_policy *entry = field_policy(root->cls, path, root->decl);
+    const char *dot = path;
+    static const sh_api_field_policy closed = { "", SH_API_ACCESS_NONE };
+    while ((dot = strchr(dot, '.')) != NULL) {
+        sh_rf_loc step;
+        const sh_api_field_policy *inner;
+        const char *decl;
+        char prefix[512], why[120];
+        size_t n = (size_t)(dot - path);
+        if (entry && (!entry->access || strchr(entry->key, '.'))) break;
+        if (n >= sizeof prefix) return &closed;
+        memcpy(prefix, path, n);
+        prefix[n] = 0;
+        ++dot;
+        if (!sh_rf_resolve(&g_host, root->object, root->cls, prefix, &step, why, sizeof why)) break;
+        if (step.kind == SH_RF_STRUCT || step.kind == SH_RF_POINTER || step.kind == SH_RF_REF) {
+            int indirect = step.kind != SH_RF_STRUCT;
+            int resource = indirect && is_resource_class(step.type);
+            int named = resource || is_a(step.type, "idEntity");
+            decl = indirect ? (resource ? step.type : NULL) : root->decl;
+            inner = field_policy(step.type, dot, decl);
+            /* A class permission cannot follow an arbitrary pointer. A
+             * resource or an entity starts its own named context. */
+            if (indirect && !named) entry = inner && !inner->access ? inner : NULL;
+            else if (indirect || inner) entry = inner;
+        }
+        sh_rf_loc_free(&step);
+    }
+    return entry;
+}
+
+static int push_fields(lua_State *L, const uint8_t *object, const char *cls, char *err, size_t cap,
+                       const field_root *root, const char *path);
+static int push_checked(lua_State *L, const sh_rf_loc *loc, char *err, size_t cap, const field_root *root, const char *path);
 
 int sh_script_reflect_push(lua_State *L, const sh_rf_loc *loc, char *err, size_t cap)
+{
+    return push_checked(L, loc, err, cap, NULL, "");
+}
+
+static int push_checked(lua_State *L, const sh_rf_loc *loc, char *err, size_t cap, const field_root *root, const char *path)
 {
     long long i = 0;
     switch (loc->kind) {
@@ -299,7 +410,7 @@ int sh_script_reflect_push(lua_State *L, const sh_rf_loc *loc, char *err, size_t
         return 1;
     }
     case SH_RF_STRUCT:
-        return push_fields(L, loc->addr, loc->type, err, cap);
+        return push_fields(L, loc->addr, loc->type, err, cap, root, path);
     case SH_RF_POINTER: {
         const void *p = NULL;
         if (!rd(loc->addr, (void *)&p, sizeof p)) break;
@@ -329,7 +440,13 @@ int sh_script_reflect_push(lua_State *L, const sh_rf_loc *loc, char *err, size_t
             sh_rf_loc el;
             int ok;
             if (!sh_rf_element(&g_host, loc, (uint32_t)k, &el, err, cap)) { lua_pop(L, 1); return 0; }
-            ok = sh_script_reflect_push(L, &el, err, cap);
+            {
+                char item[512];
+                int nitem = snprintf(item, sizeof item, "%s[%lld]", path, k + 1);
+                ok = nitem >= 0 && nitem < (int)sizeof item;
+                if (ok) ok = push_checked(L, &el, err, cap, root, item);
+                else say(err, cap, "the field path is too long");
+            }
             sh_rf_loc_free(&el);
             if (!ok) { lua_pop(L, 1); return 0; }
             lua_rawseti(L, -2, (lua_Integer)(k + 1));
@@ -345,7 +462,8 @@ int sh_script_reflect_push(lua_State *L, const sh_rf_loc *loc, char *err, size_t
 }
 
 /* A table of every field of the object (ancestors first). */
-static int push_fields(lua_State *L, const uint8_t *object, const char *cls, char *err, size_t cap)
+static int push_fields(lua_State *L, const uint8_t *object, const char *cls, char *err, size_t cap,
+                       const field_root *root, const char *path)
 {
     const char *chain[512];
     int depth = 0, d;
@@ -366,13 +484,17 @@ static int push_fields(lua_State *L, const uint8_t *object, const char *cls, cha
             char why[160];
             int ok;
             if (!f.name || !f.name[0]) continue;
+            char child[512];
+            int n = snprintf(child, sizeof child, "%s%s%s", path, *path ? "." : "", f.name);
+            if (n < 0 || n >= (int)sizeof child ||
+                !field_access(root ? path_policy(root, child) : field_policy(cls, f.name, NULL))) continue;
             if (!sh_rf_field_place(&g_host, object, &f, &loc, why, sizeof why)) {
                 if ((int32_t)f.size < 0) continue;      /* a bit field the game's accessors do not place */
                 lua_pop(L, 1);
                 say(err, cap, "there was not enough memory");
                 return 0;
             }
-            ok = sh_script_reflect_push(L, &loc, err, cap);
+            ok = push_checked(L, &loc, err, cap, root, child);
             sh_rf_loc_free(&loc);
             if (!ok) { lua_pop(L, 1); return 0; }
             lua_setfield(L, -2, f.name);
@@ -393,9 +515,30 @@ static const char *lua_kind(lua_State *L, int idx)
     }
 }
 
+static int store_checked(lua_State *L, const sh_rf_loc *loc, int idx, char *err, size_t cap,
+                         const field_root *root, const char *path);
+
 int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *err, size_t cap)
 {
+    return store_checked(L, loc, idx, err, cap, NULL, "");
+}
+
+static int store_checked(lua_State *L, const sh_rf_loc *loc, int idx, char *err, size_t cap,
+                         const field_root *root, const char *path)
+{
     idx = lua_absindex(L, idx);
+    if (root) {
+        const sh_api_field_policy *p = path_policy(root, path);
+        if (field_access(p) < SH_API_ACCESS_WRITE || (p->access == SH_API_ACCESS_WRITE_RESTORE && !g_at.on)) {
+            say(err, cap, "%s is read-only here", path);
+            return 0;
+        }
+        if (p->ranged && (lua_type(L, idx) != LUA_TNUMBER || !isfinite(lua_tonumber(L, idx)) ||
+            lua_tonumber(L, idx) < p->min || lua_tonumber(L, idx) > p->max)) {
+            say(err, cap, "%s needs a value in the allowed range", path);
+            return 0;
+        }
+    }
     switch (loc->kind) {
     case SH_RF_BOOL: {
         unsigned char b;
@@ -442,14 +585,14 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
         long long v = 0;
         if (lua_type(L, idx) == LUA_TSTRING) {
             const char *name = lua_tostring(L, idx);
-            if (!g_host.enum_value || !g_host.enum_value(g_host.ctx, loc->type, name, &v)) {
+            if (!sh_script_enum_value(loc->type, name, &v)) {
                 say(err, cap, "%s has no member named %s", loc->type, name);
                 return 0;
             }
         } else {
             int isnum = 0;
             v = (long long)lua_tointegerx(L, idx, &isnum);
-            if (!isnum) { say(err, cap, "it takes a member of %s by name or number, not %s", loc->type, lua_kind(L, idx)); return 0; }
+            if (!isnum || !sh_script_enum_member_name(loc->type, v)) { say(err, cap, "it takes a member of %s by name or number, not %s", loc->type, lua_kind(L, idx)); return 0; }
         }
         if (!write_int(loc, v)) break;
         return 1;
@@ -491,7 +634,14 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
                 size_t mark = g_at.len;
                 const char *fname = lua_tostring(L, -2);
                 ok = !g_at.on || (at_put(".", 1) && at_put(fname, strlen(fname)));
-                if (ok) ok = sh_script_reflect_store(L, &field, -1, why, sizeof why);
+                if (ok) {
+                    char child[512];
+                    int n = snprintf(child, sizeof child, "%s%s%s", path, *path ? "." : "", fname);
+                    if (n < 0 || n >= (int)sizeof child || strchr(fname, '.') || strchr(fname, '[')) {
+                        say(why, sizeof why, "an object takes individual field names");
+                        ok = 0;
+                    } else ok = store_checked(L, &field, -1, why, sizeof why, root, child);
+                }
                 else say(why, sizeof why, "there was not enough memory");
                 if (g_at.on && g_at.path) { g_at.len = mark; g_at.path[mark] = 0; }
             }
@@ -561,7 +711,12 @@ int sh_script_reflect_store(lua_State *L, const sh_rf_loc *loc, int idx, char *e
                 char index[24];
                 int ni = snprintf(index, sizeof index, "[%lld]", k + 1);
                 ok = !g_at.on || at_put(index, (size_t)ni);
-                if (ok) ok = sh_script_reflect_store(L, &el, -1, why, sizeof why);
+                if (ok) {
+                    char child[512];
+                    int nn = snprintf(child, sizeof child, "%s%s", path, index);
+                    if (nn < 0 || nn >= (int)sizeof child) { say(why, sizeof why, "the field path is too long"); ok = 0; }
+                    else ok = store_checked(L, &el, -1, why, sizeof why, root, child);
+                }
                 else say(why, sizeof why, "there was not enough memory");
                 if (g_at.on && g_at.path) { g_at.len = mark; g_at.path[mark] = 0; }
             }
@@ -601,7 +756,15 @@ static const char *kind_name(int kind)
 /* The entity of argument 1 and its class; refuses when reflection is not bound. */
 static void *subject(lua_State *L, const char *call, const char **cls)
 {
-    void *ent = sh_script_api_entity(L, 1, call, NULL);
+    int kind;
+    uint64_t key;
+    void *ent;
+    if (sh_script_handle_at(L, 1, &kind, &key) == 2) {
+        ent = sh_script_handle_object(kind, key, cls);
+        if (ent && (!*cls || !ready())) sh_script_refuse(L, "%s needs a reflected object", call);
+        return ent;
+    }
+    ent = sh_script_api_entity(L, 1, call, NULL);
     if (!ready()) sh_script_refuse(L, "\"%s\" is unavailable: the game's type information could not be read in this session", call);
     if (!ent) return NULL;
     *cls = g_ops.entity_class ? g_ops.entity_class(g_ops.ctx, ent) : NULL;
@@ -635,27 +798,45 @@ int sh_script_reflect_is_a(const char *cls, const char *base)
     return cls && base && ready() && is_a(cls, base);
 }
 
-int sh_script_reflect_get(lua_State *L, const void *object, const char *cls, const char *path, const char *call)
+int sh_script_reflect_get(lua_State *L, const void *object, const char *cls, const char *path, const char *call, const char *decl_type)
 {
+    const field_root root = { object, cls, decl_type };
     sh_rf_loc loc;
     char err[320];
     int ok;
+    if (!field_access(path_policy(&root, path)))
+        return sh_script_refuse(L, "%s cannot read %s: the field is not available to scripts", call, path);
     if (!sh_rf_resolve(&g_host, object, cls, path, &loc, err, sizeof err))
         return sh_script_refuse(L, "\"%s\" could not read \"%s\": %s", call, path, err);
-    ok = sh_script_reflect_push(L, &loc, err, sizeof err);
+    ok = push_checked(L, &loc, err, sizeof err, &root, path);
     sh_rf_loc_free(&loc);
     if (!ok) return sh_script_refuse(L, "\"%s\" could not read \"%s\": %s", call, path, err);
     return 1;
 }
 
 int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const char *path, int idx, const char *call,
-                          int restore_at_map_end)
+                          int restore_at_map_end, const char *decl_type)
 {
+    const field_root root = { object, cls, decl_type };
     sh_rf_loc loc;
     sh_rf_anchor anchor;
     char err[320];
     int ok;
     if (!path[0]) return sh_script_refuse(L, "\"%s\" needs the field to write, such as \"team\"", call);
+    {
+        const sh_api_field_policy *policy = path_policy(&root, path);
+        const char *why = NULL;
+        if (decl_type && !sh_policy_decl_allows(decl_type, SH_POLICY_DECL_EDIT, &why))
+            return sh_script_refuse(L, "%s cannot edit %s: %s", call, decl_type, why);
+        if (field_access(policy) < SH_API_ACCESS_WRITE)
+            return sh_script_refuse(L, "%s cannot write %s: %s", call, path, policy && policy->reason ? policy->reason : "the field is read-only");
+        if (policy->ranged) {
+            double v = lua_tonumber(L, idx);
+            if (lua_type(L, idx) != LUA_TNUMBER || !isfinite(v) || v < policy->min || v > policy->max)
+                return sh_script_refuse(L, "%s needs a value for %s in the allowed range", call, path);
+        }
+        if (policy->access == SH_API_ACCESS_WRITE_RESTORE) restore_at_map_end = 1;
+    }
     if (!sh_rf_resolve_anchored(&g_host, object, cls, path, is_resource_class, &loc, &anchor, err, sizeof err))
         return sh_script_refuse(L, "\"%s\" could not write \"%s\": %s", call, path, err);
     /* The undo is decided by where the write lands, not by the call: a field of an object that outlives the map
@@ -689,7 +870,7 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
             say(err, sizeof err, "there was not enough memory");
         }
     }
-    if (ok) ok = sh_script_reflect_store(L, &loc, idx, err, sizeof err);
+    if (ok) ok = store_checked(L, &loc, idx, err, sizeof err, &root, path);
     free(g_at.path);
     memset(&g_at, 0, sizeof g_at);
     free(anchor.cls);
@@ -699,13 +880,16 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
     return 1;
 }
 
-int sh_script_reflect_fields(lua_State *L, const void *object, const char *cls, const char *path, const char *call)
+int sh_script_reflect_fields(lua_State *L, const void *object, const char *cls, const char *path, const char *call, const char *decl_type)
 {
+    const field_root root = { object, cls, decl_type };
     sh_rf_loc loc;
     char err[320];
     const char *chain[512];
     int depth = 0, d, n = 0;
     const char *c;
+    if (!field_access(path_policy(&root, path)))
+        return sh_script_refuse(L, "%s cannot read %s: the field is not available to scripts", call, path);
     if (!sh_rf_resolve(&g_host, object, cls, path, &loc, err, sizeof err))
         return sh_script_refuse(L, "\"%s\" could not read \"%s\": %s", call, path, err);
     if (loc.kind != SH_RF_STRUCT) {
@@ -735,6 +919,13 @@ int sh_script_reflect_fields(lua_State *L, const void *object, const char *cls, 
             lua_createtable(L, 0, 3);
             lua_pushstring(L, f.name); lua_setfield(L, -2, "name");
             lua_pushfstring(L, "%s%s", f.type ? f.type : "", f.ops ? f.ops : ""); lua_setfield(L, -2, "type");
+            {
+                char key[512];
+                int nkey = snprintf(key, sizeof key, "%s%s%s", path, *path ? "." : "", f.name);
+                unsigned access = nkey < 0 || nkey >= (int)sizeof key ? SH_API_ACCESS_NONE
+                    : field_access(path_policy(&root, key));
+                lua_pushstring(L, sh_policy_access_word(access)); lua_setfield(L, -2, "access");
+            }
             lua_pushstring(L, kind_name(fl.kind)); lua_setfield(L, -2, "kind");
             lua_rawseti(L, -2, (lua_Integer)++n);
             sh_rf_loc_free(&fl);
@@ -749,7 +940,7 @@ static int l_get(lua_State *L)
     const char *cls = NULL, *path = luaL_optstring(L, 2, "");
     void *ent = subject(L, "get", &cls);
     if (!ent) { lua_pushnil(L); return 1; }
-    return sh_script_reflect_get(L, ent, cls, path, "get");
+    return sh_script_reflect_get(L, ent, cls, path, "get", NULL);
 }
 
 static int l_set(lua_State *L)
@@ -758,7 +949,7 @@ static int l_set(lua_State *L)
     void *ent = subject(L, "set", &cls);
     luaL_checkany(L, 3);
     if (!ent) { lua_pushboolean(L, 0); return 1; }
-    return sh_script_reflect_set(L, ent, cls, path, 3, "set", 0);
+    return sh_script_reflect_set(L, ent, cls, path, 3, "set", 0, NULL);
 }
 
 static int l_fields(lua_State *L)
@@ -766,7 +957,7 @@ static int l_fields(lua_State *L)
     const char *cls = NULL, *path = luaL_optstring(L, 2, "");
     void *ent = subject(L, "fields", &cls);
     if (!ent) { lua_pushnil(L); return 1; }
-    return sh_script_reflect_fields(L, ent, cls, path, "fields");
+    return sh_script_reflect_fields(L, ent, cls, path, "fields", NULL);
 }
 
 static int l_class(lua_State *L)
@@ -795,7 +986,7 @@ static int l_enum(lua_State *L)
     long long value = 0;
     uint32_t i;
     if (!ready()) return sh_script_refuse(L, "\"enum\" is unavailable: the game's type information could not be read in this session");
-    if (!g_ops.enum_member || !g_ops.enum_member(g_ops.ctx, name, 0, &member, &value))
+    if (!enum_known(name) || !g_ops.enum_member || !g_ops.enum_member(g_ops.ctx, name, 0, &member, &value))
         return sh_script_refuse(L, "\"enum\" found no enum named %s in the game", name);
     lua_newtable(L);
     for (i = 0; g_ops.enum_member(g_ops.ctx, name, i, &member, &value); i++) {

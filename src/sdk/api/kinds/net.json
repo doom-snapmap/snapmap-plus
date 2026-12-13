@@ -1,0 +1,6 @@
+{
+  "kinds": [
+    { "name": "peer", "entity": false, "class": "lobbyUser_t", "label": "peer", "lua": "Peer", "var": "peer",
+      "doc": "A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil." }
+  ]
+}

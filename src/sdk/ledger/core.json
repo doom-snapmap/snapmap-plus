@@ -307,7 +307,6 @@
     "teardown": [
      "entity"
     ],
-    "since": 2,
     "doc": "Runs one game console command that mods may use, at the start of the next frame; a command that would change files, settings, the session or other maps is refused.",
     "needs": [
      "BufferCommandText"
@@ -359,7 +358,6 @@
     "teardown": [
      "hooks"
     ],
-    "since": 2,
     "doc": "Adds a console command named <mod salt>_<name> that calls fn while a map declaring this mod runs.",
     "needs": [
      "AddCommand"
@@ -4670,7 +4668,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Reads a console variable that mods may read.",
     "needs": [],
     "probe": {
@@ -4714,7 +4711,6 @@
     "teardown": [
      "cvar"
     ],
-    "since": 2,
     "doc": "Sets a console variable that mods may set, until the map ends.",
     "needs": [
      "CvarSetString"
@@ -4772,7 +4768,6 @@
     "teardown": [
      "hooks"
     ],
-    "since": 2,
     "doc": "Declares a setting of this mod, starting at its default in every map, that the author can change with the console command <mod salt>_<name> <value>.",
     "needs": [
      "AddCommand"
@@ -4806,7 +4801,6 @@
     "realm": "shared",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "The mod store: get(key), set(key, value), remove(key) and keys().",
     "needs": [],
     "probe": {
@@ -4838,7 +4832,6 @@
     "realm": "shared",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "The map store: get(key), set(key, value), remove(key) and keys().",
     "needs": [],
     "probe": {
@@ -4870,7 +4863,6 @@
     "realm": "shared",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "The player store: get(key), set(key, value), remove(key) and keys().",
     "needs": [],
     "probe": {
@@ -5257,7 +5249,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 1,
     "doc": "Looks up a decl by type and name and returns an object to read and write it.",
     "needs": [
      "DeclTypeByName"
@@ -5310,7 +5301,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Lists the names of the loaded decls of a type, optionally only those starting with a prefix.",
     "needs": [
      "DeclTypeByName"
@@ -5365,7 +5355,6 @@
     "teardown": [
      "decl"
     ],
-    "since": 2,
     "doc": "Creates a decl of this mod during the map; it is gone when the map ends.",
     "needs": [
      "DeclRegistryAnchor",
@@ -5861,7 +5850,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Loads a decl now, so the first spawn or use later in the map does not stall the frame.",
     "needs": [
      "DeclTypeByName",
@@ -5909,7 +5897,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Reads a text file the mod ships in scripts\\data.",
     "needs": [],
     "probe": {
@@ -5947,7 +5934,6 @@
     "realm": "shared",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the game's text for a #str_ key in the player's language, including this mod's own strings.",
     "needs": [],
     "probe": {
@@ -5976,7 +5962,7 @@
    },
    "set": {
     "selector": "core.reflected_types.json members whose policy is read in the server realm",
-    "count": 5632,
+    "count": 5631,
     "members": [
      "_processorInfo_t",
      "AC_AvoidFailed",
@@ -11086,7 +11072,6 @@
      "idViseme",
      "idVolume_DamageOverTime_damagedEntityInfo_t",
      "idVolume_DemonicBait_baitInfo_t",
-     "idVolume_DemonicPossession_possessedInfo_t",
      "idVolume_MancubusSteam_childSpawnInfo_t",
      "idVolume_MancubusSteam_entityTouchingChildren_t",
      "idVolume_PlasmaPuddle_entityTouchingPuddle_t",
@@ -11631,7 +11616,7 @@
    },
    "set": {
     "selector": "core.reflected_types.json members whose policy is read in the client realm",
-    "count": 293,
+    "count": 291,
     "members": [
      "approximateLighting_t",
      "beam_t",
@@ -11755,8 +11740,6 @@
      "idMaterialMap",
      "idMegaSkin",
      "idMegaTexture",
-     "idMenuWidget_Hud_SnapTransmissionMessage",
-     "idMenuWidget_Hud_ZoneChangedMessage",
      "idModelViewCamera",
      "idOBJModel",
      "idOutlineModel",
@@ -11947,7 +11930,7 @@
    },
    "set": {
     "selector": "core.reflected_types.json members whose policy is read in the shared realm",
-    "count": 506,
+    "count": 505,
     "members": [
      "idDecl",
      "idDecl_DesignSystems_Beacon_Upgrade",
@@ -12125,7 +12108,6 @@
      "idDeclLootPool",
      "idDeclMagneticShield",
      "idDeclMapData",
-     "idDeclMapInfo",
      "idDeclMD6",
      "idDeclMD6_animEventData_t",
      "idDeclMD6_idHeadTrackGroup",
@@ -12485,7 +12467,7 @@
    },
    "set": {
     "selector": "every enum record of reference/idlib_schema.json",
-    "count": 1007,
+    "count": 965,
     "members": [
      "aas2TravelFlag_t",
      "aasType_t",
@@ -12539,7 +12521,6 @@
      "awLockedFlag_t",
      "awPathResult_t",
      "awWebEventType_t",
-     "baronGroundPoundType_t",
      "bindFlags_t",
      "bindingTypeId_t",
      "bindSet_t",
@@ -12547,16 +12528,12 @@
      "bloodTrail_t::skidMode_t",
      "breachCodePosition_t",
      "breachScreen_t",
-     "broadcastPumpFrequency_t",
-     "broadcastPumpMethod_t",
-     "broadcastValidExecutionTime_t",
      "bufferMapType_t",
      "burstMode_t",
      "captureRequirement_t",
      "chainPriority_t",
      "challengeCurrentTeamRole_t",
      "cinematicScreen_t",
-     "clientMsgStat_t",
      "clothSprings_t",
      "clothType_t",
      "cmdFlags_t",
@@ -12664,12 +12641,10 @@
      "fsMode_t",
      "fsOrigin_t",
      "fxCondition_t",
-     "fxExtraCondition_t",
      "gameDLCState_t",
      "gameStat_t",
      "gameStatDuration_t",
      "gameTeam_t",
-     "gameUIMessage_t",
      "genericTextScreen_t",
      "goreLevel_t",
      "guiComponentCommand_t::guiCommand_t",
@@ -12677,7 +12652,6 @@
      "guiModelSortType_t",
      "guiScreen_t",
      "hackModuleCategoryID_t",
-     "hackModuleID_t",
      "healthComponent_t",
      "heapType_t",
      "highlightColor_t",
@@ -12687,7 +12661,6 @@
      "hudOnWeaponScreens_t",
      "hudScreens_t",
      "iconPaletteMode_t",
-     "idAchievementSystem::matchType_t",
      "idAFEntity_Corpse::corpseState_t",
      "idAICombatHint::combatHintClass_t",
      "idAICombatHint::combatHintType_t",
@@ -12739,13 +12712,6 @@
      "idCinematicCamera::cam_focus_t",
      "idCinematicCamera::cam_move_t",
      "idCinematicCamera::cam_showhud_t",
-     "idClientGameMsg_CoopArchvileState::clientGameMsgArchvileState_t",
-     "idClientGameMsg_HandsThrow::clientGameMsgHandsThrow_t",
-     "idClientGameMsg_ProjectileHitSplash::simplified_t",
-     "idClientGameMsg_RequestPreGameLoadoutChange::requestType_t",
-     "idClientGameMsg_TriggerFX::fxTriggerType_t",
-     "idClientGameMsg_TriggerLocalFX::fxTriggerType_t",
-     "idClientGameMsg_Use::useMode_t",
      "idClothParticle::particleNeighbor_t",
      "idClothSimManager::clothSims_t::state_t",
      "idCmdSystem::ProcessMode",
@@ -12757,8 +12723,6 @@
      "idDamageParms::damageSource_t",
      "idDamageParms::damageType_t",
      "idDamageShield::visualFxState_t",
-     "idDebugGraph::captionPos_t",
-     "idDebugGraph::fillMode_t",
      "idDeclAmmo::ammoType_t",
      "idDeclAmmo::lockableTypes_t",
      "idDeclAmmo::zoomModeOverride_t",
@@ -12841,22 +12805,12 @@
      "idFaceMgr::soundSampleState_t",
      "idFakePath::fakePathState_t",
      "idFileSystem::fileListSortType_t",
-     "idForgeTelemetryClient::telemetryType_t",
      "idFSMGraphTransition::debugFlags_t",
      "idFuncRotate::state_t",
      "idGeometry::pointSide_t",
      "idHandsEnvironmentalReactionType_t",
      "idHologram::hologramFlickerReason_t",
      "idHologram::hologramState_t",
-     "idHttpClient::mode_t",
-     "idHttpClient::version_t",
-     "idHttpHeaders::contentType_t",
-     "idHttpHeaders::transferEncoding_t",
-     "idHttpRequest::method_t",
-     "idHttpResponse::TransportError_t",
-     "idHttpUri::queryParamItemType_t",
-     "idHttpUri::queryParamValueType_t",
-     "idHttpUri::scheme_t",
      "idHudInfo::hudElement",
      "idHudInfo::timedItem_t",
      "idHudPoiInfo::progressState_t",
@@ -12971,8 +12925,6 @@
      "idMover::moverCommand_t",
      "idMover::moverSpeedUnique_t",
      "idMover::moveStage_t",
-     "idNetTelemetry::HighWaterMarkTracker",
-     "idNetTelemetry::StallSystems",
      "idPhonemeTrack_Annosoft::extendedPhoneme_t",
      "idPlayerWeaponDamageType_t",
      "idPolytope::sideUnique_t",
@@ -13005,9 +12957,6 @@
      "idResource::resourceDepot_t",
      "idREST_Call::state_t",
      "idSampling::enum_52",
-     "idSession::leaderboardScope_t",
-     "idSession::sessionOption_t",
-     "idSession::sessionState_t",
      "idSnapEntityPrefab::createError_t",
      "idSnapItemHint::snapItemHintType_t",
      "idSnapMapAction_CachedEntityVar_Operation::operation_t",
@@ -13027,8 +12976,6 @@
      "idSnapQuickplay_t",
      "idSnapRadialOption::optionType_t",
      "idSnapServerInfoFlags_t",
-     "idSnapshotLog::snapshotLogStat_t",
-     "idSnapshotMetrics::smGraphs_t",
      "idSpawnManager::Command::commandState_t",
      "idSpawnNode::debugDrawLevel_t",
      "idSpawnNode::nodeType_t",
@@ -13160,8 +13107,6 @@
      "lightType_t",
      "linkActionCandidates_t",
      "linkActionHotKeyTypes_t",
-     "lobbyReadyCmd_t",
-     "logEventSeverity_t",
      "logicPickerMode_t",
      "lookMode_t",
      "lootDataColor_t",
@@ -13199,7 +13144,6 @@
      "narrativeVirtualGUIManipulateAction_t",
      "navLinkType_t",
      "navProbeResult_t",
-     "netadrtype_t",
      "objectiveEventType_t",
      "objectiveTrackerStatus_t",
      "objHeaderFlags_t",
@@ -13247,7 +13191,6 @@
      "recommendCategory_t",
      "relativeTeam_t",
      "renderModelType_t",
-     "replicationType_t",
      "repulsorFlags_t",
      "reservedTags_t",
      "resourceAllocTableEntry_t::resourceAllocationType_t",
@@ -13300,7 +13243,6 @@
      "snapDroppableActivator_t",
      "snapDroppableDeclType_t",
      "snapDroppableLootStyle_t",
-     "snapDroppableNotification_t",
      "snapDroppableNotifyStyle_t",
      "snapDropStyle_t",
      "snapEditorBlueprintViewMode_t",
@@ -13309,7 +13251,6 @@
      "snapEditorHelpState_t",
      "snapEditorNavMeshTypes_t",
      "snapEditorSoundEvent_t",
-     "snapEndGameState_t",
      "snapEntityEditorCollisionFlags_t",
      "snapEntityPlaceType_t",
      "snapFilterChain_t",
@@ -13455,7 +13396,6 @@
      "typeInfoGraphNodeTypes_t",
      "typeInfoGraphTypes_t",
      "typeInfoSubGraphTypes_t",
-     "typestrictMonotonicTimestampUnique",
      "typestrictProcessTimestampUnique",
      "typestrictScalarUnique",
      "typestrictWallClockTimestampUnique",
@@ -13536,7 +13476,6 @@
     ],
     "realm": "server",
     "teardown": "decl",
-    "since": 1,
     "doc": "Writes one of the entity's engine fields by name, where the field's policy allows it.",
     "needs": [],
     "probe": {
@@ -13574,7 +13513,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Lists the handlers this mod has registered on hooks, with each one's priority and class or entityDef filter.",
     "needs": [],
     "probe": {
@@ -13606,7 +13544,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Tells whether the handle's object is still in the map; a gone handle stays gone.",
     "needs": [],
     "probe": {
@@ -13638,7 +13575,6 @@
     ],
     "realm": "shared",
     "teardown": "entity",
-    "since": 2,
     "doc": "Returns the table where this mod keeps its own values for the entity; it is dropped with the entity.",
     "needs": [],
     "probe": {
@@ -13669,7 +13605,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns this machine's own clock in seconds, for measuring how long code takes; game logic follows now().",
     "needs": [],
     "probe": {
@@ -13717,7 +13652,6 @@
     "returns": [],
     "realm": "shared",
     "teardown": "none",
-    "since": 1,
     "doc": "Writes its arguments to the mod's script log and the game console as 'Script (<mod>): <text>'.",
     "needs": [
      "Printf"
@@ -13756,7 +13690,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Tells which renderer, language and game build this machine runs.",
     "needs": [],
     "probe": {
@@ -13766,6 +13699,20 @@
      "frames": 0
     }
    }
+  },
+  {
+   "id": "core.hooks.registration",
+   "kind": "system",
+   "owner": "hooks",
+   "name": "on_hook_add",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "core.game.map_flag",
+   "kind": "system",
+   "owner": "game",
+   "name": "l_map_setting",
+   "disposition": "wrapped"
   }
  ]
 }

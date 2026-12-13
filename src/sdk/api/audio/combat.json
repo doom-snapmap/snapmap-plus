@@ -1,0 +1,20 @@
+{
+  "source": "api/render/script_api_render_combat.c",
+  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "api": [
+    {
+      "name": "sound", "form": "global", "c": "l_sound",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "sound", "type": "string", "doc": "name of a sound decl" },
+        { "name": "channel", "type": "string", "optional": true, "doc": "any, voice, body, weapon or item; default any" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "started" }
+      ],
+      "realm": "server", "teardown": "audio",
+      "covers": ["ai.idAI2.slot093_StartSoundShaderThreaded", "entity.idEntity.slot093_StartSoundShader"],
+      "doc": "Plays a sound decl from an entity on one of its sound channels."
+    }
+  ]
+}

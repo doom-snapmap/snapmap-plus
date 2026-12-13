@@ -929,7 +929,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns this machine's own clock in seconds, for measuring how long code takes; game logic follows now().",
     "needs": [],
     "probe": {

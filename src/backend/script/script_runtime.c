@@ -2,6 +2,11 @@
  * removal, timer batch, file or handler list) that calls the handlers with lua_call, so an allocation failure
  * while building arguments is a protected error and Lua's panic is never reached. A stopped or ended mod's state
  * is closed at the top of the tick, map start or map end, never from inside a call into Lua. */
+#ifdef _MSC_VER
+/* A pointer of another indirection level (C4047), or a call whose argument types differ from the function's (C4024,
+ * C4133), is a fault in this file, never a warning: one stored signature ids as strings. */
+#pragma warning(error: 4047 4024 4133)
+#endif
 #include "../../common/text.h"
 #include "script_internal.h"
 #include "script_fsm.h"
@@ -31,6 +36,7 @@ static SRWLOCK   g_lock = SRWLOCK_INIT;      /* status, queues, bindings, owners
 static SRWLOCK   g_run = SRWLOCK_INIT;       /* one caller runs Lua at a time */
 static volatile DWORD g_run_tid;
 static volatile LONG  g_script_tid;          /* main thread owning the active Play script session, 0 when inactive */
+static void (*g_event_list)(lua_State *L, int out, int n);
 static int (*g_event_unhook)(lua_State *L, int idx);
 static int       g_end_pending;
 static int       g_end_handlers;             /* the deferred map end runs end handlers */
@@ -80,6 +86,89 @@ int sh_script_remote_peers(void)
     int (*count)(void) = g_remote_peers;
     int n = count ? count() : 0;
     return n > 0 ? n : 0;
+}
+
+int sh_script_remote_peers_known(void)
+{
+    return g_remote_peers != NULL;
+}
+
+/* ----------------------------------------------------------- touch pairs */
+
+/* The startTouches a script stopped, by (trigger, toucher) spawn ids, until the pair parts. The engine recorded each
+ * touch anyway (script_runtime.h), so its touch and untouch for the pair are dropped. A short array: a stopped pair
+ * lives only while the two stay in contact. */
+typedef struct { uint32_t trigger, toucher; } touch_pair;
+static SRWLOCK       g_touch_lock = SRWLOCK_INIT;
+static touch_pair    g_touch[SH_SCRIPT_TOUCH_CAP];
+static volatile LONG g_touch_n;               /* read without the lock: the event route's fast path */
+static volatile LONG g_touch_over;            /* stopped startTouches delivered because the ledger was full */
+static int (*volatile g_touch_alive)(uint32_t spawn_id);
+
+void sh_script_touch_set_alive(int (*alive)(uint32_t spawn_id)) { g_touch_alive = alive; }
+
+static int touch_find(uint32_t trigger, uint32_t toucher)
+{
+    int i, n = (int)g_touch_n;
+    for (i = 0; i < n; i++)
+        if (g_touch[i].trigger == trigger && g_touch[i].toucher == toucher) return i;
+    return -1;
+}
+
+static void touch_drop(int i)
+{
+    LONG n = g_touch_n - 1;
+    g_touch[i] = g_touch[n];
+    InterlockedExchange(&g_touch_n, n);
+}
+
+int sh_script_touch_stopped(uint32_t trigger, uint32_t toucher)
+{
+    int (*alive)(uint32_t) = g_touch_alive;
+    int ok = 0, i;
+    if (trigger == SH_SCRIPT_SPAWN_ID_NONE || toucher == SH_SCRIPT_SPAWN_ID_NONE) return 0;
+    AcquireSRWLockExclusive(&g_touch_lock);
+    if (touch_find(trigger, toucher) >= 0) ok = 1;
+    else {
+        if (g_touch_n == SH_SCRIPT_TOUCH_CAP && alive)
+            for (i = (int)g_touch_n - 1; i >= 0; i--)   /* the engine removed one of a pair without an untouch */
+                if (!alive(g_touch[i].trigger) || !alive(g_touch[i].toucher)) touch_drop(i);
+        if (g_touch_n < SH_SCRIPT_TOUCH_CAP) {
+            g_touch[g_touch_n].trigger = trigger;
+            g_touch[g_touch_n].toucher = toucher;
+            InterlockedIncrement(&g_touch_n);
+            ok = 1;
+        } else InterlockedIncrement(&g_touch_over);
+    }
+    ReleaseSRWLockExclusive(&g_touch_lock);
+    return ok;
+}
+
+int sh_script_touch_swallow(int which, uint32_t trigger, uint32_t toucher)
+{
+    int drop = 0, i;
+    if (!g_touch_n) return 0;
+    AcquireSRWLockExclusive(&g_touch_lock);
+    i = touch_find(trigger, toucher);
+    if (i >= 0) {
+        if (which == SH_SCRIPT_TOUCH_TOUCH) drop = 1;
+        else if (which == SH_SCRIPT_TOUCH_UNTOUCH) { touch_drop(i); drop = 1; }
+        else if (which == SH_SCRIPT_TOUCH_START) touch_drop(i);
+    }
+    ReleaseSRWLockExclusive(&g_touch_lock);
+    return drop;
+}
+
+int sh_script_touch_pairs(void) { return (int)InterlockedCompareExchange(&g_touch_n, 0, 0); }
+
+int sh_script_touch_overflows(void) { return (int)InterlockedCompareExchange(&g_touch_over, 0, 0); }
+
+void sh_script_touch_reset(void)
+{
+    AcquireSRWLockExclusive(&g_touch_lock);
+    InterlockedExchange(&g_touch_n, 0);
+    InterlockedExchange(&g_touch_over, 0);
+    ReleaseSRWLockExclusive(&g_touch_lock);
 }
 
 void sh_script_limits_set(const sh_script_limits *limits) { if (limits) g_limits = *limits; }
@@ -588,17 +677,13 @@ static lua_Integer ent_slot(shs_entity_ud *e)
 /* The table and its resolution (defined with the table, below). */
 typedef struct shs_row shs_row;
 static void rows_seal(void);
-static const shs_row *method_row(int kind, const char *name, int version, const shs_row **newer,
-                                 const shs_row **retired);
+static const shs_row *method_row(int kind, const char *name);
 static void push_row_fn(lua_State *L, const shs_row *row);
-static void push_kinds_having(lua_State *L, const char *name, int version, int of_root);
+static void push_kinds_having(lua_State *L, const char *name, int of_root);
 /* method_row's kind for "any kind under the root of `kind`" (-1 is any entity kind). */
 #define SHS_ANY_OF_ROOT(kind) (-2 - (kind))
-static void refuse_version(lua_State *L, int form, int where, const char *name, const shs_row *newer,
-                           const shs_row *retired);
-static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h);
 static void refuse_missing(lua_State *L, const shs_row *r);
-static const char *nearest_name(int form, int where, const char *name, int version, int *best_d, const char *best);
+static const char *nearest_name(int form, int where, const char *name, int *best_d, const char *best);
 static int near_enough(const char *name, int d);
 static int state_version(lua_State *L);
 static int row_gone_false(const shs_row *r);
@@ -632,27 +717,26 @@ static int ent_gone(const shs_entity_ud *e)
  * function on the stack. */
 static void ent_resolve(lua_State *L, shs_entity_ud *e, lua_Integer slot, const char *key, int cache)
 {
-    int kind = slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, version = state_version(L), k;
-    const shs_row *newer, *retired, *r;
+    int kind = slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, k;
+    const shs_row *r;
     rows_seal();
-    r = key ? method_row(kind, key, version, &newer, &retired) : NULL;
+    r = key ? method_row(kind, key) : NULL;
     if (r) {
         refuse_missing(L, r);
         push_row_fn(L, r);
-    } else if (key && kind >= 0 && method_row(-1, key, version, NULL, NULL)) {
+    } else if (key && kind >= 0 && method_row(-1, key)) {
         lua_pushstring(L, key);                          /* another kind has it: the wrong-kind sentence */
-        push_kinds_having(L, key, version, SH_API_KIND_ENTITY);
+        push_kinds_having(L, key, SH_API_KIND_ENTITY);
         lua_pushcclosure(L, ent_wrong_kind, 2);
     } else {
         shs_mod *m = shs_mod_of(L);
         int best_d = 99;
         const char *best = NULL;
-        if (key) refuse_version(L, SH_SCRIPT_API_METHOD, kind >= 0 ? kind : SH_API_KIND_ENTITY, key, newer, retired);
         for (k = kind >= 0 ? kind : SH_API_KIND_ENTITY; key && k >= 0; k = SH_API_KINDS[k].parent)
-            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, version, &best_d, best);
+            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, &best_d, best);
         free(m->stop_text);
-        /* "what" and, after a newline, "what to do" for the stop line; an api-1 mod keeps its own sentence */
-        m->stop_text = version < 2 ? NULL : best && near_enough(key, best_d)
+        /* "what" and, after a newline, "what to do" for the stop line */
+        m->stop_text = best && near_enough(key, best_d)
             ? sh_textf("\"%s\" is not a call of %s handles\nDid you mean \"%s\"? Check the name, or update Snapmap+ if "
                        "the mod was made for a newer one", key, SH_API_KINDS[kind >= 0 ? kind : SH_API_KIND_ENTITY].label,
                        best)
@@ -688,10 +772,9 @@ static int ent_index(lua_State *L)
         lua_pop(L, 1);
         ent_resolve(L, e, slot, key, cache);
     }
-    /* The stale rule (api 2): on a gone entity a query answers nil and an action false, by the row's first return.
-     * An api-1 mod keeps each row's own check. */
-    if (key && state_version(L) >= 2 && ent_gone(e)) {
-        const shs_row *r = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, key, state_version(L), NULL, NULL);
+    /* The stale rule: on a gone entity a query answers nil and an action false, by the row's first return. */
+    if (key && ent_gone(e)) {
+        const shs_row *r = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, key);
         int gone = r ? row_gone_false(r) : -1;
         if (gone >= 0) lua_pushcfunction(L, gone ? gone_false : gone_nil);
     }
@@ -710,7 +793,7 @@ static int ent_wrong_kind(lua_State *L)
     lua_Integer slot;
     if (!e) sh_script_check_entity(L, 1, name);
     slot = ent_slot(e);
-    own = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, name, state_version(L), NULL, NULL);
+    own = method_row(slot == SHS_UNTYPED_SLOT ? -1 : (int)slot - 1, name);
     if (own) {
         lua_CFunction fn;
         push_row_fn(L, own);
@@ -843,26 +926,23 @@ void *sh_script_check_handle(lua_State *L, int arg, int kind, const char *call, 
 static int handle_wrong_kind(lua_State *L);
 static void handle_resolve(lua_State *L, const shs_handle_ud *h, const char *key, int cache)
 {
-    int version = state_version(L), k;
-    const shs_row *newer, *retired, *r;
+    int k;
+    const shs_row *r;
     rows_seal();
-    r = key ? method_row(h->kind, key, version, &newer, &retired) : NULL;
+    r = key ? method_row(h->kind, key) : NULL;
     if (r) {
         refuse_missing(L, r);
         push_row_fn(L, r);
-    } else if (key && strcmp(key, "exists") == 0) {
-        lua_pushcfunction(L, sh_script_handle_exists);   /* every kind has it, declared or not */
-    } else if (key && method_row(SHS_ANY_OF_ROOT(h->kind), key, version, NULL, NULL)) {
+    } else if (key && method_row(SHS_ANY_OF_ROOT(h->kind), key)) {
         lua_pushstring(L, key);                          /* a kind of the same root has it */
-        push_kinds_having(L, key, version, h->kind);
+        push_kinds_having(L, key, h->kind);
         lua_pushcclosure(L, handle_wrong_kind, 2);
     } else {
         shs_mod *m = shs_mod_of(L);
         int best_d = 99;
         const char *best = NULL;
-        if (key) refuse_version(L, SH_SCRIPT_API_METHOD, h->kind, key, newer, retired);
         for (k = h->kind; key && k >= 0; k = SH_API_KINDS[k].parent)
-            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, version, &best_d, best);
+            best = nearest_name(SH_SCRIPT_API_METHOD, k, key, &best_d, best);
         free(m->stop_text);
         m->stop_text = best && near_enough(key, best_d)
             ? sh_textf("\"%s\" is not a call of %s handles\nDid you mean \"%s\"? Check the name, or update Snapmap+ if "
@@ -891,8 +971,8 @@ static int handle_index(lua_State *L)
         lua_pop(L, 1);
         handle_resolve(L, h, key, cache);
     }
-    if (key && state_version(L) >= 2 && handle_gone(h)) {
-        const shs_row *r = method_row(h->kind, key, state_version(L), NULL, NULL);
+    if (key && handle_gone(h)) {
+        const shs_row *r = method_row(h->kind, key);
         int gone = r ? row_gone_false(r) : -1;
         if (gone >= 0) lua_pushcfunction(L, gone ? gone_false : gone_nil);
     }
@@ -905,7 +985,7 @@ static int handle_wrong_kind(lua_State *L)
     shs_handle_ud *h = (shs_handle_ud *)luaL_testudata(L, 1, SHS_MT_HANDLE);
     const shs_row *own;
     if (!h) return sh_script_refuse(L, "\"%s\" is %s call", name, lua_tostring(L, lua_upvalueindex(2)));
-    own = method_row(h->kind, name, state_version(L), NULL, NULL);
+    own = method_row(h->kind, name);
     if (own) {
         lua_CFunction fn;
         push_row_fn(L, own);
@@ -1380,10 +1460,10 @@ static int on_input(lua_State *L)
     return 0;
 }
 
-static int (*g_signal_known)(const char *event);
+static int (*g_signal_known)(const char *event, const char **why);
 static void (*g_signal_wanted)(void);
 
-void sh_script_set_signal_ops(int (*known)(const char *event), void (*wanted)(void))
+void sh_script_set_signal_ops(int (*known)(const char *event, const char **why), void (*wanted)(void))
 {
     g_signal_known = known;
     g_signal_wanted = wanted;
@@ -1415,8 +1495,11 @@ static int on_signal(lua_State *L)
         sh_script_refuse(L, "\"on.signal\" needs a function as its second value, got %s",
                          lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
     name = push_signal_key(L, s);
-    if (g_signal_known && !g_signal_known(name))
-        sh_script_refuse(L, "\"on.signal\" found no SnapMap event named %s in the game", s);
+    if (g_signal_known) {
+        const char *why = NULL;
+        if (!g_signal_known(name, &why))
+            return sh_script_refuse(L, "\"on.signal\" cannot observe %s: %s", s, why ? why : "unknown SnapMap event");
+    }
     lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLERS);
     lua_getfield(L, -1, "signal");
     list_append(L, lua_gettop(L), name, 2);
@@ -1477,11 +1560,6 @@ int sh_script_fsm_register(lua_State *L, int kind)
     return 0;
 }
 
-/* The fsm rows' function until they move to the ai module, which then calls the export with the same upvalue. */
-static int fsm_register(lua_State *L)
-{
-    return sh_script_fsm_register(L, (int)lua_tointeger(L, lua_upvalueindex(1)));
-}
 
 static int fsm_job(lua_State *L)
 {
@@ -1984,13 +2062,13 @@ static int reg_set(shs_mod *m, int kind, const char *key, uint64_t ent, int prio
     return 1;
 }
 
-/* A registration's options (api 2), read from the table at `opts` (none or nil: the defaults). */
+/* A registration's options, read from the table at `opts` (none or nil: the defaults). */
 typedef struct shs_hook_opts { int priority; const char *cls; const char *def; } shs_hook_opts;
 
 static void hook_opts_read(lua_State *L, int kind, int opts, const char *call, shs_hook_opts *o)
 {
     memset(o, 0, sizeof *o);
-    if (!opts || lua_isnoneornil(L, opts) || shs_mod_of(L)->api < 2) return;
+    if (!opts || lua_isnoneornil(L, opts)) return;
     if (lua_type(L, opts) != LUA_TTABLE)
         sh_script_refuse(L, "\"%s\" takes its options as a table, got %s", call, luaL_typename(L, opts));
     lua_pushnil(L);
@@ -2148,10 +2226,14 @@ static int on_hook_add(lua_State *L)
     int kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
-    refuse_hook_version(L, &SH_SCRIPT_HOOKS[kind]);
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
     return hook_set(L, kind, 2, 3, 4, "on.add");
+}
+
+void sh_script_set_event_list(void (*fn)(lua_State *L, int out, int n))
+{
+    g_event_list = fn;
 }
 
 void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx))
@@ -2163,14 +2245,12 @@ static int on_hook_unhook(lua_State *L)
 {
     const char *ev;
     int kind;
-    if (g_event_unhook && lua_type(L, 1) == LUA_TUSERDATA && g_event_unhook(L, 1))
-        return 0;
     ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
     if (g_event_unhook && ev && _stricmp(ev, "event") == 0) {
         if (!g_event_unhook(L, 2)) {
             if (sh_script_realm() == SH_API_REALM_CLIENT && lua_isnoneornil(L, 2))
                 return 0;
-            sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the handle returned by on.event");
+            sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the event name and registration key");
         }
         return 0;
     }
@@ -2237,6 +2317,7 @@ static int on_list(lua_State *L)
         lua_pop(L, 1);
     }
     lua_pop(L, 1);
+    if (g_event_list) g_event_list(L, out, n);
     return 1;
 }
 
@@ -2694,7 +2775,7 @@ static int namespace_newindex(lua_State *L)
 
 /* ------------------------------------------------------------ the table */
 
-/* Every row added (sh_script_api_add_rows, sh_script_api_add), sorted once by form, place, name and since before
+/* Every row added (sh_script_api_add_rows, sh_script_api_add), sorted once by form, place, name before
  * the first state opens (rows_seal). A state resolves a name when a script first uses it: a binary search over the
  * place, then the version its mod declares, then the signatures the row needs; the function is then kept in the
  * state's own table for that place, so a hot call costs one table hit. Nothing is built per state up front. */
@@ -2702,11 +2783,9 @@ struct shs_row {
     const char   *name;
     lua_CFunction fn;
     unsigned char form, where, realm, client_callable, teardown;
-    short         since, until;       /* the api versions [since, until) that have it; until 0: every later one */
     short         upvalue;
-    const char   *replaced_by;        /* what api >= until calls instead, or NULL */
     const char   *returns;            /* its first return type, or NULL when the table does not say */
-    const char *const *needs;         /* the signatures it needs, nneeds of them */
+    const sh_sig_id *needs;           /* the signatures it needs, nneeds of them */
     int           nneeds;
     unsigned      seq;                /* the order it was added in: a later row with the same key takes its place */
 };
@@ -2717,9 +2796,14 @@ static int g_rows_sorted;
 static unsigned g_row_seq;
 static const sh_script_api_row **g_api_tables;   /* the row tables added, so one is added once */
 static int g_napi_tables, g_capi_tables;
-static int (*g_sig_available)(const char *signature);
+static int (*g_sig_available)(sh_sig_id id);
+static const char *(*g_sig_name)(sh_sig_id id);
 
-void sh_script_set_signature_check(int (*available)(const char *signature)) { g_sig_available = available; }
+void sh_script_set_signature_check(int (*available)(sh_sig_id id), const char *(*name_of)(sh_sig_id id))
+{
+    g_sig_available = available;
+    g_sig_name = name_of;
+}
 
 static int row_append(const sh_script_api_row *r)
 {
@@ -2740,13 +2824,10 @@ static int row_append(const sh_script_api_row *r)
     o->realm = r->realm;
     o->client_callable = r->client_callable;
     o->teardown = r->teardown;
-    o->since = r->since > 0 ? r->since : 1;
     o->upvalue = r->upvalue;
-    o->until = r->until;
-    o->replaced_by = r->replaced_by;
     o->returns = r->returns;
     o->needs = r->needs;
-    for (o->nneeds = 0; r->needs && r->needs[o->nneeds]; o->nneeds++) {}
+    for (o->nneeds = 0; r->needs && r->needs[o->nneeds] != SH_SIG_NONE; o->nneeds++) {}
     o->seq = ++g_row_seq;
     g_rows_sorted = 0;
     return 1;
@@ -2764,11 +2845,10 @@ static int row_cmp(const void *a, const void *b)
     const shs_row *x = (const shs_row *)a, *y = (const shs_row *)b;
     int c = key_cmp(x->form, x->where, x->name, y);
     if (c) return c;
-    if (x->since != y->since) return x->since < y->since ? -1 : 1;
     return x->seq < y->seq ? -1 : x->seq > y->seq;
 }
 
-/* The table's index entry of a row (SH_API_ROWS, sorted by form, place, name and since like g_rows), or NULL for a
+/* The table's index entry of a row (SH_API_ROWS, sorted by form, place, name like g_rows), or NULL for a
  * row the table does not hold (one a test adds). */
 static const sh_api_row_info *row_info(const shs_row *r)
 {
@@ -2779,23 +2859,22 @@ static const sh_api_row_info *row_info(const shs_row *r)
         c = r->form != x->form ? (r->form < x->form ? -1 : 1)
           : r->where != x->where ? (r->where < x->where ? -1 : 1)
           : strcmp(r->name, x->name);
-        if (!c) c = r->since != x->since ? (r->since < x->since ? -1 : 1) : 0;
         if (!c) return x;
         if (c > 0) lo = mid + 1; else hi = mid;
     }
     return NULL;
 }
 
-/* Sort the rows and keep, of rows with one form, place, name and since, the one added last; then give each the
- * versions, replacement and signatures the table's index records for it. */
+/* Sort the rows and keep, of rows with one form, place, name, the one added last; then give each the
+ * return type and signatures the table's index records for it. */
 static void rows_seal(void)
 {
     int i, w = 0;
     if (g_rows_sorted) return;
+    sh_script_add_singletons(SH_API_SINGLETONS, SH_API_SINGLETON_COUNT);
     if (g_nrows > 1) qsort(g_rows, (size_t)g_nrows, sizeof *g_rows, row_cmp);
     for (i = 0; i < g_nrows; i++) {
-        if (w && !key_cmp(g_rows[i].form, g_rows[i].where, g_rows[i].name, &g_rows[w - 1]) &&
-            g_rows[i].since == g_rows[w - 1].since) {
+        if (w && !key_cmp(g_rows[i].form, g_rows[i].where, g_rows[i].name, &g_rows[w - 1])) {
             g_rows[w - 1] = g_rows[i];                  /* the later one takes its place */
             continue;
         }
@@ -2806,8 +2885,7 @@ static void rows_seal(void)
         shs_row *r = &g_rows[i];
         const sh_api_row_info *x = row_info(r);
         if (!x) continue;
-        if (!r->until) r->until = x->until;
-        if (!r->replaced_by) r->replaced_by = x->replaced_by;
+        if (!r->returns) r->returns = x->returns;
         if (!r->nneeds && x->needs_count) {
             r->needs = &SH_API_NEEDS[x->needs];
             r->nneeds = x->needs_count;
@@ -2839,38 +2917,24 @@ static int place_rows(int form, int where, int *first)
     return n;
 }
 
-static int row_in_version(const shs_row *r, int version)
-{
-    return r->since <= version && (!r->until || version < r->until);
-}
-
-/* The row of form/where/name for api `version`, or NULL; *newer and *retired (may be NULL) get a row of that name
- * the version is too old for, or one it retired. Of rows whose versions overlap (a row added without its until),
- * the latest since that the version has wins. */
-static const shs_row *row_find(int form, int where, const char *name, int version, const shs_row **newer,
-                               const shs_row **retired)
+static const shs_row *row_find(int form, int where, const char *name)
 {
     int i;
-    const shs_row *found = NULL;
-    if (newer) *newer = NULL;
-    if (retired) *retired = NULL;
     if (!name) return NULL;
-    for (i = row_lower(form, where, name); i < g_nrows && !key_cmp(form, where, name, &g_rows[i]); i++) {
-        const shs_row *r = &g_rows[i];
-        if (row_in_version(r, version)) found = r;
-        else if (r->since > version) { if (newer && !*newer) *newer = r; }
-        else if (retired) *retired = r;
-    }
-    if (found && retired) *retired = NULL;
-    return found;
+    i = row_lower(form, where, name);
+    return i < g_nrows && !key_cmp(form, where, name, &g_rows[i]) ? &g_rows[i] : NULL;
 }
 
-/* The first signature the row needs that did not resolve, or NULL. */
+/* The name of the first signature the row needs that did not resolve, or NULL. */
 static const char *row_missing(const shs_row *r)
 {
     int i;
     if (!g_sig_available) return NULL;
-    for (i = 0; i < r->nneeds; i++) if (!g_sig_available(r->needs[i])) return r->needs[i];
+    for (i = 0; i < r->nneeds; i++)
+        if (!g_sig_available(r->needs[i])) {
+            const char *n = g_sig_name ? g_sig_name(r->needs[i]) : NULL;
+            return n && n[0] ? n : "an engine signature it needs";
+        }
     return NULL;
 }
 
@@ -2897,30 +2961,7 @@ static int state_version(lua_State *L)
     return m && m->api > 0 ? m->api : SH_SCRIPT_API_VERSION;
 }
 
-/* Raise the version sentence when a row of the name exists for another api; return when none does. */
-static void refuse_version(lua_State *L, int form, int where, const char *name, const shs_row *newer,
-                           const shs_row *retired)
-{
-    char shown[160];
-    row_display(shown, sizeof shown, form, where, name);
-    if (newer)
-        sh_script_refuse(L, "\"%s\" needs api = %d; this mod declares api = %d", shown, newer->since, state_version(L));
-    if (retired) {
-        if (retired->replaced_by)
-            sh_script_refuse(L, "\"%s\" was renamed to \"%s\" in api %d", shown, retired->replaced_by, retired->until);
-        sh_script_refuse(L, "\"%s\" was removed in api %d", shown, retired->until);
-    }
-}
-
-/* Raise the version sentence when hook `h` (either bus) is not in this mod's api. */
-static void refuse_hook_version(lua_State *L, const sh_api_hook_info *h)
-{
-    int version = state_version(L);
-    if (h->since > version)
-        sh_script_refuse(L, "\"on.%s\" needs api = %d; this mod declares api = %d", h->name, h->since, version);
-    if (h->until && version >= h->until)
-        sh_script_refuse(L, "\"on.%s\" was removed in api %d", h->name, h->until);
-}
+int sh_script_state_api(lua_State *L) { return state_version(L); }
 
 /* Raise the availability sentence when the row needs a signature this game build lacks. */
 static void refuse_missing(lua_State *L, const shs_row *r)
@@ -2932,24 +2973,18 @@ static void refuse_missing(lua_State *L, const shs_row *r)
     sh_script_refuse(L, "\"%s\" is not available in this game build: %s was not found", shown, sig);
 }
 
-int sh_script_api_row_available(int form, int where, const char *name, int version, const char **why)
+int sh_script_api_row_available(int form, int where, const char *name, const char **why)
 {
     static char sentence[256];
-    const shs_row *newer, *retired, *r;
+    const shs_row *r;
     char shown[160];
     rows_seal();
     if (why) *why = NULL;
-    r = row_find(form, where, name, version, &newer, &retired);
+    r = row_find(form, where, name);
     row_display(shown, sizeof shown, form, where, name ? name : "");
     if (r && !row_missing(r)) return 1;
     if (r) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" is not available in this game build: %s was not found",
                        shown, row_missing(r));
-    else if (newer) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" needs api = %d; this mod declares api = %d",
-                                shown, newer->since, version);
-    else if (retired && retired->replaced_by)
-        _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" was renamed to \"%s\" in api %d", shown,
-                    retired->replaced_by, retired->until);
-    else if (retired) _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" was removed in api %d", shown, retired->until);
     else _snprintf_s(sentence, sizeof sentence, _TRUNCATE, "\"%s\" is not a Snapmap+ call", shown);
     if (why) *why = sentence;
     return 0;
@@ -2974,14 +3009,13 @@ static int edit_distance(const char *a, const char *b)
     return row[lb];
 }
 
-/* The nearest name to `name` among the rows of form/where valid for `version` (and, for "on", the hooks), when it
+/* The nearest name to `name` among the rows of form/where (and, for "on", the hooks), when it
  * is near enough to be a slip: at most 2 edits, or a third of the name. */
-static const char *nearest_name(int form, int where, const char *name, int version, int *best_d, const char *best)
+static const char *nearest_name(int form, int where, const char *name, int *best_d, const char *best)
 {
     int first, n = place_rows(form, where, &first), i;
     for (i = first; i < first + n; i++) {
         int d;
-        if (!row_in_version(&g_rows[i], version)) continue;
         d = edit_distance(name, g_rows[i].name);
         if (d < *best_d) { *best_d = d; best = g_rows[i].name; }
     }
@@ -3003,7 +3037,7 @@ static int near_enough(const char *name, int d) { return d <= 2 || d * 3 <= (int
 /* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
  * allow client and shared rows, server rows explicitly marked client_callable
  * in src/sdk/api/<module>/*.json, and load-time declarative binders (on.*, fsm.*,
- * event_hook:remove, destructible) whose C implementations no-op cleanly in
+ * destructible) whose C implementations no-op cleanly in
  * SH_API_REALM_CLIENT so shared mod scripts never terminate their client VM;
  * refuse all imperative server-mutating rows with one clear sentence. */
 static int row_declarative_noop_in_client(const shs_row *row)
@@ -3011,8 +3045,7 @@ static int row_declarative_noop_in_client(const shs_row *row)
     if (!row) return 0;
     if (row->form == SH_SCRIPT_API_FIELD) {
         if (row->where == SH_API_NS_ON ||
-            row->where == SH_API_NS_FSM ||
-            row->where == SH_API_NS_EVENT_HOOK)
+            row->where == SH_API_NS_FSM)
             return 1;
     }
     if (row->form == SH_SCRIPT_API_GLOBAL && row->name &&
@@ -3080,7 +3113,6 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
     row.fn = fn;
     row.form = (unsigned char)form;
     row.where = form == SH_SCRIPT_API_METHOD ? SH_API_KIND_ENTITY : 0;
-    row.since = 1;
     row.upvalue = SH_API_NO_UPVALUE;
     row.client_callable = 1;
     return row_append(&row);
@@ -3088,11 +3120,11 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
 
 void sh_script_api_fill(lua_State *L, int ns)
 {
-    int first, n, i, version = state_version(L);
+    int first, n, i;
     rows_seal();
     n = place_rows(SH_SCRIPT_API_FIELD, ns, &first);
     for (i = first; i < first + n; i++) {
-        if (!row_in_version(&g_rows[i], version) || row_missing(&g_rows[i])) continue;
+        if (row_missing(&g_rows[i])) continue;
         push_row_fn(L, &g_rows[i]);
         lua_setfield(L, -2, g_rows[i].name);
     }
@@ -3113,40 +3145,32 @@ static int kind_root(int kind)
 
 /* The method `name` a handle of `kind` has (its kind's own or an ancestor's), for api `version`; NULL when it has
  * none. kind -1: the first entity kind's that has it; SHS_ANY_OF_ROOT(k): the first kind's under k's root. */
-static const shs_row *method_row(int kind, const char *name, int version, const shs_row **newer,
-                                 const shs_row **retired)
+static const shs_row *method_row(int kind, const char *name)
 {
-    const shs_row *r = NULL, *nw = NULL, *rt = NULL;
+    const shs_row *r = NULL;
     int k, root;
-    if (newer) *newer = NULL;
-    if (retired) *retired = NULL;
     if (kind >= 0) {
         for (k = kind; k >= 0 && !r; k = SH_API_KINDS[k].parent) {
-            r = row_find(SH_SCRIPT_API_METHOD, k, name, version, &nw, &rt);
-            if (newer && nw && !*newer) *newer = nw;
-            if (retired && rt && !*retired) *retired = rt;
+            r = row_find(SH_SCRIPT_API_METHOD, k, name);
         }
         return r;
     }
     root = kind == -1 ? SH_API_KIND_ENTITY : kind_root(-2 - kind);
     for (k = 0; k < SH_API_KIND_COUNT && !r; k++) {
         if (kind_root(k) != root) continue;
-        r = row_find(SH_SCRIPT_API_METHOD, k, name, version, &nw, &rt);
-        if (newer && nw && !*newer) *newer = nw;
-        if (retired && rt && !*retired) *retired = rt;
+        r = row_find(SH_SCRIPT_API_METHOD, k, name);
     }
     return r;
 }
 
-/* The words "a player and projectile" for the kinds under the root of `of_root` that have the method `name` in api
- * `version`. */
-static void push_kinds_having(lua_State *L, const char *name, int version, int of_root)
+/* The words "a player and projectile" for the kinds under the root of `of_root` that have the method `name`. */
+static void push_kinds_having(lua_State *L, const char *name, int of_root)
 {
     luaL_Buffer b;
     int k, n = 0, total = 0, root = kind_root(of_root);
     unsigned char has[SH_API_KIND_COUNT];
     for (k = 0; k < SH_API_KIND_COUNT; k++)
-        if ((has[k] = kind_root(k) == root && row_find(SH_SCRIPT_API_METHOD, k, name, version, NULL, NULL) != NULL) != 0)
+        if ((has[k] = kind_root(k) == root && row_find(SH_SCRIPT_API_METHOD, k, name) != NULL) != 0)
             total++;
     luaL_buffinit(L, &b);
     luaL_addstring(&b, "a ");
@@ -3183,9 +3207,9 @@ int sh_script_api_add_opener(sh_script_opener_fn fn)
 static int global_index(lua_State *L)
 {
     const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
-    const shs_row *r, *newer, *retired;
+    const shs_row *r;
     if (key) {
-        r = row_find(SH_SCRIPT_API_GLOBAL, 0, key, state_version(L), &newer, &retired);
+        r = row_find(SH_SCRIPT_API_GLOBAL, 0, key);
         if (r) {
             refuse_missing(L, r);
             push_row_fn(L, r);
@@ -3194,7 +3218,6 @@ static int global_index(lua_State *L)
             lua_rawset(L, 1);
             return 1;
         }
-        refuse_version(L, SH_SCRIPT_API_GLOBAL, 0, key, newer, retired);
     }
     return global_missing(L);
 }
@@ -3207,11 +3230,11 @@ static int on_list(lua_State *L);
  * "on", also the hooks of both buses. Any other name raises, with the nearest name the namespace has. */
 static int ns_index(lua_State *L)
 {
-    int ns = (int)lua_tointeger(L, lua_upvalueindex(1)), version = state_version(L), k;
+    int ns = (int)lua_tointeger(L, lua_upvalueindex(1)), k;
     const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : NULL;
-    const shs_row *r, *newer = NULL, *retired = NULL;
+    const shs_row *r;
     if (!key) { lua_pushnil(L); return 1; }
-    r = row_find(SH_SCRIPT_API_FIELD, ns, key, version, &newer, &retired);
+    r = row_find(SH_SCRIPT_API_FIELD, ns, key);
     if (r) {
         refuse_missing(L, r);
         push_row_fn(L, r);
@@ -3222,19 +3245,15 @@ static int ns_index(lua_State *L)
             for (k = 0; k < SH_API_EHOOK_COUNT && ehook < 0; k++) if (!strcmp(key, SH_API_ENTITY_HOOKS[k].name)) ehook = k;
         }
         if (ehook >= 0) {
-            refuse_hook_version(L, &SH_API_ENTITY_HOOKS[ehook]);
             lua_pushinteger(L, ehook);
             lua_pushcclosure(L, on_entity, 1);
         } else if (hook >= 0) {
-            refuse_hook_version(L, &SH_SCRIPT_HOOKS[hook]);
             lua_pushinteger(L, hook);
             lua_pushcclosure(L, on_hook_typed, 1);
         } else {
             int best_d = 99;
             const char *best;
-            refuse_version(L, SH_SCRIPT_API_FIELD, ns, key, newer, retired);
-            if (version < 2) { lua_pushnil(L); return 1; }   /* api 1: a name the namespace lacks reads nil */
-            best = nearest_name(SH_SCRIPT_API_FIELD, ns, key, version, &best_d, NULL);
+            best = nearest_name(SH_SCRIPT_API_FIELD, ns, key, &best_d, NULL);
             if (best && near_enough(key, best_d))
                 return sh_script_refuse(L, "\"%s.%s\" is not a call of the %s namespace; did you mean \"%s.%s\"?",
                                         SH_API_NAMESPACES[ns].name, key, SH_API_NAMESPACES[ns].name,
@@ -3293,7 +3312,7 @@ static int job_open(lua_State *L)
     uint64_t seed = *(uint64_t *)lua_touserdata(L, 1);
     int i;
     /* the runtime's own rows: on.*, fsm.*, the clock and timers */
-    if (!sh_script_api_add_rows(k_api_core_runtime, K_API_CORE_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
+    if (!sh_script_fsm_register_rows() || !sh_script_api_add_rows(k_api_core_runtime, K_API_CORE_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
     shs_api_register_base();
     rows_seal();
     shs_open_libs(L, seed);
@@ -4653,8 +4672,8 @@ int sh_script_check_files(const char *salt, const char *name, const sh_script_so
         if (len >= 4 && memcmp(text, "\x1bLua", 4) == 0) {
             check_line(fn, context, mod, file, 0, "the file is compiled Lua, not script text", "Put the .lua source text in the file");
         } else if (!strchr(files.names[i], '/') && !sh_script_api_declared(text, len, &version, &line)) {
-            check_line(fn, context, mod, file, line, "the file does not start with an api line such as \"api = 2\"",
-                       SH_SCRIPT_API_VERSION == 2 ? "Add \"api = 2\" as its first line" : "Add an api line as its first line");
+            check_line(fn, context, mod, file, line, "the file does not start with an api line such as \"api = 1\"",
+                       "Add \"api = 1\" as its first line");
         } else {
             size_t m = len;
             if (m >= 3 && (unsigned char)t[0] == 0xEF && (unsigned char)t[1] == 0xBB && (unsigned char)t[2] == 0xBF) { t += 3; m -= 3; }

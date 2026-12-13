@@ -81,12 +81,14 @@ pattern's one match.
    `sh_sig_address(id)` after boot, or `sh_sig_resolve_id(module_base, id, &r)`.
 4. Run the two-image check from `tests`:
    `.\run-tests.ps1 -Only sig_test,sig_test_alt -Doom <DOOMx64vk.exe> -DoomAlt <DOOMx64.exe>`.
-   A failure names the table file and the entry and says what to change, for
-   example:
+   These diagnostics came from an isolated `SysDllUnload` example on build 13954591.
+   The first pattern was shortened to seven bytes. The second check used the Vulkan RVA
+   for OpenGL. The third check used a six-byte window.
 
    ```text
-   FAIL src/sdk/sigs/core.json "CreateNewDecl": the pattern matches 3 places (0x155A430, 0x16D0E10, 0x16D4F80); add bytes until it matches only at rva_vk 0x155A430
-   FAIL src/sdk/sigs/core.json "ScriptTick": its 14-byte detour window (in backend/script/script_hooks.c, at 0xE9C9D0) is unsafe: the 14-byte window ends inside an instruction; the next instruction boundary is at 15 bytes, so set "steal" to 15
+   FAIL src/sdk/sigs/backend/engine.json "SysDllUnload": the pattern matches 2 places (0x17EB220, 0x1B11970); add bytes until it matches only at rva_vk 0x17EB220
+   FAIL src/sdk/sigs/backend/engine.json "SysDllUnload": recorded rva_gl 0x17EB220, but the pattern matches at 0x17EBEA0; fix rva_gl
+   FAIL src/sdk/sigs/backend/engine.json "SysDllUnload": its 6-byte detour window (in backend/dllmain.c, at 0x17EB220) is unsafe: the 6-byte window ends inside an instruction; the next instruction boundary is at 7 bytes, so set "steal" to 7
    ```
 
 Do not treat a unique byte match alone as proof that it names the intended

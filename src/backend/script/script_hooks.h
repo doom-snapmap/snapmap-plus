@@ -67,7 +67,7 @@ typedef struct sh_script_tick_state {
 
 #define SH_SCRIPT_TICK_RUN        1   /* call sh_script_tick */
 #define SH_SCRIPT_TICK_END        2   /* the editor is back after scripts started: close with end handlers */
-#define SH_SCRIPT_TICK_CLIENT     3   /* a client: close the states once, without handlers */
+#define SH_SCRIPT_TICK_CLIENT     3   /* run presentation scripts once loaded and in Play */
 #define SH_SCRIPT_TICK_LEFT       4   /* a loading screen drew after start: close without end handlers */
 #define SH_SCRIPT_TICK_IDLE       0   /* no scripts this map */
 #define SH_SCRIPT_TICK_REENTERED (-1)
@@ -132,6 +132,11 @@ sh_script_handle sh_script_hooks_record_live(void *entity, uint32_t spawn_id, in
  * end handlers, prepare them again from the files and record the live entities. Returns the mods prepared, 0
  * when no Play is running scripts. */
 int  sh_script_hooks_reload(void);
+
+/* Main thread only. Play diagnostics can restrict host scripts to client presentation
+ * at the next reload. A real client stays a client and an unknown role stays unknown. */
+int  sh_script_hooks_request_realm(int client);
+int  sh_script_hooks_tick_client(int detected);
 
 /* 1 while a Play has mods with scripts open (prepared or running). */
 int  sh_script_hooks_open(void);

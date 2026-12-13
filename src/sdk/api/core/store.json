@@ -1,0 +1,86 @@
+{
+  "source": "script_store.c",
+  "doc": "A mod's saved data, kept between plays on this computer: store.mod for every map, store.map for the map being played and store.player for this machine's own player.",
+  "namespaces": [
+    {
+      "name": "store", "global": true, "call": ".", "lua": "Store", "readonly": "store cannot be changed; save a value with store.mod:set(key, value).",
+      "doc": "The three stores of the calling mod, each written to its own file under the Snapmap+ data folder at map end.",
+      "fields": [
+        { "name": "mod", "type": "store_scope", "doc": "This mod's data in every map, at most 262144 bytes." },
+        { "name": "map", "type": "store_scope", "doc": "This mod's data in the map being played, at most 65536 bytes; a map with no saved or published identity keeps it until the map ends." },
+        { "name": "player", "type": "store_scope", "doc": "This mod's data for this machine's own player, kept on this machine only, at most 262144 bytes." }
+      ]
+    },
+    {
+      "name": "store_scope", "global": false, "call": ":", "lua": "StoreScope",
+      "doc": "One store (store.mod, store.map or store.player): keys of at most 64 printable ASCII characters holding nil, booleans, numbers, strings and tables of these up to 8 deep."
+    }
+  ],
+  "api": [
+    {
+      "name": "store_scope.get", "form": "field", "c": "l_store_get",
+      "args": [
+        { "name": "key", "type": "string", "doc": "The key, 1 to 64 printable ASCII characters without quotes or backslashes." },
+        { "name": "default", "type": "any", "optional": true, "doc": "What to return when the key holds nothing." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "A fresh copy of the saved value, or default (nil when left out) when the key holds nothing." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "probe": { "fixture": "empty", "lua": "store.mod:set(\"probe_get\", { a = 1, b = \"x\" }); local t = store.mod:get(\"probe_get\"); r = t.a; r2 = t.b; r3 = store.mod:get(\"probe_absent\", 7)", "expect": "r == 1 and r2 == \"x\" and r3 == 7" },
+      "doc": "Reads a saved value; a table comes back as a new table each call, so changing it saves nothing until set."
+    },
+    {
+      "name": "store_scope.set", "form": "field", "c": "l_store_set",
+      "args": [
+        { "name": "key", "type": "string", "doc": "The key, 1 to 64 printable ASCII characters without quotes or backslashes." },
+        { "name": "value", "type": "any", "doc": "nil (removes the key), a boolean, a number other than inf or nan, a UTF-8 string, or a table of these with string keys or the indexes 1 to n, at most 8 tables deep." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when saved; false when the store would pass its size, with the reason as a second value." },
+        { "type": "string|nil", "doc": "Why the value was not saved." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "probe": { "fixture": "empty", "lua": "r = store.map:set(\"probe_set\", { 1, 2, 3 }); r2 = #store.map:get(\"probe_set\"); r3, r4 = store.map:set(\"probe_big\", string.rep(\"x\", 70000))", "expect": "r == true and r2 == 3 and r3 == false and type(r4) == \"string\"" },
+      "doc": "Saves a value under a key; the file is written by a worker thread at map end and every 60 seconds while it has changes."
+    },
+    {
+      "name": "store_scope.remove", "form": "field", "c": "l_store_remove",
+      "args": [
+        { "name": "key", "type": "string", "doc": "The key, 1 to 64 printable ASCII characters without quotes or backslashes." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the key held a value, false when it held nothing." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "probe": { "fixture": "empty", "lua": "store.player:set(\"probe_remove\", true); r = store.player:remove(\"probe_remove\"); r2 = store.player:get(\"probe_remove\")", "expect": "r == true and r2 == nil" },
+      "doc": "Removes a key and its value from the store."
+    },
+    {
+      "name": "store_scope.keys", "form": "field", "c": "l_store_keys",
+      "args": [],
+      "returns": [
+        { "type": "string[]", "doc": "Every key that holds a value, in byte order." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "probe": { "fixture": "empty", "lua": "store.mod:set(\"probe_keys\", 1); r = false; for _, k in ipairs(store.mod:keys()) do if k == \"probe_keys\" then r = true end end", "expect": "r == true" },
+      "doc": "Lists the store's keys."
+    },
+    {
+      "name": "store_scope.usage", "form": "field", "c": "l_store_usage",
+      "args": [],
+      "returns": [
+        { "type": "integer", "doc": "Bytes the store's file takes now." },
+        { "type": "integer", "doc": "The most bytes the store may take." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "probe": { "fixture": "empty", "lua": "store.map:set(\"probe_usage\", \"abc\"); r, r2 = store.map:usage()", "expect": "r > 23 and r2 == 65536" },
+      "doc": "Reports how much of its size the store uses."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "lane": "ai",
+  "open": [
+    "ai.idAAS2.PointAreaNum",
+    "ai.idAAS2.RouteToGoalArea",
+    "ai.idAAS2Local.NavTraceFraction",
+    "ai.idAAS2Local.NumAreas",
+    "ai.idAAS2Local.TraceFloor",
+    "ai.idAAS2Local.TraceFloorToPoint",
+    "ai.idAI2.on_enemy_changed",
+    "ai.idAI2.on_stimulus",
+    "ai.idAI2.slot180_IsHostileTo",
+    "ai.idAI2.slot189_IsEnemyInTeamMode",
+    "ai.idAI2.slot215_ReceiveAIEvent",
+    "ai.idAI2.slot346_GetEyePosition",
+    "ai.idAI2.state",
+    "ai.idAIFSM.on_state",
+    "ai.idAIManager.fields",
+    "ai.idGameLocal.AddBot",
+    "ai.idGameLocal.RemoveBot"
+  ]
+}

@@ -557,7 +557,7 @@ static void test_damage(void)
 {
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  print('d1', damage(ent(1), 'damage/rock', self))\n"
+        "  print('d1', ent(1):damage('damage/rock', self))\n"
         "  print('d2', ent(2):damage('damage/beam'))\n"
         "  print('d3', ent(1):damage('mods/" SALT "/damage/rock', self, {x = 300, y = -100, z = 0}))\n"
         "end)\n");
@@ -614,7 +614,7 @@ static void test_actor_damage(void)
     sh_script_combat_set_engine(&with);
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  print('a1', damage(ent(1), 'damage/rock', self))\n"
+        "  print('a1', ent(1):damage('damage/rock', self))\n"
         "  print('a2', ent(2):damage('damage/beam', self))\n"
         "  print('a3', ent(2):damage('damage/beam'))\n"
         "  print('a4', ent(3):damage('damage/rock', self))\n"
@@ -668,9 +668,9 @@ static void test_damage_landed(void)
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
         "  local imp = ent(1)\n"
-        "  print('l1', damage(imp, 'damage/rock', self), imp:health())\n"
-        "  print('l2', damage(imp, 'damage/rock', self), imp:health())\n"
-        "  print('l3', damage(imp, 'damage/rock', self), imp:health())\n"
+        "  print('l1', imp:damage('damage/rock', self), imp:health())\n"
+        "  print('l2', imp:damage('damage/rock', self), imp:health())\n"
+        "  print('l3', imp:damage('damage/rock', self), imp:health())\n"
         "  print('l4', imp:damage('damage/rock'), imp:health())\n"
         "  print('l5', ent(3):damage('damage/rock', self))\n"
         "end)\n");
@@ -1202,13 +1202,13 @@ static void test_incoming(void)
 
 static void test_refusals(void)
 {
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  damage(ent(1), 'damage/nosuch', self)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(1):damage('damage/nosuch', self)\nend)\n",
             "3", "\"damage\" found no damage decl \"damage/nosuch\" in this mod; check the name and that the file is under decls\\damage");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  damage(ent(1), 'mods/othermod/damage/rock')\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(1):damage('mods/othermod/damage/rock')\nend)\n",
             "3", "\"damage\" can only use this mod's own content; \"mods/othermod/damage/rock\" belongs to another mod");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  damage(ent(1), 'damage/rock', 'self')\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(1):damage('damage/rock', 'self')\nend)\n",
             "3", "\"damage\" needs the attacker as an entity, got text");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  damage(ent(1))\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(1):damage()\nend)\n",
             "3", "\"damage\" needs the damage (the name of a damage decl of this mod, or of DOOM's with native(name)), got nothing");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  hitscan(self, {x = 0, y = 0, z = 0}, 'damage/rock')\nend)\n",
             "3", "\"hitscan\" needs a direction that is not zero");
@@ -1432,7 +1432,7 @@ static void test_projectiles_held(void)
     for (i = 0; i < 6; i++) frame();
     gone_ok = sh_script_status(SALT) == SH_SCRIPT_RUNNING;
     CHECK(gone_ok);
-    CHECK(has(log_now(), "gone\tnil\tnil\tnil\tfalse\tnil"));
+    CHECK(has(log_now(), "gone\tfalse\tfalse\tnil\tfalse\tfalse"));
     CHECK(sh_script_combat_launches() == 0);
 
     /* 5,000 alive at once, all steered in one frame. */
@@ -1639,7 +1639,7 @@ static void test_damage_hit_and_combat_sdk(void)
         "on.map_start(function()\n"
         "  local ai0 = ent(0)\n"
         "  local ply = ent(2)\n"
-        "  local ok = damage_hit(ai0, {\n"
+        "  local ok = ai0:damage_hit({\n"
         "    amount = 55,\n"
         "    archetype = 'heavy_melee',\n"
         "    attacker = ply,\n"
@@ -1821,9 +1821,9 @@ static void test_decal_burn_owner(void)
         "  assert(remove_decal(h) == true)\n"
         "  local c = project_decal('textures/scorch', {1, 2, 3}, {1, 0, 0}, { size = {40, 80}, cull = true })\n"
         "  assert(c == true)\n"
-        "  assert(set_burn(ai0, true, { intensity = 0.85, rate = -0.1, force_lower = true, attacker = ply }) == true)\n"
+        "  assert(ai0:set_burn(true, { intensity = 0.85, rate = -0.1, force_lower = true, attacker = ply }) == true)\n"
         "  assert(ai0:set_burn(false) == true)\n"
-        "  assert(set_burn(ply, true) == false)\n"
+        "  assert(ply:set_burn(true) == false)\n"
         "  local fx = play_effect('fx/rock_burst', {10, 20, 0}, { owner = ply })\n"
         "  assert(fx ~= nil)\n"
         "  print('decal_burn_owner_ok')\n"
@@ -1841,7 +1841,7 @@ static void test_decal_burn_owner(void)
 
     refused("api = 1\non.map_start(function()\n  project_decal('textures/scorch', {0,0,0}, {0,0,0})\nend)\n",
             "3", "\"project_decal\" needs a non-zero normal vector");
-    refused("api = 1\non.map_start(function()\n  set_burn(ent(0), true, 1.5)\nend)\n",
+    refused("api = 1\non.map_start(function()\n  ent(0):set_burn(true, 1.5)\nend)\n",
             "3", "\"set_burn\" needs intensity between 0 and 1");
 
     sh_script_combat_set_engine(&k_combat);
@@ -1862,17 +1862,17 @@ static void test_client_realm_combat_refusals(void)
         "    assert(string.find(tostring(err), want, 1, true), 'bad error for ' .. name .. ': ' .. tostring(err))\n"
         "  end\n"
         "  -- All 6 previously-leaking FX/EMP mutators + all 7 damage mutators MUST refuse on client\n"
-        "  expect_host_only('start_fx', function() start_fx(ai0, 'FX_BURN_1_START') end)\n"
         "  expect_host_only('start_fx', function() ai0:start_fx('FX_BURN_1_START') end)\n"
-        "  expect_host_only('stop_fx', function() stop_fx(ai0, 'FX_BURN_1_START') end)\n"
+        "  expect_host_only('start_fx', function() ai0:start_fx('FX_BURN_1_START') end)\n"
         "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
-        "  expect_host_only('emp_stun', function() emp_stun(ai0, true) end)\n"
+        "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
+        "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('hitscan', function() hitscan({0,0,0}, {1,0,0}, 'dmg/test') end)\n"
         "  expect_host_only('radius_damage', function() radius_damage({0,0,0}, 'dmg/test') end)\n"
-        "  expect_host_only('damage', function() damage(ai0, 'dmg/test') end)\n"
         "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
-        "  expect_host_only('damage_hit', function() damage_hit(ai0, { amount = 10 }) end)\n"
+        "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
+        "  expect_host_only('damage_hit', function() ai0:damage_hit({ amount = 10 }) end)\n"
         "  expect_host_only('damage_hit', function() ai0:damage_hit({ amount = 10 }) end)\n"
         "  expect_host_only('explode', function() proj:explode() end)\n"
         "  -- Declarative client_callable read-only queries MUST remain allowed on client\n"

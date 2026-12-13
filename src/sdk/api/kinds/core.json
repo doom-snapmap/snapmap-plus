@@ -1,0 +1,13 @@
+{
+  "kinds": [
+    {
+      "name": "view",
+      "entity": false,
+      "class": "idClass",
+      "label": "event view",
+      "lua": "View",
+      "var": "view",
+      "doc": "A reflected object valid only while its event handler runs."
+    }
+  ]
+}

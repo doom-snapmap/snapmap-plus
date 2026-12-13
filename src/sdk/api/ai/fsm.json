@@ -1,0 +1,59 @@
+{
+  "doc": "Registers state machine behavior for this mod.",
+  "namespaces": [
+    {
+      "name": "fsm", "global": true, "call": ".", "lua": "Fsm",
+      "doc": "Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states."
+    },
+    {
+      "name": "bot", "global": true, "call": ".", "lua": "Bot",
+      "doc": "Operations for computer-controlled players."
+    }
+  ],
+  "api": [
+    {
+      "name": "fsm.condition", "form": "field", "c": "fsm_register", "upvalue": 0,
+      "args": [
+        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
+        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; returns true or false." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "hooks",
+      "covers": ["ai.fsm.conditions", "ai.idTypeInfo.TypeInfoByName"],
+      "doc": "Registers a condition class that a demon's state machine can test."
+    },
+    {
+      "name": "fsm.snippet", "form": "field", "c": "fsm_register", "upvalue": 1,
+      "args": [
+        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
+        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; a true or false or a number it returns is passed back to the machine." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "hooks",
+      "covers": ["ai.fsm.snippets", "ai.idTypeInfo.TypeInfoByName"],
+      "doc": "Registers a snippet class, a piece of code a demon's state machine runs."
+    },
+    {
+      "name": "fsm.transition", "form": "field", "c": "fsm_register", "upvalue": 2,
+      "args": [
+        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
+        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; returns the link's code, or false for no transition." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "hooks",
+      "covers": ["ai.fsm.transitions", "ai.idTypeInfo.TypeInfoByName"],
+      "doc": "Registers a transition class that decides whether a demon's state machine moves on and by which link."
+    },
+    {
+      "name": "fsm.state", "form": "field", "c": "fsm_register", "upvalue": 3,
+      "args": [
+        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
+        { "name": "state", "type": "table", "doc": "A table with enter, update and exit functions, each optional and called as fn(demon, n); a number a function returns is passed back to the machine as a code." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "hooks",
+      "covers": ["ai.fsm.states", "ai.idTypeInfo.TypeInfoByName"],
+      "doc": "Registers a state class that a demon's state machine can enter, update and leave."
+    }
+  ]
+}

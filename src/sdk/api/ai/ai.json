@@ -11,7 +11,7 @@
         { "type": "boolean", "doc": "True when the destructible was registered." },
         { "type": "string|nil", "doc": "Why it was not registered, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.death_and_damage"],
       "doc": "Registers how each piece of the named entityDef is thrown when it breaks; the registration is dropped when the map ends."
     },
@@ -25,7 +25,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the order was given." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setScriptAbort", "ai.idAI2.event.setScriptAbortFlags", "ai.idAI2.event.ssaction_MoveToPoint", "ai.idAI2.event.ssaction_SetWalkState", "ai.capability.move_and_pursue"],
       "doc": "Orders the demon to walk or run to a position and takes it under script control."
     },
@@ -39,7 +39,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the order was given or is already standing." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_MoveToEntity", "ai.capability.move_and_pursue"],
       "doc": "Orders the demon to move to where an entity stands now, reissuing the order only when the entity has moved a fair distance since the last one."
     },
@@ -54,7 +54,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the order was given." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_MoveToEntity", "ai.capability.move_and_pursue"],
       "doc": "Orders the demon to follow a moving entity using the game's own pursuit of an entity goal."
     },
@@ -62,7 +62,7 @@
       "name": "stop", "form": "method", "on": "ai", "c": "l_stop",
       "args": [],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_Idle", "ai.capability.move_and_pursue"],
       "doc": "Cancels the demon's current move and makes it stand idle."
     },
@@ -73,7 +73,7 @@
         { "name": "done", "type": "boolean|nil", "doc": "True when no move is running; nil when the demon is gone." },
         { "name": "failed", "type": "boolean|nil", "doc": "True when the move ended without arriving." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Reports whether the demon's last move order has finished and whether it failed."
     },
@@ -84,7 +84,7 @@
         { "name": "options", "type": "table", "optional": true, "doc": "{ travel = game units (inches), 0 or more }: how far the turn animation may step from where it starts." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot107_ResetBodyIdealDirection", "ai.idAI2.slot284_UpdateOrientation", "ai.idAI2.event.clearLookFocus", "ai.idAI2.event.setFocus", "ai.idAI2.event.ssaction_SetPlayerFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Turns the demon to face an entity or a position, using a turn animation when it needs one."
     },
@@ -94,7 +94,7 @@
         { "name": "target", "type": "entity|nil", "optional": true, "doc": "The entity to aim at; nil or absent stops aiming." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.clearAimFocus", "ai.idAI2.event.clearLookFocus", "ai.idAI2.event.setFocus", "ai.idAI2.event.ssaction_SetPlayerFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Aims the demon's weapon at an entity, or stops aiming when given nil."
     },
@@ -104,7 +104,7 @@
         { "name": "enemy", "type": "entity|nil", "optional": true, "doc": "The new enemy; absent selects the closest player." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot279_SetEnemy", "ai.idAI2.event.setEnemy", "ai.idAI2.event.setPlayerEnemy"],
       "doc": "Sets the demon's enemy to an entity, or to the closest player when none is given."
     },
@@ -114,7 +114,7 @@
       "returns": [
         { "type": "entity|nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
       "doc": "Returns the demon's current enemy, or nil when it has none."
     },
@@ -126,7 +126,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the game cannot answer." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.isEntityVisible", "ai.capability.perception"],
       "doc": "Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view."
     },
@@ -138,7 +138,7 @@
       "returns": [
         { "type": "number|nil", "doc": "Degrees from the demon's facing, -180 to 180, positive to its left." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.aim_and_turn"],
       "doc": "Returns the angle in degrees between the demon's facing and an entity or position."
     },
@@ -148,7 +148,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.hasAwarenessOfEnemy", "ai.capability.perception"],
       "doc": "Tells whether the demon is aware of its enemy."
     },
@@ -160,7 +160,7 @@
       "returns": [
         { "type": "string|nil", "doc": "\"unaware\", \"lost\", \"suspected\" or \"confirmed\"; nil when there is no one to be aware of." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
       "doc": "Returns how aware the demon is of an entity, or of its enemy when none is named."
     },
@@ -173,7 +173,7 @@
         { "type": "number|nil", "doc": "Length along the route in game units (inches); nil with a reason when unknown." },
         { "type": "string|nil", "doc": "\"searching\", \"no path\" or \"unavailable\" when the length is nil." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
       "doc": "Returns how far the demon would walk to reach an entity or position, asking the game's navigation."
     },
@@ -185,7 +185,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil while the game is still searching." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
       "doc": "Tells whether the game's navigation finds a path from the demon to an entity or position."
     },
@@ -198,7 +198,7 @@
         { "type": "vec3|nil", "doc": "The best position found." },
         { "type": "string|nil", "doc": "\"searching\" or \"none\" when no position is returned." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.pathing"],
       "doc": "Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to."
     },
@@ -209,7 +209,7 @@
         { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.pullTriggerLeft", "ai.idAI2.event.pullTriggerRight", "ai.idAI2.event.releaseTriggerLeft", "ai.idAI2.event.releaseTriggerRight", "ai.capability.weapons"],
       "doc": "Pulls or releases the trigger of the weapon in one of the demon's hands."
     },
@@ -221,7 +221,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
       "doc": "Tells whether the trigger of the weapon in a hand is held, as during a burst."
     },
@@ -233,7 +233,7 @@
       "returns": [
         { "type": "string|nil", "doc": "\"left\" or \"right\", the hand the item went to; nil when unknown." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.equipInventoryItemByIndex", "ai.capability.weapons"],
       "doc": "Puts an item from the demon's inventory in its hand."
     },
@@ -244,7 +244,7 @@
         { "name": "on", "type": "boolean" }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setLaserState", "ai.capability.weapons"],
       "doc": "Shows or hides the demon's laser targeter lasers at a model tag."
     },
@@ -254,7 +254,7 @@
         { "name": "name", "type": "string", "doc": "A sweep name of the demon's laser targeter decl." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Starts a named sweep of the demon's laser targeter."
     },
@@ -264,7 +264,7 @@
         { "name": "tag", "type": "string|nil", "optional": true, "doc": "A tag of the demon's model; nil or absent returns to the default." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Makes the demon aim from a named model tag, or back from the default when given nil."
     },
@@ -274,7 +274,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "True when facing the last face target or when no face order stands; nil while the target is gone." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.aim_and_turn"],
       "doc": "Tells whether the demon now faces the target of its last face order."
     },
@@ -285,7 +285,7 @@
         { "name": "on", "type": "boolean" }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Shows or hides the lasers at a tag as an attack animation's own frame command does."
     },
@@ -295,7 +295,7 @@
         { "name": "weight", "type": "number", "doc": "0 for no recoil to 1 for full recoil." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Sets how strongly the demon's weapon recoil animation plays."
     },
@@ -307,7 +307,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
       "doc": "Tells whether the weapon in a hand may fire again after its wait between bursts."
     },
@@ -319,7 +319,7 @@
       "returns": [
         { "type": "boolean", "doc": "False when the list has no such entry." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Selects a named weapon use behavior from the demon's behavior decl."
     },
@@ -329,7 +329,7 @@
         { "name": "pos", "type": "vec3|nil", "optional": true, "doc": "The position to aim at; nil or absent stops aiming." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Aims the demon's weapon at a fixed position, or stops aiming when given nil."
     },
@@ -345,7 +345,7 @@
         { "type": "boolean|nil", "doc": "True when an animation fits; false when none does; nil when unknown." },
         { "type": "integer|string|nil", "doc": "The index of the animation that fits, or \"searching\" or \"no such node\" when the first value is nil." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands."
     },
@@ -357,7 +357,7 @@
         { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; default 0." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_ForceAnimState"],
       "doc": "Plays one animation node at once whatever the web is doing, then continues to a destination node."
     },
@@ -370,7 +370,7 @@
         { "type": "vec3|nil", "doc": "The position found." },
         { "type": "string|nil", "doc": "\"searching\", \"none\" or \"unavailable\" when no position is returned." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.pathing"],
       "doc": "Asks the game's own position search for a place from which the demon can fire at a target."
     },
@@ -384,7 +384,7 @@
         { "type": "vec3[]|nil", "doc": "The points of the walking route; nil when unavailable." },
         { "type": "number|string|nil", "doc": "The route length in game units (inches) when with_length is set; else \"searching\", \"no path\" or \"unavailable\" when the points are nil." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
       "doc": "Returns the points of the route the demon would walk to an entity or position."
     },
@@ -400,7 +400,7 @@
         { "type": "boolean|nil", "doc": "True when the curve is clear; false when blocked; nil when unknown." },
         { "type": "vec3[]", "doc": "The curve's points, returned only when the first value is true." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.pathing"],
       "doc": "Tests whether a curved path from the demon to where a target will be is free of world geometry."
     },
@@ -412,7 +412,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the demon or target cannot be read." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.pathing"],
       "doc": "Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry."
     },
@@ -422,17 +422,18 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Clears the game's correction of the demon's animated motion."
     },
     {
-      "name": "on_ground", "form": "method", "on": "ai", "c": "l_on_ground",
+      "name": "is_on_ground", "form": "method", "on": "ai", "c": "l_on_ground",
       "args": [],
       "returns": [
         { "type": "boolean|nil", "doc": "True when grounded, false when airborne, nil when a different physics body is active." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.capability.move_and_pursue"],
       "doc": "Tells whether the demon is standing on the ground."
     },
     {
@@ -443,7 +444,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "The flight switch; nil when the demon has no flight controller." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.flight"],
       "doc": "Reads or sets whether a flying demon's flight controller is on."
     },
@@ -453,7 +454,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
       "doc": "Tells whether a flying demon is in the middle of a flight traversal."
     },
@@ -463,7 +464,7 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
       "doc": "Tells whether a flying demon is flying level."
     },
@@ -473,7 +474,7 @@
       "returns": [
         { "type": "number|nil", "doc": "The bank the game reports; nil when unavailable." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
       "doc": "Returns how far a flying demon is banked."
     },
@@ -483,7 +484,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
       "doc": "Tells whether a flying demon's route still has a traversal ahead."
     },
@@ -493,7 +494,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "The charge's destination; nil when the demon is not charging." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Returns the point a charging demon is heading for."
     },
@@ -505,7 +506,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the settings were applied." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Sets the parameters of a charging demon's charge attack."
     },
@@ -515,7 +516,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the demon detonated." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.death_and_damage"],
       "doc": "Makes a charging demon explode at once."
     },
@@ -528,7 +529,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "The nearest point of the demon's flight map; nil when none is within max_distance." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.flight"],
       "doc": "Finds the point of a flying demon's flight map nearest to a position."
     },
@@ -538,7 +539,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The game's monster type name such as \"AI_MONSTER_BARON\"; nil for an entity that is not a demon." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.getMonsterType"],
       "doc": "Returns the game's monster type of a demon, or nil for any other entity."
     },
@@ -548,7 +549,7 @@
         { "name": "text", "type": "string|nil", "optional": true, "doc": "A pain graph string (letters, digits, _ and . only); nil or empty gives the choice back to the game." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
       "doc": "Makes the demon pick its pain animations among those tagged with a pain graph string."
     },
@@ -559,7 +560,7 @@
         { "name": "seconds", "type": "number", "doc": "How long to block it, 0 to 600." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
       "doc": "Stops the game's damage table from choosing a pain reaction for the demon for a number of seconds."
     },
@@ -573,7 +574,7 @@
         { "type": "boolean", "doc": "True when the demon took the pain." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
       "doc": "Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked."
     },
@@ -586,7 +587,7 @@
         { "type": "string|boolean|nil", "doc": "With a mode: true when it ran. Without: the mode the script set, as a name." },
         { "type": "string|nil", "doc": "Without a mode: the mode an animation set, as a name." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setFireMode", "ai.capability.weapons"],
       "doc": "Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument."
     },
@@ -599,7 +600,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "True when the trigger is now held; nil when there is no weapon." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.pullTriggerLeft", "ai.idAI2.event.pullTriggerRight", "ai.capability.weapons"],
       "doc": "Pulls a weapon's trigger through the demon's fire control."
     },
@@ -609,7 +610,7 @@
         { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.releaseTriggerLeft", "ai.idAI2.event.releaseTriggerRight", "ai.capability.weapons"],
       "doc": "Releases the trigger of the weapon in a hand."
     },
@@ -623,7 +624,7 @@
         { "type": "boolean|nil", "doc": "True when the muzzle points at the aim focus; nil when the test cannot run." },
         { "type": "table", "doc": "{ focus_valid = boolean, point = vec3, radius = number, precision = string, require_muzzle = boolean (when known), tracking = boolean, body_rotation = boolean }: the focus state the test read." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
       "doc": "Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read."
     },
@@ -636,7 +637,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "False when the entity is not a usable focus (the focus is cleared); nothing when the demon or target is gone." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Sets the aim focus the demon's fire control needs, so its muzzle test can pass."
     },
@@ -649,7 +650,7 @@
         { "type": "boolean|nil", "doc": "True when the demon will turn in place toward its aim focus; nil when it could not be taken over." },
         { "type": "string|nil", "doc": "The reason it will not turn, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_Idle", "ai.capability.aim_and_turn"],
       "doc": "Ends the demon's move and holds it idle so its body turns toward the aim focus."
     },
@@ -661,7 +662,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "The head and aim tracking switch, or whether the change ran; nil when unavailable." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.enableHeadTracking", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
       "doc": "Reads or sets the demon's head and aim tracking, which the aim point needs to be valid."
     },
@@ -673,7 +674,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "The body rotation switch, or whether the change ran; nil when unavailable." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot107_ResetBodyIdealDirection", "ai.idAI2.slot284_UpdateOrientation", "ai.idAI2.event.enableBodyRotation", "ai.capability.aim_and_turn"],
       "doc": "Reads or sets whether the demon's body may turn in place."
     },
@@ -687,7 +688,7 @@
         { "type": "boolean", "doc": "True when the laser was added (starting off)." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Gives the demon's laser targeter a laser at a model tag, drawn as a ribbon from the tag to what it hits."
     },
@@ -699,7 +700,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when a laser was removed." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
       "doc": "Removes the laser at a model tag from the demon's laser targeter."
     },
@@ -713,7 +714,7 @@
         { "type": "boolean", "doc": "True when the swap was set." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
       "doc": "Plays a different footstep table for the demon's rear feet than for its front feet."
     },
@@ -727,7 +728,7 @@
         { "type": "boolean", "doc": "True when the hide list was set." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Hides the named meshes of a demon or gore entity when the game shows a gore wound."
     },
@@ -741,7 +742,7 @@
         { "type": "boolean", "doc": "True when the effect was registered." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Registers an effect that starts when a gore wound actually opens on a demon or gore entity."
     },
@@ -755,7 +756,7 @@
         { "type": "boolean", "doc": "True when the registration was made." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Makes a hit group stop taking hits once a gore wound opens on the demon."
     },
@@ -767,7 +768,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The held item's decl name as equip takes it; nil when the hand is empty." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
       "doc": "Returns the item the demon holds in a hand."
     },
@@ -778,7 +779,7 @@
         { "type": "boolean", "doc": "True when the leg rig took over." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
       "doc": "Lets a demon whose clips pose their own legs drive its leg rig from the blended clips, so added layers carry through; call once after spawn."
     },
@@ -789,7 +790,7 @@
         { "type": "boolean", "doc": "True when the reference pose is in use." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
       "doc": "Makes the demon's fk effectors take their reference pose from their fkGraph's reference animation; call once after spawn."
     },
@@ -800,7 +801,7 @@
         { "type": "boolean", "doc": "True when set." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
       "doc": "Makes the demon's animation orders blend over a running blend the way DOOM Eternal's do, instead of waiting; call once after spawn."
     },
@@ -813,7 +814,7 @@
         { "type": "boolean", "doc": "True when set." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["anim.idGoreComponent.wounds"],
       "doc": "Makes each gore wound open on the damage that landed in its own spheres instead of on the whole damage group's lost health."
     },
@@ -823,7 +824,7 @@
       "returns": [
         { "type": "table|nil", "doc": "{ kind = \"path\" | \"entity\" | \"position\", target = entity (path: first node), pos = vec3 (position) }; nil when no order waits." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.tempMemory_Remove", "ai.capability.control"],
       "doc": "Takes the order SnapMap's Follow action gave the demon, removing it from the demon's memory so the game's own behavior never sees it."
     },
@@ -833,7 +834,7 @@
       "returns": [
         { "type": "boolean", "doc": "True while the game's own behavior is following the path." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
       "doc": "Leaves a SnapMap Follow Path order for the game's own behavior to run and reports whether it still holds the demon."
     },
@@ -845,7 +846,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the demon was handed back." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setScriptAbort", "ai.idAI2.event.setScriptAbortFlags", "ai.idAI2.event.ssaction_ClearScriptFlag", "ai.idAI2.event.ssaction_DrawWeapon", "ai.idAI2.event.ssaction_HolsterWeapon", "ai.idAI2.event.ssaction_LoopAnim", "ai.idAI2.event.ssaction_LoopAnimExitAtEnd", "ai.idAI2.event.ssaction_MoveToEntityNoFail", "ai.idAI2.event.ssaction_MoveToPathPoint", "ai.idAI2.event.ssaction_MoveToPathPointNoFail", "ai.idAI2.event.ssaction_MoveToPointNoFail", "ai.idAI2.event.ssaction_PlayAdditiveVoiceOver", "ai.idAI2.event.ssaction_PlayInteractionVoiceOver", "ai.idAI2.event.ssaction_PlayVoiceOver", "ai.idAI2.event.ssaction_ReloadWeapon", "ai.idAI2.event.ssaction_ReloadWeaponTorso", "ai.idAI2.event.ssaction_SearchToTarget", "ai.idAI2.event.ssaction_SetActionNodeGroup", "ai.idAI2.event.ssaction_SetScriptFlag", "ai.idAI2.event.ssaction_StartAnim", "ai.idAI2.event.ssaction_Trigger", "ai.idAI2.event.ssaction_UseZipline", "ai.idAI2.event.ssaction_Wait", "ai.idAI2.event.ssaction_WaitForAnim", "ai.idAI2.event.ssaction_WaitForAnimVia", "ai.capability.control"],
       "doc": "Hands the demon back to its own behavior and drops any held order, forced animation, facing or move, until the script next commands it."
     },
@@ -857,7 +858,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the script now owns the demon's body." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_ClearScriptFlag", "ai.idAI2.event.ssaction_DrawWeapon", "ai.idAI2.event.ssaction_HolsterWeapon", "ai.idAI2.event.ssaction_LoopAnim", "ai.idAI2.event.ssaction_LoopAnimExitAtEnd", "ai.idAI2.event.ssaction_MoveToEntityNoFail", "ai.idAI2.event.ssaction_MoveToPathPoint", "ai.idAI2.event.ssaction_MoveToPathPointNoFail", "ai.idAI2.event.ssaction_MoveToPointNoFail", "ai.idAI2.event.ssaction_PlayAdditiveVoiceOver", "ai.idAI2.event.ssaction_PlayInteractionVoiceOver", "ai.idAI2.event.ssaction_PlayVoiceOver", "ai.idAI2.event.ssaction_ReloadWeapon", "ai.idAI2.event.ssaction_ReloadWeaponTorso", "ai.idAI2.event.ssaction_SearchToTarget", "ai.idAI2.event.ssaction_SetActionNodeGroup", "ai.idAI2.event.ssaction_SetScriptFlag", "ai.idAI2.event.ssaction_StartAnim", "ai.idAI2.event.ssaction_Trigger", "ai.idAI2.event.ssaction_UseZipline", "ai.idAI2.event.ssaction_Wait", "ai.idAI2.event.ssaction_WaitForAnim", "ai.idAI2.event.ssaction_WaitForAnimVia", "ai.capability.control"],
       "doc": "Takes script control of the demon's body back from its own behavior and reports whether the body is ready."
     },
@@ -870,9 +871,9 @@
       "returns": [
         { "type": "boolean", "doc": "False when the web has no such variable." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Sets a variable of the demon's animation web by name.",
-      "covers": ["ai.idAI2.anim_variable"]
+      "realm": "server", "teardown": "entity",
+      "covers": ["ai.idAI2.anim_variable"],
+      "doc": "Sets a variable of the demon's animation web by name."
     },
     {
       "name": "relations", "form": "method", "on": "ai", "c": "l_relations",
@@ -880,7 +881,7 @@
       "returns": [
         { "type": "table[]|nil", "doc": "A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAIManager.fields", "ai.capability.perception"],
       "doc": "Returns the demon's relations to the entities it senses, with how aware it is of each."
     },
@@ -890,7 +891,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the entity is not an actor or is gone." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
       "doc": "Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is."
     }

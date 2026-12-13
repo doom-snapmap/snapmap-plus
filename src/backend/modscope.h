@@ -183,6 +183,10 @@ int  sh_modscope_launch(const char *why);
  * changed. */
 int  sh_modscope_launch_refused(const char *why);
 
+/* 1 from a hub launch's gate until the tick clears it once its Play has run and ended (launched, loading, playing or
+ * running): the Play running now, if any, is that launch's. Any thread. */
+int  sh_modscope_launch_active(void);
+
 /* What the tick reads: 1 while the editor shows a map (map_info), 0 not, -1 unbound; and 1 while the game is
  * busy (a map loads or Play runs), else 0. Main thread. */
 int  sh_modscope_editor_shows_map(void);

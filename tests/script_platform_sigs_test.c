@@ -241,7 +241,7 @@ static void check_image(const char *path)
     check_clean_detour(base, g_rva[SH_SIG_SnapMapRunAction],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
     check_clean_detour(base, g_rva[SH_SIG_LogicFireDoAction],      SH_SM_LOGIC_FIRE_STOLEN,     "LogicFireDoAction");
     check_clean_detour(base, g_rva[SH_SIG_TimelineUpdate],                SH_SM_TL_UPDATE_STOLEN,      "TimelineUpdate");
-    check_clean_detour(base, g_rva[SH_SIG_ProcessEventArgPtr], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
+    check_clean_detour(base, g_rva[SH_SIG_ProcessEventArgPtr], 14 /* src/sdk/hooks/core.json: process_event */,  "ProcessEventArgPtr");
     check_clean_detour(base, g_rva[SH_SIG_NetLobbyHandleReliable],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
     check_rip_load_detour(base, g_rva[SH_SIG_StartSteamVoiceCapture], 16, 9, "StartSteamVoiceCapture");
 

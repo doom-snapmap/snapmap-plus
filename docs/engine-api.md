@@ -54,7 +54,7 @@ Author the hip and sighted poses in the same `shootstate` tree and blend them wi
 
 ### Handle kinds
 
-An entity handle has the calls of its own kind and of every kind it descends from. A call on a handle of another kind stops the script with one sentence naming the kinds that have it.
+An entity handle has the calls of its own kind and of every kind it descends from. A call written `handle:<name>` is a call of every kind, unless its entry names the kinds it is not on. A call on a handle of another kind stops the script with one sentence naming the kinds that have it.
 
 | Kind | Written as | Engine class | What it is |
 |---|---|---|---|
@@ -63,6 +63,8 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `player` | `ply` | `idPlayer` | A player. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
+| `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
+| `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
 
 ### Realms
 
@@ -105,18 +107,19 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 
 | Module | Parts | Calls | Hooks |
 |---|---|---|---|
-| [`ai`](api/ai.md) | `ai`, `summon` | 78 | 0 |
-| [`anim`](api/anim.md) | `body`, `pose` | 9 | 0 |
-| [`audio`](api/audio.md) | `audio` | 19 | 0 |
-| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime` | 36 | 16 |
-| [`entity`](api/entity.md) | `entity` | 33 | 0 |
-| [`net`](api/net.md) | `net` | 23 | 0 |
-| [`physics`](api/physics.md) | `bind`, `world` | 22 | 0 |
-| [`player`](api/player.md) | `camera`, `player` | 33 | 4 |
-| [`render`](api/render.md) | `combat` | 36 | 3 |
-| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 13 | 2 |
-| [`ui`](api/ui.md) | `hud` | 27 | 1 |
-| [`weapon`](api/weapon.md) | `weapon` | 24 | 3 |
+| [`ai`](api/ai.md) | `ai`, `body`, `combat`, `fsm`, `summon` | 85 | 0 |
+| [`anim`](api/anim.md) | `body`, `combat`, `pose` | 10 | 0 |
+| [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
+| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 43 | 17 |
+| [`entity`](api/entity.md) | `combat`, `entity` | 31 | 2 |
+| [`game`](api/game.md) | `rules` | 1 | 0 |
+| [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
+| [`physics`](api/physics.md) | `bind`, `world` | 18 | 0 |
+| [`player`](api/player.md) | `camera`, `player` | 31 | 4 |
+| [`render`](api/render.md) | `bind`, `combat`, `environment` | 21 | 0 |
+| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
+| [`ui`](api/ui.md) | `hud` | 20 | 1 |
+| [`weapon`](api/weapon.md) | `combat`, `weapon` | 34 | 4 |
 
 <!-- api-reference:end -->
 

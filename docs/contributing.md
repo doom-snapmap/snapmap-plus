@@ -188,13 +188,14 @@ Worker runtime suite.
 
 More tests scan a **real DOOM image** (`sig_test` and `globals_test`, plus `build_identity_test`, `x64_len_test` and the other image-backed suites [tests/README.md](../tests/README.md) lists) &mdash; the executables of the supported build (the April 2024
 update, Steam build 13954591; they are not DRM-wrapped, so use the shipped files). **Running these is
-REQUIRED if you add or change any entry in the engine signature table** in `src/backend/signatures.c` **or
+REQUIRED if you add or change any entry in a signature table** in `src/sdk/sigs` **or
 in the engine-globals table** &mdash; they are the only thing that checks a recorded RVA, and CI cannot run them
 (it has no game image), so a green CI does not cover you:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 -Doom C:\path\to\DOOMx64vk.exe
-#   sig_test     -- every engine signature matches exactly once, at its recorded RVA for this renderer
+#   sig_test     -- every signature matches only at its recorded RVA for this renderer (or its checks tell
+#                   that match apart), and every detour window is safe
 #   globals_test -- every engine data global resolves, and its layout invariants hold
 ```
 
@@ -237,7 +238,7 @@ writing a pattern that short, get more bytes or anchor on something the function
 
 This matters more than it looks, and it is easy to get wrong without noticing.
 
-Every `rva_vk`/`rva_gl` in the signature table and the engine-globals table comes from the two
+Every `rva_vk`/`rva_gl` in the signature tables and the engine-globals table comes from the two
 executables of build 13954591 &mdash; `DOOMx64vk.exe` (SHA256
 `3D8B4393649F80BDAE85C19AE2C985C45EC9AC54F74AB04A18816E30EAD63C21`) and `DOOMx64.exe` (SHA256
 `1BDDECAA4E86850412F96E3117978BCE1EC7BB701AE1B5A33120C21E4421E51E`), each for its own column. If your
@@ -259,7 +260,9 @@ with the recorded RVA -- hence "required" above.
 If you deliberately want to record an address from another build or the other executable (useful &mdash; we do
 it), label it as such in the comment rather than putting it in a field that means "the pinned image".
 
-An entry with a zero RVA in one column does not exist on that renderer and never resolves there.
+An entry whose `rva_vk` or `rva_gl` is `null` does not exist on that renderer: it never resolves there, and
+`sig_test` requires its pattern to match nowhere in that executable. How to add a signature, and how to read a
+`sig_test` failure, is in [tools/signatures](../tools/signatures/README.md#adding-a-signature).
 
 **A bind-time byte check needs an image test too.** An install that checks the game's code before it patches or
 detours (expected bytes at an offset, the target of a call, a decoded global) puts that check in one product function
@@ -528,6 +531,11 @@ when the generated files are out of date.
 
 `src/backend/script/script_sdk_lua.c` is generated from `src/sdk/lua/*.lua`: edit the Lua file and run
 `node tools/gen_script_sdk.js` (`--check` exits 1 when the generated file is stale).
+
+`src/backend/signatures.gen.h` (the `SH_SIG_<name>` ids) and `src/backend/signatures_table.gen.h` are generated
+from the signature tables in `src/sdk/sigs` ([how to add one](../tools/signatures/README.md#adding-a-signature)):
+edit the table, run `node tools/signatures/gen_signatures.js` and commit both. The backend build stops on a stale
+file (`--check`). Both are marked `merge=binary`; after a merge, run the generator rather than merging them by hand.
 
 Every call a mod script can make is a row of the script API table, `src/sdk/api/<module>/<part>.json`
 ([how to add one](../src/sdk/api/README.md)). A part's C lives in `src/backend/script/api/<module>/`.

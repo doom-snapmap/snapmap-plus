@@ -1,7 +1,7 @@
 -- player.lua -- Player Camera, Swimming Volumes & 3P Action-RPG / Dark Souls Kit
 -- built on top of the DOOM 2016 Engine API (play_third_person_anim, set_body_yaw,
 -- on.camera, on.player_input, on.player_move, on.before_damage, on.hud_paint,
--- combat.swing / combat.damage_hit, and hud.world_to_screen).
+-- combat.swing / combat.damage_hit, and ui.world_to_screen).
 
 local M = {}
 
@@ -720,14 +720,14 @@ function M.lock_on(ply, opts)
 
     if draw_marker then
         on.hud_paint(key, function(h)
-            if removed or not locked or not h or not h.world_to_screen then return end
+            if removed or not locked or not h or not ui.world_to_screen then return end
             if type(local_player) == "function" then
                 local lp = local_player()
                 if lp and lp ~= ply then return end
             end
             local tpos = read_pos(locked)
             if not tpos then return end
-            local sx, sy, on_screen = h.world_to_screen({ x = tpos.x, y = tpos.y, z = tpos.z + target_z })
+            local sx, sy, on_screen = ui.world_to_screen({ x = tpos.x, y = tpos.y, z = tpos.z + target_z })
             if not sx or not on_screen then return end
             if h.circle then
                 h.circle(sx, sy, marker_rad, marker_color, false, 2, 16)

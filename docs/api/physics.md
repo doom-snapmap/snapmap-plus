@@ -16,9 +16,6 @@ Attaching one entity to another, reading the attachments, and the render look of
 | `e:unbind()` | `boolean` | server | entity | Detaches this entity from whatever it is attached to. |
 | `e:parent()` | `entity\|nil` | server | none | Returns the entity this one is attached to. |
 | `e:children()` | `entity[]` | server | none | Returns the entities attached to this one. |
-| `e:set_opacity(opacity)` | `boolean` | server | entity | Sets how see-through the entity is. |
-| `e:set_render_parm(name, x [, y [, z [, w]]])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
-| `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
 
 ## physics/world
 
@@ -33,7 +30,6 @@ Queries of the world around the script: nearby entities, line traces, the ground
 | `trace(from, to [, radius [, ignore [, as]]])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. |
 | `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
 | `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |
-| `difficulty()` | `integer\|nil` | server | none | Returns the game's difficulty. |
 | `time_scale([scale])` | `number\|boolean\|nil` | server | time | Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends. |
 | `start_slow_motion(scale [, options])` | `boolean` | server | time | Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends. |
 | `stop_slow_motion([immediate])` | `boolean` | server | time | Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0. |

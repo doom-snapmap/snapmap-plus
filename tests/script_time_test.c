@@ -27,6 +27,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/script_policy.h"
 #include "script/api/player/script_api_player.h"
 #include "script/script_api_game.h"
 #include "script/script_api_reflect.h"
@@ -510,8 +511,8 @@ static void test_world_lua_kit(void)
         "    assert(_G_enters == 2, 'enters=' .. tostring(_G_enters))\n"
         "    assert(_G_stays >= 1, 'stays=' .. tostring(_G_stays))\n"
         "    assert(_G_exits == 2, 'exits=' .. tostring(_G_exits))\n"
-        "    h_act:remove()\n"
-        "    h_touch:remove()\n"
+        "    on.unhook('event', 'activate', h_act)\n"
+        "    on.unhook('event', 'touch', h_touch)\n"
         "end)\n";
 
     CHECK(sh_script_map_start(&mod, 1, &g_source, 7, 0.0) == 1);
@@ -629,6 +630,34 @@ static void test_volume_remove_and_reset_time(void)
 
 int main(void)
 {
+    static const sh_api_event_policy events[] = {
+        { "activate", SH_API_CALL_BOTH, 1, 1 },
+        { "activateTargets", SH_API_CALL_BOTH, 1, 1 },
+        { "applyImpulse", SH_API_CALL_BOTH, 1, 1 },
+        { "close", SH_API_CALL_BOTH, 1, 1 },
+        { "fadeInLight", SH_API_CALL_BOTH, 1, 1 },
+        { "fadeOutLight", SH_API_CALL_BOTH, 1, 1 },
+        { "getColor", SH_API_CALL_BOTH, 1, 1 },
+        { "hide", SH_API_CALL_BOTH, 1, 1 },
+        { "moveToPos", SH_API_CALL_BOTH, 1, 1 },
+        { "moveToPosOverTime", SH_API_CALL_BOTH, 1, 1 },
+        { "off", SH_API_CALL_BOTH, 1, 1 },
+        { "on", SH_API_CALL_BOTH, 1, 1 },
+        { "open", SH_API_CALL_BOTH, 1, 1 },
+        { "setAngularVelocity", SH_API_CALL_BOTH, 1, 1 },
+        { "setColor", SH_API_CALL_BOTH, 1, 1 },
+        { "setLightParms", SH_API_CALL_BOTH, 1, 1 },
+        { "setLinearVelocity", SH_API_CALL_BOTH, 1, 1 },
+        { "setRadius", SH_API_CALL_BOTH, 1, 1 },
+        { "setRadiusXYZ", SH_API_CALL_BOTH, 1, 1 },
+        { "show", SH_API_CALL_BOTH, 1, 1 },
+        { "startFX", SH_API_CALL_BOTH, 1, 1 },
+        { "startRagdoll", SH_API_CALL_BOTH, 1, 1 },
+        { "stopFX", SH_API_CALL_BOTH, 1, 1 },
+        { "touch", SH_API_CALL_BOTH, 1, 1 },
+    };
+    sh_policy_override(SH_POLICY_EVENT, events, sizeof events / sizeof *events);
+
     sh_script_engine eng;
     sh_script_player_engine peng;
     sh_script_event_bus_ops ebops;
@@ -714,6 +743,21 @@ int main(void)
     sh_script_event_bus_register();
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "test_ent", l_test_ent);
 
+    /* Commands from the animation system can run without a Lua subscriber. */
+    {
+        sh_script_mod_desc mod = { "k1t1", "Frame time test" };
+        sh_evbus_arg ret = {0};
+        add_evdef(34, "ae_cameraTimeScale", "4f");
+        reset_entities();
+        reset_time_fake();
+        g_src = "api = 1\n";
+        CHECK(sh_script_map_start(&mod, 1, &g_source, 3, 0.0) == 1);
+        sh_script_tick(0.0, 0.0);
+        sh_script_event_bus_intercept(&g_ents[0], &ret, find_evdef("ae_cameraTimeScale"), NULL, fake_evbus_orig);
+        g_time_scale = 0.25f;
+        sh_script_map_end();
+        CHECK(g_time_reset_calls == 1 && g_time_scale == 1.0f);
+    }
     test_native_slowmo_and_teardown();
     test_world_lua_kit();
     test_volume_remove_and_reset_time();

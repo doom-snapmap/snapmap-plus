@@ -15,7 +15,7 @@ const run = (args) => spawnSync(process.execPath, [genPath, ...args], { encoding
 
 const row = (over) => Object.assign({
   name: 'thing', form: 'global', c: 'l_thing', args: [], returns: [],
-  realm: 'server', teardown: 'none', since: 1, doc: 'Does a thing.',
+  realm: 'server', teardown: 'none', doc: 'Does a thing.',
 }, over);
 const ON = { name: 'on', global: true, call: '.', lua: 'On', doc: 'Registers handlers.' };
 
@@ -47,6 +47,23 @@ function tree(modules, opts = {}) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), JSON.stringify(doc, null, 1));
   };
+  // Give small synthetic tables real coverage and proof data unless a case explicitly supplies its own.
+  const defaults = { fixture: 'empty', lua: 'r = true', expect: 'r' };
+  write('tests/fixtures/probe/empty/fixture.json', { name: 'empty' });
+  const fallback = 'core.test.thing';
+  if (!opts.ledger?.core) write('src/sdk/ledger/core.json', {
+    lane: 'core', build: '13954591', generated_by: 'test', rows: [{ id: fallback, kind: 'system', name: 'thing', disposition: 'wrapped' }],
+  });
+  for (const m of modules) {
+    const f = `tests/script_api_${m.module}_test.c`;
+    if (!opts.ledger?.[m.module] && m.module !== 'core')
+      write(`src/sdk/ledger/${m.module}.json`, { lane: m.module, build: '13954591', generated_by: 'test',
+        rows: [{ id: `${m.module}.test.thing`, kind: 'system', name: 'thing', disposition: 'wrapped' }] });
+    if (!opts.files || (Object.keys(opts.files).length && !opts.files[f])) {
+      fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), m.api.map((r) => r.c).join(' '));
+    }
+  }
   let kinds = opts.kinds;
   if (!kinds) {
     const used = new Set(['entity']);
@@ -65,7 +82,7 @@ function tree(modules, opts = {}) {
     const core = m.module === 'core';
     fs.mkdirSync(path.join(api, m.module), { recursive: true });
     fs.writeFileSync(path.join(api, m.module, `${m.module}.json`), JSON.stringify(Object.assign(core ? { source: `${m.module}.c` } : {},
-      { doc: 'A module.', namespaces: m.namespaces || [], api: m.api })));
+      { doc: 'A module.', namespaces: m.namespaces || [], api: m.api.map((r) => ({ covers: [`${m.module}.test.thing`], probe: defaults, ...r })) })));
     const cdir = core ? script : path.join(script, 'api', m.module);
     fs.mkdirSync(cdir, { recursive: true });
     fs.writeFileSync(path.join(cdir, core ? `${m.module}.c` : `script_api_${m.module}.c`),
@@ -199,7 +216,10 @@ const stubsOf = (out, mod) => out.files.get(path.join('src', 'sdk', 'lua', 'type
 test('the reference and the stubs carry every row, each on its module\'s page and in its module\'s stubs', () => {
   const out = gen.outputs(root), { t, merged } = out;
   const table = JSON.parse(merged);
-  assert.strictEqual(table.api.length, t.rows.length);
+  assert.match(stubsOf(out, 'core'), /function on\.event\(name, key, fn, opts\) end/);
+  assert.match(stubsOf(out, 'core'), /function on\.before_event\(name, key, fn, opts\) end/);
+  assert.strictEqual(table.api.find((r) => r.name === 'event' && r.form === 'hook').signature, 'on.event(name, key, fn [, opts])');
+  assert.strictEqual(table.api.length, t.rows.filter((r) => !r.every || !r.every.n).length);
   const modules = [...new Set(t.modules.map((m) => m.module))].sort();
   const index = out.files.get(path.join('docs', 'engine-api.md'));
   for (const mod of modules) {
@@ -239,7 +259,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
   const t = gen.load(root);
-  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'ai', 'player', 'projectile', 'timeline']);
+  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'ai', 'player', 'projectile', 'timeline', 'peer', 'view']);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
 });
@@ -260,34 +280,24 @@ test('a kinds file is named after a module, and its kinds descend from the entit
 
 // ---------------------------------------------------------------- versions
 
-// What a row of api 2 needs: an id of a projected lane it covers, and a probe on a known fixture.
-const V2 = { covers: ['core.test.thing'], probe: { fixture: 'empty', lua: 'r = thing()', expect: 'r == true' } };
-const V2_TREE = { ledger: { core: { rows: [{ id: 'core.test.thing', kind: 'system', name: 'thing', disposition: 'wrap' }] } }, fixtures: ['empty'],
+// What a row needs: an id of a projected lane it covers, and a probe on a known fixture.
+const LINK = { covers: ['core.test.thing'], probe: { fixture: 'empty', lua: 'r = thing()', expect: 'r == true' } };
+const TEST_TREE = { ledger: { core: { rows: [{ id: 'core.test.thing', kind: 'system', name: 'thing', disposition: 'wrap' }] } }, fixtures: ['empty'],
   files: { 'tests/script_api_core_test.c': '/* r = thing() */\n' } };
 
-test('a row of api 2 says what it covers and how it is proved, and covers only ids its lane projects (G1, G8)', () => {
-  refuses(base([row({ since: 2, probe: V2.probe })]), /needs "covers", the ledger ids it reaches \(G1\)/, V2_TREE);
-  refuses(base([row({ since: 2, covers: V2.covers })]), /needs "probe"/, V2_TREE);
-  refuses(base([row(Object.assign({ since: 2 }, V2, { covers: ['core.test.other'] }))]), /covers core\.test\.other, which src\/sdk\/ledger\/core\.json does not have \(G1\)/, V2_TREE);
-  refuses(base([row(Object.assign({ since: 2 }, V2, { covers: ['player.idPlayer.Jump'] }))]), /the lane player has no projection/, V2_TREE);
-  refuses(base([row({ covers: ['core.test.other'] })]), /does not have \(G1\)/, V2_TREE);
-  assert.ok(built(base([row({ covers: ['player.idPlayer.Jump'] })])));
-  assert.ok(built(base([row(Object.assign({ since: 2 }, V2))]), V2_TREE));
+test('a row says what it covers and how it is proved, and covers only ids its lane projects (G1, G8)', () => {
+  refuses(base([row({ covers: undefined, probe: LINK.probe })]), /needs "covers", the ledger ids it reaches \(G1\)/, TEST_TREE);
+  refuses(base([row({ probe: undefined, covers: LINK.covers })]), /needs "probe"/, TEST_TREE);
+  refuses(base([row(Object.assign({  }, LINK, { covers: ['core.test.other'] }))]), /covers core\.test\.other, which src\/sdk\/ledger\/core\.json does not have \(G1\)/, TEST_TREE);
+  refuses(base([row(Object.assign({  }, LINK, { covers: ['player.idPlayer.Jump'] }))]), /the lane player has no projection/, TEST_TREE);
+  refuses(base([row({ covers: ['core.test.other'] })]), /does not have \(G1\)/, TEST_TREE);
+  refuses(base([row({ covers: ['player.idPlayer.Jump'] })]), /the lane player has no projection/);
+  assert.ok(built(base([row(Object.assign({  }, LINK))]), TEST_TREE));
 });
 
-test('since and until bound a row to the api versions that have it, and replaced_by names its successor', () => {
-  refuses(base([row({ since: 3 })]), /"since" is the api version that introduced it, 1 to 2/);
-  refuses(base([row({ until: 1 })]), /"until" is the first api version without it/);
-  refuses(base([row({ replaced_by: 'other' })]), /"replaced_by" names, on a row with "until"/);
-  refuses(base([row({ until: 2, replaced_by: 'other' })]), /"replaced_by" names "other", which no row offers from api 2/);
-  refuses(base([row({ until: 2 }), row({ c: 'l_two', since: 1 })]), /already declared .*for an overlapping api version/);
-  const out = built(base([row({ until: 2, replaced_by: 'thing' }), row(Object.assign({ c: 'l_two', since: 2 }, V2))]), V2_TREE);
-  const c = genFile(out, 'script_api_table.gen.c');
-  assert.match(c, /\{ "thing", 1, 0, SH_API_REALM_SERVER, SH_API_BIND_NONE, 1, 2, "thing",[^\n]*\n {4}\{ "thing", 1, 0, SH_API_REALM_SERVER, SH_API_BIND_NONE, 2, 0, NULL,/);
-  const doc = page(out);
-  assert.match(doc, /Api 1 only; api 2 calls `thing` instead\./);
-  assert.match(doc, /Api 2 and later\./);
-  assert.match(stubsOf(out), /---@deprecated Api 1 only/);
+test('the schema accepts only canonical, unversioned rows', () => {
+  for (const key of ['since', 'until', 'replaced_by'])
+    refuses(base([row({ [key]: 1 })]), /unknown field/);
 });
 
 test('one C function is one call: a second name for it is the old name of the other (G7)', () => {
@@ -296,19 +306,14 @@ test('one C function is one call: a second name for it is the old name of the ot
   const field = (name, over) => row(Object.assign({ name, form: 'field', c: 'l_hud_hide_widget' }, over));
   const two = (a, b) => base([a, b], { namespaces: [ON, NS, UI] });
   refuses(two(field('hud.hide_widget'), field('ui.hide_widget')),
-    /field "ui\.hide_widget": names the C function "l_hud_hide_widget", which field "hud\.hide_widget" names too; .*\(G7\)/);
-  // a successor that is some other call does not make the pair one call under two names
-  refuses(base([field('hud.hide_widget', { until: 2, replaced_by: 'ui.cursor' }), field('ui.hide_widget'), field('ui.cursor', { c: 'l_cursor' })],
-    { namespaces: [ON, NS, UI] }), /field "ui\.hide_widget": names the C function "l_hud_hide_widget".*\(G7\)/);
-  assert.ok(built(two(field('hud.hide_widget', { until: 2, replaced_by: 'ui.hide_widget' }), field('ui.hide_widget'))));
+    /field "ui\.hide_widget": names the C function "l_hud_hide_widget", which field "hud\.hide_widget" names too.*\(G7\)/);
   // a global and the method of the same call: the global is the old name, and a method is named <kind>:<name>
   const method = row({ form: 'method', on: 'entity', name: 'damage', c: 'l_damage' });
   refuses(base([row({ name: 'damage', c: 'l_damage' }), method]), /method "entity:damage": names the C function "l_damage", which global "damage"/);
-  assert.ok(built(base([row({ name: 'damage', c: 'l_damage', until: 2, replaced_by: 'entity:damage' }), method])));
   // one function told apart by its upvalue, and one static name in two C files, are separate calls
   assert.ok(built(base([row({ name: 'one', c: 'l_reg', upvalue: 0 }), row({ name: 'two', c: 'l_reg', upvalue: 1 })])));
   refuses(base([row({ name: 'one', c: 'l_reg', upvalue: 1 }), row({ name: 'two', c: 'l_reg', upvalue: 1 })]), /\(G7\)/);
-  assert.ok(built([...base([row({})]), { module: 'more', api: [row({ name: 'more', c: 'l_thing' })] }]));
+  assert.ok(built([...base([row({})]), { module: 'more', api: [row({ name: 'more', form: 'method', on: 'entity', c: 'l_thing' })] }]));
 });
 
 test('a module declares the non-entity kinds it owns in kinds/<module>.json (architecture 3.2, R5)', () => {
@@ -327,15 +332,53 @@ test('a module declares the non-entity kinds it owns in kinds/<module>.json (arc
     { kinds: { core: kinds.core, ui: { kinds: [...kinds.ui.kinds, kind('movie_clip', 'idSWFSprite', 'MovieClip')] } } });
 });
 
+test('a method with "on": "*" is on every root kind, written once as handle:<name> and on Handle in the stubs', () => {
+  const widget = { name: 'widget', entity: false, class: 'idSWF', label: 'widget', lua: 'Widget', var: 'w', doc: 'A widget.' };
+  const kinds = (extra) => ({ core: { kinds: [KINDS.get('entity'), KINDS.get('ai'), widget, ...(extra || [])] } });
+  const poke = (over) => row(Object.assign({ form: 'method', on: '*', name: 'poke', c: 'l_poke' }, over));
+  const wake = row({ form: 'method', on: 'ai', name: 'wake', c: 'l_wake' });
+  // widget has no call of its own: the method of every kind is one
+  const out = built(base([poke({}), wake]), { kinds: kinds() });
+  const c = genFile(out, 'script_api_table.gen.c');
+  assert.match(c, /\{ "poke", 2, SH_API_KIND_ENTITY, [^\n]*\n[^]*\{ "poke", 2, SH_API_KIND_WIDGET, /);
+  const part = genFile(out, 'script_api_core.gen.h');
+  assert.strictEqual((part.match(/l_poke/g) || []).length, 2, part);
+  assert.strictEqual((page(out).match(/handle:poke\(\)/g) || []).length, 1);
+  const stubs = stubsOf(out);
+  assert.match(stubs, /---@class Handle\nlocal Handle = \{\}\n\n---Does a thing\.\n[^]*function Handle:poke\(\) end/);
+  assert.match(stubs, /---@class Entity : Handle\n/);
+  assert.match(stubs, /---@class Widget : Handle\n/);
+  assert.match(stubs, /---@class AI : Entity\n/);
+  assert.doesNotMatch(stubs, /function (Entity|Widget):poke/);
+  const merged = JSON.parse(out.merged).api.filter((r) => r.name === 'poke');
+  assert.deepStrictEqual(merged.map((r) => [r.on, r.signature]), [['*', 'handle:poke()']]);
+  // a kind below a root, or a root, may not have a method of the same name in the same versions
+  refuses(base([poke({}), wake, row({ form: 'method', on: 'ai', name: 'poke', c: 'l_ai_poke' })]), /method "poke".*is on "ai" and on its ancestor "entity"/, { kinds: kinds() });
+  refuses(base([poke({}), wake, row({ form: 'method', on: 'widget', name: 'poke', c: 'l_widget_poke' })]), /is already declared/, { kinds: kinds() });
+  // "not_on" leaves root kinds out: the reference says so, and the stubs write it on each root kind it is on
+  const left = built(base([poke({ not_on: ['widget'] }), wake, row({ form: 'method', on: 'widget', name: 'poke', c: 'l_widget_poke' })]), { kinds: kinds() });
+  const leftPart = genFile(left, 'script_api_core.gen.h');
+  assert.deepStrictEqual([(leftPart.match(/\bl_poke\b/g) || []).length, (leftPart.match(/\bl_widget_poke\b/g) || []).length], [1, 1], leftPart);
+  assert.match(page(left), /\| `handle:poke\(\)` \|[^\n]*Not on `widget` or the kinds that descend from it\. Does a thing\./);
+  assert.match(stubsOf(left), /function Entity:poke\(\) end/);
+  assert.doesNotMatch(stubsOf(left), /function Handle:poke/);
+  assert.deepStrictEqual(JSON.parse(left.merged).api.filter((r) => r.name === 'poke').map((r) => [r.on, r.not_on]), [['*', ['widget']], ['widget', undefined]]);
+  refuses(base([row({ form: 'method', on: 'ai', name: 'poke', c: 'l_poke', not_on: ['widget'] }), wake]), /"not_on" goes with "on": "\*"/, { kinds: kinds() });
+  refuses(base([poke({ not_on: ['ai'] }), wake]), /"not_on" names "ai", which is no root kind \(the roots are entity, widget\)/, { kinds: kinds() });
+  refuses(base([poke({ not_on: ['widget', 'widget'] }), wake]), /"not_on" names a kind twice/, { kinds: kinds() });
+  refuses(base([poke({ not_on: ['entity', 'widget'] }), wake]), /"not_on" leaves the method on no kind/, { kinds: kinds() });
+  refuses(base([poke({}), wake]), /is named handle/, { kinds: kinds([Object.assign({}, widget, { name: 'handle', lua: 'Handle', var: 'hd' })]) });
+});
+
 // ---------------------------------------------------------------- teardown, covers, needs, opts, write_only
 
 test('a row may leave several teardown classes, each one bit of its mask', () => {
   refuses(base([row({ teardown: ['entity', 'entity'] })]), /names a class twice/);
   refuses(base([row({ teardown: ['none', 'entity'] })]), /"none" leaves nothing/);
   refuses(base([row({ teardown: [] })]), /"teardown" is one of/);
-  const c = genFile(built(base([row({ teardown: ['entity', 'decl'] })])), 'script_api_table.gen.c');
+  const c = genFile(built(base([row({ teardown: ['entity', 'decl'], returns: [{ type: 'boolean' }] })])), 'script_api_table.gen.c');
   assert.match(c, /\(1u << SH_API_TEARDOWN_ENTITY\) \| \(1u << SH_API_TEARDOWN_DECL\)/);
-  const h = genFile(built(base([row({ teardown: 'command' })])), 'script_api_core.gen.h');
+  const h = genFile(built(base([row({ teardown: 'command', returns: [{ type: 'boolean' }] })])), 'script_api_core.gen.h');
   assert.match(h, /SH_API_TEARDOWN_COMMAND/);
 });
 
@@ -344,7 +387,7 @@ test('covers names ledger ids and needs names signatures, each once', () => {
   refuses(base([row({ covers: ['a.b.c', 'a.b.c'] })]), /"covers" names one twice/);
   refuses(base([row({ covers: [] })]), /"covers" is a list/);
   refuses(base([row({ needs: ['not a name'] })]), /"needs" holds "not a name"/);
-  const c = genFile(built(base([row({ needs: ['PlayerJump', 'PlayerLand'], covers: ['player.idPlayer.Jump'] })])), 'script_api_table.gen.c');
+  const c = genFile(built(base([row({ needs: ['PlayerJump', 'PlayerLand'], covers: [LINK.covers[0]] })])), 'script_api_table.gen.c');
   assert.match(c, /SH_API_NEEDS\[\] = \{\n {4}SH_SIG_PlayerJump,\n {4}SH_SIG_PlayerLand,\n {4}SH_SIG_NONE/);
   assert.match(c, /SH_API_PART_CORE, 0, 0, 2, 0, 0 \}/);
 });
@@ -372,7 +415,7 @@ test('opts declares the keys of a last optional table argument; write_only expla
 
 // ---------------------------------------------------------------- the sorted index
 
-test('the index lists every row with a function, by form, place, name in byte order and since', () => {
+test('the index lists every row with a function, by form, place, name in byte order', () => {
   const t = gen.load(root);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   const withFn = t.rows.filter((r) => r.c !== undefined || r.binds !== undefined);
@@ -385,7 +428,7 @@ test('the index lists every row with a function, by form, place, name in byte or
     : t.namespaces.findIndex((n) => `SH_API_NS_${n.name.toUpperCase()}` === w));
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1], b = rows[i];
-    const order = (Number(a[2]) - Number(b[2])) || (where(a[3]) - where(b[3])) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) || (Number(a[4]) - Number(b[4]));
+    const order = (Number(a[2]) - Number(b[2])) || (where(a[3]) - where(b[3])) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
     assert.ok(order < 0, `${a[1]} sorts before ${b[1]}`);
   }
 });
@@ -413,9 +456,9 @@ test('a bound row is checked against the event it sends, and the generator write
   const out = built(base([bound({ name: 'activate', binds: { event: 'activate' }, args: [{ name: 'by', type: 'entity|nil' }] }),
     bound({ name: 'health', binds: { event: 'getHealth' }, args: [], returns: [{ type: 'number|nil' }] })]), opts);
   const h = genFile(out, 'script_api_core.gen.h');
-  assert.match(h, /static const sh_api_binding bound_entity_activate_1_b = \{ SH_API_BIND_EVENT, 0, 2, SH_API_KIND_ENTITY, "activate", "activate", "entity\|nil", "boolean", \(1u << SH_API_TEARDOWN_NONE\) \};/);
-  assert.match(h, /static int bound_entity_activate_1\(lua_State \*L\) \{ return sh_script_bound_call\(L, &bound_entity_activate_1_b\); \}/);
-  assert.match(h, /\{ "activate", bound_entity_activate_1, SH_SCRIPT_API_METHOD,/);
+  assert.match(h, /static const sh_api_binding bound_entity_activate_b = \{ SH_API_BIND_EVENT, 0, 2, SH_API_KIND_ENTITY, "activate", "activate", "entity\|nil", "boolean", \(1u << SH_API_TEARDOWN_NONE\) \};/);
+  assert.match(h, /static int bound_entity_activate\(lua_State \*L\) \{ return sh_script_bound_call\(L, &bound_entity_activate_b\); \}/);
+  assert.match(h, /\{ "activate", bound_entity_activate, SH_SCRIPT_API_METHOD,/);
   assert.match(genFile(out, 'script_api_table.gen.c'), /\{ "activate", 2, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_BIND_EVENT,/);
 });
 
@@ -431,10 +474,10 @@ test('a bound field or cvar row is a getter or a one-value setter, and the ledge
   refuses(base([bound({ name: 'set_health', binds: { field: 'idEntity.health' }, args: [{ name: 'v', type: 'number' }] })]),
     /writes idEntity.health, which the ledger row entity.idEntity.health lets a script only read/, { ledger });
   const out = built(base([bound({ name: 'health', binds: { field: 'idEntity.health' }, returns: [{ type: 'number|nil' }] }),
-    row({ name: 'set_gravity', c: undefined, binds: { cvar: 'g_gravity' }, args: [{ name: 'v', type: 'number' }], teardown: 'cvar' })]), { ledger });
+    row({ name: 'set_gravity', c: undefined, binds: { cvar: 'g_gravity' }, args: [{ name: 'v', type: 'number' }], teardown: 'cvar', write_only: 'The test has no reader.', returns: [{ type: 'boolean' }] })]), { ledger });
   const h = genFile(out, 'script_api_core.gen.h');
-  assert.match(h, /bound_entity_health_1_b = \{ SH_API_BIND_FIELD, 0, 2, SH_API_KIND_ENTITY, "health", "idEntity.health", "", "number\|nil",/);
-  assert.match(h, /bound_g_set_gravity_1_b = \{ SH_API_BIND_CVAR, 1, 1, 0, "set_gravity", "g_gravity", "number", "",/);
+  assert.match(h, /bound_entity_health_b = \{ SH_API_BIND_FIELD, 0, 2, SH_API_KIND_ENTITY, "health", "idEntity.health", "", "number\|nil",/);
+  assert.match(h, /bound_g_set_gravity_b = \{ SH_API_BIND_CVAR, 1, 1, 0, "set_gravity", "g_gravity", "number", "boolean",/);
 });
 
 // ---------------------------------------------------------------- probes
@@ -448,7 +491,7 @@ test('a probe names a known fixture, its Lua and its expectation, or another row
   refuses(base([row({ probe: Object.assign({}, probe, { observe: { read: 'world_entities', field: 'health', op: 'about' } }) })]), /"probe.observe" is/, fx);
   refuses(base([row({ probe: Object.assign({}, probe, { provoke: { params: {} } }) })]), /"probe.provoke" is \{ "step"/, fx);
   refuses(base([row({ probe: 'via core:other' })]), /points at core:other, which is no row/, fx);
-  refuses(base([row({ probe: 'via core:other' }), row({ name: 'other', c: 'l_other' })]), /which has no probe of its own/, fx);
+  refuses(base([row({ probe: 'via core:other' }), row({ name: 'other', c: 'l_other', probe: undefined })]), /which has no probe of its own/, fx);
   const t = (() => { const dir = tree(base([row({ probe: Object.assign({}, probe, { provoke: { step: 'player_move', params: { to: 'trigger' } }, frames: 2 }) }),
     row({ name: 'other', c: 'l_other', probe: 'via core:thing' })]), fx); try { return gen.outputs(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); } })();
   const merged = JSON.parse(t.merged);
@@ -510,7 +553,7 @@ test('a hook site is declared in src/sdk/hooks/<module>.json and the hook that u
   assert.match(h, /enum sh_api_site \{\n {4}SH_API_SITE_CORE_AI_THINK,\n {4}SH_API_SITE_CORE_BOX,\n {4}SH_API_SITE_COUNT/);
   assert.match(s, /\{ "core:ai_think", SH_API_SITE_KIND_VSLOT, 0, 0, 1, 0, SH_SITE_FIX_NONE, 0, 272, NULL, "idAI2", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE\(tramp_core_ai_think\) \},/);
   assert.match(s, /\{ "core:box", SH_API_SITE_KIND_PHASE, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, "tick", NULL, NULL, SH_SIG_NONE, NULL \},/);
-  assert.match(c, /\{ "ai_think", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER, 1, 0, SH_API_SITE_CORE_AI_THINK \},/);
+  assert.match(c, /\{ "ai_think", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER, SH_API_SITE_CORE_AI_THINK \},/);
   assert.match(s, /#include "script_hook_sites\.h"/);
   assert.doesNotMatch(c, /SH_API_SITES/);
   assert.doesNotMatch(h, /\boriginal;/);
@@ -586,19 +629,19 @@ const DHOOK = (over) => HOOK(Object.assign({ name: 'ai_damage', site: 'core:ai_d
 const ret = (type, name) => [Object.assign({ type, doc: 'What the handler decides.' }, name ? { name } : {})];
 
 test('a patched site with hooks gets a trampoline, a pusher, a result consumer per hook and the lazy install', () => {
-  const out = built(withAi([DHOOK({}), DHOOK({ name: 'ai_damage_scale', compose: 'filter', handler: Object.assign({}, DHOOK({}).handler, { returns: ret('boolean|number|nil', 'amount') }) })]),
+  const out = built(withAi([DHOOK({}), DHOOK({ name: 'before_ai_damage_scale', compose: 'filter', handler: Object.assign({}, DHOOK({}).handler, { returns: ret('boolean|number|nil', 'amount') }) })]),
     sites([DAMAGE({})]));
   const s = genFile(out, 'script_api_sites.gen.c');
   assert.match(s, /typedef struct site_core_ai_damage \{\n {4}void \*p0;\n {4}float p1;\n {4}void \*p2;\n {4}unsigned char p3;\n {4}int skip;\n\} site_core_ai_damage;/);
   assert.match(s, /sh_script_api_push_engine_entity\(L, f->p0\);\n {4}lua_pushnumber\(L, \(lua_Number\)f->p1\);\n {4}if \(f->p2\) sh_script_api_push_vec\(L, \(const float \*\)f->p2\); else lua_pushnil\(L\);\n {4}lua_pushboolean\(L, f->p3 != 0\);\n {4}return 4;/);
   // F3's shape: the original first, NULL for a site that is not a vslot; the return-address and active tests
   assert.match(s, /static void tramp_core_ai_damage\(void \*p0, float p1, void \*p2, unsigned char p3\)\n\{\n {4}void \(\*orig\)\(void \*, float, void \*, unsigned char\) = \(void \(\*\)\(void \*, float, void \*, unsigned char\)\)sh_hook_site_original\(SH_API_SITE_CORE_AI_DAMAGE, NULL\);/);
-  assert.match(s, /if \(!sh_hook_site_from\(SH_API_SITE_CORE_AI_DAMAGE, _ReturnAddress\(\)\) \|\| !\(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\) \|\| sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE\)\)\) \{\n {8}orig\(p0, p1, p2, p3\);\n {8}return;/);
+  assert.match(s, /if \(!sh_hook_site_from\(SH_API_SITE_CORE_AI_DAMAGE, _ReturnAddress\(\)\) \|\| !\(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\) \|\| sh_script_hook_active\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE\)\)\) \{\n {8}orig\(p0, p1, p2, p3\);\n {8}return;/);
   // hooks dispatch in name order; a cancel stops the later ones and the call
-  assert.match(s, /if \(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE, push_core_ai_damage, NULL, &f\);\n {4}if \(!f\.skip && sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE, push_core_ai_damage, result_ai_damage_scale, &f\);\n {4}if \(!f\.skip\) orig\(f\.p0, f\.p1, f\.p2, f\.p3\);/);
+  assert.match(s, /if \(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE, push_core_ai_damage, NULL, &f\);\n {4}if \(!f\.skip && sh_script_hook_active\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, push_core_ai_damage, result_before_ai_damage_scale, &f\);\n {4}if \(!f\.skip\) orig\(f\.p0, f\.p1, f\.p2, f\.p3\);/);
   // the filter's number replaces the value it names, a scalar the call was passed
-  assert.match(s, /static int result_ai_damage_scale[^]*f->skip = 1;\n {8}return 1;[^]*isfinite\(lua_tonumber\(L, first\)\)\)\n {8}f->p1 = \(float\)lua_tonumber\(L, first\);/);
-  assert.match(s, /void sh_api_sites_register\(void\)\n\{\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_AI_DAMAGE, place_core_ai_damage\);\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_AI_DAMAGE_SCALE, place_core_ai_damage\);\n\}/);
+  assert.match(s, /static int result_before_ai_damage_scale[^]*f->skip = 1;\n {8}return 1;[^]*isfinite\(lua_tonumber\(L, first\)\)\)\n {8}f->p1 = \(float\)lua_tonumber\(L, first\);/);
+  assert.match(s, /void sh_api_sites_register\(void\)\n\{\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_AI_DAMAGE, place_core_ai_damage\);\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, place_core_ai_damage\);\n\}/);
   // a registration asks the site first, and a refused site's sentence refuses it
   assert.match(s, /static const char \*place_core_ai_damage\(int kind\)\n\{\n {4}\(void\)kind;\n {4}return sh_hook_site_place\(SH_API_SITE_CORE_AI_DAMAGE\) \? NULL : sh_hook_site_why\(SH_API_SITE_CORE_AI_DAMAGE\);\n\}/);
   assert.match(s, /#ifdef SH_SCRIPT_PURE\n#define SH_API_TRAMPOLINE\(fn\) NULL/);
@@ -638,12 +681,12 @@ test('a hook on a patched site is refused what the generator cannot write', () =
 // tests/fixtures/sites/site_runtime_decls.h states them, and a conflict with the header fails here.
 test('the generated trampolines compile as C', { skip: !spawnSync('where', ['cl'], { encoding: 'utf8' }).stdout.trim() && 'cl is not on PATH (tests\\run-tests.ps1 imports it)' }, () => {
   const H = (name, compose, returns) => DHOOK({ name, compose, handler: Object.assign({}, DHOOK({}).handler, { returns }) });
-  const dir = tree(withAi([H('ai_damage', 'notify', []), H('ai_damage_scale', 'filter', ret('boolean|number|nil', 'amount')),
-    H('ai_damage_crit', 'filter', ret('boolean|nil')), HOOK({}), HOOK({ name: 'ai_count', compose: 'exclusive', site: 'core:ai_count',
+  const dir = tree(withAi([H('ai_damage', 'notify', []), H('before_ai_damage_scale', 'filter', ret('boolean|number|nil', 'amount')),
+    H('before_ai_damage_crit', 'filter', ret('boolean|nil')), HOOK({}), HOOK({ name: 'ai_count', compose: 'exclusive', site: 'core:ai_count',
       handler: { args: [{ name: 'self', type: 'ai' }, { name: 'name', type: 'string|nil' }], returns: ret('integer|nil') } }),
     HOOK({ name: 'ai_skip', compose: 'exclusive', site: 'core:ai_think', handler: { args: [{ name: 'self', type: 'ai' }], returns: ret('boolean|nil') } }),
     HOOK({ name: 'think', bus: 'entity', site: undefined, handler: { args: [{ name: 'self', type: 'entity' }], returns: [] } })]),   // C has no empty array
-    sites([DAMAGE({}), VSLOT({}), VSLOT({ site: 'actor_think', class: 'idActor', subtree: true, except_subtrees: ['idAI2', 'idPlayer'] }), DAMAGE({ site: 'ai_count', kind: 'callsite', target: 'AICount', call: { returns: '__int64', params: ['idAI2*', 'const char*'] },
+    sites([DAMAGE({}), DAMAGE({ site: 'extra_hit', target: 'PlayerLand', feeds: ['before_ai_damage_crit'], push: 'push_hit', result: 'consume_hit' }), DAMAGE({ site: 'post_hit', target: 'PlayerJump', feeds: 'ai_damage', after_call: true }), VSLOT({}), VSLOT({ site: 'actor_think', class: 'idActor', subtree: true, except_subtrees: ['idAI2', 'idPlayer'] }), DAMAGE({ site: 'ai_count', kind: 'callsite', target: 'AICount', call: { returns: '__int64', params: ['idAI2*', 'const char*'] },
       args: [{ name: 'self', type: 'ai', from: 0 }, { name: 'name', type: 'string|nil', from: 1 }] })]));
   try {
     const out = gen.outputs(dir);
@@ -742,7 +785,7 @@ test('nodes and signals take an event\'s policy, each in its own table', () => {
   const h = genFile(built(base([row({})]), { ledger }), 'script_api_table.gen.h');
   assert.match(h, /#define SH_API_SIGNAL_POLICY_COUNT +2\b/);
   assert.match(h, /#define SH_API_NODE_POLICY_COUNT +2\b/);
-  assert.match(h, /At api 2 a node or signal with no entry is\n \* refused as an event with none is/);
+  assert.match(h, /A node or signal with no entry is\n \* refused as an event with none is/);
   refuses(base([row({})]), /"route.policy" needs "teardown"/, { ledger: { snapmap: { rows: [lrow({ id: 'snapmap.snapListenerEvent_t.signals', kind: 'system', name: 'SNAP_EVENT_ON_USE',
     route: { mechanism: 'signal', exists: true, table: 'signals', key: 'SNAP_EVENT_ON_USE', policy: { call: 'run', observe: true, cancel: false, realm: 'server' } } })] } } });
 });
@@ -789,8 +832,7 @@ test('a projected lane lists what it leaves open in its ratchet, and a ratchet e
     ratchet(['entity.idEntity.b']));
   refuses(covering, /lists 1 that are covered or no longer open \(G2\): entity\.idEntity\.a/, ratchet(['entity.idEntity.a', 'entity.idEntity.b', 'entity.idEntity.c']));
   refuses(covering, /leaves 2 open/, { ledger: RATCHET_LEDGER, open: { entity: { lane: 'entity', open: [] } } });
-  // a lane whose ratchet is not seeded yet is not held to one
-  assert.ok(built(covering, { ledger: RATCHET_LEDGER, open: {} }));
+  refuses(covering, /missing ratchet/, { ledger: RATCHET_LEDGER, open: {} });
   refuses(base([row({})]), /ledger\/open\/ai\.json: is the ratchet of the lane ai, which has no projection/, { open: { ai: { lane: 'ai', open: [] } } });
 });
 
@@ -801,7 +843,7 @@ test('--ratchet seeds and rewrites each lane\'s ratchet as what it leaves open; 
     assert.match(run(['--root', dir]).stderr, /ledger\/open\/ai\.json: is the ratchet of the lane ai, which has no projection/);
     let r = run(['--root', dir, '--ratchet']);
     assert.strictEqual(r.status, 0, r.stderr);
-    assert.match(r.stdout, /removed ledger\/open\/ai\.json\nwrote ledger\/open\/entity\.json \(2 open\)/);
+    assert.match(r.stdout, /removed ledger\/open\/ai\.json\nwrote ledger\/open\/core\.json \(0 open\)\nwrote ledger\/open\/entity\.json \(2 open\)/);
     const file = path.join(dir, 'src', 'sdk', 'ledger', 'open', 'entity.json');
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).open, ['entity.idEntity.b', 'entity.idEntity.c']);
     assert.strictEqual(run(['--root', dir]).status, 0);
@@ -815,20 +857,22 @@ test('--ratchet seeds and rewrites each lane\'s ratchet as what it leaves open; 
     assert.strictEqual(git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base').status, 0);
     doc.api[0].covers = ['entity.idEntity.a'];
     fs.writeFileSync(part, JSON.stringify(doc));
-    run(['--root', dir, '--ratchet']);
+    assert.strictEqual(run(['--root', dir, '--ratchet']).status, 1);
+    // Simulate editing the ratchet by hand. The comparison still rejects growth.
+    fs.writeFileSync(file, JSON.stringify({ lane: 'entity', open: ['entity.idEntity.b', 'entity.idEntity.c'] }));
     r = run(['--root', dir, '--check', '--against', 'HEAD']);
     assert.strictEqual(r.status, 1);
     assert.match(r.stderr, /gained 1 id\(s\) that HEAD had covered \(G2, R4\): entity\.idEntity\.b/);
-    // an id the commit did not project at all is new to the census and may start open
+    // New census ids must be covered when added to a seeded lane.
     const lane = path.join(dir, 'src', 'sdk', 'ledger', 'entity.json');
     const proj = JSON.parse(fs.readFileSync(lane, 'utf8'));
     doc.api[0].covers = ['entity.idEntity.a', 'entity.idEntity.b'];
     fs.writeFileSync(part, JSON.stringify(doc));
     proj.rows.push(WRAP('entity.idEntity.f'));
     fs.writeFileSync(lane, JSON.stringify(proj));
-    run(['--root', dir, '--ratchet']);
-    r = run(['--root', dir, '--check', '--against', 'HEAD']);
-    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(run(['--root', dir, '--ratchet']).status, 1);
+    fs.writeFileSync(file, JSON.stringify({ lane: 'entity', open: ['entity.idEntity.c', 'entity.idEntity.f'] }));
+    assert.match(run(['--root', dir, '--check', '--against', 'HEAD']).stderr, /gained 1 id/);
     assert.match(run(['--root', dir, '--check', '--against', 'no-such-ref']).stderr, /"no-such-ref" is not a commit/);
     // nothing left open: the ratchet stays, empty, so the lane may not open anything again
     doc.api[0].covers = ['entity.idEntity.a', 'entity.idEntity.b', 'entity.idEntity.f'];
@@ -868,60 +912,59 @@ test('--coverage counts, per lane, the items wrapped, reached generically, open 
     const lines = r.stdout.trim().split('\n').map((l) => l.trim().split(/\s{2,}/));
     assert.deepStrictEqual(lines[0], ['lane', 'wrapped', 'generic', 'open', 'excluded', 'hand-written rows', 'bound rows']);
     assert.deepStrictEqual(lines.find((l) => l[0] === 'entity'), ['entity', '1', '1', '2', '1', '0', '0']);
-    assert.deepStrictEqual(lines.find((l) => l[0] === 'core (no projection)'), ['core (no projection)', '0', '0', '0', '0', '2', '0']);
-    assert.deepStrictEqual(lines[lines.length - 1], ['total', '1', '1', '2', '1', '2', '0']);
+    assert.deepStrictEqual(lines.find((l) => l[0] === 'core'), ['core', '1', '0', '0', '0', '2', '0']);
+    assert.deepStrictEqual(lines[lines.length - 1], ['total', '2', '1', '2', '1', '2', '0']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// ---------------------------------------------------------------- G6, G7, G8: rows of api 2 and later
+// ---------------------------------------------------------------- G6, G7, G8: rows and later
 
-test('a row of api 2 sits in the module of the lane it covers first, and only core adds globals (G6)', () => {
-  const ledger = { core: V2_TREE.ledger.core, ai: { rows: [WRAP('ai.idAI2.wake')] } };
-  const opts = Object.assign({}, V2_TREE, { ledger, files: { 'tests/script_api_core_test.c': 'thing(', 'tests/script_api_weapon_test.c': 'l_wake' } });
+test('a row sits in the module of the lane it covers first, and only core adds globals (G6)', () => {
+  const ledger = { core: TEST_TREE.ledger.core, ai: { rows: [WRAP('ai.idAI2.wake')] } };
+  const opts = Object.assign({}, TEST_TREE, { ledger, files: { 'tests/script_api_core_test.c': 'thing(', 'tests/script_api_weapon_test.c': 'l_wake' } });
   const NS = (name, lua) => ({ name, global: true, call: '.', lua, doc: 'A namespace.' });
   const weapon = (r) => ({ module: 'weapon', namespaces: [NS('weapon', 'Weapon')], api: [r] });
-  const v2 = (over) => row(Object.assign({ since: 2, probe: V2.probe }, over));
-  refuses([...base([row({})]), weapon(v2({ name: 'weapon.wake', form: 'field', c: 'l_wake', covers: ['ai.idAI2.wake'] }))],
+  const linked = (over) => row(Object.assign({ probe: LINK.probe }, over));
+  refuses([...base([row({})]), weapon(linked({ name: 'weapon.wake', form: 'field', c: 'l_wake', covers: ['ai.idAI2.wake'] }))],
     /covers ai\.idAI2\.wake first, so it belongs in the module ai, or in core when it is a generic mechanism \(G6\)/, opts);
-  refuses([...base([row({})]), { module: 'ai', api: [v2({ name: 'wake', c: 'l_wake', covers: ['ai.idAI2.wake'] })] }],
-    /is a global of api 2 or later, which only core adds/, Object.assign({}, opts, { files: { 'tests/script_api_ai_test.c': 'l_wake' } }));
+  refuses([...base([row({})]), { module: 'ai', api: [linked({ name: 'wake', c: 'l_wake', covers: ['ai.idAI2.wake'] })] }],
+    /is a global, which only core adds/, Object.assign({}, opts, { files: { 'tests/script_api_ai_test.c': 'l_wake' } }));
   // core reaches any lane, and a row of api 1 keeps its place
-  assert.ok(built(base([row({}), v2({ name: 'wake', c: 'l_wake', covers: ['ai.idAI2.wake'] })]), Object.assign({}, opts, { files: { 'tests/script_api_core_test.c': 'l_wake' } })));
-  assert.ok(built([...base([row({})]), weapon(row({ name: 'weapon.wake', form: 'field', c: 'l_wake', covers: ['ai.idAI2.wake'] }))], opts));
+  assert.ok(built(base([row({}), linked({ name: 'wake', c: 'l_wake', covers: ['ai.idAI2.wake'] })]), Object.assign({}, opts, { files: { 'tests/script_api_core_test.c': 'l_thing l_wake' } })));
+  refuses([...base([row({})]), weapon(row({ name: 'weapon.wake', form: 'field', c: 'l_wake', covers: ['ai.idAI2.wake'] }))], /belongs in the module ai/, opts);
 });
 
-test('a row of api 2 follows the naming, argument and return conventions (G7)', () => {
-  const opts = Object.assign({}, V2_TREE, { files: { 'tests/script_api_core_test.c': 'l_thing l_x l_is_x l_set_y l_hook' } });
-  const v2 = (over) => row(Object.assign({ since: 2 }, V2, over));
+test('a row follows the naming, argument and return conventions (G7)', () => {
+  const opts = Object.assign({}, TEST_TREE, { files: { 'tests/script_api_core_test.c': 'l_old l_thing l_x l_is_x l_set_y l_hook' } });
+  const linked = (over) => row(Object.assign({  }, LINK, over));
   const one = (...rows) => base([row({ name: 'old', c: 'l_old' }), ...rows]);
   const opt = (name) => ({ name, type: 'number', optional: true });
-  refuses(one(v2({ name: 'get_x' })), /is named "get_x"; a getter is the noun, "x" \(G7\)/, opts);
-  refuses(one(v2({ name: 'set_y', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] })), /is a setter without its getter "y"/, opts);
-  assert.ok(built(one(v2({ name: 'set_y', c: 'l_set_y', args: [{ name: 'v', type: 'number' }], write_only: 'The engine keeps no copy.' })), opts));
-  assert.ok(built(one(v2({ name: 'set_x', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] }), row({ name: 'is_x', c: 'l_is_x' })), opts));
+  refuses(one(linked({ name: 'get_x' })), /is named "get_x"; a getter is the noun, "x" \(G7\)/, opts);
+  refuses(one(linked({ name: 'set_y', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] })), /is a setter without its getter "y"/, opts);
+  assert.ok(built(one(linked({ name: 'set_y', c: 'l_set_y', args: [{ name: 'v', type: 'number' }], write_only: 'The engine keeps no copy.' })), opts));
+  assert.ok(built(one(linked({ name: 'set_x', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] }), row({ name: 'is_x', c: 'l_is_x' })), opts));
   // a getter on an ancestor kind answers a setter on its descendant
-  assert.ok(built(one(v2({ name: 'set_x', form: 'method', on: 'ai', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] }),
+  assert.ok(built(one(linked({ name: 'set_x', form: 'method', on: 'ai', c: 'l_set_y', args: [{ name: 'v', type: 'number' }] }),
     row({ name: 'x', form: 'method', on: 'entity', c: 'l_x' })), opts));
-  refuses(one(v2({ args: [opt('a'), opt('b'), opt('c')] })), /takes 3 optional positional arguments; after two they go into one last "opts" table/, opts);
-  refuses(one(v2({ teardown: 'entity', returns: [{ type: 'number' }] })), /changes the game, so its first return is a boolean, or the handle it made/, opts);
-  refuses(one(v2({ teardown: 'entity' })), /changes the game/, opts);
-  assert.ok(built(one(v2({ teardown: 'entity', returns: [{ type: 'entity|nil' }] })), opts));
-  assert.ok(built(one(v2({ teardown: 'entity', returns: [{ type: 'any' }] })), opts));
-  refuses(one(v2({ doc: 'Does a thing. Then another.' })), /"doc" is one sentence \(G7\)/, opts);
-  refuses(one(v2({ name: 'damaged', form: 'hook', bus: 'none', c: 'l_hook', compose: 'filter', teardown: 'hooks', handler: { args: [], returns: [] } })),
+  refuses(one(linked({ args: [opt('a'), opt('b'), opt('c')] })), /takes 3 optional positional arguments; after two they go into one last "opts" table/, opts);
+  refuses(one(linked({ teardown: 'entity', returns: [{ type: 'number' }] })), /changes the game, so its first return is a boolean, or the handle it made/, opts);
+  refuses(one(linked({ teardown: 'entity' })), /changes the game/, opts);
+  assert.ok(built(one(linked({ teardown: 'entity', returns: [{ type: 'entity|nil' }] })), opts));
+  assert.ok(built(one(linked({ teardown: 'entity', returns: [{ type: 'any' }] })), opts));
+  refuses(one(linked({ doc: 'Does a thing. Then another.' })), /"doc" is one sentence \(G7\)/, opts);
+  refuses(one(linked({ name: 'damaged', form: 'hook', bus: 'none', c: 'l_hook', compose: 'filter', teardown: 'hooks', handler: { args: [], returns: [] } })),
     /is a filter, which is named before_<event> \(G7\)/, opts);
-  refuses(one(v2({ name: 'before_damage', form: 'hook', bus: 'none', c: 'l_hook', compose: 'notify', teardown: 'hooks', handler: { args: [], returns: [] } })),
+  refuses(one(linked({ name: 'before_damage', form: 'hook', bus: 'none', c: 'l_hook', compose: 'notify', teardown: 'hooks', handler: { args: [], returns: [] } })),
     /is notify, so it is named after what happened/, opts);
-  // api 1 keeps the names mods call
-  assert.ok(built(one(row({ name: 'get_x', c: 'l_x', doc: 'Does a thing. Then another.' })), opts));
+  refuses(one(row({ name: 'x', c: 'l_x', doc: 'Does a thing. Then another.' })), /sentence/, opts);
 });
 
-test('a hand-written row of api 2 is exercised in its part\'s test file, named by its C function or its call (G8)', () => {
-  const v2 = row(Object.assign({ since: 2 }, V2));
-  refuses(base([v2]), /is hand-written, so tests\/script_api_core_test\.c exercises it .* and names l_thing or thing\(\.\.\.\) \(G8\)/,
-    Object.assign({}, V2_TREE, { files: {} }));
-  assert.ok(built(base([v2]), Object.assign({}, V2_TREE, { files: { 'tests/script_api_core_test.c': 'CHECK(l_thing(L) == 1);' } })));
-  assert.ok(built(base([v2]), V2_TREE));
+test('a hand-written row is exercised in its part\'s test file, named by its C function or its call (G8)', () => {
+  const linked = row(Object.assign({  }, LINK));
+  refuses(base([linked]), /is hand-written, so tests\/script_api_core_test\.c exercises it .* and names l_thing or thing\(\.\.\.\) \(G8\)/,
+    Object.assign({}, TEST_TREE, { files: {} }));
+  assert.ok(built(base([linked]), Object.assign({}, TEST_TREE, { files: { 'tests/script_api_core_test.c': 'CHECK(l_thing(L) == 1);' } })));
+  assert.ok(built(base([linked]), TEST_TREE));
 });
 
 // ---------------------------------------------------------------- the engine's types and enums
@@ -949,4 +992,38 @@ test('enum:<Name> names an engine enum the ledger lets scripts use, and a kind\'
   refuses(base([ai]), /kind "ai": descends from "entity", but idAI2 does not descend from idEntity/,
     { files: types([{ name: 'idAI2', parent: 'idActor' }, { name: 'idActor', parent: null }, { name: 'idEntity', parent: null }]) });
   refuses(base([row({})]), /types\.json: "idAI2": has the unknown field "ancestry"/, { files: types([{ name: 'idAI2', parent: null, ancestry: [] }]) });
+});
+
+test('multiple sites install together and a post-call observer can use a handwritten pusher', () => {
+  const modules = withAi([DHOOK({})]);
+  const second = DAMAGE({ site: 'extra', target: 'AIThink', feeds: ['ai_damage'], after_call: true, push: 'push_extra_values' });
+  const out = built(modules, sites([DAMAGE({}), second]));
+  const code = genFile(out, 'script_api_sites.gen.c');
+  assert.match(code, /install_all_ai_damage[^]*place_core_ai_damage\(kind\)[^]*place_core_extra\(kind\)/);
+  assert.match(code, /tramp_core_extra[^]*orig\(f.p0, f.p1, f.p2, f.p3\);[^]*HOOK_AI_DAMAGE, push_extra_values, NULL/);
+  assert.match(genFile(out, 'script_api_table.gen.h'), /typedef struct site_core_extra/);
+  const filter = DHOOK({ name: 'before_hit', compose: 'filter', handler: { ...DHOOK({}).handler, returns: ret('boolean') } });
+  const both = withAi([filter]);
+  const custom = DAMAGE({ result: 'consume_hit' });
+  assert.match(genFile(built(both, sites([custom])), 'script_api_sites.gen.c'), /HOOK_BEFORE_HIT, push_core_ai_damage, consume_hit/);
+  refuses(both, /requires a notify hook/, sites([{ ...custom, after_call: true }]));
+  refuses(modules, /unknown hook/, sites([DAMAGE({ feeds: 'absent' })]));
+});
+
+test('a singleton declares its accessor once and uses a known global and reflected class', () => {
+  const camera = { name: 'camera', entity: false, class: 'idCamera', label: 'camera', lua: 'Camera', var: 'cam',
+    doc: 'The camera.', ...LINK, singleton: { global: 'view', deref: true, root_class: 'idCamera', path: '' } };
+  const modules = base([row({}), row({ form: 'method', name: 'exists', on: '*', c: 'l_exists' })],
+    { namespaces: [ON, { name: 'core', global: true, call: '.', lua: 'Core', doc: 'Core tools.' }] });
+  const opts = { kinds: { core: { kinds: [KINDS.get('entity'), camera] } }, files: {
+    'src/backend/engine_globals_table.gen.h': '.name = "view"',
+    'tests/script_api_core_test.c': 'thing() l_exists core.camera()',
+    'src/sdk/ledger/types.json': JSON.stringify({ build: '13954591', generated_by: 'test', types: [
+      { name: 'idEntity', parent: 'idClass' }, { name: 'idCamera', parent: 'idClass' }] }),
+  } };
+  const out = built(modules, opts);
+  assert.match(genFile(out, 'script_api_table.gen.c'), /SH_API_SINGLETONS[^]*"view"[^]*"idCamera"/);
+  assert.match(genFile(out, 'script_api_core.gen.h'), /"camera", sh_script_singleton_get/);
+  camera.singleton.global = 'absent';
+  refuses(modules, /unknown engine global/, opts);
 });

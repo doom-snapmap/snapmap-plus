@@ -29,7 +29,7 @@
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderModelGui.DrawStretchPic"],
       "doc": "Fills a rectangle of the view with a colour."
     },
@@ -44,7 +44,7 @@
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderModelGui.DrawStretchPic"],
       "doc": "Draws the border of a rectangle."
     },
@@ -60,7 +60,7 @@
         { "name": "background", "type": "color", "optional": true, "doc": "The colour behind the fill; translucent black when left out." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderModelGui.DrawStretchPic"],
       "doc": "Draws a progress bar that is filled from the left by a fraction of its width."
     },
@@ -76,7 +76,7 @@
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderModelGui.DrawStretchPic", "render.system.screen_overlay"],
       "doc": "Draws a material as an image in a rectangle of the view."
     },
@@ -93,7 +93,7 @@
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderModelGui.DrawStretchPic"],
       "doc": "Draws a material rotated around its center using a 4-corner quad."
     },
@@ -108,7 +108,7 @@
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
       "doc": "Draws a 2D line segment tessellated directly into GUI triangles."
     },
@@ -124,7 +124,7 @@
         { "name": "segments", "type": "integer", "optional": true, "doc": "Ring tessellation segments, 32 by default; clamped to 8..96." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
       "doc": "Draws a filled or stroked 2D circle tessellated into GUI triangles."
     },
@@ -141,7 +141,7 @@
         { "name": "segments", "type": "integer", "optional": true, "doc": "Tessellation segments, 24 by default; clamped to 4..96." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
       "doc": "Draws a circular arc or wedge tessellated into GUI triangles."
     },
@@ -156,101 +156,9 @@
         { "name": "proportional", "type": "boolean", "optional": true, "doc": "true uses idFont glyph advances; false (the default) uses fixed-width spacing." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
-      "covers": ["net.system.client_presentation", "snapmap.system.hud", "ui.idRenderModelGui.text"],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idRenderModelGui.text", "net.system.client_presentation", "snapmap.system.hud"],
       "doc": "Writes text on the view."
-    },
-    {
-      "name": "hud.measure_text", "form": "field", "c": "l_hud_measure_text",
-      "args": [
-        { "name": "text", "type": "string", "doc": "The string to measure; skips colour escape codes and handles newlines." },
-        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
-        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing." }
-      ],
-      "returns": [
-        { "name": "width", "type": "number", "doc": "Rendered width in HUD pixels." },
-        { "name": "height", "type": "number", "doc": "Rendered height in HUD pixels." }
-      ],
-      "realm": "client", "teardown": "none", "since": 1, "until": 2, "replaced_by": "ui.measure_text",
-      "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases"],
-      "doc": "Measures the rendered width and height of a string in HUD pixels."
-    },
-    {
-      "name": "hud.world_to_screen", "form": "field", "c": "l_hud_world_to_screen",
-      "args": [
-        { "name": "pos", "type": "vec3|number", "doc": "World position as a vec3 table, or the x coordinate when passing three numbers." },
-        { "name": "y", "type": "number", "optional": true, "doc": "World y coordinate when pos is a number." },
-        { "name": "z", "type": "number", "optional": true, "doc": "World z coordinate when pos is a number." }
-      ],
-      "returns": [
-        { "name": "x", "type": "number|nil", "doc": "Screen x in HUD pixels, or nil when behind the camera or no view is active." },
-        { "name": "y", "type": "number|nil", "doc": "Screen y in HUD pixels." },
-        { "name": "visible", "type": "boolean|nil", "doc": "true when inside the view bounds, false when off-screen in front of the camera." }
-      ],
-      "realm": "client", "teardown": "none", "since": 1, "until": 2, "replaced_by": "ui.world_to_screen",
-      "covers": ["ui.idPlayer.CalcRenderView", "ui.product.hud_ui_aliases"],
-      "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
-    },
-    {
-      "name": "hud.set_stock_mask", "form": "field", "c": "l_hud_set_stock_mask",
-      "args": [
-        { "name": "hide_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives)." },
-        { "name": "show_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to force on." },
-        { "name": "special_hide", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic)." },
-        { "name": "special_show", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to force on." }
-      ],
-      "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1, "until": 2, "replaced_by": "ui.set_stock_mask",
-      "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
-      "doc": "Applies persistent hide and show bitmasks to the stock player HUD elements until map end."
-    },
-    {
-      "name": "hud.hide_widget", "form": "field", "c": "l_hud_hide_widget",
-      "args": [
-        { "name": "name", "type": "string", "doc": "Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod." },
-        { "name": "hidden", "type": "boolean", "optional": true, "doc": "true (the default) hides the widget; false restores it." }
-      ],
-      "returns": [
-        { "type": "boolean", "doc": "true when the widget name was recognized." }
-      ],
-      "realm": "client", "teardown": "hud", "since": 1, "until": 2, "replaced_by": "ui.hide_widget",
-      "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
-      "doc": "Hides or restores one named stock HUD widget until map end."
-    },
-    {
-      "name": "hud.stock_mask", "form": "field", "c": "l_hud_stock_mask",
-      "args": [],
-      "returns": [
-        { "name": "hide_mask", "type": "integer" },
-        { "name": "show_mask", "type": "integer" },
-        { "name": "special_hide", "type": "integer" },
-        { "name": "special_show", "type": "integer" }
-      ],
-      "realm": "client", "teardown": "none", "since": 1, "until": 2, "replaced_by": "ui.stock_mask",
-      "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
-      "doc": "Returns the active stock HUD hide and show bitmasks."
-    },
-    {
-      "name": "hud.set_cursor", "form": "field", "c": "l_hud_set_cursor",
-      "args": [
-        { "name": "enabled", "type": "boolean", "doc": "true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close." }
-      ],
-      "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1, "until": 2, "replaced_by": "ui.set_cursor",
-      "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
-      "doc": "Enables or disables the Play-mode interactive cursor without mutating DirectInput state."
-    },
-    {
-      "name": "hud.cursor", "form": "field", "c": "l_hud_cursor",
-      "args": [],
-      "returns": [
-        { "name": "x", "type": "number", "doc": "Cursor x in HUD pixels." },
-        { "name": "y", "type": "number", "doc": "Cursor y in HUD pixels." },
-        { "name": "active", "type": "boolean", "doc": "true when the Play-mode script cursor is enabled." }
-      ],
-      "realm": "client", "teardown": "none", "since": 1, "until": 2, "replaced_by": "ui.cursor",
-      "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
-      "doc": "Reads the live Play-mode software cursor position and active flag."
     },
     {
       "name": "ui.measure_text", "form": "field", "c": "l_hud_measure_text",
@@ -263,7 +171,7 @@
         { "name": "width", "type": "number", "doc": "Rendered width in HUD pixels." },
         { "name": "height", "type": "number", "doc": "Rendered height in HUD pixels." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases"],
       "doc": "Measures the rendered width and height of a string in HUD pixels."
     },
@@ -279,7 +187,7 @@
         { "name": "y", "type": "number|nil", "doc": "Screen y in HUD pixels." },
         { "name": "visible", "type": "boolean|nil", "doc": "true when inside the view bounds, false when off-screen in front of the camera." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.CalcRenderView", "ui.product.hud_ui_aliases"],
       "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
     },
@@ -292,7 +200,7 @@
         { "name": "special_show", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to force on." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
       "doc": "Applies persistent hide and show bitmasks to the stock player HUD elements until map end."
     },
@@ -305,7 +213,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when the widget name was recognized." }
       ],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
       "doc": "Hides or restores one named stock HUD widget until map end."
     },
@@ -318,7 +226,7 @@
         { "name": "special_hide", "type": "integer" },
         { "name": "special_show", "type": "integer" }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
       "doc": "Returns the active stock HUD hide and show bitmasks."
     },
@@ -328,7 +236,7 @@
         { "name": "enabled", "type": "boolean", "doc": "true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
       "doc": "Enables or disables the Play-mode interactive cursor without mutating DirectInput state."
     },
@@ -340,7 +248,7 @@
         { "name": "y", "type": "number", "doc": "Cursor y in HUD pixels." },
         { "name": "active", "type": "boolean", "doc": "true when the Play-mode script cursor is enabled." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
       "doc": "Reads the live Play-mode software cursor position and active flag."
     },
@@ -353,7 +261,7 @@
         { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the line behind solid geometry; false draws it over everything." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderDebugLocal.DebugLine", "render.idRenderDebugLocal.line_compositions", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
       "doc": "Draws a line between two world positions for one frame."
     },
@@ -366,7 +274,7 @@
         { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the box behind solid geometry; false draws it over everything." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderDebugLocal.DebugBounds", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
       "doc": "Draws the edges of an axis-aligned box in the world for one frame."
     },
@@ -380,7 +288,7 @@
         { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the sphere behind solid geometry; false draws it over everything." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderDebugLocal.DebugSphere", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
       "doc": "Draws a wireframe sphere of three rings in the world for one frame."
     },
@@ -393,7 +301,7 @@
         { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the arrow behind solid geometry; false draws it over everything." }
       ],
       "returns": [],
-      "realm": "client", "teardown": "hud", "since": 1,
+      "realm": "client", "teardown": "hud",
       "covers": ["render.idRenderDebugLocal.DebugArrow", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
       "doc": "Draws a line with an arrowhead at its end in the world for one frame."
     },
@@ -407,7 +315,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "client", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "client", "teardown": "hooks",
       "covers": ["net.system.client_presentation", "render.idDebugHUDLocal.Render", "render.system.post_draw_3d"],
       "doc": "Calls the handler every frame with a drawing surface for shapes, images and text over the view."
     }

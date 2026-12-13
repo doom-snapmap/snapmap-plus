@@ -79,7 +79,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Switches the player's stock HUD to one of the game's HUD states until map end or the next change.",
     "needs": [
      "PlayerHudSetHudState"
@@ -116,7 +115,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the player's current stock HUD state.",
     "binds": {
      "field": "idPlayerHud.hudState"
@@ -154,7 +152,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Queues one of the game's stock HUD notifications on the player's screen.",
     "needs": [
      "PlayerHudAddNotification"
@@ -197,7 +194,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Creates a retained element on the player's screen that stays until it is removed or the map ends.",
     "binds": {
      "event": "createHUDElement"
@@ -239,7 +235,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Loads one of this mod's own SWF movies and returns it, inactive.",
     "needs": [
      "SwfCtor",
@@ -279,7 +274,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Activates the movie so it runs its timeline and can be drawn.",
     "needs": [
      "SwfActivate"
@@ -316,7 +310,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Deactivates the movie so it stops running and drawing.",
     "needs": [
      "SwfDeactivate"
@@ -353,7 +346,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Draws an active movie of this mod over the view for this frame.",
     "needs": [
      "SwfRender"
@@ -396,7 +388,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Reads a variable of the movie by path.",
     "probe": {
      "fixture": "play_solo_movie",
@@ -441,7 +432,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Sets a variable of the movie by path.",
     "probe": "via ui:get",
     "covers": [
@@ -481,7 +471,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Calls a function of the movie by path and returns its result.",
     "probe": {
      "fixture": "play_solo_movie",
@@ -526,7 +515,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Registers a Lua function the movie's ActionScript can call as a global.",
     "probe": {
      "fixture": "play_solo_movie",
@@ -566,7 +554,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Sends the player's keys and mouse to the movie, and not to the game, until released.",
     "needs": [
      "SwfHandleEvent"
@@ -605,7 +592,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them.",
     "bus": "engine",
     "compose": "filter",
@@ -691,7 +677,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns true while the named key, mouse button or controller button is held on this machine.",
     "needs": [
      "KeyStateArray",
@@ -734,7 +719,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the game's bind name of a key.",
     "needs": [
      "KeyNumForString",
@@ -777,7 +761,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the keys the player has bound to a command.",
     "needs": [
      "BindingTable",
@@ -821,7 +804,6 @@
     ],
     "realm": "client",
     "teardown": "entity",
-    "since": 2,
     "doc": "Plays a controller rumble on the player's controller.",
     "needs": [
      "RumblePlay",
@@ -867,7 +849,6 @@
     ],
     "realm": "client",
     "teardown": "entity",
-    "since": 2,
     "doc": "Stops a rumble this mod started on the player's controller.",
     "needs": [
      "RumbleStop",
@@ -918,7 +899,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Shows the game's modal message box and calls back with the player's answer.",
     "needs": [
      "AddDialogWrapper",
@@ -956,7 +936,6 @@
     ],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns true while the game is paused on this machine.",
     "needs": [
      "GameLocalVtable"
@@ -1027,7 +1006,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Calls a function of the movie by path and returns its result.",
     "probe": "via ui:call",
     "covers": [
@@ -1114,7 +1092,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Calls a function of the movie by path and returns its result.",
     "probe": "via ui:call",
     "covers": [
@@ -1196,7 +1173,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Calls a function of the movie by path and returns its result.",
     "probe": "via ui:call",
     "covers": [
@@ -1280,7 +1256,6 @@
     ],
     "realm": "client",
     "teardown": "hud",
-    "since": 2,
     "doc": "Writes text on the view in a chosen font, colour and size.",
     "opts": [
      {
@@ -1410,7 +1385,7 @@
    },
    "set": {
     "selector": "core's reflected-type list, lane ui, family: the stock HUD: HUD info records, HUD widgets and screens, POI markers, reticle and crosshair info, scoreboard data; less the records another lane's ledger claims",
-    "count": 186,
+    "count": 188,
     "members": [
      "RefGui_RadialProgressBar",
      "equipmentIndicators_t",
@@ -1575,6 +1550,7 @@
      "idMenuWidget_Hud_RushItem",
      "idMenuWidget_Hud_RushSelector",
      "idMenuWidget_Hud_Slicer",
+     "idMenuWidget_Hud_SnapTransmissionMessage",
      "idMenuWidget_Hud_StatUpgrades",
      "idMenuWidget_Hud_StatusEffectItem",
      "idMenuWidget_Hud_StatusEffects",
@@ -1584,6 +1560,7 @@
      "idMenuWidget_Hud_WeaponInfo",
      "idMenuWidget_Hud_WeaponMod",
      "idMenuWidget_Hud_XPInfo",
+     "idMenuWidget_Hud_ZoneChangedMessage",
      "idScoreboardData",
      "idScoreboardData_idSort_ScoreboardPlayerPtrList",
      "idScoreboardPlayerData",

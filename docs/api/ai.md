@@ -46,7 +46,7 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:spline_clear(target, spline, seconds [, flags])` | `boolean\|nil, vec3[]` | server | none | Tests whether a curved path from the demon to where a target will be is free of world geometry. |
 | `ai:clear_walk_line(target)` | `boolean\|nil` | server | none | Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry. |
 | `ai:reset_motion_correction()` | `boolean` | server | entity | Clears the game's correction of the demon's animated motion. |
-| `ai:on_ground()` | `boolean\|nil` | server | none | Tells whether the demon is standing on the ground. |
+| `ai:is_on_ground()` | `boolean\|nil` | server | none | Tells whether the demon is standing on the ground. |
 | `ai:flight_enabled([enabled])` | `boolean\|nil` | server | entity | Reads or sets whether a flying demon's flight controller is on. |
 | `ai:flight_traversal()` | `boolean\|nil` | server | none | Tells whether a flying demon is in the middle of a flight traversal. |
 | `ai:level_flight()` | `boolean` | server | none | Tells whether a flying demon is flying level. |
@@ -86,6 +86,38 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:anim_variable(name, value)` | `boolean` | server | entity | Sets a variable of the demon's animation web by name. |
 | `ai:relations()` | `table[]\|nil` | server | none | Returns the demon's relations to the entities it senses, with how aware it is of each. |
 | `e:off_limits()` | `boolean\|nil` | server | none | Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is. |
+
+## ai/body
+
+An entity's sync partners, open wounds and ragdoll constraints and gravity.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:wounds_open()` | `string[]\|nil, string\|nil` | server | none | Lists the gore nodes where a demon has an open or pending wound. |
+
+## ai/combat
+
+Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
+| `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
+
+## ai/fsm
+
+Registers state machine behavior for this mod.
+
+`fsm`: Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
+
+`bot`: Operations for computer-controlled players.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `fsm.condition(name, fn)` |  | server | hooks | Registers a condition class that a demon's state machine can test. |
+| `fsm.snippet(name, fn)` |  | server | hooks | Registers a snippet class, a piece of code a demon's state machine runs. |
+| `fsm.transition(name, fn)` |  | server | hooks | Registers a transition class that decides whether a demon's state machine moves on and by which link. |
+| `fsm.state(name, state)` |  | server | hooks | Registers a state class that a demon's state machine can enter, update and leave. |
 
 ## ai/summon
 

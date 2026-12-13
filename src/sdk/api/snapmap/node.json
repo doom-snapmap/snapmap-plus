@@ -22,7 +22,8 @@
       "returns": [
         { "type": "node" }
       ],
-      "realm": "shared", "teardown": "none", "since": 1,
+      "realm": "shared", "teardown": "none",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
       "doc": "Returns a handle for the Script nodes of the map that have this name, so the script can fire them."
     },
     {
@@ -33,8 +34,8 @@
       "returns": [
         { "type": "integer|number|boolean|string|nil", "doc": "The variable's value, of the variable's own type; nil when the map's values cannot be read yet." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.system.resources_shop"],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.system.resources_shop", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation"],
       "doc": "Reads a map variable."
     },
     {
@@ -46,8 +47,8 @@
       "returns": [
         { "type": "integer|number|boolean|string|nil", "doc": "The value the map now holds; nil when the map's values cannot be written yet." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
-      "covers": ["render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string"],
+      "realm": "server", "teardown": "entity",
+      "covers": ["snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation"],
       "doc": "Writes a map variable, which the map's own logic sees at once."
     },
     {
@@ -58,7 +59,7 @@
       "returns": [
         { "type": "integer", "doc": "How many Script nodes with that name fired; 0 when the map has none." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
       "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
       "doc": "Fires every Script node of this mod in the map that has this name, running whatever the map connects to it."
     },
@@ -77,8 +78,8 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["audio.node.snapmaps.listener.audio.finished", "audio.node.snapmaps.listener.callout.finished", "audio.node.snapmaps.listener.player.intensity_changed", "audio.node.snapmaps.listener.team.intensity_changed", "snapmap.idSnapMapAction_Logic_Fire.DoAction"],
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction", "audio.node.snapmaps.listener.audio.finished", "audio.node.snapmaps.listener.callout.finished", "audio.node.snapmaps.listener.player.intensity_changed", "audio.node.snapmaps.listener.team.intensity_changed"],
       "doc": "Calls the handler when a custom logic node's named input pin is triggered."
     },
     {
@@ -90,7 +91,8 @@
       "returns": [
         { "type": "boolean", "doc": "True when at least one matching output pin listener fired." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "teardown": "entity",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
       "doc": "Fires a named output pin on a custom logic node entity so downstream wires activate."
     },
     {
@@ -99,7 +101,8 @@
       "returns": [
         { "type": "table", "doc": "A table of the entity's typed sh_props values; empty when none are declared." }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["snapmap.mechanism.properties"],
       "doc": "Reads the typed sh_props table stored on a placed custom logic node entity."
     }
   ]

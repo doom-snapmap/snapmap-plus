@@ -20,6 +20,8 @@ C tables the runtime registers, the reference (the index in `docs/engine-api.md`
     helpers) sits in the same directory.
   - A `core` part instead names, as `source`, the runtime or route file under `src/backend/script/` that implements
     it. Those files belong to the foundation, not to a domain.
+  - A domain part that shares an implementation with another module can name that C file under
+    `api/<module>/` as its `source`. Each part registers its own generated rows.
   - The generator writes the part's `script_api_<module>[_<part>].gen.h` beside its C, which includes it above its
     register function.
 
@@ -61,7 +63,7 @@ and the merger runs the generator and commits what it writes.
 { "name": "set_water_level", "form": "method", "on": "player", "c": "l_set_water_level",
   "args": [{ "name": "level", "type": "number", "doc": "0 dry to 1 submerged" }],
   "returns": [{ "type": "boolean" }],
-  "realm": "server", "teardown": "entity", "since": 2, "covers": ["player.idPlayer.waterLevel"],
+  "realm": "server", "teardown": "entity", "covers": ["player.idPlayer.waterLevel"],
   "probe": { "fixture": "arena_player", "lua": "local p = first('player'); r = p:set_water_level(1)", "expect": "r == true" },
   "doc": "Sets how deep the player is in water; above 0.425 the player swims." }
 ```
@@ -69,8 +71,9 @@ and the merger runs the generator and commits what it writes.
 | Field | Values | Meaning |
 |---|---|---|
 | `name` | text | The name a script writes. A `field` row's name is dotted: `audio.post_event`. |
-| `form` | `global`, `method`, `field`, `hook` | A global function; a call on an entity handle; a function in a namespace table or on an object; an `on.<name>` registration. |
-| `on` | a handle kind | Methods only: the kind of handle that has the call. `entity` means every handle. |
+| `form` | `global`, `method`, `field`, `hook` | A global function; a call on a handle; a function in a namespace table or on an object; an `on.<name>` registration. |
+| `on` | a handle kind, or `*` | Methods only: the kind of handle that has the call, and every kind that descends from it. `*` is every root kind, entity or not, and so every handle (below). |
+| `not_on` | list of root kinds | Optional, with `"on": "*"`: the root kinds, and so the kinds below them, that do not have the call. |
 | `bus` | `engine`, `entity`, `none` | Hooks only. `engine`: the keyed hook bus (`on.<name>(key, fn)`). `entity`: a handler per entityDef (`on.<name>(entitydef, fn)`). `none`: the row's own `c` registers it. |
 | `c` | a C function name | The module's static function. Hooks on the `engine` and `entity` buses have none, and neither does a bound row. |
 | `binds` | `{ "event" \| "field" \| "cvar": "<key>" }` | Instead of `c`: the generator writes the function over one generic route (below). |
@@ -83,13 +86,10 @@ and the merger runs the generator and commits what it writes.
 | `realm` | `server`, `client`, `shared` | Where the call runs in co-op. |
 | `client_callable` | boolean | Optional, on `realm: "server"` non-hook rows: `true` allows co-op clients to call a read-only query or client-safe dispatcher; omitted or `false` refuses on clients. |
 | `teardown` | a teardown class, or a list of them | What the call can leave behind at map end. A list never includes `none`. The leak gate is planned to pick its probes by these classes once the runtime's teardown journal and the derived gate land. |
-| `since` | integer | The api version that introduced the row, at most `schema.json`'s `api_version`. |
-| `until` | integer | Optional: the first api version without the row. A script of that version or later does not have it. |
-| `replaced_by` | the name a script writes | Optional, with `until`: the call that replaces it, offered from api `until`. |
 | `write_only` | one sentence | Optional, on a `set_<noun>` row: why it has no `<noun>` getter. |
 | `needs` | signature names | The signatures the row's function needs, entries of `src/sdk/sigs` that record an RVA in both executables (G9). The table holds them as `SH_SIG_<name>`; when one did not resolve in this build, only this row is unavailable. |
-| `covers` | ledger ids | The research ledger rows this row reaches (`<lane>.<owner>.<item>`). A `since` 2 or later row needs at least one. The ledger's `covered_by` is generated from these. |
-| `probe` | a probe, or `"via <module or kind>:<name>"` | How the live probe runner proves the row (below). A `since` 2 or later row needs one. |
+| `covers` | ledger ids | The research ledger rows this row reaches (`<lane>.<owner>.<item>`). Every row needs at least one. The ledger's `covered_by` is generated from these. |
+| `probe` | a probe, or `"via <module or kind>:<name>"` | How the live probe runner proves the row (below). Every new row needs one. |
 | `doc` | one sentence | What the call does, for the reference and the stub comment. |
 
 A type is a name from `schema.json`, a handle kind, an object namespace of any module (`hud`, `cmd`, `decl`,
@@ -98,19 +98,10 @@ takes any number of values. An engine enum is written `enum:<Name>`, its C++ nam
 a script passes and gets its member names. It must be in `src/sdk/ledger/enums.json`, and a ledger row must route it
 to the `enums` table; the stubs give it an alias of its member names, `idPlayer.flashlightMode_t`.
 
-### Versions
+### Entry scripts
 
-A script declares the api version it was written for, and gets the rows whose `[since, until)` holds that version.
-Two rows may share a place and a name when their versions do not overlap: that is how a call changes its arguments.
-The old row carries `until` and `replaced_by`; the reference marks it, and the stubs mark it deprecated. A row is
-never deleted while a released version has it. `replaced_by` names the call as a script writes it: `on.<hook>`,
-`<kind>:<method>`, `<namespace>.<field>` or the global's name.
-
-One C function is one call (gate G7). Two rows of one C file that name the same function, with the same `upvalue`
-if they have one, are that call under two names, and the generator refuses them unless one is the old name: it has
-`until` and names the other in `replaced_by`. So `hud.hide_widget` ends at api 2 in favour of `ui.hide_widget`, and
-the global `damage(e, ...)` in favour of `entity:damage`. Two parts are two C files, so a static name used in both
-is two functions.
+Each entry file starts with `api = 1`. The compiler and loader check the declaration. Each call has one name and one
+signature at its location. Update callers, tests and probes together when changing a call.
 
 ### Bound rows
 
@@ -181,10 +172,26 @@ engine class its entity descends from. A method exists on its kind and that kind
 have a method of the same name. A kind exists only when it has a method row or a kind descends from it. The generated enum lists the entity kinds first, parents
 before children and children in name order, then the other roots.
 
+A method with `"on": "*"` is a method of every root kind, those with no `parent`, including a root a module adds
+later; it is how a generic call such as `run_event` reaches entities and non-entity handles alike. `"not_on"` names
+the root kinds it makes no sense on: each a root kind, none twice, and at least one root left. Only a whole root's
+tree can be left out. The generator writes the row once per root it is on, so the C table, the index and the
+runtime treat it as that many methods of one C function; the reference writes it once, as `handle:<name>(...)`,
+with the kinds it is not on; the stubs declare the class `Handle` in `core.d.lua`, make every root kind's class
+inherit it, and write the method on `Handle`, or, for a row with `not_on`, on each root kind's class it is on. A
+method of the same name on a kind it reaches is refused as a method on a kind and its
+ancestor is; a root in `not_on` may have its own. No kind may be named `handle`, nor have `lua` `Handle` or `var`
+`handle`.
+
 The generator refuses a method that is on a kind and on one of its ancestors, a second row with the same `form`,
-`on` and `name` in overlapping versions, an unknown kind, realm, teardown class, compose mode or type, and a row
+`on` and `name`, an unknown kind, realm, teardown class, compose mode or type, and a row
 without `doc`. Calling a method on a handle of another kind raises one sentence:
 `"gravity" is a player and projectile call; this is an idAI2`.
+
+A non-entity root may declare a `singleton` with `global`, `deref`, `root_class` and a dotted `path` (empty for the root).
+Give the kind its accessor's `covers` and `probe`. The generator checks the global and reflected root, writes
+`SH_API_SINGLETONS` and adds a zero-argument getter to the module's global namespace. Its name defaults to the
+kind's name and can be set with `accessor`. Each access resolves the live object again.
 
 ### Namespaces
 
@@ -281,9 +288,15 @@ A value is read from a parameter by its type:
 - `integer` or `boolean`, from an integer or `bool`;
 - `string`, from `const char *`.
 
-Each may also be `|nil`. Anything else is refused with one sentence. That includes a table, a value written back
-through a pointer, and a pointer return. A hook that needs one of those is hand-written: its row has no `site`, and
-its C dispatches with `sh_script_hook_dispatch` as before.
+Each may also be `|nil`. For other conversions, name a C function in the site's `push` or `result`. A push function takes
+`(lua_State *, void *)` and returns the number of handler arguments it pushed. A result function takes
+`(lua_State *, int first, int count, void *)` and returns the dispatch stop flag. The context is the generated
+`site_<module>_<site>` frame in `script_api_table.gen.h`. The frame holds the native parameters, the return value for
+a non-void call and `skip`. Set `skip` to suppress the original call.
+
+A patched site can name one hook or an array of hook names in `feeds`. Each site must supply that hook's argument
+names and types. The first registration installs all its sites. With `after_call: true` the original runs first
+and the frame holds its result. Only notification hooks can run at this point.
 
 `tests/script_api_table_test.js` compiles the generated trampolines with `cl /Zs` when the compiler is on `PATH`, which
 `tests/run-tests.ps1` arranges. `tests/fixtures/sites/site_runtime_decls.h` holds the site-runtime prototypes they
@@ -317,7 +330,7 @@ class.
 
 Each table is sorted by its key in byte order for a binary search, and ends with an entry whose key is `NULL`. An
 event, node, signal, cvar, command or decl type with no entry is refused; a field with neither an entry nor an entry
-for its class is read under the defaults and never written. Nodes and signals take an event's policy: at api 2,
+for its class is read under the defaults and never written. Nodes and signals use the event policy format.
 `on.signal` refuses a signal with no entry or with `observe: false`, and `e:signal` one with no entry or with
 `call: "none"`, as `run_event` refuses an event; a node's inputs and outputs are checked the same way. Every key a
 table defines is required except a field's `range`; a projected policy without its `realm` (or, for events, nodes
@@ -337,12 +350,9 @@ against.
 `src/sdk/ledger/open/<lane>.json` is `{ lane, open: [ids] }` in byte order, the lane's ratchet: the ids the lane
 leaves open. Those are its `wrap` rows that no API row covers, and its `generic` rows whose mechanism does not exist
 yet (`route.exists: false`) or that name no policy table. A lane's ratchet is seeded once, by `--ratchet`, from a
-projection of the reconciled census; a lane without a ratchet file is not held to G2 and G3. A seeded lane keeps its
-file, with an empty list once nothing is open, so it may not open anything again.
-
-The projections committed today are provisional: the census is still being reconciled across lanes, and the
-projections are regenerated when it is. No ratchet is seeded until then. An id may still be renamed by the
-reconciliation; a row that covers a renamed id fails G1 at the next projection, and its owner updates `covers`.
+projection of the reconciled census. A seeded lane keeps its file, with an empty list once nothing is open.
+`open/conventions.json` records inherited G6, G7 and G8 exceptions individually by part, call and rule. Adding a
+different violation to a listed call still fails. Resolve the underlying issue and run `--ratchet` to drop the entry.
 
 ## The gates
 
@@ -350,23 +360,17 @@ reconciliation; a row that covers a renamed id fails G1 at the next projection, 
 
 | Gate | Refuses |
 |---|---|
-| G1 | A `since` 2 or later row without `covers`, or a row that covers an id its lane's projection lacks. |
+| G1 | A row without `covers`, or a row that covers an id its lane's projection lacks. |
 | G2 | A seeded lane that leaves an id open that its ratchet does not list, a ratchet that lists an id no longer open, and a ratchet of a lane with no projection. |
 | G3 | The same, for a `generic` row whose mechanism does not exist or that names no table: it is open until it reaches a table. |
 | G4 | An excluded ledger row without a reason. |
 | G5 | A ledger set whose `count` is not its members' count, or that names a member twice. |
-| G6 | A `since` 2 or later row outside the module of the lane its first `covers` id names (core may reach any lane), and a `since` 2 or later global outside core. |
-| G7 | One C function under two names that are not an old name and its successor (every row); and, for `since` 2 or later rows: a `get_` name, a `set_<noun>` without a `<noun>`, `is_<noun>` or `has_<noun>` getter in its place (or on an ancestor kind) unless `write_only` says why, more than two optional positional arguments, a call that changes the game (a teardown class other than `none`) whose first return is not a boolean or a handle (core's pass-through calls may return `any`), a `doc` of more than one sentence, a `filter` hook not named `before_<event>`, and a `notify` hook that is. |
-| G8 | A `since` 2 or later row without `probe`, a probe on a missing fixture, and a hand-written (`c`) `since` 2 or later row that its part's test, `tests/script_api_<module>_<part>_test.c` (`script_api_<module>_test.c` for the part named after its module), never names by its C function or its call. |
+| G6 | A row outside the module of the lane its first `covers` id names (core may reach any lane), and a global outside core. |
+| G7 | One C function under two names, a `get_` name, a `set_<noun>` without a `<noun>`, `is_<noun>` or `has_<noun>` getter in its place (or on an ancestor kind) unless `write_only` says why, more than two optional positional arguments, a call that changes the game (a teardown class other than `none`) whose first return is not a boolean or a handle (core's pass-through calls may return `any`), a `doc` of more than one sentence, a `filter` hook not named `before_<event>`, and a `notify` hook that is. |
+| G8 | A row without `probe`, a probe on a missing fixture, and a hand-written (`c`) row that its part's test, `tests/script_api_<module>_<part>_test.c` (`script_api_<module>_test.c` for the part named after its module), never names by its C function or its call. |
 | G9 | A `needs` or site `target` that is not an entry of `src/sdk/sigs` with an RVA in both executables. |
 
-A row of api 1 keeps the place and the name mods already call, so G6 and G7's conventions apply from api 2; an api 1
-row that breaks one is replaced by an api 2 row that keeps it, with `until` and `replaced_by` on the old row.
-
-- `--ratchet` writes each projected lane's ratchet as what it leaves open (seeding a lane that had none), and
-  removes the ratchet of a lane with no projection. A ratchet only shrinks: `--against <ref>` refuses an id that the
-  ref's projection of its lane had and the ref's ratchet did not list (it was covered there). An id the ref did not
-  project is new to the census and may start open, and a lane the ref had not seeded is skipped. After a merge,
-  `--check --against HEAD^1` compares with the branch merged into.
+- `--ratchet` seeds each projected lane and removes resolved items. It refuses any additions to an existing list.
+  `--check --against <ref>` also rejects an edit that puts a new item into an already seeded list by hand.
 - `--coverage` prints, per lane, the items it wraps (an API row covers them), reaches through a generic route,
   leaves open and excludes (a set counts its members), and the module's hand-written and bound rows.

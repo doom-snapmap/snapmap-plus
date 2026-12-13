@@ -250,6 +250,20 @@ sh_script_handle sh_script_hooks_record(uint32_t spawn_id, const char *const *na
 
 /* ---- decisions ------------------------------------------------------------ */
 
+/* Console requests belong to this Play. Keep the current realm through the old
+ * scripts' end handlers and apply the selection only after a successful reload. */
+static int g_request_client, g_present_as_client;
+
+static void reset_presentation(void)
+{
+    g_request_client = g_present_as_client = 0;
+}
+
+int sh_script_hooks_tick_client(int detected)
+{
+    return detected == 0 && g_present_as_client ? 1 : detected;
+}
+
 int sh_script_tick_decide(const sh_script_tick_state *s)
 {
     if (!s || s->open <= 0) return SH_SCRIPT_TICK_IDLE;
@@ -311,6 +325,7 @@ static int g_test_play;
 void sh_script_hooks_test_play(int on)
 {
     g_test_play = on != 0;
+    if (!g_test_play) reset_presentation();
 }
 
 int sh_script_hooks_open(void)
@@ -324,6 +339,8 @@ int sh_script_hooks_reload(void)
     if (!g_test_play) return 0;
     sh_script_map_close(0);
     n = sh_script_map_open();
+    if (n > 0) g_present_as_client = g_request_client;
+    else reset_presentation();
     return n > 0 ? n : 0;
 }
 
@@ -513,10 +530,12 @@ static void map_close(int run_end_handlers)
     if (!g_open) return;
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(run_end_handlers);
+    reset_presentation();
     sh_script_set_realm(SH_API_REALM_SERVER);
     mods_clear();
     sh_script_combat_reset();
     sh_script_handles_reset();
+    sh_script_touch_reset();
     sh_ai_destructible_reset();     /* a map's scripts name their destructibles again */
     g_open = 0;
     g_started = 0;
@@ -563,7 +582,7 @@ static void run_tick(void)
     if (!s.open) return;
     s.in_tick = g_in_tick;
     s.on_main = on_main();
-    s.is_client = s.on_main == 1 ? is_client() : -1;
+    s.is_client = s.on_main == 1 ? sh_script_hooks_tick_client(is_client()) : -1;
     s.loading = loading();
     s.in_play = editor_inactive();
     s.started = g_started;
@@ -679,6 +698,7 @@ void sh_script_hooks_gate(int gate)
     free(g_log_last);
     g_log_last = NULL;            /* a new map may say again what the last one said */
     sh_script_handles_reset();
+    sh_script_touch_reset();
     sh_ai_destructible_reset();     /* a map's scripts name their destructibles again */
     if (!sh_script_gate_opens(gate)) return;
     n = sh_script_map_open();
@@ -717,6 +737,7 @@ int sh_script_hooks_reload(void)
     mods_clear();
     sh_script_combat_reset();     /* restore live actors before releasing their handles */
     sh_script_handles_reset();
+    sh_script_touch_reset();
     sh_ai_destructible_reset();     /* a map's scripts name their destructibles again */
     g_open = 0;
     g_started = 0;
@@ -726,8 +747,11 @@ int sh_script_hooks_reload(void)
     if (n <= 0) {
         sh_script_map_close(0);
         mods_clear();
+        reset_presentation();
+        sh_script_set_realm(SH_API_REALM_SERVER);
         return 0;
     }
+    g_present_as_client = g_request_client;
     g_open = n;
     InterlockedExchange(&g_routing, 1);
     return n;
@@ -1609,3 +1633,13 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
 }
 
 #endif /* SH_SCRIPT_PURE */
+
+int sh_script_hooks_request_realm(int client)
+{
+    if (!sh_script_hooks_open()) return 0;
+#ifndef SH_SCRIPT_PURE
+    if (g_in_tick || on_main() != 1 || loading() != 0 || editor_inactive() != 1) return 0;
+#endif
+    g_request_client = client != 0;
+    return 1;
+}

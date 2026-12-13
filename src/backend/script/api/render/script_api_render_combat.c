@@ -2357,6 +2357,11 @@ static int l_incoming(lua_State *L)
 }
 
 #include "script_api_render_combat.gen.h"
+#include "script_api_weapon_combat.gen.h"
+#include "script_api_entity_combat.gen.h"
+#include "script_api_audio_combat.gen.h"
+#include "script_api_anim_combat.gen.h"
+#include "script_api_ai_combat.gen.h"
 
 void sh_script_combat_register(void)
 {
@@ -2365,6 +2370,11 @@ void sh_script_combat_register(void)
     done = 1;
     sh_script_summon_register();
     sh_script_api_add_rows(k_api_render_combat, K_API_RENDER_COMBAT_COUNT);
+    sh_script_api_add_rows(k_api_weapon_combat, K_API_WEAPON_COMBAT_COUNT);
+    sh_script_api_add_rows(k_api_entity_combat, K_API_ENTITY_COMBAT_COUNT);
+    sh_script_api_add_rows(k_api_audio_combat, K_API_AUDIO_COMBAT_COUNT);
+    sh_script_api_add_rows(k_api_anim_combat, K_API_ANIM_COMBAT_COUNT);
+    sh_script_api_add_rows(k_api_ai_combat, K_API_AI_COMBAT_COUNT);
 }
 
 #ifndef SH_SCRIPT_PURE /* the engine side */
@@ -2489,7 +2499,7 @@ static int in_text(const void *fn)
 
 /* The decl manager of `type` through the registry the product validates for
  * entityDefs (script_api_common.c), or NULL. */
-static void *decl_manager(const char *type)
+void *sh_script_decl_list(const char *type, void **registry)
 {
     int32_t displacement;
     void *r = NULL;
@@ -2504,13 +2514,14 @@ static void *decl_manager(const char *type)
         vt = *(void ***)r;
         if (!vt || vt[7] != g_decl_register || vt[11] != (void *)g_decl_type) return NULL;
         m = g_decl_type(r, type);
+        if (registry) *registry = r;
     } __except (av_only(GetExceptionCode())) { m = NULL; }
     return m;
 }
 
 static void *c_decl(const char *type, const char *name)
 {
-    void *manager = decl_manager(type), *decl = NULL;
+    void *manager = sh_script_decl_list(type, NULL), *decl = NULL;
     uint8_t state = 0xff;
     if (!manager) return NULL;
     __try { decl = g_decl_find(manager, name, 0); } __except (av_only(GetExceptionCode())) { decl = NULL; }

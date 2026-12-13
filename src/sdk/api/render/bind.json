@@ -1,0 +1,46 @@
+{
+  "source": "api/physics/script_api_physics_bind.c",
+  "doc": "Attaching one entity to another, reading the attachments, and the render look of an entity.",
+  "api": [
+    {
+      "name": "set_opacity", "form": "method", "on": "entity", "c": "l_set_opacity",
+      "args": [
+        { "name": "opacity", "type": "number", "doc": "0 invisible to 1 solid; values outside are clamped." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when applied" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "covers": ["render.idEntity.SetOpacity"],
+      "doc": "Sets how see-through the entity is."
+    },
+    {
+      "name": "set_render_parm", "form": "method", "on": "entity", "c": "l_set_render_parm",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The render parm's name." },
+        { "name": "x", "type": "number|table", "doc": "A { x, y, z, w } table, or the first number." },
+        { "name": "y", "type": "number", "optional": true, "doc": "Second number; defaults to x." },
+        { "name": "z", "type": "number", "optional": true, "doc": "Third number; defaults to x." },
+        { "name": "w", "type": "number", "optional": true, "doc": "Fourth number; 1 by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when applied" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "covers": ["render.idRenderModel.SetParmVec4", "entity.event.setRenderParm"],
+      "doc": "Sets a shader parameter on the entity's render model."
+    },
+    {
+      "name": "mirror_parent_looks", "form": "method", "on": "entity", "c": "l_mirror_parent_looks",
+      "args": [
+        { "name": "enable", "type": "boolean", "doc": "true to start mirroring, false to stop." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the mirroring was set or cleared" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "entity",
+      "covers": ["anim.idAttachmentCollection.attachments", "entity.idEntity.slot108_SetRenderModelAxis"],
+      "doc": "Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights."
+    }
+  ]
+}

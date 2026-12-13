@@ -11,6 +11,7 @@
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
 #include "script/script_api_reflect.h"
+#include "script/script_policy.h"
 #include "reflect_fake.h"
 
 static int g_fail;
@@ -320,12 +321,15 @@ static void test_refusals(void)
 {
     refused("api = 1\nent(0):get('helth')\n",
             "\"get\" could not read \"helth\": idPlaceableSnapAIEncounter has no field named helth");
+    refused("api = 1\nent(0):set('encounterMods', { healthMod=20 })\n", "in the allowed range");
+    refused("api = 1\nent(0):set('tiny', 11)\n", "in the allowed range");
+    refused("api = 1\nent(0):set('team', 91)\n", "a member of gameTeam_t");
     refused("api = 1\nent(0):set('team', 'TEAM_NINE')\n",
             "\"set\" could not write \"team\": gameTeam_t has no member named TEAM_NINE");
     refused("api = 1\nent(0):set('team', true)\n",
             "\"set\" could not write \"team\": it takes a member of gameTeam_t by name or number, not true or false");
     refused("api = 1\nent(0):set('encounterMods.healthMod', 'big')\n",
-            "\"set\" could not write \"encounterMods.healthMod\": it takes a number, not text");
+            "set needs a value for encounterMods.healthMod in the allowed range");
     refused("api = 1\nent(0):set('spawned', 1)\n", "\"set\" could not write \"spawned\": it takes true or false, not a number");
     refused("api = 1\nent(0):set('name', 5)\n", "\"set\" could not write \"name\": it takes text, not a number");
     refused("api = 1\nent(0):set('tiny', 1.5)\n", "\"set\" could not write \"tiny\": it takes a whole number, not a number");
@@ -420,6 +424,15 @@ int main(void)
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
     sh_script_api_set_engine(&g_engine_fake);
     sh_script_api_install(NULL, 0, NULL);
+    static const sh_api_field_policy fields[] = {
+        { "idAI2", SH_API_ACCESS_WRITE },
+        { "idPlaceableSnapAIEncounter", SH_API_ACCESS_WRITE },
+        { "idPlaceableSnapAIEncounter.encounterMods.healthMod", SH_API_ACCESS_WRITE, SH_API_REALM_SERVER, 1, 0, 5 },
+        { "idPlaceableSnapAIEncounter.tiny", SH_API_ACCESS_WRITE, SH_API_REALM_SERVER, 1, -10, 10 },
+    };
+    static const sh_api_field_policy decls[] = { { "idDeclSnapAIEncounter", SH_API_ACCESS_WRITE_RESTORE } };
+    sh_policy_override(SH_POLICY_FIELD, fields, 4);
+    sh_policy_override(SH_POLICY_DECL_FIELD, decls, 1);
     sh_script_api_reflect_register();
     sh_script_api_reflect_set(&k_host, &k_ops);
     sh_script_handles_set_resolver(h_resolve);

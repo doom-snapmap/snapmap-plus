@@ -31,3 +31,11 @@ Plays and controls the game's sound through its Wwise audio engine; every sound 
 | `audio.set_voice_volume(voice_id, volume)` | `boolean` | client | audio | Changes the volume of a playing software-mixed voice. |
 | `audio.set_voice_pitch(voice_id, pitch)` | `boolean` | client | audio | Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking. |
 | `audio.is_voice_playing(voice_id)` | `boolean` | client | none | Reports whether a software-mixed voice is currently playing. |
+
+## audio/combat
+
+Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |

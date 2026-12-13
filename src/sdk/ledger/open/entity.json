@@ -1,0 +1,26 @@
+{
+  "lane": "entity",
+  "open": [
+    "entity.events.notice",
+    "entity.idClass.CallSpawn.hook",
+    "entity.idEntity.on_activate",
+    "entity.idEntity.on_start_touch",
+    "entity.idEntity.on_touch",
+    "entity.idEntity.on_untouch",
+    "entity.idEntity.removed.hook",
+    "entity.idEntity.slot005_RespondsTo",
+    "entity.idEntity.slot006_RespondsTo",
+    "entity.idEntity.slot045_SetTeam",
+    "entity.idEntity.slot046_GetTeam",
+    "entity.idEntity.slot117_AddForce",
+    "entity.idEntity.slot121_PutPhysicsToRest",
+    "entity.idEntity.slot138_IsUsable",
+    "entity.idEntity.slot181_CanBeUsedBy",
+    "entity.idEntity.slot183_IsPlayerUsable",
+    "entity.idEntity.slot188_Use",
+    "entity.idEntity.slot189_UseDefault",
+    "entity.idEntity.slot201_TryUse",
+    "entity.idEntity.slot202_TryPurchaseUse",
+    "entity.idGameLocal.SpawnEdit"
+  ]
+}

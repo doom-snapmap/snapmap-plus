@@ -6,11 +6,11 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## net/net
 
-Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging and host-owned replicated variables over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.
+Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging (typed, directed channels), host-owned replicated variables on the map and on entities, and the late joiner's state over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.
 
-`net`: Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
+`net`: Co-op realm inspection, the session's people (net.peers), stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.var, net.on_var, e:set_net_var) over wire byte 0x32.
 
-`net_hook`: A handle returned by net.on or net.on_var; call h:remove() to unregister the listener.
+`net_hook`: A handle returned by net.on, net.on_var or on.net_var; call h:remove() to unregister the listener.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
@@ -19,8 +19,8 @@ Co-op realm and session inspection, host-driven stock SnapMap presentation messa
 | `net.is_host()` | `boolean` | shared | none | Reports whether this machine is the host (including solo play). |
 | `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
 | `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
-| `net.local_peer()` | `integer` | shared | none | Returns the local machine's lobby peer index. |
-| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the lobby peer index of a player handle. |
+| `net.local_peer()` | `integer` | shared | none | Returns this machine's peer index, numbered as every machine numbers it. |
+| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the peer index of a player's machine, through the player's slot and its lobby user. |
 | `net.show_message(target, text [, style])` | `boolean` | server | net | Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers. |
 | `net.send_transmission(target, entity)` | `boolean` | server | net | Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity. |
 | `net.send_codex(target, entity)` | `boolean` | server | net | Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity. |
@@ -31,9 +31,31 @@ Co-op realm and session inspection, host-driven stock SnapMap presentation messa
 | `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
 | `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
 | `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
-| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
-| `net.on(channel, handler)` | `net_hook` | shared | net | Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32. |
-| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only. |
-| `net.get_var(key)` | `any` | shared | none | Reads the latest cached value of a mod-scoped replicated network variable. |
+| `net.send(target, channel [, ...])` | `boolean` | shared | net | Sends values on a mod-scoped channel over vanilla-safe wire byte 0x32, holding them while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
+| `net.on(channel, handler [, opts])` | `net_hook` | shared | net | Registers a handler for a mod-scoped channel; with args and from it is a typed, directed channel, a remote call checked before the handler runs. Options: `args` (string[]) The values' types, up to 16 of any, nil, boolean, number, integer, string, vec3, table, entity and player, each with ? to take nil too ("entity?"); a message that does not fit is dropped before the handler runs, with a line in the mod's log at most once a second. An entity must exist on this machine, and a player be a player; `from` (string) "host" takes messages from the host only, "client" from clients only, "any" (the default) from either. |
+| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only, and a client that joins later gets every variable once its scripts run. |
+| `net.var(key)` | `any` | shared | none | Reads the latest value of a replicated map variable owned by this mod. |
 | `net.on_var(key, handler)` | `net_hook` | shared | net | Registers a handler invoked whenever a mod-scoped replicated network variable is updated. |
-| `net_hook:remove()` |  | shared | net | Unregisters this net.on or net.on_var listener; removing twice does nothing. |
+| `net_hook:remove()` | `boolean` | shared | net | Unregisters this net.on, net.on_var or on.net_var listener; removing twice does nothing. |
+| `net.limits()` | `table` | shared | none | Returns the networking limits: what one message may carry and how much may be in flight, held and received. |
+| `e:set_net_var(key [, value])` | `boolean, string\|nil` | server | net | Sets a mod-scoped variable on a networked entity on the host and replicates it to every peer, late joiners included; it is cleared when the entity leaves the map, and an entity that exists on this machine only refuses. |
+| `e:net_var(key)` | `any` | shared | none | Reads a mod-scoped variable the host set on a networked entity. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.net_var(entity, key, fn(entity, value, key))` |  | notify | shared | Calls the handler whenever one of this mod's variables on the entity changes, on the host and on every client. |
+
+## net/peer
+
+The session's people as peer handles, their players, and the player slots every machine numbers the same way.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `net.peers()` | `peer[]` | shared | none | Returns the people in the session as peer handles. |
+| `net.peer(index)` | `peer\|nil` | shared | none | Returns the person behind a peer index, such as the sender of a message. |
+| `net.slot_player(slot)` | `player\|nil` | shared | none | Returns the player in a slot; a slot names the same player on every machine. |
+| `ply:slot()` | `integer\|nil` | shared | none | Returns the player's slot, the number every machine gives this player. |
+| `peer:player()` | `player\|nil` | shared | none | Returns the player of a person in the session. |
+| `peer:name()` | `string\|nil` | shared | none | Returns the person's name as the lobby shows it. |
+| `peer:is_host()` | `boolean` | shared | none | Reports whether the person plays on the host's machine. |
+| `peer:index()` | `integer\|nil` | shared | none | Returns the person's peer index, the number net.send and net.on use for their machine. |

@@ -908,7 +908,7 @@ static void test_geometry(void)
 static void test_commands(void)
 {
     const char *log;
-    CHECK(start("api = 1\non.think('ai/brute',function(e) print(tostring(e:on_ground())) end)\n"));
+    CHECK(start("api = 1\non.think('ai/brute',function(e) print(tostring(e:is_on_ground())) end)\n"));
     for (ground_state = -1; ground_state <= 1; ground_state++) tick();
     CHECK(strstr(log_of("aaaaaaaa"), "nil\n") && strstr(log_of("aaaaaaaa"), "false\n") && strstr(log_of("aaaaaaaa"), "true\n"));
     sh_script_map_end();
@@ -3159,7 +3159,7 @@ static void test_release_and_anim_variable(void)
     expect_stop("self:anim_variable('a b', 1)", "\"anim_variable\": \"a b\" is not a variable name");
     expect_stop("self:anim_variable('hangoutIndex')", "\"anim_variable\" needs");
     /* the API guard: an entity method Snapmap+ does not have stops the mod, also inside pcall */
-    expect_stop("pcall(self.fx_condition, self, 'FX_X')", "\"fx_condition\" is not a Snapmap+ call an entity has");
+    expect_stop("pcall(self.fx_condition, self, 'FX_X')", "\"fx_condition\" is not a call of entity handles");
     {
         sh_script_ai_engine bare = g_fake;
         bare.release = NULL;

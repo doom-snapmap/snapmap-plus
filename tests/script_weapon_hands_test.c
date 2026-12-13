@@ -1010,7 +1010,7 @@ static const char *k_seams_script =
     "    local r_alt = cmd:released('ALTFIRE') and 1 or 0\n"
     "    edge_log[#edge_log + 1] = string.format('h=%d,pr=%d,rr=%d,pa=%d,ra=%d,pb=%d,rb=%d',\n"
     "        h_rel, p_rel, r_rel, p_alt, r_alt, cmd.pressed_buttons, cmd.released_buttons)\n"
-    "    if cmd:pressed('RELOAD') then cmd:clear('RELOAD') end\n"
+    "    if cmd:pressed('RELOAD') then cmd:clear_button('RELOAD') end\n"
     "end)\n"
     "\n"
     "on.kill('test_universal_kill', function(victim, info)\n"
@@ -2125,9 +2125,9 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
             "on.spawn('ai/imp', function(imp)\n"
             "    local p = players()[1]\n"
             "    assert(p and imp)\n"
-            "    assert(emp_stun(p, true) == false)\n"
-            "    assert(emp_stun(imp) == true)\n"
-            "    assert(emp_stun(imp, true, { fx = false }) == true)\n"
+            "    assert(p:emp_stun(true) == false)\n"
+            "    assert(imp:emp_stun() == true)\n"
+            "    assert(imp:emp_stun(true, { fx = false }) == true)\n"
             "    assert(imp:emp_stun(false) == true)\n"
             "end)\n";
         CHECK(sh_script_map_start(&mod, 1, src, 500, 0.0) == 1);

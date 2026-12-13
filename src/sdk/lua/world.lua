@@ -254,23 +254,28 @@ function M.set_visible(ent, visible)
     return ent:run_event("hide")
 end
 
--- Subscribes to native "activate" events via K0 on.event(target, "activate", ...).
--- Handler signature: fn(entity, activator, event_name). Return false to suppress.
--- Returns the EventHook handle (call h:remove() to unsubscribe).
-function M.on_activate(target_or_nil, fn)
+-- Event observers are keyed per registration. Keep the returned key to
+-- unsubscribe with on.unhook("event", name, key).
+local next_key = 0
+local function observe(name, target, fn)
+    next_key = next_key + 1
+    local key = "world." .. name .. "." .. next_key
+    local opts = type(target) == "string" and { class = target } or nil
+    if target and not opts then key = target end
+    if on.before_event(name, key, fn, opts) then return key end
+end
+
+function M.on_activate(target, fn)
     assert(type(fn) == "function", "world.on_activate needs a callback function")
-    return on.event(target_or_nil, "activate", function(entity, args, name)
-        return fn(entity, args and args[1] or nil, name)
+    return observe("activate", target, function(entity, args, name)
+        return fn(entity, args[1], name)
     end)
 end
 
--- Subscribes to native "touch" events via K0 on.event(target, "touch", ...).
--- Handler signature: fn(entity, toucher, clip_model_id, event_name). Return false to suppress.
--- Returns the EventHook handle (call h:remove() to unsubscribe).
-function M.on_touch(target_or_nil, fn)
+function M.on_touch(target, fn)
     assert(type(fn) == "function", "world.on_touch needs a callback function")
-    return on.event(target_or_nil, "touch", function(entity, args, name)
-        return fn(entity, args and args[1] or nil, args and args[2] or 0, name)
+    return observe("touch", target, function(entity, args, name)
+        return fn(entity, args[1], args[2] or 0, name)
     end)
 end
 

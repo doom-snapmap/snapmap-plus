@@ -23,7 +23,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "anim.idDeclMD6.joints"
     ],
@@ -76,7 +75,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "anim.idAnimatedEntity.joint_transform_space"
     ],
@@ -114,7 +112,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "anim.idMD6Model.surfaces"
     ],
@@ -163,7 +160,6 @@
     ],
     "realm": "shared",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idTreeAnimator.surface_visible"
     ],
@@ -211,7 +207,6 @@
     ],
     "realm": "shared",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idTreeAnimator.surface_material"
     ],
@@ -261,7 +256,6 @@
     ],
     "realm": "shared",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idTreeAnimator.damage_skin"
     ],
@@ -311,7 +305,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idAnimStack.play"
     ],
@@ -406,7 +399,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idAnimStack.stop"
     ],
@@ -448,7 +440,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "covers": [
      "anim.idMD6LeafPlay.phase"
     ],
@@ -491,7 +482,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "covers": [
      "anim.idMD6Anim.clip_info"
     ],
@@ -549,7 +539,6 @@
     ],
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "covers": [
      "anim.idEventDef.anim_argument"
     ],
@@ -705,7 +694,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundWeapon', shader)"
@@ -718,18 +707,18 @@
    "name": "ae_sound",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_sound",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "on.event('ae_sound', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_sound', shader)"
    }
   },
   {
@@ -747,7 +736,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_pitchedSound', shader, pitchAdj)"
@@ -768,7 +757,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundVoice', shader)"
@@ -789,7 +778,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundVoice2', shader)"
@@ -810,7 +799,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundBody', shader)"
@@ -831,7 +820,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundBody2', shader)"
@@ -852,7 +841,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundBody3', shader)"
@@ -873,7 +862,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "e:run_event('ae_soundItem', shader)"
@@ -907,18 +896,18 @@
    "name": "ae_startFX",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_startFX",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_startFX', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_startFX', condition)"
    }
   },
   {
@@ -928,18 +917,18 @@
    "name": "ae_stopFX",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_stopFX",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_stopFX', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_stopFX', condition)"
    }
   },
   {
@@ -957,7 +946,7 @@
      "call": "none",
      "observe": true,
      "cancel": false,
-     "realm": "server",
+     "realm": "client",
      "teardown": "hooks"
     },
     "example": "on.event('ae_startDOF', 'my_key', function(e, args) end)"
@@ -978,7 +967,7 @@
      "call": "none",
      "observe": true,
      "cancel": false,
-     "realm": "server",
+     "realm": "client",
      "teardown": "hooks"
     },
     "example": "on.event('ae_endDOF', 'my_key', function(e, args) end)"
@@ -999,7 +988,7 @@
      "call": "none",
      "observe": true,
      "cancel": false,
-     "realm": "server",
+     "realm": "client",
      "teardown": "hooks"
     },
     "example": "on.event('ae_startBlur', 'my_key', function(e, args) end)"
@@ -1020,7 +1009,7 @@
      "call": "none",
      "observe": true,
      "cancel": false,
-     "realm": "server",
+     "realm": "client",
      "teardown": "hooks"
     },
     "example": "on.event('ae_endBlur', 'my_key', function(e, args) end)"
@@ -1411,18 +1400,18 @@
    "name": "ae_damagePlayer",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_damagePlayer",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_damagePlayer', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_damagePlayer', damage, playerNumber, percentLifeLeft)"
    }
   },
   {
@@ -1432,18 +1421,18 @@
    "name": "ae_radiusDamage",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_radiusDamage",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_radiusDamage', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_radiusDamage', damageDecl, tagName)"
    }
   },
   {
@@ -1474,18 +1463,18 @@
    "name": "ae_notify",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_notify",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_notify', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_notify', notifyMsg)"
    }
   },
   {
@@ -1579,18 +1568,18 @@
    "name": "ae_aFBeginSync",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_aFBeginSync",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_aFBeginSync', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_aFBeginSync')"
    }
   },
   {
@@ -1642,18 +1631,18 @@
    "name": "ae_clothBlendOutPhysicsInfluences",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_clothBlendOutPhysicsInfluences",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_clothBlendOutPhysicsInfluences', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_clothBlendOutPhysicsInfluences', blendTimeSec)"
    }
   },
   {
@@ -1663,18 +1652,18 @@
    "name": "ae_clothBlendInPhysicsInfluences",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_clothBlendInPhysicsInfluences",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_clothBlendInPhysicsInfluences', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_clothBlendInPhysicsInfluences', blendTimeSec)"
    }
   },
   {
@@ -2209,18 +2198,18 @@
    "name": "ae_snapEvent",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_snapEvent",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_snapEvent', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_snapEvent', eventName)"
    }
   },
   {
@@ -2293,18 +2282,18 @@
    "name": "ae_showEntity",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_showEntity",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_showEntity', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_showEntity')"
    }
   },
   {
@@ -2314,18 +2303,18 @@
    "name": "ae_hideEntity",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_hideEntity",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_hideEntity', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_hideEntity')"
    }
   },
   {
@@ -2335,18 +2324,18 @@
    "name": "ae_voiceOver",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_voiceOver",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_voiceOver', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_voiceOver', vo)"
    }
   },
   {
@@ -2566,18 +2555,18 @@
    "name": "ae_syncStartWindow",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_syncStartWindow",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_syncStartWindow', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_syncStartWindow', inputWindow, inputType, inputMode, targetRate)"
    }
   },
   {
@@ -2671,18 +2660,18 @@
    "name": "ae_syncForceStateOnLose",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_syncForceStateOnLose",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_syncForceStateOnLose', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_syncForceStateOnLose', inputWindow)"
    }
   },
   {
@@ -2692,18 +2681,18 @@
    "name": "ae_syncForceStateOnDamage",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_syncForceStateOnDamage",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_syncForceStateOnDamage', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_syncForceStateOnDamage', inputWindow, damageThreshold)"
    }
   },
   {
@@ -2713,18 +2702,18 @@
    "name": "ae_syncForceStateOnDeath",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_syncForceStateOnDeath",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_syncForceStateOnDeath', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_syncForceStateOnDeath', inputWindow)"
    }
   },
   {
@@ -2734,18 +2723,18 @@
    "name": "ae_syncWindowHealthSpec",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_syncWindowHealthSpec",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_syncWindowHealthSpec', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_syncWindowHealthSpec', inputWindow, op, health)"
    }
   },
   {
@@ -3091,18 +3080,18 @@
    "name": "ae_consumeNonGuiInput",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_consumeNonGuiInput",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_consumeNonGuiInput', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_consumeNonGuiInput', inputValid)"
    }
   },
   {
@@ -3154,18 +3143,18 @@
    "name": "ae_cameraTimeScale",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_cameraTimeScale",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
      "teardown": "time"
     },
-    "example": "e:run_event('ae_cameraTimeScale', scale)"
+    "example": "on.event('ae_cameraTimeScale', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -3217,18 +3206,18 @@
    "name": "ae_cameraWaitForKeypress",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cameraWaitForKeypress",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cameraWaitForKeypress', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cameraWaitForKeypress')"
    }
   },
   {
@@ -3406,18 +3395,18 @@
    "name": "ae_cameraPause",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cameraPause",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cameraPause', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cameraPause')"
    }
   },
   {
@@ -3428,17 +3417,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsSuppressAllAdditiveAnims",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsSuppressAllAdditiveAnims', enable)"
+    "example": "hands:run_event('ae_handsSuppressAllAdditiveAnims', enable)"
    }
   },
   {
@@ -3448,18 +3437,18 @@
    "name": "ae_handsStartJointMeleeTrace",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_handsStartJointMeleeTrace",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsStartJointMeleeTrace', slotName, jointName)"
+    "example": "on.event('ae_handsStartJointMeleeTrace', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -3469,18 +3458,18 @@
    "name": "ae_handsStartMeleeTraceSlash",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_handsStartMeleeTraceSlash",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsStartMeleeTraceSlash', slotName, tagName)"
+    "example": "on.event('ae_handsStartMeleeTraceSlash', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -3490,18 +3479,18 @@
    "name": "ae_handsStartMeleeTraceTag",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_handsStartMeleeTraceTag",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsStartMeleeTraceTag', slotName, tagName)"
+    "example": "on.event('ae_handsStartMeleeTraceTag', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -3512,7 +3501,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsEndMeleeTrace",
     "policy": {
@@ -3522,7 +3511,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsEndMeleeTrace')"
+    "example": "hands:run_event('ae_handsEndMeleeTrace')"
    }
   },
   {
@@ -3533,7 +3522,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_startMeleeLunge",
     "policy": {
@@ -3543,7 +3532,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_startMeleeLunge')"
+    "example": "hands:run_event('ae_startMeleeLunge')"
    }
   },
   {
@@ -3554,7 +3543,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_stopMeleeLunge",
     "policy": {
@@ -3564,7 +3553,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_stopMeleeLunge')"
+    "example": "hands:run_event('ae_stopMeleeLunge')"
    }
   },
   {
@@ -3575,7 +3564,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_testGloryKill",
     "policy": {
@@ -3585,7 +3574,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_testGloryKill')"
+    "example": "hands:run_event('ae_testGloryKill')"
    }
   },
   {
@@ -3596,17 +3585,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_startAdvancedScreenShake",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_startAdvancedScreenShake', shakeDecl)"
+    "example": "hands:run_event('ae_startAdvancedScreenShake', shakeDecl)"
    }
   },
   {
@@ -3617,17 +3606,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_startScreenShake",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_startScreenShake', shakeDecl)"
+    "example": "hands:run_event('ae_startScreenShake', shakeDecl)"
    }
   },
   {
@@ -3638,7 +3627,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_fireWeaponRight",
     "policy": {
@@ -3648,7 +3637,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_fireWeaponRight')"
+    "example": "hands:run_event('ae_fireWeaponRight')"
    }
   },
   {
@@ -3659,7 +3648,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_dryfireWeaponRight",
     "policy": {
@@ -3669,7 +3658,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_dryfireWeaponRight')"
+    "example": "hands:run_event('ae_dryfireWeaponRight')"
    }
   },
   {
@@ -3680,7 +3669,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_fireWeaponRightPrimaryOnly",
     "policy": {
@@ -3690,7 +3679,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_fireWeaponRightPrimaryOnly')"
+    "example": "hands:run_event('ae_fireWeaponRightPrimaryOnly')"
    }
   },
   {
@@ -3701,7 +3690,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_fireWeaponRightSecondaryOnly",
     "policy": {
@@ -3711,7 +3700,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_fireWeaponRightSecondaryOnly')"
+    "example": "hands:run_event('ae_fireWeaponRightSecondaryOnly')"
    }
   },
   {
@@ -3722,7 +3711,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_fireWeaponRightForceSecondary",
     "policy": {
@@ -3732,7 +3721,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_fireWeaponRightForceSecondary')"
+    "example": "hands:run_event('ae_fireWeaponRightForceSecondary')"
    }
   },
   {
@@ -3743,7 +3732,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_releaseWeaponTrigger",
     "policy": {
@@ -3753,7 +3742,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_releaseWeaponTrigger')"
+    "example": "hands:run_event('ae_releaseWeaponTrigger')"
    }
   },
   {
@@ -3764,7 +3753,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_fireWeaponRightBurstShot",
     "policy": {
@@ -3774,7 +3763,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_fireWeaponRightBurstShot')"
+    "example": "hands:run_event('ae_fireWeaponRightBurstShot')"
    }
   },
   {
@@ -3785,7 +3774,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_reloadWeaponRightSavedAmmo",
     "policy": {
@@ -3795,7 +3784,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_reloadWeaponRightSavedAmmo')"
+    "example": "hands:run_event('ae_reloadWeaponRightSavedAmmo')"
    }
   },
   {
@@ -3806,7 +3795,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_reloadWeaponRight",
     "policy": {
@@ -3816,7 +3805,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_reloadWeaponRight')"
+    "example": "hands:run_event('ae_reloadWeaponRight')"
    }
   },
   {
@@ -3827,7 +3816,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_reloadWeaponRightForce",
     "policy": {
@@ -3837,7 +3826,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_reloadWeaponRightForce')"
+    "example": "hands:run_event('ae_reloadWeaponRightForce')"
    }
   },
   {
@@ -3848,7 +3837,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_reloadWeaponFullAmmoRight",
     "policy": {
@@ -3858,7 +3847,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_reloadWeaponFullAmmoRight')"
+    "example": "hands:run_event('ae_reloadWeaponFullAmmoRight')"
    }
   },
   {
@@ -3869,7 +3858,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsEquipInventoryItem",
     "policy": {
@@ -3879,7 +3868,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsEquipInventoryItem', item)"
+    "example": "hands:run_event('ae_handsEquipInventoryItem', item)"
    }
   },
   {
@@ -3890,7 +3879,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsUnequipInventoryItem",
     "policy": {
@@ -3900,7 +3889,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsUnequipInventoryItem', item)"
+    "example": "hands:run_event('ae_handsUnequipInventoryItem', item)"
    }
   },
   {
@@ -3911,7 +3900,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsUnequipInventoryItemInSlot",
     "policy": {
@@ -3921,7 +3910,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsUnequipInventoryItemInSlot', slotName)"
+    "example": "hands:run_event('ae_handsUnequipInventoryItemInSlot', slotName)"
    }
   },
   {
@@ -3932,7 +3921,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_attachTempInventoryItem",
     "policy": {
@@ -3942,7 +3931,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_attachTempInventoryItem', slotName, inventoryItem)"
+    "example": "hands:run_event('ae_attachTempInventoryItem', slotName, inventoryItem)"
    }
   },
   {
@@ -3953,7 +3942,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_detachTempInventoryItem",
     "policy": {
@@ -3963,7 +3952,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_detachTempInventoryItem', slotName)"
+    "example": "hands:run_event('ae_detachTempInventoryItem', slotName)"
    }
   },
   {
@@ -3973,18 +3962,18 @@
    "name": "ae_startThrowItem",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_startThrowItem",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_startThrowItem', slotName)"
+    "example": "on.event('ae_startThrowItem', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -3994,18 +3983,18 @@
    "name": "ae_attachThrowItem",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_attachThrowItem",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_attachThrowItem', slotName)"
+    "example": "on.event('ae_attachThrowItem', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4013,21 +4002,8 @@
    "kind": "event",
    "owner": "idHands",
    "name": "ae_throwItem",
-   "disposition": "generic",
-   "route": {
-    "mechanism": "event_call",
-    "exists": true,
-    "table": "events",
-    "key": "ae_throwItem",
-    "policy": {
-     "call": "both",
-     "observe": true,
-     "cancel": true,
-     "realm": "server",
-     "teardown": "entity"
-    },
-    "example": "e:run_event('ae_throwItem')"
-   }
+   "disposition": "exclude",
+   "reason": "Its only handler, idHands' (VK 0x140d590b0 / GL 0x140d587b0), prints 'AnimEvent_ThrowItem is not currently implemented.' and returns: nothing to run or observe (the weapon lane's reading, confirmed on both renderers)."
   },
   {
    "id": "anim.idHands.ae_throwWeapon",
@@ -4037,7 +4013,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_throwWeapon",
     "policy": {
@@ -4047,7 +4023,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_throwWeapon')"
+    "example": "hands:run_event('ae_throwWeapon')"
    }
   },
   {
@@ -4057,18 +4033,18 @@
    "name": "ae_throwThrowItem",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_throwThrowItem",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_throwThrowItem', slotName)"
+    "example": "on.event('ae_throwThrowItem', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4078,18 +4054,18 @@
    "name": "ae_endThrowItem",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_endThrowItem",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_endThrowItem')"
+    "example": "on.event('ae_endThrowItem', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4100,7 +4076,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_useQueuedEquipmentItem",
     "policy": {
@@ -4110,7 +4086,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_useQueuedEquipmentItem')"
+    "example": "hands:run_event('ae_useQueuedEquipmentItem')"
    }
   },
   {
@@ -4120,18 +4096,18 @@
    "name": "ae_dropItem",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_dropItem",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_dropItem', slotName)"
+    "example": "on.event('ae_dropItem', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4142,17 +4118,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_hideHandsInstantly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_hideHandsInstantly')"
+    "example": "hands:run_event('ae_hideHandsInstantly')"
    }
   },
   {
@@ -4163,17 +4139,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_hideMeshForSlot",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_hideMeshForSlot', slotName, meshName)"
+    "example": "hands:run_event('ae_hideMeshForSlot', slotName, meshName)"
    }
   },
   {
@@ -4184,17 +4160,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_showMeshForSlot",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_showMeshForSlot', slotName, meshName)"
+    "example": "hands:run_event('ae_showMeshForSlot', slotName, meshName)"
    }
   },
   {
@@ -4205,7 +4181,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_clearItem",
     "policy": {
@@ -4215,7 +4191,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_clearItem', slotName)"
+    "example": "hands:run_event('ae_clearItem', slotName)"
    }
   },
   {
@@ -4226,17 +4202,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_setUpdateItemPosition",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_setUpdateItemPosition', slotName, shouldPositionUpdate)"
+    "example": "hands:run_event('ae_setUpdateItemPosition', slotName, shouldPositionUpdate)"
    }
   },
   {
@@ -4247,7 +4223,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_flagPlanted",
     "policy": {
@@ -4257,7 +4233,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_flagPlanted', slotName)"
+    "example": "hands:run_event('ae_flagPlanted', slotName)"
    }
   },
   {
@@ -4268,7 +4244,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_zoomIn",
     "policy": {
@@ -4278,7 +4254,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_zoomIn')"
+    "example": "hands:run_event('ae_zoomIn')"
    }
   },
   {
@@ -4289,7 +4265,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_zoomOut",
     "policy": {
@@ -4299,7 +4275,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_zoomOut')"
+    "example": "hands:run_event('ae_zoomOut')"
    }
   },
   {
@@ -4310,7 +4286,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_zoomInhibitOn",
     "policy": {
@@ -4320,7 +4296,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_zoomInhibitOn')"
+    "example": "hands:run_event('ae_zoomInhibitOn')"
    }
   },
   {
@@ -4331,7 +4307,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_zoomInhibitOff",
     "policy": {
@@ -4341,7 +4317,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_zoomInhibitOff')"
+    "example": "hands:run_event('ae_zoomInhibitOff')"
    }
   },
   {
@@ -4352,7 +4328,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_hideInhibitOn",
     "policy": {
@@ -4362,7 +4338,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_hideInhibitOn')"
+    "example": "hands:run_event('ae_hideInhibitOn')"
    }
   },
   {
@@ -4373,7 +4349,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_hideInhibitOff",
     "policy": {
@@ -4383,7 +4359,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_hideInhibitOff')"
+    "example": "hands:run_event('ae_hideInhibitOff')"
    }
   },
   {
@@ -4393,18 +4369,18 @@
    "name": "ae_interruptTransitionForMelee",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_interruptTransitionForMelee",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_interruptTransitionForMelee')"
+    "example": "on.event('ae_interruptTransitionForMelee', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4415,7 +4391,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_setInterruptible",
     "policy": {
@@ -4425,7 +4401,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_setInterruptible', val)"
+    "example": "hands:run_event('ae_setInterruptible', val)"
    }
   },
   {
@@ -4436,7 +4412,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_setNewModUsable",
     "policy": {
@@ -4446,7 +4422,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_setNewModUsable', val)"
+    "example": "hands:run_event('ae_setNewModUsable', val)"
    }
   },
   {
@@ -4457,7 +4433,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_meleeNextStageWindowOpen",
     "policy": {
@@ -4467,7 +4443,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_meleeNextStageWindowOpen')"
+    "example": "hands:run_event('ae_meleeNextStageWindowOpen')"
    }
   },
   {
@@ -4478,7 +4454,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_meleeNextStageWindowClose",
     "policy": {
@@ -4488,7 +4464,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_meleeNextStageWindowClose')"
+    "example": "hands:run_event('ae_meleeNextStageWindowClose')"
    }
   },
   {
@@ -4499,7 +4475,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_equipWeapon",
     "policy": {
@@ -4509,7 +4485,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_equipWeapon', weaponDecl)"
+    "example": "hands:run_event('ae_equipWeapon', weaponDecl)"
    }
   },
   {
@@ -4520,7 +4496,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_unequipWeapon",
     "policy": {
@@ -4530,7 +4506,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_unequipWeapon', weaponDecl)"
+    "example": "hands:run_event('ae_unequipWeapon', weaponDecl)"
    }
   },
   {
@@ -4541,17 +4517,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponGUIShow",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponGUIShow', show)"
+    "example": "hands:run_event('ae_weaponGUIShow', show)"
    }
   },
   {
@@ -4562,7 +4538,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_equipDefaultMeleeWeapon",
     "policy": {
@@ -4572,7 +4548,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_equipDefaultMeleeWeapon')"
+    "example": "hands:run_event('ae_equipDefaultMeleeWeapon')"
    }
   },
   {
@@ -4583,7 +4559,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_unequipDefaultMeleeWeapon",
     "policy": {
@@ -4593,7 +4569,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_unequipDefaultMeleeWeapon')"
+    "example": "hands:run_event('ae_unequipDefaultMeleeWeapon')"
    }
   },
   {
@@ -4604,7 +4580,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_equipNextWeaponRight",
     "policy": {
@@ -4614,7 +4590,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_equipNextWeaponRight')"
+    "example": "hands:run_event('ae_equipNextWeaponRight')"
    }
   },
   {
@@ -4625,7 +4601,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_equipNextWeaponLeft",
     "policy": {
@@ -4635,7 +4611,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_equipNextWeaponLeft')"
+    "example": "hands:run_event('ae_equipNextWeaponLeft')"
    }
   },
   {
@@ -4646,17 +4622,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_hideHandsItem",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_hideHandsItem')"
+    "example": "hands:run_event('ae_hideHandsItem')"
    }
   },
   {
@@ -4674,7 +4650,7 @@
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "camera"
     },
     "example": "e:run_event('ae_startCameraShake', declViewShake)"
@@ -4729,18 +4705,18 @@
    "name": "ae_startSlowMotion",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_startSlowMotion",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
      "teardown": "time"
     },
-    "example": "e:run_event('ae_startSlowMotion', easeInSecs, easeOutSecs, timeScale)"
+    "example": "on.event('ae_startSlowMotion', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4750,18 +4726,18 @@
    "name": "ae_stopSlowMotion",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_call",
+    "mechanism": "event_hook",
     "exists": true,
     "table": "events",
     "key": "ae_stopSlowMotion",
     "policy": {
-     "call": "both",
+     "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
      "teardown": "time"
     },
-    "example": "e:run_event('ae_stopSlowMotion')"
+    "example": "on.event('ae_stopSlowMotion', 'my_key', function(e, args) end)"
    }
   },
   {
@@ -4771,18 +4747,18 @@
    "name": "ae_rightFoot",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_rightFoot",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_rightFoot', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_rightFoot')"
    }
   },
   {
@@ -4792,18 +4768,18 @@
    "name": "ae_leftFoot",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_leftFoot",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_leftFoot', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_leftFoot')"
    }
   },
   {
@@ -4835,17 +4811,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_sprintTransitionPlaying",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_sprintTransitionPlaying', playing)"
+    "example": "hands:run_event('ae_sprintTransitionPlaying', playing)"
    }
   },
   {
@@ -4856,17 +4832,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_forceLandingEffect",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_forceLandingEffect')"
+    "example": "hands:run_event('ae_forceLandingEffect')"
    }
   },
   {
@@ -4898,17 +4874,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_startTeamFXAtOwnerPos",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_startTeamFXAtOwnerPos', fxDecl)"
+    "example": "hands:run_event('ae_startTeamFXAtOwnerPos', fxDecl)"
    }
   },
   {
@@ -4919,17 +4895,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShell",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShell')"
+    "example": "hands:run_event('ae_ejectShell')"
    }
   },
   {
@@ -4940,17 +4916,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShell2",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShell2')"
+    "example": "hands:run_event('ae_ejectShell2')"
    }
   },
   {
@@ -4961,17 +4937,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellLeft",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellLeft')"
+    "example": "hands:run_event('ae_ejectShellLeft')"
    }
   },
   {
@@ -4982,17 +4958,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellRight",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellRight')"
+    "example": "hands:run_event('ae_ejectShellRight')"
    }
   },
   {
@@ -5003,17 +4979,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellPrimaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellPrimaryOnly')"
+    "example": "hands:run_event('ae_ejectShellPrimaryOnly')"
    }
   },
   {
@@ -5024,17 +5000,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellLeftPrimaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellLeftPrimaryOnly')"
+    "example": "hands:run_event('ae_ejectShellLeftPrimaryOnly')"
    }
   },
   {
@@ -5045,17 +5021,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellRightPrimaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellRightPrimaryOnly')"
+    "example": "hands:run_event('ae_ejectShellRightPrimaryOnly')"
    }
   },
   {
@@ -5066,17 +5042,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellSecondaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellSecondaryOnly')"
+    "example": "hands:run_event('ae_ejectShellSecondaryOnly')"
    }
   },
   {
@@ -5087,17 +5063,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellLeftSecondaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellLeftSecondaryOnly')"
+    "example": "hands:run_event('ae_ejectShellLeftSecondaryOnly')"
    }
   },
   {
@@ -5108,17 +5084,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_ejectShellRightSecondaryOnly",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_ejectShellRightSecondaryOnly')"
+    "example": "hands:run_event('ae_ejectShellRightSecondaryOnly')"
    }
   },
   {
@@ -5129,17 +5105,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponClearCollapsibleJoints",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponClearCollapsibleJoints')"
+    "example": "hands:run_event('ae_weaponClearCollapsibleJoints')"
    }
   },
   {
@@ -5150,17 +5126,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponAnimUpdateAmmo",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponAnimUpdateAmmo')"
+    "example": "hands:run_event('ae_weaponAnimUpdateAmmo')"
    }
   },
   {
@@ -5171,17 +5147,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponAnimFireAmmo",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponAnimFireAmmo')"
+    "example": "hands:run_event('ae_weaponAnimFireAmmo')"
    }
   },
   {
@@ -5192,17 +5168,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponAnimReloadAmmo",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponAnimReloadAmmo')"
+    "example": "hands:run_event('ae_weaponAnimReloadAmmo')"
    }
   },
   {
@@ -5213,17 +5189,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponAnimResetAmmo",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponAnimResetAmmo')"
+    "example": "hands:run_event('ae_weaponAnimResetAmmo')"
    }
   },
   {
@@ -5234,7 +5210,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponRequiresReload",
     "policy": {
@@ -5244,7 +5220,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponRequiresReload', flag)"
+    "example": "hands:run_event('ae_weaponRequiresReload', flag)"
    }
   },
   {
@@ -5255,7 +5231,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponThrowIgnoresIsReloading",
     "policy": {
@@ -5265,7 +5241,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponThrowIgnoresIsReloading')"
+    "example": "hands:run_event('ae_weaponThrowIgnoresIsReloading')"
    }
   },
   {
@@ -5276,7 +5252,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_weaponSwitchOnEmpty",
     "policy": {
@@ -5286,7 +5262,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_weaponSwitchOnEmpty', shader)"
+    "example": "hands:run_event('ae_weaponSwitchOnEmpty', shader)"
    }
   },
   {
@@ -5318,7 +5294,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_chainsawPullCord",
     "policy": {
@@ -5328,7 +5304,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_chainsawPullCord')"
+    "example": "hands:run_event('ae_chainsawPullCord')"
    }
   },
   {
@@ -5339,17 +5315,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_changeHandsFOVScale",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_changeHandsFOVScale', fovScaleToChangeTo)"
+    "example": "hands:run_event('ae_changeHandsFOVScale', fovScaleToChangeTo)"
    }
   },
   {
@@ -5360,17 +5336,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_resetHandsFOVScale",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_resetHandsFOVScale')"
+    "example": "hands:run_event('ae_resetHandsFOVScale')"
    }
   },
   {
@@ -5381,7 +5357,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_forceInhibitControl",
     "policy": {
@@ -5391,7 +5367,7 @@
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_forceInhibitControl', val)"
+    "example": "hands:run_event('ae_forceInhibitControl', val)"
    }
   },
   {
@@ -5422,18 +5398,18 @@
    "name": "ae_setControllerRumble",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_setControllerRumble",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "on.event('ae_setControllerRumble', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_setControllerRumble', declRumble)"
    }
   },
   {
@@ -5444,17 +5420,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_setHandsDepthHack",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_setHandsDepthHack', val)"
+    "example": "hands:run_event('ae_setHandsDepthHack', val)"
    }
   },
   {
@@ -5465,17 +5441,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_resetHandsDepthHack",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_resetHandsDepthHack')"
+    "example": "hands:run_event('ae_resetHandsDepthHack')"
    }
   },
   {
@@ -5486,17 +5462,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_handsWeaponFireFinished",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_handsWeaponFireFinished')"
+    "example": "hands:run_event('ae_handsWeaponFireFinished')"
    }
   },
   {
@@ -5507,17 +5483,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_virtualGui_PointSelect",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_virtualGui_PointSelect')"
+    "example": "hands:run_event('ae_virtualGui_PointSelect')"
    }
   },
   {
@@ -5528,17 +5504,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_virtualGui_Back",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_virtualGui_Back')"
+    "example": "hands:run_event('ae_virtualGui_Back')"
    }
   },
   {
@@ -5632,18 +5608,18 @@
    "name": "ae_remove",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_remove",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_remove', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_remove')"
    }
   },
   {
@@ -5884,18 +5860,18 @@
    "name": "ae_hideAttachment",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_hideAttachment",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_hideAttachment', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_hideAttachment', slotName)"
    }
   },
   {
@@ -5905,18 +5881,18 @@
    "name": "ae_showAttachment",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_showAttachment",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_showAttachment', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_showAttachment', slotName)"
    }
   },
   {
@@ -6038,7 +6014,7 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
      "teardown": "entity"
     },
@@ -6269,9 +6245,9 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "time"
     },
     "example": "on.event('ae_releasePlayerFromSync', 'my_key', function(e, args) end)"
    }
@@ -6976,18 +6952,18 @@
    "name": "ae_kill",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_kill",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_kill', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_kill', damageType)"
    }
   },
   {
@@ -7585,18 +7561,18 @@
    "name": "ae_hide",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_hide",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_hide', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_hide', milliseconds)"
    }
   },
   {
@@ -7655,9 +7631,9 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "hooks"
     },
     "example": "on.event('ae_fKPoseFrame', 'my_key', function(e, args) end)"
    }
@@ -7676,9 +7652,9 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "hooks"
     },
     "example": "on.event('ae_fKPoseFrame_Explicit', 'my_key', function(e, args) end)"
    }
@@ -7921,18 +7897,18 @@
    "name": "ae_selectTrajectory",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_selectTrajectory",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_selectTrajectory', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_selectTrajectory', condition)"
    }
   },
   {
@@ -8005,18 +7981,18 @@
    "name": "ae_launchItemFromWeapon",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_launchItemFromWeapon",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_launchItemFromWeapon', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_launchItemFromWeapon', jointName, tagName)"
    }
   },
   {
@@ -8089,18 +8065,18 @@
    "name": "ae_throwGrenade",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_throwGrenade",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_throwGrenade', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_throwGrenade', jointName)"
    }
   },
   {
@@ -8173,18 +8149,18 @@
    "name": "ae_enableAutoFocus",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_enableAutoFocus",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_enableAutoFocus', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_enableAutoFocus')"
    }
   },
   {
@@ -8194,18 +8170,18 @@
    "name": "ae_disableAutoFocus",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_disableAutoFocus",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_disableAutoFocus', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_disableAutoFocus')"
    }
   },
   {
@@ -8551,18 +8527,18 @@
    "name": "ae_enableWorldCollision",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_enableWorldCollision",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_enableWorldCollision', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_enableWorldCollision')"
    }
   },
   {
@@ -8572,18 +8548,18 @@
    "name": "ae_disableWorldCollision",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_disableWorldCollision",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_disableWorldCollision', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_disableWorldCollision')"
    }
   },
   {
@@ -8740,18 +8716,18 @@
    "name": "ae_disableExtendedClipModel",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_disableExtendedClipModel",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_disableExtendedClipModel', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_disableExtendedClipModel')"
    }
   },
   {
@@ -8950,18 +8926,18 @@
    "name": "ae_endSphereModelTrace",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_endSphereModelTrace",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_endSphereModelTrace', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_endSphereModelTrace')"
    }
   },
   {
@@ -9097,18 +9073,18 @@
    "name": "ae_startJetPackFX",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_startJetPackFX",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_startJetPackFX', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_startJetPackFX')"
    }
   },
   {
@@ -9538,18 +9514,18 @@
    "name": "ae_setFullDeltaGravityMovementMode",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_setFullDeltaGravityMovementMode",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_setFullDeltaGravityMovementMode', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_setFullDeltaGravityMovementMode')"
    }
   },
   {
@@ -9643,18 +9619,18 @@
    "name": "ae_setArmor",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_setArmor",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_setArmor', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_setArmor', damageGroupName, armor)"
    }
   },
   {
@@ -9727,18 +9703,18 @@
    "name": "ae_setHealth",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_setHealth",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_setHealth', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_setHealth', val)"
    }
   },
   {
@@ -9748,18 +9724,18 @@
    "name": "ae_healHealth",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_healHealth",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_healHealth', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_healHealth', val)"
    }
   },
   {
@@ -9769,18 +9745,18 @@
    "name": "ae_damageHealth",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_damageHealth",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_damageHealth', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_damageHealth', val)"
    }
   },
   {
@@ -10252,18 +10228,18 @@
    "name": "ae_breakFreeOfHost",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_breakFreeOfHost",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_breakFreeOfHost', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_breakFreeOfHost')"
    }
   },
   {
@@ -10301,9 +10277,9 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "hooks"
     },
     "example": "on.event('ae_phaseMarker', 'my_key', function(e, args) end)"
    }
@@ -10357,18 +10333,18 @@
    "name": "ae_openCachedGateway",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_openCachedGateway",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_openCachedGateway', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_openCachedGateway', jointName)"
    }
   },
   {
@@ -10651,18 +10627,18 @@
    "name": "ae_fSM_SetParentCanInterrupt",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_fSM_SetParentCanInterrupt",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_fSM_SetParentCanInterrupt', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_fSM_SetParentCanInterrupt', parentCanInterrupt)"
    }
   },
   {
@@ -10672,18 +10648,18 @@
    "name": "ae_makeAttackCheck",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_makeAttackCheck",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_makeAttackCheck', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_makeAttackCheck')"
    }
   },
   {
@@ -10693,18 +10669,18 @@
    "name": "ae_clearAttackCheck",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_clearAttackCheck",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_clearAttackCheck', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_clearAttackCheck')"
    }
   },
   {
@@ -10735,18 +10711,18 @@
    "name": "ae_setAllowCancelAttack",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_setAllowCancelAttack",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_setAllowCancelAttack', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_setAllowCancelAttack', allowCancelAttack)"
    }
   },
   {
@@ -10756,18 +10732,18 @@
    "name": "ae_recoverFromStagger",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_recoverFromStagger",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_recoverFromStagger', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_recoverFromStagger')"
    }
   },
   {
@@ -10798,18 +10774,18 @@
    "name": "ae_startRetaliationChecks",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_startRetaliationChecks",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_startRetaliationChecks', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_startRetaliationChecks')"
    }
   },
   {
@@ -10882,18 +10858,18 @@
    "name": "ae_aerialUnitStartDropping",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_aerialUnitStartDropping",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_aerialUnitStartDropping', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_aerialUnitStartDropping')"
    }
   },
   {
@@ -11050,18 +11026,18 @@
    "name": "ae_cyberdemonPoundWaveTelegraph",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cyberdemonPoundWaveTelegraph",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cyberdemonPoundWaveTelegraph', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cyberdemonPoundWaveTelegraph')"
    }
   },
   {
@@ -11071,18 +11047,18 @@
    "name": "ae_cyberdemonPoundWaveRelease",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cyberdemonPoundWaveRelease",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cyberdemonPoundWaveRelease', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cyberdemonPoundWaveRelease')"
    }
   },
   {
@@ -11302,18 +11278,18 @@
    "name": "ae_cyberdemonTauntComplete",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cyberdemonTauntComplete",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cyberdemonTauntComplete', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cyberdemonTauntComplete')"
    }
   },
   {
@@ -11680,18 +11656,18 @@
    "name": "ae_sMM_CompletedMeleeEvent",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_sMM_CompletedMeleeEvent",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_sMM_CompletedMeleeEvent', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_sMM_CompletedMeleeEvent', meleeType)"
    }
   },
   {
@@ -11848,18 +11824,18 @@
    "name": "ae_sMM_StopSideLasers",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_sMM_StopSideLasers",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_sMM_StopSideLasers', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_sMM_StopSideLasers')"
    }
   },
   {
@@ -12037,18 +12013,18 @@
    "name": "ae_oliviasGuardsDangerZoneHit",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_oliviasGuardsDangerZoneHit",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_oliviasGuardsDangerZoneHit', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_oliviasGuardsDangerZoneHit')"
    }
   },
   {
@@ -12401,7 +12377,7 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
      "teardown": "hud"
     },
@@ -12415,18 +12391,18 @@
    "name": "ae_boss_ExitGloryKillState",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_boss_ExitGloryKillState",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_boss_ExitGloryKillState', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_boss_ExitGloryKillState')"
    }
   },
   {
@@ -12457,18 +12433,18 @@
    "name": "ae_waveBlastTelegraph",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_waveBlastTelegraph",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_waveBlastTelegraph', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_waveBlastTelegraph', waveType, heightOffset, tagName)"
    }
   },
   {
@@ -12478,18 +12454,18 @@
    "name": "ae_sphereBlastTelegraph",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_sphereBlastTelegraph",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_sphereBlastTelegraph', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_sphereBlastTelegraph', sphereName, heightOffset, tagName)"
    }
   },
   {
@@ -12499,18 +12475,18 @@
    "name": "ae_waveBlast",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_waveBlast",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_waveBlast', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_waveBlast')"
    }
   },
   {
@@ -13087,18 +13063,18 @@
    "name": "ae_continueTraversalChain",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_continueTraversalChain",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_continueTraversalChain', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_continueTraversalChain', blendFrames)"
    }
   },
   {
@@ -13150,18 +13126,18 @@
    "name": "ae_scaleEntity",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_scaleEntity",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_scaleEntity', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_scaleEntity', entityKey, minScale, maxScale)"
    }
   },
   {
@@ -13171,18 +13147,18 @@
    "name": "ae_startLaserSweep",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_startLaserSweep",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_startLaserSweep', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_startLaserSweep', sweepName)"
    }
   },
   {
@@ -13388,9 +13364,9 @@
     "policy": {
      "call": "none",
      "observe": true,
-     "cancel": true,
+     "cancel": false,
      "realm": "server",
-     "teardown": "entity"
+     "teardown": "hooks"
     },
     "example": "on.event('ae_genericFraction', 'my_key', function(e, args) end)"
    }
@@ -13633,18 +13609,18 @@
    "name": "ae_handleFSMTranscode",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_handleFSMTranscode",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_handleFSMTranscode', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_handleFSMTranscode', transcode)"
    }
   },
   {
@@ -13739,17 +13715,17 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": true,
+    "exists": false,
     "table": "events",
     "key": "ae_bringUpComplete",
     "policy": {
      "call": "both",
      "observe": true,
      "cancel": true,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
-    "example": "e:run_event('ae_bringUpComplete')"
+    "example": "hands:run_event('ae_bringUpComplete')"
    }
   },
   {
@@ -13759,18 +13735,18 @@
    "name": "ae_multiplayerStartMeleeTrace",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_multiplayerStartMeleeTrace",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_multiplayerStartMeleeTrace', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_multiplayerStartMeleeTrace', tagName, damageDecl)"
    }
   },
   {
@@ -14011,18 +13987,18 @@
    "name": "ae_exitDemonPlayerState",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_exitDemonPlayerState",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_exitDemonPlayerState', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_exitDemonPlayerState', stateId)"
    }
   },
   {
@@ -14032,18 +14008,18 @@
    "name": "ae_sendGroundPoundSpikes",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_sendGroundPoundSpikes",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_sendGroundPoundSpikes', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_sendGroundPoundSpikes', tagName, arcRadius, arcAngle, inAir)"
    }
   },
   {
@@ -14074,18 +14050,18 @@
    "name": "ae_detonate",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_detonate",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_detonate', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_detonate')"
    }
   },
   {
@@ -14095,18 +14071,18 @@
    "name": "ae_cacodemonFire",
    "disposition": "generic",
    "route": {
-    "mechanism": "event_hook",
+    "mechanism": "event_call",
     "exists": true,
     "table": "events",
     "key": "ae_cacodemonFire",
     "policy": {
-     "call": "none",
+     "call": "both",
      "observe": true,
      "cancel": true,
      "realm": "server",
      "teardown": "entity"
     },
-    "example": "on.event('ae_cacodemonFire', 'my_key', function(e, args) end)"
+    "example": "e:run_event('ae_cacodemonFire', mainFire)"
    }
   },
   {
@@ -15148,6 +15124,13 @@
      "walkIK.inherit"
     ]
    }
+  },
+  {
+   "id": "anim.body.ragdoll",
+   "kind": "system",
+   "owner": "body",
+   "name": "l_ragdoll_gravity",
+   "disposition": "wrapped"
   }
  ]
 }

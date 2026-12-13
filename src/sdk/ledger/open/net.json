@@ -1,0 +1,17 @@
+{
+  "lane": "net",
+  "open": [
+    "net.chat.filter",
+    "net.chat.print",
+    "net.chat.receive",
+    "net.chat.send",
+    "net.identity.ping",
+    "net.identity.team",
+    "net.join.game",
+    "net.join.lobby",
+    "net.leave.lobby",
+    "net.leave.reason",
+    "net.lobby.admin",
+    "net.voice.talk_state"
+  ]
+}

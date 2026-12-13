@@ -481,6 +481,7 @@ static int l_break_constraint(lua_State *L)
 }
 
 #include "script_api_anim_body.gen.h"
+#include "script_api_ai_body.gen.h"
 
 void sh_script_api_body_register(void)
 {
@@ -488,6 +489,7 @@ void sh_script_api_body_register(void)
     if (done) return;
     done = 1;
     sh_script_api_add_rows(k_api_anim_body, K_API_ANIM_BODY_COUNT);
+    sh_script_api_add_rows(k_api_ai_body, K_API_AI_BODY_COUNT);
     sh_script_handles_on_gone(gravity_gone);
 }
 

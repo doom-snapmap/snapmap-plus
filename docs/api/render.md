@@ -4,6 +4,16 @@
 
 How to read a call, the handle kinds, realms, teardown classes and how hooks combine are in [the reference](../engine-api.md#engine-api-reference).
 
+## render/bind
+
+Attaching one entity to another, reading the attachments, and the render look of an entity.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:set_opacity(opacity)` | `boolean` | server | entity | Sets how see-through the entity is. |
+| `e:set_render_parm(name, x [, y [, z [, w]]])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
+| `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
+
 ## render/combat
 
 Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
@@ -11,44 +21,29 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `hitscan(from, direction, damage [, range [, attacker]])` | `table\|nil` | server | none | Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended. |
-| `radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
-| `damage(target, damage [, attacker [, from]])` | `boolean` | server | none | Api 1 only; api 2 calls `entity:damage` instead. Deals damage from a damage decl to one entity, credited to the attacker. |
-| `damage_hit(target, options)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:damage_hit` instead. Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl. |
-| `explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
 | `play_effect(target, where [, direction_or_joint [, options]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. |
 | `move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
 | `stop_effect(target [, condition])` | `boolean` | server | entity | Stops an effect condition on an entity, or removes an effect entity spawned at a position. |
-| `start_fx(target, condition)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:start_fx` instead. Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer). |
-| `stop_fx(target, condition)` | `boolean` | server | none | Api 1 only; api 2 calls `entity:stop_fx` instead. Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer). |
 | `draw_beam(ribbon, points [, color])` | `boolean` | client | hud | Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead. |
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
-| `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
-| `emp_stun(target [, enable [, options]])` | `boolean` | server | none | Api 1 only; api 2 calls `entity:emp_stun` instead. Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity. |
-| `set_burn(target [, enable [, options]])` | `boolean` | server | entity | Api 1 only; api 2 calls `entity:set_burn` instead. Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity. |
 | `project_decal(material, position, normal [, options])` | `integer\|boolean\|nil` | client | entity | Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end. |
 | `remove_decal(handle)` | `boolean` | client | none | Removes a projected world decal by handle. |
-| `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
-| `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
-| `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
-| `e:tag_frame(name)` | `vec3\|nil, vec3, vec3, vec3` | server | none | Answers the world position and the full forward, left and up axes of a demon's model tag. |
 | `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment. |
 | `e:draw_ribbon_strip(knots, v [, flipbook [, view_offset]])` | `boolean` | client | hud | Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl. |
-| `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
 | `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
 | `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
-| `e:emp_stun([enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. |
-| `e:set_burn([enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. |
-| `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
 | `e:can_see_from(other, tag)` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. |
-| `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
-| `ai:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved. |
-| `e:incoming_projectiles(size)` | `table` | server | none | Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive. |
-| `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile this mod launched to fly toward a target. |
-| `p:explode()` | `boolean\|nil` | server | none | Detonates a projectile this mod launched at once. |
-| `p:gravity([gravity])` | `number\|boolean\|nil` | server | entity | Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity. |
 
-| Hook | Handler returns | Combines | Realm | What it does |
+## render/environment
+
+The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
+
+`env_area`: A box of the world lit by one of this mod's environments, as environment_area returns it.
+
+| Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `on.before_damage(key, fn(victim, hit))` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity. |
-| `on.kill(key, fn(victim, info))` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
-| `on.projectile_impact(key, fn(projectile, info))` |  | notify | server | Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces. |
+| `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
+| `set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
+| `environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
+| `clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
+| `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |

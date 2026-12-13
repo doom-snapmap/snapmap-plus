@@ -1,0 +1,28 @@
+{
+  "source": "api/render/script_api_render_combat.c",
+  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "api": [
+    {
+      "name": "pain", "form": "method", "on": "entity", "c": "l_pain",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "name": "reaction", "doc": "the pain reaction name such as PAIN_FALTER, or nil when none is playing" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.capability.pain"],
+      "doc": "Answers the pain reaction a demon is playing now."
+    },
+    {
+      "name": "twitch_response", "form": "method", "on": "ai", "c": "l_twitch_response",
+      "args": [
+        { "name": "rows", "type": "table", "doc": "rows { limit_or_name, multiplier }: a damage name or an increasing upper damage limit, and the nonnegative multiplier for the hit-reaction animation weight; an empty table removes the profile" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["ai.capability.pain"],
+      "doc": "Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage."
+    }
+  ]
+}

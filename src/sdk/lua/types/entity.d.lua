@@ -3,15 +3,23 @@
 -- The Snapmap+ script API's entity module for the Lua language server: point its workspace.library at this folder.
 
 ---Any entity of the map. Every other handle kind is an entity too and has all of its calls.
----@class Entity
+---@class Entity : Handle
 ---@field state table Your own values for this entity; they last as long as it does.
 local Entity = {}
 
----Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds.
----Realm: server. Leaves behind: entity.
----@param colours table Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time.
----@return boolean|nil # true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached
-function Entity:recolour(colours) end
+---Deals damage from a damage decl to this entity, credited to the attacker.
+---Realm: server. Leaves behind: none.
+---@param damage string name of a damage decl
+---@param attacker? Entity default the world
+---@param from? Vec3|Entity where the damage comes from, which sets its direction; default the attacker, or just above the target
+---@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
+function Entity:damage(damage, attacker, from) end
+
+---Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl.
+---Realm: server. Leaves behind: none.
+---@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
+---@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
+function Entity:damage_hit(options) end
 
 ---Returns the entity's position in game units.
 ---Realm: server. Leaves behind: none.
@@ -150,33 +158,20 @@ function Entity:tint(red, green, blue, seconds) end
 ---@return boolean|nil # true when the engine took the change, false when it did not, nil when the entity is gone
 function Entity:glow(red, green, blue, seconds, strength) end
 
----A box of the world lit by one of this mod's environments, as environment_area returns it.
----@class EnvironmentArea
-local EnvironmentArea = {}
+---Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|number|table|nil: nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(victim: Entity, hit: table): boolean|number|table|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_damage(key, handler, opts) end
 
----Ends the area so the level's own lighting returns inside its box.
----Realm: server. Leaves behind: environment.
----@return boolean
-function EnvironmentArea:remove() end
-
----Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
----Realm: server. Leaves behind: environment.
----@param name string The name of one of this mod's environments (environments/<name>.decl).
----@return boolean|nil # true when the environment is set, nil when it could not be (no room for another entity)
-function set_environment(name) end
-
----Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it.
----Realm: server. Leaves behind: environment.
----@param name string The name of one of this mod's environments.
----@param corner_a Vec3 One corner of the box.
----@param corner_b Vec3 The opposite corner of the box.
----@return EnvironmentArea|nil # The area, or nil when the environment could not be applied.
-function environment_area(name, corner_a, corner_b) end
-
----Removes the environment set with set_environment, blending the level's own lighting back.
----Realm: server. Leaves behind: environment.
----@return boolean # always true
-function clear_environment() end
+---Calls the handler once whenever any actor dies in the map, whether stock or modded.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(victim: Entity, info: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.kill(key, handler, opts) end
 
 ---Shows a line of text in one of three places on a player's screen, optionally for a number of seconds.
 ---Realm: client. Leaves behind: hud.
@@ -205,3 +200,8 @@ function players() end
 ---Realm: shared. Leaves behind: none.
 ---@return Player|nil # this machine's player, or nil when none is in the map
 function local_player() end
+
+---Returns every entity in the map.
+---Realm: server. Leaves behind: none.
+---@return Entity[] # every entity of the map, players first
+function entities() end

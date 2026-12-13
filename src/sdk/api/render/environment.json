@@ -1,0 +1,70 @@
+{
+  "source": "api/entity/script_api_entity.c",
+  "doc": "The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.",
+  "namespaces": [
+    {
+      "name": "env_area", "global": false, "call": ":", "lua": "EnvironmentArea",
+      "doc": "A box of the world lit by one of this mod's environments, as environment_area returns it."
+    }
+  ],
+  "api": [
+    {
+      "name": "recolour", "form": "method", "on": "entity", "c": "l_recolour",
+      "args": [
+        { "name": "colours", "type": "table", "doc": "Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["render.snapmap.idSnapMapAction_SetColor", "render.system.material_override"],
+      "doc": "Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds."
+    },
+    {
+      "name": "set_environment", "form": "global", "c": "l_set_environment",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments (environments/<name>.decl)." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when the environment is set, nil when it could not be (no room for another entity)" }
+      ],
+      "realm": "server", "teardown": "environment",
+      "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],
+      "doc": "Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment."
+    },
+    {
+      "name": "environment_area", "form": "global", "c": "l_environment_area",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments." },
+        { "name": "corner_a", "type": "vec3", "doc": "One corner of the box." },
+        { "name": "corner_b", "type": "vec3", "doc": "The opposite corner of the box." }
+      ],
+      "returns": [
+        { "type": "env_area|nil", "doc": "The area, or nil when the environment could not be applied." }
+      ],
+      "realm": "server", "teardown": "environment",
+      "covers": ["render.idRenderWorldLocal.AddEnvironmentArea", "render.message.idClientGameMsg_SetModuleEnvironment", "render.snapmap.idSnapMapAction_Module_SetEnvironment"],
+      "doc": "Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it."
+    },
+    {
+      "name": "clear_environment", "form": "global", "c": "l_clear_environment",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "always true" }
+      ],
+      "realm": "server", "teardown": "environment",
+      "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride"],
+      "doc": "Removes the environment set with set_environment, blending the level's own lighting back."
+    },
+    {
+      "name": "env_area.remove", "form": "field", "c": "env_area_remove",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "environment",
+      "covers": ["render.idRenderWorldLocal.AddEnvironmentArea"],
+      "doc": "Ends the area so the level's own lighting returns inside its box."
+    }
+  ]
+}

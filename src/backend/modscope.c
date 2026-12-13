@@ -443,6 +443,12 @@ int sh_modscope_test_launch_lobby(void)
 }
 #endif
 
+int sh_modscope_launch_active(void)
+{
+    LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
+    return at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING || at == MS_LAUNCH_PLAYING || at == MS_LAUNCH_RUNNING;
+}
+
 static int ms_lobby_state(void)
 {
     const sh_modscope_engine *e = sh_modscope_engine_get();

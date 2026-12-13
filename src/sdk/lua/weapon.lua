@@ -170,8 +170,8 @@ local function draw_default_reticle(h, cfg, ctx)
         local scale = tonumber(cfg.label_scale) or 0.9
         local ly = cy + math.max(arc_r, gap + len) + 10
         local lx = cx - (#label * 4 * scale)
-        if type(h.measure_text) == "function" then
-            local tw = h.measure_text(label, scale, false)
+        if type(ui.measure_text) == "function" then
+            local tw = ui.measure_text(label, scale, false)
             if tw then lx = cx - tw * 0.5 end
         end
         h.text(lx, ly, label, cfg.label_color or color, scale, false)
@@ -184,8 +184,8 @@ function M.damage_hit(target, opts)
     if kit and type(kit.damage_hit) == "function" then
         return kit.damage_hit(target, opts)
     end
-    if type(damage_hit) == "function" then
-        return damage_hit(target, opts)
+    if target and type(target.damage_hit) == "function" then
+        return target:damage_hit(opts)
     end
     return false
 end

@@ -245,6 +245,7 @@ void sh_script_api_world_register(void);
 
 /* Mandatory map-end teardown for slow-motion / time scale so time scaling never leaks into Editor or Vanilla Play. */
 void sh_script_time_reset(void);
+void sh_script_time_changed(void);
 
 /* Once per host game frame of a Play, before sh_script_tick: observe the
  * animation of every entity whose script asked for one (animation_event,

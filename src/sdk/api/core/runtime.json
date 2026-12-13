@@ -5,10 +5,6 @@
     {
       "name": "on", "global": true, "call": ".", "lua": "On", "readonly": "\"on\" lists what a script handles and cannot be changed; call on.spawn(name, function) and the others",
       "doc": "Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends."
-    },
-    {
-      "name": "fsm", "global": true, "call": ".", "lua": "Fsm",
-      "doc": "Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states."
     }
   ],
   "api": [
@@ -22,7 +18,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.control"],
       "doc": "Calls the handler when an entity of the named entityDef appears in the map."
     },
@@ -37,7 +33,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot272_Think", "ai.capability.control", "entity.idEntity.slot272_Think"],
       "doc": "Calls the handler every frame for each live entity of the named entityDef."
     },
@@ -51,7 +47,8 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.removal_notice"],
       "doc": "Calls the handler after an entity of the named entityDef has left the map."
     },
     {
@@ -65,7 +62,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
       "doc": "Calls the handler after an entity of the named entityDef has taken damage."
     },
@@ -80,7 +77,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage", "entity.idEntity.slot129_KilledNotification"],
       "doc": "Calls the handler when an entity of the named entityDef dies."
     },
@@ -96,7 +93,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idAnimatedEntity.animation_hooks", "entity.idMD6Anim.FrameCommandDispatch"],
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row with the given text."
     },
@@ -113,7 +110,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.capability.pain"],
       "doc": "Calls the handler when a demon of the named entityDef starts a pain reaction."
     },
@@ -131,7 +128,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["weapon.idProjectile.launch_and_control"],
       "doc": "Calls the handler when an entity of the named entityDef launches a projectile."
     },
@@ -148,7 +145,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify", "entity.idMD6Anim.FrameCommandDispatch"],
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row \"command:a:b\" with the given command."
     },
@@ -164,7 +161,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
       "doc": "Calls the handler after an entity of the named entityDef has damaged another entity."
     },
@@ -179,7 +176,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idGoreComponent.wounds", "entity.idEntity.slot205_ApplyDamageToSkeleton", "entity.idEntity.slot206_ResetSkeletonDamage"],
       "doc": "Calls the handler when a demon of the named entityDef opens a wound; it needs the game's wound display, and registering raises an error where that is unavailable."
     },
@@ -196,7 +193,7 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
       "doc": "Calls the handler whenever the map triggers the Script node of that name."
     },
@@ -213,8 +210,8 @@
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.snapListenerEvent_t.signals"],
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.snapListenerEvent_t.signals", "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THING", "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THINGS"],
       "doc": "Calls the handler whenever any entity of the map fires that SnapMap event."
     },
     {
@@ -225,7 +222,7 @@
         "args": [],
         "returns": []
       },
-      "compose": "notify", "realm": "shared", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
       "covers": ["net.system.client_presentation", "snapmap.flow.play"],
       "doc": "Calls the handler once, when the map's scripts start."
     },
@@ -237,7 +234,7 @@
         "args": [],
         "returns": []
       },
-      "compose": "notify", "realm": "shared", "teardown": "hooks", "since": 1,
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
       "covers": ["game.Snapmap+.MapEnd", "snapmap.system.end_game", "snapmap.flow.play"],
       "doc": "Calls the handler once, when the map ends and before the script is shut down."
     },
@@ -249,7 +246,7 @@
       "returns": [
         { "type": "on", "doc": "A table with on.spawn, on.think and the other per-entityDef registrations, each applying only to that entityDef's behavior; the plain on table when the entityDef has no behavior of this mod." }
       ],
-      "realm": "server", "teardown": "hooks", "since": 1,
+      "realm": "server", "teardown": "hooks",
       "covers": ["ai.capability.control"],
       "doc": "Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone."
     },
@@ -258,65 +255,72 @@
       "args": [
         { "name": "hook", "type": "string", "doc": "The hook's name, such as player_input or camera." },
         { "name": "key", "type": "string|entity", "doc": "A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first." },
-        { "name": "handler", "type": "function", "optional": true, "doc": "The handler; nil removes the handler registered under this key." }
+        { "name": "handler", "type": "function", "optional": true, "doc": "The handler; nil removes the handler registered under this key." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "An optional priority, class and entityDef filter." }
       ],
       "returns": [],
-      "realm": "server", "client_callable": true, "teardown": "hooks", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "hooks",
+      "covers": ["core.hooks.registration"],
+      "probe": "via core:on.list",
       "doc": "Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first."
     },
     {
       "name": "on.unhook", "form": "field", "c": "on_hook_unhook",
       "args": [
-        { "name": "hook", "type": "string|event_hook", "doc": "The hook's name (such as player_input, camera or event), or an event_hook handle from on.event." },
-        { "name": "key", "type": "string|entity|event_hook", "optional": true, "doc": "The key or event_hook handle the handler was registered under; omitted when hook is an event_hook." }
+        { "name": "hook", "type": "string" },
+        { "name": "key", "type": "string|entity" },
+        { "name": "event_key", "type": "string|entity", "optional": true }
       ],
       "returns": [],
-      "realm": "server", "client_callable": true, "teardown": "hooks", "since": 1,
-      "doc": "Removes the handler registered on a named hook under a key, or an event_hook from on.event."
+      "realm": "server", "client_callable": true, "teardown": "hooks",
+      "covers": ["core.hooks.registration"],
+      "doc": "Removes a hook by key, or both event registrations with on.unhook(\"event\", name, key)."
     },
     {
-      "name": "fsm.condition", "form": "field", "c": "fsm_register", "upvalue": 0,
-      "args": [
-        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
-        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; returns true or false." }
+      "name": "on.list", "form": "field", "c": "on_list",
+      "args": [],
+      "returns": [
+        { "type": "table", "doc": "One table per registration of this mod: hook (the hook's name), key (the name or entity it was registered under, or the entityDef of an entity-bus handler), priority (a number), and class and def when it filters on them; hook-bus registrations come first, in the order of hooks and then of registration, and entity-bus registrations follow by entityDef name." }
       ],
-      "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["ai.fsm.conditions", "ai.idTypeInfo.TypeInfoByName"],
-      "doc": "Registers a condition class that a demon's state machine can test."
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.hooks.registry"],
+      "probe": { "fixture": "empty", "lua": "on.add('hud_paint', 'probe', function() end, { priority = 5 }); for _,v in ipairs(on.list()) do if v.key == 'probe' then r = v end end", "expect": "r ~= nil and r.hook == 'hud_paint' and r.key == 'probe' and r.priority == 5" },
+      "doc": "Lists this mod's registrations on the hook bus and the entity bus, for diagnosis."
     },
     {
-      "name": "fsm.snippet", "form": "field", "c": "fsm_register", "upvalue": 1,
-      "args": [
-        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
-        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; a true or false or a number it returns is passed back to the machine." }
+      "name": "exists", "form": "method", "on": "*", "c": "sh_script_handle_exists",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "true while the handle's entity is in the map; false once it was removed, and a handle never names a later entity." }
       ],
-      "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["ai.fsm.snippets", "ai.idTypeInfo.TypeInfoByName"],
-      "doc": "Registers a snippet class, a piece of code a demon's state machine runs."
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.handles.validity"],
+      "probe": { "fixture": "empty", "lua": "local p = first('player'); r = p:exists()", "expect": "r == true" },
+      "doc": "Returns true while this handle still resolves to its object."
     },
     {
-      "name": "fsm.transition", "form": "field", "c": "fsm_register", "upvalue": 2,
-      "args": [
-        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
-        { "name": "fn", "type": "function", "doc": "Called as fn(demon, n) with the demon and the number the machine passes; returns the link's code, or false for no transition." }
+      "name": "data", "form": "method", "on": "entity", "c": "ent_data",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "This mod's own table for the entity, the same table every call returns; nil once the entity is gone." }
       ],
-      "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["ai.fsm.transitions", "ai.idTypeInfo.TypeInfoByName"],
-      "doc": "Registers a transition class that decides whether a demon's state machine moves on and by which link."
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.handles.entity_data"],
+      "probe": { "fixture": "empty", "lua": "local p = first('player'); p:data().mark = 7; r = p:data().mark", "expect": "r == 7" },
+      "doc": "Returns a table private to this mod where the script keeps its own values for the entity, dropped with the entity."
     },
     {
-      "name": "fsm.state", "form": "field", "c": "fsm_register", "upvalue": 3,
+      "name": "next_think", "form": "method", "on": "entity", "c": "ent_next_think",
       "args": [
-        { "name": "name", "type": "string", "doc": "The class name the state machine asks for, letters, digits and _ only; each name may be registered once." },
-        { "name": "state", "type": "table", "doc": "A table with enter, update and exit functions, each optional and called as fn(demon, n); a number a function returns is passed back to the machine as a code." }
+        { "name": "seconds", "type": "number", "doc": "Game seconds from now until the entity's next think, from 0 to 3600; 0 is the next frame." }
       ],
-      "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
-      "covers": ["ai.fsm.states", "ai.idTypeInfo.TypeInfoByName"],
-      "doc": "Registers a state class that a demon's state machine can enter, update and leave."
+      "returns": [
+        { "type": "boolean", "doc": "true when scheduled; false when the entity is gone." }
+      ],
+      "realm": "server", "teardown": "time",
+      "covers": ["entity.idEntity.slot272_Think"],
+      "probe": { "fixture": "empty", "lua": "local p=first('player'); r = not pcall(function() p:next_think(-1) end)", "expect": "r == true" },
+      "doc": "Delays the next on.think call of an entity this mod's on.think drives, after which it thinks every frame again and its dt is the game time since its previous think."
     }
   ]
 }

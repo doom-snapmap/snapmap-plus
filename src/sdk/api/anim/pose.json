@@ -10,7 +10,7 @@
         { "type": "table|nil", "name": "matrices", "doc": "one 12-number joint matrix (3 rows of 4) per name, in model space; nil on failure" },
         { "type": "integer|string", "name": "ticks", "doc": "the animation tick of the pose when it succeeded; the reason as text when the first value is nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Reads the final skeletal pose of named joints of an entity."
     },
@@ -20,7 +20,7 @@
       "returns": [
         { "type": "table|nil", "name": "sample", "doc": "{ tick, delta_ticks, completed_tick?, current_uses_completed?, history_uses_completed?, commands = { { kind = \"blend\" or \"leaf\", weight, ... } } }; nil when none is available" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["anim.idAnimatedEntity.animation_snapshot"],
       "doc": "Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf."
     },
@@ -35,7 +35,7 @@
       "returns": [
         { "type": "pose_program" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["anim.pose.procedural_layers"],
       "doc": "Compiles which source joints and cloth each render entity takes so bind_pose can drive them."
     },
@@ -49,7 +49,7 @@
         { "type": "boolean|nil", "name": "ok", "doc": "true when bound" },
         { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.pose.procedural_layers"],
       "doc": "Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame."
     },
@@ -60,7 +60,7 @@
         { "type": "boolean|nil", "name": "ok" },
         { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
       ],
-      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["anim.pose.procedural_layers"],
       "doc": "Ends the shared pose this entity owns and releases its render entities."
     }

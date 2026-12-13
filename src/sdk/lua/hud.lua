@@ -222,7 +222,7 @@ function M.bar(spec)
         if state.label ~= nil then
             local text = eval_str(state.label, "")
             if text ~= "" then
-                local tw, th = h.measure_text(text, state.label_scale, state.proportional)
+                local tw, th = ui.measure_text(text, state.label_scale, state.proportional)
                 local tx = state.x + (state.w - tw) * 0.5
                 local ty = state.y + (state.h - th) * 0.5
                 h.text(tx, ty, text, state.label_color, state.label_scale, state.proportional)
@@ -391,7 +391,7 @@ function M.world_marker(spec)
         if not state.visible then return end
         local pos = resolve_pos()
         if not pos then return end
-        local sx, sy, on_screen = h.world_to_screen(pos)
+        local sx, sy, on_screen = ui.world_to_screen(pos)
         if not sx then return end
         if not on_screen then
             if not state.clamp_edge then return end
@@ -410,7 +410,7 @@ function M.world_marker(spec)
         if state.label ~= nil then
             local text = eval_str(state.label, "")
             if text ~= "" then
-                local tw, th = h.measure_text(text, state.scale, state.proportional)
+                local tw, th = ui.measure_text(text, state.scale, state.proportional)
                 local top_y = sy - state.radius - th - 4
                 if state.bar_fraction ~= nil then top_y = top_y - state.bar_h - 4 end
                 h.text(sx - tw * 0.5, top_y, text, state.color, state.scale, state.proportional)

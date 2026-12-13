@@ -1,5 +1,5 @@
 {
-  "api_version": 2,
+  "api_version": 1,
   "realms": [
     { "name": "server", "doc": "Reads or changes the game's own state. In co-op it runs on the host; rows with client_callable: true are also callable on remote clients." },
     { "name": "client", "doc": "Presentation on one machine: what its player sees and hears." },

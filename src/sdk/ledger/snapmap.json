@@ -1394,7 +1394,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "obj:input('action/objective/show', player)"
+    "example": "obj:input('action/objective/show', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Objective"
    }
   },
   {
@@ -1406,7 +1415,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "on.wire('idSnapMapListener_OnSnapScoreReached', function(l, p) end)"
+    "example": "on.wire('idSnapMapListener_OnSnapScoreReached', function(l, p) end)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_ScoreSettings"
    }
   },
   {
@@ -1418,7 +1436,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "if vars.get('coins', p) >= 10 then shop:input('action/resource/spend', p) end"
+    "example": "if vars.get('coins', p) >= 10 then shop:input('action/resource/spend', p) end",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapEntity_ResourceCompare"
    }
   },
   {
@@ -1430,7 +1457,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "loadout:input('action/player/give_loadout', player)"
+    "example": "loadout:input('action/player/give_loadout', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Player_Loadout"
    }
   },
   {
@@ -1442,7 +1478,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "on.wire('idSnapMapListener_PlayerInput', function(l, p) end)"
+    "example": "on.wire('idSnapMapListener_PlayerInput', function(l, p) end)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_PlayerInput"
    }
   },
   {
@@ -1454,7 +1499,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "msg:input('action/message/show', player)"
+    "example": "msg:input('action/message/show', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_HUDSettings"
    }
   },
   {
@@ -1466,7 +1520,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "team:input('action/team/assign', player)"
+    "example": "team:input('action/team/assign', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Team"
    }
   },
   {
@@ -1478,7 +1541,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "cam:input('action/camera/activate', player)"
+    "example": "cam:input('action/camera/activate', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Camera"
    }
   },
   {
@@ -1490,7 +1562,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "enc:input('action/encounter/spawn')"
+    "example": "enc:input('action/encounter/spawn')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Encounter"
    }
   },
   {
@@ -1502,7 +1583,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "for _, p in ipairs(entity.players()) do ... end"
+    "example": "for _, p in ipairs(entity.players()) do ... end",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntityIterator_Player"
    }
   },
   {
@@ -1514,7 +1604,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "counter:input('action/counter/modify')"
+    "example": "counter:input('action/counter/modify')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapLogic_Relay"
    }
   },
   {
@@ -1526,7 +1625,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "endgame:input('action/end_game', player)"
+    "example": "endgame:input('action/end_game', player)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_EndGame"
    }
   },
   {
@@ -1538,7 +1646,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "for _, e in ipairs(game.entities()) do if e:class() == 'idSnapMapGameEntity_Module' then print(e:get('moduleIndex')) end end"
+    "example": "for _, e in ipairs(game.entities()) do if e:class() == 'idSnapMapGameEntity_Module' then print(e:get('moduleIndex')) end end",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Module"
    }
   },
   {
@@ -1550,7 +1667,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "door:input('action/door/open')"
+    "example": "door:input('action/door/open')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idInteractable_Obstacle_SnapDoor"
    }
   },
   {
@@ -1562,7 +1688,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "trigger:input('action/trigger/set_activatable')"
+    "example": "trigger:input('action/trigger/set_activatable')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idVolume_Blocking"
    }
   },
   {
@@ -1574,7 +1709,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "on.wire('idSnapMapListener_DroppableActivator', function(l, who) end)"
+    "example": "on.wire('idSnapMapListener_DroppableActivator', function(l, who) end)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapDroppable"
    }
   },
   {
@@ -1586,7 +1730,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "music:input('action/music/play')"
+    "example": "music:input('action/music/play')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Music"
    }
   },
   {
@@ -1598,7 +1751,16 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "player_node:input('action/player/heal', p)"
+    "example": "player_node:input('action/player/heal', p)",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    },
+    "key": "idSnapMapGameEntity_Player"
    }
   },
   {
@@ -2834,6 +2996,14 @@
    }
   },
   {
+   "id": "snapmap.palette.editor_only/placeholder_input",
+   "kind": "snapmap_node",
+   "owner": "snapEditorEntityDef",
+   "name": "snapmaps/editor_only/placeholder_input",
+   "disposition": "exclude",
+   "reason": "No object lists this editor-only pin as an input. It names the base idSnapMapAction and supplies no concrete action for a script to run."
+  },
+  {
    "id": "snapmap.palette.input_pins",
    "kind": "snapmap_node",
    "owner": "snapEditorEntityDef",
@@ -2841,11 +3011,19 @@
    "route": {
     "mechanism": "node",
     "exists": false,
-    "example": "door:input('action/door/open')"
+    "example": "door:input('action/door/open')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    },
    "set": {
     "selector": "snapEditorEntityDef rows with flags.isInput true and an entityDef",
-    "count": 188,
+    "count": 187,
     "members": [
      "snapmaps/action/ai/apply_buff",
      "snapmaps/action/ai/heal",
@@ -3033,8 +3211,7 @@
      "snapmaps/action/variable/team_resource/add",
      "snapmaps/action/variable/team_resource/set",
      "snapmaps/action/variable/team_resource/spend",
-     "snapmaps/action/variable/team_resource/subtract",
-     "snapmaps/editor_only/placeholder_input"
+     "snapmaps/action/variable/team_resource/subtract"
     ]
    }
   },
@@ -3935,6 +4112,48 @@
    }
   },
   {
+   "id": "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THING",
+   "kind": "system",
+   "owner": "snapListenerEvent_t",
+   "name": "SNAP_EVENT_TRIGGER_CONTAINS_THING",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "signal",
+    "exists": true,
+    "example": "on.signal('trigger_contains_thing', function(source, activator) end)",
+    "table": "signals",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "key": "trigger_contains_thing"
+   }
+  },
+  {
+   "id": "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THINGS",
+   "kind": "system",
+   "owner": "snapListenerEvent_t",
+   "name": "SNAP_EVENT_TRIGGER_CONTAINS_THINGS",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "signal",
+    "exists": true,
+    "example": "on.signal('trigger_contains_things', function(source, activator) end)",
+    "table": "signals",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "key": "trigger_contains_things"
+   }
+  },
+  {
    "id": "snapmap.snapListenerEvent_t.signals",
    "kind": "system",
    "owner": "snapListenerEvent_t",
@@ -3942,79 +4161,85 @@
    "route": {
     "mechanism": "signal",
     "exists": true,
-    "example": "on.signal('door_opened', fn); door:signal('door_opened')"
+    "example": "on.signal('door_opened', fn); door:signal('door_opened')",
+    "table": "signals",
+    "policy": {
+     "call": "run",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "entity"
+    }
    },
    "set": {
     "selector": "every member of snapListenerEvent_t",
-    "count": 67,
+    "count": 65,
     "members": [
-     "snapListenerEvent_t::SNAP_EVENT_AI_SPAWNED",
-     "snapListenerEvent_t::SNAP_EVENT_ENCOUNTER_RESOLVED",
-     "snapListenerEvent_t::SNAP_EVENT_ENCOUNTER_STARTED",
-     "snapListenerEvent_t::SNAP_EVENT_MAP_START",
-     "snapListenerEvent_t::SNAP_EVENT_MATCH_START",
-     "snapListenerEvent_t::SNAP_EVENT_LOGIC_FIRED",
-     "snapListenerEvent_t::SNAP_EVENT_SOUND_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_CAPTURE_POINT_ENTERED",
-     "snapListenerEvent_t::SNAP_EVENT_CAPTURE_POINT_EXITED",
-     "snapListenerEvent_t::SNAP_EVENT_COUNT_REACHED",
-     "snapListenerEvent_t::SNAP_EVENT_COUNT_NOT_REACHED",
-     "snapListenerEvent_t::SNAP_EVENT_EVENT_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_COUNTDOWN_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_EXITED_MODULE",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_SUICIDE",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_SPAWNED",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_TAKE_ITEM_SUCCESS",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_TAKE_ITEM_FAILURE",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_LEFT_SAFE_AREA",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_JOINED",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_LEFT",
-     "snapListenerEvent_t::SNAP_EVENT_MODULE_LOCKDOWN_STARTED",
-     "snapListenerEvent_t::SNAP_EVENT_MODULE_LOCKDOWN_ENDED",
-     "snapListenerEvent_t::SNAP_EVENT_EXPLODEABLE_PROP_DESTROYED",
-     "snapListenerEvent_t::SNAP_EVENT_VARIABLE_CHANGED",
-     "snapListenerEvent_t::SNAP_EVENT_HAZARD_KILL",
-     "snapListenerEvent_t::SNAP_EVENT_HAZARD_DAMAGE",
-     "snapListenerEvent_t::SNAP_EVENT_DROPPABLE_RESET",
-     "snapListenerEvent_t::SNAP_EVENT_DROPPABLE_TAKE_SUCCESS",
-     "snapListenerEvent_t::SNAP_EVENT_DROPPABLE_TAKE_FAILURE",
-     "snapListenerEvent_t::SNAP_EVENT_CACHED_ENTITY_GET",
-     "snapListenerEvent_t::SNAP_EVENT_ITERATE_PLAYER",
-     "snapListenerEvent_t::SNAP_EVENT_ITERATE_AI",
-     "snapListenerEvent_t::SNAP_EVENT_ITERATE_TEAM",
-     "snapListenerEvent_t::SNAP_EVENT_MESSAGE_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_CALLOUT_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_POWER_CORE_GIVEN",
-     "snapListenerEvent_t::SNAP_EVENT_POWER_CORE_TAKEN",
-     "snapListenerEvent_t::SNAP_EVENT_PROP_USED",
-     "snapListenerEvent_t::SNAP_EVENT_PROP_PICKUP",
-     "snapListenerEvent_t::SNAP_EVENT_INTERACTABLE_USED",
-     "snapListenerEvent_t::SNAP_EVENT_TELEPORT",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_TOUCHED",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_USED",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_EXIT",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_EXIT_ALL",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_CONTAINS_THING",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_CONTAINS_THINGS",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_DAMAGED",
-     "snapListenerEvent_t::SNAP_EVENT_TRIGGER_DAMAGE_THRESHOLD_REACHED",
-     "snapListenerEvent_t::SNAP_EVENT_CONDUCTOR_BREAK_STARTED",
-     "snapListenerEvent_t::SNAP_EVENT_CONDUCTOR_WAVES_STARTED",
-     "snapListenerEvent_t::SNAP_EVENT_RESOURCE_SPEND_SUCCESS",
-     "snapListenerEvent_t::SNAP_EVENT_RESOURCE_SPEND_FAILURE",
-     "snapListenerEvent_t::SNAP_EVENT_RESOURCE_SPEND_ATTEMPT",
-     "snapListenerEvent_t::SNAP_EVENT_BOOL_TEST_TRUE",
-     "snapListenerEvent_t::SNAP_EVENT_BOOL_TEST_FALSE",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_AND",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_NAND",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_OR",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_NOR",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_XOR",
-     "snapListenerEvent_t::SNAP_EVENT_GATE_TEST_XNOR",
-     "snapListenerEvent_t::SNAP_EVENT_BOUNCE_PAD_LAUNCHED",
-     "snapListenerEvent_t::SNAP_EVENT_MAP_FADE_IN_BEGIN",
-     "snapListenerEvent_t::SNAP_EVENT_MOVER_MOVE_FINISHED",
-     "snapListenerEvent_t::SNAP_EVENT_SUB_OBJECTIVE_COMPLETE"
+     "ai_spawned",
+     "encounter_resolved",
+     "encounter_started",
+     "map_start",
+     "match_start",
+     "logic_fired",
+     "sound_finished",
+     "capture_point_entered",
+     "capture_point_exited",
+     "count_reached",
+     "count_not_reached",
+     "event_finished",
+     "countdown_finished",
+     "player_exited_module",
+     "player_suicide",
+     "player_spawned",
+     "player_take_item_success",
+     "player_take_item_failure",
+     "player_left_safe_area",
+     "player_joined",
+     "player_left",
+     "module_lockdown_started",
+     "module_lockdown_ended",
+     "explodeable_prop_destroyed",
+     "variable_changed",
+     "hazard_kill",
+     "hazard_damage",
+     "droppable_reset",
+     "droppable_take_success",
+     "droppable_take_failure",
+     "cached_entity_get",
+     "iterate_player",
+     "iterate_ai",
+     "iterate_team",
+     "message_finished",
+     "callout_finished",
+     "power_core_given",
+     "power_core_taken",
+     "prop_used",
+     "prop_pickup",
+     "interactable_used",
+     "teleport",
+     "trigger_touched",
+     "trigger_used",
+     "trigger_exit",
+     "trigger_exit_all",
+     "trigger_damaged",
+     "trigger_damage_threshold_reached",
+     "conductor_break_started",
+     "conductor_waves_started",
+     "resource_spend_success",
+     "resource_spend_failure",
+     "resource_spend_attempt",
+     "bool_test_true",
+     "bool_test_false",
+     "gate_test_and",
+     "gate_test_nand",
+     "gate_test_or",
+     "gate_test_nor",
+     "gate_test_xor",
+     "gate_test_xnor",
+     "bounce_pad_launched",
+     "map_fade_in_begin",
+     "mover_move_finished",
+     "sub_objective_complete"
     ]
    }
   },

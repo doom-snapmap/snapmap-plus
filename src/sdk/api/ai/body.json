@@ -1,0 +1,17 @@
+{
+  "source": "api/anim/script_api_anim_body.c",
+  "doc": "An entity's sync partners, open wounds and ragdoll constraints and gravity.",
+  "api": [
+    {
+      "name": "wounds_open", "form": "method", "on": "entity", "c": "l_wounds_open",
+      "args": [],
+      "returns": [
+        { "type": "string[]|nil", "name": "nodes", "doc": "names of the gore nodes with an open wound, those about to show last" },
+        { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["anim.idGoreComponent.wounds"],
+      "doc": "Lists the gore nodes where a demon has an open or pending wound."
+    }
+  ]
+}

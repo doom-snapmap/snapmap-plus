@@ -192,6 +192,45 @@ static int l_tl_elapsed(lua_State *L)
     return 1;
 }
 
+#include "../../script_api_game.h"
+#include "../../script_policy.h"
+
+static int l_signal(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "signal", NULL), *by = NULL;
+    const char *name = sh_script_api_check_text(L, 2, "signal", "the SnapMap event's name (such as \"ai_killed\")",
+                                                SH_SCRIPT_TEXT_ANY);
+    char *key;
+    int number;
+    if (!lua_isnoneornil(L, 3)) {
+        if (!luaL_testudata(L, 3, "entity"))
+            sh_script_refuse(L, "\"signal\" needs the activator as an entity, got %s", luaL_typename(L, 3));
+        by = sh_script_api_entity(L, 3, "signal", NULL);
+    }
+    if (!(key = sh_script_signal_key(name))) return sh_script_refuse(L, "\"signal\" could not run: there was not enough memory");
+    {
+        const char *why = NULL;
+        if (!sh_policy_signal_allows(key, SH_POLICY_WANT_RUN, &why)) {
+            free(key);
+            return sh_script_refuse(L, "\"signal\" cannot send %s: %s", name, why);
+        }
+    }
+    number = sh_script_game_signal_number(key);
+    free(key);
+    if (number < 0) return sh_script_refuse(L, "\"signal\" found no SnapMap event named %s in the game", name);
+    if (!ent) { lua_pushnil(L); return 1; }
+    lua_pushboolean(L, sh_script_game_signal_fire(ent, number, by));
+    return 1;
+}
+
+static int l_map_setting(lua_State *L)
+{
+    const char *key = sh_script_api_check_text(L, 1, "map_setting", "the setting ID", SH_SCRIPT_TEXT_ANY);
+    if (lua_gettop(L) != 1) return sh_script_refuse(L, "map_setting takes one setting ID");
+    lua_pushboolean(L, sh_script_game_map_setting(sh_script_salt(L), key) == 1);
+    return 1;
+}
+
 #include "script_api_snapmap.gen.h"
 
 void sh_script_snapmap_register(void)

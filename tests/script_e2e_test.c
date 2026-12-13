@@ -236,6 +236,7 @@ static void test_stale_reload(void)
 
     /* outside Play */
     sh_script_hooks_test_play(0);
+    CHECK(strstr(console(2, "realm", "client"), "requires a Play") != NULL);
     console(1, "reload", NULL);
     CHECK(strstr(g_out, "Stale Door: scripts\\door.lua no longer matches the mod's last build, so its scripts will not "
                         "start; run 'sh_mods rescan' (or press Refresh in the Mods tab) to rebuild it, then play the "
@@ -246,7 +247,12 @@ static void test_stale_reload(void)
     /* during Play: the mod that can start is reloaded, the one that cannot says why */
     sh_script_hooks_test_play(1);
     CHECK(sh_script_map_open() == 2);
+    CHECK(strstr(console(1, "realm", NULL), "Use sh_scripts realm") != NULL);
+    CHECK(strstr(console(2, "realm", "server"), "Use sh_scripts realm") != NULL);
+    CHECK(strstr(console(2, "realm", "client"), "next sh_scripts reload") != NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 0);
     console(1, "reload", NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 1 && sh_script_hooks_tick_client(-1) == -1);
     CHECK(strstr(g_out, "Stale Door: scripts\\door.lua no longer matches the mod's last build") != NULL);
     CHECK(strstr(g_out, "Reloaded the scripts of 1 mod from their files; they start again at the next frame.") != NULL);
     CHECK(strstr(g_out, "Reloaded the scripts of 2 mods") == NULL);
@@ -254,7 +260,17 @@ static void test_stale_reload(void)
     CHECK(strstr(g_out, "Stale Door: scripts\\door.lua no longer matches the mod's last build") != NULL);
     CHECK(strstr(g_out, "Stale Door: 1 script file ready") == NULL);
     CHECK(strstr(g_out, "Script Probe: 1 script file ready; it runs at the first frame of Play.") != NULL);
+    console(1, "reload", NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 1);
+    CHECK(strstr(console(2, "realm", "auto"), "next sh_scripts reload") != NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 1);
+    console(1, "reload", NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 0 && sh_script_hooks_tick_client(1) == 1);
+    console(2, "realm", "client");
+    console(1, "reload", NULL);
+    CHECK(sh_script_hooks_tick_client(0) == 1);
     sh_script_hooks_test_play(0);
+    CHECK(sh_script_hooks_tick_client(0) == 0);
     sh_script_map_end();
     CloseHandle(hold);
 

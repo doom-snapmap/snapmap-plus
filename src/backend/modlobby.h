@@ -193,6 +193,9 @@ int  sh_modlobby_in_lobby(void);
 /* Game-lobby state for modscope (matches SH_MODSCOPE_LOBBY_*): -1 unbound/unreadable, 0 settled outside any game
  * lobby or match, 1 in a game lobby or match, 2 connecting/searching/busy transition. Main thread. */
 int  sh_modlobby_scope_state(void);
+/* The published item of the game lobby this computer is in, or whose match it plays (sh_modlobby_scope_state 1):
+ * 1 with the item in `item`, else 0 (item empty). Main thread. */
+int  sh_modlobby_session_item(char *item, size_t cap);
 #endif
 
 #ifdef SH_MODLOBBY_TESTING

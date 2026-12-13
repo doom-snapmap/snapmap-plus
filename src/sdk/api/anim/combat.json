@@ -1,0 +1,34 @@
+{
+  "source": "api/render/script_api_render_combat.c",
+  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "api": [
+    {
+      "name": "tag", "form": "method", "on": "entity", "c": "l_tag",
+      "args": [
+        { "name": "name", "type": "string", "doc": "a tag of a demon's model, else a joint name" }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "name": "position", "doc": "world position; nil when the entity has no such tag or joint" },
+        { "type": "vec3|nil", "name": "forward", "doc": "the direction the tag or joint faces" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAI2.slot347_GetMuzzleTransform", "entity.idEntity.slot260_GetJointCount", "entity.idEntity.slot264_HasTag"],
+      "doc": "Answers the world position and facing of a model tag or joint of this entity."
+    },
+    {
+      "name": "tag_frame", "form": "method", "on": "entity", "c": "l_tag_frame",
+      "args": [
+        { "name": "name", "type": "string", "doc": "a model tag name" }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "name": "origin", "doc": "nil when the entity has no such tag" },
+        { "type": "vec3", "name": "forward" },
+        { "type": "vec3", "name": "left" },
+        { "type": "vec3", "name": "up" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAI2.slot347_GetMuzzleTransform"],
+      "doc": "Answers the world position and the full forward, left and up axes of a demon's model tag."
+    }
+  ]
+}

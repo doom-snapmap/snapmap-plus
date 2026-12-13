@@ -5001,7 +5001,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Existing draw3d.box gains filled = true."
    }
   },
@@ -5041,7 +5040,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Draws a filled polygon through the points for this frame."
    }
   },
@@ -5085,7 +5083,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Draws text at a world position for this frame, facing the view."
    }
   },
@@ -5122,7 +5119,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Draws text at a world position for this frame, facing the view."
    }
   },
@@ -5159,7 +5155,6 @@
     "returns": [],
     "realm": "client",
     "teardown": "none",
-    "since": 2,
     "doc": "Draws text at a world position for this frame, facing the view."
    }
   },
@@ -5587,7 +5582,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Finds the area portal whose opening lies in a box, such as the doorway between two rooms, for world.portal_state."
    }
   },
@@ -5629,7 +5623,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the render area a point lies in, so two points can be compared for being in the same room."
    }
   },
@@ -5663,7 +5656,6 @@
     ],
     "realm": "shared",
     "teardown": "environment",
-    "since": 2,
     "doc": "Blocks or opens an area portal in this peer's render world until the map ends; doors that own the portal set it again when they move."
    }
   },
@@ -5695,7 +5687,6 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "since": 2,
     "doc": "Traces a line against what is drawn (render models, glass, foliage), not against collision."
    }
   },
@@ -5883,7 +5874,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
     "needs": [
      "poi_manager_set"
@@ -6260,7 +6250,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
     "needs": [
      "snapmap_light_set_on",
@@ -6299,7 +6288,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
     "needs": [
      "snapmap_light_set_on",
@@ -6338,7 +6326,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
     "needs": [
      "snapmap_light_set_on",
@@ -6427,7 +6414,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
     "needs": [
      "poi_manager_set"
@@ -6466,7 +6452,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
     "needs": [
      "poi_manager_set"
@@ -6585,7 +6570,6 @@
     ],
     "realm": "shared",
     "teardown": "cvar",
-    "since": 2,
     "doc": "Existing row extended: client-realm calls may set the render look and debug cvars (render.cvar.look, render.cvar.debug) and never the player options."
    }
   },
@@ -6631,7 +6615,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Existing row extended: after a write the entity's render state is refreshed.",
     "needs": [
      "entity_become_active"
@@ -6667,7 +6650,6 @@
     ],
     "realm": "client",
     "teardown": "environment",
-    "since": 2,
     "doc": "Sets a global render parm for this peer's view until the map ends.",
     "needs": [
      "render_global_parm_set"
@@ -6713,7 +6695,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
     "needs": [
      "poi_manager_set"
@@ -6772,7 +6753,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
     "needs": [
      "snapmap_light_set_on",
@@ -6812,6 +6792,27 @@
      "portalArea_t"
     ]
    }
+  },
+  {
+   "id": "render.combat.visibility",
+   "kind": "system",
+   "owner": "combat",
+   "name": "l_can_see_from",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "render.combat.effects",
+   "kind": "system",
+   "owner": "combat",
+   "name": "l_fx_move",
+   "disposition": "wrapped"
+  },
+  {
+   "id": "render.combat.hitscan",
+   "kind": "system",
+   "owner": "combat",
+   "name": "l_hitscan",
+   "disposition": "wrapped"
   }
  ]
 }

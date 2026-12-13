@@ -199,11 +199,21 @@ void sh_script_console(int argc, const char *const *argv, sh_script_console_line
                                      : "No mod has a script log from this map or the last one.", c.want);
         return;
     }
+    if (!_stricmp(argv[0], "realm")) {
+        if (argc != 2 || !argv[1] || (_stricmp(argv[1], "client") && _stricmp(argv[1], "auto")))
+            say(&c, "Use sh_scripts realm client or sh_scripts realm auto.");
+        else if (!sh_script_hooks_request_realm(!_stricmp(argv[1], "client")))
+            say(&c, "sh_scripts realm requires a Play with mod scripts running.");
+        else
+            say(&c, "The next sh_scripts reload will use %s for this Play.",
+                !_stricmp(argv[1], "client") ? "the client presentation realm" : "the network role");
+        return;
+    }
     if (!_stricmp(argv[0], "reload")) {
         reload(&c);
         return;
     }
-    say(&c, "sh_scripts does not know \"%s\". Use sh_scripts, sh_scripts log [mod] or sh_scripts reload.", argv[0]);
+    say(&c, "sh_scripts does not know \"%s\". Use sh_scripts, sh_scripts log [mod], sh_scripts reload or sh_scripts realm client|auto.", argv[0]);
 }
 
 #ifndef SH_SCRIPT_PURE

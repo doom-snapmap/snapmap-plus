@@ -25,13 +25,6 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 | `hud.circle(cx, cy, radius [, color [, filled [, thickness [, segments]]]])` |  | client | hud | Draws a filled or stroked 2D circle tessellated into GUI triangles. |
 | `hud.arc(cx, cy, radius, start_deg, end_deg [, thickness [, color [, segments]]])` |  | client | hud | Draws a circular arc or wedge tessellated into GUI triangles. |
 | `hud.text(x, y, text [, color [, scale [, proportional]]])` |  | client | hud | Writes text on the view. |
-| `hud.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Api 1 only; api 2 calls `ui.measure_text` instead. Measures the rendered width and height of a string in HUD pixels. |
-| `hud.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Api 1 only; api 2 calls `ui.world_to_screen` instead. Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
-| `hud.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Api 1 only; api 2 calls `ui.set_stock_mask` instead. Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
-| `hud.hide_widget(name [, hidden])` | `boolean` | client | hud | Api 1 only; api 2 calls `ui.hide_widget` instead. Hides or restores one named stock HUD widget until map end. |
-| `hud.stock_mask()` | `integer, integer, integer, integer` | client | none | Api 1 only; api 2 calls `ui.stock_mask` instead. Returns the active stock HUD hide and show bitmasks. |
-| `hud.set_cursor(enabled)` |  | client | hud | Api 1 only; api 2 calls `ui.set_cursor` instead. Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
-| `hud.cursor()` | `number, number, boolean` | client | none | Api 1 only; api 2 calls `ui.cursor` instead. Reads the live Play-mode software cursor position and active flag. |
 | `ui.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
 | `ui.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
 | `ui.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
@@ -46,4 +39,4 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.hud_paint(key, fn(hud))` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |
+| `on.hud_paint(key, fn(hud) [, opts])` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |

@@ -132,7 +132,7 @@ function M.damage_hit(target, opts)
     if call_opts.gore ~= nil then
         call_opts.gore = M.resolve_gore(call_opts.gore)
     end
-    return damage_hit(target, call_opts)
+    return target:damage_hit(call_opts)
 end
 
 -- Finds entities within a forward cone synchronously via overlap_sphere.

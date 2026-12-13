@@ -13,12 +13,6 @@ local Entity = {}
 ---@return Entity|nil sync # the sync entity
 function Entity:sync_partner() end
 
----Lists the gore nodes where a demon has an open or pending wound.
----Realm: server. Leaves behind: none.
----@return string[]|nil nodes # names of the gore nodes with an open wound, those about to show last
----@return string|nil why # the reason when the first value is nil
-function Entity:wounds_open() end
-
 ---Removes one named constraint from an entity's ragdoll so the body comes apart there.
 ---Realm: server. Leaves behind: entity.
 ---@param name string the constraint's name in the ragdoll, compared without case
@@ -33,6 +27,22 @@ function Entity:break_constraint(name, impulse) end
 ---@return boolean ok
 ---@return string|nil why # the reason when the first value is false
 function Entity:ragdoll_gravity(factor) end
+
+---Answers the world position and facing of a model tag or joint of this entity.
+---Realm: server. Leaves behind: none.
+---@param name string a tag of a demon's model, else a joint name
+---@return Vec3|nil position # world position; nil when the entity has no such tag or joint
+---@return Vec3|nil forward # the direction the tag or joint faces
+function Entity:tag(name) end
+
+---Answers the world position and the full forward, left and up axes of a demon's model tag.
+---Realm: server. Leaves behind: none.
+---@param name string a model tag name
+---@return Vec3|nil origin # nil when the entity has no such tag
+---@return Vec3 forward
+---@return Vec3 left
+---@return Vec3 up
+function Entity:tag_frame(name) end
 
 ---Reads the final skeletal pose of named joints of an entity.
 ---Realm: server. Leaves behind: none.

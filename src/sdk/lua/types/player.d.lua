@@ -187,22 +187,10 @@ function UserCmd:released(button) end
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:set_button(button) end
 
----Presses the button in this frame's input; the short name of cmd:set_button.
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `cmd.set_button` instead.
----@param button string|integer A button name or bitmask, as for cmd:held.
-function UserCmd:set(button) end
-
 ---Releases the button in this frame's input.
 ---Realm: server. Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:clear_button(button) end
-
----Releases the button in this frame's input; the short name of cmd:clear_button.
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `cmd.clear_button` instead.
----@param button string|integer A button name or bitmask, as for cmd:held.
-function UserCmd:clear(button) end
 
 ---Zeroes the forward, right and up movement in this frame's input.
 ---Realm: server. Leaves behind: none.
@@ -219,24 +207,28 @@ function UserCmd:key_held(key) end
 ---The handler may return table|nil: A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, view: table): table|nil
-function on.camera(key, handler) end
+---@param opts? table Priority, class or entityDef filter.
+function on.camera(key, handler, opts) end
 
 ---Calls the handler before the game updates the player's third-person animation; returning false takes over that animation.
 ---Realm: client. Handlers combine: exclusive.
 ---The handler may return boolean|nil: false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, body: Entity|nil): boolean|nil
-function on.player_anim(key, handler) end
+---@param opts? table Priority, class or entityDef filter.
+function on.player_anim(key, handler, opts) end
 
 ---Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it.
 ---Realm: shared. Handlers combine: filter.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, cmd: UserCmd)
-function on.player_input(key, handler) end
+---@param opts? table Priority, class or entityDef filter.
+function on.player_input(key, handler, opts) end
 
 ---Calls the handler before the game moves the player each step; returning true replaces that movement.
 ---Realm: server. Handlers combine: exclusive.
 ---The handler may return boolean|nil: true skips the game's own movement for this step and stops later handlers; anything else lets it run.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, move: table): boolean|nil
-function on.player_move(key, handler) end
+---@param opts? table Priority, class or entityDef filter.
+function on.player_move(key, handler, opts) end

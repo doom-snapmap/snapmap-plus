@@ -1223,6 +1223,14 @@
    "disposition": "wrapped"
   },
   {
+   "id": "net.idPresentableAnimatedEntity.anim_stack_layers",
+   "kind": "system",
+   "owner": "idPresentableAnimatedEntity",
+   "name": "Serialize",
+   "disposition": "exclude",
+   "reason": "A client cannot keep a layer of its own on an animated entity the snapshot carries: every snapshot rewrites the client's layer list slot by slot from the host's, so a layer only the client added is dropped from the stack (or, where the host has a layer of the same type in that slot, overwritten with the host's state) at the next snapshot, and a call made on host and client together cannot line the two lists up, because the client's add lands before or after the snapshot that first carries the host's layer. No shared-realm variant: play_animation stays server realm."
+  },
+  {
    "id": "net.gamemsg.set",
    "kind": "message",
    "owner": "idGameLocal",
@@ -1481,7 +1489,7 @@
     "example": "ply:get(\"clientWeaponFire.fireCountPrimary\")"
    },
    "set": {
-    "selector": "core census lane net, less the message classes, the service machinery and the types other lanes claim",
+    "selector": "core's type list, lane net with policy read, server, less the message classes, the service machinery and the types other lanes claim",
     "count": 34,
     "members": [
      "attackerLoadoutData_t",
@@ -1522,6 +1530,92 @@
    }
   },
   {
+   "id": "net.reflect.shared_types",
+   "kind": "field",
+   "owner": "typeinfo",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "reflect",
+    "exists": true,
+    "table": "fields",
+    "key": "set:ledger/sets/net.reflect.shared_types.json",
+    "policy": {
+     "access": "read",
+     "realm": "shared"
+    },
+    "example": "decl(\"mapInfo\", native(\"mapinfo/game/classic/e1m1\")):get(\"prettyMapName\")"
+   },
+   "set": {
+    "selector": "core's type list, lane net with policy read, shared",
+    "count": 1,
+    "members": [
+     "idDeclMapInfo"
+    ]
+   }
+  },
+  {
+   "id": "net.reflect.enums",
+   "kind": "enum",
+   "owner": "enums",
+   "disposition": "generic",
+   "route": {
+    "mechanism": "enum",
+    "exists": true,
+    "table": "enums",
+    "key": "@members",
+    "policy": {},
+    "example": "enum('snapEndGameState_t').SNAP_END_GAME_VICTORY"
+   },
+   "set": {
+    "selector": "enums core's enum list assigns to the net lane, cited by name, less those another lane claims",
+    "count": 42,
+    "members": [
+     "baronGroundPoundType_t",
+     "broadcastPumpFrequency_t",
+     "broadcastPumpMethod_t",
+     "broadcastValidExecutionTime_t",
+     "clientMsgStat_t",
+     "fxExtraCondition_t",
+     "gameUIMessage_t",
+     "hackModuleID_t",
+     "idAchievementSystem::matchType_t",
+     "idClientGameMsg_CoopArchvileState::clientGameMsgArchvileState_t",
+     "idClientGameMsg_HandsThrow::clientGameMsgHandsThrow_t",
+     "idClientGameMsg_ProjectileHitSplash::simplified_t",
+     "idClientGameMsg_RequestPreGameLoadoutChange::requestType_t",
+     "idClientGameMsg_TriggerFX::fxTriggerType_t",
+     "idClientGameMsg_TriggerLocalFX::fxTriggerType_t",
+     "idClientGameMsg_Use::useMode_t",
+     "idDebugGraph::captionPos_t",
+     "idDebugGraph::fillMode_t",
+     "idForgeTelemetryClient::telemetryType_t",
+     "idHttpClient::mode_t",
+     "idHttpClient::version_t",
+     "idHttpHeaders::contentType_t",
+     "idHttpHeaders::transferEncoding_t",
+     "idHttpRequest::method_t",
+     "idHttpResponse::TransportError_t",
+     "idHttpUri::queryParamItemType_t",
+     "idHttpUri::queryParamValueType_t",
+     "idHttpUri::scheme_t",
+     "idNetTelemetry::HighWaterMarkTracker",
+     "idNetTelemetry::StallSystems",
+     "idSession::leaderboardScope_t",
+     "idSession::sessionOption_t",
+     "idSession::sessionState_t",
+     "idSnapshotLog::snapshotLogStat_t",
+     "idSnapshotMetrics::smGraphs_t",
+     "lobbyReadyCmd_t",
+     "logEventSeverity_t",
+     "netadrtype_t",
+     "replicationType_t",
+     "snapDroppableNotification_t",
+     "snapEndGameState_t",
+     "typestrictMonotonicTimestampUnique"
+    ]
+   }
+  },
+  {
    "id": "net.reflect.message_types",
    "kind": "field",
    "owner": "typeinfo",
@@ -1538,7 +1632,7 @@
     "example": "game.get(\"queuedReliableMsgs\")"
    },
    "set": {
-    "selector": "core census lane net, names starting idClientGameMsg",
+    "selector": "core's type list, lane net with policy read, server, names starting idClientGameMsg",
     "count": 165,
     "members": [
      "idClientGameMsg",
@@ -1726,7 +1820,7 @@
     "example": "ply:get(\"playerStatusGauge_health.mean\")"
    },
    "set": {
-    "selector": "core census lane net: the named service, telemetry, session, lobby, address, snapshot and bit-message types",
+    "selector": "core's type list, lane net with policy read, server: the named service, telemetry, session, lobby, address and snapshot types",
     "count": 71,
     "members": [
      "Account",

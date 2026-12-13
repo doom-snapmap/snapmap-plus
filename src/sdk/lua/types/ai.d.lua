@@ -32,6 +32,17 @@ function Entity:wound_effect(wound, condition) end
 ---@return boolean|nil # nil when the entity is not an actor or is gone.
 function Entity:off_limits() end
 
+---Lists the gore nodes where a demon has an open or pending wound.
+---Realm: server. Leaves behind: none.
+---@return string[]|nil nodes # names of the gore nodes with an open wound, those about to show last
+---@return string|nil why # the reason when the first value is nil
+function Entity:wounds_open() end
+
+---Answers the pain reaction a demon is playing now.
+---Realm: server. Leaves behind: none.
+---@return string|nil reaction # the pain reaction name such as PAIN_FALTER, or nil when none is playing
+function Entity:pain() end
+
 ---Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint.
 ---Realm: server. Leaves behind: entity.
 ---@param definition string name of an entityDef of this mod
@@ -273,7 +284,7 @@ function AI:reset_motion_correction() end
 ---Tells whether the demon is standing on the ground.
 ---Realm: server. Leaves behind: none.
 ---@return boolean|nil # True when grounded, false when airborne, nil when a different physics body is active.
-function AI:on_ground() end
+function AI:is_on_ground() end
 
 ---Reads or sets whether a flying demon's flight controller is on.
 ---Realm: server. Leaves behind: entity.
@@ -490,6 +501,44 @@ function AI:anim_variable(name, value) end
 ---Realm: server. Leaves behind: none.
 ---@return table[]|nil # A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read.
 function AI:relations() end
+
+---Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage.
+---Realm: server. Leaves behind: entity.
+---@param rows table rows { limit_or_name, multiplier }: a damage name or an increasing upper damage limit, and the nonnegative multiplier for the hit-reaction animation weight; an empty table removes the profile
+---@return boolean ok
+function AI:twitch_response(rows) end
+
+---Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
+---@class Fsm
+fsm = {}
+
+---Registers a condition class that a demon's state machine can test.
+---Realm: server. Leaves behind: hooks.
+---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
+---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns true or false.
+function fsm.condition(name, fn) end
+
+---Registers a snippet class, a piece of code a demon's state machine runs.
+---Realm: server. Leaves behind: hooks.
+---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
+---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; a true or false or a number it returns is passed back to the machine.
+function fsm.snippet(name, fn) end
+
+---Registers a transition class that decides whether a demon's state machine moves on and by which link.
+---Realm: server. Leaves behind: hooks.
+---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
+---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns the link's code, or false for no transition.
+function fsm.transition(name, fn) end
+
+---Registers a state class that a demon's state machine can enter, update and leave.
+---Realm: server. Leaves behind: hooks.
+---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
+---@param state table A table with enter, update and exit functions, each optional and called as fn(demon, n); a number a function returns is passed back to the machine as a code.
+function fsm.state(name, state) end
+
+---Operations for computer-controlled players.
+---@class Bot
+bot = {}
 
 ---Registers how each piece of the named entityDef is thrown when it breaks; the registration is dropped when the map ends.
 ---Realm: server. Leaves behind: entity.

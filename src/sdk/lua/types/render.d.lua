@@ -6,35 +6,27 @@
 ---@class Entity
 local Entity = {}
 
----Deals damage from a damage decl to this entity, credited to the attacker.
----Realm: server. Leaves behind: none.
----@param damage string name of a damage decl
----@param attacker? Entity default the world
----@param from? Vec3|Entity where the damage comes from, which sets its direction; default the attacker, or just above the target
----@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
-function Entity:damage(damage, attacker, from) end
+---Sets how see-through the entity is.
+---Realm: server. Leaves behind: entity.
+---@param opacity number 0 invisible to 1 solid; values outside are clamped.
+---@return boolean # true when applied
+function Entity:set_opacity(opacity) end
 
----Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl.
----Realm: server. Leaves behind: none.
----@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
----@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
-function Entity:damage_hit(options) end
+---Sets a shader parameter on the entity's render model.
+---Realm: server. Leaves behind: entity.
+---@param name string The render parm's name.
+---@param x number|table A { x, y, z, w } table, or the first number.
+---@param y? number Second number; defaults to x.
+---@param z? number Third number; defaults to x.
+---@param w? number Fourth number; 1 by default.
+---@return boolean # true when applied
+function Entity:set_render_parm(name, x, y, z, w) end
 
----Answers the world position and facing of a model tag or joint of this entity.
----Realm: server. Leaves behind: none.
----@param name string a tag of a demon's model, else a joint name
----@return Vec3|nil position # world position; nil when the entity has no such tag or joint
----@return Vec3|nil forward # the direction the tag or joint faces
-function Entity:tag(name) end
-
----Answers the world position and the full forward, left and up axes of a demon's model tag.
----Realm: server. Leaves behind: none.
----@param name string a model tag name
----@return Vec3|nil origin # nil when the entity has no such tag
----@return Vec3 forward
----@return Vec3 left
----@return Vec3 up
-function Entity:tag_frame(name) end
+---Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights.
+---Realm: server. Leaves behind: entity.
+---@param enable boolean true to start mirroring, false to stop.
+---@return boolean # true when the mirroring was set or cleared
+function Entity:mirror_parent_looks(enable) end
 
 ---Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment.
 ---Realm: client. Leaves behind: hud.
@@ -52,11 +44,6 @@ function Entity:draw_ribbon(points, color) end
 ---@return boolean drawn
 function Entity:draw_ribbon_strip(knots, v, flipbook, view_offset) end
 
----Answers the pain reaction a demon is playing now.
----Realm: server. Leaves behind: none.
----@return string|nil reaction # the pain reaction name such as PAIN_FALTER, or nil when none is playing
-function Entity:pain() end
-
 ---Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX.
 ---Realm: server. Leaves behind: none.
 ---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
@@ -69,20 +56,6 @@ function Entity:start_fx(condition) end
 ---@return boolean ok
 function Entity:stop_fx(condition) end
 
----Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity.
----Realm: server. Leaves behind: none.
----@param enable? boolean true starts the native EMP stun loop, false stops it; default true
----@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
----@return boolean ok
-function Entity:emp_stun(enable, options) end
-
----Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity.
----Realm: server. Leaves behind: entity.
----@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
----@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }
----@return boolean ok
-function Entity:set_burn(enable, options) end
-
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
 ---Realm: server. Leaves behind: none.
 ---@param other Entity the entity to look at; the sight line aims about 40 game units above its origin
@@ -90,78 +63,20 @@ function Entity:set_burn(enable, options) end
 ---@return boolean|nil visible # nil when either entity is gone or the tag is not found
 function Entity:can_see_from(other, tag) end
 
----Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.
----Realm: server. Leaves behind: none.
----@param size Vec3 the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it
----@return table hits # an array, soonest first, of { projectile = projectile, seconds = number }
-function Entity:incoming_projectiles(size) end
-
----The render module's calls on the ai kind, which the ai module declares.
----@class AI
-local AI = {}
-
----Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage.
+---Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds.
 ---Realm: server. Leaves behind: entity.
----@param rows table rows { limit_or_name, multiplier }: a damage name or an increasing upper damage limit, and the nonnegative multiplier for the hit-reaction animation weight; an empty table removes the profile
----@return boolean ok
-function AI:twitch_response(rows) end
+---@param colours table Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time.
+---@return boolean|nil # true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached
+function Entity:recolour(colours) end
 
----Launches a projectile from a demon toward an entity or a position at the projectile's own speed.
----Realm: server. Leaves behind: entity.
----@param projectile string name of a projectile decl
----@param origin string|Vec3 a tag or joint of the demon, or a world position
----@param target Entity|Vec3 an entity to aim at or a position to fly toward
----@return Projectile|nil projectile # nil when it could not be launched
-function AI:fire(projectile, origin, target) end
+---A box of the world lit by one of this mod's environments, as environment_area returns it.
+---@class EnvironmentArea
+local EnvironmentArea = {}
 
----Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved.
----Realm: server. Leaves behind: entity.
----@param projectile string name of a projectile decl
----@param origin string|Vec3 a tag or joint of the demon, or a world position
----@param velocity Vec3 game units per second, not zero
----@return Projectile|nil projectile # nil when it could not be launched
-function AI:launch(projectile, origin, velocity) end
-
----The render module's calls on the projectile kind, which the weapon module declares.
----@class Projectile
-local Projectile = {}
-
----Turns a projectile this mod launched to fly toward a target.
----Realm: server. Leaves behind: entity.
----@param target Vec3|Entity an entity or a position to fly toward
----@param speed? number game units per second, above 0; default the current speed
----@return boolean|nil ok # nil when the projectile is gone
-function Projectile:steer(target, speed) end
-
----Detonates a projectile this mod launched at once.
----Realm: server. Leaves behind: none.
----@return boolean|nil ok # nil when the projectile is gone
-function Projectile:explode() end
-
----Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity.
----Realm: server. Leaves behind: entity.
----@param gravity? number game units per second squared, 0 or more; omit to read
----@return number|boolean|nil result # when reading, the gravity last set (nil when none was set); when setting, true when applied
-function Projectile:gravity(gravity) end
-
----Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity.
----Realm: server. Handlers combine: filter.
----The handler may return boolean|number|table|nil: nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those
----@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
----@param handler fun(victim: Entity, hit: table): boolean|number|table|nil
-function on.before_damage(key, handler) end
-
----Calls the handler once whenever any actor dies in the map, whether stock or modded.
----Realm: server. Handlers combine: notify.
----@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
----@param handler fun(victim: Entity, info: table)
-function on.kill(key, handler) end
-
----Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.
----Realm: server. Handlers combine: notify.
----@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
----@param handler fun(projectile: Entity, info: table)
-function on.projectile_impact(key, handler) end
+---Ends the area so the level's own lighting returns inside its box.
+---Realm: server. Leaves behind: environment.
+---@return boolean
+function EnvironmentArea:remove() end
 
 ---Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended.
 ---Realm: server. Leaves behind: none.
@@ -172,41 +87,6 @@ function on.projectile_impact(key, handler) end
 ---@param attacker? Entity one of the mod's entities; default the world
 ---@return table|nil hit # nil when nothing is hit; else { position = vec3, normal = vec3, entity = entity (only when an entity was hit) }
 function hitscan(from, direction, damage, range, attacker) end
-
----Deals area damage around a point as the damage decl describes, credited to the attacker.
----Realm: server. Leaves behind: none.
----@param center Vec3|Entity
----@param damage string name of a damage decl
----@param attacker? Entity default the world
----@return boolean ok # false when the damage could not be queued
-function radius_damage(center, damage, attacker) end
-
----Deals damage from a damage decl to one entity, credited to the attacker.
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `entity:damage` instead.
----@param target Entity
----@param damage string name of a damage decl
----@param attacker? Entity default the world
----@param from? Vec3|Entity where the damage comes from, which sets its direction; default the attacker, or just above the target
----@return boolean landed # true when the target's health fell (or, for an entity without health, when the damage ran)
-function damage(target, damage, attacker, from) end
-
----Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl.
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `entity:damage_hit` instead.
----@param target Entity
----@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
----@return boolean landed # true when the target's health fell (or, for an entity without health, when the damage ran)
-function damage_hit(target, options) end
-
----Deals area damage at a point and optionally spawns an effect entity there.
----Realm: server. Leaves behind: entity.
----@param position Vec3|Entity
----@param damage string name of a damage decl
----@param effect? string name of one of this mod's entityDefs, spawned at the position
----@param attacker? Entity default the world
----@return Entity|nil effect # the spawned effect entity, or nil when no effect was given or it could not be made
-function explode(position, damage, effect, attacker) end
 
 ---Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity.
 ---Realm: server. Leaves behind: entity.
@@ -232,22 +112,6 @@ function move_effect(effect, position, direction) end
 ---@return boolean ok
 function stop_effect(target, condition) end
 
----Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer).
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `entity:start_fx` instead.
----@param target Entity any entity (stock demon, player, or mod entity)
----@param condition string|integer FX_* condition name or non-negative fxCondition_t id
----@return boolean ok
-function start_fx(target, condition) end
-
----Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer).
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `entity:stop_fx` instead.
----@param target Entity any entity (stock demon, player, or mod entity)
----@param condition string|integer FX_* condition name or non-negative fxCondition_t id
----@return boolean ok
-function stop_fx(target, condition) end
-
 ---Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead.
 ---Realm: client. Leaves behind: hud.
 ---@param ribbon string name of any loaded ribbon decl (e.g. bfg_beam_arc, arccannon, or a mod ribbon decl)
@@ -261,32 +125,6 @@ function draw_beam(ribbon, points, color) end
 ---@param effect? string name of one of this mod's fx decls; default all of the mod's fx decls
 ---@return boolean ok # true when the rule is in place
 function end_effects_at_once(effect) end
-
----Plays a sound decl from an entity on one of its sound channels.
----Realm: server. Leaves behind: audio.
----@param target Entity
----@param sound string name of a sound decl
----@param channel? string any, voice, body, weapon or item; default any
----@return boolean started
-function sound(target, sound, channel) end
-
----Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity.
----Realm: server. Leaves behind: none.
----@deprecated Api 1 only; api 2 calls `entity:emp_stun` instead.
----@param target Entity the AI entity to electrocute or release
----@param enable? boolean true starts the native EMP stun loop, false stops it; default true
----@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
----@return boolean ok
-function emp_stun(target, enable, options) end
-
----Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity.
----Realm: server. Leaves behind: entity.
----@deprecated Api 1 only; api 2 calls `entity:set_burn` instead.
----@param target Entity the AI entity to ignite or extinguish
----@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
----@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }
----@return boolean ok
-function set_burn(target, enable, options) end
 
 ---Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end.
 ---Realm: client. Leaves behind: entity.
@@ -302,3 +140,22 @@ function project_decal(material, position, normal, options) end
 ---@param handle integer decal handle returned by project_decal
 ---@return boolean ok
 function remove_decal(handle) end
+
+---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
+---Realm: server. Leaves behind: environment.
+---@param name string The name of one of this mod's environments (environments/<name>.decl).
+---@return boolean|nil # true when the environment is set, nil when it could not be (no room for another entity)
+function set_environment(name) end
+
+---Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it.
+---Realm: server. Leaves behind: environment.
+---@param name string The name of one of this mod's environments.
+---@param corner_a Vec3 One corner of the box.
+---@param corner_b Vec3 The opposite corner of the box.
+---@return EnvironmentArea|nil # The area, or nil when the environment could not be applied.
+function environment_area(name, corner_a, corner_b) end
+
+---Removes the environment set with set_environment, blending the level's own lighting back.
+---Realm: server. Leaves behind: environment.
+---@return boolean # always true
+function clear_environment() end

@@ -15,7 +15,7 @@
       "returns": [
         { "type": "integer", "doc": "The Wwise id of the name; 0 when it cannot be looked up." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["audio.AK.GetIDFromString", "audio.AK.GetIDFromString_w"],
       "doc": "Looks up the Wwise id of a name."
     },
@@ -28,7 +28,7 @@
       "returns": [
         { "type": "integer", "doc": "The playing id to pass to audio.stop_playing; 0 when nothing started." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.PostEvent", "audio.AK.LoadBank", "audio.AK.PostEvent_queue", "audio.product.rule_s_banks", "audio.system.ui_sound", "net.system.client_presentation", "snapmap.system.audio_music"],
       "doc": "Starts a Wwise sound event and returns its playing id."
     },
@@ -41,7 +41,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the sound was stopped." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.StopPlayingID"],
       "doc": "Stops one playing sound, with an optional fade-out."
     },
@@ -53,7 +53,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the sounds were stopped." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.StopAll", "entity.idEntity.slot095_StopAllSounds"],
       "doc": "Stops every sound playing on a source."
     },
@@ -68,7 +68,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the value was set." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.SetRTPCValue_id", "audio.AK.SetRTPC_internal"],
       "doc": "Sets a Wwise real-time parameter, optionally for one source and with a fade."
     },
@@ -81,7 +81,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the state was set; false when a name has no id." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.SetState_flags"],
       "doc": "Sets a Wwise state group to a state."
     },
@@ -95,7 +95,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the switch was set." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.SetSwitch", "audio.AK.SetSwitch_id"],
       "doc": "Sets a Wwise switch group to a switch for a source."
     },
@@ -108,7 +108,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the object was registered." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.RegisterGameObj", "audio.AK.RegisterGameObj_named"],
       "doc": "Creates a custom sound source with a numeric id; it is removed when the map ends."
     },
@@ -120,7 +120,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the object was removed." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.UnregisterGameObj"],
       "doc": "Removes a custom sound source."
     },
@@ -135,7 +135,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the position was set." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.SetPosition"],
       "doc": "Places a sound source at a world position and orientation."
     },
@@ -145,7 +145,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the game's audio-input callbacks can be reached." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["audio.product.mixer"],
       "doc": "Reports whether the game's audio-input (PCM) seam is available."
     },
@@ -158,7 +158,7 @@
       "returns": [
         { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.LoadBank", "audio.product.mixer", "audio.system.ui_sound"],
       "doc": "Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space."
     },
@@ -171,7 +171,7 @@
       "returns": [
         { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.speech"],
       "doc": "Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS."
     },
@@ -184,7 +184,7 @@
       "returns": [
         { "type": "integer", "doc": "A voice id for audio.stop_voice, audio.is_voice_playing and audio.set_voice_volume; 0 when speech could not be played." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.speech"],
       "doc": "Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space."
     },
@@ -197,7 +197,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when an active voice was stopped." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
       "doc": "Stops one software-mixed voice, with an optional fade-out."
     },
@@ -209,7 +209,7 @@
       "returns": [
         { "type": "boolean", "doc": "True once every active voice has been stopped or started fading." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
       "doc": "Stops every active software-mixed voice."
     },
@@ -222,7 +222,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the voice's volume was updated." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
       "doc": "Changes the volume of a playing software-mixed voice."
     },
@@ -235,7 +235,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the voice's pitch was updated." }
       ],
-      "realm": "client", "teardown": "audio", "since": 1,
+      "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
       "doc": "Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking."
     },
@@ -247,7 +247,7 @@
       "returns": [
         { "type": "boolean", "doc": "True while the voice is still active in the mixer." }
       ],
-      "realm": "client", "teardown": "none", "since": 1,
+      "realm": "client", "teardown": "none",
       "covers": ["audio.product.mixer"],
       "doc": "Reports whether a software-mixed voice is currently playing."
     }

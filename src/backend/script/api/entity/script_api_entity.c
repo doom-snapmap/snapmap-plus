@@ -1029,9 +1029,32 @@ static int l_clear_environment(lua_State *L)
 static int l_tint(lua_State *L) { return tint_call(L, "tint", 0); }
 static int l_glow(lua_State *L) { return tint_call(L, "glow", 1); }
 
+static int l_entities(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int num, n = 0, slots;
+    lua_newtable(L);
+    if (!e || !e->slot_spawn_id || !e->resolve || !e->slots) return 1;
+    slots = e->slots();
+    for (num = 0; num < slots; num++) {
+        uint32_t id = e->slot_spawn_id(num);
+        void *ent;
+        sh_script_handle h;
+        if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
+        ent = e->resolve(id);
+        h = ent ? sh_script_api_handle_of(ent) : 0;
+        if (!h) continue;
+        sh_script_push_entity(L, h);
+        lua_rawseti(L, -2, (lua_Integer)++n);
+    }
+    return 1;
+}
+
 #include "script_api_entity.gen.h"
+#include "script_api_render_environment.gen.h"
 
 void sh_script_api_entity_register(void)
 {
     sh_script_api_add_rows(k_api_entity, K_API_ENTITY_COUNT);
+    sh_script_api_add_rows(k_api_render_environment, K_API_RENDER_ENVIRONMENT_COUNT);
 }

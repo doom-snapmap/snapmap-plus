@@ -30,7 +30,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the item of the given decl that the player carries.",
     "kind": {
      "name": "item",
@@ -88,7 +87,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Lists the status effects running on an actor.",
     "kind": {
      "name": "status_effect",
@@ -141,7 +139,6 @@
     "realm": "shared",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Returns the player's first-person hands.",
     "kind": {
      "name": "hands",
@@ -204,7 +201,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Runs an engine event on the receiver now.",
     "extends": [
      "game:run_event",
@@ -351,7 +347,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Reads a reflected field by path, following managed pointers into non-entity objects by their runtime class.",
     "extends": [
      "reflect:get",
@@ -401,7 +396,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -589,7 +583,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Switches the equipped weapon's fire mode.",
     "needs": [
      "WeaponSetFireMode"
@@ -628,7 +621,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets the equipped weapon's charge fraction.",
     "needs": [
      "WeaponSetChargePercent",
@@ -669,7 +661,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Activates or removes a weapon mod on the equipped weapon.",
     "binds_vslot": {
      "activate": {
@@ -717,7 +708,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Activates or removes a weapon mod on the equipped weapon.",
     "binds_vslot": {
      "activate": {
@@ -767,7 +757,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Answers whether the equipped weapon could fire now.",
     "binds_vslot": {
      "call": {
@@ -812,7 +801,6 @@
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "since": 2,
     "doc": "Answers whether the equipped weapon could fire now.",
     "binds_vslot": {
      "call": {
@@ -858,7 +846,6 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler each frame a carried weapon runs its own update.",
     "site": {
      "site": "weapon_think",
@@ -1095,7 +1082,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a player presses a weapon's alternate trigger; returning false blocks it.",
     "site": {
      "site": "weapon_alt_fire",
@@ -1166,7 +1152,6 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a weapon finishes reloading a fire mode and its clip has been filled.",
     "site": {
      "site": "weapon_reload",
@@ -1223,7 +1208,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler before a player takes a pickup; returning false leaves it.",
     "site": {
      "site": "pickup",
@@ -1303,7 +1287,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Starts a status effect on an actor.",
     "needs": [
      "StatusEffectAddStatusEffect",
@@ -1332,7 +1315,6 @@
     ],
     "realm": "server",
     "teardown": "none",
-    "since": 2,
     "doc": "Ends the status effect.",
     "needs": [
      "StatusEffectRemoveEffect"
@@ -1374,7 +1356,6 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a status effect starts or ends on an actor.",
     "site": {
      "site": "status_effect",
@@ -1427,7 +1408,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler before a killed entity drops its loot; returning false drops nothing.",
     "site": {
      "site": "loot_drop",
@@ -1477,7 +1457,6 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a projectile explodes.",
     "site": {
      "site": "projectile_explode",
@@ -1552,7 +1531,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler before a hitscan shot is traced, from a player's weapon or any other shooter; returning false skips the shot.",
     "site": {
      "site": "hitscan_shot",
@@ -1606,7 +1584,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a player starts a melee attack; returning false skips it.",
     "site": {
      "site": "melee",
@@ -1656,7 +1633,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler when a player throws an equipment item; returning false keeps it.",
     "site": {
      "site": "throw_item",
@@ -1705,7 +1681,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -1791,7 +1766,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -1862,7 +1836,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -1933,7 +1906,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -1944,53 +1916,12 @@
      "class": "idProjectile",
      "slot": 130,
      "subtree": true,
+     "except_subtrees": [
+      "idProjectile_StrikerGrenade"
+     ],
      "bypass_audit": {
-      "vk": [
-       {
-        "from": "141860c4d",
-        "in": "FUN_141860b20",
-        "impl": "0x140394380",
-        "why": "the shared 4-byte 'return 0' body (identical-code folded) that unrelated functions also call; not a damage call"
-       },
-       {
-        "from": "141aafcf4",
-        "in": "FUN_141aaf960",
-        "impl": "0x140394380",
-        "why": "the shared 4-byte 'return 0' body (identical-code folded) that unrelated functions also call; not a damage call"
-       },
-       {
-        "from": "140959b79",
-        "in": "FUN_140959b00",
-        "impl": "0x140394380",
-        "why": "the shared 4-byte 'return 0' body (identical-code folded) that unrelated functions also call; not a damage call"
-       },
-       {
-        "from": "140959e94",
-        "in": "FUN_140959b80",
-        "impl": "0x140394380",
-        "why": "idDynamicEntity_Damageable's own slot-130 override (patched by weapon.idDynamicEntity_Damageable.Damage) calling its parent's Damage, which is this same folded 'return 0' body; it is not a call on a idProjectile"
-       }
-      ],
-      "gl": [
-       {
-        "from": "141861dfd",
-        "in": "FUN_141861cd0",
-        "impl": "0x1406824f0",
-        "why": "the shared 4-byte 'return 0' body (identical-code folded) that unrelated functions also call; not a damage call"
-       },
-       {
-        "from": "1409589e9",
-        "in": "FUN_140958970",
-        "impl": "0x1406824f0",
-        "why": "the shared 4-byte 'return 0' body (identical-code folded) that unrelated functions also call; not a damage call"
-       },
-       {
-        "from": "140958d04",
-        "in": "FUN_1409589f0",
-        "impl": "0x1406824f0",
-        "why": "idDynamicEntity_Damageable's own slot-130 override (patched by weapon.idDynamicEntity_Damageable.Damage) calling its parent's Damage, which is this same folded 'return 0' body; it is not a call on a idProjectile"
-       }
-      ],
+      "vk": [],
+      "gl": [],
       "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
      },
      "hook": {
@@ -2009,7 +1940,7 @@
    },
    "set": {
     "selector": "vtable slot 130 (Damage) of idProjectile and every lane class below it",
-    "count": 32,
+    "count": 31,
     "members": [
      "idProjectile.Damage",
      "idProjectile_AutoTurret.Damage",
@@ -2039,7 +1970,6 @@
      "idProjectile_SiphonGrenade.Damage",
      "idProjectile_Slicer.Damage",
      "idProjectile_StealthField.Damage",
-     "idProjectile_StrikerGrenade.Damage",
      "idProjectile_SwarmMissile.Damage",
      "idProjectile_SwarmMissile_V2.Damage",
      "idProjectile_ThreatSensor.Damage"
@@ -2079,7 +2009,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2150,7 +2079,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2222,7 +2150,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2293,7 +2220,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2365,7 +2291,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2437,7 +2362,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2601,7 +2525,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2680,7 +2603,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2752,7 +2674,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2824,7 +2745,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2896,7 +2816,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -2968,7 +2887,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3040,7 +2958,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3112,7 +3029,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3232,7 +3148,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3304,7 +3219,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3376,7 +3290,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3448,7 +3361,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3561,7 +3473,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3633,7 +3544,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3721,7 +3631,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3795,7 +3704,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3867,7 +3775,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -3939,7 +3846,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4011,7 +3917,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4088,7 +3993,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4160,7 +4064,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4232,7 +4135,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4305,7 +4207,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4415,7 +4316,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4487,7 +4387,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4559,7 +4458,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4631,7 +4529,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4703,7 +4600,6 @@
     "compose": "filter",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
     "extends": [
      "combat:before_damage"
@@ -4772,7 +4668,6 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "since": 2,
     "doc": "Calls the handler after an entity has taken damage, with what was applied.",
     "extends": [
      "combat:after_damage"
@@ -5392,7 +5287,6 @@
     ],
     "realm": "server",
     "teardown": "entity",
-    "since": 2,
     "doc": "Sets the equipped weapon's charge fraction.",
     "needs": [
      "WeaponSetChargePercent",
@@ -6127,8 +6021,8 @@
    "disposition": "exclude",
    "reason": "Each is the body of a virtual introduced by a class outside this lane, named by its slot because the virtual's name belongs to the owning lane's row; it is reached only through that virtual's row in its owning lane, which calls through the vtable and so reaches this body. Listing them keeps every lane vtable slot accounted for without a second row for the same virtual.",
    "set": {
-    "selector": "vtable slots the lane's classes override whose virtual is introduced by an ancestor outside the lane (idEntity, idAnimatedEntity, idEventReceiver, idClass and the other non-lane bases), except slot 130 (Damage), whose lane bodies are the weapon.<class>.Damage sets, and the non-entity receivers' slot 4 (event dispatch), the members of weapon.idInventoryItem.event_receiver",
-    "count": 1483,
+    "selector": "vtable slots the lane's classes override whose virtual is introduced by an ancestor outside the lane (idEntity, idAnimatedEntity, idEventReceiver, idClass and the other non-lane bases), except the slot-130 (Damage) entries that are members of the weapon.<class>.Damage sets (a stub override such as idProjectile_StrikerGrenade's, which holds idEntity's folded 'return 0' body, stays here), and the non-entity receivers' slot 4 (event dispatch), the members of weapon.idInventoryItem.event_receiver",
+    "count": 1484,
     "members": [
      "idAIHealth.vslot_42",
      "idAIHealth.vslot_43",
@@ -6531,6 +6425,7 @@
      "idProjectile_StrikerGrenade.vslot_15",
      "idProjectile_StrikerGrenade.vslot_113",
      "idProjectile_StrikerGrenade.vslot_127",
+     "idProjectile_StrikerGrenade.vslot_130",
      "idProjectile_StrikerGrenade.vslot_272",
      "idProjectile_StrikerGrenade.vslot_273",
      "idProjectile_SwarmMissile.vslot_0",
@@ -7631,7 +7526,7 @@
      "call": "both",
      "observe": true,
      "cancel": false,
-     "realm": "server",
+     "realm": "client",
      "teardown": "entity"
     },
     "example": "players()[1]:active_item():run_event(\"stopFireSound\", ent, \"decl/name\")"
@@ -9743,7 +9638,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"aimAssist\", \"<name>\"):set(\"targetAdhesionEnable\", v)"
    },
@@ -9835,7 +9730,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"aimAssist\", \"<name>\"):get(\"targetSelection\")"
    },
@@ -9868,7 +9763,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"ammo\", \"<name>\"):set(\"projectileDecl\", v)"
    },
@@ -9911,7 +9806,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"ammo\", \"<name>\"):get(\"sharedAmmoPoolDecl\")"
    },
@@ -9939,7 +9834,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"damage\", \"<name>\"):set(\"weaponDamageType\", v)"
    },
@@ -10148,7 +10043,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"damage\", \"<name>\"):get(\"bulletPenetrationData\")"
    },
@@ -10208,7 +10103,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"designSystem_beacon_upgrades\", \"<name>\"):set(\"commodityIncome\", v)"
    },
@@ -10230,7 +10125,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"designSystem_turret_upgrades\", \"<name>\"):set(\"weaponDecl\", v)"
    },
@@ -10252,7 +10147,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"designSystem_upgrades\", \"<name>\"):set(\"normalGroupName\", v)"
    },
@@ -10281,7 +10176,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"designSystem_upgrades\", \"<name>\"):get(\"meshKitGroupNames\")"
    },
@@ -10307,7 +10202,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"explosion\", \"<name>\"):set(\"fxEntityDef\", v)"
    },
@@ -10340,7 +10235,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"explosion\", \"<name>\"):get(\"fireDamageInfos\")"
    },
@@ -10362,7 +10257,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"goreBehavior\", \"<name>\"):set(\"weaponSpecificGoreType\", v)"
    },
@@ -10410,7 +10305,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"goreBehavior\", \"<name>\"):get(\"multiGibInfo\")"
    },
@@ -10432,7 +10327,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"goreGraph\", \"<name>\"):set(\"depth\", v)"
    },
@@ -10469,7 +10364,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"goreGraph\", \"<name>\"):get(\"decalMat\")"
    },
@@ -10500,7 +10395,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"gorewounds\", \"<name>\"):set(\"ellipsoidAxis\", v)"
    },
@@ -10548,7 +10443,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"gorewounds\", \"<name>\"):get(\"clothAttachTag\")"
    },
@@ -10594,7 +10489,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"projectile\", \"<name>\"):set(\"clientModelName\", v)"
    },
@@ -10782,7 +10677,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"projectile\", \"<name>\"):get(\"worldPenetration\")"
    },
@@ -10836,7 +10731,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"projectileImpactEffect\", \"<name>\"):set(\"declDamage\", v)"
    },
@@ -10880,7 +10775,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"projectileImpactEffect\", \"<name>\"):get(\"tagName\")"
    },
@@ -10945,7 +10840,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"upgrade\", \"<name>\"):set(\"awardCondition\", v)"
    },
@@ -10976,7 +10871,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"upgrade\", \"<name>\"):get(\"prerequisites\")"
    },
@@ -11015,7 +10910,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weapon\", \"<name>\"):set(\"burstCount\", v)"
    },
@@ -11512,7 +11407,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weapon\", \"<name>\"):get(\"burstShootState\")"
    },
@@ -11680,7 +11575,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataArcCannon\", \"<name>\"):set(\"beamSplinePathDef\", v)"
    },
@@ -11743,7 +11638,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataArcCannon\", \"<name>\"):get(\"primaryFire\")"
    },
@@ -11776,7 +11671,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainGun\", \"<name>\"):set(\"spinUpTimeMS\", v)"
    },
@@ -11833,7 +11728,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainGun\", \"<name>\"):get(\"barrelAnim\")"
    },
@@ -11867,7 +11762,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainsaw\", \"<name>\"):set(\"chainBaseRPM\", v)"
    },
@@ -11915,7 +11810,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainsaw\", \"<name>\"):get(\"sound_from_STOP\")"
    },
@@ -11972,7 +11867,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainsawSlice\", \"<name>\"):set(\"idleRumble\", v)"
    },
@@ -11999,7 +11894,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChainsawSlice\", \"<name>\"):get(\"additiveChainAnim\")"
    },
@@ -12027,7 +11922,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChargeablePistol\", \"<name>\"):set(\"mediumChargeThreshold\", v)"
    },
@@ -12050,7 +11945,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChargeablePistol\", \"<name>\"):get(\"lowChargeFireSound\")"
    },
@@ -12075,7 +11970,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChargeball\", \"<name>\"):set(\"unchargedScoreIntervalMS\", v)"
    },
@@ -12113,7 +12008,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataChargeball\", \"<name>\"):get(\"persistantAdditiveAnims\")"
    },
@@ -12135,7 +12030,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataDamageShield\", \"<name>\"):set(\"fitlerDamageToAmmo\", v)"
    },
@@ -12161,7 +12056,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataDoubleBarrelShotgun\", \"<name>\"):get(\"shootFirstBarrelAnim\")"
    },
@@ -12186,7 +12081,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataLightningGun\", \"<name>\"):set(\"heatIncreasePerShot\", v)"
    },
@@ -12212,7 +12107,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataLightningGun\", \"<name>\"):get(\"muzzleAnim\")"
    },
@@ -12238,7 +12133,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataMachineGun\", \"<name>\"):get(\"clipPositionAnim\")"
    },
@@ -12260,7 +12155,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataMancubusGland\", \"<name>\"):set(\"explodeInHandTime\", v)"
    },
@@ -12283,7 +12178,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataPlasmaRifle\", \"<name>\"):set(\"enable\", v)"
    },
@@ -12318,7 +12213,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataPlasmaRifle\", \"<name>\"):get(\"secondaryFire\")"
    },
@@ -12342,7 +12237,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataRailGun\", \"<name>\"):set(\"useBaseChargeBehavior\", v)"
    },
@@ -12378,7 +12273,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataRailGun\", \"<name>\"):get(\"secondaryFire\")"
    },
@@ -12407,7 +12302,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataRevolver\", \"<name>\"):set(\"manageShellsIndividually\", v)"
    },
@@ -12429,7 +12324,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataRevolver\", \"<name>\"):get(\"cylinderFireAnims\")"
    },
@@ -12452,7 +12347,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataSalvoCannon\", \"<name>\"):get(\"thirdPersonIdleAnim\")"
    },
@@ -12476,7 +12371,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataStaticCannon\", \"<name>\"):set(\"chargePerThousandUnits\", v)"
    },
@@ -12522,7 +12417,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponDataStaticCannon\", \"<name>\"):get(\"friendlyLaserBeamMtr\")"
    },
@@ -12550,7 +12445,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponReticle\", \"<name>\"):set(\"style\", v)"
    },
@@ -12608,7 +12503,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponReticle\", \"<name>\"):get(\"fireControlHelper\")"
    },
@@ -12648,7 +12543,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponReticleSWFInfo\", \"<name>\"):set(\"reticleStyle\", v)"
    },
@@ -12671,7 +12566,7 @@
     "table": "decl_fields",
     "policy": {
      "access": "read",
-     "realm": "server"
+     "realm": "shared"
     },
     "example": "decl(\"weaponReticleSWFInfo\", \"<name>\"):get(\"reticleSWFInfoList\")"
    },
@@ -12820,6 +12715,13 @@
      "updateWeaponStateParms_t.shootParallelToGround"
     ]
    }
+  },
+  {
+   "id": "weapon.idPlayer.perk_lists",
+   "kind": "system",
+   "owner": "idPlayer",
+   "name": "l_has_perk",
+   "disposition": "wrapped"
   }
  ]
 }

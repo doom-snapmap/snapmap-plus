@@ -1,8 +1,12 @@
-/* script_net_test.c -- offline pure-C + Lua VM unit tests for:
+/* script_api_net_test.c -- offline pure-C + Lua VM unit tests for:
  *   - Phase 2 Lane M1: Host-driven stock SnapMap presentation messages (0x18, 0x7D-0x85)
  *   - Phase 6 Lane M2: Client presentation realm enforcement (net.realm, net.is_client)
  *   - Phase 6 Lane M3: Rate-capped custom 0x32 messaging (net.send, net.on) and
- *     replicated variables (net.set_var, net.get_var, net.on_var) with mod-salt isolation. */
+ *     replicated variables (net.set_var, net.var, net.on_var) with mod-salt isolation.
+ *   - Typed services: typed, directed channels (net.on opts, CALL frames, l_net_on, l_net_send), net.var
+ *     (l_net_get_var) and net.limits (l_net_limits), entity net vars (e:set_net_var, e:net_var, on.net_var:
+ *     l_set_net_var, l_net_var, l_on_net_var) on the host and on a client, their cap, and the late joiner's state
+ *     (SYNC_REQ, VAR_SYNC then ENT_SYNC, paced by the peer's queue). */
 #include <windows.h>
 #include <math.h>
 #include <stddef.h>
@@ -30,7 +34,8 @@ typedef struct fake_ent {
     int         peer_index;
 } fake_ent;
 
-static fake_ent g_ents[4];
+#define NET_TEST_ENTS 4
+static fake_ent g_ents[NET_TEST_ENTS];
 
 typedef struct recorded_send {
     int      msg_id;
@@ -66,6 +71,20 @@ static int             g_fake_track = 0;
 static int             g_send_calls = 0;
 static uint16_t        g_last_mask = 0;
 static int             g_last_to_host = 0;
+/* The late joiner's frames (VAR_SYNC, ENT_SYNC) sent to the watched peers: pairs counted, order checked (no map
+ * variable after an entity net var), each frame kept. */
+#define NET_TEST_SYNC_LOG 40
+static uint16_t        g_sync_watch = 0;
+static int             g_sync_var_pairs = 0, g_sync_ent_pairs = 0, g_sync_order_bad = 0, g_sync_frames = 0;
+static recorded_custom g_sync_log[NET_TEST_SYNC_LOG];
+static int             g_nsync_log = 0;
+
+static void sync_watch(uint16_t mask)
+{
+    g_sync_watch = mask;
+    g_sync_var_pairs = g_sync_ent_pairs = g_sync_order_bad = g_sync_frames = 0;
+    g_nsync_log = 0;
+}
 
 static void clear_sends(void)
 {
@@ -81,7 +100,7 @@ static void clear_sends(void)
 static void *f_resolve(uint32_t id)
 {
     int i;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < NET_TEST_ENTS; i++)
         if (g_ents[i].alive && g_ents[i].id == id) return &g_ents[i];
     return NULL;
 }
@@ -106,7 +125,7 @@ static int f_origin(void *ent, float out[3])
 static int f_slots(void) { return 2; }
 static uint32_t f_slot_spawn_id(int idx)
 {
-    if (idx >= 0 && idx < 4 && g_ents[idx].alive) return g_ents[idx].id;
+    if (idx >= 0 && idx < 2 && g_ents[idx].alive) return g_ents[idx].id;
     return SH_SCRIPT_SPAWN_ID_NONE;
 }
 static int f_difficulty(int *level) { if (level) *level = 2; return 1; }
@@ -169,6 +188,23 @@ static int f_net_send_reliable(int msg_id, const uint8_t *payload, size_t len, i
 static int f_net_send_custom(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
 {
     fake_charge(len, to_host, peer_mask);
+    if (!to_host && (peer_mask & g_sync_watch) && len > 6u && len <= SH_NET_CUSTOM_MAX_PACKET &&
+        (pkt[3] == SH_NET_SUBOP_VAR_SYNC || pkt[3] == SH_NET_SUBOP_ENT_SYNC)) {
+        uint8_t pairs = pkt[5u + pkt[4]];
+        g_sync_frames++;
+        if (pkt[3] == SH_NET_SUBOP_VAR_SYNC) {
+            if (g_sync_ent_pairs) g_sync_order_bad = 1;
+            g_sync_var_pairs += pairs;
+        } else {
+            g_sync_ent_pairs += pairs;
+        }
+        if (g_nsync_log < NET_TEST_SYNC_LOG) {
+            memcpy(g_sync_log[g_nsync_log].pkt, pkt, len);
+            g_sync_log[g_nsync_log].len = len;
+            g_sync_log[g_nsync_log].peer_mask = peer_mask;
+            g_nsync_log++;
+        }
+    }
     if (g_ncustoms < 32 && len <= SH_NET_CUSTOM_MAX_PACKET) {
         recorded_custom *c = &g_customs[g_ncustoms++];
         memcpy(c->pkt, pkt, len);
@@ -185,6 +221,10 @@ static int f_net_ensure_recv_hook(void)
     return 1;
 }
 
+/* No lobby users here: the session's one person is the local one (script_api_net_peer_test.c tests the people). */
+static int f_net_users(sh_net_user *out, int cap) { (void)out; (void)cap; return 0; }
+static int f_net_slot_user(int slot, uint64_t *key) { (void)slot; (void)key; return 0; }
+
 static const sh_script_net_engine g_fake_net_eng = {
     f_net_is_host,
     f_net_is_mp,
@@ -196,14 +236,16 @@ static const sh_script_net_engine g_fake_net_eng = {
     f_net_send_custom,
     f_net_ensure_recv_hook,
     f_net_host_peer,
-    f_net_peer_unacked
+    f_net_peer_unacked,
+    f_net_users,
+    f_net_slot_user
 };
 
 /* Test-only Lua helper to push a fake entity handle by index. */
 static int l_test_ent(lua_State *L)
 {
     int idx = (int)luaL_checkinteger(L, 1);
-    if (idx < 0 || idx >= 4 || !g_ents[idx].alive) { lua_pushnil(L); return 1; }
+    if (idx < 0 || idx >= NET_TEST_ENTS || !g_ents[idx].alive) { lua_pushnil(L); return 1; }
     sh_script_api_push_engine_entity(L, &g_ents[idx]);
     return 1;
 }
@@ -221,8 +263,8 @@ static int l_test_trace(lua_State *L)
 }
 
 static const sh_script_api_row k_test_rows[] = {
-    { "test_ent",   l_test_ent,   SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
-    { "test_trace", l_test_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 }
+    { "test_ent",   l_test_ent,   SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
+    { "test_trace", l_test_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 }
 };
 
 /* Minimal multi-mod in-memory script source */
@@ -253,7 +295,7 @@ static int src_read(void *c, const char *salt, const char *rel, char **out, size
 static void src_rel(void *c, char *p) { (void)c; free(p); }
 static const sh_script_source g_src = { NULL, src_list, src_read, src_rel };
 
-static char g_log_buf[8192];
+static char g_log_buf[65536];
 static void log_cb(void *ctx, const char *line)
 {
     (void)ctx;
@@ -262,6 +304,57 @@ static void log_cb(void *ctx, const char *line)
         strcat_s(g_log_buf, sizeof g_log_buf, "\n");
     }
 }
+
+/* 1 when the test mod's log holds `text`. */
+static int log_has(const char *text)
+{
+    g_log_buf[0] = 0;
+    sh_script_log_read("nettest", log_cb, NULL);
+    return strstr(g_log_buf, text) != NULL;
+}
+
+/* 1 while the test mod runs; its log otherwise. */
+static int mod_running(void)
+{
+    if (sh_script_status("nettest") == SH_SCRIPT_RUNNING) return 1;
+    g_log_buf[0] = 0;
+    sh_script_log_read("nettest", log_cb, NULL);
+    printf("the test mod stopped:\n%s\n", g_log_buf);
+    return 0;
+}
+
+/* One 0x32 frame (the bytes after the wire byte) from `sender`, as idLobby::HandleReliableMsg hands it over. */
+static void deliver(int sender, const uint8_t *pkt, size_t len)
+{
+    uint8_t wire[SH_NET_CUSTOM_MAX_PACKET + 1];
+    sh_net_bitmsg bmsg;
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, pkt, len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire;
+    bmsg.cur_size = (int32_t)(len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(sender, &bmsg) == 1);
+}
+
+/* Runs the script's next STEPS function inside the running mod: its net.on('step') listener (STEP_LUA) hears a
+ * message from `sender`. */
+#define STEP_LUA "STEP = 0\nnet.on('step', function() STEP = STEP + 1; STEPS[STEP]() end)\n"
+static void step(int sender)
+{
+    static const uint8_t pkt[] = { 'S', 'H', 1, SH_NET_SUBOP_MSG, 7, 'n', 'e', 't', 't', 'e', 's', 't',
+                                   4, 's', 't', 'e', 'p', SH_NET_TAG_NIL };
+    deliver(sender, pkt, sizeof pkt);
+}
+
+/* A client's request for the test mod's state. */
+static const uint8_t k_sync_req[] = { 'S', 'H', 1, SH_NET_SUBOP_SYNC_REQ, 7, 'n', 'e', 't', 't', 'e', 's', 't' };
+
+#define EXPECT_ERR_LUA \
+    "local function expect_err(fn, want)\n" \
+    "    local ok, err = pcall(fn)\n" \
+    "    assert(not ok, 'expected the error: ' .. want)\n" \
+    "    assert(string.find(tostring(err), want, 1, true), 'expected ' .. want .. ', got ' .. tostring(err))\n" \
+    "end\n"
 
 /* ---- 1. idBitMsg 48-byte layout offsets ---- */
 
@@ -445,6 +538,9 @@ static void setup_fake_env(void)
     /* [2]: camera / transmission / codex SnapMap entity */
     g_ents[2].id = 0x0100ABCDu; g_ents[2].alive = 1; g_ents[2].kind = SH_SCRIPT_KIND_OTHER;
     g_ents[2].cls = "idSnapCamera"; g_ents[2].is_local = 0; g_ents[2].peer_index = -1;
+    /* [3]: an entity that exists on this machine only (spawn id top byte 0x81: not networked) */
+    g_ents[3].id = 0x81000005u; g_ents[3].alive = 1; g_ents[3].kind = SH_SCRIPT_KIND_OTHER;
+    g_ents[3].cls = "idProp2"; g_ents[3].is_local = 0; g_ents[3].peer_index = -1;
 
     memset(&g_fake_script_eng, 0, sizeof g_fake_script_eng);
     g_fake_script_eng.resolve = f_resolve;
@@ -829,7 +925,7 @@ static void test_custom_send_on_and_isolation(void)
         "local h\n"
         "h = net.on('ping', function(peer, payload, ch)\n"
         "    test_trace('A:' .. tostring(peer) .. ':' .. ch .. ':' .. tostring(payload.msg) .. ':' .. tostring(payload.pos.x))\n"
-        "    if payload.once then h:remove() end\n"
+        "    if payload.once then assert(h:remove() and h:remove()) end\n"
         "end)\n"
         "assert(net.send(1, 'ping', { msg = 'hello_peer1', pos = { x = 3, y = 4, z = 5 }, once = true }) == true)\n"
         "assert(net.send('local', 'ping', { msg = 'loop', pos = { x = 7, y = 8, z = 9 } }) == true)\n";
@@ -880,7 +976,7 @@ static void test_custom_send_on_and_isolation(void)
     g_src_mod_a = g_src_mod_b = NULL;
 }
 
-/* ---- 8. M3: net.set_var -> VAR_SET -> client net.get_var + net.on_var + VAR_SYNC ---- */
+/* ---- 8. M3: net.set_var -> VAR_SET -> client net.var + net.on_var + VAR_SYNC ---- */
 
 static void test_replicated_vars_and_sync(void)
 {
@@ -906,13 +1002,13 @@ static void test_replicated_vars_and_sync(void)
         "local vh = net.on_var('wave', function(val, k)\n"
         "    test_trace('H:' .. k .. '=' .. tostring(val and val.num or 'nil'))\n"
         "end)\n"
-        "assert(net.get_var('wave') == nil)\n"
+        "assert(net.var('wave') == nil)\n"
         "assert(net.set_var('wave', { num = 3, boss = true }) == true)\n"
-        "assert(net.get_var('wave').num == 3)\n"
-        "assert(net.get_var('wave').boss == true)\n"
+        "assert(net.var('wave').num == 3)\n"
+        "assert(net.var('wave').boss == true)\n"
         "assert(net.set_var('score', 420) == true)\n"
         "assert(net.set_var('wave', nil) == true)\n"
-        "assert(net.get_var('wave') == nil)\n"
+        "assert(net.var('wave') == nil)\n"
         "vh:remove()\n"
     ));
     CHECK(g_ncustoms == 3);
@@ -948,10 +1044,10 @@ static void test_replicated_vars_and_sync(void)
         "assert(net.realm() == 'client')\n"
         "assert(net.is_client() == true)\n"
         "net.on_var('wave', function(val, k)\n"
-        "    test_trace('C:' .. k .. '=' .. tostring(val and val.num or 'nil') .. ':' .. tostring(net.get_var('wave') and net.get_var('wave').boss or 'nil'))\n"
+        "    test_trace('C:' .. k .. '=' .. tostring(val and val.num or 'nil') .. ':' .. tostring(net.var('wave') and net.var('wave').boss or 'nil'))\n"
         "end)\n"
         "net.on_var('score', function(val, k)\n"
-        "    test_trace('C:' .. k .. '=' .. tostring(val) .. ':' .. tostring(net.get_var('score')))\n"
+        "    test_trace('C:' .. k .. '=' .. tostring(val) .. ':' .. tostring(net.var('score')))\n"
         "end)\n"
     ));
 
@@ -991,7 +1087,7 @@ static void test_replicated_vars_and_sync(void)
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);
     g_fake_is_host = 1;
-    CHECK(run_lua("api = 1\nassert(net.get_var('score') == nil)\nassert(net.get_var('wave') == nil)\n"));
+    CHECK(run_lua("api = 1\nassert(net.var('score') == nil)\nassert(net.var('wave') == nil)\n"));
     sh_script_map_end();
 }
 
@@ -1024,7 +1120,7 @@ static void test_m2_client_realm_enforcement(void)
         "h:remove()\n"
         "assert(net.send(nil, 'client_ready', { ok = true }) == true)\n"
         "assert(net.send('host', 'client_ping', 123) == true)\n"
-        "assert(net.get_var('missing') == nil)\n"
+        "assert(net.var('missing') == nil)\n"
         "local ps = players()\n"
         "assert(#ps == 2)\n"
         "local pos = ps[1]:position()\n"
@@ -1398,6 +1494,477 @@ static void test_coop_local_player_and_input_mods(void)
     CHECK(sh_script_net_peer_input_mods(1) == 0);
 }
 
+/* ---- 14. Typed, directed channels: net.on opts (args, from), CALL frames and the drop lines ---- */
+
+static void test_typed_channels(void)
+{
+    static uint8_t frames[16][SH_NET_CUSTOM_MAX_PACKET];
+    size_t lens[16];
+    uint8_t bad[SH_NET_CUSTOM_MAX_PACKET];
+    int i;
+
+    setup_fake_env();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
+    g_fake_now_ms = 100000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+
+    CHECK(run_lua(
+        "api = 1\n"
+        EXPECT_ERR_LUA
+        STEP_LUA
+        "local cam, pl, loc = test_ent(2), test_ent(1), test_ent(3)\n"
+        "net.on('t', function(sender, n, s, e, ch)\n"
+        "    test_trace('T:' .. sender .. ':' .. math.type(n) .. n .. ':' .. tostring(s) .. ':' .. tostring(e == cam) .. ':' .. ch)\n"
+        "end, { args = { 'integer', 'string?', 'entity?' } })\n"
+        "net.on('h', function(sender, v) test_trace('H:' .. sender .. ':' .. tostring(v)) end, { from = 'host' })\n"
+        "net.on('c', function(sender, v) test_trace('C:' .. sender .. ':' .. tostring(v)) end, { from = 'client', args = { 'any' } })\n"
+        "net.on('u', function(...) local k = select('#', ...); test_trace('U:' .. k .. ':' .. tostring((select(k, ...)))) end)\n"
+        "net.on('p', function(sender, p) test_trace('P:' .. tostring(p == pl)) end, { args = { 'player' } })\n"
+        "net.on('e', function(sender, e) test_trace('E:' .. tostring(e == cam)) end, { args = { 'entity' } })\n"
+        "-- On this machine: the host's own number, from the host\n"
+        "assert(net.send('local', 'h', 'me') == true)\n"
+        "assert(net.send('local', 'c', 'me') == true)\n"
+        "assert(net.send('local', 'u', 'a', 'b') == true)\n"
+        "-- To peer 1; the test hands each back as peer 1's\n"
+        "assert(net.send(1, 't', 5, 'x', cam) == true)\n"
+        "assert(net.send(1, 't', 5.0) == true)\n"
+        "assert(net.send(1, 't', 5.5) == true)\n"
+        "assert(net.send(1, 't', 'five') == true)\n"
+        "assert(net.send(1, 't', 1, 'a', cam, 'extra') == true)\n"
+        "assert(net.send(1, 't', 1, nil, nil, nil, nil) == true)\n"
+        "assert(net.send(1, 'h', 1) == true)\n"
+        "assert(net.send(1, 'c', 2) == true)\n"
+        "assert(net.send(1, 'u', 1, 2, 3) == true)\n"
+        "assert(net.send(1, 'u') == true)\n"
+        "assert(net.send(1, 'p', pl) == true)\n"
+        "assert(net.send(1, 'p', cam) == true)\n"
+        "assert(net.send(1, 'e', cam) == true)\n"
+        "assert(net.send(1, 'u', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16) == true)\n"
+        "-- Refusals\n"
+        "local many = {}\n"
+        "for i = 1, 17 do many[i] = 'any' end\n"
+        "expect_err(function() net.on('x', function() end, { args = { 'float' } }) end, '\"net.on\" args[1] is not a type')\n"
+        "expect_err(function() net.on('x', function() end, { args = 'integer' }) end, '\"net.on\" args is a list of type names, got string')\n"
+        "expect_err(function() net.on('x', function() end, { args = many }) end, '\"net.on\" args lists at most 16 types')\n"
+        "expect_err(function() net.on('x', function() end, { from = 'someone' }) end, '\"net.on\" from is \"host\", \"client\" or \"any\"')\n"
+        "expect_err(function() net.on('x', function() end, { bogus = 1 }) end, '\"net.on\" has no option \"bogus\"; it takes args and from')\n"
+        "expect_err(function() net.on('x', function() end, 5) end, '\"net.on\" options are a table, got number')\n"
+        "expect_err(function() net.on('x') end, '\"net.on\" needs a handler function as its second value, got nothing')\n"
+        "expect_err(function() net.send(1, 'x', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17) end, '\"net.send\" sends at most 16 values, got 17')\n"
+        "expect_err(function() net.send(1, 'x', loc) end, 'payload holds an entity that exists on this machine only (it is not networked)')\n"
+        "expect_err(function() net.send(1, 'x', 1, function() end) end, 'payload contains unsupported type function')\n"
+        "STEPS = { function() test_trace('G:' .. tostring(net.send(1, 'g', cam))) end }\n"
+    ));
+    CHECK(!strcmp(g_trace_buf, "H:-1:me|U:4:u|"));
+    CHECK(log_has("Warning: net.on \"c\" dropped 1 message: it came from the host and the channel takes clients' only"));
+    CHECK(g_ncustoms == 14);
+    for (i = 0; i < g_ncustoms && i < 16; i++) {
+        CHECK(g_customs[i].to_host == 0 && g_customs[i].peer_mask == (1u << 1));
+        memcpy(frames[i], g_customs[i].pkt, g_customs[i].len);
+        lens[i] = g_customs[i].len;
+    }
+    /* Several values are a CALL frame (subop 7, then the count); one or none a MSG frame, for one payload. An entity
+     * travels as its net id (the low 24 bits of its spawn id). */
+    CHECK(frames[0][3] == SH_NET_SUBOP_CALL && frames[0][14] == 3 && lens[0] == 33u);
+    CHECK(frames[0][28] == SH_NET_TAG_ENTITY && frames[0][29] == 0xCDu && frames[0][30] == 0xABu &&
+          frames[0][31] == 0 && frames[0][32] == 0);
+    CHECK(frames[8][3] == SH_NET_SUBOP_CALL && frames[8][12] == 1 && frames[8][13] == 'u' && frames[8][14] == 3 &&
+          lens[8] == 42u);
+    CHECK(frames[9][3] == SH_NET_SUBOP_MSG && lens[9] == 15u && frames[9][14] == SH_NET_TAG_NIL);
+    CHECK(frames[1][3] == SH_NET_SUBOP_MSG && frames[1][14] == SH_NET_TAG_NUMBER);
+    CHECK(frames[13][3] == SH_NET_SUBOP_CALL && frames[13][14] == 16);
+
+    /* Peer 1's messages: each listener takes what fits its types and its `from`; the rest is one log line each
+     * (each a second apart here). */
+    g_trace_buf[0] = 0;
+    for (i = 0; i < 14; i++) {
+        g_fake_now_ms += 1000;
+        deliver(1, frames[i], lens[i]);
+    }
+    CHECK(!strcmp(g_trace_buf,
+        "T:1:integer5:x:true:t|T:1:integer5:nil:false:t|T:1:integer1:nil:false:t|C:1:2|U:5:u|U:3:u|P:true|E:true|U:18:u|"));
+    CHECK(log_has("Warning: net.on \"t\" dropped 1 message: value 1 should be of type integer, got a number\n"));
+    CHECK(log_has("Warning: net.on \"t\" dropped 1 message: value 1 should be of type integer, got a string\n"));
+    CHECK(log_has("Warning: net.on \"t\" dropped 1 message: it carries 4 values and the channel takes 3\n"));
+    CHECK(log_has("Warning: net.on \"h\" dropped 1 message: it came from a client and the channel takes the host's only\n"));
+    CHECK(log_has("Warning: net.on \"p\" dropped 1 message: value 1 should be a player, got another entity\n"));
+
+    /* Drops within a second are counted into the next line. */
+    g_fake_now_ms += 1000;
+    deliver(1, frames[3], lens[3]);
+    deliver(1, frames[3], lens[3]);
+    g_fake_now_ms += 1000;
+    deliver(1, frames[2], lens[2]);
+    CHECK(log_has("Warning: net.on \"t\" dropped 2 messages: value 1 should be of type integer, got a number\n"));
+
+    /* An entity that does not exist on this machine: nil for an optional type, a drop for a required one. */
+    g_trace_buf[0] = 0;
+    g_ents[2].alive = 0;
+    g_fake_now_ms += 1000;
+    deliver(1, frames[0], lens[0]);
+    deliver(1, frames[12], lens[12]);
+    CHECK(!strcmp(g_trace_buf, "T:1:integer5:x:false:t|"));
+    CHECK(log_has("Warning: net.on \"e\" dropped 1 message: value 1 names an entity that does not exist on this machine\n"));
+
+    /* An entity gone from this machine travels as nil. */
+    clear_sends();
+    g_trace_buf[0] = 0;
+    step(1);
+    CHECK(!strcmp(g_trace_buf, "G:true|"));
+    CHECK(g_ncustoms == 1 && g_customs[0].pkt[3] == SH_NET_SUBOP_MSG && g_customs[0].len == 15u &&
+          g_customs[0].pkt[14] == SH_NET_TAG_NIL);
+    g_ents[2].alive = 1;
+
+    /* A CALL frame whose count does not match its values is refused whole. */
+    memcpy(bad, frames[8], lens[8]);
+    bad[14] = 4;  CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 0);
+    bad[14] = 2;  CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 0);
+    bad[14] = 17; CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 0);
+    g_trace_buf[0] = 0;
+    bad[14] = 3;  CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 1);
+    CHECK(!strcmp(g_trace_buf, "U:5:u|"));
+
+    /* The runtime's count of the other machines: the engine's peers less this one. */
+    CHECK(sh_script_remote_peers() == 2);
+    g_fake_peer_count = 1;
+    CHECK(sh_script_remote_peers() == 0);
+    g_fake_peer_count = 3;
+    CHECK(mod_running());
+    sh_script_map_end();
+}
+
+/* ---- 15. net.var and net.limits ---- */
+
+static void test_var_and_limits(void)
+{
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 0; g_fake_peer_count = 1; g_fake_local_peer = -1;
+    g_fake_now_ms = 200000;
+    sh_script_net_reset();
+    clear_sends();
+    CHECK(run_lua(
+        "api = 1\n"
+        EXPECT_ERR_LUA
+        "assert(net.var('score') == nil)\n"
+        "assert(net.set_var('score', 7) == true)\n"
+        "assert(net.var('score') == 7)\n"
+        "expect_err(function() net.get_var('score') end, 'get_var')\n"
+        "assert(net.set_var('pos', { x = 1, y = 2, z = 3 }) == true)\n"
+        "assert(net.var('pos').y == 2)\n"
+        "assert(net.set_var('score', nil) == true and net.var('score') == nil)\n"
+        "expect_err(function() net.var() end, '\"net.var\" needs a key string, got nothing')\n"
+        "expect_err(function() net.var(5) end, '\"net.var\" needs a key string, got number')\n"
+        "expect_err(function() net.var('') end, '\"net.var\" key must be 1..64 bytes')\n"
+        "expect_err(function() net.var(string.rep('k', 65)) end, '\"net.var\" key must be 1..64 bytes')\n"
+        "local want = { packet = 1024, values = 16, string = 512, table_depth = 4, table_entries = 128, name = 64,\n"
+        "    unacked = 4000, engine_queue = 8000, held = 16384, receive = 16384, peers = 16, players = 12,\n"
+        "    map_vars = 512, entity_vars = 1024 }\n"
+        "local l, n = net.limits(), 0\n"
+        "for k, v in pairs(l) do assert(want[k] == v, k); n = n + 1 end\n"
+        "assert(n == 14)\n"
+        "l.packet = 1\n"
+        "assert(net.limits().packet == 1024)\n"
+    ));
+    CHECK(g_ncustoms == 0);
+    CHECK(mod_running());
+    sh_script_map_end();
+}
+
+/* ---- 16. Entity net vars: set on the host, sent to every peer, read and heard on a client, cleared on removal ---- */
+
+static void test_entity_net_vars(void)
+{
+    uint8_t set50[SH_NET_CUSTOM_MAX_PACKET], clear_cam[SH_NET_CUSTOM_MAX_PACKET];
+    size_t set50_len = 0, clear_len = 0;
+
+    /* 16a. The host. */
+    setup_fake_env();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
+    g_fake_now_ms = 300000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n"
+        EXPECT_ERR_LUA
+        STEP_LUA
+        "local cam, me, loc = test_ent(2), test_ent(0), test_ent(3)\n"
+        "local h = on.net_var(cam, 'hp', function(e, v, k) test_trace('NV:' .. tostring(e == cam) .. ':' .. tostring(v) .. ':' .. k) end)\n"
+        "assert(cam:net_var('hp') == nil)\n"
+        "assert(cam:set_net_var('hp', 50) == true)\n"
+        "assert(cam:net_var('hp') == 50)\n"
+        "assert(me:set_net_var('team', 'red') == true)\n"
+        "assert(me:net_var('team') == 'red' and cam:net_var('team') == nil)\n"
+        "assert(cam:set_net_var('hp', nil) == true and cam:net_var('hp') == nil)\n"
+        "assert(cam:set_net_var('hp', 40) == true)\n"
+        "h:remove()\n"
+        "assert(cam:set_net_var('hp', 41) == true)\n"
+        "assert(cam:set_net_var('armor', 3) == true)\n"
+        "on.net_var(cam, 'hp', function(e, v) test_trace('NV2:' .. tostring(v)) end)\n"
+        "expect_err(function() loc:set_net_var('hp', 1) end, '\"set_net_var\" needs a networked entity; this one exists on this machine only')\n"
+        "expect_err(function() loc:net_var('hp') end, '\"net_var\" needs a networked entity; this one exists on this machine only')\n"
+        "expect_err(function() on.net_var(loc, 'hp', function() end) end, '\"on.net_var\" needs a networked entity; this one exists on this machine only')\n"
+        "expect_err(function() cam:set_net_var(5, 1) end, '\"set_net_var\" needs a key string, got number')\n"
+        "expect_err(function() cam:net_var() end, '\"net_var\" needs a key string, got nothing')\n"
+        "expect_err(function() on.net_var(cam, 'hp') end, '\"on.net_var\" needs a handler function as its third value, got nothing')\n"
+        "expect_err(function() cam:set_net_var('hp', function() end) end, '\"set_net_var\" payload contains unsupported type function')\n"
+        "STEPS = {\n"
+        "    function() test_trace('S1:' .. tostring(cam:net_var('hp')) .. ':' .. tostring(cam:set_net_var('hp', 1)) .. ':' ..\n"
+        "        tostring(on.net_var(cam, 'hp', function() end))) end,\n"
+        "    function() test_trace('S2:' .. tostring(cam:net_var('hp')) .. ':' .. tostring(cam:net_var('armor')) .. ':' ..\n"
+        "        tostring(me:net_var('team'))) end,\n"
+        "}\n"
+    ));
+    CHECK(!strcmp(g_trace_buf, "NV:true:50:hp|NV:true:nil:hp|NV:true:40:hp|"));
+    /* One ENT_SET to every peer per set: the key as its channel, the net id, the value. */
+    CHECK(g_ncustoms == 6);
+    CHECK(g_customs[0].peer_mask == 0xFFFFu && g_customs[0].to_host == 0 && g_customs[0].len == 28u);
+    CHECK(g_customs[0].pkt[3] == SH_NET_SUBOP_ENT_SET && g_customs[0].pkt[12] == 2 && !memcmp(g_customs[0].pkt + 13, "hp", 2));
+    CHECK(g_customs[0].pkt[15] == 0xCDu && g_customs[0].pkt[16] == 0xABu && g_customs[0].pkt[17] == 0 &&
+          g_customs[0].pkt[18] == 0 && g_customs[0].pkt[19] == SH_NET_TAG_INT);
+    CHECK(g_customs[1].pkt[12] == 4 && !memcmp(g_customs[1].pkt + 13, "team", 4) && g_customs[1].pkt[17] == 0x01u &&
+          g_customs[1].pkt[18] == 0 && g_customs[1].pkt[19] == 0);
+    CHECK(g_customs[2].pkt[19] == SH_NET_TAG_NIL && g_customs[2].len == 20u);
+    set50_len = g_customs[0].len;
+    memcpy(set50, g_customs[0].pkt, set50_len);
+
+    /* The camera leaves the map: the pump clears its net vars and tells the peers once (one ENT_CLEAR per mod and
+     * entity, however many keys it had); its listener hears nothing. */
+    clear_sends();
+    g_trace_buf[0] = 0;
+    g_ents[2].alive = 0;
+    g_fake_now_ms += 1000;
+    sh_script_net_pump();
+    CHECK(g_ncustoms == 1 && g_customs[0].peer_mask == 0xFFFFu && g_customs[0].len == 16u);
+    CHECK(g_customs[0].pkt[3] == SH_NET_SUBOP_ENT_CLEAR && !memcmp(g_customs[0].pkt + 5, "nettest", 7) &&
+          g_customs[0].pkt[12] == 0xCDu && g_customs[0].pkt[13] == 0xABu && g_customs[0].pkt[14] == 0 &&
+          g_customs[0].pkt[15] == 0);
+    clear_len = g_customs[0].len;
+    memcpy(clear_cam, g_customs[0].pkt, clear_len);
+    g_fake_now_ms += 1000;
+    sh_script_net_pump();
+    CHECK(g_ncustoms == 1);
+    CHECK(g_trace_buf[0] == '\0');
+    /* A gone handle: no value, no write, no listener. */
+    step(1);
+    CHECK(!strcmp(g_trace_buf, "S1:nil:false:nil|"));
+    g_ents[2].alive = 1;
+    g_trace_buf[0] = 0;
+    step(1);
+    CHECK(!strcmp(g_trace_buf, "S2:nil:nil:red|"));
+    /* A peer's ENT_SET or ENT_CLEAR changes nothing on the host. */
+    CHECK(sh_script_net_receive_raw(1, set50, set50_len) == 0);
+    CHECK(sh_script_net_receive_raw(1, clear_cam, clear_len) == 0);
+    CHECK(mod_running());
+    sh_script_map_end();
+
+    /* 16b. A client (peer 1; the host is its peer 0). */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = 1; g_fake_host_peer = 0;
+    g_fake_now_ms = 310000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n"
+        STEP_LUA
+        "local cam = test_ent(2)\n"
+        "on.net_var(cam, 'hp', function(e, v, k) test_trace('CNV:' .. tostring(e == cam) .. ':' .. tostring(v) .. ':' .. k) end)\n"
+        "assert(cam:net_var('hp') == nil)\n"
+        "local ok, err = pcall(function() return cam:set_net_var('hp', 5) end)\n"
+        "assert(not ok and string.find(tostring(err), '\"set_net_var\" runs on the host; this peer is a client', 1, true), tostring(err))\n"
+        "STEPS = {\n"
+        "    function() test_trace('S1:' .. tostring(cam:net_var('hp'))) end,\n"
+        "    function() test_trace('S2:' .. tostring(cam:net_var('hp'))) end,\n"
+        "}\n"
+    ));
+    /* Only the host writes entity net vars. */
+    CHECK(sh_script_net_receive_raw(2, set50, set50_len) == 0);
+    CHECK(sh_script_net_receive_raw(2, clear_cam, clear_len) == 0);
+    deliver(2, set50, set50_len);
+    CHECK(g_trace_buf[0] == '\0');
+    deliver(0, set50, set50_len);
+    CHECK(!strcmp(g_trace_buf, "CNV:true:50:hp|"));
+    step(0);
+    CHECK(!strcmp(g_trace_buf, "CNV:true:50:hp|S1:50|"));
+    /* The host's ENT_CLEAR: the values go, with no call. */
+    deliver(0, clear_cam, clear_len);
+    step(0);
+    CHECK(!strcmp(g_trace_buf, "CNV:true:50:hp|S1:50|S2:nil|"));
+    CHECK(mod_running());
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_local_peer = -1;
+}
+
+/* ---- 17. The entity net var cap (every mod together), solo ---- */
+
+static void test_entity_net_var_cap(void)
+{
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 0; g_fake_peer_count = 1; g_fake_local_peer = -1;
+    g_fake_now_ms = 400000;
+    sh_script_net_reset();
+    clear_sends();
+    CHECK(run_lua(
+        "api = 1\n"
+        "local cam = test_ent(2)\n"
+        "for i = 1, 1024 do assert(cam:set_net_var('k' .. i, i) == true) end\n"
+        "local ok, why = cam:set_net_var('k1025', 1)\n"
+        "assert(ok == false and why == 'the map holds 1024 entity net vars already', tostring(why))\n"
+        "assert(cam:net_var('k1025') == nil)\n"
+        "assert(cam:set_net_var('k1', 'again') == true)\n"
+        "assert(cam:set_net_var('k2', nil) == true)\n"
+        "assert(cam:set_net_var('k1025', 1025) == true)\n"
+        "assert(cam:net_var('k1') == 'again' and cam:net_var('k2') == nil and cam:net_var('k1025') == 1025)\n"
+        "assert(cam:net_var('k1024') == 1024)\n"
+    ));
+    CHECK(g_ncustoms == 0);   /* solo: nothing on the wire */
+    CHECK(mod_running());
+    sh_script_map_end();
+}
+
+/* ---- 18. The late joiner's state: SYNC_REQ, VAR_SYNC then ENT_SYNC paced by the peer's queue ---- */
+
+static void test_late_join(void)
+{
+    static recorded_custom first[NET_TEST_SYNC_LOG];
+    int nfirst, i, rounds, before;
+
+    /* 18a. The host holds 42 map variables (two to a frame) and 22 entity net vars (three to a frame). */
+    setup_fake_env();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
+    g_fake_now_ms = 500000;
+    g_fake_connected = 0x0007u;
+    g_fake_track = 0;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    sh_script_net_reset();
+    clear_sends();
+    CHECK(run_lua(
+        "api = 1\n"
+        "local cam = test_ent(2)\n"
+        "for i = 1, 42 do assert(net.set_var('v' .. i, string.rep('x', 396) .. string.format('%04d', i)) == true) end\n"
+        "for i = 1, 22 do assert(cam:set_net_var('e' .. i, string.rep('y', 296) .. string.format('%04d', i)) == true) end\n"
+    ));
+
+    /* Peer 1 asks: what fits now goes (straight out up to the reliable queue's limit, then held locally up to half
+     * of the local queue), the rest waits for acknowledgements. */
+    clear_sends();
+    sync_watch((uint16_t)(1u << 1));
+    g_fake_track = 1;
+    deliver(1, k_sync_req, sizeof k_sync_req);
+    CHECK(sh_script_net_sync_pending(1) == 1);
+    CHECK(g_sync_var_pairs > 0 && g_sync_var_pairs < 42 && g_sync_ent_pairs == 0);
+    CHECK(g_fake_unacked[1] <= (int)SH_NET_UNACKED_LIMIT);
+    CHECK(sh_script_net_queued_bytes(1) > SH_NET_TX_QUEUE_BYTES / 2u &&
+          sh_script_net_queued_bytes(1) <= SH_NET_TX_QUEUE_BYTES / 2u + SH_NET_CUSTOM_MAX_PACKET);
+    CHECK(sh_script_net_queued_bytes(0) == 0 && sh_script_net_queued_bytes(2) == 0);
+    for (rounds = 0; rounds < 64 && (sh_script_net_sync_pending(1) || sh_script_net_queued_bytes(1)); rounds++) {
+        g_fake_unacked[1] = 0;
+        g_fake_now_ms += 100;
+        sh_script_net_pump();
+    }
+    CHECK(!sh_script_net_sync_pending(1) && sh_script_net_queued_bytes(1) == 0);
+    CHECK(g_sync_var_pairs == 42 && g_sync_ent_pairs == 22 && !g_sync_order_bad);
+    CHECK(g_sync_frames == 21 + 8);
+    nfirst = g_nsync_log;
+    memcpy(first, g_sync_log, sizeof first);
+    for (i = 0; i < nfirst; i++) CHECK(first[i].peer_mask == (1u << 1));
+
+    /* A repeat within 10 s of the answer is not answered again; after it, it is. */
+    before = g_sync_frames;
+    g_fake_unacked[1] = 0;
+    g_fake_now_ms += 1000;
+    deliver(1, k_sync_req, sizeof k_sync_req);
+    CHECK(g_sync_frames == before && !sh_script_net_sync_pending(1));
+    g_fake_now_ms += 10000;
+    sync_watch((uint16_t)(1u << 1));
+    deliver(1, k_sync_req, sizeof k_sync_req);
+    CHECK(g_sync_frames > 0);
+    for (rounds = 0; rounds < 64 && (sh_script_net_sync_pending(1) || sh_script_net_queued_bytes(1)); rounds++) {
+        g_fake_unacked[1] = 0;
+        g_fake_now_ms += 100;
+        sh_script_net_pump();
+    }
+    CHECK(g_sync_var_pairs == 42 && g_sync_ent_pairs == 22 && !g_sync_order_bad);
+
+    /* A peer that is not connected gets nothing: asked directly, or its request is served after it left. */
+    sync_watch((uint16_t)(1u << 5));
+    CHECK(sh_script_net_sync_vars("nettest", (uint16_t)(1u << 5)) == 0);
+    g_fake_now_ms += 1000;
+    deliver(5, k_sync_req, sizeof k_sync_req);
+    CHECK(!sh_script_net_sync_pending(5) && g_sync_frames == 0);
+
+    /* A peer that leaves during its state: the job ends and what it was owed is dropped. */
+    sync_watch((uint16_t)(1u << 2));
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    g_fake_now_ms += 1000;
+    deliver(2, k_sync_req, sizeof k_sync_req);
+    CHECK(sh_script_net_sync_pending(2) == 1 && sh_script_net_queued_bytes(2) > 0);
+    g_fake_connected = 0x0003u;
+    g_fake_now_ms += 100;
+    sh_script_net_pump();
+    CHECK(!sh_script_net_sync_pending(2) && sh_script_net_queued_bytes(2) == 0);
+    CHECK(mod_running());
+    sh_script_map_end();
+    sync_watch(0);
+    g_fake_track = 0;
+    g_fake_connected = 0xFFFFu;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+
+    /* 18b. A client asks once its scripts run and it knows its host, then hears the host's answer. */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = 1; g_fake_host_peer = -1;
+    g_fake_now_ms = 600000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n"
+        STEP_LUA
+        "local cam = test_ent(2)\n"
+        "net.on_var('v1', function(v, k) test_trace('OV:' .. k .. ':' .. #v) end)\n"
+        "on.net_var(cam, 'e1', function(e, v, k) test_trace('ONV:' .. tostring(e == cam) .. ':' .. k .. ':' .. #v) end)\n"
+        "STEPS = { function()\n"
+        "    local n, m = 0, 0\n"
+        "    for i = 1, 42 do\n"
+        "        local v = net.var('v' .. i)\n"
+        "        if v and #v == 400 and v:sub(-4) == string.format('%04d', i) then n = n + 1 end\n"
+        "    end\n"
+        "    for i = 1, 22 do\n"
+        "        local v = cam:net_var('e' .. i)\n"
+        "        if v and #v == 300 and v:sub(-4) == string.format('%04d', i) then m = m + 1 end\n"
+        "    end\n"
+        "    test_trace('SYNC:' .. n .. ':' .. m)\n"
+        "end }\n"
+    ));
+    sh_script_net_pump();
+    CHECK(g_ncustoms == 0);   /* no host yet: nothing asked */
+    g_fake_host_peer = 0;
+    sh_script_net_pump();
+    CHECK(g_ncustoms == 1 && g_customs[0].to_host == 1 && g_customs[0].len == sizeof k_sync_req &&
+          !memcmp(g_customs[0].pkt, k_sync_req, sizeof k_sync_req));
+    sh_script_net_pump();
+    CHECK(g_ncustoms == 1);   /* asked once */
+    /* Another peer's state frames are not the host's. */
+    CHECK(sh_script_net_receive_raw(2, first[0].pkt, first[0].len) == 0);
+    for (i = 0; i < nfirst; i++) {
+        g_fake_now_ms += 1000;
+        deliver(0, first[i].pkt, first[i].len);
+    }
+    step(0);
+    CHECK(!strcmp(g_trace_buf, "OV:v1:400|ONV:true:e1:300|SYNC:42:22|"));
+    CHECK(mod_running());
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_local_peer = -1; g_fake_host_peer = 0;
+}
+
 int main(void)
 {
     test_bitmsg_layout();
@@ -1413,7 +1980,12 @@ int main(void)
     test_receive_cap();
     test_product_frames();
     test_coop_local_player_and_input_mods();
+    test_typed_channels();
+    test_var_and_limits();
+    test_entity_net_vars();
+    test_entity_net_var_cap();
+    test_late_join();
     if (g_fail) return 1;
-    printf("script_net_test: ok\n");
+    printf("script_api_net_test: ok\n");
     return 0;
 }

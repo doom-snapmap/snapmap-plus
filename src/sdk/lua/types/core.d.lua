@@ -23,60 +23,78 @@
 ---A compiled plan of which joints and cloth each render entity takes, as pose_program makes it.
 ---@class PoseProgram
 
----The core module's calls on the entity kind, which the entity module declares.
----@class Entity
-local Entity = {}
+---Every handle, whatever its kind: each kind with no parent inherits these calls, and so every kind does.
+---@class Handle
+local Handle = {}
 
----Runs a named engine event on the entity at once and returns its answer.
----Realm: server. Leaves behind: entity.
+---Runs a named engine event on the receiver at once and returns its answer.
+---Realm: server. Leaves behind: entity, time.
 ---@param name string The engine event's name.
----@param ... any The event's own values, as many as it takes (see event_arguments).
----@return any # What the event answers, if it answers: a number, boolean, string, vec3, angles, entity or decl name
-function Entity:run_event(name, ...) end
+---@param ... any The event's own values, as many as it takes (see events.info).
+---@return any # The event result, true for a void event or nil for a gone receiver.
+function Handle:run_event(name, ...) end
 
----Queues a named engine event on the entity to run later.
----Realm: server. Leaves behind: entity.
+---Queues a named engine event on the receiver to run later.
+---Realm: server. Leaves behind: entity, time.
 ---@param name string The engine event's name.
----@param ... any The event's own values, as many as it takes (see event_arguments).
+---@param ... any The event's own values, as many as it takes (see events.info).
 ---@return boolean|nil # true when the event was queued; nil when the entity is gone
-function Entity:queue_event(name, ...) end
+function Handle:queue_event(name, ...) end
 
----Fires a SnapMap event from the entity, so the nodes wired to it run.
----Realm: server. Leaves behind: entity.
----@param event string The SnapMap event's name, such as "ai_killed".
----@param activator? Entity The entity credited as the one that triggered it.
----@return boolean|nil # true when it fired; nil when the entity is gone
-function Entity:signal(event, activator) end
-
----Reads one of the entity's engine fields by name.
+---Reads one of the handle's engine fields by name.
 ---Realm: server. Leaves behind: none.
 ---@param path? string A field name or dotted path such as "team"; empty or absent reads the whole object.
 ---@return any # The field's value: a number, boolean, string, entity or table, as its type describes
-function Entity:get(path) end
+function Handle:get(path) end
 
----Writes one of the entity's engine fields by name.
+---Writes one of the handle's engine fields by name.
 ---Realm: server. Leaves behind: decl.
 ---@param path string A field name or dotted path such as "team".
 ---@param value any The new value, of the kind the field holds.
 ---@return boolean # true when written, false when the entity is gone
-function Entity:set(path, value) end
+function Handle:set(path, value) end
 
 ---Lists the engine fields the entity (or the object at a path in it) has.
 ---Realm: server. Leaves behind: none.
 ---@param path? string A field name or dotted path; empty or absent lists the entity itself.
 ---@return table|nil # A list of { name, type, kind } records, one per field; nil when the entity is gone. For a path that is a single value, one { kind, type } record
-function Entity:fields(path) end
+function Handle:fields(path) end
 
----Returns the name of the entity's engine class.
+---Returns the name of the handle's engine class.
 ---Realm: server. Leaves behind: none.
 ---@return string|nil # the engine class name, such as "idAI2"; nil when the entity is gone
-function Entity:class() end
+function Handle:class() end
+
+---Returns true while this handle still resolves to its object.
+---Realm: shared. Leaves behind: none.
+---@return boolean # true while the handle's entity is in the map; false once it was removed, and a handle never names a later entity.
+function Handle:exists() end
+
+---The core module's calls on the entity kind, which the entity module declares.
+---@class Entity
+local Entity = {}
 
 ---Returns the corners of the entity's bounding box, or nil when it cannot be read.
 ---Realm: server. Leaves behind: none.
 ---@return Vec3|nil mins # the box's lowest corner
 ---@return Vec3|nil maxs # the box's highest corner
 function Entity:bounds() end
+
+---Returns a table private to this mod where the script keeps its own values for the entity, dropped with the entity.
+---Realm: shared. Leaves behind: none.
+---@return table|nil # This mod's own table for the entity, the same table every call returns; nil once the entity is gone.
+function Entity:data() end
+
+---Delays the next on.think call of an entity this mod's on.think drives, after which it thinks every frame again and its dt is the game time since its previous think.
+---Realm: server. Leaves behind: time.
+---@param seconds number Game seconds from now until the entity's next think, from 0 to 3600; 0 is the next frame.
+---@return boolean # true when scheduled; false when the entity is gone.
+function Entity:next_think(seconds) end
+
+---A reflected object valid only while its event handler runs.
+---@class View : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local View = {}
 
 ---A handle for work scheduled by after, every or run; keep it to cancel the work.
 ---@class Timer
@@ -85,14 +103,6 @@ local Timer = {}
 ---Cancels the work a timer is waiting to do; cancelling twice does nothing.
 ---Realm: shared. Leaves behind: time.
 function Timer:cancel() end
-
----A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
----@class EventHook
-local EventHook = {}
-
----Unregisters this on.event listener; removing twice does nothing.
----Realm: server. Leaves behind: hooks.
-function EventHook:remove() end
 
 ---The object decl(type, name) returns, with calls to read and write one decl.
 ---@class Decl
@@ -127,6 +137,57 @@ function Decl:name() end
 ---@return string
 function Decl:type() end
 
+---Returns true while the declaration is registered under its original name.
+---Realm: server. Leaves behind: none.
+---@return boolean
+function Decl:exists() end
+
+---Returns the declaration's reflected class when the registry describes it.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function Decl:class() end
+
+---Reads and changes approved map settings and registers commands for this mod.
+---@class Console
+console = {}
+
+---Reads an offered console variable or returns nil when unavailable.
+---Realm: shared. Leaves behind: none.
+---@param name string
+---@return number|string|boolean|nil
+function console.get(name) end
+
+---Changes a writable variable for this map and restores it at map end.
+---Realm: shared. Leaves behind: cvar.
+---@param name string
+---@param value number|string|boolean
+---@return boolean
+function console.set(name, value) end
+
+---Registers a command under the mod salt and calls its handler with an array of arguments next tick.
+---Realm: shared. Leaves behind: command.
+---@param name string
+---@param fn function
+---@param help? string
+---@return boolean
+function console.command(name, fn, help) end
+
+---Queues one allowed command or one of this mod's own commands.
+---Realm: shared. Leaves behind: none.
+---@param text string
+---@return boolean
+function console.run(text) end
+
+---Describes engine events and their access rules.
+---@class Events
+events = {}
+
+---Describes the arguments, result, documentation and permitted operations of an engine event.
+---Realm: server. Leaves behind: none.
+---@param name string The engine event's name.
+---@return table|nil
+function events.info(name) end
+
 ---Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
 ---@class On
 on = {}
@@ -142,50 +203,82 @@ function on.enemy(entitydef) end
 ---@param hook string The hook's name, such as player_input or camera.
 ---@param key string|Entity A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first.
 ---@param handler? function The handler; nil removes the handler registered under this key.
-function on.add(hook, key, handler) end
+---@param opts? table An optional priority, class and entityDef filter.
+function on.add(hook, key, handler, opts) end
 
----Removes the handler registered on a named hook under a key, or an event_hook from on.event.
+---Removes a hook by key, or both event registrations with on.unhook("event", name, key).
 ---Realm: server. Leaves behind: hooks.
----@param hook string|EventHook The hook's name (such as player_input, camera or event), or an event_hook handle from on.event.
----@param key? string|Entity|EventHook The key or event_hook handle the handler was registered under; omitted when hook is an event_hook.
-function on.unhook(hook, key) end
+---@param hook string
+---@param key string|Entity
+---@param event_key? string|Entity
+function on.unhook(hook, key, event_key) end
 
----Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
----@class Fsm
-fsm = {}
+---Lists this mod's registrations on the hook bus and the entity bus, for diagnosis.
+---Realm: shared. Leaves behind: none.
+---@return table # One table per registration of this mod: hook (the hook's name), key (the name or entity it was registered under, or the entityDef of an entity-bus handler), priority (a number), and class and def when it filters on them; hook-bus registrations come first, in the order of hooks and then of registration, and entity-bus registrations follow by entityDef name.
+function on.list() end
 
----Registers a condition class that a demon's state machine can test.
----Realm: server. Leaves behind: hooks.
----@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
----@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns true or false.
-function fsm.condition(name, fn) end
+---The three stores of the calling mod, each written to its own file under the Snapmap+ data folder at map end.
+---@class Store
+---@field mod StoreScope This mod's data in every map, at most 262144 bytes.
+---@field map StoreScope This mod's data in the map being played, at most 65536 bytes; a map with no saved or published identity keeps it until the map ends.
+---@field player StoreScope This mod's data for this machine's own player, kept on this machine only, at most 262144 bytes.
+store = {}
 
----Registers a snippet class, a piece of code a demon's state machine runs.
----Realm: server. Leaves behind: hooks.
----@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
----@param fn function Called as fn(demon, n) with the demon and the number the machine passes; a true or false or a number it returns is passed back to the machine.
-function fsm.snippet(name, fn) end
+---One store (store.mod, store.map or store.player): keys of at most 64 printable ASCII characters holding nil, booleans, numbers, strings and tables of these up to 8 deep.
+---@class StoreScope
+local StoreScope = {}
 
----Registers a transition class that decides whether a demon's state machine moves on and by which link.
----Realm: server. Leaves behind: hooks.
----@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
----@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns the link's code, or false for no transition.
-function fsm.transition(name, fn) end
+---Reads a saved value; a table comes back as a new table each call, so changing it saves nothing until set.
+---Realm: shared. Leaves behind: none.
+---@param key string The key, 1 to 64 printable ASCII characters without quotes or backslashes.
+---@param default? any What to return when the key holds nothing.
+---@return any # A fresh copy of the saved value, or default (nil when left out) when the key holds nothing.
+function StoreScope:get(key, default) end
 
----Registers a state class that a demon's state machine can enter, update and leave.
----Realm: server. Leaves behind: hooks.
----@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
----@param state table A table with enter, update and exit functions, each optional and called as fn(demon, n); a number a function returns is passed back to the machine as a code.
-function fsm.state(name, state) end
+---Saves a value under a key; the file is written by a worker thread at map end and every 60 seconds while it has changes.
+---Realm: shared. Leaves behind: none.
+---@param key string The key, 1 to 64 printable ASCII characters without quotes or backslashes.
+---@param value any nil (removes the key), a boolean, a number other than inf or nan, a UTF-8 string, or a table of these with string keys or the indexes 1 to n, at most 8 tables deep.
+---@return boolean # true when saved; false when the store would pass its size, with the reason as a second value.
+---@return string|nil # Why the value was not saved.
+function StoreScope:set(key, value) end
 
----Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution.
----Realm: server. Handlers combine: filter.
----The handler may return boolean|nil: false suppresses the engine event and stops later handlers; nil or true lets it proceed.
----@param target Entity|string|nil nil matches any receiver, an entity matches only that entity, and a string matches entities of that engine class (or subclass) or entityDef name.
----@param event_name string The engine idEventDef name (such as "activate", "damage" or "setColor"); an unknown name raises an error.
----@param handler fun(entity: Entity|nil, args: table, event_name: string): boolean|nil
----@return EventHook # A handle whose :remove() method (or on.unhook(handle)) unregisters this listener.
-function on.event(target, event_name, handler) end
+---Removes a key and its value from the store.
+---Realm: shared. Leaves behind: none.
+---@param key string The key, 1 to 64 printable ASCII characters without quotes or backslashes.
+---@return boolean # true when the key held a value, false when it held nothing.
+function StoreScope:remove(key) end
+
+---Lists the store's keys.
+---Realm: shared. Leaves behind: none.
+---@return string[] # Every key that holds a value, in byte order.
+function StoreScope:keys() end
+
+---Reports how much of its size the store uses.
+---Realm: shared. Leaves behind: none.
+---@return integer # Bytes the store's file takes now.
+---@return integer # The most bytes the store may take.
+function StoreScope:usage() end
+
+---Observes an engine event without changing delivery.
+---Realm: shared. Handlers combine: notify.
+---@param name string
+---@param key string|Entity
+---@param fn (fun(receiver: Entity|View|nil, args: table, event_name: string))|nil
+---@param opts? table
+---@return boolean
+function on.event(name, key, fn, opts) end
+
+---Filters a cancellable engine event before delivery.
+---Realm: shared. Handlers combine: filter.
+---The handler may return boolean|nil: Return false to stop delivery.
+---@param name string
+---@param key string|Entity
+---@param fn (fun(receiver: Entity|View|nil, args: table, event_name: string): boolean|nil)|nil
+---@param opts? table
+---@return boolean
+function on.before_event(name, key, fn, opts) end
 
 ---Calls the handler when an entity of the named entityDef appears in the map.
 ---Realm: server. Handlers combine: notify.
@@ -323,25 +416,6 @@ function run(fn) end
 ---@param seconds? number Game seconds to pause; 0 or left out waits for the next frame.
 function wait(seconds) end
 
----Lists the kinds of value an engine event takes.
----Realm: server. Leaves behind: none.
----@param name string The engine event's name.
----@return string[]|nil # a word per value, such as "entity" or "number"; nil when the game has no such event
-function event_arguments(name) end
-
----Reads a console variable, or sets it for the rest of the map.
----Realm: server. Leaves behind: cvar.
----@param name string The cvar's name.
----@param value? number|string|boolean The new value; absent reads the cvar.
----@return number|string|boolean # the current value when reading; true when set
-function console_variable(name, value) end
-
----Reads one of this mod's true-or-false map settings.
----Realm: server. Leaves behind: none.
----@param id string The setting's ID.
----@return boolean # the setting's value for this map; false when unknown
-function map_setting(id) end
-
 ---Looks up a decl by type and name and returns an object to read and write it.
 ---Realm: server. Leaves behind: none.
 ---@param type string The decl's type, such as "damage".
@@ -349,10 +423,13 @@ function map_setting(id) end
 ---@return Decl
 function decl(type, name) end
 
----Returns every entity in the map.
----Realm: server. Leaves behind: none.
----@return Entity[] # every entity of the map, players first
-function entities() end
+---Creates a fileless declaration under this mod or reuses its own declaration after reload.
+---Realm: shared. Leaves behind: decl.
+---@param type string
+---@param name string
+---@param text_or_table string|table
+---@return Decl|nil
+function create_decl(type, name, text_or_table) end
 
 ---Returns a game enumeration as a table from member name to number.
 ---Realm: server. Leaves behind: none.

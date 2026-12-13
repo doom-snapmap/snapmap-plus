@@ -1,0 +1,31 @@
+{
+  "lane": "audio",
+  "open": [
+    "audio.AK.ExecuteActionOnEvent",
+    "audio.AK.PostEvent_end_callback",
+    "audio.AK.Query_GetRTPCValue",
+    "audio.AK.Query_GetState",
+    "audio.AK.SetAttenuationScalingFactor",
+    "audio.AK.SetGameObjectAuxSendValues",
+    "audio.AK.SetGameObjectOutputBusVolume",
+    "audio.AK.SetObjectObstructionAndOcclusion",
+    "audio.AK.SetRTPCValue_name",
+    "audio.AK.SetState",
+    "audio.idClientGameMsg_PlayAISound.message",
+    "audio.idEntity.StartSoundShader",
+    "audio.idSoundSystemLocal.FindEventData",
+    "audio.idSoundWorldLocal.OccludedDistance",
+    "audio.idSoundWorldLocal.SetAreaEnvironment",
+    "audio.idSoundWorldLocal.SetDoorState",
+    "audio.idSoundWorldLocal.StartSoundParms",
+    "audio.product.play_pcm",
+    "audio.product.voice_state",
+    "audio.sound.amplitude",
+    "audio.sound.is_audible",
+    "audio.sound.is_playing",
+    "audio.sound.set_pitch",
+    "audio.sound.set_position",
+    "audio.sound.set_volume",
+    "audio.sound.stop"
+  ]
+}

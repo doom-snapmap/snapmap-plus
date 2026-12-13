@@ -1866,7 +1866,7 @@
    },
    "set": {
     "selector": "entity_settings",
-    "count": 17,
+    "count": 18,
     "members": [
      "idSpeaker.bounds",
      "idSpeaker.isVega",
@@ -1881,6 +1881,7 @@
      "idSpeaker.voiceOverTalkerName",
      "idSpeaker.wait",
      "idSpeaker.waitForTrigger",
+     "idSpeaker_Beam.speakerBeamOffset",
      "idSpeaker_voiceCommInfo_t.enable",
      "idSpeaker_voiceCommInfo_t.face",
      "idSpeaker_voiceCommInfo_t.person",

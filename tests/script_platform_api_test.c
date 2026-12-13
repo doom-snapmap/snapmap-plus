@@ -198,7 +198,7 @@ static const char *k_script =
     "assert(type(hud_kit.reticle) == 'function' and hud_kit.crosshair == hud_kit.reticle)\n"
     "assert(type(hud_kit.world_marker) == 'function' and type(hud_kit.cursor_hit_test) == 'function')\n"
     "assert(hud_kit.WIDGETS.RETICLE == 8 and hud_kit.WIDGETS.HEALTH == 1)\n"
-    "assert(on.weapon_attack == nil)\n"
+    "assert(not pcall(function() return on.weapon_attack end))\n"
     "local ran = false\n"
     "local alt_fired = 0\n"
     "local stock_events = {}\n"
@@ -228,8 +228,8 @@ static const char *k_script =
     "})\n"
     "on.player_input('test_cmd_aliases', function(ply, cmd)\n"
     "    if cmd:held('PRIMARY') then\n"
-    "        cmd:clear('PRIMARY')\n"
-    "        cmd:set('ZOOM')\n"
+    "        cmd:clear_button('PRIMARY')\n"
+    "        cmd:set_button('ZOOM')\n"
     "    end\n"
     "end)\n"
     "local kit_panel = hud_kit.panel({\n"
@@ -259,17 +259,17 @@ static const char *k_script =
     "    hud.line(10, 10, 200, 100, 3, {1, 0.5, 0, 1})\n"
     "    hud.circle(400, 300, 40, {0, 1, 1, 1}, false, 2, 24)\n"
     "    hud.arc(400, 300, 50, -90, 90, 4, {1, 1, 0, 1}, 16)\n"
-    "    local mw, mh = hud.measure_text('^1AB\\nCD', 2.0, false)\n"
+    "    local mw, mh = ui.measure_text('^1AB\\nCD', 2.0, false)\n"
     "    assert(math.abs(mw - 32) < 0.01 and math.abs(mh - 64) < 0.01)\n"
-    "    local pw, ph = hud.measure_text('IW', 1.0, true)\n"
+    "    local pw, ph = ui.measure_text('IW', 1.0, true)\n"
     "    assert(math.abs(pw - 18) < 0.01 and math.abs(ph - 16) < 0.01)\n"
-    "    local sx, sy, vis = hud.world_to_screen({ x = 100, y = 0, z = 0 })\n"
+    "    local sx, sy, vis = ui.world_to_screen({ x = 100, y = 0, z = 0 })\n"
     "    assert(vis == true and math.abs(sx - 1280) < 0.5 and math.abs(sy - 720) < 0.5)\n"
-    "    local sx2, sy2, vis2 = hud.world_to_screen(100, -100, 0)\n"
+    "    local sx2, sy2, vis2 = ui.world_to_screen(100, -100, 0)\n"
     "    assert(vis2 == true and math.abs(sx2 - 2560) < 0.5 and math.abs(sy2 - 720) < 0.5)\n"
-    "    local bx = hud.world_to_screen({ x = -50, y = 0, z = 0 })\n"
+    "    local bx = ui.world_to_screen({ x = -50, y = 0, z = 0 })\n"
     "    assert(bx == nil)\n"
-    "    local cx, cy, cact = hud.cursor()\n"
+    "    local cx, cy, cact = ui.cursor()\n"
     "    assert(math.abs(cx - 120) < 0.01 and math.abs(cy - 85) < 0.01 and cact == true)\n"
     "    local hit = hud_kit.cursor_hit_test(50, 40, 220, 90)\n"
     "    assert(hit == true and kit_panel:hovered() == true)\n"
@@ -594,7 +594,7 @@ int main(void)
     CHECK(sh_script_player_button_bit("MOVEUP") == 0x80000000u);
     CHECK(sh_script_player_button_bit("TAUNT_4") == 0);
 
-    /* cmd:set / cmd:clear aliases & weapon.lua secondary_fire on its default button (ALTFIRE, not MELEE) */
+    /* cmd:set_button / cmd:clear_button & weapon.lua secondary_fire on its default button (ALTFIRE, not MELEE) */
     h_ply = sh_script_handles_find(1, NULL);
     CHECK(h_ply != 0);
     {

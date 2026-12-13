@@ -283,7 +283,7 @@ const sh_api_site_info SH_API_SITES[] = {
 enum { S_CALL, S_ENTRY, S_EVENT, S_MISSING, S_BARE, S_SLOT };
 /* Hook 0 is delivered by the vslot site, hook 1 by the entry site; the rest by C. */
 const sh_api_hook_info SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_COUNT] = {
-    { "slot_hook", 0, 0, 1, 0, S_SLOT }, { "entry_hook", 0, 0, 1, 0, S_ENTRY } };
+    { "slot_hook", 0, 0, S_SLOT }, { "entry_hook", 0, 0, S_ENTRY } };
 static int g_active[SH_SCRIPT_HOOK_COUNT];
 int sh_script_hook_active(int kind) { return kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT && g_active[kind]; }
 

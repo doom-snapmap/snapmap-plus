@@ -120,6 +120,8 @@ static const sh_policy_table k_generated[SH_POLICY_KINDS] = {
     { SH_API_CVAR_POLICY, sizeof(sh_api_cvar_policy), SH_API_CVAR_POLICY_COUNT, offsetof(sh_api_cvar_policy, access) },
     { SH_API_COMMAND_POLICY, sizeof(sh_api_command_policy), SH_API_COMMAND_POLICY_COUNT, 0 },
     { SH_API_DECL_POLICY, sizeof(sh_api_decl_policy), SH_API_DECL_POLICY_COUNT, 0 },
+    { SH_API_SIGNAL_POLICY, sizeof(sh_api_event_policy), SH_API_SIGNAL_POLICY_COUNT, 0 },
+    { SH_API_NODE_POLICY, sizeof(sh_api_event_policy), SH_API_NODE_POLICY_COUNT, 0 },
 };
 static sh_policy_table g_override[SH_POLICY_KINDS];
 static unsigned char g_overridden[SH_POLICY_KINDS];
@@ -167,12 +169,22 @@ static int said(const char **why, const char *text)
     return 0;
 }
 
-int sh_policy_event_allows(const char *name, unsigned want, int api, const char **why)
+int sh_policy_signal_allows(const char *name, unsigned want, const char **why)
+{
+    const sh_api_event_policy *p = (const sh_api_event_policy *)sh_policy_find(sh_policy_table_of(SH_POLICY_SIGNAL), name);
+    if (why) *why = NULL;
+    if (!p) return said(why, "the signal list does not offer it to scripts");
+    if (((want & SH_POLICY_WANT_OBSERVE) && !p->observe) || ((want & SH_POLICY_WANT_RUN) && !(p->call & SH_API_CALL_RUN)))
+        return said(why, p->reason ? p->reason : "the signal list does not allow this operation");
+    return 1;
+}
+
+int sh_policy_event_allows(const char *name, unsigned want, const char **why)
 {
     const sh_api_event_policy *e = sh_policy_event(name);
     unsigned call;
     if (why) *why = NULL;
-    if (!e) return api <= 1 ? 1 : said(why, "the event list does not offer it to scripts");
+    if (!e) return said(why, "the event list does not offer it to scripts");
     call = e->call;
     if ((want & SH_POLICY_WANT_RUN) && !(call & SH_API_CALL_RUN))
         return said(why, e->reason ? e->reason : (call & SH_API_CALL_QUEUE)
@@ -218,12 +230,11 @@ int sh_policy_command_runs(const char *name, const char **why)
     return said(why, c && c->reason ? c->reason : "it is not one of the console commands mods may run");
 }
 
-int sh_policy_decl_allows(const char *type, unsigned want, int api, const char **why)
+int sh_policy_decl_allows(const char *type, unsigned want, const char **why)
 {
     const sh_api_decl_policy *d = sh_policy_decl(type);
     if (why) *why = NULL;
     if (!d) {
-        if (api <= 1 && !(want & SH_POLICY_DECL_CREATE)) return 1;
         return said(why, "the decl list does not offer that type to scripts");
     }
     if ((want & SH_POLICY_DECL_READ) && !d->read)

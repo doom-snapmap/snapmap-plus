@@ -2007,6 +2007,7 @@ const char *sh_modpub_test_notice(void) { return g_notice ? g_notice : ""; }
 #include "process_heap_scope.h"
 #include "rawmap.h"     /* sh_rawmap_reopen_after_mods: a rawmap hold's resume */
 #include "commands.h"   /* sh_printf: the rawmap refusal's console line */
+#include "script/script_store.h"   /* sh_script_store_note_launch: the launched map's store.map identity */
 
 #define ENG_METADATA_SIZE  0x588   /* idPublishedMapModel; the selection record allocates 0x590 with its prefix */
 #define ENG_MAP_SIZE       0x800   /* idSnapMap: 0x770 on every native caller's stack */
@@ -2415,9 +2416,15 @@ static int eng_cold_read(void *manager, const char *id, const char *revision)
 
 /* A hub launch (a published map, a My Maps play) runs in the serving layer's Play mode from the launch on, declaring
  * exactly the launched map's rows, which its parse made the current manifest (modui.h sh_modui_scope_launch), never
- * the last editor map's. The tick (modui.c) clears that listing once the Play is over. Main thread. */
-static void eng_scope_play(const char *why)
+ * the last editor map's. The tick (modui.c) clears that listing once the Play is over. The launch also names the map
+ * whose store.map its mods' scripts get: `store` is SH_STORE_LAUNCH_LOCAL with the My Maps model (its save id idStr
+ * at +0), or SH_STORE_LAUNCH_PUBLISHED with the published metadata (its item id idStr at +0) or NULL for the game
+ * lobby's item. Main thread. */
+static void eng_scope_play(const char *why, int store, const void *named)
 {
+    char *id = named ? eng_string(named) : NULL;
+    sh_script_store_note_launch(store, id);
+    free(id);
     __try {
         (void)sh_modscope_launch(why);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2448,7 +2455,7 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
         __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: the held launch's manifest step faulted"); }
     }
     if (r && r->hook == SH_MODPUB_LOBBY_LAUNCH)
-        eng_scope_play("published launch");
+        eng_scope_play("published launch", SH_STORE_LAUNCH_PUBLISHED, NULL);
     if (!r || !sh_process_heap_enter(&g_eng.heap, &scope)) return 0;
     __try {
         if (r->hook == SH_MODPUB_CACHE_LOBBY) {
@@ -2462,7 +2469,7 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
                 ran = 1;
                 if (r->hook == SH_MODPUB_LOCAL_OFFLINE) {
                     /* Call eng_scope_play after g_eng.parse so AT_LOAD does not clear the Play views. */
-                    eng_scope_play("My Maps play");
+                    eng_scope_play("My Maps play", SH_STORE_LAUNCH_LOCAL, r->extra);
                     ((eng_local_fn)g_eng.original[ENG_LOCAL])(r->owner, r->extra, map);
                 } else if (r->hook == SH_MODPUB_FEED_PLAY) {
                     /* The feed completion reads only the action int at
@@ -2555,7 +2562,7 @@ static void eng_leave_lobby(void *c, int hook, void *owner)
 }
 
 static int eng_cold_read(void *manager, const char *id, const char *revision);
-static void eng_scope_play(const char *why);
+static void eng_scope_play(const char *why, int store, const void *named);
 
 static int eng_cold_read_op(void *c, void *owner, const char *id, const char *revision)
 {
@@ -2569,7 +2576,7 @@ static int eng_cold_read_op(void *c, void *owner, const char *id, const char *re
     return ran;
 }
 
-static void eng_scope_play_op(void *c, const char *why) { (void)c; eng_scope_play(why); }
+static void eng_scope_play_op(void *c, const char *why) { (void)c; eng_scope_play(why, SH_STORE_LAUNCH_PUBLISHED, NULL); }
 
 static int eng_content_complete(void *c, const sh_modmanifest_row *row)
 {
@@ -2703,7 +2710,7 @@ static unsigned char eng_lobby_detour(void *manager, const void *id, const void 
 static void eng_local_detour(void *manager, void *model, void *map)
 {
     if (eng_decide(SH_MODPUB_LOCAL_OFFLINE, manager, NULL, map, model, NULL, NULL)) {
-        eng_scope_play("My Maps play");
+        eng_scope_play("My Maps play", SH_STORE_LAUNCH_LOCAL, model);
         ((eng_local_fn)g_eng.original[ENG_LOCAL])(manager, model, map);
     }
 }
@@ -2740,7 +2747,7 @@ static int eng_launch_gate(int hook, void *manager, void *map, void *extra)
 static unsigned long long eng_lobby_launch_detour(void *manager, unsigned char flag)
 {
     if (eng_launch_gate(SH_MODPUB_LOBBY_LAUNCH, manager, NULL, (void *)(uintptr_t)flag)) {
-        eng_scope_play("published launch");
+        eng_scope_play("published launch", SH_STORE_LAUNCH_PUBLISHED, NULL);
         return ((eng_lobby_launch_fn)g_eng.original[ENG_LOBBY_LAUNCH])(manager, flag);
     }
     return 0;
@@ -2749,7 +2756,7 @@ static unsigned long long eng_lobby_launch_detour(void *manager, unsigned char f
 static void eng_offline_launch_detour(void *manager, const void *metadata, void *map)
 {
     if (eng_launch_gate(SH_MODPUB_OFFLINE_LAUNCH, manager, map, NULL)) {
-        eng_scope_play("published launch");
+        eng_scope_play("published launch", SH_STORE_LAUNCH_PUBLISHED, metadata);
         ((eng_offline_launch_fn)g_eng.original[ENG_OFFLINE_LAUNCH])(manager, metadata, map);
     }
 }

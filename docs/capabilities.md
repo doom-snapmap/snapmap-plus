@@ -1052,10 +1052,10 @@ entities and the world it can `spawn` its own entities and the game's (`native("
 game's own content wherever a name is taken), read any entity's position, facing, velocity, health
 and animation, move, turn, push, heal, animate and remove any entity of the map, find `players()`,
 `entities()` and `entities_near`, and `trace` lines through the world. Beyond the purpose-built
-calls it reaches the whole game by name: `e:get`, `e:set` and `e:fields` read and write any field
+calls it reaches the whole game by name: `e:get`, `e:set` and `e:fields` read and write permitted fields
 the game describes on any entity (a placed demon's team, spawn behaviour and health modifier among
 them), `e:bounds()` gives the current body collision box around an entity's origin, including a player's crouching stance (two corners, or nil when it has none). `e:run_event` and `e:queue_event` run any engine event, `e:signal` fires and `on.signal` hears
-SnapMap's own events on any object, `console_variable` reads and sets cvars and `decl` opens any decl; what a
+SnapMap's own events on any object, `console.get` and `console.set` access cvars and `decl` opens permitted decls; what a
 script sets in a cvar or a decl is put back when the map ends, unless someone else (the player, the console, a mod's requirement) changed it since, and a cvar a quit or crash mid-map left in the game's saved settings is put back at the next start (`%LOCALAPPDATA%\snapmap-plus\script-cvars.json`). It drives demons (`move_to`, `move_done`, `face`, `turn_done`, `set_enemy`, `can_see`, `awareness`,
 `path_length`, `path_points`, `find_position`, `firing_position`, `trigger`, `weapon_ready`,
 `recoil`, `weapon_use` (selects by name which entry of the demon's `weaponUseBehaviorList` is its weapon-use
