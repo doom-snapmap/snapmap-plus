@@ -29,6 +29,9 @@ typedef struct sh_script_game_ops {
     int (*add_command)(const char *name, const char *help);
     int (*run_command)(const char *text);
     void (*print)(const char *line);
+    /* Visit loaded names with the resource list locked. Stop on a zero
+     * return. The visitor must copy borrowed names and must not call Lua. */
+    int (*each_decl)(const char *type, int (*visit)(void *context, const char *name), void *context);
 } sh_script_game_ops;
 
 int sh_script_decl_created(const void *decl);

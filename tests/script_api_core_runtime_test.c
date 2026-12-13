@@ -69,6 +69,19 @@ static const sh_script_api_row k_rows[] = {
       SH_API_NO_UPVALUE, 0, "integer", NULL },
 };
 
+static char *behavior(const char *salt, const char *full)
+{
+    CHECK(!strcmp(salt, "modneeds"));
+    return !strcmp(full, "mods/modneeds/ai/imp") ? _strdup("mods/modneeds/behavior/imp") : NULL;
+}
+static int starts, ends;
+static void output(void *ctx, int level, const char *line)
+{
+    (void)ctx; (void)level;
+    if (strstr(line, "map began")) starts++;
+    if (strstr(line, "map ended")) ends++;
+}
+
 static void test_availability(void)
 {
     sh_script_mod_desc one[1] = { { "modneeds", "Needs" } };
@@ -85,9 +98,19 @@ static void test_availability(void)
         "assert(not pcall(function() e:next_think(-1) end))\n"
         "assert(not pcall(function() e:next_think(0.25) end))\n"
         "local before = #on.list()\n"
-        "on.add('hud_paint', 'paint', function() end, {priority=5})\n"
+        "assert(on.add('hud_paint', 'paint', function() end, {priority=5}))\n"
         "local found; for _,r in ipairs(on.list()) do if r.key=='paint' then found=r.priority end end; assert(found==5, tostring(found))\n"
-        "on.unhook('hud_paint', 'paint'); assert(#on.list() == before)\n"
+        "assert(on.unhook('hud_paint','paint') and not on.unhook('hud_paint','paint') and #on.list()==before)\n"
+        "assert(not pcall(on.add,'not_a_hook','paint',print) and not pcall(on.unhook,'bad','k'))\n"
+        "on.map_start(function() print('map began') end); on.map_end(function() print('map ended') end)\n"
+        "on.input('node', print); on.signal('ai_killed',print)\n"
+        "assert(not pcall(on.map_start,false) and not pcall(on.map_end,1))\n"
+        "assert(not pcall(on.input,'',print) and not pcall(on.input,'node',false))\n"
+        "assert(not pcall(on.signal,'',print) and not pcall(on.signal,'ai_killed',{}))\n"
+        "local b,ok=on.enemy('ai/imp'); assert(ok and b~=on and #on.list()==before)\n"
+        "b.spawn('ai/imp',print); assert(not pcall(b.spawn,'ai/other',print))\n"
+        "local plain,bound=on.enemy('ai/other'); assert(plain==on and bound==false)\n"
+        "assert(not pcall(on.enemy,native('ai/imp')))\n"
         "test_remove(); assert(not e:exists() and e:data() == nil and not e:next_think(0))\n";
     sh_script_source src = { (void *)LUA, src_list, src_read, src_release };
     const char *why = NULL;
@@ -109,6 +132,8 @@ static void test_availability(void)
     CHECK(why && strstr(why, "is not available in this game build: an engine signature it needs was not found"));
 
     sh_script_set_signature_check(sig_available, sig_name);
+    sh_script_set_console(output, NULL);
+    sh_script_set_enemy_ops(behavior, NULL);
     CHECK(sh_script_map_start(one, 1, &src, 51, 0.0) == 1);
     sh_script_tick(0.016, 0.016);
     CHECK(sh_script_status("modneeds") == SH_SCRIPT_RUNNING);
@@ -117,6 +142,7 @@ static void test_availability(void)
         if (line) { printf("  stop line: %s\n", line); free(line); }
     }
     sh_script_map_end();
+    CHECK(starts == 1 && ends == 1);
     sh_script_set_signature_check(NULL, NULL);
 }
 

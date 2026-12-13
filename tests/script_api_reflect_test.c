@@ -367,6 +367,18 @@ static void test_refusals(void)
  * by an address a re-parse can free), and a field someone else changed since is theirs. */
 static void test_restore(void)
 {
+    static const sh_api_field_policy denied[] = { { "idDeclSnapAIEncounter.value", SH_API_ACCESS_READ } };
+    static const sh_api_field_policy limited[] = {
+        { "idDeclSnapAIEncounter.value", SH_API_ACCESS_WRITE_RESTORE, SH_API_REALM_SERVER, 1, 0, 10 }
+    };
+    static const sh_api_field_policy writable[] = { { "idDeclSnapAIEncounter", SH_API_ACCESS_WRITE_RESTORE } };
+    sh_policy_override(SH_POLICY_DECL_FIELD, denied, 1);
+    refused("api = 1\nent(0):set('encounter.value', 7)\n", "read-only");
+    CHECK(g_enc.value == 9);
+    sh_policy_override(SH_POLICY_DECL_FIELD, limited, 1);
+    refused("api = 1\nent(0):set('encounter.value', 12)\n", "allowed range");
+    CHECK(g_enc.value == 9);
+    sh_policy_override(SH_POLICY_DECL_FIELD, writable, 1);
     g_enc.value = 9;
     run("api = 1\nent(0):set('encounter.value', 42)\nent(0):set('team', 'TEAM_ONE')\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -427,11 +439,12 @@ int main(void)
     static const sh_api_field_policy fields[] = {
         { "idAI2", SH_API_ACCESS_WRITE },
         { "idPlaceableSnapAIEncounter", SH_API_ACCESS_WRITE },
+        { "idPlaceableSnapAIEncounter.encounter.value", SH_API_ACCESS_WRITE },
         { "idPlaceableSnapAIEncounter.encounterMods.healthMod", SH_API_ACCESS_WRITE, SH_API_REALM_SERVER, 1, 0, 5 },
         { "idPlaceableSnapAIEncounter.tiny", SH_API_ACCESS_WRITE, SH_API_REALM_SERVER, 1, -10, 10 },
     };
     static const sh_api_field_policy decls[] = { { "idDeclSnapAIEncounter", SH_API_ACCESS_WRITE_RESTORE } };
-    sh_policy_override(SH_POLICY_FIELD, fields, 4);
+    sh_policy_override(SH_POLICY_FIELD, fields, sizeof fields / sizeof *fields);
     sh_policy_override(SH_POLICY_DECL_FIELD, decls, 1);
     sh_script_api_reflect_register();
     sh_script_api_reflect_set(&k_host, &k_ops);

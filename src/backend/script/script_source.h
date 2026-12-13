@@ -34,6 +34,10 @@ const sh_script_source *sh_script_source_files(void);
 const char *sh_script_source_stale(const char *salt, int *count);
 
 #ifndef SH_SCRIPT_PURE
+/* A package reader checks the requested payload against the script build. */
+typedef int (*sh_script_data_fn)(const char *salt, const char *hash, const char *path, char **out, size_t *len);
+void sh_script_source_set_data(sh_script_data_fn read_data);
+
 /* The default from the exact build that supplies the open map's scripts. */
 int sh_script_source_setting_default(const char *salt, const char *key);
 #endif

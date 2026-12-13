@@ -165,8 +165,8 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.idCVarSystem.console_get", "core.idCmdSystem.commands_cvar", "core.idCVarSystem.cvars_map_write", "core.idCVarSystem.cvars_map_write_client", "core.idCVarSystem.cvars_map_write_server", "core.idCVarSystem.cvars_read_only_engine", "core.idCVarSystem.cvars_read_only_config", "core.idCVarSystem.cvars_read_only_profile", "core.idCVarSystem.cvars_read_only_profile_copied", "core.idCVarSystem.cvars_read_only_option", "core.idCVarSystem.cvars_read_only_process", "core.idCVarSystem.change_callback", "physics.idGameLocal.gravity", "player.idCVarSystem.cvars_map_write_server", "player.idCVarSystem.cvars_map_write", "render.cvar.debug", "render.cvar.debug.read", "render.cvar.engine_settings", "render.cvar.internals", "render.cvar.look", "render.cvar.look.read", "render.cvar.player_options", "render.cvar.renderer_specific"],
-      "probe": { "fixture": "empty", "lua": "r = console.get('g_gravity')", "expect": "r ~= nil" },
-      "doc": "Reads an offered console variable or returns nil when unavailable."
+      "probe": { "fixture": "empty", "lua": "r = console.get('g_gravity')", "expect": "r ~= nil", "frames": 2 },
+      "doc": "Reads this mod's variable or an offered game variable by name."
     },
     {
       "name": "console.set", "form": "field", "c": "l_console_set",
@@ -179,8 +179,8 @@
       ],
       "realm": "shared", "teardown": "cvar",
       "covers": ["core.idCVarSystem.console_set", "core.idCmdSystem.commands_cvar", "core.idCVarSystem.cvars_map_write", "core.idCVarSystem.cvars_map_write_client", "core.idCVarSystem.cvars_map_write_server", "core.idCVarSystem.change_callback", "physics.idGameLocal.gravity", "player.idCVarSystem.cvars_map_write_server", "player.idCVarSystem.cvars_map_write", "render.cvar.debug", "render.cvar.look"],
-      "probe": { "fixture": "empty", "lua": "local v = console.get('g_gravity'); local n = v == 400 and 401 or 400; if net.is_client() then r = not pcall(console.set, 'g_gravity', n) and console.get('g_gravity') == v else r = console.set('g_gravity', n) and console.get('g_gravity') == n and console.set('g_gravity', n) end", "expect": "r == true" },
-      "doc": "Changes a writable variable for this map and restores it at map end."
+      "probe": { "fixture": "empty", "lua": "local v=console.get('g_gravity'); local n=v==400 and 401 or 400; if net.is_client() then r=not pcall(console.set,'g_gravity',n); n=v else r=console.set('g_gravity',n) end; key=tostring(n)", "expect": "r and console.get('g_gravity')==tonumber(key)", "frames": 3, "key": "gravity", "observe": { "read": "cvar_read", "params": { "names": ["g_gravity"] }, "where": { "name": "g_gravity", "value": "$key" }, "field": "name", "op": "eq", "value": "g_gravity" } },
+      "doc": "Changes this mod's variable or a writable game setting for the current map."
     },
     {
       "name": "console.command", "form": "field", "c": "l_console_command",
@@ -194,7 +194,7 @@
       ],
       "realm": "shared", "teardown": "command",
       "covers": ["core.idCmdSystem.mod_commands"],
-      "probe": { "fixture": "empty", "lua": "r = console.command('a2_ping', function(a) end)", "expect": "r == true" },
+      "probe": "via core:console.run",
       "doc": "Registers a command under the mod salt and calls its handler with an array of arguments next tick."
     },
     {
@@ -207,7 +207,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.idCmdSystem.console_run"],
-      "probe": { "fixture": "empty", "lua": "r = not pcall(console.run, 'quit')", "expect": "r == true" },
+      "probe": { "fixture": "empty", "lua": "key='queued '..tostring(clock()); r=not pcall(console.run,'quit') and console.command('core_echo',function(a) heard=a[1]; if heard=='hello' then print(key) end end) and console.run('p4ae8b61_core_echo hello')", "expect": "r and heard=='hello'", "frames": 5, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
       "doc": "Queues one allowed command or one of this mod's own commands."
     },
     {
@@ -224,6 +224,55 @@
       "covers": ["core.idDeclManager.CreateNewDecl"],
       "probe": { "fixture": "empty", "lua": "created_decl('damage','a2_probe'); r = create_decl('damage', 'a2_probe', {})", "expect": "r and r:type() == 'damage'" },
       "doc": "Creates a fileless declaration under this mod or reuses its own declaration after reload."
+    },
+    {
+      "name": "decl.list", "form": "field", "c": "l_decl_list",
+      "args": [
+        { "name": "type", "type": "string", "doc": "An offered decl type such as damage." },
+        { "name": "prefix_or_opts", "type": "string|table", "optional": true, "doc": "A case-insensitive full-name prefix or a table with prefix and mod. Set mod to true for this mod, a salt for that mod, or false for all." }
+      ],
+      "returns": [
+        { "type": "table", "doc": "Sorted full resource names." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["core.idDeclManager.enumerate"],
+      "probe": { "fixture": "empty", "lua": "local names=decl.list('damage'); r=#names>0 and #decl.list('damage',names[1])>0 and #decl.list('damage',{prefix='core_impossible/',mod=true})==0 and not pcall(decl.list,'invalid_probe_type')", "expect": "r == true", "frames": 2 },
+      "doc": "Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod."
+    },
+    {
+      "name": "decl.precache", "form": "field", "c": "l_decl_precache",
+      "args": [
+        { "name": "type", "type": "string", "doc": "An offered decl type such as damage." },
+        { "name": "name", "type": "string|game_name", "doc": "A name in this mod or a game name wrapped in native()." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True if the decl is available, false if no source was found." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["core.resource.precache"],
+      "probe": { "fixture": "empty", "lua": "local names=decl.list('damage'); r=decl.precache('damage',native(names[1])) and not pcall(decl.precache,'invalid_probe_type','x')", "expect": "r and #decl.list('damage')>0", "frames": 2 },
+      "doc": "Loads an offered decl ahead of use with decl.precache(type, name)."
+    },
+    {
+      "name": "console.variable", "form": "field", "c": "l_console_variable",
+      "args": [
+        { "name": "name", "type": "string", "doc": "A simple name distinct from engine variables and other commands in this mod." },
+        { "name": "default_value", "type": "number|string|boolean", "doc": "The initial value for this map." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Type, numeric range and help text." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True once registered." }
+      ],
+      "opts": [
+        { "name": "type", "type": "string", "doc": "number, integer, string or boolean, inferred from the default when omitted." },
+        { "name": "min", "type": "number", "doc": "Inclusive lower limit for numbers." },
+        { "name": "max", "type": "number", "doc": "Inclusive upper limit for numbers." },
+        { "name": "description", "type": "string", "doc": "One line of console help." }
+      ],
+      "realm": "server", "teardown": "command",
+      "covers": ["core.idCVarSystem.mod_variables"],
+      "probe": { "fixture": "empty", "lua": "key='core variable '..tostring(clock()); r=console.variable('core_rate',3,{type='integer',min=1,max=9,description='Probe rate'}) and console.set('core_rate',4) and console.get('core_rate')==4 and not pcall(console.set,'core_rate',10) and console.run('p4ae8b61_core_rate 5'); run(function() for i=1,5 do wait(); if console.get('core_rate')==5 then print(key); return end end end)", "expect": "r and console.get('p4ae8b61_core_rate')==5", "frames": 6, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
+      "doc": "Registers a map-local variable read or set by name with console.get and console.set, or by typing <salt>_<name> with an optional value in the console."
     }
   ]
 }

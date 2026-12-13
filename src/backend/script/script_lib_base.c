@@ -224,6 +224,158 @@ static int sb_now(lua_State *L)
     return 1;
 }
 
+static int sb_clock(lua_State *L)
+{
+    lua_pushnumber(L, shs_clock(shs_mod_of(L)));
+    return 1;
+}
+
+static const char *g_renderer, *g_build;
+static const char *(*g_language)(void);
+static char *(*g_label)(const char *);
+
+void sh_script_set_platform(const char *renderer, const char *build, const char *(*language)(void),
+                            char *(*label)(const char *))
+{
+    g_renderer = renderer;
+    g_build = build;
+    g_language = language;
+    g_label = label;
+}
+
+#define PLATFORM_MT "snapmap-plus.platform"
+static int platform_write(lua_State *L)
+{
+    return sh_script_refuse(L, "platform information is read-only");
+}
+
+static int sb_rawset(lua_State *L)
+{
+    if (lua_istable(L, 1) && lua_getmetatable(L, 1)) {
+        luaL_getmetatable(L, PLATFORM_MT);
+        if (lua_rawequal(L, -1, -2)) return platform_write(L);
+        lua_pop(L, 2);
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, 1);
+    return 1;
+}
+
+static int platform_next(lua_State *L)
+{
+    lua_settop(L, 2);
+    return lua_next(L, lua_upvalueindex(1)) ? 2 : 0;
+}
+
+static int platform_pairs(lua_State *L)
+{
+    /* Do not return the backing table as the iterator state. */
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushcclosure(L, platform_next, 1);
+    return 1;
+}
+
+static int sb_platform(lua_State *L)
+{
+    if (!g_renderer || !g_build || !g_language)
+        return sh_script_refuse(L, "platform information is unavailable in this session");
+    lua_newtable(L);
+    if (luaL_newmetatable(L, PLATFORM_MT)) {
+        lua_createtable(L, 0, 3);
+        lua_pushstring(L, g_renderer); lua_setfield(L, -2, "renderer");
+        lua_pushstring(L, g_build); lua_setfield(L, -2, "build");
+        lua_pushstring(L, g_language()); lua_setfield(L, -2, "language");
+        lua_pushvalue(L, -1);
+        lua_pushcclosure(L, platform_pairs, 1);
+        lua_setfield(L, -3, "__pairs");
+        lua_setfield(L, -2, "__index");
+        lua_pushcfunction(L, platform_write); lua_setfield(L, -2, "__newindex");
+        lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
+    }
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
+/* A Lua allocation may fail even after the serving layer has returned a
+ * complete file. Release its copy on both normal and exceptional returns. */
+typedef struct base_bytes {
+    const sh_script_source *source;
+    char *data;
+} base_bytes;
+
+static int release_bytes(lua_State *L)
+{
+    base_bytes *b = (base_bytes *)lua_touserdata(L, 1);
+    if (b->source) {
+        if (b->data && b->source->release) b->source->release(b->source->context, b->data);
+    } else free(b->data);
+    return 0;
+}
+
+static base_bytes *hold_bytes(lua_State *L, const sh_script_source *source)
+{
+    base_bytes *b = (base_bytes *)lua_newuserdatauv(L, sizeof *b, 0);
+    b->source = source;
+    b->data = NULL;
+    if (luaL_newmetatable(L, "snapmap-plus.bytes")) {
+        lua_pushcfunction(L, release_bytes);
+        lua_setfield(L, -2, "__close");
+    }
+    lua_setmetatable(L, -2);
+    lua_toclose(L, -1);
+    return b;
+}
+
+static int sb_text(lua_State *L)
+{
+    size_t n;
+    const char *key = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
+    base_bytes *b;
+    if (!key || n <= 5 || strlen(key) != n || _strnicmp(key, "#str_", 5))
+        return sh_script_refuse(L, "text needs a #str_ key");
+    b = hold_bytes(L, NULL);
+    if (g_label) {
+        b->data = g_label(key);
+        if (!b->data) b->data = g_label(lua_pushfstring(L, "#str_%s_%s", sh_script_salt(L), key + 5));
+    }
+    lua_pushstring(L, b->data);
+    return 1;
+}
+
+static int package_path(const char *path, size_t n)
+{
+    const char *p;
+    if (!path || !n || strlen(path) != n || strstr(path, "..") || !_strnicmp(path, "mods/", 5)) return 0;
+    for (p = path; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '/' && (p == path || p[-1] == '/' || p[-1] == '.' || p[-1] == ' ')) return 0;
+        if (c < 32 || c == 127 || strchr("\\:*?\"<>|", c)) return 0;
+    }
+    return p[-1] != '/' && p[-1] != '.' && p[-1] != ' ';
+}
+
+static int sb_read_data(lua_State *L)
+{
+    shs_mod *m = shs_mod_of(L);
+    const sh_script_source *s = m->source;
+    size_t n = 0, len = 0;
+    const char *path = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
+    base_bytes *b;
+    int result = 0;
+    if (!package_path(path, n))
+        return sh_script_refuse(L, "read_data needs a relative path within this mod, using / between folders");
+    b = hold_bytes(L, s);
+    if (s && !_strnicmp(path, "scripts/", 8) && s->read)
+        result = s->read(s->context, m->salt, path + 8, &b->data, &len);
+    if (!result && s && s->read_data)
+        result = s->read_data(s->context, m->salt, path, &b->data, &len);
+    if (result < 0) return sh_script_refuse(L, "read_data could not read the built file %s", path);
+    if (result && b->data) lua_pushlstring(L, b->data, len);
+    else lua_pushnil(L);
+    return 1;
+}
+
 static int game_tostring(lua_State *L)
 {
     lua_getiuservalue(L, 1, 1);
@@ -511,6 +663,14 @@ static int sb_run(lua_State *L)
     return 1;
 }
 
+static int wait_resumed(lua_State *L, int status, lua_KContext ctx)
+{
+    (void)status;
+    (void)ctx;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 static int sb_wait(lua_State *L)
 {
     double s = lua_isnoneornil(L, 1) ? 0 : check_seconds(L, 1, "wait");
@@ -522,14 +682,24 @@ static int sb_wait(lua_State *L)
     if (!ours || !lua_isyieldable(L))
         return sh_script_refuse(L, "\"wait\" can only be used inside run(function() ... end)");
     lua_pushnumber(L, s);
-    return lua_yield(L, 1);
+    return lua_yieldk(L, 1, 0, wait_resumed);
+}
+
+static int timer_active(lua_State *L)
+{
+    shs_timer_ud *t = (shs_timer_ud *)luaL_checkudata(L, 1, SHS_MT_TIMER);
+    lua_pushboolean(L, timer_index(shs_mod_of(L), t->id) >= 0);
+    return 1;
 }
 
 static int timer_cancel(lua_State *L)
 {
     shs_timer_ud *t = (shs_timer_ud *)luaL_checkudata(L, 1, SHS_MT_TIMER);
-    if (t->id) timer_drop(L, shs_mod_of(L), t->id);
-    return 0;
+    shs_mod *m = shs_mod_of(L);
+    int active = timer_index(m, t->id) >= 0;
+    if (active) timer_drop(L, m, t->id);
+    lua_pushboolean(L, active);
+    return 1;
 }
 
 static int timer_tostring(lua_State *L)
@@ -632,9 +802,8 @@ void shs_open_libs(lua_State *L, uint64_t seed)
     wrap(L, "pcall", guard, 0, 0, NULL);
     wrap(L, "xpcall", sb_xpcall, 0, 0, NULL);
     wrap(L, "setmetatable", sb_setmetatable, 0, 0, NULL);
+    wrap(L, "rawset", sb_rawset, 0, 0, NULL);
     lua_pushcfunction(L, sb_collectgarbage); lua_setfield(L, -2, "collectgarbage");
-    lua_pushcfunction(L, sb_print); lua_setfield(L, -2, "print");
-    lua_pushcfunction(L, sb_warn); lua_setfield(L, -2, "warn");
     lua_pushcfunction(L, sb_require); lua_setfield(L, -2, "require");
     lua_pop(L, 1);
 

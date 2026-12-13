@@ -175,9 +175,8 @@ typedef struct sh_script_event_bus_ops {
     int         (*class_is_a)(const char *cls, const char *base);
     /* 1 when the receiver's class answers the event (idEventReceiver vtable +0x30, RespondsTo). */
     int         (*responds_to)(const void *receiver, const void *def);
-    /* A clip (idMD6Anim) by name, or NULL; and a clip's name (its idAtomicString at +8), or NULL. */
+    /* A clip (idMD6Anim) by name, or NULL. */
     const void *(*clip_find)(const char *name);
-    const char *(*clip_name)(const void *clip);
     /* Read an engine object's memory, fenced: 1 when all n bytes were read. */
     int         (*read)(const void *addr, void *out, size_t n);
 } sh_script_event_bus_ops;

@@ -102,7 +102,13 @@ local Timer = {}
 
 ---Cancels the work a timer is waiting to do; cancelling twice does nothing.
 ---Realm: shared. Leaves behind: time.
+---@return boolean # True if work was cancelled, false if it had already ended.
 function Timer:cancel() end
+
+---Reports whether this timer still has work scheduled.
+---Realm: shared. Leaves behind: none.
+---@return boolean # False once cancelled or finished.
+function Timer:active() end
 
 ---The object decl(type, name) returns, with calls to read and write one decl.
 ---@class Decl
@@ -147,17 +153,31 @@ function Decl:exists() end
 ---@return string|nil
 function Decl:class() end
 
+---Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod.
+---Realm: server. Leaves behind: none.
+---@param type string An offered decl type such as damage.
+---@param prefix_or_opts? string|table A case-insensitive full-name prefix or a table with prefix and mod. Set mod to true for this mod, a salt for that mod, or false for all.
+---@return table # Sorted full resource names.
+function Decl:list(type, prefix_or_opts) end
+
+---Loads an offered decl ahead of use with decl.precache(type, name).
+---Realm: server. Leaves behind: none.
+---@param type string An offered decl type such as damage.
+---@param name string|GameName A name in this mod or a game name wrapped in native().
+---@return boolean # True if the decl is available, false if no source was found.
+function Decl:precache(type, name) end
+
 ---Reads and changes approved map settings and registers commands for this mod.
 ---@class Console
 console = {}
 
----Reads an offered console variable or returns nil when unavailable.
+---Reads this mod's variable or an offered game variable by name.
 ---Realm: shared. Leaves behind: none.
 ---@param name string
 ---@return number|string|boolean|nil
 function console.get(name) end
 
----Changes a writable variable for this map and restores it at map end.
+---Changes this mod's variable or a writable game setting for the current map.
 ---Realm: shared. Leaves behind: cvar.
 ---@param name string
 ---@param value number|string|boolean
@@ -178,6 +198,14 @@ function console.command(name, fn, help) end
 ---@return boolean
 function console.run(text) end
 
+---Registers a map-local variable read or set by name with console.get and console.set, or by typing <salt>_<name> with an optional value in the console.
+---Realm: server. Leaves behind: command.
+---@param name string A simple name distinct from engine variables and other commands in this mod.
+---@param default_value number|string|boolean The initial value for this map.
+---@param opts? { type?: string, min?: number, max?: number, description?: string } Type, numeric range and help text.
+---@return boolean # True once registered.
+function console.variable(name, default_value, opts) end
+
 ---Describes engine events and their access rules.
 ---@class Events
 events = {}
@@ -193,9 +221,10 @@ function events.info(name) end
 on = {}
 
 ---Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone.
----Realm: server. Leaves behind: hooks.
+---Realm: server. Leaves behind: none.
 ---@param entitydef string The name of an entityDef of this mod that has a scripted AI behavior.
 ---@return On # A table with on.spawn, on.think and the other per-entityDef registrations, each applying only to that entityDef's behavior; the plain on table when the entityDef has no behavior of this mod.
+---@return boolean # True when the table targets a scripted behavior, false when it falls back to on.
 function on.enemy(entitydef) end
 
 ---Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first.
@@ -204,6 +233,7 @@ function on.enemy(entitydef) end
 ---@param key string|Entity A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first.
 ---@param handler? function The handler; nil removes the handler registered under this key.
 ---@param opts? table An optional priority, class and entityDef filter.
+---@return boolean # True when registered or removed, false if inactive or already gone.
 function on.add(hook, key, handler, opts) end
 
 ---Removes a hook by key, or both event registrations with on.unhook("event", name, key).
@@ -211,6 +241,7 @@ function on.add(hook, key, handler, opts) end
 ---@param hook string
 ---@param key string|Entity
 ---@param event_key? string|Entity
+---@return boolean # True if a handler was removed, false if inactive or already gone.
 function on.unhook(hook, key, event_key) end
 
 ---Lists this mod's registrations on the hook bus and the entity bus, for diagnosis.
@@ -386,7 +417,7 @@ function native(name) end
 ---@param prefix string The start of a path in the mod's folder, such as "effects/boss_" or "sounds/"; write it out in quotes, because Snapmap+ reads it without running the script.
 function uses(prefix) end
 
----Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing.
+---Tells the builder to include this script with every map that places the named object.
 ---Realm: shared. Leaves behind: none.
 ---@param name string An object of this mod a map places, as its file is named in the mod's folder, such as "entities/tyrant"; write it out in quotes, because Snapmap+ reads it without running the script.
 function owns(name) end
@@ -414,7 +445,40 @@ function run(fn) end
 ---Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error.
 ---Realm: shared. Leaves behind: time.
 ---@param seconds? number Game seconds to pause; 0 or left out waits for the next frame.
+---@return boolean # True when the coroutine resumes.
 function wait(seconds) end
+
+---Returns monotonic real seconds since this script state started, independent of game speed.
+---Realm: shared. Leaves behind: none.
+---@return number
+function clock() end
+
+---Writes a line to this mod's script log and the game console.
+---Realm: shared. Leaves behind: none.
+---@param ... any Values to display, separated by tabs.
+function print(...) end
+
+---Writes a warning with the source location when available to the script log and game console.
+---Realm: shared. Leaves behind: none.
+---@param ... any Values to display, separated by tabs.
+function warn(...) end
+
+---Looks up a localization key in the game dictionary and then in this mod's strings.
+---Realm: shared. Leaves behind: none.
+---@param key string A #str_ key in the game or this mod.
+---@return string|nil # The translation in the current language, or nil for an unknown key.
+function text(key) end
+
+---Returns the renderer, game build and active language.
+---Realm: shared. Leaves behind: none.
+---@return table # Read-only renderer (vulkan or opengl), build (a string) and language.
+function platform() end
+
+---Reads a file shipped in this mod's package.
+---Realm: shared. Leaves behind: none.
+---@param path string A package-relative path such as data/waves.json using / between folders. Absolute paths, .. and other mods are refused.
+---@return string|nil # The exact bytes, including any zero bytes, or nil if absent.
+function read_data(path) end
 
 ---Looks up a decl by type and name and returns an object to read and write it.
 ---Realm: server. Leaves behind: none.

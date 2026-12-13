@@ -16,6 +16,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.time.game_time", "game.idGameTimeManagerLocal.GetGameTimeSeconds"],
+      "probe": { "fixture": "empty", "lua": "t=now()", "expect": "t>=0 and now()>t", "frames": 2 },
       "doc": "Returns the game time in seconds since the map started."
     },
     {
@@ -28,6 +29,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.idDeclManager.DeclFind", "core.resource.mod_package", "game.Snapmap+.CampaignContent"],
+      "probe": { "fixture": "empty", "lua": "r=tostring(native('fx/impacts/rocket'))=='fx/impacts/rocket' and not pcall(native,'bad name')", "expect": "r == true", "frames": 2 },
       "doc": "Refers to one of DOOM's own decls by name, as opposed to a name from this mod."
     },
     {
@@ -38,6 +40,7 @@
       "returns": [],
       "realm": "shared", "teardown": "none",
       "covers": ["core.resource.mod_package"],
+      "probe": { "fixture": "empty", "lua": "local prefix='fx/'; r=select('#',uses(prefix))==0", "expect": "r == true", "frames": 2 },
       "doc": "Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing."
     },
     {
@@ -48,7 +51,8 @@
       "returns": [],
       "realm": "shared", "teardown": "none",
       "covers": ["core.resource.mod_package"],
-      "doc": "Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing."
+      "probe": { "fixture": "empty", "lua": "local object='entities/probe'; r=select('#',owns(object))==0", "expect": "r == true", "frames": 2 },
+      "doc": "Tells the builder to include this script with every map that places the named object."
     },
     {
       "name": "after", "form": "global", "c": "sb_after",
@@ -61,6 +65,7 @@
       ],
       "realm": "shared", "teardown": "time",
       "covers": ["core.time.game_time", "entity.idEventReceiver.PostEventMS", "entity.idEventReceiver.PostEventSec", "snapmap.system.logic_primitives"],
+      "probe": { "fixture": "empty", "lua": "key='timer '..tostring(clock()); n=0; hits=0; once=after(0,function() n=n+1 end); rep=every(0,function() hits=hits+1; if hits==2 then stopped=rep:cancel() end end); task=run(function() resumed=wait(0); if resumed then print(key) end end); local dead=after(0,function() n=-1 end); r=once:active() and task:active() and dead:cancel() and not dead:cancel()", "expect": "r and n==1 and hits==2 and stopped and resumed and not task:active() and not rep:active() and not once:active() and not once:cancel()", "frames": 4, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
       "doc": "Calls a function once, after a number of game seconds."
     },
     {
@@ -74,6 +79,7 @@
       ],
       "realm": "shared", "teardown": "time",
       "covers": ["core.idCVarSystem.change_callback", "core.time.game_time", "snapmap.system.logic_primitives"],
+      "probe": "via core:after",
       "doc": "Calls a function again and again, every number of game seconds, until the timer is cancelled."
     },
     {
@@ -86,6 +92,7 @@
       ],
       "realm": "shared", "teardown": "time",
       "covers": ["core.time.game_time"],
+      "probe": "via core:after",
       "doc": "Starts a function that can pause itself with wait and carry on later."
     },
     {
@@ -93,18 +100,105 @@
       "args": [
         { "name": "seconds", "type": "number", "optional": true, "doc": "Game seconds to pause; 0 or left out waits for the next frame." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the coroutine resumes." }
+      ],
       "realm": "shared", "teardown": "time",
       "covers": ["core.time.game_time"],
+      "probe": "via core:after",
       "doc": "Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error."
     },
     {
       "name": "timer.cancel", "form": "field", "c": "timer_cancel",
       "args": [],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True if work was cancelled, false if it had already ended." }
+      ],
       "realm": "shared", "teardown": "time",
       "covers": ["core.time.game_time"],
+      "probe": "via core:after",
       "doc": "Cancels the work a timer is waiting to do; cancelling twice does nothing."
+    },
+    {
+      "name": "timer.active", "form": "field", "c": "timer_active",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "False once cancelled or finished." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.time.game_time"],
+      "probe": "via core:after",
+      "doc": "Reports whether this timer still has work scheduled."
+    },
+    {
+      "name": "clock", "form": "global", "c": "sb_clock",
+      "args": [],
+      "returns": [
+        { "type": "number" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.time.real_clock"],
+      "probe": { "fixture": "empty", "lua": "t=clock()", "expect": "t>=0 and clock()>t", "frames": 2 },
+      "doc": "Returns monotonic real seconds since this script state started, independent of game speed."
+    },
+    {
+      "name": "print", "form": "global", "c": "sb_print",
+      "args": [
+        { "name": "...", "type": "any", "doc": "Values to display, separated by tabs." }
+      ],
+      "returns": [],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.idCommon.Printf"],
+      "probe": { "fixture": "empty", "lua": "key='core print '..tostring(clock()); print(key)", "expect": "true", "frames": 2, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "print" } },
+      "doc": "Writes a line to this mod's script log and the game console."
+    },
+    {
+      "name": "warn", "form": "global", "c": "sb_warn",
+      "args": [
+        { "name": "...", "type": "any", "doc": "Values to display, separated by tabs." }
+      ],
+      "returns": [],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.idCommon.Printf"],
+      "probe": { "fixture": "empty", "lua": "local msg='core warn '..tostring(clock()); key='Warning: '..msg; r=pcall(warn,msg)", "expect": "r == true", "frames": 2, "key": "marker", "observe": { "read": "script_log", "params": { "mod": "probe-empty" }, "where": { "text": "$key" }, "field": "kind", "op": "eq", "value": "warning" } },
+      "doc": "Writes a warning with the source location when available to the script log and game console."
+    },
+    {
+      "name": "text", "form": "global", "c": "sb_text",
+      "args": [
+        { "name": "key", "type": "string", "doc": "A #str_ key in the game or this mod." }
+      ],
+      "returns": [
+        { "type": "string|nil", "doc": "The translation in the current language, or nil for an unknown key." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.idLangDict.text"],
+      "probe": { "fixture": "empty", "lua": "local v=text('#str_snapmap_template_basic'); r=type(v)=='string' and #v>0 and text('#str_core_probe_missing_3271')==nil", "expect": "r == true", "frames": 2 },
+      "doc": "Looks up a localization key in the game dictionary and then in this mod's strings."
+    },
+    {
+      "name": "platform", "form": "global", "c": "sb_platform",
+      "args": [],
+      "returns": [
+        { "type": "table", "doc": "Read-only renderer (vulkan or opengl), build (a string) and language." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.platform.query"],
+      "probe": { "fixture": "empty", "lua": "local info=platform(); r=(info.renderer=='vulkan' or info.renderer=='opengl') and info.build=='13954591' and type(info.language)=='string' and #info.language>0 and not pcall(rawset,info,'build','0') and not pcall(function() info.build='0' end)", "expect": "r == true", "frames": 2 },
+      "doc": "Returns the renderer, game build and active language."
+    },
+    {
+      "name": "read_data", "form": "global", "c": "sb_read_data",
+      "args": [
+        { "name": "path", "type": "string", "doc": "A package-relative path such as data/waves.json using / between folders. Absolute paths, .. and other mods are refused." }
+      ],
+      "returns": [
+        { "type": "string|nil", "doc": "The exact bytes, including any zero bytes, or nil if absent." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["core.resource.mod_data_files"],
+      "probe": { "fixture": "empty", "lua": "local code=read_data('scripts/probe.lua'); r=code:sub(1,7)=='api = 1' and read_data('data/core_missing.bin')==nil and not pcall(read_data,'../bad') and not pcall(read_data,'C:/bad')", "expect": "r == true", "frames": 2 },
+      "doc": "Reads a file shipped in this mod's package."
     }
   ]
 }

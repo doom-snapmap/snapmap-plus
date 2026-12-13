@@ -787,6 +787,44 @@ void *sh_script_decl_find(const char *type, const char *name)
 #include "../engine_globals.h"
 #include "../commands.h"
 #include "api/ui/script_hud_text.h"
+#include "../host_image.h"
+#include "../strids.h"
+#include "../modserve.h"
+#include "../modbundle.h"
+#include "script_source.h"
+
+/* Resolve a request only in this Play's selected build. An index refresh or
+ * an edit under a local build must not supply bytes from another package. */
+static int package_read(const char *salt, const char *hash, const char *path, char **out, size_t *len)
+{
+    sh_modserve_hit hit;
+    unsigned char *bytes = NULL;
+    char *request, actual[SH_MB_HASH_HEX + 1];
+    int result = 0;
+    *out = NULL;
+    *len = 0;
+    request = sh_textf("mods/%s/%s", salt, path);
+    if (!request) return -1;
+    sh_modserve_read_begin();
+    if (sh_modserve_lookup(request, &hit) && !hit.is_stock && !hit.is_shadow &&
+        hit.request && !_stricmp(hit.request, request) && hit.bundle_id && !_stricmp(hit.bundle_id, salt) &&
+        hit.bundle_hash && !_stricmp(hit.bundle_hash, hash) && hit.file_hash) {
+        result = -1;
+        if (sh_modserve_open(request, &bytes, len) == 1 && *len == hit.size) {
+            sh_mb_sha256_hex(bytes, *len, actual);
+            if (!_stricmp(actual, hit.file_hash) && (*out = (char *)malloc(*len + 1)) != NULL) {
+                memcpy(*out, bytes, *len);
+                (*out)[*len] = 0;
+                result = 1;
+            }
+        }
+    }
+    sh_modserve_read_end();
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    free(request);
+    return result;
+}
+
 
 /* The first API_SIG_COUNT are required; the rest are optional. */
 enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRACE, API_SIG_COUNT,
@@ -2092,6 +2130,10 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     sh_script_set_signature_check(sh_sig_available, sh_sig_name);   /* the boot's resolution of every table */
     sh_script_set_singleton_resolver(e_singleton);
     sh_script_set_console(console_sink, NULL);
+    sh_script_source_set_data(package_read);
+    if (sh_host_identity())
+        sh_script_set_platform(sh_host_renderer_name(), sh_host_identity()->steam_build,
+                               sh_strids_locale, sh_strids_label);
     backend_log(usable ? "SCRIPTS: entity, animation, world and time calls resolved"
                        : "SCRIPTS: entity, animation, world and time calls partly resolved (see the lines above)");
     return usable;

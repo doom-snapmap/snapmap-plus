@@ -10,7 +10,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "console_command",
-    "exists": false,
+    "exists": true,
     "table": "commands",
     "key": "command name",
     "policy": {

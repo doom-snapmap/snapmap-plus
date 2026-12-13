@@ -618,6 +618,28 @@ static void push_text_ptr(lua_State *L, uint64_t value)
     else lua_pushnil(L);
 }
 
+/* idMD6Anim inherits idResource's idAtomicString at +8 on both renderers.
+ * Copy the whole name through the same fenced reader as the argument. Lua
+ * must never scan an engine string after only its first byte was checked. */
+#define RESOURCE_NAME 0x08u
+static void push_clip(lua_State *L, const void *clip)
+{
+    const char *name = (const char *)read_pointer(clip, RESOURCE_NAME);
+    luaL_Buffer b;
+    char ch;
+    luaL_buffinit(L, &b);
+    while (name && safe_copy(name++, &ch, 1)) {
+        if (!ch) {
+            if (luaL_bufflen(&b)) { luaL_pushresult(&b); return; }
+            break;
+        }
+        luaL_addchar(&b, ch);
+    }
+    luaL_pushresult(&b);
+    lua_pop(L, 1);
+    lua_pushnil(L);
+}
+
 /* by the value's C++ type (R-architecture 4.1). */
 static void push_typed_arg(lua_State *L, const sh_script_engine *eng, const sh_evbus_arg *a, const sh_evarg_type *t)
 {
@@ -670,13 +692,9 @@ static void push_typed_arg(lua_State *L, const sh_script_engine *eng, const sh_e
     case SH_EVARG_TEXT: case SH_EVARG_ANIM_PATH: case SH_EVARG_JOINT:
         push_text_ptr(L, a->value);
         return;
-    case SH_EVARG_CLIP: {
-        const void *clip = (const void *)(uintptr_t)a->value;
-        const char *name = clip && OP(clip_name) ? g_ops.clip_name(clip) : NULL;
-        if (name) lua_pushstring(L, name);
-        else lua_pushnil(L);
+    case SH_EVARG_CLIP:
+        push_clip(L, (const void *)(uintptr_t)a->value);
         return;
-    }
     case SH_EVARG_ENTITY:
         if (a->type == 'e') {
             uint32_t sid = SH_SCRIPT_SPAWN_ID_NONE;
@@ -1112,15 +1130,16 @@ static int listener_find(lua_State *L, uint32_t evnum, int filter, int key_idx)
 
 static int unhook_arg(lua_State *L, int idx)
 {
-    {
-        uint32_t evnum = 0;
-        const char *canonical = NULL;
-        int slot;
-        if (lua_type(L, idx) != LUA_TSTRING || lua_isnoneornil(L, idx + 1) || !OP(resolve_event)) return 0;
-        if (!g_ops.resolve_event(lua_tostring(L, idx), &evnum, &canonical)) return 0;
-        while ((slot = listener_find(L, evnum, -1, idx + 1)) >= 0) remove_slot(slot, 1);
-        return 1;
+    uint32_t evnum = 0;
+    const char *canonical = NULL;
+    int slot, removed = 0;
+    if (lua_type(L, idx) != LUA_TSTRING || lua_isnoneornil(L, idx + 1) || !OP(resolve_event)) return -1;
+    if (!g_ops.resolve_event(lua_tostring(L, idx), &evnum, &canonical)) return -1;
+    while ((slot = listener_find(L, evnum, -1, idx + 1)) >= 0) {
+        remove_slot(slot, 1);
+        removed = 1;
     }
+    return removed;
 }
 
 /* Store fn in L's registry under id. */
@@ -1400,14 +1419,11 @@ void sh_script_event_bus_register(void)
 
 #define EVMGR_VSLOT        0x90u
 #define EV_FIND_VSLOT      0x10u
-#define DECL_NAME_OFF      0x08u
 #define RESPONDS_TO_VSLOT  0x30u   /* idEventReceiver::RespondsTo(const idEventDef *) */
-#define CLIP_NAME_OFF      0x08u   /* idMD6Anim: its name, an idAtomicString */
 #define RESLIST_CLASS      0x10u   /* idResourceList: its class name */
 #define RESLIST_NEXT       0x18u
 #define RESLIST_ENTRIES    0x20u
 #define RESLIST_COUNT      0x28u
-#define RESOURCE_NAME      0x08u
 
 typedef void *(*vfn0r_fn)(void *self);
 typedef void *(*vfn_name_fn)(void *self, const char *name);
@@ -1469,7 +1485,7 @@ static const char *eng_decl_name(const void *decl)
     const char *name = NULL;
     if (!decl) return NULL;
     __try {
-        name = *(const char *const *)((const uint8_t *)decl + DECL_NAME_OFF);
+        name = *(const char *const *)((const uint8_t *)decl + RESOURCE_NAME);
         if (name && !name[0]) name = NULL;
     } __except (av_only(GetExceptionCode())) {
         name = NULL;
@@ -1495,15 +1511,6 @@ static int eng_responds_to(const void *receiver, const void *def)
     if (!fn || !def) return 0;
     __try { yes = fn(receiver, def); } __except (av_only(GetExceptionCode())) { yes = 0; }
     return yes != 0;
-}
-
-static const char *eng_clip_name(const void *clip)
-{
-    const char *name = (const char *)read_ptr(clip, CLIP_NAME_OFF);
-    char probe[2];
-    if (!name) return NULL;
-    __try { probe[0] = name[0]; } __except (av_only(GetExceptionCode())) { return NULL; }
-    return probe[0] ? name : NULL;
 }
 
 /* A clip by name: the resource list whose class is idMD6Anim, walked under the resource lock (the loader's threads
@@ -1578,7 +1585,7 @@ static int eng_ensure_notices(void)
 
 static const sh_script_event_bus_ops k_eng_ops = {
     eng_resolve_event, eng_decl_name, eng_ensure_hook, eng_ensure_notices, eng_find_def, eng_object_class,
-    eng_class_is_a, eng_responds_to, eng_clip_find, eng_clip_name, eng_read
+    eng_class_is_a, eng_responds_to, eng_clip_find, eng_read
 };
 
 int sh_script_event_bus_install(const uint8_t *module_base)

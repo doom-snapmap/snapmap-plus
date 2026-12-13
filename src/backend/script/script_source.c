@@ -159,7 +159,22 @@ static void src_release(void *context, char *text)
     free(text);
 }
 
+#ifndef SH_SCRIPT_PURE
+static sh_script_data_fn g_data;
+
+void sh_script_source_set_data(sh_script_data_fn read_data) { g_data = read_data; }
+
+static int src_data(void *context, const char *salt, const char *path, char **out, size_t *len)
+{
+    const src_mod *m = find_src(salt);
+    (void)context;
+    if (!m || !m->hash[0] || !g_data) return 0;
+    return g_data(m->salt, m->hash, path, out, len);
+}
+static const sh_script_source k_files = { NULL, src_list, src_read, src_release, src_data };
+#else
 static const sh_script_source k_files = { NULL, src_list, src_read, src_release };
+#endif
 
 const sh_script_source *sh_script_source_files(void)
 {

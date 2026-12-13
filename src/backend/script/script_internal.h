@@ -80,6 +80,7 @@ typedef struct shs_mod {
     int       stop;          /* SH_SCRIPT_STOP_ code once a bound is crossed, else -1 */
     int       charging;      /* inside a delivery */
     long long pattern_steps; /* pattern steps since the clock was last read */
+    long long clock_start;   /* state origin, independent of the per-delivery budget */
     long long wall_start;    /* QueryPerformanceCounter at the delivery's start */
     char     *last_src;      /* the file of the last line the clock hook saw, malloc'd, NULL for none */
     int       last_line;
@@ -149,6 +150,7 @@ typedef struct shs_mod {
 shs_mod *shs_mod_of(lua_State *L);
 const sh_script_limits *shs_limits(void);
 double shs_now(void);
+double shs_clock(shs_mod *m);
 int shs_after(lua_State *L, double seconds, int callback);
 void shs_cancel_timer(lua_State *L, int id);
 

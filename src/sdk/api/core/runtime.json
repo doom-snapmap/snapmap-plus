@@ -20,6 +20,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot269_SpawnSetup", "ai.idAI2.slot270_Spawn", "ai.capability.control"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when an entity of the named entityDef appears in the map."
     },
     {
@@ -35,6 +36,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot272_Think", "ai.capability.control", "entity.idEntity.slot272_Think"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler every frame for each live entity of the named entityDef."
     },
     {
@@ -49,6 +51,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["entity.idEntity.removal_notice"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler after an entity of the named entityDef has left the map."
     },
     {
@@ -64,6 +67,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler after an entity of the named entityDef has taken damage."
     },
     {
@@ -79,6 +83,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage", "entity.idEntity.slot129_KilledNotification"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when an entity of the named entityDef dies."
     },
     {
@@ -95,6 +100,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idAnimatedEntity.animation_hooks", "entity.idMD6Anim.FrameCommandDispatch"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row with the given text."
     },
     {
@@ -112,6 +118,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot128_ReactToDamage", "ai.capability.pain"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when a demon of the named entityDef starts a pain reaction."
     },
     {
@@ -130,6 +137,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["weapon.idProjectile.launch_and_control"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when an entity of the named entityDef launches a projectile."
     },
     {
@@ -147,6 +155,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idAnimatedEntity.animation_hooks", "anim.idAnimatedEntity.ae_notify", "entity.idMD6Anim.FrameCommandDispatch"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when an animation of the named entityDef reaches an ae_notify row \"command:a:b\" with the given command."
     },
     {
@@ -163,6 +172,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAI2.slot129_NotifyDamagedAIEvents", "ai.capability.death_and_damage"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler after an entity of the named entityDef has damaged another entity."
     },
     {
@@ -178,6 +188,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["anim.idGoreComponent.wounds", "entity.idEntity.slot205_ApplyDamageToSkeleton", "entity.idEntity.slot206_ResetSkeletonDamage"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler when a demon of the named entityDef opens a wound; it needs the game's wound display, and registering raises an error where that is unavailable."
     },
     {
@@ -195,6 +206,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler whenever the map triggers the Script node of that name."
     },
     {
@@ -212,6 +224,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["entity.idEntity.slot194_OnUsed", "snapmap.idSnapMapEntity.FireOutput", "snapmap.idSnapMapEntity.FireOutputWalk", "snapmap.snapListenerEvent_t.signals", "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THING", "snapmap.snapListenerEvent_t.SNAP_EVENT_TRIGGER_CONTAINS_THINGS"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler whenever any entity of the map fires that SnapMap event."
     },
     {
@@ -224,6 +237,7 @@
       },
       "compose": "notify", "realm": "shared", "teardown": "hooks",
       "covers": ["net.system.client_presentation", "snapmap.flow.play"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler once, when the map's scripts start."
     },
     {
@@ -236,6 +250,7 @@
       },
       "compose": "notify", "realm": "shared", "teardown": "hooks",
       "covers": ["game.Snapmap+.MapEnd", "snapmap.system.end_game", "snapmap.flow.play"],
+      "probe": "via core:on.list",
       "doc": "Calls the handler once, when the map ends and before the script is shut down."
     },
     {
@@ -244,10 +259,12 @@
         { "name": "entitydef", "type": "string", "doc": "The name of an entityDef of this mod that has a scripted AI behavior." }
       ],
       "returns": [
-        { "type": "on", "doc": "A table with on.spawn, on.think and the other per-entityDef registrations, each applying only to that entityDef's behavior; the plain on table when the entityDef has no behavior of this mod." }
+        { "type": "on", "doc": "A table with on.spawn, on.think and the other per-entityDef registrations, each applying only to that entityDef's behavior; the plain on table when the entityDef has no behavior of this mod." },
+        { "type": "boolean", "doc": "True when the table targets a scripted behavior, false when it falls back to on." }
       ],
-      "realm": "server", "teardown": "hooks",
+      "realm": "server", "teardown": "none",
       "covers": ["ai.capability.control"],
+      "probe": "via core:on.list",
       "doc": "Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone."
     },
     {
@@ -258,7 +275,9 @@
         { "name": "handler", "type": "function", "optional": true, "doc": "The handler; nil removes the handler registered under this key." },
         { "name": "opts", "type": "table", "optional": true, "doc": "An optional priority, class and entityDef filter." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when registered or removed, false if inactive or already gone." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "hooks",
       "covers": ["core.hooks.registration"],
       "probe": "via core:on.list",
@@ -271,9 +290,12 @@
         { "name": "key", "type": "string|entity" },
         { "name": "event_key", "type": "string|entity", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True if a handler was removed, false if inactive or already gone." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "hooks",
       "covers": ["core.hooks.registration"],
+      "probe": { "fixture": "empty", "lua": "local k='core_temp'; r=on.add('hud_paint',k,function() end) and on.unhook('hud_paint',k) and not on.unhook('hud_paint',k)", "expect": "r and (function() for _,v in ipairs(on.list()) do if v.key=='core_temp' then return false end end return true end)()", "frames": 2 },
       "doc": "Removes a hook by key, or both event registrations with on.unhook(\"event\", name, key)."
     },
     {
@@ -284,7 +306,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["core.hooks.registry"],
-      "probe": { "fixture": "empty", "lua": "on.add('hud_paint', 'probe', function() end, { priority = 5 }); for _,v in ipairs(on.list()) do if v.key == 'probe' then r = v end end", "expect": "r ~= nil and r.hook == 'hud_paint' and r.key == 'probe' and r.priority == 5" },
+      "probe": { "fixture": "empty", "lua": "local function noop() end; local hooks={'spawn','think','remove','damage','death','animation','pain','projectile','frame_event','hit','wound'}; local def='ai/core_probe'; local t,bound=on.enemy(def); r=t==on and bound==false and on.add('hud_paint','core_paint',noop,{priority=5}); for _,h in ipairs(hooks) do if h=='animation' or h=='frame_event' then on[h](def,'probe',noop) else on[h](def,noop) end end; on.input('core_probe',noop); on.signal('ai_killed',noop); on.map_start(noop); on.map_end(noop); verify=function() local seen={}; for _,v in ipairs(on.list()) do if v.key=='core_paint' and v.priority==5 then seen.paint=true end; if v.key=='mods/p4ae8b61/'..def then seen[v.hook]=true end end; for _,h in ipairs(hooks) do if (seen[h]==true)==net.is_client() then return false end end; return seen.paint==true end", "expect": "r and verify()", "frames": 3 },
       "doc": "Lists this mod's registrations on the hook bus and the entity bus, for diagnosis."
     },
     {

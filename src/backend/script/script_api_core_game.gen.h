@@ -21,6 +21,9 @@ static const sh_script_api_row k_api_core_game[] = {
     { "command", l_console_command, SH_SCRIPT_API_FIELD, SH_API_NS_CONSOLE, SH_API_REALM_SHARED, SH_API_TEARDOWN_COMMAND, SH_API_NO_UPVALUE, 1 },
     { "run", l_console_run, SH_SCRIPT_API_FIELD, SH_API_NS_CONSOLE, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "create_decl", l_create_decl, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_DECL, SH_API_NO_UPVALUE, 1 },
+    { "list", l_decl_list, SH_SCRIPT_API_FIELD, SH_API_NS_DECL, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
+    { "precache", l_decl_precache, SH_SCRIPT_API_FIELD, SH_API_NS_DECL, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 0 },
+    { "variable", l_console_variable, SH_SCRIPT_API_FIELD, SH_API_NS_CONSOLE, SH_API_REALM_SERVER, SH_API_TEARDOWN_COMMAND, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_CORE_GAME_COUNT (sizeof k_api_core_game / sizeof k_api_core_game[0])
 #define K_API_CORE_GAME_PART  SH_API_PART_CORE_GAME

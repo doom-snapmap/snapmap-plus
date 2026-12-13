@@ -110,7 +110,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`ai`](api/ai.md) | `ai`, `body`, `combat`, `fsm`, `summon` | 85 | 0 |
 | [`anim`](api/anim.md) | `body`, `combat`, `pose` | 10 | 0 |
 | [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
-| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 43 | 17 |
+| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
 | [`entity`](api/entity.md) | `combat`, `entity` | 31 | 2 |
 | [`game`](api/game.md) | `rules` | 1 | 0 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |

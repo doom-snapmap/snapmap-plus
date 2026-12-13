@@ -58,7 +58,13 @@ typedef struct sh_script_source {
     int  (*list)(void *context, const char *salt, sh_script_file_fn fn, void *fn_context);
     int  (*read)(void *context, const char *salt, const char *relpath, char **text, size_t *len);
     void (*release)(void *context, char *text);
+    /* Relative to the package root. Same ownership as read, never a host path. */
+    int  (*read_data)(void *context, const char *salt, const char *path, char **bytes, size_t *len);
 } sh_script_source;
+
+/* Machine-local presentation services. A label is an owned copy, or NULL for a missing key. */
+void sh_script_set_platform(const char *renderer, const char *build, const char *(*language)(void),
+                            char *(*label)(const char *key));
 
 /* --------------------------------------------------------------- the map */
 
@@ -492,7 +498,8 @@ int sh_script_on_owner_thread(void);
  * nested re-entrant calls cleanly without deadlocking g_run). Returns 1 if the job ran without error, 0 otherwise. */
 int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud);
 
-/* Optional unhook callback for on.event handles passed to on.unhook(handle) or on.unhook("event", handle). */
+/* Event registrations participate in on.list and on.unhook("event", name, key).
+ * Removal returns -1 for malformed arguments, 0 for absent and 1 for removed. */
 void sh_script_set_event_list(void (*fn)(lua_State *L, int out, int n));
 void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx));
 

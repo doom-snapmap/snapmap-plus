@@ -15,12 +15,19 @@ The game clock, references to DOOM's own decls, and timers and coroutines that r
 | `now()` | `number` | shared | none | Returns the game time in seconds since the map started. |
 | `native(name)` | `game_name` | shared | none | Refers to one of DOOM's own decls by name, as opposed to a name from this mod. |
 | `uses(prefix)` |  | shared | none | Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing. |
-| `owns(name)` |  | shared | none | Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing. |
+| `owns(name)` |  | shared | none | Tells the builder to include this script with every map that places the named object. |
 | `after(seconds, fn)` | `timer` | shared | time | Calls a function once, after a number of game seconds. |
 | `every(seconds, fn)` | `timer` | shared | time | Calls a function again and again, every number of game seconds, until the timer is cancelled. |
 | `run(fn)` | `timer` | shared | time | Starts a function that can pause itself with wait and carry on later. |
-| `wait([seconds])` |  | shared | time | Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error. |
-| `timer:cancel()` |  | shared | time | Cancels the work a timer is waiting to do; cancelling twice does nothing. |
+| `wait([seconds])` | `boolean` | shared | time | Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error. |
+| `timer:cancel()` | `boolean` | shared | time | Cancels the work a timer is waiting to do; cancelling twice does nothing. |
+| `timer:active()` | `boolean` | shared | none | Reports whether this timer still has work scheduled. |
+| `clock()` | `number` | shared | none | Returns monotonic real seconds since this script state started, independent of game speed. |
+| `print(...)` |  | shared | none | Writes a line to this mod's script log and the game console. |
+| `warn(...)` |  | shared | none | Writes a warning with the source location when available to the script log and game console. |
+| `text(key)` | `string\|nil` | shared | none | Looks up a localization key in the game dictionary and then in this mod's strings. |
+| `platform()` | `table` | shared | none | Returns the renderer, game build and active language. |
+| `read_data(path)` | `string\|nil` | shared | none | Reads a file shipped in this mod's package. |
 
 ## core/event_bus
 
@@ -54,11 +61,14 @@ Calls that reach the whole game: engine and SnapMap events, console variables, m
 | `decl:type()` | `string` | server | none | Returns the decl's type, as it was named in the call that made it. |
 | `decl:exists()` | `boolean` | server | none | Returns true while the declaration is registered under its original name. |
 | `decl:class()` | `string\|nil` | server | none | Returns the declaration's reflected class when the registry describes it. |
-| `console.get(name)` | `number\|string\|boolean\|nil` | shared | none | Reads an offered console variable or returns nil when unavailable. |
-| `console.set(name, value)` | `boolean` | shared | cvar | Changes a writable variable for this map and restores it at map end. |
+| `console.get(name)` | `number\|string\|boolean\|nil` | shared | none | Reads this mod's variable or an offered game variable by name. |
+| `console.set(name, value)` | `boolean` | shared | cvar | Changes this mod's variable or a writable game setting for the current map. |
 | `console.command(name, fn [, help])` | `boolean` | shared | command | Registers a command under the mod salt and calls its handler with an array of arguments next tick. |
 | `console.run(text)` | `boolean` | shared | none | Queues one allowed command or one of this mod's own commands. |
 | `create_decl(type, name, text_or_table)` | `decl\|nil` | shared | decl | Creates a fileless declaration under this mod or reuses its own declaration after reload. |
+| `decl:list(type [, prefix_or_opts])` | `table` | server | none | Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod. |
+| `decl:precache(type, name)` | `boolean` | server | none | Loads an offered decl ahead of use with decl.precache(type, name). |
+| `console.variable(name, default_value [, opts])` | `boolean` | server | command | Registers a map-local variable read or set by name with console.get and console.set, or by typing <salt>_<name> with an optional value in the console. Options: `type` (string) number, integer, string or boolean, inferred from the default when omitted; `min` (number) Inclusive lower limit for numbers; `max` (number) Inclusive upper limit for numbers; `description` (string) One line of console help. |
 
 ## core/reflect
 
@@ -81,9 +91,9 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `on.enemy(entitydef)` | `on` | server | hooks | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
-| `on.add(hook, key [, handler [, opts]])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
-| `on.unhook(hook, key [, event_key])` |  | server | hooks | Removes a hook by key, or both event registrations with on.unhook("event", name, key). |
+| `on.enemy(entitydef)` | `on, boolean` | server | none | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
+| `on.add(hook, key [, handler [, opts]])` | `boolean` | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
+| `on.unhook(hook, key [, event_key])` | `boolean` | server | hooks | Removes a hook by key, or both event registrations with on.unhook("event", name, key). |
 | `on.list()` | `table` | shared | none | Lists this mod's registrations on the hook bus and the entity bus, for diagnosis. |
 | `handle:exists()` | `boolean` | shared | none | Returns true while this handle still resolves to its object. |
 | `e:data()` | `table\|nil` | shared | none | Returns a table private to this mod where the script keeps its own values for the entity, dropped with the entity. |

@@ -181,6 +181,11 @@ static long long qpc(void)
     return v.QuadPart;
 }
 
+double shs_clock(shs_mod *m)
+{
+    return (double)(qpc() - m->clock_start) / (double)g_qpf;
+}
+
 static void lower(char *s)
 {
     for (; *s; s++) if (*s >= 'A' && *s <= 'Z') *s = (char)(*s + 32);
@@ -1243,7 +1248,7 @@ void sh_script_set_enemy_ops(char *(*behavior_of)(const char *, const char *), v
     g_scan_entities = scan;
 }
 
-static int add_binding(shs_mod *m, const char *full, unsigned bit, char *behavior)
+static int add_binding(shs_mod *m, const char *full, unsigned bit, const char *behavior)
 {
     int i, ok = 1;
     AcquireSRWLockExclusive(&g_lock);
@@ -1256,10 +1261,13 @@ static int add_binding(shs_mod *m, const char *full, unsigned bit, char *behavio
             else { m->binds = b; m->cbinds = c; }
         }
         if (ok && !(m->binds[i].name = _strdup(full))) ok = 0;
+        if (ok && behavior && !(m->binds[i].behavior = _strdup(behavior))) {
+            free(m->binds[i].name);
+            ok = 0;
+        }
         if (ok) {
             m->binds[i].kinds = 0;
-            m->binds[i].behavior = behavior;
-            behavior = NULL;
+            if (!behavior) m->binds[i].behavior = NULL;
             m->nbinds++;
         }
     }
@@ -1271,7 +1279,6 @@ static int add_binding(shs_mod *m, const char *full, unsigned bit, char *behavio
         }
     }
     ReleaseSRWLockExclusive(&g_lock);
-    free(behavior);
     return ok;
 }
 
@@ -1360,14 +1367,15 @@ static int on_entity(lua_State *L)
     lua_getfield(L, -1, SH_API_ENTITY_HOOKS[kind].name);
     append_handler(L, lua_gettop(L), full, notify, fn);
     if (alias) append_handler(L, lua_gettop(L), alias, notify, fn);
-    if (!add_bind(m, full, k_bits[kind]) || (alias && !add_bind(m, alias, k_bits[kind])))
+    if (!add_bind(m, full, k_bits[kind]) ||
+        (alias && !add_binding(m, alias, k_bits[kind], lua_tostring(L, lua_upvalueindex(3)))))
         luaL_error(L, "not enough memory");
     m->handlers++;
     return 0;
 }
 
-/* Bind Enemy SDK callbacks to the declared actor and its behavior during script registration, before
- * the first entity scan. Ordinary on.* handlers use their entityDef keys. */
+/* Return the registration table used by the Enemy SDK and whether it targets a
+ * behavior. Only installing a handler adds a binding to the map. */
 static int on_enemy(lua_State *L)
 {
     shs_mod *m = shs_mod_of(L);
@@ -1378,7 +1386,8 @@ static int on_enemy(lua_State *L)
     int i;
     if (sh_script_realm() == SH_API_REALM_CLIENT) {
         lua_getglobal(L, "on");
-        return 1;
+        lua_pushboolean(L, 0);
+        return 2;
     }
     full = sh_script_check_name(L, 1, "enemy.bind", 0, NULL);
     alias = lua_pushfstring(L, "\1%s", full);
@@ -1388,17 +1397,21 @@ static int on_enemy(lua_State *L)
         behavior[5 + n] != '/' || !behavior[6 + n]) {
         free(behavior);
         lua_getglobal(L, "on");
-        return 1;
+        lua_pushboolean(L, 0);
+        return 2;
     }
-    if (!add_binding(m, alias, 0, behavior)) return luaL_error(L, "not enough memory");
+    lua_pushstring(L, behavior);
+    free(behavior);
     lua_newtable(L);
     for (i = 0; i < SHS_KINDS; i++) {
         lua_pushinteger(L, i);
         lua_pushstring(L, alias);
-        lua_pushcclosure(L, on_entity, 2);
+        lua_pushvalue(L, -4);
+        lua_pushcclosure(L, on_entity, 3);
         lua_setfield(L, -2, SH_API_ENTITY_HOOKS[i].name);
     }
-    return 1;
+    lua_pushboolean(L, 1);
+    return 2;
 }
 
 int sh_script_enemy_bindings_ready(void)
@@ -2210,7 +2223,8 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, int opts_id
         }
     }
     lua_pop(L, 4);
-    return 0;
+    lua_pushboolean(L, !removing || existed);
+    return 1;
 }
 
 static int hook_allowed_in_client(int kind)
@@ -2228,7 +2242,8 @@ static int on_hook_typed(lua_State *L)
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
         return 0;
     _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_SCRIPT_HOOKS[kind].name);
-    return hook_set(L, kind, 1, 2, 3, call);
+    (void)hook_set(L, kind, 1, 2, 3, call);
+    return 0;
 }
 
 static int on_hook_add(lua_State *L)
@@ -2237,8 +2252,10 @@ static int on_hook_add(lua_State *L)
     int kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
-    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
-        return 0;
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
     return hook_set(L, kind, 2, 3, 4, "on.add");
 }
 
@@ -2258,18 +2275,19 @@ static int on_hook_unhook(lua_State *L)
     int kind;
     ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
     if (g_event_unhook && ev && _stricmp(ev, "event") == 0) {
-        if (!g_event_unhook(L, 2)) {
-            if (sh_script_realm() == SH_API_REALM_CLIENT && lua_isnoneornil(L, 2))
-                return 0;
+        int removed = g_event_unhook(L, 2);
+        if (removed < 0 && !(sh_script_realm() == SH_API_REALM_CLIENT && lua_isnoneornil(L, 2)))
             sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the event name and registration key");
-        }
-        return 0;
+        lua_pushboolean(L, removed > 0);
+        return 1;
     }
     kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.unhook\" does not know a hook named \"%s\"", ev ? ev : "");
-    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
-        return 0;
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
     lua_pushnil(L);
     return hook_set(L, kind, 2, lua_gettop(L), 0, "on.unhook");
 }
@@ -3344,6 +3362,7 @@ static int job_open(lua_State *L)
     if (!sh_script_fsm_register_rows() || !sh_script_api_add_rows(k_api_core_runtime, K_API_CORE_RUNTIME_COUNT)) luaL_error(L, "not enough memory");
     shs_api_register_base();
     rows_seal();
+    shs_mod_of(L)->clock_start = qpc();
     shs_open_libs(L, seed);
     /* handler tables */
     lua_newtable(L);

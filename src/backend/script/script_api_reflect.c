@@ -818,6 +818,8 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
                           int restore_at_map_end, const char *decl_type)
 {
     const field_root root = { object, cls, decl_type };
+    field_root target = root;
+    const char *target_path = path;
     sh_rf_loc loc;
     sh_rf_anchor anchor;
     char err[320];
@@ -844,10 +846,16 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
      * end with the entity. */
     memset(&g_at, 0, sizeof g_at);
     if (anchor.object) {
+        /* Even an explicit write grant for a dotted entity path cannot
+         * grant access to fields on the resource it points to. Recheck
+         * the leaf and any children in the same context we journal. */
+        target.object = anchor.object;
+        target.cls = target.decl = anchor.cls;
+        target_path = path + anchor.at;
         g_at.on = 1;
         g_at.object = anchor.object;
         g_at.cls = anchor.cls;
-        ok = at_put(path + anchor.at, strlen(path + anchor.at));
+        ok = at_put(target_path, strlen(target_path));
     } else if (restore_at_map_end) {
         g_at.on = 1;
         g_at.object = object;
@@ -870,7 +878,7 @@ int sh_script_reflect_set(lua_State *L, void *object, const char *cls, const cha
             say(err, sizeof err, "there was not enough memory");
         }
     }
-    if (ok) ok = store_checked(L, &loc, idx, err, sizeof err, &root, path);
+    if (ok) ok = store_checked(L, &loc, idx, err, sizeof err, &target, target_path);
     free(g_at.path);
     memset(&g_at, 0, sizeof g_at);
     free(anchor.cls);

@@ -6,7 +6,7 @@
  *   2. Filtered dispatch: wildcard (nil), entity handle, class/subclass string,
  *      entityDef string, and non-entity idClass* receiver (passes nil)
  *   3. Argument decoding: int, bool, float, vec3, angles, color, entity ('e'/'r'),
- *      string ('s'/'1'/'2'), decl ('d'), safe nil for '4'/'7'
+ *      string ('s'/'1'/'2'), decl ('d'), clip ('4'), safe nil for '7'
  *   4. Filter / suppression semantics: return false suppresses orig (zeroes and
  *      returns retbuf) & short-circuits later handlers; nil/true lets orig run
  *   5. Multi-mod filter chaining + single-mod error isolation (__gc cleanup)
@@ -86,6 +86,14 @@ static int f_resolve_event(const char *name, uint32_t *out_evnum, const char **o
     if (!d) return 0;
     if (out_evnum) *out_evnum = d->eventnum;
     if (out_canonical) *out_canonical = d->name;
+    return 1;
+}
+
+static const char bad_name[] = "partial";
+static int f_read(const void *src, void *out, size_t len)
+{
+    if (src == bad_name + 3 || (uintptr_t)src == 0xDEADBEEFull + 8) return 0;
+    memcpy(out, src, len);
     return 1;
 }
 
@@ -317,6 +325,7 @@ static void test_arg_decoding(void)
     sh_evbus_def *ev = evdef_by_name("fullArgs");
     sh_evbus_def *ev2 = evdef_by_name("extraArgs");
     sh_evbus_arg args[8], args2[4], ret;
+    struct { void *vt; const char *name; } clip = { NULL, "anim/test/run" };
     float vec[3] = { 10.5f, -20.25f, 30.0f };
     float ang[3] = { 15.0f, 90.0f, -5.0f };
     float col[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
@@ -337,12 +346,16 @@ static void test_arg_decoding(void)
         "    assert(a[8].r == 0.25 and a[8].g == 0.5 and a[8].b == 0.75 and a[8].a == 1.0, 'color')\n"
         "    print('FULL_ARGS_OK')\n"
         "end)\n"
+        "local seen = 0\n"
+        "on.before_event('extraArgs', 'clip', function(e, a)\n"
+        "    seen = seen + 1; assert(a[3] == (seen == 1 and 'anim/test/run' or nil))\n"
+        "end)\n"
         "on.event('extraArgs', 'k339', function(e, a, name)\n"
         "    assert(a[1].pitch == 15 and a[1].yaw == 90 and a[1].roll == -5, 'angles')\n"
         "    assert(a[2] == imp, 'entity-r')\n"
-        "    assert(a[3] == nil, 'anim-4-nil')\n"
+        "    assert(a[3] == (seen == 1 and 'anim/test/run' or nil), 'anim-4')\n"
         "    assert(a[4] == 'hand_r', 'joint-2')\n"
-        "    print('EXTRA_ARGS_OK')\n"
+        "    print('EXTRA_ARGS_OK', seen)\n"
         "end)\n"
     );
 
@@ -363,14 +376,20 @@ static void test_arg_decoding(void)
     /* extraArgs format: "ar42" */
     args2[0].type = 'a'; memcpy(&args2[0].value, ang, sizeof ang);
     args2[1].type = 'r'; args2[1].value = (uint64_t)(uintptr_t)&g_ents[1];
-    args2[2].type = '4'; args2[2].value = 0xDEADBEEFull;
+    args2[2].type = '4'; args2[2].value = (uint64_t)(uintptr_t)&clip;
     args2[3].type = '2'; args2[3].value = (uint64_t)(uintptr_t)"hand_r";
 
+    sh_script_event_bus_intercept(&g_ents[0], &ret, ev2, args2, fake_orig);
+    clip.name = bad_name;
+    sh_script_event_bus_intercept(&g_ents[0], &ret, ev2, args2, fake_orig);
+    args2[2].value = 0;
+    sh_script_event_bus_intercept(&g_ents[0], &ret, ev2, args2, fake_orig);
+    args2[2].value = 0xDEADBEEFull;
     sh_script_event_bus_intercept(&g_ents[0], &ret, ev2, args2, fake_orig);
 
     CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
     CHECK(strstr(read_log("moda"), "FULL_ARGS_OK") != NULL);
-    CHECK(strstr(read_log("moda"), "EXTRA_ARGS_OK") != NULL);
+    CHECK(strstr(read_log("moda"), "EXTRA_ARGS_OK\t4") != NULL);
 }
 
 /* ---- 4. Suppression (return false) & filter short-circuiting ----------- */
@@ -464,8 +483,8 @@ static void test_unhook_and_bitmask_clearing(void)
         "local h2 = on.event('damage', 'k463',   function() print('H2') end)\n"
         "local h3 = on.event('setColor', 'k464', function() print('H3') end)\n"
         "local seen=0; for _,h in ipairs(on.list()) do if h.hook=='event' then seen=seen+1 end end; assert(seen==3)\n"
-        "on.unhook('event', 'activate', 'k462')\n"
-        "on.unhook('event', 'activate', 'k462')\n" /* idempotent double-remove */
+        "assert(on.unhook('event', 'activate', 'k462'))\n"
+        "assert(on.unhook('event', 'activate', 'k462') == false)\n"
         "on.unhook('event', 'damage', 'k463')\n"
         "on.event('setColor', 'k464', nil)\n"
     );
@@ -846,6 +865,7 @@ int main(void)
     memset(&ebops, 0, sizeof ebops);
     ebops.resolve_event = f_resolve_event;
     ebops.decl_name = f_decl_name;
+    ebops.read = f_read;
 
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);

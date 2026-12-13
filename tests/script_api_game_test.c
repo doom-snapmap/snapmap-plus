@@ -202,18 +202,28 @@ static void *fake_create(const char *type, const char *name, const char *text)
 }
 static int fake_add(const char *name, const char *help)
 {
-    CHECK(!strcmp(name, SALT "_hello") && !strcmp(help, "Print arguments"));
+    if (!strcmp(name, SALT "_hello")) CHECK(!strcmp(help, "Print arguments"));
+    else if (!strcmp(name, SALT "_rate")) CHECK(!strcmp(help, "Steps per tick"));
+    else CHECK(!strcmp(name, SALT "_title") || !strcmp(name, SALT "_enabled"));
     ++adds;
     return 1;
 }
-static int fake_run(const char *text) { return !strcmp(text, SALT "_hello user\n"); }
+static int commands;
+static int fake_run(const char *text)
+{
+    if (!strcmp(text, SALT "_hello user\n")) return 1;
+    commands++;
+    return 1;
+}
 static void fake_print(const char *text) { strcpy_s(inactive, sizeof inactive, text); }
 static int one_remote(void) { return 1; }
+static int replaced;
+static int replace_decl(lua_State *L) { (void)L; replaced = 1; return 0; }
 static void *g_decl(const char *type, const char *name)
 {
     if (creates && !strcmp(name, g_made.name)) return &g_made;
     if (strcmp(type, "snapAIEncounter") && strcmp(type, "weird")) return NULL;
-    return !strcmp(name, g_enc.name) ? &g_enc : !strcmp(name, g_enc2.name) ? &g_enc2 : NULL;
+    return !strcmp(name, g_enc.name) ? (replaced ? &g_made : &g_enc) : !strcmp(name, g_enc2.name) ? &g_enc2 : NULL;
 }
 static const char *g_decl_class(const char *type) { return !strcmp(type, "snapAIEncounter") ? "idDeclSnapAIEncounter" : NULL; }
 static int g_map_setting(const char *salt, const char *key)
@@ -221,8 +231,32 @@ static int g_map_setting(const char *salt, const char *key)
     CHECK(!strcmp(salt, SALT));
     return !strcmp(key, "other");
 }
+static int fake_each(const char *type, int (*visit)(void *, const char *), void *ctx)
+{
+    return !strcmp(type, "snapAIEncounter") && visit(ctx, g_enc.name) && visit(ctx, g_enc2.name);
+}
 static const sh_script_game_ops k_gops = { g_decl_name_of, g_signal_number, g_signal_fire, g_cvar_get, g_cvar_set, g_decl,
-                                           g_decl_class, g_cvar_archived, g_cvar_journal, g_map_setting, fake_create, fake_add, fake_run, fake_print };
+                                           g_decl_class, g_cvar_archived, g_cvar_journal, g_map_setting, fake_create, fake_add, fake_run, fake_print, fake_each };
+
+/* Invoke the real Lua entry for every command, including the refused entries. */
+static int command_policy(lua_State *L)
+{
+    int i, allowed = 0;
+    lua_getglobal(L, "console");
+    for (i = 0; i < SH_API_COMMAND_POLICY_COUNT; i++) {
+        const sh_api_command_policy *p = &SH_API_COMMAND_POLICY[i];
+        int before = commands, ok;
+        lua_getfield(L, -1, "run");
+        lua_pushstring(L, p->name);
+        ok = lua_pcall(L, 1, 1, 0) == LUA_OK;
+        if (ok != p->run || commands - before != p->run) printf("command mismatch: %s\n", p->name);
+        CHECK(ok == p->run && commands - before == p->run);
+        if (ok) { CHECK(lua_toboolean(L, -1)); allowed++; }
+        lua_pop(L, 1);
+    }
+    CHECK(allowed == 40);
+    return 0;
+}
 
 static int t_ent(lua_State *L)
 {
@@ -649,6 +683,100 @@ static void test_services(void)
     refused("api = 1\nent(0):run_event('notice_hit', ent(1), 1)\n", "cannot send notice_hit");
 }
 
+static void test_variables(void)
+{
+    const char *set[] = { SALT "_rate", "7" };
+    const char *bad[] = { SALT "_rate", "12" };
+    const char *flag[] = { SALT "_enabled", "1" };
+    run("api = 1\n"
+        "command_policy()\n"
+        "assert(console.variable('rate', 3, {type='integer',min=1,max=9,description='Steps per tick'}))\n"
+        "assert(console.variable('enabled',false) and console.variable('title','Alpha'))\n"
+        "assert(console.get('rate')==3 and console.set('" SALT "_rate', 5) and console.get('rate')==5)\n"
+        "assert(console.set('title','A B') and console.get('title')=='A B')\n"
+        "assert(not pcall(console.set,'enabled',0) and not pcall(console.set,'rate',1.5))\n"
+        "assert(not pcall(console.set,'rate',0) and not pcall(console.set,'rate',10))\n"
+        "assert(not pcall(console.variable,'rate',1) and not pcall(console.command,'rate',print))\n"
+        "assert(not pcall(console.variable,'g_gravity',0) and not pcall(console.variable,'bad name',0))\n"
+        "assert(not pcall(console.variable,'bad',1,{min=2}) and not pcall(console.variable,'bad',1,{x=2}))\n"
+        "assert(not pcall(console.variable,'bad',true,{type='number'}) and not pcall(console.variable,'bad',{}))\n"
+        "run(function() assert(console.get('rate')==5); wait(0.03); print('vars',console.get('rate'),console.get('enabled')) end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    if (sh_script_status(SALT) != SH_SCRIPT_RUNNING) printf("%s\n", stop_now());
+    sh_script_command_dispatch(2, flag);
+    sh_script_command_dispatch(2, set);
+    sh_script_tick(5.016, 0.016);
+    CHECK(!strcmp(inactive, SALT "_rate = 7"));
+    sh_script_command_dispatch(2, bad);
+    sh_script_tick(5.032, 0.016);
+    CHECK(strstr(inactive, "needs one value") && has(log_now(), "vars\t7\ttrue"));
+    sh_script_command_dispatch(1, set);
+    sh_script_tick(5.048, 0.016);
+    CHECK(!strcmp(inactive, SALT "_rate = 7"));
+    sh_script_map_end();
+    sh_script_command_dispatch(2, set);
+    CHECK(strstr(inactive, "not in this map"));
+    run("api = 1\nassert(not pcall(console.run,'" SALT "_rate 4'))\n"
+        "assert(console.variable('rate',2) and console.get('rate')==2)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && adds == 4);
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    refused("api = 1\nconsole.variable('rate', 1)\n", "runs on the host");
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
+static int both_list(void *ctx, const char *salt, sh_script_file_fn fn, void *fnctx)
+{
+    (void)ctx; (void)salt;
+    fn(fnctx, "main.lua");
+    return 1;
+}
+static int both_read(void *ctx, const char *salt, const char *path, char **out, size_t *len)
+{
+    (void)ctx; (void)path;
+    *out = _strdup(!strcmp(salt, SALT)
+        ? "api = 1\nassert(console.variable('rate',3))\n"
+          "after(0,function() assert(console.get('rate')==3) end)\n"
+        : "api = 1\nafter(0,function()\n"
+          "assert(console.get('" SALT "_rate')==nil)\n"
+          "assert(not pcall(console.set,'" SALT "_rate',7) and not pcall(console.run,'" SALT "_rate 7'))\n"
+          "print('private') end)\n");
+    *len = strlen(*out);
+    return 1;
+}
+static void test_variable_ownership(void)
+{
+    sh_script_mod_desc mods[] = { { SALT, "Owner" }, { "peer0001", "Other" } };
+    sh_script_source src = { NULL, both_list, both_read, src_release };
+    sh_script_map_end();
+    CHECK(sh_script_map_start(mods, 2, &src, 1, 0.0) == 2);
+    sh_script_tick(0.016, 0.016);
+    sh_script_tick(0.032, 0.016);
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && sh_script_status("peer0001") == SH_SCRIPT_RUNNING);
+    g_log[0] = 0;
+    sh_script_log_read("peer0001", log_cat, NULL);
+    CHECK(has(g_log, "private"));
+    sh_script_map_end();
+}
+
+/* l_decl_list and l_decl_precache share the same read policy as decl(). */
+static void test_decl_catalog(void)
+{
+    run("api = 1\n"
+        "local t='snapAIEncounter'; local all=decl.list(t); assert(#all==2 and all[1]=='enc/baron')\n"
+        "local own=decl.list(t,{mod=true,prefix='MODS/'}); assert(#own==1 and own[1]==all[2])\n"
+        "assert(#decl.list(t,'enc/')==1 and #decl.list(t,{mod='other'})==0)\n"
+        "assert(not pcall(decl.list,t,{mod='../'}) and not pcall(decl.list,t,{unknown=true}))\n"
+        "assert(not pcall(decl.list,'unlisted') and not pcall(decl.precache,'unlisted','x'))\n"
+        "assert(decl.precache(t,'enc/tyrant') and decl.precache(t,native(all[1])))\n"
+        "assert(not decl.precache(t,'missing') and not pcall(decl.precache,t,'mods/other/x'))\n"
+        "local d=decl(t,own[1]); assert(d:exists() and #decl:list(t)==2 and d:precache(t,'enc/tyrant'))\n"
+        "replace_decl(); assert(not d:exists() and d:name()==nil and not pcall(d.get,d,'value'))\n"
+        "assert(not pcall(d.set,d,'value',1) and not pcall(d.fields,d))\n");
+    replaced = 0;
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    if (sh_script_status(SALT) != SH_SCRIPT_RUNNING) printf("%s\n", stop_now());
+}
+
 int main(void)
 {
     static const sh_api_event_policy events[] = {
@@ -690,6 +818,8 @@ int main(void)
     g_engine_fake.event = f_event;
     g_engine_fake.event_format = f_event_format;
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "command_policy", command_policy);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "replace_decl", replace_decl);
     sh_script_api_set_engine(&g_engine_fake);
     sh_script_api_install(NULL, 0, NULL);
     sh_script_api_reflect_register();
@@ -707,6 +837,9 @@ int main(void)
     test_signals();
     test_cvars();
     test_services();
+    test_variables();
+    test_variable_ownership();
+    test_decl_catalog();
     test_decls();
     sh_script_map_end();
     CHECK(sh_script_bytes_in_use() == 0);

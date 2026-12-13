@@ -87,6 +87,13 @@
 "script_api_core_base.gen.h run sb_run SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_core_base.gen.h wait sb_wait SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_core_base.gen.h cancel timer_cancel SH_SCRIPT_API_FIELD SH_API_NS_TIMER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h active timer_active SH_SCRIPT_API_FIELD SH_API_NS_TIMER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h clock sb_clock SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h print sb_print SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h warn sb_warn SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h text sb_text SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h platform sb_platform SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_base.gen.h read_data sb_read_data SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 
 /* core event bus */
 "script_api_core_event_bus.gen.h event l_on_event SH_SCRIPT_API_FIELD SH_API_NS_ON SH_API_REALM_SHARED SH_API_NO_UPVALUE",
@@ -96,6 +103,7 @@
 "script_api_core_game.gen.h info l_event_args SH_SCRIPT_API_FIELD SH_API_NS_EVENTS SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_game.gen.h decl l_decl SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_game.gen.h get d_get SH_SCRIPT_API_FIELD SH_API_NS_DECL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_core_game.gen.h list l_decl_list SH_SCRIPT_API_FIELD SH_API_NS_DECL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_game.gen.h fields d_fields SH_SCRIPT_API_FIELD SH_API_NS_DECL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_game.gen.h name d_name SH_SCRIPT_API_FIELD SH_API_NS_DECL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_game.gen.h type d_type SH_SCRIPT_API_FIELD SH_API_NS_DECL SH_API_REALM_SERVER SH_API_NO_UPVALUE",

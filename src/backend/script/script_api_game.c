@@ -53,8 +53,14 @@ static decl_ud *check_decl_ud(lua_State *L, const char *call)
     return d;
 }
 
+static int decl_current(const decl_ud *d)
+{
+    return OP(decl) && g_ops.decl(d->type, d->full) == d->ptr;
+}
+
 static const char *decl_cls(lua_State *L, decl_ud *d, const char *call)
 {
+    if (!decl_current(d)) sh_script_refuse(L, "%s cannot use a decl that was removed or replaced", call);
     if (!sh_script_reflect_ready())
         sh_script_refuse(L, "\"%s\" is unavailable: the game's type information could not be read in this session", call);
     if (!d->cls[0]) sh_script_refuse(L, "\"%s\" cannot look inside a %s decl: the game does not describe that type", call, d->type);
@@ -84,7 +90,7 @@ static int d_fields(lua_State *L)
 static int d_name(lua_State *L)
 {
     decl_ud *d = check_decl_ud(L, "name");
-    const char *name = OP(decl_name) ? g_ops.decl_name(d->ptr) : NULL;
+    const char *name = OP(decl_name) && decl_current(d) ? g_ops.decl_name(d->ptr) : NULL;
     if (name) lua_pushstring(L, name);
     else lua_pushnil(L);
     return 1;
@@ -106,7 +112,7 @@ static int d_class(lua_State *L)
 static int d_exists(lua_State *L)
 {
     decl_ud *d = check_decl_ud(L, "exists");
-    lua_pushboolean(L, OP(decl) && g_ops.decl(d->type, d->full) == d->ptr);
+    lua_pushboolean(L, decl_current(d));
     return 1;
 }
 
@@ -268,11 +274,143 @@ static int l_create_decl(lua_State *L)
     return l_decl(L);
 }
 
+typedef struct {
+    const char *prefix, *mod;
+    char **names;
+    int count, capacity;
+} decl_names;
+
+static int collect_name(void *context, const char *name)
+{
+    decl_names *list = (decl_names *)context;
+    if (!name || !*name || _strnicmp(name, list->prefix, strlen(list->prefix))) return 1;
+    if (list->mod) {
+        size_t n = strlen(list->mod);
+        if (_strnicmp(name, "mods/", 5) || _strnicmp(name + 5, list->mod, n) || name[5 + n] != '/') return 1;
+    }
+    if (list->count == list->capacity) {
+        int cap = list->capacity ? list->capacity * 2 : 32;
+        char **names = (char **)realloc(list->names, (size_t)cap * sizeof *names);
+        if (!names) return 0;
+        list->names = names;
+        list->capacity = cap;
+    }
+    if (!(list->names[list->count] = _strdup(name))) return 0;
+    list->count++;
+    return 1;
+}
+
+static int free_names(lua_State *L)
+{
+    decl_names *list = (decl_names *)lua_touserdata(L, 1);
+    int i;
+    for (i = 0; i < list->count; i++) free(list->names[i]);
+    free(list->names);
+    return 0;
+}
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static const char *readable_type(lua_State *L, const char *call)
+{
+    const char *why = NULL, *type;
+    /* The callable decl namespace supports decl.list(type) as well as the
+     * method spelling shown in the generated Decl reference. */
+    if (lua_istable(L, 1)) {
+        lua_getglobal(L, "decl");
+        if (lua_rawequal(L, 1, -1)) lua_remove(L, 1);
+        lua_pop(L, 1);
+    } else if (luaL_testudata(L, 1, "decl")) {
+        lua_remove(L, 1);
+    }
+    type = sh_script_api_check_text(L, 1, call, "a decl type", SH_SCRIPT_TEXT_ANY);
+    if (!sh_policy_decl_allows(type, SH_POLICY_DECL_READ, &why))
+        sh_script_refuse(L, "%s cannot read %s: %s", call, type, why);
+    return type;
+}
+
+static int l_decl_list(lua_State *L)
+{
+    const char *type = readable_type(L, "decl.list"), *prefix = "", *mod = NULL;
+    decl_names *list;
+    int i;
+    if (lua_gettop(L) > 2) return sh_script_refuse(L, "decl.list takes a type and an optional prefix or options");
+    if (lua_istable(L, 2)) {
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            const char *key = sh_script_api_check_text(L, -2, "decl.list", "an option name", SH_SCRIPT_TEXT_ANY);
+            if (!strcmp(key, "prefix")) {
+                if (lua_type(L, -1) != LUA_TSTRING || strlen(prefix = lua_tostring(L, -1)) != lua_rawlen(L, -1))
+                    return sh_script_refuse(L, "decl.list needs a text prefix");
+            } else if (!strcmp(key, "mod")) {
+                if (lua_isboolean(L, -1)) mod = lua_toboolean(L, -1) ? sh_script_salt(L) : NULL;
+                else {
+                    mod = sh_script_api_check_text(L, -1, "decl.list", "a mod salt", SH_SCRIPT_TEXT_ANY);
+                    if (!identifier(mod)) return sh_script_refuse(L, "decl.list needs a mod salt or a boolean");
+                }
+            } else return sh_script_refuse(L, "decl.list does not know option %s", key);
+            lua_pop(L, 1);
+        }
+    } else if (!lua_isnoneornil(L, 2)) {
+        if (lua_type(L, 2) != LUA_TSTRING || strlen(prefix = lua_tostring(L, 2)) != lua_rawlen(L, 2))
+            return sh_script_refuse(L, "decl.list needs a prefix or options");
+    }
+    list = (decl_names *)lua_newuserdatauv(L, sizeof *list, 0);
+    memset(list, 0, sizeof *list);
+    list->prefix = prefix;
+    list->mod = mod;
+    if (luaL_newmetatable(L, "snapmap-plus.decl-names")) {
+        lua_pushcfunction(L, free_names);
+        lua_setfield(L, -2, "__close");
+    }
+    lua_setmetatable(L, -2);
+    lua_toclose(L, -1);
+    if (!OP(each_decl) || !g_ops.each_decl(type, collect_name, list))
+        return sh_script_refuse(L, "decl.list could not read the game's %s list", type);
+    if (list->count > 1) qsort(list->names, list->count, sizeof *list->names, compare_names);
+    lua_createtable(L, list->count, 0);
+    for (i = 0; i < list->count; i++) {
+        lua_pushstring(L, list->names[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
+static int l_decl_precache(lua_State *L)
+{
+    const char *type = readable_type(L, "decl.precache");
+    if (lua_gettop(L) != 2) return sh_script_refuse(L, "decl.precache takes a type and a name");
+    const char *name = sh_script_check_name(L, 2, "decl.precache", 1, NULL);
+    /* DeclFind with makeDefault off still materializes a real source on a
+     * miss. Never leave a default resource behind for an unknown name. */
+    lua_pushboolean(L, OP(decl) && g_ops.decl(type, name));
+    return 1;
+}
+
+static int call_decl(lua_State *L)
+{
+    lua_remove(L, 1);
+    return l_decl(L);
+}
+
 static void open_decl(lua_State *L)
 {
     luaL_newmetatable(L, "decl");
     lua_newtable(L);
     sh_script_api_fill(L, SH_API_NS_DECL);
+    /* decl(type, name) is a callable namespace. Only the two type-level
+     * operations can be called without a decl handle. */
+    lua_newtable(L);
+    lua_getfield(L, -2, "list"); lua_setfield(L, -2, "list");
+    lua_getfield(L, -2, "precache"); lua_setfield(L, -2, "precache");
+    lua_newtable(L);
+    lua_pushcfunction(L, call_decl); lua_setfield(L, -2, "__call");
+    lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "decl");
     lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, d_eq);
     lua_setfield(L, -2, "__eq");
@@ -724,6 +862,8 @@ static void signals_wanted(void)
     g_signals_wanted = 1;
 }
 
+static int mod_variable(lua_State *L, const char *name, int setting);
+
 static int console_cvar(lua_State *L, int setting)
 {
     const char *call = setting ? "console.set" : "console.get", *why = NULL;
@@ -732,6 +872,7 @@ static int console_cvar(lua_State *L, int setting)
     const sh_api_cvar_policy *policy = sh_policy_cvar(name);
     char *was;
     if (lua_gettop(L) != 1 + setting) return sh_script_refuse(L, "%s takes %s", call, setting ? "a name and a value" : "one name");
+    if (mod_variable(L, name, setting)) return 1;
     if (setting && (access != SH_API_ACCESS_WRITE_RESTORE || (OP(cvar_archived) && g_ops.cvar_archived(name))))
         return sh_script_refuse(L, "console.set cannot change %s: %s", name, why ? why : "the game saves this setting");
     if (setting && policy && policy->realm == SH_API_REALM_SERVER && sh_script_realm() == SH_API_REALM_CLIENT)
@@ -776,10 +917,15 @@ static int l_console_set(lua_State *L) { return console_cvar(L, 1); }
 /* Command names outlive maps. Only the active binding and its queued arguments
  * belong to a Lua state. Never retain a pointer into the engine's idCmdArgs. */
 typedef struct {
+    int type, integer, has_min, has_max;
+    double min, max;
+} variable_spec;
+typedef struct {
     char salt[SH_SCRIPT_SALT_CAP];
     char *name, *help;
     lua_State *L;
     int ref;
+    variable_spec var; /* type 0 for an ordinary command */
 } mod_command;
 typedef struct command_job {
     struct command_job *next;
@@ -813,8 +959,61 @@ static void command_close(const char *salt)
         if (!strcmp(salt, j->cmd->salt)) { *at = j->next; free_job(j); }
         else { g_last = j; at = &j->next; }
     }
-    for (i = 0; i < g_ncommands; ++i)
-        if (!strcmp(salt, g_commands[i].salt)) g_commands[i].L = NULL;
+    for (i = 0; i < g_ncommands; ++i) {
+        mod_command *cmd = &g_commands[i];
+        if (strcmp(salt, cmd->salt)) continue;
+        cmd->L = NULL;
+        cmd->var = (variable_spec){0};
+    }
+}
+
+static int command_live(const char *salt)
+{
+    int n = 0, i;
+    for (i = 0; i < g_ncommands; i++)
+        if (g_commands[i].L && (!salt || !strcmp(g_commands[i].salt, salt))) n++;
+    return n;
+}
+
+static int command_census(void) { return command_live(NULL); }
+static const sh_script_teardown_ops command_owner = { command_live, command_census };
+
+static int valid_value(lua_State *L, int idx, const variable_spec *v)
+{
+    if (lua_type(L, idx) != v->type) return 0;
+    if (v->type == LUA_TSTRING) {
+        const char *s = lua_tostring(L, idx);
+        return strlen(s) == lua_rawlen(L, idx) && !strpbrk(s, "\r\n");
+    }
+    if (v->type == LUA_TNUMBER) {
+        double n = lua_tonumber(L, idx);
+        return isfinite(n) && (!v->integer || lua_isinteger(L, idx)) &&
+               (!v->has_min || n >= v->min) && (!v->has_max || n <= v->max);
+    }
+    return v->type == LUA_TBOOLEAN;
+}
+
+static void store_variable(lua_State *L, mod_command *cmd, int idx)
+{
+    lua_pushvalue(L, idx);
+    lua_rawseti(L, LUA_REGISTRYINDEX, cmd->ref);
+}
+
+/* The unqualified name is local to this VM. A console spelling works only
+ * for the declaring state, even when another mod knows the full name. */
+static int mod_variable(lua_State *L, const char *name, int setting)
+{
+    mod_command *cmd = command_find(lua_pushfstring(L, "%s_%s", sh_script_salt(L), name));
+    lua_pop(L, 1);
+    if (!cmd) cmd = command_find(name);
+    if (!cmd || !cmd->var.type || cmd->L != shs_mod_of(L)->L) return 0;
+    if (setting) {
+        if (!valid_value(L, 2, &cmd->var))
+            return sh_script_refuse(L, "console.set needs a value of the declared type and range for %s", name);
+        store_variable(L, cmd, 2);
+        lua_pushboolean(L, 1);
+    } else lua_rawgeti(L, LUA_REGISTRYINDEX, cmd->ref);
+    return 1;
 }
 
 void sh_script_command_dispatch(int argc, const char *const *argv)
@@ -846,10 +1045,35 @@ void sh_script_command_dispatch(int argc, const char *const *argv)
     g_last = j;
 }
 
+/* A mistyped console value must never stop the mod. */
+static int variable_call(lua_State *L, command_job *j)
+{
+    mod_command *cmd = j->cmd;
+    if (j->count) {
+        const char *s = j->args[0];
+        lua_pushnil(L);
+        if (j->count == 1) {
+            if (cmd->var.type == LUA_TSTRING) lua_pushstring(L, s);
+            else if (cmd->var.type == LUA_TNUMBER) lua_stringtonumber(L, s);
+            else if (!_stricmp(s, "true") || !strcmp(s, "1")) lua_pushboolean(L, 1);
+            else if (!_stricmp(s, "false") || !strcmp(s, "0")) lua_pushboolean(L, 0);
+        }
+        if (!valid_value(L, -1, &cmd->var)) {
+            if (OP(print)) g_ops.print(lua_pushfstring(L, "%s needs one value of its declared type and range", cmd->name));
+            return 0;
+        }
+        store_variable(L, cmd, -1);
+    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, cmd->ref);
+    if (OP(print)) g_ops.print(lua_pushfstring(L, "%s = %s", cmd->name, luaL_tolstring(L, -1, NULL)));
+    return 0;
+}
+
 static int command_call(lua_State *L)
 {
     command_job *j = (command_job *)lua_touserdata(L, 1);
     int i;
+    if (j->cmd->var.type) return variable_call(L, j);
     lua_rawgeti(L, LUA_REGISTRYINDEX, j->cmd->ref);
     lua_createtable(L, j->count, 0);
     for (i = 0; i < j->count; ++i) { lua_pushstring(L, j->args[i]); lua_rawseti(L, -2, i + 1); }
@@ -867,38 +1091,87 @@ static void command_tick(void)
         free_job(j);
     }
 }
-static int l_console_command(lua_State *L)
+static int register_command(lua_State *L, const char *call, const char *name, const char *help,
+                            const variable_spec *var)
 {
-    const char *name = sh_script_api_check_text(L, 1, "console.command", "a command name", SH_SCRIPT_TEXT_ANY);
-    const char *salt = sh_script_salt(L), *help = luaL_optstring(L, 3, "");
+    const char *salt = sh_script_salt(L);
     const char *full;
     mod_command *cmd;
     int i, count = 0;
-    if (!identifier(name) || !lua_isfunction(L, 2))
-        return sh_script_refuse(L, "console.command needs a simple name and a function");
     full = lua_pushfstring(L, "%s_%s", salt, name);
     cmd = command_find(full);
-    if (cmd && strcmp(cmd->salt, salt)) return sh_script_refuse(L, "console.command name already in use");
+    if (cmd && (strcmp(cmd->salt, salt) || (cmd->L && (var || cmd->var.type))))
+        return sh_script_refuse(L, "%s name already in use", call);
     if (!cmd) {
         for (i = 0; i < g_ncommands; i++) if (!strcmp(salt, g_commands[i].salt)) count++;
         if (count >= 32 || g_ncommands >= 256)
-            return sh_script_refuse(L, "console.command allows 32 commands per mod and 256 per session");
+            return sh_script_refuse(L, "%s allows 32 commands and variables per mod and 256 per session", call);
         cmd = &g_commands[g_ncommands];
         cmd->name = _strdup(full);
         cmd->help = _strdup(help);
         if (!cmd->name || !cmd->help || !OP(add_command) || !g_ops.add_command(cmd->name, cmd->help)) {
             free(cmd->name); free(cmd->help);
-            return sh_script_refuse(L, "console.command could not register %s", full);
+            return sh_script_refuse(L, "%s could not register %s", call, full);
         }
         strcpy_s(cmd->salt, sizeof cmd->salt, salt);
         g_ncommands++;
     }
     if (cmd->L) luaL_unref(L, LUA_REGISTRYINDEX, cmd->ref);
     cmd->L = shs_mod_of(L)->L;
+    if (var) cmd->var = *var;
     lua_pushvalue(L, 2);
     cmd->ref = luaL_ref(L, LUA_REGISTRYINDEX);
     lua_pushboolean(L, 1);
     return 1;
+}
+
+static int l_console_command(lua_State *L)
+{
+    const char *name = sh_script_api_check_text(L, 1, "console.command", "a command name", SH_SCRIPT_TEXT_ANY);
+    if (!identifier(name) || !lua_isfunction(L, 2))
+        return sh_script_refuse(L, "console.command needs a simple name and a function");
+    return register_command(L, "console.command", name, luaL_optstring(L, 3, ""), NULL);
+}
+
+static int l_console_variable(lua_State *L)
+{
+    const char *name = sh_script_api_check_text(L, 1, "console.variable", "a variable name", SH_SCRIPT_TEXT_ANY);
+    const char *help = "";
+    variable_spec v = {0};
+    v.type = lua_type(L, 2);
+    if (!identifier(name) || sh_policy_cvar(name))
+        return sh_script_refuse(L, "console.variable needs a simple name distinct from a game variable");
+    if (lua_gettop(L) > 3 || !(lua_isnoneornil(L, 3) || lua_istable(L, 3)))
+        return sh_script_refuse(L, "console.variable takes a name, a default and optional settings");
+    if (lua_istable(L, 3)) {
+        lua_pushnil(L);
+        while (lua_next(L, 3)) {
+            const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+            if (!key || strlen(key) != lua_rawlen(L, -2))
+                return sh_script_refuse(L, "console.variable needs named options");
+            if (!strcmp(key, "type")) {
+                const char *type = sh_script_api_check_text(L, -1, "console.variable", "type", SH_SCRIPT_TEXT_ANY);
+                if (!strcmp(type, "number")) v.type = LUA_TNUMBER;
+                else if (!strcmp(type, "integer")) { v.type = LUA_TNUMBER; v.integer = 1; }
+                else if (!strcmp(type, "boolean")) v.type = LUA_TBOOLEAN;
+                else if (!strcmp(type, "string")) v.type = LUA_TSTRING;
+                else return sh_script_refuse(L, "console.variable type must be number, integer, boolean or string");
+            } else if (!strcmp(key, "min") || !strcmp(key, "max")) {
+                double n = lua_tonumber(L, -1);
+                if (!lua_isnumber(L, -1) || !isfinite(n) || lua_type(L, -1) != LUA_TNUMBER)
+                    return sh_script_refuse(L, "console.variable needs finite numeric limits");
+                if (!strcmp(key, "min")) { v.min = n; v.has_min = 1; }
+                else { v.max = n; v.has_max = 1; }
+            } else if (!strcmp(key, "description")) {
+                help = sh_script_api_check_text(L, -1, "console.variable", "description", SH_SCRIPT_TEXT_ANY);
+                if (strpbrk(help, "\r\n")) return sh_script_refuse(L, "console.variable needs one line of help");
+            } else return sh_script_refuse(L, "console.variable does not know option %s", key);
+            lua_pop(L, 1);
+        }
+    }
+    if (((v.has_min || v.has_max) && v.type != LUA_TNUMBER) || !valid_value(L, 2, &v))
+        return sh_script_refuse(L, "console.variable needs a default of the declared type and range");
+    return register_command(L, "console.variable", name, help, &v);
 }
 static int l_console_run(lua_State *L)
 {
@@ -913,7 +1186,7 @@ static int l_console_run(lua_State *L)
      * invoke its own VM's commands, never a native command on the host. */
     if (!cmd && sh_script_realm() == SH_API_REALM_CLIENT)
         return sh_script_refuse(L, "console.run cannot run an engine command on a client");
-    if (!identifier(name) || (cmd ? strcmp(cmd->salt, sh_script_salt(L)) != 0 : !sh_policy_command_runs(name, &why)))
+    if (!identifier(name) || (cmd ? cmd->L != shs_mod_of(L)->L : !sh_policy_command_runs(name, &why)))
         return sh_script_refuse(L, "console.run cannot run %s: %s", name, why ? why : "use a command registered by this mod");
     lua_pushboolean(L, OP(run_command) && g_ops.run_command(lua_pushfstring(L, "%s\n", text)));
     return 1;
@@ -956,6 +1229,7 @@ void sh_script_api_game_register(void)
     sh_script_api_add_closer(map_ended);
     sh_script_api_set_decl_created(sh_script_decl_created);
     sh_script_api_add_mod_closer(command_close);
+    sh_script_teardown_owner(SH_API_TEARDOWN_COMMAND, &command_owner);
     sh_script_api_add_ticker(command_tick);
     sh_script_set_signal_ops(signal_known, signals_wanted);
 }
@@ -1134,6 +1408,35 @@ static int g_cvar_set_text(const char *name, const char *value)
 
 #include "../commands.h"
 void *sh_script_decl_list(const char *type, void **registry);
+static CRITICAL_SECTION **g_resource_lock;
+
+static int g_each_decl(const char *type, int (*visit)(void *, const char *), void *context)
+{
+    const uint8_t *list = (const uint8_t *)sh_script_decl_list(type, NULL);
+    CRITICAL_SECTION *lock = NULL;
+    int ok = 0, locked = 0;
+    if (!list || !g_resource_lock) return 0;
+    __try {
+        const uint8_t *const *entries;
+        int i, count;
+        lock = *g_resource_lock;
+        if (!lock) return 0;
+        EnterCriticalSection(lock);
+        locked = 1;
+        /* idResourceList.resourceList is an idList of idResource pointers.
+         * Skip loading and failed entries just as the normal lookup does. */
+        entries = *(const uint8_t *const *const *)(list + 0x20);
+        count = *(const int *)(list + 0x28);
+        for (i = 0; i < count; i++) {
+            const uint8_t *d = entries[i];
+            if (d && !(d[0x2c] & 3) && !visit(context, *(const char *const *)(d + DECL_NAME_OFF))) break;
+        }
+        ok = i == count;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
+    if (locked) LeaveCriticalSection(lock);
+    return ok;
+}
+
 static const char *g_decl_class(const char *type)
 {
     const unsigned char *list = (const unsigned char *)sh_script_decl_list(type, NULL);
@@ -1241,10 +1544,11 @@ int sh_script_api_game_install(const sig_result *results, size_t count, const ui
 {
     static const sh_script_game_ops ops = {
         g_decl_name, g_signal_number, g_signal_fire, g_cvar_get, g_cvar_set_text, sh_script_combat_decl, g_decl_class,
-        g_cvar_archived, g_cvar_journal, g_map_setting, g_create, g_add_cmd, g_run_cmd, g_print_line
+        g_cvar_archived, g_cvar_journal, g_map_setting, g_create, g_add_cmd, g_run_cmd, g_print_line, g_each_decl
     };
     (void)results; (void)count;   /* the boot results, read by id (sh_sig_address) */
     g_cmdsys = sh_resolve_cmdsys(results, count, module_base);
+    g_resource_lock = module_base ? (CRITICAL_SECTION **)glb_resolve(module_base, "resource_lock", NULL) : NULL;
     sh_script_api_game_register();
     sh_script_api_game_set(&ops);
     g_cvar_slot = module_base ? (const void *)glb_resolve(module_base, "cvar_system_slot", NULL) : NULL;

@@ -1,15 +1,4 @@
 {
   "lane": "core",
-  "open": [
-    "core.idCVarSystem.mod_variables",
-    "core.idCmdSystem.commands_offered",
-    "core.idCommon.Printf",
-    "core.idDeclManager.enumerate",
-    "core.idLangDict.text",
-    "core.platform.query",
-    "core.reflect.write_guard",
-    "core.resource.mod_data_files",
-    "core.resource.precache",
-    "core.time.real_clock"
-  ]
+  "open": []
 }
