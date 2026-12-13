@@ -1,0 +1,42 @@
+{
+  "doc": "Computer-controlled players.",
+  "namespaces": [
+    {
+      "name": "bot", "global": true, "call": ".", "lua": "Bot",
+      "doc": "Computer-controlled players."
+    }
+  ],
+  "api": [
+    {
+      "name": "bot.add", "form": "field", "c": "l_bot_add",
+      "args": [
+        { "name": "bot_def", "type": "string", "optional": true, "doc": "Bot definition, chosen by the game when omitted." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." },
+        { "type": "integer|nil", "doc": "Client index when the player has already joined." }
+      ],
+      "opts": [
+        { "name": "team", "type": "integer", "doc": "Team index from 0 to 3." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["ai.idGameLocal.AddBot"],
+      "probe": { "fixture": "arena_ai", "lua": "r,c=bot.add()", "expect": "r and (c==nil or c>=0)", "frames": 60, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
+      "doc": "Adds a bot to a session that accepts bots and releases the bot at map end."
+    },
+    {
+      "name": "bot.remove", "form": "field", "c": "l_bot_remove",
+      "args": [
+        { "name": "client", "type": "integer|player", "optional": true, "doc": "Client index or player. Defaults to the most recent bot of this mod." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["ai.idGameLocal.RemoveBot"],
+      "probe": { "fixture": "arena_ai", "lua": "r=bot.add(); gone=bot.remove()", "expect": "r and gone", "frames": 60, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
+      "doc": "Removes a bot added by this mod."
+    }
+  ]
+}

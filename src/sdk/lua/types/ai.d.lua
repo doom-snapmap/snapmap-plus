@@ -66,29 +66,28 @@ local AI = {}
 ---Realm: server. Leaves behind: entity.
 ---@param pos Vec3
 ---@param tolerance? number Arrival distance in game units (inches), 0 to 4096; default 0.
----@param flags? table { run = boolean, strafe = boolean, aim_while_moving = boolean }; strafe and aim_while_moving both keep aiming at the enemy while moving.
+---@param opts? { run?: boolean, strafe?: boolean, aim_while_moving?: boolean }
 ---@return boolean # True when the order was given.
-function AI:move_to(pos, tolerance, flags) end
+function AI:move_to(pos, tolerance, opts) end
 
 ---Orders the demon to move to where an entity stands now, reissuing the order only when the entity has moved a fair distance since the last one.
 ---Realm: server. Leaves behind: entity.
 ---@param target Entity
 ---@param tolerance? number Arrival distance in game units (inches), 0 to 4096; default 0.
----@param flags? table { run = boolean, strafe = boolean, aim_while_moving = boolean }.
+---@param opts? { run?: boolean, strafe?: boolean, aim_while_moving?: boolean, replan?: number }
 ---@return boolean # True when the order was given or is already standing.
-function AI:move_to_entity(target, tolerance, flags) end
+function AI:move_to_entity(target, tolerance, opts) end
 
 ---Orders the demon to follow a moving entity using the game's own pursuit of an entity goal.
 ---Realm: server. Leaves behind: entity.
 ---@param target Entity
----@param radius? number Distance in game units (inches) at which it counts as arrived, 0 to 4096.
----@param flags? table { run = boolean, strafe = boolean, aim_while_moving = boolean }.
----@param stop_at_target? boolean True to stop on arrival; default false, which keeps following.
+---@param opts? { radius?: number, run?: boolean, strafe?: boolean, aim_while_moving?: boolean, stop_at_target?: boolean }
 ---@return boolean # True when the order was given.
-function AI:pursue(target, radius, flags, stop_at_target) end
+function AI:pursue(target, opts) end
 
 ---Cancels the demon's current move and makes it stand idle.
 ---Realm: server. Leaves behind: entity.
+---@return boolean # True when the read or change succeeded.
 function AI:stop() end
 
 ---Reports whether the demon's last move order has finished and whether it failed.
@@ -100,18 +99,22 @@ function AI:move_done() end
 ---Turns the demon to face an entity or a position, using a turn animation when it needs one.
 ---Realm: server. Leaves behind: entity.
 ---@param target Entity|Vec3 An entity to face (its position with travel), or a position to turn toward.
----@param options? table { travel = game units (inches), 0 or more }: how far the turn animation may step from where it starts.
-function AI:face(target, options) end
+---@param opts? { travel?: number }
+---@return boolean # True when the read or change succeeded.
+function AI:face(target, opts) end
 
 ---Aims the demon's weapon at an entity, or stops aiming when given nil.
 ---Realm: server. Leaves behind: entity.
 ---@param target? Entity|nil The entity to aim at; nil or absent stops aiming.
+---@return boolean # True when the read or change succeeded.
 function AI:aim_at(target) end
 
----Sets the demon's enemy to an entity, or to the closest player when none is given.
+---Sets the demon enemy to an entity or selects a player when omitted.
 ---Realm: server. Leaves behind: entity.
 ---@param enemy? Entity|nil The new enemy; absent selects the closest player.
-function AI:set_enemy(enemy) end
+---@param opts? { lock?: boolean, player?: integer }
+---@return boolean # True when the read or change succeeded.
+function AI:set_enemy(enemy, opts) end
 
 ---Returns the demon's current enemy, or nil when it has none.
 ---Realm: server. Leaves behind: none.
@@ -121,8 +124,9 @@ function AI:enemy() end
 ---Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view.
 ---Realm: server. Leaves behind: none.
 ---@param target Entity
+---@param opts? { raise?: number }
 ---@return boolean|nil # nil when the game cannot answer.
-function AI:can_see(target) end
+function AI:can_see(target, opts) end
 
 ---Returns the angle in degrees between the demon's facing and an entity or position.
 ---Realm: server. Leaves behind: none.
@@ -156,15 +160,16 @@ function AI:can_reach(target) end
 
 ---Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to.
 ---Realm: server. Leaves behind: none.
----@param settings? table { target = entity or vec3 (default the demon's enemy), min, max, ideal = distances in game units (inches), count = candidate points (default 8), path_weight = number, max_path = longest walk in game units (0 no limit), visible = boolean (default true) }.
+---@param opts? { target?: Entity|Vec3, min?: number, max?: number, ideal?: number, count?: integer, path_weight?: number, max_path?: number, visible?: boolean, raise?: number, eye_height?: number }
 ---@return Vec3|nil # The best position found.
 ---@return string|nil # "searching" or "none" when no position is returned.
-function AI:find_position(settings) end
+function AI:find_position(opts) end
 
 ---Pulls or releases the trigger of the weapon in one of the demon's hands.
 ---Realm: server. Leaves behind: entity.
 ---@param on boolean True pulls the trigger, false releases it.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
+---@return boolean # True when the read or change succeeded.
 function AI:trigger(on, hand) end
 
 ---Tells whether the trigger of the weapon in a hand is held, as during a burst.
@@ -176,6 +181,7 @@ function AI:trigger_pulled(hand) end
 ---Puts an item from the demon's inventory in its hand.
 ---Realm: server. Leaves behind: entity.
 ---@param item string|integer The item's decl name as the demon's startingInventory names it, or its inventory index starting at 0.
+---@return boolean # True when the read or change succeeded.
 ---@return string|nil # "left" or "right", the hand the item went to; nil when unknown.
 function AI:equip(item) end
 
@@ -183,32 +189,38 @@ function AI:equip(item) end
 ---Realm: server. Leaves behind: entity.
 ---@param tag string A model tag name (letters, digits, _ / and . only).
 ---@param on boolean
+---@return boolean # True when the read or change succeeded.
 function AI:laser(tag, on) end
 
 ---Starts a named sweep of the demon's laser targeter.
 ---Realm: server. Leaves behind: entity.
 ---@param name string A sweep name of the demon's laser targeter decl.
+---@return boolean # True when the read or change succeeded.
 function AI:laser_sweep(name) end
 
 ---Makes the demon aim from a named model tag, or back from the default when given nil.
 ---Realm: server. Leaves behind: entity.
 ---@param tag? string|nil A tag of the demon's model; nil or absent returns to the default.
+---@return boolean # True when the read or change succeeded.
 function AI:focus_tag(tag) end
 
 ---Tells whether the demon now faces the target of its last face order.
 ---Realm: server. Leaves behind: none.
+---@param opts? { degrees?: number }
 ---@return boolean|nil # True when facing the last face target or when no face order stands; nil while the target is gone.
-function AI:turn_done() end
+function AI:turn_done(opts) end
 
 ---Shows or hides the lasers at a tag as an attack animation's own frame command does.
 ---Realm: server. Leaves behind: entity.
 ---@param tag string A model tag name.
 ---@param on boolean
+---@return boolean # True when the read or change succeeded.
 function AI:laser_state(tag, on) end
 
 ---Sets how strongly the demon's weapon recoil animation plays.
 ---Realm: server. Leaves behind: entity.
 ---@param weight number 0 for no recoil to 1 for full recoil.
+---@return boolean # True when the read or change succeeded.
 function AI:recoil(weight) end
 
 ---Tells whether the weapon in a hand may fire again after its wait between bursts.
@@ -226,24 +238,25 @@ function AI:weapon_use(name) end
 ---Aims the demon's weapon at a fixed position, or stops aiming when given nil.
 ---Realm: server. Leaves behind: entity.
 ---@param pos? Vec3|nil The position to aim at; nil or absent stops aiming.
+---@return boolean # True when the read or change succeeded.
 function AI:aim_point(pos) end
 
 ---Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands.
 ---Realm: server. Leaves behind: none.
 ---@param node string An animWeb node as "subweb/state".
----@param tests? string Space-separated test words such as "TF_BOUNDS TF_NAV_ENDPOINT"; default VALIDATE_ANIM_DELTA.
----@param side? integer One animation of the node to test, 0 to 63; absent tries them all.
----@param seed? integer A shuffle seed from 1 for the order the animations are tried.
+---@param opts? { tests?: string, side?: integer, seed?: integer }
 ---@return boolean|nil # True when an animation fits; false when none does; nil when unknown.
 ---@return integer|string|nil # The index of the animation that fits, or "searching" or "no such node" when the first value is nil.
-function AI:animation_fits(node, tests, side, seed) end
+function AI:animation_fits(node, opts) end
 
 ---Plays one animation node at once whatever the web is doing, then continues to a destination node.
 ---Realm: server. Leaves behind: entity.
 ---@param dest string The animWeb node to end in, as "subweb/state".
 ---@param via string The animWeb node to play first, as "subweb/state".
 ---@param blend? number Blend time in seconds, 0 or more; default 0.
-function AI:force_animation_via(dest, via, blend) end
+---@param opts? { timeout_frames?: integer }
+---@return boolean # True when the read or change succeeded.
+function AI:force_animation_via(dest, via, blend, opts) end
 
 ---Asks the game's own position search for a place from which the demon can fire at a target.
 ---Realm: server. Leaves behind: none.
@@ -338,12 +351,14 @@ function AI:flight_area(pos, max_distance) end
 ---Makes the demon pick its pain animations among those tagged with a pain graph string.
 ---Realm: server. Leaves behind: entity.
 ---@param text? string|nil A pain graph string (letters, digits, _ and . only); nil or empty gives the choice back to the game.
+---@return boolean # True when the read or change succeeded.
 function AI:pain_string(text) end
 
 ---Stops the game's damage table from choosing a pain reaction for the demon for a number of seconds.
 ---Realm: server. Leaves behind: entity.
 ---@param reaction string A pain reaction name such as "PAIN_FALTER" (the PAIN_ prefix may be left off).
 ---@param seconds number How long to block it, 0 to 600.
+---@return boolean # True when the read or change succeeded.
 function AI:block_pain(reaction, seconds) end
 
 ---Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked.
@@ -357,8 +372,9 @@ function AI:request_pain(reaction, damage) end
 ---Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument.
 ---Realm: server. Leaves behind: entity.
 ---@param mode? string|integer A fire mode name (HOLDFIRE, WEAPON_EXPLICIT_RELEASE, WEAPON, FIREWHENREADY, SPRAYWHENREADY, with or without AIFIREMODE_) or its number 0 to 4; absent reads the current modes.
----@return string|boolean|nil # With a mode: true when it ran. Without: the mode the script set, as a name.
----@return string|nil # Without a mode: the mode an animation set, as a name.
+---@return boolean # True when the read or change succeeded.
+---@return string|nil # Current mode on a read.
+---@return string|nil # Animation mode on a read.
 function AI:fire_mode(mode) end
 
 ---Pulls a weapon's trigger through the demon's fire control.
@@ -371,6 +387,7 @@ function AI:pull_trigger(check, hand) end
 ---Releases the trigger of the weapon in a hand.
 ---Realm: server. Leaves behind: entity.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
+---@return boolean # True when the read or change succeeded.
 function AI:release_trigger(hand) end
 
 ---Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read.
@@ -470,6 +487,7 @@ function AI:wound_damage_counts(enabled) end
 
 ---Takes the order SnapMap's Follow action gave the demon, removing it from the demon's memory so the game's own behavior never sees it.
 ---Realm: server. Leaves behind: entity.
+---@return boolean # True when the read or change succeeded.
 ---@return table|nil # { kind = "path" | "entity" | "position", target = entity (path: first node), pos = vec3 (position) }; nil when no order waits.
 function AI:snapmap_order() end
 
@@ -508,6 +526,113 @@ function AI:relations() end
 ---@return boolean ok
 function AI:twitch_response(rows) end
 
+---Finds the area under a point on the demon navigation mesh.
+---Realm: server. Leaves behind: none.
+---@param position? Vec3 Defaults to the demon position.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer }
+---@return table|nil # Area number, flags, travel_flags, cluster, center and bounds with min and max, or nil outside the mesh.
+function AI:nav_area(position, opts) end
+
+---Lists matching areas in ascending order up to the file count.
+---Realm: server. Leaves behind: none.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, require_travel?: integer, first?: integer, limit?: integer }
+---@return table[]|nil # Each entry contains number, flags, travel_flags, cluster, center and bounds with min and max.
+function AI:nav_areas(opts) end
+
+---Looks up a route from the demon to a goal or area center.
+---Realm: server. Leaves behind: none.
+---@param goal Vec3|Entity|integer Destination point, entity or area number.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, route_flags?: integer, user?: integer, budget?: integer }
+---@return table|nil # Reachable flag reachable, status, area and on success travel_time, next_area and point when available.
+function AI:nav_route(goal, opts) end
+
+---Traces the floor to the destination area.
+---Realm: server. Leaves behind: none.
+---@param to Vec3|Entity Destination point or entity origin.
+---@param area? integer Goal area number. Defaults to the area at the destination.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, same_up?: boolean, flat?: boolean, clip?: boolean }
+---@return table|nil # The fraction, position, area and reached flag, or nil without a valid trace.
+function AI:nav_trace_to_area(to, area, opts) end
+
+---Traces the floor toward a point.
+---Realm: server. Leaves behind: none.
+---@param to Vec3|Entity Destination point or entity origin.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, same_up?: boolean, flat?: boolean, clip?: boolean }
+---@return table|nil # The fraction, position, area and reached flag, or nil without a valid trace.
+function AI:nav_trace(to, opts) end
+
+---Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh.
+---Realm: server. Leaves behind: none.
+---@param to Vec3|Entity Destination point or entity origin.
+---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3 }
+---@return number|nil # Fraction from zero to one, or nil without navigation.
+function AI:nav_trace_fraction(to, opts) end
+
+---Checks the targeting relation and the separate hostility test.
+---Realm: server. Leaves behind: none.
+---@param other Entity Another actor.
+---@return string|nil # The team-aware result, hostile or friendly.
+---@return boolean|nil # The independent hostility test.
+function AI:disposition(other) end
+
+---Returns the world position of the eyes.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil
+function AI:eye_position() end
+
+---Reads the active states by machine name, including alert_cycle, while preserving your own script data.
+---Realm: server. Leaves behind: none.
+---@param machine? string Omit for all active machines.
+---@return string|table|nil # State name, table of states or nil for an unknown machine.
+function AI:state(machine) end
+
+---Queues a stimulus for this demon using an AI event declaration.
+---Realm: server. Leaves behind: entity.
+---@param stimulus string|table A sound, sight, damage or voice preset, a declaration name, or the options with a kind field.
+---@param opts? { kind?: string, origin?: Vec3, source?: Entity, instigator?: Entity, radius?: number, volume?: number }
+---@return boolean # True when the read or change succeeded.
+function AI:send_stimulus(stimulus, opts) end
+
+---The current map AI manager.
+---@class AIManager : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local AIManager = {}
+
+---Demon management and destructible definitions.
+---@class AiNamespace
+ai = {}
+
+---Registers how each piece of the named entityDef is thrown when it breaks until map end, with no effect on clients.
+---Realm: server. Leaves behind: entity.
+---@param entitydef string This mod's entityDef name, as the mod names its own defs.
+---@param spec table { ignore_external = boolean, max_speed = number, max_spin = number, pieces = { { preset = 0 to 5, min, max, spin_min, spin_max, pitch, yaw, bottom, random = boolean, owner = boolean (default true), dir = vec3, speed, spin }, ... } }; pieces needs at least one entry.
+---@return boolean # True when the destructible was registered.
+---@return string|nil # Why it was not registered, when the first value is false.
+function ai.destructible(entitydef, spec) end
+
+---The AI manager handle while the game has one, else nil.
+---Realm: server. Leaves behind: none.
+---@return AIManager|nil
+function ai.manager() end
+
+---Computer-controlled players.
+---@class Bot
+bot = {}
+
+---Adds a bot to a session that accepts bots and releases the bot at map end.
+---Realm: server. Leaves behind: entity.
+---@param bot_def? string Bot definition, chosen by the game when omitted.
+---@param opts? { team?: integer }
+---@return boolean # True when the read or change succeeded.
+---@return integer|nil # Client index when the player has already joined.
+function bot.add(bot_def, opts) end
+
+---Removes a bot added by this mod.
+---Realm: server. Leaves behind: entity.
+---@param client? integer|Player Client index or player. Defaults to the most recent bot of this mod.
+---@return boolean # True when the read or change succeeded.
+function bot.remove(client) end
+
 ---Registers the classes the game's AI state machines ask a script for: conditions, snippets, transitions and states.
 ---@class Fsm
 fsm = {}
@@ -516,34 +641,47 @@ fsm = {}
 ---Realm: server. Leaves behind: hooks.
 ---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
 ---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns true or false.
+---@return boolean # True when the read or change succeeded.
 function fsm.condition(name, fn) end
 
 ---Registers a snippet class, a piece of code a demon's state machine runs.
 ---Realm: server. Leaves behind: hooks.
 ---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
 ---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; a true or false or a number it returns is passed back to the machine.
+---@return boolean # True when the read or change succeeded.
 function fsm.snippet(name, fn) end
 
 ---Registers a transition class that decides whether a demon's state machine moves on and by which link.
 ---Realm: server. Leaves behind: hooks.
 ---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
 ---@param fn function Called as fn(demon, n) with the demon and the number the machine passes; returns the link's code, or false for no transition.
+---@return boolean # True when the read or change succeeded.
 function fsm.transition(name, fn) end
 
 ---Registers a state class that a demon's state machine can enter, update and leave.
 ---Realm: server. Leaves behind: hooks.
 ---@param name string The class name the state machine asks for, letters, digits and _ only; each name may be registered once.
 ---@param state table A table with enter, update and exit functions, each optional and called as fn(demon, n); a number a function returns is passed back to the machine as a code.
+---@return boolean # True when the read or change succeeded.
 function fsm.state(name, state) end
 
----Operations for computer-controlled players.
----@class Bot
-bot = {}
+---Reports the requested enemy, previous enemy, alert cycle and lock flag at entry, including repeated requests.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(self: AI, enemy: Entity|nil, previous: Entity|nil, cycle: integer, locked: boolean)
+---@param opts? table Priority, class or entityDef filter.
+function on.ai_enemy_changed(key, handler, opts) end
 
----Registers how each piece of the named entityDef is thrown when it breaks; the registration is dropped when the map ends.
----Realm: server. Leaves behind: entity.
----@param entitydef string This mod's entityDef name, as the mod names its own defs.
----@param spec table { ignore_external = boolean, max_speed = number, max_spin = number, pieces = { { preset = 0 to 5, min, max, spin_min, spin_max, pitch, yaw, bottom, random = boolean, owner = boolean (default true), dir = vec3, speed, spin }, ... } }; pieces needs at least one entry.
----@return boolean # True when the destructible was registered.
----@return string|nil # Why it was not registered, when the first value is false.
-function destructible(entitydef, spec) end
+---Reports a stimulus offered to the demon before its acceptance checks.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(self: AI, declaration: string, origin: Vec3, originator: Entity|nil, instigator: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.ai_stimulus(key, handler, opts) end
+
+---Reports alert cycle requests and state machine entries with their previous state.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(self: AI, machine: string, state: string, previous: string|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.ai_state(key, handler, opts) end

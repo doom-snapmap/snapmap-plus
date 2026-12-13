@@ -18,6 +18,30 @@ extern "C" {
 #define AI_PI          3.14159265358979323846
 #define FSM_STATES_MAX 256
 
+/* Internal native seams. Tests use the same Lua bindings over fake engine objects. */
+typedef struct { int argc; const char *argv[3]; } sh_ai_command;
+typedef struct {
+    void **session;
+    void *(*game)(void);
+    void (*add)(const sh_ai_command *);
+    void (*remove)(const sh_ai_command *);
+    uint8_t *(*player)(void *, int);
+} sh_ai_bot_host;
+typedef struct {
+    void *(*game)(void);
+    int *(*create)(void *, int *, void *, int, void *, void *, const float *, int);
+    uint8_t *(*resolve)(void *, const int *);
+    void (*remove)(void *, const int *);
+} sh_ai_event_host;
+#ifdef SH_SCRIPT_PURE
+void sh_ai_bot_set_host(const sh_ai_bot_host *ops);
+void sh_ai_event_set_host(const sh_ai_event_host *ops);
+#endif
+
+int sh_ai_nav_register(void);
+int sh_ai_perception_register(const uint8_t *base);
+int sh_ai_bot_register(const uint8_t *base);
+
 /* Pure helpers provided by script_ai_state.c, shared with script_api_ai.c and script_ai_hooks.c. */
 extern const char *const sh_ai_charge_fields[8];
 

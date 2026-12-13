@@ -69,6 +69,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
+| `ai_manager` | `manager` | `idAIManager` | The current map AI manager. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
 | `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
 | `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
@@ -114,7 +115,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 
 | Module | Parts | Calls | Hooks |
 |---|---|---|---|
-| [`ai`](api/ai.md) | `ai`, `body`, `combat`, `fsm`, `summon` | 85 | 0 |
+| [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 98 | 3 |
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |

@@ -1,5 +1,4 @@
 {
-  "source": "api/render/script_api_render_combat.c",
   "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
   "api": [
     {
@@ -10,6 +9,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.pain"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:pain()", "expect": "r==nil or type(r)==\"string\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Answers the pain reaction a demon is playing now."
     },
     {
@@ -22,6 +22,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:twitch_response({{10,0.5}})", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage."
     }
   ]

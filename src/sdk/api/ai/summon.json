@@ -15,6 +15,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot270_Spawn", "ai.capability.summon_and_spawn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:summon(\"probe_missing\",\"head\")", "expect": "r==nil and type(s)==\"string\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint."
     },
     {
@@ -25,6 +26,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.summon_and_spawn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:release_summon()", "expect": "r==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Unbinds a demon that summon bound to its summoner so it moves on its own."
     }
   ]

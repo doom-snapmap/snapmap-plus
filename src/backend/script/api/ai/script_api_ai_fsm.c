@@ -3,7 +3,9 @@
 
 static int fsm_register(lua_State *L)
 {
-    return sh_script_fsm_register(L, (int)lua_tointeger(L, lua_upvalueindex(1)));
+    sh_script_fsm_register(L, (int)lua_tointeger(L, lua_upvalueindex(1)));
+    lua_pushboolean(L, sh_script_realm() != SH_API_REALM_CLIENT);
+    return 1;
 }
 
 #include "script_api_ai_fsm.gen.h"

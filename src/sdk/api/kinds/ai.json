@@ -1,6 +1,48 @@
 {
   "kinds": [
-    { "name": "ai", "parent": "actor", "class": "idAI2", "label": "demon", "lua": "AI", "var": "ai",
-      "doc": "A demon or any other AI actor." }
+    {
+      "name": "ai",
+      "parent": "actor",
+      "class": "idAI2",
+      "label": "demon",
+      "lua": "AI",
+      "var": "ai",
+      "doc": "A demon or any other AI actor."
+    },
+    {
+      "name": "ai_manager",
+      "entity": false,
+      "class": "idAIManager",
+      "label": "AI manager",
+      "lua": "AIManager",
+      "var": "manager",
+      "doc": "The current map AI manager.",
+      "realm": "server",
+      "accessor": "manager",
+      "singleton": {
+        "global": "game_manager_slot",
+        "deref": true,
+        "root_class": "idGameLocal",
+        "path": "aiManager"
+      },
+      "covers": [
+        "ai.idAIManager.fields"
+      ],
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "m=assert(ai.manager()); fields=m:fields(); count=m:get(\"remainingAASCacheMisses\")",
+        "expect": "m:exists() and type(fields)==\"table\" and next(fields)~=nil and type(count)==\"number\"",
+        "frames": 3,
+        "observe": {
+          "read": "reflect_read",
+          "params": {
+            "target": "singleton:idGameLocal",
+            "path": "aiManager.remainingAASCacheMisses"
+          },
+          "field": "value",
+          "op": "exists"
+        }
+      }
+    }
   ]
 }

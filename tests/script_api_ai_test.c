@@ -932,7 +932,9 @@ static void test_commands(void)
         "    ai_anim(self, 'attacks/throw', 'attacks/throw_into')\n"
         "    ai_anim(self, 'idle', nil, 200)\n"
         "    self:set_enemy()\n"
-        "    self:set_enemy(ent(2))\n"
+        "    assert(self:set_enemy(ent(2)))\n"
+        "    assert(self:set_enemy(nil,{player=3}))\n"
+        "    assert(self:set_enemy(ent(2),{lock=false}))\n"
         "    self:aim_at(ent(2))\n"
         "    self:aim_at(nil)\n"
         "    self:trigger(true)\n"
@@ -966,7 +968,7 @@ static void test_commands(void)
     CHECK(strstr(g_events, "1:ssaction_ChangeAnimState(0,melee,0)\n") != NULL);
     CHECK(strstr(g_events, "1:ssaction_ChangeAnimStateVia(0,attacks/throw,attacks/throw_into,0)\n") != NULL);
     CHECK(strstr(g_events, "1:ssaction_ForceAnimState(0,idle,200,0)\n") != NULL);
-    CHECK(strstr(g_events, "1:setPlayerEnemy(0)\n1:setEnemy(e2,1)\n") != NULL);
+    CHECK(strstr(g_events, "1:setPlayerEnemy(0)\n1:setEnemy(e2,1)\n1:setPlayerEnemy(3)\n1:setEnemy(e2,0)\n") != NULL);
     CHECK(strstr(g_events, "1:setFocus(e2,1,1,3)\n1:clearAimFocus()\n") != NULL);
     CHECK(strstr(g_events, "1:pullTriggerRight()\n1:releaseTriggerRight()\n1:pullTriggerLeft()\n"
                            "1:releaseTriggerLeft()\n1:equipInventoryItemByIndex(2)\n") != NULL);
@@ -1116,10 +1118,10 @@ static void test_entity_pursuit_waits_for_native_completion(void)
         "  step = step + 1\n"
         "  if step == 1 then\n"
         "    assert(math.abs(self:angle_to(ent(2)) - 109) < 0.1)\n"
-        "    assert(self:pursue(ent(2), 236.22))\n"
+        "    assert(self:pursue(ent(2), {radius=236.22}))\n"
         "  end\n"
         "  print('pursuit ' .. step .. ' ' .. tostring(self:move_done()))\n"
-        "  if step == 3 then assert(self:pursue(ent(2), 8, nil, true)) end\n"
+        "  if step == 3 then assert(self:pursue(ent(2), {radius=8, stop_at_target=true})) end\n"
         "end)\n"));
     g_ent[2].origin[0] = -75.64f;
     g_ent[2].origin[1] = 219.67f;
@@ -1269,6 +1271,7 @@ static void test_refusals(void)
                 "(the game aims only at tags, not joints)");
     expect_stop("self:equip(-1)", "\"equip\" needs an inventory index of 0 or more, got -1");
     expect_stop("self:laser('a b', true)", "\"laser\": \"a b\" is not a usable name");
+    expect_stop("self:set_enemy(nil,{player=4})", "set_enemy needs a player selection");
     expect_stop("self:find_position({ min = 10, max = 5 })", "\"find_position\": max must not be less than min");
 }
 
@@ -1563,9 +1566,9 @@ static void test_brain_calls(void)
         "    print('use ' .. tostring(self:weapon_use('recoil:')) .. ' ' .. tostring(self:weapon_use('other')))\n"
         "    print('ready ' .. tostring(self:weapon_ready()))\n"
         "    self:aim_point({x = 1, y = 2, z = 3})\n"
-        "    print('valid ' .. tostring(self:animation_fits('evade/side', 'TF_NAV_ENDPOINT TF_BOUNDS', 1)))\n"
+        "    print('valid ' .. tostring(self:animation_fits('evade/side', {tests='TF_NAV_ENDPOINT TF_BOUNDS', side=1})))\n"
         "    print('valid2 ' .. tostring(self:animation_fits('evade/side')))\n"
-        "    print('valid3 ' .. tostring(self:animation_fits('evade/still', 'VALIDATE_ANIM_DELTA')))\n"
+        "    print('valid3 ' .. tostring(self:animation_fits('evade/still', {tests='VALIDATE_ANIM_DELTA'})))\n"
         "    print('valid4 ' .. table.concat({tostring(select(1, self:animation_fits('evade/none'))), select(2, self:animation_fits('evade/none'))}, ' '))\n"
         "    local p, why = self:path_points({x = 30, y = 40, z = 0}, true)\n"
         "    print('pts ' .. tostring(p) .. ' ' .. tostring(why))\n"
@@ -1644,16 +1647,16 @@ static void test_weapon_hands(void)
         "on.think('ai/brute', function(self)\n"
         "  step = step + 1\n"
         "  if step == 1 then\n"
-        "    print('hand ' .. tostring(self:equip('weapon/ai/brute/cannon')))\n"
-        "    print('hand2 ' .. tostring(self:equip('weapon/ai/brute/cannon')))\n"
-        "    print('hand3 ' .. tostring(self:equip(0)))\n"
+        "    print('hand ' .. tostring(select(2,self:equip('weapon/ai/brute/cannon'))))\n"
+        "    print('hand2 ' .. tostring(select(2,self:equip('weapon/ai/brute/cannon'))))\n"
+        "    print('hand3 ' .. tostring(select(2,self:equip(0))))\n"
         "    print('held ' .. tostring(self:held()) .. ' ' .. tostring(self:held('left')))\n"
         "    self:trigger(true)\n"
         "    print('pulled ' .. tostring(self:trigger_pulled()))\n"
         "    self:trigger(true, 'left')\n"
         "    print('ready ' .. tostring(self:weapon_ready('left')))\n"
         "    self:trigger(false, 'right')\n"
-        "    print('full ' .. tostring(self:equip('mods/aaaaaaaa/weapon/ai/brute/claw')))\n"
+        "    print('full ' .. tostring(select(2,self:equip('mods/aaaaaaaa/weapon/ai/brute/claw'))))\n"
         "  elseif step == 2 then\n"
         "    self:trigger(true)\n"
         "    print('pulled2 ' .. tostring(self:trigger_pulled()))\n"
@@ -1795,12 +1798,12 @@ static void test_fire_calls(void)
         "on.think('ai/brute', function(self)\n"
         "  step = step + 1\n"
         "  if step ~= 1 then return end\n"
-        "  print('mode0 ' .. table.concat({self:fire_mode()}, ' '))\n"
+        "  print('mode0 ' .. table.concat({select(2,self:fire_mode())}, ' '))\n"
         "  print('set ' .. tostring(self:fire_mode('FIREWHENREADY')))\n"
-        "  print('mode1 ' .. table.concat({self:fire_mode()}, ' '))\n"
+        "  print('mode1 ' .. table.concat({select(2,self:fire_mode())}, ' '))\n"
         "  self:fire_mode('aifiremode_sprayWhenReady')\n"
         "  self:fire_mode(0)\n"
-        "  print('mode2 ' .. table.concat({self:fire_mode()}, ' '))\n"
+        "  print('mode2 ' .. table.concat({select(2,self:fire_mode())}, ' '))\n"
         "  print('pull ' .. tostring(self:pull_trigger()))\n"
         "  print('pulled ' .. tostring(self:trigger_pulled()))\n"
         "  self:release_trigger()\n"
@@ -2236,9 +2239,9 @@ static void test_brain_refusals(void)
     expect_stop("self:recoil(2)", "\"recoil\" needs a weight from 0 (no recoil) to 1 (full), got 2");
     expect_stop("self:weapon_use(5)", "\"weapon_use\" needs the entry's name (a string)");
     expect_stop("self:aim_point(5)", "\"aim_point\" needs a position");
-    expect_stop("self:animation_fits('evade/side', 'TF_FLY')", "\"animation_fits\" does not know the test \"TF_FLY\"");
+    expect_stop("self:animation_fits('evade/side', {tests='TF_FLY'})", "\"animation_fits\" does not know the test \"TF_FLY\"");
     expect_stop("self:animation_fits('a b')", "\"animation_fits\": \"a b\" is not an animWeb node name");
-    expect_stop("self:animation_fits('evade/side', 'TF_BOUNDS', -1)", "\"animation_fits\" needs the animation to try as a whole number");
+    expect_stop("self:animation_fits('evade/side', {tests='TF_BOUNDS', side=-1})", "\"animation_fits\" needs the animation to try as a whole number");
     expect_stop("self:force_animation_via('idle', nil)", "\"force_animation_via\" needs the node to force first as \"subweb/state\" text, got nothing");
     expect_stop("self:firing_position({ kind = 'best' })", "\"firing_position\": kind is \"any\", \"new\", \"superior\" or \"reposition\"");
     expect_stop("self:firing_position({ near = 5 })", "\"firing_position\" knows target, kind, min, max, ideal, visible, count, path_weight and parms, not \"near\"");
@@ -2736,7 +2739,7 @@ static void test_destructible(void)
     g_events[0] = 0;
     CHECK(start(
         "api = 1\n"
-        "print('dd ' .. tostring(destructible('breakable/tyrant/chest', { ignore_external = true, max_speed = 1574.8,\n"
+        "print('dd ' .. tostring(ai.destructible('breakable/tyrant/chest', { ignore_external = true, max_speed = 1574.8,\n"
         "  max_spin = 31.42, pieces = { { preset = 4, min = 157.48, max = 419.95, spin_min = 3, spin_max = 8,\n"
         "  pitch = 20, yaw = 60, owner = true, dir = { 0, 0, 3 }, speed = -104.99, spin = -2 } } })))\n"));
     CHECK(strstr(log_of("aaaaaaaa"), "dd true\n") != NULL);
@@ -2747,23 +2750,23 @@ static void test_destructible(void)
           got.piece[0].spin == -2);
     sh_script_map_end();
     sh_ai_destructible_reset();
-    CHECK(start("api = 1\nprint(destructible('breakable/tyrant/chest', { pieces = { { preset = 2, pitch = 35, yaw = 90 } } }))\n"));
+    CHECK(start("api = 1\nprint(ai.destructible('breakable/tyrant/chest', { pieces = { { preset = 2, pitch = 35, yaw = 90 } } }))\n"));
     CHECK(sh_ai_destructible_find(chain, 2, &got) && got.piece[0].pitch == 35 && got.piece[0].yaw == 90);
     sh_script_map_end();
     sh_ai_destructible_reset();
-    CHECK(start("api = 1\nprint(select(2, destructible('breakable/tyrant/chest', { pieces = { { preset = 5 } } })))\n"));
+    CHECK(start("api = 1\nprint(select(2, ai.destructible('breakable/tyrant/chest', { pieces = { { preset = 5 } } })))\n"));
     CHECK(strstr(log_of("aaaaaaaa"), "thru-square preset, which Snapmap+ does not carry") != NULL);
     CHECK(!sh_ai_destructible_find(chain, 2, &got));
     sh_script_map_end();
     g_destructible_ready = 0;
-    CHECK(start("api = 1\nprint('dd ' .. tostring(destructible('breakable/tyrant/chest', { pieces = { {} } })))\n"));
+    CHECK(start("api = 1\nprint('dd ' .. tostring(ai.destructible('breakable/tyrant/chest', { pieces = { {} } })))\n"));
     CHECK(strstr(log_of("aaaaaaaa"), "dd false\n") != NULL);
     sh_script_map_end();
     g_destructible_ready = 1;
-    (void)start("api = 1\ndestructible('breakable/tyrant/chest', { pieces = {} })\n");
+    (void)start("api = 1\nai.destructible('breakable/tyrant/chest', { pieces = {} })\n");
     CHECK(strstr(stop_of("aaaaaaaa"), "needs at least one piece in pieces") != NULL);
     sh_script_map_end();
-    (void)start("api = 1\ndestructible('mods/bbbbbbbb/breakable/x', { pieces = { {} } })\n");
+    (void)start("api = 1\nai.destructible('mods/bbbbbbbb/breakable/x', { pieces = { {} } })\n");
     CHECK(strstr(stop_of("aaaaaaaa"), "belongs to another mod") != NULL);
     sh_script_map_end();
     sh_ai_destructible_reset();
@@ -2930,7 +2933,7 @@ static void test_snapmap_order(void)
     CHECK(start(
         "api = 1\n"
         "on.think('ai/brute', function(self)\n"
-        "  local o = self:snapmap_order()\n"
+        "  local _, o = self:snapmap_order()\n"
         "  if o then print('order ' .. o.kind .. ' ' .. tostring(o.target == ent(2))) else print('no order') end\n"
         "end)\n"));
     tick();
@@ -2952,7 +2955,7 @@ static void test_stationary_enemy_native_path(void)
         " spawn=function() end, remove=function() end, projectile=function() end,\n"
         " damage=function() end, death=function() print('died') end,\n"
         " pain=function(e) e:stop(); print('felt pain') end, frame=function() print('frame') end,\n"
-        " think=function(e) n=n+1; print('think '..n); local o=e:snapmap_order(); if o then print(o.kind) end end\n"
+        " think=function(e) n=n+1; print('think '..n); local _, o = e:snapmap_order(); if o then print(o.kind) end end\n"
         "})\n";
     sh_script_handle actor;
     const char *log;
@@ -3346,9 +3349,9 @@ static void test_client_realm_ai_presentation(void)
     g_events[0] = 0;
     CHECK(start(
         "api = 1\n"
-        "assert(destructible('breakable/tyrant/chest', { pieces = { { preset = 1 } } }) == true)\n"
+        "assert(ai.destructible('breakable/tyrant/chest', { pieces = { { preset = 1 } } }) == true)\n"
         "require('enemy').bind('ai/brute', {\n"
-        "  bind = function(def) assert(destructible(def, { pieces = { { preset = 1 } } }) == true) end,\n"
+        "  bind = function(def) assert(ai.destructible(def, { pieces = { { preset = 1 } } }) == true) end,\n"
         "  spawn = function() error('server spawn must not fire on client') end,\n"
         "  think = function() error('server think must not fire on client') end,\n"
         "})\n"
@@ -3373,11 +3376,16 @@ int main(int argc, char **argv)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ai_anim", t_ai_anim);
-    CHECK(sh_script_ai_register() == 76);
+    CHECK(sh_script_ai_register() == 77);
     sh_script_ai_set_engine(&g_fake);
     sh_script_api_set_engine(&g_common);
     sh_script_api_register();
     sh_script_handles_set_resolver(fake_resolve);
+
+    CHECK(start("api = 1\nprint(ai.manager()==nil)\n"));
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "true"));
+    sh_script_map_end();
 
     test_catalogue(argc > 1 ? argv[1] : "fixtures\\scripts\\event_registry_13954591.txt");
     test_args();

@@ -2849,6 +2849,9 @@ int sh_script_ai_install(const uint8_t *module_base)
     const uint8_t *site;
     int i;
     sh_script_ai_register();
+    sh_ai_nav_register();
+    sh_ai_perception_register(module_base);
+    sh_ai_bot_register(module_base);
     if (!module_base) return 0;
     g_base = (uint8_t *)module_base;
     for (i = 0; i <= SH_AI_SIG_PATH_SITE; i++) {

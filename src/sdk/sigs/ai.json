@@ -617,6 +617,82 @@
       ],
       "rva_vk": "0x1961CF0",
       "rva_gl": "0x1956670"
+    },
+    {
+      "name": "AiEnemy",
+      "doc": "GiveAwarenessOfEntity",
+      "pattern": "48 89 6C 24 20 56 41 56 41 57 48 83 EC 60 45 0F B6 F9",
+      "rva_vk": "0x42C970",
+      "rva_gl": "0x42BC10"
+    },
+    {
+      "name": "AiAlert",
+      "doc": "Set alert cycle",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 8B 81 58 19 02 00",
+      "rva_vk": "0x3DD2C0",
+      "rva_gl": "0x3DC7F0"
+    },
+    {
+      "name": "AiStimulus",
+      "doc": "ReceiveAIEvent",
+      "pattern": "40 55 41 56 48 83 EC 48 48 8B EA 4C 8B F1 BA 04 00 00 00",
+      "rva_vk": "0x42D1E0",
+      "rva_gl": "0x42C480"
+    },
+    {
+      "name": "AiTransition",
+      "doc": "idAIFSM enter state",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 70 0F B6 84 24 A0 00 00 00",
+      "rva_vk": "0x5F8D80",
+      "rva_gl": "0x5F7FB0"
+    },
+    {
+      "name": "AiEventCreate",
+      "doc": "Allocate and initialise an AI event",
+      "pattern": "40 55 56 41 54 48 83 EC 30 45 8B E1 49 8B E8 48 8B F2",
+      "rva_vk": "0x4D7F80",
+      "rva_gl": "0x4D6C20"
+    },
+    {
+      "name": "AiEventById",
+      "doc": "Resolve a live AI event handle",
+      "pattern": "4C 63 12 4C 8B C1 48 63 41 34 48 63 51 38 48 23 D0",
+      "rva_vk": "0x4D8430",
+      "rva_gl": "0x4D70D0"
+    },
+    {
+      "name": "AiEventRemove",
+      "doc": "Remove an AI event",
+      "pattern": [
+        "48 89 5C 24 18 57 48 83 EC 20 8B 59 08 48 8B F9 83 EB 01 0F 88 DD 00 00",
+        "00"
+      ],
+      "rva_vk": "0x4D8C00",
+      "rva_gl": "0x4D78A0"
+    },
+    {
+      "name": "BotAdd",
+      "doc": "Add bot command",
+      "pattern": "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 38 FA FF FF",
+      "rva_vk": "0x67F9D0",
+      "rva_gl": "0x67EC70"
+    },
+    {
+      "name": "BotRemove",
+      "doc": "Remove bot command",
+      "pattern": [
+        "40 53 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 10 02 00",
+        "00 83 F8 0A"
+      ],
+      "rva_vk": "0x680020",
+      "rva_gl": "0x67F2C0"
+    },
+    {
+      "name": "AiBotPlayer",
+      "doc": "Resolve a player by client number",
+      "pattern": "48 8B C1 83 FA 0B 77 10 48 63 CA 48 8B 8C C8 F8 53 04 00",
+      "rva_vk": "0x393720",
+      "rva_gl": "0x392F60"
     }
   ]
 }

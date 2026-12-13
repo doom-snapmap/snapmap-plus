@@ -1,5 +1,4 @@
 {
-  "source": "api/anim/script_api_anim_body.c",
   "doc": "An entity's sync partners, open wounds and ragdoll constraints and gravity.",
   "api": [
     {
@@ -10,7 +9,8 @@
         { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["anim.idGoreComponent.wounds"],
+      "covers": ["ai.capability.death_and_damage", "anim.idGoreComponent.wounds"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:wounds_open()", "expect": "type(r)==\"table\" or (r==nil and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Lists the gore nodes where a demon has an open or pending wound."
     }
   ]

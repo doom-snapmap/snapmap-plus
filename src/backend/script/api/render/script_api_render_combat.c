@@ -145,14 +145,7 @@ typedef struct rec_map {
 } rec_map;
 
 typedef struct launch_val { int mod; sh_script_handle owner; int has_gravity; float gravity; } launch_val;
-typedef struct twitch_row { const char *decl; float limit, scale; } twitch_row;
-typedef struct twitch_profile {
-    void *owner;
-    float *weight;
-    float base;
-    size_t count;
-    twitch_row rows[];
-} twitch_profile;
+#include "../ai/script_api_ai_combat.h"
 typedef struct hit_val { sh_script_handle attacker; char *decl; twitch_profile *twitch; int ragdoll_armed; } hit_val;
 
 static SRWLOCK g_rec_lock = SRWLOCK_INIT;
@@ -1673,64 +1666,11 @@ static int ribbon_call(lua_State *L, int beam, int strip)
 static int l_draw_ribbon(lua_State *L) { return ribbon_call(L, 0, 0); }
 static int l_draw_ribbon_strip(lua_State *L) { return ribbon_call(L, 0, 1); }
 
-/* Install an owned demon's damage bands and named overrides once at spawn. */
-static int l_twitch_response(lua_State *L)
+static int store_ai_twitch(sh_script_handle h, twitch_profile *p, float *weight)
 {
-    sh_script_handle h = 0;
-    void *ai = sh_script_api_entity(L, 1, "twitch_response", &h);
-    size_t n, i, names = 0, bytes;
-    float last = -1, *weight;
-    twitch_row *rows;
-    twitch_profile *p = NULL;
     hit_val *v;
-    char *name;
-    if (ai && sh_script_api_kind(ai) != SH_SCRIPT_KIND_AI)
-        return sh_script_refuse(L, "twitch_response needs a demon");
-    luaL_checktype(L, 2, LUA_TTABLE);
-    n = lua_rawlen(L, 2);
-    if (n > (SIZE_MAX - sizeof *p) / sizeof *rows) return luaL_error(L, "twitch response is too large");
-    rows = (twitch_row *)lua_newuserdatauv(L, n * sizeof *rows, 0);
-    for (i = 0; i < n; i++) {
-        size_t len;
-        lua_rawgeti(L, 2, (lua_Integer)i + 1);
-        luaL_checktype(L, -1, LUA_TTABLE);
-        lua_rawgeti(L, -1, 1);
-        rows[i].decl = NULL;
-        if (lua_type(L, -1) == LUA_TSTRING) {
-            rows[i].decl = lua_tolstring(L, -1, &len);
-            if (!len || strlen(rows[i].decl) != len || names > SIZE_MAX - len - 1)
-                return sh_script_refuse(L, "twitch_response needs a damage name");
-            names += len + 1;
-        } else {
-            rows[i].limit = (float)sh_script_api_check_number(L, -1, "twitch_response", "the upper damage limit");
-            if (rows[i].limit < 0 || rows[i].limit <= last)
-                return sh_script_refuse(L, "twitch_response damage limits must increase from zero or above");
-            last = rows[i].limit;
-        }
-        lua_pop(L, 1);
-        lua_rawgeti(L, -1, 2);
-        rows[i].scale = (float)sh_script_api_check_number(L, -1, "twitch_response", "the animation weight multiplier");
-        if (rows[i].scale < 0) return sh_script_refuse(L, "twitch_response needs a nonnegative weight multiplier");
-        lua_pop(L, 2);
-    }
-    if (!ai || !CE(twitch_weight) || !(weight = g_ce.twitch_weight(ai))) return bool1(L, 0);
-    if (n) {
-        bytes = sizeof *p + n * sizeof *rows;
-        if (names > SIZE_MAX - bytes || !(p = (twitch_profile *)malloc(bytes + names))) return luaL_error(L, "out of memory");
-        p->owner = ai;
-        p->weight = weight;
-        p->count = n;
-        memcpy(p->rows, rows, n * sizeof *rows);
-        name = (char *)(p->rows + n);
-        for (i = 0; i < n; i++) if (rows[i].decl) {
-            size_t len = strlen(rows[i].decl) + 1;
-            p->rows[i].decl = name;
-            memcpy(name, rows[i].decl, len);
-            name += len;
-        }
-    }
     AcquireSRWLockExclusive(&g_rec_lock);
-    v = (hit_val *)(n ? rec_put(&g_hits, h) : rec_get(&g_hits, h));
+    v = (hit_val *)(p ? rec_put(&g_hits, h) : rec_get(&g_hits, h));
     if (v) {
         if (v->twitch) *weight = v->twitch->base;
         if (p) p->base = *weight;
@@ -1738,20 +1678,7 @@ static int l_twitch_response(lua_State *L)
         v->twitch = p;
     }
     ReleaseSRWLockExclusive(&g_rec_lock);
-    if (!v && n) { free(p); return luaL_error(L, "out of memory"); }
-    return bool1(L, 1);
-}
-
-/* e:pain() -> the pain reaction playing, or nil */
-static int l_pain(lua_State *L)
-{
-    void *ent = sh_script_api_entity(L, 1, "pain", NULL);
-    int r;
-    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_AI || !CE(pain_reaction)) return nil1(L);
-    r = g_ce.pain_reaction(ent);
-    if (r <= SH_COMBAT_PAIN_NONE || !sh_script_combat_pain_name(r)) return nil1(L);
-    lua_pushstring(L, sh_script_combat_pain_name(r));
-    return 1;
+    return v != NULL;
 }
 
 /* start_fx(entity, condition) / entity:start_fx(condition) -> boolean
@@ -2486,7 +2413,10 @@ static int l_incoming(lua_State *L)
 extern void sh_script_entity_damage_register(void);
 #include "script_api_audio_combat.gen.h"
 #include "script_api_anim_combat.gen.h"
-#include "script_api_ai_combat.gen.h"
+#ifdef SH_SCRIPT_PURE
+#define SH_AI_EMBED_COMBAT
+#include "../ai/script_api_ai_combat.c"
+#endif
 
 void sh_script_combat_register(void)
 {
@@ -2499,7 +2429,7 @@ void sh_script_combat_register(void)
     sh_script_entity_damage_register();
     sh_script_api_add_rows(k_api_audio_combat, K_API_AUDIO_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_anim_combat, K_API_ANIM_COMBAT_COUNT);
-    sh_script_api_add_rows(k_api_ai_combat, K_API_AI_COMBAT_COUNT);
+    sh_ai_combat_register(&g_ce, store_ai_twitch);
 }
 
 #ifndef SH_SCRIPT_PURE /* the engine side */

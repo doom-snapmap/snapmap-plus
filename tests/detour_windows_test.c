@@ -52,6 +52,25 @@ static void check_image(const char *path)
     label = identity->vulkan ? "vk" : "gl";
     printf("image %s: %s\n", path, identity->label);
 
+    /* Generated script detours live in the module site table. Check the
+     * entry windows (src/sdk/hooks/ai.json) against both mapped images. */
+    {
+        static const struct { sh_sig_id sig; size_t stolen; } sites[] = {
+            { SH_SIG_AiEnemy, 14 }, { SH_SIG_AiAlert, 16 },
+            { SH_SIG_AiStimulus, 14 }, { SH_SIG_AiTransition, 18 }
+        };
+        for (size_t i = 0; i < sizeof sites / sizeof sites[0]; ++i) {
+            sig_result r;
+            if (sh_sig_resolve_id(base, sites[i].sig, &r) != SIG_OK || (size_t)r.rva + 48 > image_size) {
+                printf("FAIL %s | script AI | %s could not be resolved\n", label, sh_sig_name(sites[i].sig));
+                g_fail = 1;
+                continue;
+            }
+            audit_window(base + r.rva, sites[i].stolen, SH_SIG_REPLAYS, 0, &v);
+            report(label, "script AI", r.name, r.rva, sites[i].stolen, &v);
+        }
+    }
+
     /* nav_preview.c: mov rdx,[rip+disp] names a data slot whose function pointer is set at run time, so the audit
      * is of the two heads nav_preview accepts. */
     audit_window(SH_NAV_POST_VK_HEAD, sizeof SH_NAV_POST_VK_HEAD, SH_SIG_REPLAYS, 0, &v);

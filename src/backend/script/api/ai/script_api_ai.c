@@ -374,7 +374,9 @@ static move_flags check_flags(lua_State *L, int idx, const char *call)
     lua_pushnil(L);
     while (lua_next(L, idx)) {
         const char *k = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
-        if (!k || (strcmp(k, "run") && strcmp(k, "strafe") && strcmp(k, "aim_while_moving")))
+        if (!k || (strcmp(k, "run") && strcmp(k, "strafe") && strcmp(k, "aim_while_moving") &&
+                   (strcmp(call, "move_to_entity") || strcmp(k, "replan")) &&
+                   (strcmp(call, "pursue") || (strcmp(k, "radius") && strcmp(k, "stop_at_target")))))
             sh_script_refuse(L, "\"%s\" knows the options run, strafe and aim_while_moving, not \"%s\"", call,
                              k ? k : "?");
         lua_pop(L, 1);
@@ -527,7 +529,7 @@ static int l_move_to(lua_State *L)
 static int l_move_to_entity(lua_State *L)
 {
     sh_script_handle h = 0;
-    float to[3], tol;
+    float to[3], tol, replan;
     move_flags f;
     void *ai, *target;
     ai_rec *r;
@@ -535,20 +537,27 @@ static int l_move_to_entity(lua_State *L)
     sh_script_check_entity(L, 2, "move_to_entity");
     tol = opt_tolerance(L, 3, "move_to_entity");
     f = check_flags(L, 4, "move_to_entity");
+    replan = lua_istable(L, 4) ? opt_num_field(L, 4, "replan", AI_FOLLOW_MIN, "move_to_entity", 0, AI_ANY) : AI_FOLLOW_MIN;
     ai = self_ai(L, "move_to_entity", &h);
     if (!ai) { lua_pushboolean(L, 0); return 1; }
     target = other_entity(L, 2, "move_to_entity");
     if (!target || !g_engine->origin(target, to) || !(r = park(ai, h))) { lua_pushboolean(L, 0); return 1; }
     if (r->has_dest && r->move.state == SH_AI_MOVE_RUNNING) {
         dx = to[0] - r->dest[0]; dy = to[1] - r->dest[1]; dz = to[2] - r->dest[2];
-        gap = tol > AI_FOLLOW_MIN ? tol : AI_FOLLOW_MIN;
+        gap = tol > replan ? tol : replan;
         if (dx * dx + dy * dy + dz * dz < gap * gap) { lua_pushboolean(L, 1); return 1; }
     }
     lua_pushboolean(L, issue_move(ai, r, arg_v(to), tol, f, SH_AI_ARRIVAL_STOP));
     return 1;
 }
 
-/* ai:pursue(entity, [radius], [flags], [stop_at_target]) follows the engine's moving entity goal. */
+static int action(lua_State *L, int ok)
+{
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+/* ai:pursue(entity, [opts]) follows the engine's moving entity goal. */
 static int l_pursue(lua_State *L)
 {
     sh_script_handle h = 0;
@@ -557,15 +566,17 @@ static int l_pursue(lua_State *L)
     float tol;
     move_flags flags;
     sh_script_check_entity(L, 2, "pursue");
-    tol = opt_tolerance(L, 3, "pursue");
-    flags = check_flags(L, 4, "pursue");
-    if (!lua_isnoneornil(L, 5) && lua_type(L, 5) != LUA_TBOOLEAN)
+    if (lua_isnoneornil(L, 3)) { lua_settop(L, 2); lua_newtable(L); }
+    flags = check_flags(L, 3, "pursue");
+    tol = opt_num_field(L, 3, "radius", 0, "pursue", 0, 4096);
+    lua_getfield(L, 3, "stop_at_target");
+    if (!lua_isnil(L, -1) && !lua_isboolean(L, -1))
         sh_script_refuse(L, "\"pursue\" needs true or false for stop_at_target");
     ai = self_ai(L, "pursue", &h);
     target = other_entity(L, 2, "pursue");
     if (!ai || !target || !(r = park(ai, h))) { lua_pushboolean(L, 0); return 1; }
     lua_pushboolean(L, issue_move(ai, r, arg_e(target), tol, flags,
-                                 lua_toboolean(L, 5) ? SH_AI_ARRIVAL_STOP : SH_AI_ARRIVAL_CONTINUE));
+                                 lua_toboolean(L, -1) ? SH_AI_ARRIVAL_STOP : SH_AI_ARRIVAL_CONTINUE));
     return 1;
 }
 
@@ -576,14 +587,15 @@ static int l_stop(lua_State *L)
     void *ai = self_ai(L, "stop", &h);
     ai_rec *r;
     sh_ai_arg a[2];
-    if (!ai || !(r = park(ai, h))) return 0;
+    if (!ai || !(r = park(ai, h))) return action(L, 0);
     a[0] = arg_i(0); a[1] = arg_i(SH_AI_IDLETURN_COMBAT);
     if (run(ai, SH_AI_EV_IDLE, a, 2, NULL)) {
         end_pursuit(ai, r);
         r->move.state = SH_AI_MOVE_NONE;
         r->has_dest = 0;
+        return action(L, 1);
     }
-    return 0;
+    return action(L, 0);
 }
 
 /* ai:move_done() -> done, failed */
@@ -648,29 +660,30 @@ static int l_face(lua_State *L)
     else sh_script_check_entity(L, 2, "face");
     travel = face_travel(L, 3);
     ai = self_ai(L, "face", &h);
-    if (!ai) return 0;
-    if (is_ent && !(ent = other_entity(L, 2, "face"))) return 0;
-    if (ent && !focus_entity_ok(ai, ent)) { focus_refused(L, rec_of(h), ai, ent, "face"); return 0; }
+    if (!ai) return action(L, 0);
+    if (is_ent && !(ent = other_entity(L, 2, "face"))) return action(L, 0);
+    if (ent && !focus_entity_ok(ai, ent)) { focus_refused(L, rec_of(h), ai, ent, "face"); return action(L, 0); }
     if (ent && travel > 0) {
-        if (!g_engine->origin(ent, p)) return 0;
+        if (!g_engine->origin(ent, p)) return action(L, 0);
         ent = NULL;
     }
-    if (!(r = park(ai, h))) return 0;
+    if (!(r = park(ai, h))) return action(L, 0);
     if (ent) {
         sh_ai_arg a[4];
         a[0] = arg_e(ent); a[1] = arg_b(0); a[2] = arg_b(1); a[3] = arg_i(SH_AI_AIMPOINT_CENTER);
         if (run(ai, SH_AI_EV_SET_FOCUS, a, 4, NULL)) {
             r->facing = 1;
             r->face_ent = g_engine->handle_of(ent);
+            return action(L, 1);
         }
     } else {
         float at[3], dir[3];
         double len;
         sh_ai_arg a[5];
-        if (!g_engine->origin(ai, at)) return 0;
+        if (!g_engine->origin(ai, at)) return action(L, 0);
         dir[0] = p[0] - at[0]; dir[1] = p[1] - at[1]; dir[2] = 0;
         len = sqrt((double)dir[0] * dir[0] + (double)dir[1] * dir[1]);
-        if (len < 1e-3) return 0;
+        if (len < 1e-3) return action(L, 0);
         dir[0] = (float)(dir[0] / len); dir[1] = (float)(dir[1] / len);
         a[0] = arg_v(at); a[1] = arg_i(SH_AI_ARRIVAL_STOP); a[2] = arg_f(travel > 0.1 ? (float)travel : 0.1f);
         a[3] = arg_b(1); a[4] = arg_v(dir);
@@ -682,9 +695,10 @@ static int l_face(lua_State *L)
             r->tolerance = 0;
             r->facing = 2;
             memcpy(r->face_pos, p, sizeof p);
+            return action(L, 1);
         }
     }
-    return 0;
+    return action(L, 0);
 }
 
 /* ai:turn_done() -> the demon faces its last face() target within AI_TURN_DONE_DEG degrees (true when no face
@@ -693,6 +707,11 @@ static int l_turn_done(lua_State *L)
 {
     sh_script_handle h = 0;
     void *ai = self_ai(L, "turn_done", &h);
+    float degrees = AI_TURN_DONE_DEG;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        degrees = opt_num_field(L, 2, "degrees", degrees, "turn_done", 0, 180);
+    }
     ai_rec *r;
     float at[3], to[3], yaw;
     if (!ai || !(r = rec_of(h))) { lua_pushnil(L); return 1; }
@@ -704,7 +723,7 @@ static int l_turn_done(lua_State *L)
         memcpy(to, r->face_pos, sizeof to);
     }
     if (!g_engine->origin(ai, at) || !g_engine->yaw(ai, &yaw)) { lua_pushnil(L); return 1; }
-    lua_pushboolean(L, fabsf(sh_ai_angle_to(at, yaw, to)) <= AI_TURN_DONE_DEG);
+    lua_pushboolean(L, fabsf(sh_ai_angle_to(at, yaw, to)) <= degrees);
     return 1;
 }
 
@@ -716,18 +735,17 @@ static int l_aim_at(lua_State *L)
     void *ai, *ent = NULL;
     if (!lua_isnoneornil(L, 2)) sh_script_check_entity(L, 2, "aim_at");
     ai = self_ai(L, "aim_at", &h);
-    if (!ai) return 0;
-    if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "aim_at"))) return 0;
-    if (!(r = park(ai, h))) return 0;
-    if (ent && !focus_entity_ok(ai, ent)) { focus_refused(L, r, ai, ent, "aim_at"); ent = NULL; }
+    if (!ai) return action(L, 0);
+    if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "aim_at"))) return action(L, 0);
+    if (!(r = park(ai, h))) return action(L, 0);
+    if (ent && !focus_entity_ok(ai, ent)) { focus_refused(L, r, ai, ent, "aim_at"); (void)run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL); return action(L, 0); }
     if (ent) {   /* the focus guard: focus_entity_ok */
         sh_ai_arg a[4];
         a[0] = arg_e(ent); a[1] = arg_b(1); a[2] = arg_b(1); a[3] = arg_i(SH_AI_AIMPOINT_CENTER);
-        run(ai, SH_AI_EV_SET_FOCUS, a, 4, NULL);
+        return action(L, run(ai, SH_AI_EV_SET_FOCUS, a, 4, NULL));
     } else {
-        run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL);
+        return action(L, run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL));
     }
-    return 0;
 }
 
 /* ai:set_enemy([e]): e, or with no argument the closest player. */
@@ -736,19 +754,31 @@ static int l_set_enemy(lua_State *L)
     sh_script_handle h = 0;
     void *ai, *ent = NULL;
     sh_ai_arg a[2];
+    int lock = 1, player = SH_AI_PLAYER_CLOSEST;
     if (!lua_isnoneornil(L, 2)) sh_script_check_entity(L, 2, "set_enemy");
-    ai = self_ai(L, "set_enemy", &h);
-    if (!ai) return 0;
-    if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "set_enemy"))) return 0;
-    if (!park(ai, h)) return 0;
-    if (ent) {
-        a[0] = arg_e(ent); a[1] = arg_b(1);
-        run(ai, SH_AI_EV_SET_ENEMY, a, 2, NULL);
-    } else {
-        a[0] = arg_i(SH_AI_PLAYER_CLOSEST);
-        run(ai, SH_AI_EV_SET_PLAYER_ENEMY, a, 1, NULL);
+    if (!lua_isnoneornil(L, 3)) {
+        lua_Integer policy;
+        luaL_checktype(L, 3, LUA_TTABLE);
+        lua_getfield(L, 3, "lock");
+        if (!lua_isnil(L, -1)) { luaL_checktype(L, -1, LUA_TBOOLEAN); lock = lua_toboolean(L, -1); }
+        lua_pop(L, 1);
+        lua_getfield(L, 3, "player");
+        policy = luaL_optinteger(L, -1, player);
+        if (policy < 0 || policy > 3) return sh_script_refuse(L, "set_enemy needs a player selection from 0 to 3");
+        player = (int)policy;
+        lua_pop(L, 1);
     }
-    return 0;
+    ai = self_ai(L, "set_enemy", &h);
+    if (!ai) return action(L, 0);
+    if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "set_enemy"))) return action(L, 0);
+    if (!park(ai, h)) return action(L, 0);
+    if (ent) {
+        a[0] = arg_e(ent); a[1] = arg_b(lock);
+        return action(L, run(ai, SH_AI_EV_SET_ENEMY, a, 2, NULL));
+    } else {
+        a[0] = arg_i(player);
+        return action(L, run(ai, SH_AI_EV_SET_PLAYER_ENEMY, a, 1, NULL));
+    }
 }
 
 /* ai:enemy() -> entity or nil */
@@ -765,7 +795,7 @@ static int l_enemy(lua_State *L)
 /* The world-trace half of can_see and find_position: from `from` (or the
  * demon's eye) to AI_SIGHT_RAISE above the target's origin. 1 clear, 0
  * blocked, -1 the engine cannot say. */
-static int sight_to(void *ai, const float *from, void *target, const float target_at[3])
+static int sight_to(void *ai, const float *from, void *target, const float target_at[3], float raise)
 {
     float eye[3], to[3];
     if (!g_engine->sight) return -1;
@@ -773,7 +803,7 @@ static int sight_to(void *ai, const float *from, void *target, const float targe
         if (!g_engine->eye || !g_engine->eye(ai, eye)) return -1;
         from = eye;
     }
-    to[0] = target_at[0]; to[1] = target_at[1]; to[2] = target_at[2] + AI_SIGHT_RAISE;
+    to[0] = target_at[0]; to[1] = target_at[1]; to[2] = target_at[2] + raise;
     return g_engine->sight(ai, from, to, target);
 }
 
@@ -784,6 +814,11 @@ static int l_can_see(lua_State *L)
     double v = 0;
     float at[3];
     int s;
+    float raise = AI_SIGHT_RAISE;
+    if (!lua_isnoneornil(L, 3)) {
+        luaL_checktype(L, 3, LUA_TTABLE);
+        raise = opt_num_field(L, 3, "raise", raise, "can_see", -AI_ANY, AI_ANY);
+    }
     sh_script_check_entity(L, 2, "can_see");
     ai = self_ai(L, "can_see", NULL);
     if (!ai) { lua_pushnil(L); return 1; }
@@ -794,7 +829,7 @@ static int l_can_see(lua_State *L)
         if (!run(ai, SH_AI_EV_IS_ENTITY_VISIBLE, &a, 1, &v)) { lua_pushnil(L); return 1; }
     }
     if (v == 0) { lua_pushboolean(L, 0); return 1; }
-    s = sight_to(ai, NULL, e, at);
+    s = sight_to(ai, NULL, e, at, raise);
     if (s < 0) { lua_pushnil(L); return 1; }
     lua_pushboolean(L, s == 1);
     return 1;
@@ -964,12 +999,13 @@ static int l_find_position(lua_State *L)
 {
     sh_script_handle h = 0;
     float center[3], at[3], (*ring)[3], best[3];
-    float mn, mx, ideal, weight, max_path, best_score = 0, head = 64.0f;
+    float mn, mx, ideal, weight, max_path, best_score = 0, head = 64.0f, raise;
     int count, i, have = 0, searching = 0, has_target, visible;
     void *ai, *target = NULL;
     if (!lua_isnoneornil(L, 2) && lua_type(L, 2) != LUA_TTABLE)
         sh_script_refuse(L, "\"find_position\" takes a table of settings, as { ideal = 400 }, got %s", luaL_typename(L, 2));
     if (lua_isnoneornil(L, 2)) { lua_settop(L, 1); lua_newtable(L); }
+    raise = opt_num_field(L, 2, "raise", AI_SIGHT_RAISE, "find_position", -AI_ANY, AI_ANY);
     mn = opt_num_field(L, 2, "min", 0, "find_position", 0, AI_ANY);
     mx = opt_num_field(L, 2, "max", 2048, "find_position", 0, AI_ANY);
     if (mx < mn) sh_script_refuse(L, "\"find_position\": max must not be less than min");
@@ -998,6 +1034,7 @@ static int l_find_position(lua_State *L)
         float eye[3];
         if (g_engine->eye && g_engine->eye(ai, eye) && eye[2] > at[2]) head = eye[2] - at[2];
     }
+    head = opt_num_field(L, 2, "eye_height", head, "find_position", 0, AI_ANY);
     /* the candidates, as many as asked, in memory the collector frees */
     ring = (float (*)[3])lua_newuserdatauv(L, (size_t)count * sizeof *ring, 0);
     sh_ai_ring(center, at, ideal, count, ring);
@@ -1007,7 +1044,7 @@ static int l_find_position(lua_State *L)
         if (visible) {
             float from[3];
             from[0] = ring[i][0]; from[1] = ring[i][1]; from[2] = ring[i][2] + head;
-            if (sight_to(ai, from, target, center) != 1) continue;   /* no line of sight from there */
+            if (sight_to(ai, from, target, center, raise) != 1) continue;   /* no line of sight from there */
         }
         st = path_of(ai, h, ring[i], 1 + i, &len);
         if (st == 1) { searching = 1; continue; }
@@ -1063,14 +1100,13 @@ static int l_trigger(lua_State *L)
     on = lua_toboolean(L, 2);
     hand = check_hand(L, 3, "trigger");
     ai = self_ai(L, "trigger", &h);
-    if (!ai) return 0;
+    if (!ai) return action(L, 0);
     if (!(hand = hand_of(ai, hand)))
         return sh_script_refuse(L, "\"trigger\": this demon's weapon hand (weaponSlot in its aibehavior decl) is "
                                 "not a hand; name the hand, \"left\" or \"right\"");
-    if (!park(ai, h)) return 0;
-    if (hand == SH_AI_HAND_LEFT) run(ai, on ? SH_AI_EV_PULL_TRIGGER_LEFT : SH_AI_EV_RELEASE_TRIGGER_LEFT, NULL, 0, NULL);
-    else run(ai, on ? SH_AI_EV_PULL_TRIGGER : SH_AI_EV_RELEASE_TRIGGER, NULL, 0, NULL);
-    return 0;
+    if (!park(ai, h)) return action(L, 0);
+    if (hand == SH_AI_HAND_LEFT) return action(L, run(ai, on ? SH_AI_EV_PULL_TRIGGER_LEFT : SH_AI_EV_RELEASE_TRIGGER_LEFT, NULL, 0, NULL));
+    else return action(L, run(ai, on ? SH_AI_EV_PULL_TRIGGER : SH_AI_EV_RELEASE_TRIGGER, NULL, 0, NULL));
 }
 
 /* ai:trigger_pulled([hand]) -> the trigger of the weapon in `hand` is held
@@ -1124,7 +1160,7 @@ static int l_equip(lua_State *L)
                          "its inventory index), got %s", lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
     }
     ai = self_ai(L, "equip", &h);
-    if (!ai) { lua_pushnil(L); return 1; }
+    if (!ai) return action(L, 0);
     if (g_engine->item) {
         if (want) {
             luaL_Buffer have;
@@ -1138,7 +1174,7 @@ static int l_equip(lua_State *L)
             }
             if (idx < 0) {
                 luaL_pushresult(&have);
-                if (r < 0) { lua_pushnil(L); return 1; }
+                if (r < 0) return action(L, 0);
                 return sh_script_refuse(L, "\"equip\": this demon carries no \"%s\" (it carries: %s)", want,
                                         n ? lua_tostring(L, -1) : "nothing");
             }
@@ -1149,9 +1185,9 @@ static int l_equip(lua_State *L)
         return sh_script_refuse(L, "\"equip\" by name is not available in this session (Snapmap+ could not find the "
                                 "game's inventory function; see the backend log); give the inventory index");
     }
-    if (!park(ai, h)) { lua_pushnil(L); return 1; }
+    if (!park(ai, h)) return action(L, 0);
     a = arg_i((int)idx);
-    run(ai, SH_AI_EV_EQUIP_ITEM, &a, 1, NULL);
+    if (!run(ai, SH_AI_EV_EQUIP_ITEM, &a, 1, NULL)) return action(L, 0);
     /* The fire control fires nothing unless the weapon hand holds a weapon. */
     weapon_hand = g_engine->weapon_hand ? g_engine->weapon_hand(ai) : -1;
     if (hand_name(hand) && weapon_hand >= 0 && weapon_hand != hand && (rec = rec_of(h)) != NULL &&
@@ -1167,8 +1203,9 @@ static int l_equip(lua_State *L)
                     hand == SH_AI_HAND_LEFT ? "EQUIP_LEFT_HAND" : "EQUIP_RIGHT_HAND");
         shs_log(shs_mod_of(L), line);
     }
+    lua_pushboolean(L, 1);
     if (hand_name(hand)) lua_pushstring(L, hand_name(hand)); else lua_pushnil(L);
-    return 1;
+    return 2;
 }
 
 static const char *check_tag(lua_State *L, int idx, const char *call, const char *what)
@@ -1195,10 +1232,9 @@ static int l_laser(lua_State *L)
     luaL_checkany(L, 3);
     on = lua_toboolean(L, 3);
     ai = self_ai(L, "laser", &h);
-    if (!ai || !park(ai, h)) return 0;
+    if (!ai || !park(ai, h)) return action(L, 0);
     a[0] = arg_b(on); a[1] = arg_s('s', tag);
-    run(ai, SH_AI_EV_SET_LASER_STATE, a, 2, NULL);
-    return 0;
+    return action(L, run(ai, SH_AI_EV_SET_LASER_STATE, a, 2, NULL));
 }
 
 /* ai:laser_state(tag, on): the frame-command form of the same request
@@ -1213,10 +1249,9 @@ static int l_laser_state(lua_State *L)
     luaL_checkany(L, 3);
     on = lua_toboolean(L, 3);
     ai = self_ai(L, "laser_state", &h);
-    if (!ai || !park(ai, h)) return 0;
+    if (!ai || !park(ai, h)) return action(L, 0);
     a[0] = arg_anim(); a[1] = arg_b(on); a[2] = arg_s('s', tag);
-    run(ai, SH_AI_EV_AE_SET_LASER_STATE, a, 3, NULL);
-    return 0;
+    return action(L, run(ai, SH_AI_EV_AE_SET_LASER_STATE, a, 3, NULL));
 }
 
 /* ai:laser_sweep(name) starts the named sweep of the demon's laser targeter decl. */
@@ -1226,10 +1261,9 @@ static int l_laser_sweep(lua_State *L)
     const char *name = check_tag(L, 2, "laser_sweep", "a sweep name");
     void *ai = self_ai(L, "laser_sweep", &h);
     sh_ai_arg a[2];
-    if (!ai || !park(ai, h)) return 0;
+    if (!ai || !park(ai, h)) return action(L, 0);
     a[0] = arg_anim(); a[1] = arg_s('s', name);
-    run(ai, SH_AI_EV_START_LASER_SWEEP, a, 2, NULL);
-    return 0;
+    return action(L, run(ai, SH_AI_EV_START_LASER_SWEEP, a, 2, NULL));
 }
 
 /* ai:focus_tag(tag) aims from the named tag; ai:focus_tag(nil) goes back to the default. */
@@ -1241,17 +1275,16 @@ static int l_focus_tag(lua_State *L)
     const sh_script_engine *ce = sh_script_api_engine();
     sh_ai_arg a[3];
     float pos[3];
-    if (!ai) return 0;
+    if (!ai) return action(L, 0);
     /* The engine focuses on md6Def tags only; a joint name or a misspelling
      * would leave the demon aiming nowhere with a console warning. */
     if (tag && ce && ce->tag && ce->tag(ai, tag, pos, NULL) == 0)
         return sh_script_refuse(L, "\"focus_tag\": \"%s\" is not a tag of this demon's md6Def (the game aims only at "
                                 "tags, not joints)", tag);
-    if (!park(ai, h)) return 0;
+    if (!park(ai, h)) return action(L, 0);
     a[0] = arg_anim(); a[1] = arg_i(SH_AI_FOCI_AIM);
-    if (tag) { a[2] = arg_s('s', tag); run(ai, SH_AI_EV_SET_FOCUS_TAG, a, 3, NULL); }
-    else run(ai, SH_AI_EV_CLEAR_FOCUS_TAG, a, 2, NULL);
-    return 0;
+    if (tag) { a[2] = arg_s('s', tag); return action(L, run(ai, SH_AI_EV_SET_FOCUS_TAG, a, 3, NULL)); }
+    else return action(L, run(ai, SH_AI_EV_CLEAR_FOCUS_TAG, a, 2, NULL));
 }
 
 static void actor_gone(sh_script_handle h, uint32_t spawn_id)
@@ -1316,8 +1349,7 @@ static int l_recoil(lua_State *L)
     if (a < 0 || a > 1) sh_script_refuse(L, "\"recoil\" needs a weight from 0 (no recoil) to 1 (full), got %g", a);
     NEED_OP(L, set_recoil, "recoil");
     ai = self_ai(L, "recoil", NULL);
-    if (ai) g_engine->set_recoil(ai, (float)a);
-    return 0;
+    return action(L, ai && g_engine->set_recoil(ai, (float)a));
 }
 
 /* ai:weapon_ready([hand]) -> the weapon in `hand` may be fired again (its
@@ -1343,10 +1375,8 @@ static int l_aim_point(lua_State *L)
     if (has) check_vec(L, 2, "aim_point", p);
     NEED_OP(L, aim_point, "aim_point");
     ai = self_ai(L, "aim_point", &h);
-    if (!ai || !park(ai, h)) return 0;
-    if (has) g_engine->aim_point(ai, p);
-    else run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL);
-    return 0;
+    if (!ai || !park(ai, h)) return action(L, 0);
+    return action(L, has ? g_engine->aim_point(ai, p) : run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL));
 }
 
 /* ---- the engine's own fire control, aim focus and idle: the fire control pulls the trigger when the fire mode
@@ -1363,10 +1393,11 @@ static int l_fire_mode(lua_State *L)
     if (lua_isnoneornil(L, 2)) {
         NEED_OP(L, fire_modes, "fire_mode");
         ai = self_ai(L, "fire_mode", NULL);
-        if (!ai || g_engine->fire_modes(ai, &state, &anim) < 0) { lua_pushnil(L); return 1; }
+        if (!ai || g_engine->fire_modes(ai, &state, &anim) < 0) return action(L, 0);
+        lua_pushboolean(L, 1);
         lua_pushstring(L, sh_ai_fire_mode_name(state) ? sh_ai_fire_mode_name(state) : "?");
         lua_pushstring(L, sh_ai_fire_mode_name(anim) ? sh_ai_fire_mode_name(anim) : "?");
-        return 2;
+        return 3;
     }
     if (lua_type(L, 2) == LUA_TSTRING) {
         mode = sh_ai_fire_mode_parse(lua_tostring(L, 2));
@@ -1385,7 +1416,7 @@ static int l_fire_mode(lua_State *L)
                          luaL_typename(L, 2));
     }
     ai = self_ai(L, "fire_mode", &h);
-    if (!ai || !park(ai, h)) { lua_pushnil(L); return 1; }
+    if (!ai || !park(ai, h)) return action(L, 0);
     a = arg_i(mode);
     lua_pushboolean(L, run(ai, SH_AI_EV_SET_FIRE_MODE, &a, 1, NULL));
     return 1;
@@ -1436,11 +1467,10 @@ static int l_release_trigger(lua_State *L)
     void *ai;
     int hand = check_hand(L, 2, "release_trigger");
     ai = self_ai(L, "release_trigger", &h);
-    if (!ai) return 0;
+    if (!ai) return action(L, 0);
     if (!(hand = hand_of(ai, hand))) return refuse_no_hand(L, "release_trigger");
-    if (!park(ai, h)) return 0;
-    run(ai, hand == SH_AI_HAND_LEFT ? SH_AI_EV_RELEASE_TRIGGER_LEFT : SH_AI_EV_RELEASE_TRIGGER, NULL, 0, NULL);
-    return 0;
+    if (!park(ai, h)) return action(L, 0);
+    return action(L, run(ai, hand == SH_AI_HAND_LEFT ? SH_AI_EV_RELEASE_TRIGGER_LEFT : SH_AI_EV_RELEASE_TRIGGER, NULL, 0, NULL));
 }
 
 /* ai:muzzle_on_target([test], [hand]) -> on_target, info. Runs the engine's muzzle test (a ray from the muzzle
@@ -1866,20 +1896,28 @@ static const char *check_node(lua_State *L, int idx, const char *call, const cha
     return s;
 }
 
-/* ai:animation_fits(node, tests, [side], [seed]) -> true, index | false | nil, "searching". Tests the node's
+/* ai:animation_fits(node, [opts]) -> true, index | false | nil, "searching". Tests the node's
  * animations' root motion, turned by the demon's facing, with the TF_* words of `tests` (see k_tests); `side`
  * picks one animation, else all are tried in order or shuffled by `seed` (above 0). */
 static int l_anim_valid(lua_State *L)
 {
     sh_script_handle h = 0;
     const char *node = check_node(L, 2, "animation_fits", "the animWeb node");
-    const char *words = lua_isnoneornil(L, 3) ? "VALIDATE_ANIM_DELTA" : NULL;
+    const char *words;
     char bad[64];
     unsigned tests;
     int side = -1, st, index = -1;
     unsigned seed = 0;
     void *ai;
     ai_rec *r;
+    if (lua_isnoneornil(L, 3)) { lua_settop(L, 2); lua_newtable(L); }
+    luaL_checktype(L, 3, LUA_TTABLE);
+    lua_settop(L, 3);
+    lua_getfield(L, 3, "tests");
+    lua_getfield(L, 3, "side");
+    lua_getfield(L, 3, "seed");
+    lua_remove(L, 3);
+    words = lua_isnil(L, 3) ? "VALIDATE_ANIM_DELTA" : NULL;
     if (!words) {
         if (lua_type(L, 3) != LUA_TSTRING)
             sh_script_refuse(L, "\"animation_fits\" needs its tests as words, as \"TF_BOUNDS TF_NAV_ENDPOINT\", got %s",
@@ -1919,7 +1957,7 @@ typedef struct ai_force_via {
     sh_script_handle handle;
     char *dest;              /* malloc'd node names */
     char *via;
-    uint32_t issued;
+    uint32_t issued, timeout;
     int asked;               /* the destination was asked of the web */
 } ai_force_via;
 /* One per demon with a forced via standing; the list grows. Game thread. */
@@ -1964,7 +2002,7 @@ static void force_via_step(void)
             continue;
         }
         flags = sh_script_api_anim_flags(f->handle, ai, &requested);
-        switch (sh_ai_force_via_next(flags, f->asked, g_engine->frame() - f->issued, AI_FORCE_VIA_FRAMES)) {
+        switch (sh_ai_force_via_next(flags, f->asked, g_engine->frame() - f->issued, f->timeout)) {
         case SH_AI_FORCE_VIA_DONE:
             force_via_drop(i--);
             break;
@@ -2111,11 +2149,21 @@ static int l_anim_force_via(lua_State *L)
     char *d, *v;
     if (sh_script_api_opt_number(L, 4, "force_animation_via", "the blend time in seconds", &blend) && !(blend >= 0))
         sh_script_refuse(L, "\"force_animation_via\" needs a blend time of 0 seconds or more, got %g", blend);
+    uint32_t timeout = AI_FORCE_VIA_FRAMES;
+    if (!lua_isnoneornil(L, 5)) {
+        lua_Integer frames;
+        luaL_checktype(L, 5, LUA_TTABLE);
+        lua_getfield(L, 5, "timeout_frames");
+        frames = luaL_optinteger(L, -1, timeout);
+        if (frames < 1 || frames > UINT32_MAX) return sh_script_refuse(L, "force_animation_via needs a positive frame count");
+        timeout = (uint32_t)frames;
+        lua_pop(L, 1);
+    }
     ai = self_ai(L, "force_animation_via", &h);
-    if (!ai) return 0;
+    if (!ai) return action(L, 0);
     for (i = 0; i < g_nforce; i++) if (g_force_via[i].handle == h) { slot = i; break; }
     sh_script_api_anim_request(h, dest, via);
-    if (!sh_script_ai_anim(ai, h, via, NULL, SH_AI_ORDER_FORCE_VIA, (int)(blend * 1000.0 + 0.5))) return 0;
+    if (!sh_script_ai_anim(ai, h, via, NULL, SH_AI_ORDER_FORCE_VIA, (int)(blend * 1000.0 + 0.5))) return action(L, 0);
     d = _strdup(dest);
     v = _strdup(via);
     if (!d || !v) { free(d); free(v); return luaL_error(L, "not enough memory"); }
@@ -2137,7 +2185,8 @@ static int l_anim_force_via(lua_State *L)
     g_force_via[slot].dest = d;
     g_force_via[slot].via = v;
     g_force_via[slot].issued = g_engine->frame();
-    return 0;
+    g_force_via[slot].timeout = timeout;
+    return action(L, 1);
 }
 
 /* ----------------------------------------------------- places and routes */
@@ -2468,8 +2517,7 @@ static int l_pain_string(lua_State *L)
     }
     NEED_OP(L, pain_string, "pain_string");
     ai = self_ai(L, "pain_string", NULL);
-    if (ai) g_engine->pain_string(ai, text);
-    return 0;
+    return action(L, ai && g_engine->pain_string(ai, text));
 }
 
 /* ai:block_pain(reaction, seconds): the engine's damage table may not choose
@@ -2493,8 +2541,7 @@ static int l_block_pain(lua_State *L)
     if (secs < 0 || secs > 600) sh_script_refuse(L, "\"block_pain\" needs seconds from 0 to 600, got %g", secs);
     NEED_OP(L, block_pain, "block_pain");
     ai = self_ai(L, "block_pain", NULL);
-    if (ai) g_engine->block_pain(ai, reaction, (int)(secs * 1000.0 + 0.5));
-    return 0;
+    return action(L, ai && g_engine->block_pain(ai, reaction, (int)(secs * 1000.0 + 0.5)));
 }
 
 /* ai:request_pain(reaction [, damage]): asks the engine for a pain reaction as its own pain start does for a hit
@@ -2717,14 +2764,14 @@ static int l_snapmap_order(lua_State *L)
     r = ai ? rec_of(h) : NULL;
     if (r && (r->native_path || (r->empty_order && g_engine->frame && r->order_frame == g_engine->frame()))) {
         r->empty_order = 0;
-        lua_pushnil(L);
-        return 1;
+        return action(L, 0);
     }
-    if (!ai || g_engine->snapmap_order(ai, &o) != 1) { lua_pushnil(L); return 1; }
+    if (!ai || g_engine->snapmap_order(ai, &o) != 1) return action(L, 0);
     memset(&a, 0, sizeof a);
     a.type = 's';
     a.s = SH_AI_ORDER_KEYS[o.kind];
-    (void)run(ai, SH_AI_EV_TEMP_MEMORY_REMOVE, &a, 1, NULL);
+    if (!run(ai, SH_AI_EV_TEMP_MEMORY_REMOVE, &a, 1, NULL)) return action(L, 0);
+    lua_pushboolean(L, 1);
     lua_createtable(L, 0, 3);
     lua_pushstring(L, kinds[o.kind]);
     lua_setfield(L, -2, "kind");
@@ -2736,7 +2783,7 @@ static int l_snapmap_order(lua_State *L)
         if (!h) h = sh_script_handles_ref(o.spawn_id);
         if (h) { sh_script_push_entity(L, h); lua_setfield(L, -2, "target"); }
     }
-    return 1;
+    return 2;
 }
 
 /* ai:release(): hands the demon back to its own behaviour (the park, above) until the script's next command,

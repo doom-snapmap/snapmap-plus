@@ -1,0 +1,138 @@
+{
+  "doc": "Navigation on the live demon navigation store.",
+  "api": [
+    {
+      "name": "nav_area", "form": "method", "on": "ai", "c": "l_nav_area",
+      "args": [
+        { "name": "position", "type": "vec3", "optional": true, "doc": "Defaults to the demon position." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "Area number, flags, travel_flags, cluster, center and bounds with min and max, or nil outside the mesh." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "tree", "type": "integer", "doc": "Navigation tree index starting at zero." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2.PointAreaNum"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_area()", "expect": "r and r.number>0 and r.center.x>=r.bounds.min.x", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Finds the area under a point on the demon navigation mesh."
+    },
+    {
+      "name": "nav_areas", "form": "method", "on": "ai", "c": "l_nav_areas",
+      "args": [
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table[]|nil", "doc": "Each entry contains number, flags, travel_flags, cluster, center and bounds with min and max." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "require_travel", "type": "integer", "doc": "Require every specified travel bit." },
+        { "name": "first", "type": "integer", "doc": "First area number to consider." },
+        { "name": "limit", "type": "integer", "doc": "Maximum number of results." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2Local.NumAreas"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); a=assert(d:nav_area()); r=d:nav_areas({first=a.number,limit=1})", "expect": "r and #r==1 and r[1].flags==a.flags and r[1].number==a.number", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Lists matching areas in ascending order up to the file count."
+    },
+    {
+      "name": "nav_route", "form": "method", "on": "ai", "c": "l_nav_route",
+      "args": [
+        { "name": "goal", "type": "vec3|entity|integer", "doc": "Destination point, entity or area number." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "Reachable flag reachable, status, area and on success travel_time, next_area and point when available." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "tree", "type": "integer", "doc": "Navigation tree index starting at zero." },
+        { "name": "travel_flags", "type": "integer", "doc": "Allowed travel mask. Defaults to the demon mask." },
+        { "name": "from", "type": "vec3", "doc": "Start point. Defaults to the demon position." },
+        { "name": "route_flags", "type": "integer", "doc": "Routing flags." },
+        { "name": "user", "type": "integer", "doc": "Routing user from 0 to 65535." },
+        { "name": "budget", "type": "integer", "doc": "Cache miss budget, zero for the default." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2.RouteToGoalArea"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); a=assert(d:nav_area()); r=d:nav_route(a.number)", "expect": "r and r.reachable and r.travel_time>=0 and r.next_area==a.number", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Looks up a route from the demon to a goal or area center."
+    },
+    {
+      "name": "nav_trace_to_area", "form": "method", "on": "ai", "c": "l_nav_trace_to_area",
+      "args": [
+        { "name": "to", "type": "vec3|entity", "doc": "Destination point or entity origin." },
+        { "name": "area", "type": "integer", "optional": true, "doc": "Goal area number. Defaults to the area at the destination." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The fraction, position, area and reached flag, or nil without a valid trace." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "tree", "type": "integer", "doc": "Navigation tree index starting at zero." },
+        { "name": "travel_flags", "type": "integer", "doc": "Allowed travel mask. Defaults to the demon mask." },
+        { "name": "from", "type": "vec3", "doc": "Start point. Defaults to the demon position." },
+        { "name": "same_up", "type": "boolean", "doc": "Require the same up direction." },
+        { "name": "flat", "type": "boolean", "doc": "Use a flat floor test." },
+        { "name": "clip", "type": "boolean", "doc": "Clip at the destination. Defaults to true." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2Local.TraceFloor"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace_to_area(v)", "expect": "r and r.reached and r.fraction==1", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Traces the floor to the destination area."
+    },
+    {
+      "name": "nav_trace", "form": "method", "on": "ai", "c": "l_nav_trace",
+      "args": [
+        { "name": "to", "type": "vec3|entity", "doc": "Destination point or entity origin." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The fraction, position, area and reached flag, or nil without a valid trace." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "tree", "type": "integer", "doc": "Navigation tree index starting at zero." },
+        { "name": "travel_flags", "type": "integer", "doc": "Allowed travel mask. Defaults to the demon mask." },
+        { "name": "from", "type": "vec3", "doc": "Start point. Defaults to the demon position." },
+        { "name": "same_up", "type": "boolean", "doc": "Require the same up direction." },
+        { "name": "flat", "type": "boolean", "doc": "Use a flat floor test." },
+        { "name": "clip", "type": "boolean", "doc": "Clip at the destination. Defaults to true." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2Local.TraceFloorToPoint"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace(p)", "expect": "r and r.fraction>=0 and r.fraction<=1", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Traces the floor toward a point."
+    },
+    {
+      "name": "nav_trace_fraction", "form": "method", "on": "ai", "c": "l_nav_trace_fraction",
+      "args": [
+        { "name": "to", "type": "vec3|entity", "doc": "Destination point or entity origin." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "number|nil", "doc": "Fraction from zero to one, or nil without navigation." }
+      ],
+      "opts": [
+        { "name": "area_flags", "type": "integer", "doc": "Include areas with any matching bit. Defaults to all flags." },
+        { "name": "exclude_travel", "type": "integer", "doc": "Exclude areas with any matching travel bit." },
+        { "name": "tree", "type": "integer", "doc": "Navigation tree index starting at zero." },
+        { "name": "travel_flags", "type": "integer", "doc": "Allowed travel mask. Defaults to the demon mask." },
+        { "name": "from", "type": "vec3", "doc": "Start point. Defaults to the demon position." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["ai.idAAS2Local.NavTraceFraction"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace_fraction(v); q=d:nav_trace_fraction(p)", "expect": "r==1 and q and q>=0 and q<=1", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aas.travelFlags" }, "field": "value", "op": "exists" } },
+      "doc": "Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh."
+    }
+  ]
+}

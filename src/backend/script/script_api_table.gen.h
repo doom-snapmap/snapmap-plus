@@ -22,6 +22,7 @@ enum sh_api_kind {
     SH_API_KIND_LIGHT,
     SH_API_KIND_TIMELINE,
     SH_API_KIND_TRIGGER,
+    SH_API_KIND_AI_MANAGER,
     SH_API_KIND_PEER,
     SH_API_KIND_PHYSICS_BODY,
     SH_API_KIND_VIEW,
@@ -30,8 +31,9 @@ enum sh_api_kind {
 
 /* The tables field rows fill: global ones every state gets, the others a module hands to a script. */
 enum sh_api_namespace {
-    SH_API_NS_FSM,
+    SH_API_NS_AI,
     SH_API_NS_BOT,
+    SH_API_NS_FSM,
     SH_API_NS_ANIM,
     SH_API_NS_AUDIO,
     SH_API_NS_TIMER,
@@ -91,6 +93,9 @@ enum sh_api_compose {
 
 /* The keyed hook bus: on.<name>(key, fn). */
 enum sh_script_hook_kind {
+    SH_SCRIPT_HOOK_AI_ENEMY_CHANGED,
+    SH_SCRIPT_HOOK_AI_STIMULUS,
+    SH_SCRIPT_HOOK_AI_STATE,
     SH_SCRIPT_HOOK_BEFORE_DAMAGE,
     SH_SCRIPT_HOOK_AFTER_DAMAGE,
     SH_SCRIPT_HOOK_KILL,
@@ -140,6 +145,35 @@ typedef struct sh_script_singleton {
 } sh_script_singleton;
 extern const sh_script_singleton SH_API_SINGLETONS[];
 extern const size_t SH_API_SINGLETON_COUNT;
+typedef struct site_ai_alert {
+    void *p0;
+    int p1;
+    int skip;
+} site_ai_alert;
+
+typedef struct site_ai_enemy {
+    void *p0;
+    void *p1;
+    int p2;
+    unsigned char p3;
+    int skip;
+} site_ai_enemy;
+
+typedef struct site_ai_stimulus {
+    void *p0;
+    void *p1;
+    int skip;
+} site_ai_stimulus;
+
+typedef struct site_ai_transition {
+    void *p0;
+    void *p1;
+    void *p2;
+    unsigned char p3;
+    unsigned char p4;
+    int skip;
+} site_ai_transition;
+
 typedef struct site_physics_collide {
     void *p0;
     int p1;
@@ -167,8 +201,11 @@ enum sh_api_bind { SH_API_BIND_NONE, SH_API_BIND_EVENT, SH_API_BIND_FIELD, SH_AP
 enum sh_api_part {
     SH_API_PART_AI,
     SH_API_PART_AI_BODY,
+    SH_API_PART_AI_BOT,
     SH_API_PART_AI_COMBAT,
     SH_API_PART_AI_FSM,
+    SH_API_PART_AI_NAV,
+    SH_API_PART_AI_PERCEPTION,
     SH_API_PART_AI_SUMMON,
     SH_API_PART_ANIM_BODY,
     SH_API_PART_ANIM_CHANNEL,
@@ -242,6 +279,10 @@ enum sh_api_site_kind {
 
 /* The hook sites, by "<module>:<site>" in byte order. */
 enum sh_api_site {
+    SH_API_SITE_AI_ALERT,
+    SH_API_SITE_AI_ENEMY,
+    SH_API_SITE_AI_STIMULUS,
+    SH_API_SITE_AI_TRANSITION,
     SH_API_SITE_CORE_POST_NOTICE,
     SH_API_SITE_CORE_PROCESS_EVENT,
     SH_API_SITE_ENTITY_ENTITY_DTOR,
@@ -385,8 +426,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   537
-#define SH_API_PLACE_COUNT 36
+#define SH_API_ROW_COUNT   557
+#define SH_API_PLACE_COUNT 39
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

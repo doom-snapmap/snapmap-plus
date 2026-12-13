@@ -1,8 +1,14 @@
 {
   "doc": "Calls that give a script control of a demon: movement orders, aim, weapons, animation, pain, flight and wound display.",
+  "namespaces": [
+    {
+      "name": "ai", "global": true, "call": ".", "lua": "AiNamespace",
+      "doc": "Demon management and destructible definitions."
+    }
+  ],
   "api": [
     {
-      "name": "destructible", "form": "global", "c": "l_destructible",
+      "name": "ai.destructible", "form": "field", "c": "l_destructible",
       "args": [
         { "name": "entitydef", "type": "string", "doc": "This mod's entityDef name, as the mod names its own defs." },
         { "name": "spec", "type": "table", "doc": "{ ignore_external = boolean, max_speed = number, max_spin = number, pieces = { { preset = 0 to 5, min, max, spin_min, spin_max, pitch, yaw, bottom, random = boolean, owner = boolean (default true), dir = vec3, speed, spin }, ... } }; pieces needs at least one entry." }
@@ -11,22 +17,29 @@
         { "type": "boolean", "doc": "True when the destructible was registered." },
         { "type": "string|nil", "doc": "Why it was not registered, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity",
+      "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["ai.capability.death_and_damage"],
-      "doc": "Registers how each piece of the named entityDef is thrown when it breaks; the registration is dropped when the map ends."
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=ai.destructible(\"probe_prop\",{pieces={{preset=1,min=1,max=2}}})", "expect": "r==true", "frames": 3 },
+      "doc": "Registers how each piece of the named entityDef is thrown when it breaks until map end, with no effect on clients."
     },
     {
       "name": "move_to", "form": "method", "on": "ai", "c": "l_move_to",
       "args": [
         { "name": "pos", "type": "vec3" },
         { "name": "tolerance", "type": "number", "optional": true, "doc": "Arrival distance in game units (inches), 0 to 4096; default 0." },
-        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }; strafe and aim_while_moving both keep aiming at the enemy while moving." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the order was given." }
       ],
+      "opts": [
+        { "name": "run", "type": "boolean", "doc": "Run to the target." },
+        { "name": "strafe", "type": "boolean", "doc": "Move sideways." },
+        { "name": "aim_while_moving", "type": "boolean", "doc": "Aim while following." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setScriptAbort", "ai.idAI2.event.setScriptAbortFlags", "ai.idAI2.event.ssaction_MoveToPoint", "ai.idAI2.event.ssaction_SetWalkState", "ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:move_to(v,32,{run=true})", "expect": "r and d:move_done()~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.movementMemory.goalRadius" }, "field": "value", "op": "exists" } },
       "doc": "Orders the demon to walk or run to a position and takes it under script control."
     },
     {
@@ -34,36 +47,52 @@
       "args": [
         { "name": "target", "type": "entity" },
         { "name": "tolerance", "type": "number", "optional": true, "doc": "Arrival distance in game units (inches), 0 to 4096; default 0." },
-        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the order was given or is already standing." }
       ],
+      "opts": [
+        { "name": "run", "type": "boolean", "doc": "Run to the target." },
+        { "name": "strafe", "type": "boolean", "doc": "Move sideways." },
+        { "name": "aim_while_moving", "type": "boolean", "doc": "Aim while following." },
+        { "name": "replan", "type": "number", "doc": "Minimum target movement before reissuing an active order, default 32 game units or the arrival distance if greater." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_MoveToEntity", "ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:move_to_entity(p,64,{replan=48})", "expect": "r and d:move_done()~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.movementMemory.goalRadius" }, "field": "value", "op": "exists" } },
       "doc": "Orders the demon to move to where an entity stands now, reissuing the order only when the entity has moved a fair distance since the last one."
     },
     {
       "name": "pursue", "form": "method", "on": "ai", "c": "l_pursue",
       "args": [
         { "name": "target", "type": "entity" },
-        { "name": "radius", "type": "number", "optional": true, "doc": "Distance in game units (inches) at which it counts as arrived, 0 to 4096." },
-        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }." },
-        { "name": "stop_at_target", "type": "boolean", "optional": true, "doc": "True to stop on arrival; default false, which keeps following." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the order was given." }
       ],
+      "opts": [
+        { "name": "radius", "type": "number", "doc": "Distance in game units (inches) at which it counts as arrived, 0 to 4096." },
+        { "name": "run", "type": "boolean", "doc": "Run to the target." },
+        { "name": "strafe", "type": "boolean", "doc": "Move sideways." },
+        { "name": "aim_while_moving", "type": "boolean", "doc": "Aim while following." },
+        { "name": "stop_at_target", "type": "boolean", "doc": "True to stop on arrival; default false, which keeps following." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_MoveToEntity", "ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:pursue(p,{radius=64,run=true,stop_at_target=true})", "expect": "r and d:move_done()~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.movementMemory.goalRadius" }, "field": "value", "op": "exists" } },
       "doc": "Orders the demon to follow a moving entity using the game's own pursuit of an entity goal."
     },
     {
       "name": "stop", "form": "method", "on": "ai", "c": "l_stop",
       "args": [],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_Idle", "ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); assert(d:move_to_entity(p)); r=d:stop()", "expect": "r and d:move_done()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.cachedMoveCommand.moveFlags" }, "field": "value", "op": "exists" } },
       "doc": "Cancels the demon's current move and makes it stand idle."
     },
     {
@@ -75,17 +104,24 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:move_done()", "expect": "type(r)=='boolean' and type(s)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Reports whether the demon's last move order has finished and whether it failed."
     },
     {
       "name": "face", "form": "method", "on": "ai", "c": "l_face",
       "args": [
         { "name": "target", "type": "entity|vec3", "doc": "An entity to face (its position with travel), or a position to turn toward." },
-        { "name": "options", "type": "table", "optional": true, "doc": "{ travel = game units (inches), 0 or more }: how far the turn animation may step from where it starts." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
+      "opts": [
+        { "name": "travel", "type": "number", "doc": "Maximum turn step in game units." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot107_ResetBodyIdealDirection", "ai.idAI2.slot284_UpdateOrientation", "ai.idAI2.event.clearLookFocus", "ai.idAI2.event.setFocus", "ai.idAI2.event.ssaction_SetPlayerFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:face(p,{travel=0})", "expect": "r and d:turn_done()~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.cachedMoveCommand.arriveOrient" }, "field": "value", "op": "exists" } },
       "doc": "Turns the demon to face an entity or a position, using a turn animation when it needs one."
     },
     {
@@ -93,20 +129,31 @@
       "args": [
         { "name": "target", "type": "entity|nil", "optional": true, "doc": "The entity to aim at; nil or absent stops aiming." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.clearAimFocus", "ai.idAI2.event.clearLookFocus", "ai.idAI2.event.setFocus", "ai.idAI2.event.ssaction_SetPlayerFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:aim_at(p)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.focus.foci[0].finalFocusPointIsValid" }, "field": "value", "op": "exists" } },
       "doc": "Aims the demon's weapon at an entity, or stops aiming when given nil."
     },
     {
       "name": "set_enemy", "form": "method", "on": "ai", "c": "l_set_enemy",
       "args": [
-        { "name": "enemy", "type": "entity|nil", "optional": true, "doc": "The new enemy; absent selects the closest player." }
+        { "name": "enemy", "type": "entity|nil", "optional": true, "doc": "The new enemy; absent selects the closest player." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
+      "opts": [
+        { "name": "lock", "type": "boolean", "doc": "Lock an explicit enemy, default true." },
+        { "name": "player", "type": "integer", "doc": "When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3)." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot279_SetEnemy", "ai.idAI2.event.setEnemy", "ai.idAI2.event.setPlayerEnemy"],
-      "doc": "Sets the demon's enemy to an entity, or to the closest player when none is given."
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:set_enemy(p,{lock=true})", "expect": "r and d:enemy()==p", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.enemyMemory.lockEnemy" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Sets the demon enemy to an entity or selects a player when omitted."
     },
     {
       "name": "enemy", "form": "method", "on": "ai", "c": "l_enemy",
@@ -116,18 +163,24 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); assert(d:set_enemy(p)); r,s=d:enemy()", "expect": "r==p", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the demon's current enemy, or nil when it has none."
     },
     {
       "name": "can_see", "form": "method", "on": "ai", "c": "l_can_see",
       "args": [
-        { "name": "target", "type": "entity" }
+        { "name": "target", "type": "entity" },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the game cannot answer." }
       ],
+      "opts": [
+        { "name": "raise", "type": "number", "doc": "Height above the target point in game units. Defaults to 40." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.isEntityVisible", "ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:can_see(p,{raise=16})", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view."
     },
     {
@@ -140,6 +193,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.aim_and_turn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:angle_to(p)", "expect": "r and math.abs(r)<=360", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the angle in degrees between the demon's facing and an entity or position."
     },
     {
@@ -150,6 +204,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.hasAwarenessOfEnemy", "ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:aware()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the demon is aware of its enemy."
     },
     {
@@ -162,6 +217,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:awareness(p)", "expect": "type(r)=='string'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns how aware the demon is of an entity, or of its enemy when none is named."
     },
     {
@@ -175,6 +231,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:path_length(p)", "expect": "(r and r>=0) or (r==nil and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns how far the demon would walk to reach an entity or position, asking the game's navigation."
     },
     {
@@ -187,19 +244,33 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:can_reach(p)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the game's navigation finds a path from the demon to an entity or position."
     },
     {
       "name": "find_position", "form": "method", "on": "ai", "c": "l_find_position",
       "args": [
-        { "name": "settings", "type": "table", "optional": true, "doc": "{ target = entity or vec3 (default the demon's enemy), min, max, ideal = distances in game units (inches), count = candidate points (default 8), path_weight = number, max_path = longest walk in game units (0 no limit), visible = boolean (default true) }." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "vec3|nil", "doc": "The best position found." },
         { "type": "string|nil", "doc": "\"searching\" or \"none\" when no position is returned." }
       ],
+      "opts": [
+        { "name": "target", "type": "entity|vec3", "doc": "Center of the search, default the current enemy." },
+        { "name": "min", "type": "number", "doc": "Minimum distance in game units, default zero." },
+        { "name": "max", "type": "number", "doc": "Maximum distance in game units, default 2048." },
+        { "name": "ideal", "type": "number", "doc": "Preferred distance, default the midpoint." },
+        { "name": "count", "type": "integer", "doc": "Candidate count, at least two, default eight." },
+        { "name": "path_weight", "type": "number", "doc": "Weight of travel distance, default 0.5." },
+        { "name": "max_path", "type": "number", "doc": "Longest walk in game units, default zero for no limit." },
+        { "name": "visible", "type": "boolean", "doc": "Require visibility, default true." },
+        { "name": "raise", "type": "number", "doc": "Height above target in game units, default 40." },
+        { "name": "eye_height", "type": "number", "doc": "Eye height above each candidate in game units, default the current eye height." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.pathing"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:find_position({target=p,min=64,max=512,ideal=128,visible=false})", "expect": "r~=nil or type(s)==\"string\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to."
     },
     {
@@ -208,9 +279,12 @@
         { "name": "on", "type": "boolean", "doc": "True pulls the trigger, false releases it." },
         { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.pullTriggerLeft", "ai.idAI2.event.pullTriggerRight", "ai.idAI2.event.releaseTriggerLeft", "ai.idAI2.event.releaseTriggerRight", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:trigger(false)", "expect": "r and d:trigger_pulled()==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.fireMode_state" }, "field": "value", "op": "exists" } },
       "doc": "Pulls or releases the trigger of the weapon in one of the demon's hands."
     },
     {
@@ -223,6 +297,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); d:release_trigger(); r,s=d:trigger_pulled()", "expect": "r==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.fireMode_state" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the trigger of the weapon in a hand is held, as during a burst."
     },
     {
@@ -231,10 +306,12 @@
         { "name": "item", "type": "string|integer", "doc": "The item's decl name as the demon's startingInventory names it, or its inventory index starting at 0." }
       ],
       "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." },
         { "type": "string|nil", "doc": "\"left\" or \"right\", the hand the item went to; nil when unknown." }
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.equipInventoryItemByIndex", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:equip(0)", "expect": "r and (s==\"left\" or s==\"right\") and d:held(s)~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.masterWeaponSlot" }, "field": "value", "op": "exists" } },
       "doc": "Puts an item from the demon's inventory in its hand."
     },
     {
@@ -243,9 +320,12 @@
         { "name": "tag", "type": "string", "doc": "A model tag name (letters, digits, _ / and . only)." },
         { "name": "on", "type": "boolean" }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setLaserState", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:laser(\"muzzle\",false)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Shows or hides the demon's laser targeter lasers at a model tag."
     },
     {
@@ -253,9 +333,12 @@
       "args": [
         { "name": "name", "type": "string", "doc": "A sweep name of the demon's laser targeter decl." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:laser_sweep(\"default\")", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Starts a named sweep of the demon's laser targeter."
     },
     {
@@ -263,19 +346,28 @@
       "args": [
         { "name": "tag", "type": "string|nil", "optional": true, "doc": "A tag of the demon's model; nil or absent returns to the default." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:focus_tag(\"head\")", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.aimMemory.overrideFocusTags[0]" }, "field": "value", "op": "exists" } },
       "doc": "Makes the demon aim from a named model tag, or back from the default when given nil."
     },
     {
       "name": "turn_done", "form": "method", "on": "ai", "c": "l_turn_done",
-      "args": [],
+      "args": [
+        { "name": "opts", "type": "table", "optional": true }
+      ],
       "returns": [
         { "type": "boolean|nil", "doc": "True when facing the last face target or when no face order stands; nil while the target is gone." }
       ],
+      "opts": [
+        { "name": "degrees", "type": "number", "doc": "Maximum facing error from 0 to 180 degrees, default 10." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.aim_and_turn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); assert(d:face(p)); r=d:turn_done({degrees=180})", "expect": "r==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.cachedMoveCommand.arriveOrient" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the demon now faces the target of its last face order."
     },
     {
@@ -284,9 +376,12 @@
         { "name": "tag", "type": "string", "doc": "A model tag name." },
         { "name": "on", "type": "boolean" }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:laser_state(\"muzzle\",false)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Shows or hides the lasers at a tag as an attack animation's own frame command does."
     },
     {
@@ -294,9 +389,12 @@
       "args": [
         { "name": "weight", "type": "number", "doc": "0 for no recoil to 1 for full recoil." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:recoil(0.25)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.aimMemory.recoilStrength" }, "field": "value", "op": "near", "value": 0.25 } },
       "doc": "Sets how strongly the demon's weapon recoil animation plays."
     },
     {
@@ -309,6 +407,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:weapon_ready()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.masterWeaponSlot" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the weapon in a hand may fire again after its wait between bursts."
     },
     {
@@ -321,6 +420,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:weapon_use(\"default\")", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.weaponMemory.weaponUseBehaviorIndex" }, "field": "value", "op": "exists" } },
       "doc": "Selects a named weapon use behavior from the demon's behavior decl."
     },
     {
@@ -328,25 +428,32 @@
       "args": [
         { "name": "pos", "type": "vec3|nil", "optional": true, "doc": "The position to aim at; nil or absent stops aiming." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:aim_point(p:position())", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.focus.foci[0].finalFocusPointIsValid" }, "field": "value", "op": "exists" } },
       "doc": "Aims the demon's weapon at a fixed position, or stops aiming when given nil."
     },
     {
       "name": "animation_fits", "form": "method", "on": "ai", "c": "l_anim_valid",
       "args": [
         { "name": "node", "type": "string", "doc": "An animWeb node as \"subweb/state\"." },
-        { "name": "tests", "type": "string", "optional": true, "doc": "Space-separated test words such as \"TF_BOUNDS TF_NAV_ENDPOINT\"; default VALIDATE_ANIM_DELTA." },
-        { "name": "side", "type": "integer", "optional": true, "doc": "One animation of the node to test, 0 to 63; absent tries them all." },
-        { "name": "seed", "type": "integer", "optional": true, "doc": "A shuffle seed from 1 for the order the animations are tried." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean|nil", "doc": "True when an animation fits; false when none does; nil when unknown." },
         { "type": "integer|string|nil", "doc": "The index of the animation that fits, or \"searching\" or \"no such node\" when the first value is nil." }
       ],
+      "opts": [
+        { "name": "tests", "type": "string", "doc": "Space-separated test words such as \"TF_BOUNDS TF_NAV_ENDPOINT\"; default VALIDATE_ANIM_DELTA." },
+        { "name": "side", "type": "integer", "doc": "One animation of the node to test, 0 to 63; absent tries them all." },
+        { "name": "seed", "type": "integer", "doc": "A shuffle seed from 1 for the order the animations are tried." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:animation_fits(assert(d:current_animation()),{tests=\"TF_BOUNDS\",seed=1})", "expect": "type(r)==\"boolean\" and (s==nil or type(s)==\"number\" or type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands."
     },
     {
@@ -354,11 +461,18 @@
       "args": [
         { "name": "dest", "type": "string", "doc": "The animWeb node to end in, as \"subweb/state\"." },
         { "name": "via", "type": "string", "doc": "The animWeb node to play first, as \"subweb/state\"." },
-        { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; default 0." }
+        { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; default 0." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
+      "opts": [
+        { "name": "timeout_frames", "type": "integer", "doc": "Give up after this many frames without seeing the intermediate node, default 600." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_ForceAnimState"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); node=assert(d:current_animation()); r=d:force_animation_via(node,node,0.1,{timeout_frames=120})", "expect": "r and d:current_animation()~=nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Plays one animation node at once whatever the web is doing, then continues to a destination node."
     },
     {
@@ -372,6 +486,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.pathing"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:firing_position({target=p,kind=\"any\",min=64,max=512,ideal=128,visible=false})", "expect": "r~=nil or type(s)==\"string\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Asks the game's own position search for a place from which the demon can fire at a target."
     },
     {
@@ -386,6 +501,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.idAI2.slot229_GetAAS", "ai.capability.pathing", "ai.idClass.rtti_only_classes"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:path_points(p,true)", "expect": "type(r)==\"table\" or (r==nil and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the points of the route the demon would walk to an entity or position."
     },
     {
@@ -402,6 +518,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.pathing"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:spline_clear(p,{times={0,1},values={0,1}},0.1)", "expect": "type(r)==\"boolean\" and type(s)==\"table\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tests whether a curved path from the demon to where a target will be is free of world geometry."
     },
     {
@@ -414,6 +531,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.pathing"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:clear_walk_line(p)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry."
     },
     {
@@ -424,6 +542,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:reset_motion_correction()", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Clears the game's correction of the demon's animated motion."
     },
     {
@@ -434,6 +553,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:is_on_ground()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the demon is standing on the ground."
     },
     {
@@ -446,6 +566,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:flight_enabled()", "expect": "r==d:flight_enabled()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Reads or sets whether a flying demon's flight controller is on."
     },
     {
@@ -456,6 +577,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:flight_traversal()", "expect": "type(r)==\"boolean\" or (r==nil and d:flight_enabled()==nil)", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether a flying demon is in the middle of a flight traversal."
     },
     {
@@ -466,6 +588,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:level_flight()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether a flying demon is flying level."
     },
     {
@@ -476,6 +599,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:flight_bank()", "expect": "(r==nil and d:flight_enabled()==nil) or type(r)==\"number\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns how far a flying demon is banked."
     },
     {
@@ -486,6 +610,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:flight_traversals_ahead()", "expect": "type(r)==\"boolean\" or (r==nil and d:flight_enabled()==nil)", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether a flying demon's route still has a traversal ahead."
     },
     {
@@ -496,6 +621,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:charge_destination()", "expect": "r==nil or type(r.x)==\"number\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the point a charging demon is heading for."
     },
     {
@@ -508,6 +634,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:configure_charge({maxSpeed=100,acceleration=100,arrivalRadius=32,explosionRadius=32,trackingDuration=1,facingBasedTrackingDelay=0,maxStuckTime=1,trackingAngle=90})", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Sets the parameters of a charging demon's charge attack."
     },
     {
@@ -518,6 +645,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.death_and_damage"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:detonate()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.aboutToExplode" }, "field": "value", "op": "exists" } },
       "doc": "Makes a charging demon explode at once."
     },
     {
@@ -531,6 +659,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAAS2Local.vtable", "ai.capability.flight"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:flight_area(v,64)", "expect": "r==nil or type(r.x)==\"number\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Finds the point of a flying demon's flight map nearest to a position."
     },
     {
@@ -541,6 +670,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.event.getMonsterType"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:monster_type()", "expect": "type(r)=='string'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the game's monster type of a demon, or nil for any other entity."
     },
     {
@@ -548,9 +678,12 @@
       "args": [
         { "name": "text", "type": "string|nil", "optional": true, "doc": "A pain graph string (letters, digits, _ and . only); nil or empty gives the choice back to the game." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:pain_string(\"\")", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Makes the demon pick its pain animations among those tagged with a pain graph string."
     },
     {
@@ -559,9 +692,12 @@
         { "name": "reaction", "type": "string", "doc": "A pain reaction name such as \"PAIN_FALTER\" (the PAIN_ prefix may be left off)." },
         { "name": "seconds", "type": "number", "doc": "How long to block it, 0 to 600." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:block_pain(\"FALTER\",0.1)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.staggerPainDisabled" }, "field": "value", "op": "exists" } },
       "doc": "Stops the game's damage table from choosing a pain reaction for the demon for a number of seconds."
     },
     {
@@ -576,6 +712,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.pain"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:request_pain(\"FALTER\",1)", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.lastDamageFrame" }, "field": "value", "op": "exists" } },
       "doc": "Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked."
     },
     {
@@ -584,11 +721,13 @@
         { "name": "mode", "type": "string|integer", "optional": true, "doc": "A fire mode name (HOLDFIRE, WEAPON_EXPLICIT_RELEASE, WEAPON, FIREWHENREADY, SPRAYWHENREADY, with or without AIFIREMODE_) or its number 0 to 4; absent reads the current modes." }
       ],
       "returns": [
-        { "type": "string|boolean|nil", "doc": "With a mode: true when it ran. Without: the mode the script set, as a name." },
-        { "type": "string|nil", "doc": "Without a mode: the mode an animation set, as a name." }
+        { "type": "boolean", "doc": "True when the read or change succeeded." },
+        { "type": "string|nil", "doc": "Current mode on a read." },
+        { "type": "string|nil", "doc": "Animation mode on a read." }
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setFireMode", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:fire_mode(\"HOLDFIRE\")", "expect": "r and select(2,d:fire_mode())==\"HOLDFIRE\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.fireMode_state" }, "field": "value", "op": "eq", "value": "AIFIREMODE_HOLDFIRE" } },
       "doc": "Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument."
     },
     {
@@ -602,6 +741,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.pullTriggerLeft", "ai.idAI2.event.pullTriggerRight", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:pull_trigger(false)", "expect": "r and d:trigger_pulled()==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.fireMode_state" }, "field": "value", "op": "exists" } },
       "doc": "Pulls a weapon's trigger through the demon's fire control."
     },
     {
@@ -609,9 +749,12 @@
       "args": [
         { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.releaseTriggerLeft", "ai.idAI2.event.releaseTriggerRight", "ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:release_trigger()", "expect": "r and d:trigger_pulled()==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.fireMode_state" }, "field": "value", "op": "exists" } },
       "doc": "Releases the trigger of the weapon in a hand."
     },
     {
@@ -626,6 +769,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:muzzle_on_target()", "expect": "type(r)==\"boolean\" and type(s)==\"table\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read."
     },
     {
@@ -639,6 +783,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setFocus", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:focus(p)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.focus.foci[0].finalFocusPointIsValid" }, "field": "value", "op": "exists" } },
       "doc": "Sets the aim focus the demon's fire control needs, so its muzzle test can pass."
     },
     {
@@ -652,6 +797,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_Idle", "ai.capability.aim_and_turn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:hold(\"COMBAT\")", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Ends the demon's move and holds it idle so its body turns toward the aim focus."
     },
     {
@@ -664,6 +810,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.enableHeadTracking", "ai.capability.aim_and_turn", "anim.idAnimator_TrackerBase.look_and_aim"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:tracking(false)", "expect": "r and d:tracking()==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.focus.enableHeadTracking" }, "field": "value", "op": "eq", "value": false } },
       "doc": "Reads or sets the demon's head and aim tracking, which the aim point needs to be valid."
     },
     {
@@ -676,6 +823,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot107_ResetBodyIdealDirection", "ai.idAI2.slot284_UpdateOrientation", "ai.idAI2.event.enableBodyRotation", "ai.capability.aim_and_turn"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:body_rotation(false)", "expect": "r and d:body_rotation()==false", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.focus.enableBodyRotation" }, "field": "value", "op": "eq", "value": false } },
       "doc": "Reads or sets whether the demon's body may turn in place."
     },
     {
@@ -690,6 +838,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:laser_add(\"muzzle\")", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Gives the demon's laser targeter a laser at a model tag, drawn as a ribbon from the tag to what it hits."
     },
     {
@@ -702,6 +851,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:laser_remove(\"muzzle\")", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Removes the laser at a model tag from the demon's laser targeter."
     },
     {
@@ -716,6 +866,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:rear_footsteps(\"default\",\"default\")", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Plays a different footstep table for the demon's rear feet than for its front feet."
     },
     {
@@ -729,7 +880,8 @@
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
-      "covers": ["anim.idGoreComponent.wounds"],
+      "covers": ["ai.capability.death_and_damage", "anim.idGoreComponent.wounds"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:wound_hides(\"probe\",{\"head\"})", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Hides the named meshes of a demon or gore entity when the game shows a gore wound."
     },
     {
@@ -743,7 +895,8 @@
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
-      "covers": ["anim.idGoreComponent.wounds"],
+      "covers": ["ai.capability.death_and_damage", "anim.idGoreComponent.wounds"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:wound_effect(\"probe\",\"probe\")", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Registers an effect that starts when a gore wound actually opens on a demon or gore entity."
     },
     {
@@ -757,7 +910,8 @@
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idGoreComponent.wounds"],
+      "covers": ["ai.capability.death_and_damage", "anim.idGoreComponent.wounds"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:wound_disables_hit_group(\"probe\",\"head\")", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Makes a hit group stop taking hits once a gore wound opens on the demon."
     },
     {
@@ -770,6 +924,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.weapons"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:held()", "expect": "r==nil or type(r)==\"string\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fireControl.masterWeaponSlot" }, "field": "value", "op": "exists" } },
       "doc": "Returns the item the demon holds in a hand."
     },
     {
@@ -781,6 +936,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:posed_legs()", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Lets a demon whose clips pose their own legs drive its leg rig from the blended clips, so added layers carry through; call once after spawn."
     },
     {
@@ -792,6 +948,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:fk_reference_pose()", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Makes the demon's fk effectors take their reference pose from their fkGraph's reference animation; call once after spawn."
     },
     {
@@ -803,6 +960,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.body_animation"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:eternal_interrupts()", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Makes the demon's animation orders blend over a running blend the way DOOM Eternal's do, instead of waiting; call once after spawn."
     },
     {
@@ -815,17 +973,20 @@
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idGoreComponent.wounds"],
+      "covers": ["ai.capability.death_and_damage", "anim.idGoreComponent.wounds"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:wound_damage_counts(true)", "expect": "r==true or (r==false and type(s)==\"string\")", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.lastDamageFrame" }, "field": "value", "op": "exists" } },
       "doc": "Makes each gore wound open on the damage that landed in its own spheres instead of on the whole damage group's lost health."
     },
     {
       "name": "snapmap_order", "form": "method", "on": "ai", "c": "l_snapmap_order",
       "args": [],
       "returns": [
+        { "type": "boolean", "doc": "True when the read or change succeeded." },
         { "type": "table|nil", "doc": "{ kind = \"path\" | \"entity\" | \"position\", target = entity (path: first node), pos = vec3 (position) }; nil when no order waits." }
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.tempMemory_Remove", "ai.capability.control"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:snapmap_order()", "expect": "(r and type(s)==\"table\") or (r==false and s==nil)", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.cachedMoveCommand.moveReason" }, "field": "value", "op": "exists" } },
       "doc": "Takes the order SnapMap's Follow action gave the demon, removing it from the demon's memory so the game's own behavior never sees it."
     },
     {
@@ -836,6 +997,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.capability.move_and_pursue"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:native_follow_path()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Leaves a SnapMap Follow Path order for the game's own behavior to run and reports whether it still holds the demon."
     },
     {
@@ -848,6 +1010,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.setScriptAbort", "ai.idAI2.event.setScriptAbortFlags", "ai.idAI2.event.ssaction_ClearScriptFlag", "ai.idAI2.event.ssaction_DrawWeapon", "ai.idAI2.event.ssaction_HolsterWeapon", "ai.idAI2.event.ssaction_LoopAnim", "ai.idAI2.event.ssaction_LoopAnimExitAtEnd", "ai.idAI2.event.ssaction_MoveToEntityNoFail", "ai.idAI2.event.ssaction_MoveToPathPoint", "ai.idAI2.event.ssaction_MoveToPathPointNoFail", "ai.idAI2.event.ssaction_MoveToPointNoFail", "ai.idAI2.event.ssaction_PlayAdditiveVoiceOver", "ai.idAI2.event.ssaction_PlayInteractionVoiceOver", "ai.idAI2.event.ssaction_PlayVoiceOver", "ai.idAI2.event.ssaction_ReloadWeapon", "ai.idAI2.event.ssaction_ReloadWeaponTorso", "ai.idAI2.event.ssaction_SearchToTarget", "ai.idAI2.event.ssaction_SetActionNodeGroup", "ai.idAI2.event.ssaction_SetScriptFlag", "ai.idAI2.event.ssaction_StartAnim", "ai.idAI2.event.ssaction_Trigger", "ai.idAI2.event.ssaction_UseZipline", "ai.idAI2.event.ssaction_Wait", "ai.idAI2.event.ssaction_WaitForAnim", "ai.idAI2.event.ssaction_WaitForAnimVia", "ai.capability.control"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:release(false)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Hands the demon back to its own behavior and drops any held order, forced animation, facing or move, until the script next commands it."
     },
     {
@@ -860,6 +1023,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.event.ssaction_ClearScriptFlag", "ai.idAI2.event.ssaction_DrawWeapon", "ai.idAI2.event.ssaction_HolsterWeapon", "ai.idAI2.event.ssaction_LoopAnim", "ai.idAI2.event.ssaction_LoopAnimExitAtEnd", "ai.idAI2.event.ssaction_MoveToEntityNoFail", "ai.idAI2.event.ssaction_MoveToPathPoint", "ai.idAI2.event.ssaction_MoveToPathPointNoFail", "ai.idAI2.event.ssaction_MoveToPointNoFail", "ai.idAI2.event.ssaction_PlayAdditiveVoiceOver", "ai.idAI2.event.ssaction_PlayInteractionVoiceOver", "ai.idAI2.event.ssaction_PlayVoiceOver", "ai.idAI2.event.ssaction_ReloadWeapon", "ai.idAI2.event.ssaction_ReloadWeaponTorso", "ai.idAI2.event.ssaction_SearchToTarget", "ai.idAI2.event.ssaction_SetActionNodeGroup", "ai.idAI2.event.ssaction_SetScriptFlag", "ai.idAI2.event.ssaction_StartAnim", "ai.idAI2.event.ssaction_Trigger", "ai.idAI2.event.ssaction_UseZipline", "ai.idAI2.event.ssaction_Wait", "ai.idAI2.event.ssaction_WaitForAnim", "ai.idAI2.event.ssaction_WaitForAnimVia", "ai.capability.control"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); d:release(false); r,s=d:reclaim(false)", "expect": "r==true and d:exists()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Takes script control of the demon's body back from its own behavior and reports whether the body is ready."
     },
     {
@@ -873,6 +1037,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.anim_variable"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:anim_variable(\"hangoutIndex\",0)", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.animationMemory.hangoutIndex" }, "field": "value", "op": "exists" } },
       "doc": "Sets a variable of the demon's animation web by name."
     },
     {
@@ -883,6 +1048,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAIManager.fields", "ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:relations()", "expect": "type(r)==\"table\"", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Returns the demon's relations to the entities it senses, with how aware it is of each."
     },
     {
@@ -893,6 +1059,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.capability.perception"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,s=d:off_limits()", "expect": "type(r)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is."
     }
   ]

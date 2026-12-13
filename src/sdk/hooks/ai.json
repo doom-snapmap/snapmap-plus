@@ -1,0 +1,151 @@
+{
+  "sites": [
+    {
+      "site": "enemy",
+      "kind": "inline",
+      "target": "AiEnemy",
+      "stolen": 14,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idAI2*",
+          "idEntity*",
+          "int",
+          "bool"
+        ]
+      },
+      "args": [
+        {
+          "name": "self",
+          "type": "ai"
+        },
+        {
+          "name": "enemy",
+          "type": "entity|nil"
+        },
+        {
+          "name": "previous",
+          "type": "entity|nil"
+        },
+        {
+          "name": "cycle",
+          "type": "integer"
+        },
+        {
+          "name": "locked",
+          "type": "boolean"
+        }
+      ],
+      "push": "sh_ai_push_enemy",
+      "doc": "Reports the requested enemy, previous enemy, alert cycle and lock flag at entry, including repeated requests."
+    },
+    {
+      "site": "stimulus",
+      "kind": "inline",
+      "target": "AiStimulus",
+      "stolen": 14,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idAI2*",
+          "idAIEvent*"
+        ]
+      },
+      "args": [
+        {
+          "name": "self",
+          "type": "ai"
+        },
+        {
+          "name": "declaration",
+          "type": "string"
+        },
+        {
+          "name": "origin",
+          "type": "vec3"
+        },
+        {
+          "name": "originator",
+          "type": "entity|nil"
+        },
+        {
+          "name": "instigator",
+          "type": "entity|nil"
+        }
+      ],
+      "push": "sh_ai_push_stimulus",
+      "doc": "Reports a stimulus offered to the demon before its acceptance checks."
+    },
+    {
+      "site": "alert",
+      "kind": "inline",
+      "target": "AiAlert",
+      "stolen": 16,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idAI2*",
+          "int"
+        ]
+      },
+      "args": [
+        {
+          "name": "self",
+          "type": "ai"
+        },
+        {
+          "name": "machine",
+          "type": "string"
+        },
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "previous",
+          "type": "string|nil"
+        }
+      ],
+      "push": "sh_ai_push_alert",
+      "doc": "Reports alert cycle requests and state machine entries with their previous state."
+    },
+    {
+      "site": "transition",
+      "kind": "inline",
+      "target": "AiTransition",
+      "stolen": 18,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idAIFSM*",
+          "void*",
+          "int*",
+          "bool",
+          "bool"
+        ]
+      },
+      "args": [
+        {
+          "name": "self",
+          "type": "ai"
+        },
+        {
+          "name": "machine",
+          "type": "string"
+        },
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "previous",
+          "type": "string|nil"
+        }
+      ],
+      "push": "sh_ai_push_transition",
+      "doc": "Reports state machine entries after the transition.",
+      "feeds": "ai_state",
+      "after_call": true
+    }
+  ]
+}

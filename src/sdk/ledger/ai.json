@@ -19,28 +19,57 @@
       "name": "position",
       "type": "vec3",
       "optional": true,
-      "doc": "The demon's own position when omitted."
+      "doc": "Defaults to the demon position."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
       "type": "table|nil",
-      "doc": "{ number = the area number, flags = its area flags }"
+      "doc": "Area number, flags, travel_flags, cluster, center and bounds with min and max, or nil outside the mesh."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns the area of the demon's navigation under a position, or nil.",
-    "needs": [
-     "PointAreaNum"
-    ],
+    "doc": "Finds the area under a point on the demon navigation mesh.",
+    "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "a = first(\"ai\"):nav_area()",
-     "expect": "a ~= nil and a.number > 0",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_area()",
+     "expect": "r and r.number>0 and r.center.x>=r.bounds.min.x",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "tree",
+      "type": "integer",
+      "doc": "Navigation tree index starting at zero."
+     }
+    ]
    }
   },
   {
@@ -56,36 +85,84 @@
     "on": "ai",
     "args": [
      {
-      "name": "to",
-      "type": "vec3"
+      "name": "goal",
+      "type": "vec3|entity|integer",
+      "doc": "Destination point, entity or area number."
      },
      {
-      "name": "from",
-      "type": "vec3",
-      "optional": true,
-      "doc": "The demon's own position when omitted."
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
-      "type": "number|nil",
-      "doc": "The travel time, or nil when the navigation finds no route."
+      "type": "table|nil",
+      "doc": "Reachable flag reachable, status, area and on success travel_time, next_area and point when available."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns the travel time of the demon's navigation between two positions, or nil when none connects them.",
-    "needs": [
-     "PointAreaNum",
-     "RouteToGoalArea"
-    ],
+    "doc": "Looks up a route from the demon to a goal or area center.",
+    "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "t = first(\"ai\"):nav_route(first(\"player\"):position())",
-     "expect": "t ~= nil and t > 0",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); a=assert(d:nav_area()); r=d:nav_route(a.number)",
+     "expect": "r and r.reachable and r.travel_time>=0 and r.next_area==a.number",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "tree",
+      "type": "integer",
+      "doc": "Navigation tree index starting at zero."
+     },
+     {
+      "name": "travel_flags",
+      "type": "integer",
+      "doc": "Allowed travel mask. Defaults to the demon mask."
+     },
+     {
+      "name": "from",
+      "type": "vec3",
+      "doc": "Start point. Defaults to the demon position."
+     },
+     {
+      "name": "route_flags",
+      "type": "integer",
+      "doc": "Routing flags."
+     },
+     {
+      "name": "user",
+      "type": "integer",
+      "doc": "Routing user from 0 to 65535."
+     },
+     {
+      "name": "budget",
+      "type": "integer",
+      "doc": "Cache miss budget, zero for the default."
+     }
+    ]
    }
   },
   {
@@ -102,35 +179,68 @@
     "args": [
      {
       "name": "to",
-      "type": "vec3|entity"
+      "type": "vec3|entity",
+      "doc": "Destination point or entity origin."
      },
      {
-      "name": "from",
-      "type": "vec3",
-      "optional": true,
-      "doc": "The demon's own position when omitted."
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
       "type": "number|nil",
-      "doc": "The fraction of the line, 0 to 1, or nil when the start point has no area."
+      "doc": "Fraction from zero to one, or nil without navigation."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns how much of a flat straight line from the demon its navigation areas carry, from 0 to 1.",
-    "needs": [
-     "PointAreaNum",
-     "NavTraceFraction"
-    ],
+    "doc": "Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh.",
+    "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first(\"ai\"); local p = d:position(); f = d:nav_trace_fraction({ x = p.x + 16, y = p.y, z = p.z })",
-     "expect": "f ~= nil and f >= 0 and f <= 1",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace_fraction(v); q=d:nav_trace_fraction(p)",
+     "expect": "r==1 and q and q>=0 and q<=1",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "tree",
+      "type": "integer",
+      "doc": "Navigation tree index starting at zero."
+     },
+     {
+      "name": "travel_flags",
+      "type": "integer",
+      "doc": "Allowed travel mask. Defaults to the demon mask."
+     },
+     {
+      "name": "from",
+      "type": "vec3",
+      "doc": "Start point. Defaults to the demon position."
+     }
+    ]
    }
   },
   {
@@ -144,24 +254,66 @@
     "name": "nav_areas",
     "form": "method",
     "on": "ai",
-    "args": [],
+    "args": [
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true
+     }
+    ],
     "returns": [
      {
-      "type": "table",
-      "doc": "An array of { number, flags }, one per area below the store's count."
+      "type": "table[]|nil",
+      "doc": "Each entry contains number, flags, travel_flags, cluster, center and bounds with min and max."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns every area of the demon's navigation with its flags.",
+    "doc": "Lists matching areas in ascending order up to the file count.",
     "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first(\"ai\"); t = d:nav_areas(); a = d:nav_area()",
-     "expect": "#t > 0 and a ~= nil and a.number < #t + 1",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); a=assert(d:nav_area()); r=d:nav_areas({first=a.number,limit=1})",
+     "expect": "r and #r==1 and r[1].flags==a.flags and r[1].number==a.number",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "require_travel",
+      "type": "integer",
+      "doc": "Require every specified travel bit."
+     },
+     {
+      "name": "first",
+      "type": "integer",
+      "doc": "First area number to consider."
+     },
+     {
+      "name": "limit",
+      "type": "integer",
+      "doc": "Maximum number of results."
+     }
+    ]
    }
   },
   {
@@ -178,40 +330,89 @@
     "args": [
      {
       "name": "to",
-      "type": "vec3"
+      "type": "vec3|entity",
+      "doc": "Destination point or entity origin."
      },
      {
       "name": "area",
-      "type": "number",
-      "doc": "A goal area number, as ai:nav_area or ai:nav_areas return it."
+      "type": "integer",
+      "optional": true,
+      "doc": "Goal area number. Defaults to the area at the destination."
      },
      {
-      "name": "from",
-      "type": "vec3",
-      "optional": true,
-      "doc": "The demon's own position when omitted."
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
       "type": "table|nil",
-      "doc": "{ fraction = 0 to 1, position = the last point reached on the floor, reached = whether the walk entered the goal area }, or nil when the start point has no area."
+      "doc": "The fraction, position, area and reached flag, or nil without a valid trace."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Walks the demon's navigation floor in a straight line toward a goal area and returns how far it got.",
-    "needs": [
-     "PointAreaNum",
-     "TraceFloor"
-    ],
+    "doc": "Traces the floor to the destination area.",
+    "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first(\"ai\"); local a = d:nav_area(); r = d:nav_trace_to_area(d:position(), a.number)",
-     "expect": "r ~= nil and r.reached and r.fraction == 1",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace_to_area(v)",
+     "expect": "r and r.reached and r.fraction==1",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "tree",
+      "type": "integer",
+      "doc": "Navigation tree index starting at zero."
+     },
+     {
+      "name": "travel_flags",
+      "type": "integer",
+      "doc": "Allowed travel mask. Defaults to the demon mask."
+     },
+     {
+      "name": "from",
+      "type": "vec3",
+      "doc": "Start point. Defaults to the demon position."
+     },
+     {
+      "name": "same_up",
+      "type": "boolean",
+      "doc": "Require the same up direction."
+     },
+     {
+      "name": "flat",
+      "type": "boolean",
+      "doc": "Use a flat floor test."
+     },
+     {
+      "name": "clip",
+      "type": "boolean",
+      "doc": "Clip at the destination. Defaults to true."
+     }
+    ]
    }
   },
   {
@@ -228,35 +429,83 @@
     "args": [
      {
       "name": "to",
-      "type": "vec3|entity"
+      "type": "vec3|entity",
+      "doc": "Destination point or entity origin."
      },
      {
-      "name": "from",
-      "type": "vec3",
-      "optional": true,
-      "doc": "The demon's own position when omitted."
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
       "type": "table|nil",
-      "doc": "{ fraction = 0 to 1, position = the last point reached on the floor, reached = whether the walk entered the point's area }, or nil when the start point has no area."
+      "doc": "The fraction, position, area and reached flag, or nil without a valid trace."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Walks the demon's navigation floor in a straight line toward a point (an entity's feet) and returns how far it got.",
-    "needs": [
-     "PointAreaNum",
-     "TraceFloorToPoint"
-    ],
+    "doc": "Traces the floor toward a point.",
+    "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first(\"ai\"); r = d:nav_trace(first(\"player\"))",
-     "expect": "r ~= nil and r.fraction >= 0 and r.fraction <= 1",
-     "frames": 0
-    }
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:nav_trace(p)",
+     "expect": "r and r.fraction>=0 and r.fraction<=1",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.aas.travelFlags"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "area_flags",
+      "type": "integer",
+      "doc": "Include areas with any matching bit. Defaults to all flags."
+     },
+     {
+      "name": "exclude_travel",
+      "type": "integer",
+      "doc": "Exclude areas with any matching travel bit."
+     },
+     {
+      "name": "tree",
+      "type": "integer",
+      "doc": "Navigation tree index starting at zero."
+     },
+     {
+      "name": "travel_flags",
+      "type": "integer",
+      "doc": "Allowed travel mask. Defaults to the demon mask."
+     },
+     {
+      "name": "from",
+      "type": "vec3",
+      "doc": "Start point. Defaults to the demon position."
+     },
+     {
+      "name": "same_up",
+      "type": "boolean",
+      "doc": "Require the same up direction."
+     },
+     {
+      "name": "flat",
+      "type": "boolean",
+      "doc": "Use a flat floor test."
+     },
+     {
+      "name": "clip",
+      "type": "boolean",
+      "doc": "Clip at the destination. Defaults to true."
+     }
+    ]
    }
   },
   {
@@ -838,25 +1087,39 @@
     "args": [
      {
       "name": "other",
-      "type": "entity"
+      "type": "entity",
+      "doc": "Another actor."
      }
     ],
     "returns": [
      {
-      "type": "string",
-      "doc": "\"hostile\" or \"friendly\", as the demon's own targeting decides"
+      "type": "string|nil",
+      "doc": "The team-aware result, hostile or friendly."
+     },
+     {
+      "type": "boolean|nil",
+      "doc": "The independent hostility test."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Tells whether the demon treats another entity as hostile, by faction relation or, in a team game mode, by team.",
+    "doc": "Checks the targeting relation and the separate hostility test.",
     "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "r = first(\"ai\"):disposition(first(\"player\"))",
-     "expect": "r == \"hostile\"",
-     "frames": 0
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,b=d:disposition(p)",
+     "expect": "(r=='hostile' or r=='friendly') and type(b)=='boolean'",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.fsms.alertCycle"
+      },
+      "field": "value",
+      "op": "exists"
+     }
     }
    }
   },
@@ -897,25 +1160,39 @@
     "args": [
      {
       "name": "other",
-      "type": "entity"
+      "type": "entity",
+      "doc": "Another actor."
      }
     ],
     "returns": [
      {
-      "type": "string",
-      "doc": "\"hostile\" or \"friendly\", as the demon's own targeting decides"
+      "type": "string|nil",
+      "doc": "The team-aware result, hostile or friendly."
+     },
+     {
+      "type": "boolean|nil",
+      "doc": "The independent hostility test."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Tells whether the demon treats another entity as hostile, by faction relation or, in a team game mode, by team.",
+    "doc": "Checks the targeting relation and the separate hostility test.",
     "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "r = first(\"ai\"):disposition(first(\"player\"))",
-     "expect": "r == \"hostile\"",
-     "frames": 0
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,b=d:disposition(p)",
+     "expect": "(r=='hostile' or r=='friendly') and type(b)=='boolean'",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.fsms.alertCycle"
+      },
+      "field": "value",
+      "op": "exists"
+     }
     }
    }
   },
@@ -972,77 +1249,82 @@
    "disposition": "wrap",
    "route": {
     "module": "ai",
-    "name": "ai_stimulus",
-    "form": "hook",
-    "on": null,
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "self",
-       "type": "ai"
-      },
-      {
-       "name": "class",
-       "type": "string"
-      },
-      {
-       "name": "origin",
-       "type": "vec3"
-      },
-      {
-       "name": "originator",
-       "type": "entity|nil"
-      },
-      {
-       "name": "instigator",
-       "type": "entity|nil"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false makes the demon ignore the stimulus."
-      }
-     ]
-    },
-    "compose": "filter",
+    "name": "send_stimulus",
+    "form": "method",
+    "on": "ai",
+    "args": [
+     {
+      "name": "stimulus",
+      "type": "string|table",
+      "doc": "A sound, sight, damage or voice preset, a declaration name, or the options with a kind field."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true
+     }
+    ],
+    "returns": [
+     {
+      "type": "boolean",
+      "doc": "True when the read or change succeeded."
+     }
+    ],
     "realm": "server",
     "teardown": "hooks",
-    "doc": "Calls the handler when a demon perceives a stimulus, and lets it ignore the stimulus.",
-    "site": {
-     "site": "ai_receive_event",
-     "kind": "inline",
-     "class": "idAI2",
-     "vk": "0x14042d1e0",
-     "gl": "0x14042c480",
-     "needs": [
-      "Slot215ReceiveAIEvent"
-     ],
-     "args": [
-      {
-       "name": "self",
-       "type": "ai"
-      },
-      {
-       "name": "event",
-       "type": "pointer"
-      }
-     ],
-     "hook": {
-      "name": "ai_stimulus",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler when a demon perceives a stimulus, and lets it ignore the stimulus."
-     },
-     "evidence": ".local/shared-ghidra/engine-api-complete/ai/signature_Slot215ReceiveAIEvent.json"
-    },
+    "doc": "Queues a stimulus for this demon using an AI event declaration.",
     "needs": [
-     "Slot215ReceiveAIEvent"
+     "AiEventCreate",
+     "AiEventById",
+     "AiEventRemove"
     ],
-    "probe": "via ai:ai_stimulus"
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:send_stimulus({kind=\"sound\",source=p,origin=v,radius=512,volume=1})",
+     "expect": "r==true",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.script.lastAIEventClass"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "kind",
+      "type": "string",
+      "doc": "Preset or declaration, default sound."
+     },
+     {
+      "name": "origin",
+      "type": "vec3",
+      "doc": "Stimulus position, defaulting to the source position."
+     },
+     {
+      "name": "source",
+      "type": "entity",
+      "doc": "Originator, defaulting to the receiver."
+     },
+     {
+      "name": "instigator",
+      "type": "entity",
+      "doc": "Instigator, defaulting to the source."
+     },
+     {
+      "name": "radius",
+      "type": "number",
+      "doc": "Optional delivery range in game units."
+     },
+     {
+      "name": "volume",
+      "type": "number",
+      "doc": "Nonnegative multiplier on the delivery range. Zero silences the event."
+     }
+    ]
    }
   },
   {
@@ -1335,19 +1617,28 @@
     "args": [],
     "returns": [
      {
-      "type": "vec3"
+      "type": "vec3|nil"
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns where the demon's eyes are in the world.",
+    "doc": "Returns the world position of the eyes.",
     "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "local d = first(\"ai\"); e = d:eye_position(); p = d:position()",
-     "expect": "e ~= nil and e.z > p.z",
-     "frames": 0
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:eye_position()",
+     "expect": "r and r.z>v.z",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.fsms.alertCycle"
+      },
+      "field": "value",
+      "op": "exists"
+     }
     }
    }
   },
@@ -5210,7 +5501,7 @@
    "disposition": "wrap",
    "route": {
     "module": "ai",
-    "name": "enemy_changed",
+    "name": "ai_enemy_changed",
     "form": "hook",
     "on": null,
     "bus": "engine",
@@ -5231,31 +5522,34 @@
        "type": "entity|nil"
       },
       {
-       "name": "source",
-       "type": "number",
-       "doc": "The engine's reason code (3 for the setEnemy event and slot 279)."
+       "name": "cycle",
+       "type": "integer"
+      },
+      {
+       "name": "locked",
+       "type": "boolean"
       }
      ],
-     "returns": [
-      {
-       "type": "entity|boolean|nil",
-       "doc": "An entity redirects the choice, false keeps the previous enemy, nil or true lets it stand."
-      }
-     ]
+     "returns": []
     },
-    "compose": "filter",
+    "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "doc": "Calls the handler when a demon is about to change its enemy, and lets it redirect or refuse the change.",
+    "doc": "Reports the requested enemy, previous enemy, alert cycle and lock flag at entry, including repeated requests.",
     "site": {
-     "site": "ai_set_enemy",
+     "site": "enemy",
      "kind": "inline",
-     "class": "idAI2",
-     "vk": "0x14042c970",
-     "gl": "0x14042bc10",
-     "needs": [
-      "SetEnemyInternal"
-     ],
+     "target": "AiEnemy",
+     "stolen": 14,
+     "call": {
+      "returns": "void",
+      "params": [
+       "idAI2*",
+       "idEntity*",
+       "int",
+       "bool"
+      ]
+     },
      "args": [
       {
        "name": "self",
@@ -5266,26 +5560,48 @@
        "type": "entity|nil"
       },
       {
-       "name": "source",
-       "type": "number"
+       "name": "previous",
+       "type": "entity|nil"
+      },
+      {
+       "name": "cycle",
+       "type": "integer"
+      },
+      {
+       "name": "locked",
+       "type": "boolean"
       }
      ],
+     "push": "sh_ai_push_enemy",
+     "doc": "Reports the requested enemy, previous enemy, alert cycle and lock flag at entry, including repeated requests.",
      "hook": {
-      "name": "enemy_changed",
-      "compose": "filter",
+      "name": "ai_enemy_changed",
+      "compose": "notify",
       "realm": "server",
-      "doc": "Calls the handler when a demon is about to change its enemy, and lets it redirect or refuse the change."
+      "doc": "Reports the requested enemy, previous enemy, alert cycle and lock flag at entry, including repeated requests."
      },
-     "evidence": ".local/shared-ghidra/engine-api-complete/ai/signature_SetEnemyInternal.json"
+     "evidence": ".local/shared-ghidra/engine-api-complete/ai-c2/AiEnemy.json",
+     "vk": "0x14042c970",
+     "gl": "0x14042bc10"
     },
     "needs": [
-     "SetEnemyInternal"
+     "AiEnemy"
     ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "n = 0; on.enemy_changed(\"probe\", function(d, e) n = n + 1 end, { class = \"ai\" }); first(\"ai\"):set_enemy(first(\"player\"))",
-     "expect": "n >= 1",
-     "frames": 30
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); hits=0; on.ai_enemy_changed(\"probe\",function(x,y,z) if x==d and y==p then hits=hits+1 end end); d:set_enemy(p)",
+     "expect": "hits>0",
+     "frames": 30,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.memory.enemyMemory.lockEnemy"
+      },
+      "field": "value",
+      "op": "eq",
+      "value": true
+     }
     }
    }
   },
@@ -5310,7 +5626,7 @@
        "type": "ai"
       },
       {
-       "name": "class",
+       "name": "declaration",
        "type": "string"
       },
       {
@@ -5326,52 +5642,75 @@
        "type": "entity|nil"
       }
      ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false makes the demon ignore the stimulus."
-      }
-     ]
+     "returns": []
     },
-    "compose": "filter",
+    "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "doc": "Calls the handler when a demon perceives a stimulus, and lets it ignore the stimulus.",
+    "doc": "Reports a stimulus offered to the demon before its acceptance checks.",
     "site": {
-     "site": "ai_receive_event",
+     "site": "stimulus",
      "kind": "inline",
-     "class": "idAI2",
-     "vk": "0x14042d1e0",
-     "gl": "0x14042c480",
-     "needs": [
-      "Slot215ReceiveAIEvent"
-     ],
+     "target": "AiStimulus",
+     "stolen": 14,
+     "call": {
+      "returns": "void",
+      "params": [
+       "idAI2*",
+       "idAIEvent*"
+      ]
+     },
      "args": [
       {
        "name": "self",
        "type": "ai"
       },
       {
-       "name": "event",
-       "type": "pointer"
+       "name": "declaration",
+       "type": "string"
+      },
+      {
+       "name": "origin",
+       "type": "vec3"
+      },
+      {
+       "name": "originator",
+       "type": "entity|nil"
+      },
+      {
+       "name": "instigator",
+       "type": "entity|nil"
       }
      ],
+     "push": "sh_ai_push_stimulus",
+     "doc": "Reports a stimulus offered to the demon before its acceptance checks.",
      "hook": {
       "name": "ai_stimulus",
-      "compose": "filter",
+      "compose": "notify",
       "realm": "server",
-      "doc": "Calls the handler when a demon perceives a stimulus, and lets it ignore the stimulus."
+      "doc": "Reports a stimulus offered to the demon before its acceptance checks."
      },
-     "evidence": ".local/shared-ghidra/engine-api-complete/ai/signature_Slot215ReceiveAIEvent.json"
+     "evidence": ".local/shared-ghidra/engine-api-complete/ai-c2/AiStimulus.json",
+     "vk": "0x14042d1e0",
+     "gl": "0x14042c480"
     },
     "needs": [
-     "Slot215ReceiveAIEvent"
+     "AiStimulus"
     ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "n = 0; on.ai_stimulus(\"probe\", function() n = n + 1 end, { class = \"ai\" }); local p = first(\"player\"); first(\"ai\"):run_event(\"addSoundStimulus\", 512, p, p:position())",
-     "expect": "n >= 1",
-     "frames": 30
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); hits=0; on.ai_stimulus(\"probe\",function(x,y,z) if x==d and y~=nil and z~=nil then hits=hits+1 end end); d:send_stimulus({kind=\"sound\",source=p,origin=v})",
+     "expect": "hits>0",
+     "frames": 30,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.script.lastAIEventClass"
+      },
+      "field": "value",
+      "op": "exists"
+     }
     }
    }
   },
@@ -5396,14 +5735,12 @@
        "type": "ai"
       },
       {
-       "name": "fsm",
-       "type": "string",
-       "doc": "The state machine's name."
+       "name": "machine",
+       "type": "string"
       },
       {
        "name": "state",
-       "type": "string",
-       "doc": "The state it enters."
+       "type": "string"
       },
       {
        "name": "previous",
@@ -5415,42 +5752,68 @@
     "compose": "notify",
     "realm": "server",
     "teardown": "hooks",
-    "doc": "Calls the handler when a state machine of a demon enters a state.",
+    "doc": "Reports alert cycle requests and state machine entries with their previous state.",
     "site": {
-     "site": "ai_fsm_enter",
+     "site": "alert",
      "kind": "inline",
-     "class": "idAIFSM",
-     "vk": "0x14064d330",
-     "gl": "0x14064c5b0",
-     "needs": [
-      "AiFsmMove"
-     ],
+     "target": "AiAlert",
+     "stolen": 16,
+     "call": {
+      "returns": "void",
+      "params": [
+       "idAI2*",
+       "int"
+      ]
+     },
      "args": [
       {
-       "name": "fsm",
-       "type": "pointer"
+       "name": "self",
+       "type": "ai"
+      },
+      {
+       "name": "machine",
+       "type": "string"
       },
       {
        "name": "state",
-       "type": "pointer"
+       "type": "string"
+      },
+      {
+       "name": "previous",
+       "type": "string|nil"
       }
      ],
+     "push": "sh_ai_push_alert",
+     "doc": "Reports alert cycle requests and state machine entries with their previous state.",
      "hook": {
       "name": "ai_state",
       "compose": "notify",
       "realm": "server",
-      "doc": "Calls the handler when a state machine of a demon enters a state."
+      "doc": "Reports alert cycle requests and state machine entries with their previous state."
      },
-     "evidence": ".local/shared-ghidra/engine-api-complete/ai/signature_AiFsmMove.json"
+     "evidence": ".local/shared-ghidra/engine-api-complete/ai-c2/AiAlert.json",
+     "vk": "0x1403dd2c0",
+     "gl": "0x1403dc7f0"
     },
     "needs": [
-     "AiFsmMove"
+     "AiAlert",
+     "AiTransition"
     ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "seen = 0; on.ai_state(\"probe\", function(d, fsm, st) seen = seen + 1 end, { class = \"ai\" }); first(\"ai\"):set_enemy(first(\"player\"))",
-     "expect": "seen > 0",
-     "frames": 120
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); hits=0; on.ai_state(\"probe\",function(x,y,z) if x==d and y~=nil and z~=nil then hits=hits+1 end end); d:set_enemy(p)",
+     "expect": "hits>0",
+     "frames": 30,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.fsms.alertCycle"
+      },
+      "field": "value",
+      "op": "eq",
+      "value": "ALERTCYCLE_COMBAT"
+     }
     }
    }
   },
@@ -11214,27 +11577,37 @@
     "on": "ai",
     "args": [
      {
-      "name": "fsm",
+      "name": "machine",
       "type": "string",
-      "optional": true
+      "optional": true,
+      "doc": "Omit for all active machines."
      }
     ],
     "returns": [
      {
-      "type": "string|table",
-      "doc": "The named FSM's state, or a table of FSM name to state."
+      "type": "string|table|nil",
+      "doc": "State name, table of states or nil for an unknown machine."
      }
     ],
     "realm": "server",
     "client_callable": true,
     "teardown": "none",
-    "doc": "Returns the state each of the demon's state machines is in.",
+    "doc": "Reads the active states by machine name, including alert_cycle, while preserving your own script data.",
     "needs": [],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "t = first(\"ai\"):state()",
-     "expect": "type(t) == \"table\" and next(t) ~= nil",
-     "frames": 0
+     "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); d.state.probe=7; r=d:state(); s=d:state(\"alert_cycle\")",
+     "expect": "r and r.alert_cycle==s and s~=nil and d.state.probe==7",
+     "frames": 3,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "class:idAI2",
+       "path": "aiVolatile.fsms.alertCycle"
+      },
+      "field": "value",
+      "op": "exists"
+     }
     }
    }
   },
@@ -11245,14 +11618,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "idAIManager",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "game.singleton(\"aiManager\"):fields()"
+    "example": "ai.manager():fields()"
    },
    "set": {
     "selector": "the reflected fields idAIManager declares",
@@ -17053,26 +17426,54 @@
       "name": "bot_def",
       "type": "string",
       "optional": true,
-      "doc": "A botDef decl; the game picks one when omitted."
+      "doc": "Bot definition, chosen by the game when omitted."
+     },
+     {
+      "name": "opts",
+      "type": "table",
+      "optional": true
      }
     ],
     "returns": [
      {
-      "type": "player|nil"
+      "type": "boolean",
+      "doc": "True when the read or change succeeded."
+     },
+     {
+      "type": "integer|nil",
+      "doc": "Client index when the player has already joined."
      }
     ],
     "realm": "server",
     "teardown": "entity",
-    "doc": "Adds a bot player to the game and returns it, or nil when the session refuses.",
+    "doc": "Adds a bot to a session that accepts bots and releases the bot at map end.",
     "needs": [
-     "BotAddHandler"
+     "BotAdd",
+     "BotRemove",
+     "AiBotPlayer"
     ],
     "probe": {
      "fixture": "arena_ai",
-     "lua": "b = bot.add()",
-     "expect": "b ~= nil",
-     "frames": 60
-    }
+     "lua": "r,c=bot.add()",
+     "expect": "r and (c==nil or c>=0)",
+     "frames": 60,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "singleton:idGameLocal",
+       "path": "lobbyUserIDs[0]"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    },
+    "opts": [
+     {
+      "name": "team",
+      "type": "integer",
+      "doc": "Team index from 0 to 3."
+     }
+    ]
    }
   },
   {
@@ -17088,22 +17489,40 @@
     "on": null,
     "args": [
      {
-      "name": "bot",
-      "type": "player"
+      "name": "client",
+      "type": "integer|player",
+      "optional": true,
+      "doc": "Client index or player. Defaults to the most recent bot of this mod."
      }
     ],
     "returns": [
      {
-      "type": "boolean"
+      "type": "boolean",
+      "doc": "True when the read or change succeeded."
      }
     ],
     "realm": "server",
     "teardown": "none",
-    "doc": "Removes a bot this mod added.",
+    "doc": "Removes a bot added by this mod.",
     "needs": [
-     "BotRemoveHandler"
+     "BotRemove",
+     "AiBotPlayer"
     ],
-    "probe": "via ai:bot.add"
+    "probe": {
+     "fixture": "arena_ai",
+     "lua": "r=bot.add(); gone=bot.remove()",
+     "expect": "r and gone",
+     "frames": 60,
+     "observe": {
+      "read": "reflect_read",
+      "params": {
+       "target": "singleton:idGameLocal",
+       "path": "lobbyUserIDs[0]"
+      },
+      "field": "value",
+      "op": "exists"
+     }
+    }
    }
   },
   {

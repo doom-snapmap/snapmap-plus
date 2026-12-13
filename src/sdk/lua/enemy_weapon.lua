@@ -18,14 +18,18 @@ end
 --- Put an item in the demon's hand: its decl name (as its startingInventory names it) or its
 -- inventory index. Answers the hand the game put it in, "left" or "right".
 function W.equip(e, item)
-  return e:equip(item)
+  local _, hand = e:equip(item)
+  return hand
 end
 
 --- The engine's fire mode. W.fire_mode(e, "FIREWHENREADY") sets it (a name with or without the
 -- AIFIREMODE_ prefix, or 0 to 4); W.fire_mode(e) answers the mode the script events set and the
 -- mode the animation events set, as the game's names.
 function W.fire_mode(e, mode)
-  if mode == nil then return e:fire_mode() end
+  if mode == nil then
+    local _, current, anim = e:fire_mode()
+    return current, anim
+  end
   return e:fire_mode(mode)
 end
 
@@ -88,7 +92,7 @@ end
 --- What the engine holds for this demon's weapon, as one table: fire mode, animation fire mode,
 -- trigger, wait over, aim focus, the muzzle test and its inputs. For a probe line.
 function W.state(e)
-  local mode, anim = e:fire_mode()
+  local _, mode, anim = e:fire_mode()
   local on, info = e:muzzle_on_target()
   info = info or {}
   return { mode = mode, anim_mode = anim, pulled = e:trigger_pulled(), ready = e:weapon_ready(),

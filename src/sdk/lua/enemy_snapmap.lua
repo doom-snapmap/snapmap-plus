@@ -30,7 +30,9 @@ function P.reclaim(e)
 end
 
 function P.pursue(e, target, radius, flags, stop)
-  return e:pursue(target, radius, flags, stop)
+  flags = flags or {}
+  return e:pursue(target, { radius = radius, run = flags.run, strafe = flags.strafe,
+    aim_while_moving = flags.aim_while_moving, stop_at_target = stop })
 end
 
 function P.finish_native_path(e)
@@ -178,7 +180,7 @@ function P.think(A, e)
   local s, jumped = P.observe_position(e, pos)
   if jumped and A.stop then A.stop(e) end
   if type(e.snapmap_order) == "function" then
-    local o = e:snapmap_order()
+    local _, o = e:snapmap_order()
     if o then s.order = o end
   end
   local goal = P.order_goal(A, e)
