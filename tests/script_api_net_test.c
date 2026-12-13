@@ -1146,7 +1146,7 @@ static void test_m2_client_realm_enforcement(void)
         "on.think('ai/imp', function() error('server hook must never fire on client') end)\n"
         "on.before_damage('bd', function() error('server hook must never fire on client') end)\n"
         "on.player_move('pm', function() error('server hook must never fire on client') end)\n"
-        "on.weapon_holster('wh', function() error('server hook must never fire on client') end)\n"
+        "on.before_weapon_holster('wh', function() error('server hook must never fire on client') end)\n"
         "on.weapon_deploy('wd', function() error('server hook must never fire on client') end)\n"
         "on.weapon_fire('wf', function() error('server hook must never fire on client') end)\n"
         "on.add('before_damage', 'bd2', function() end)\n"
@@ -1172,7 +1172,7 @@ static void test_m2_client_realm_enforcement(void)
     CHECK(strstr(g_trace_buf, "EBIND:ai/imp|") != NULL);
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_MOVE));
-    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER));
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER));
     /* Client sent 2 custom 0x32 packets directly to host. */
     CHECK(g_ncustoms == 2);
     CHECK(g_customs[0].to_host == 1 && g_customs[1].to_host == 1);
@@ -1419,7 +1419,7 @@ static void test_coop_local_player_and_input_mods(void)
     CHECK(run_lua(
         "api = 1\n"
         "on.spawn('ai/imp', function() end)\n"
-        "on.weapon_holster('wh', function() return false end)\n"
+        "on.before_weapon_holster('wh', function() return false end)\n"
         "on.enemy('ai/imp').think('ai/imp', function() end)\n"
         "fsm.state('S', { enter = function() end })\n"
         "local ps = players()\n"

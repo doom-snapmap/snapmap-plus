@@ -276,6 +276,7 @@ typedef enum sh_sig_id {
     SH_SIG_HandsGetState,
     SH_SIG_HandsInitCookDuration,
     SH_SIG_HandsItemGetMuzzlePos,
+    SH_SIG_HandsPerformMelee,
     SH_SIG_HandsPlayCustomAnim,
     SH_SIG_HandsQueueReload,
     SH_SIG_HandsSelectWeapon,
@@ -284,6 +285,7 @@ typedef enum sh_sig_id {
     SH_SIG_HandsShouldPlayIntroBringup,
     SH_SIG_HandsShowHideItemMesh,
     SH_SIG_HandsSwitchOnEmpty,
+    SH_SIG_HandsThrowItem,
     SH_SIG_HandsWebChangeState,
     SH_SIG_IdFileCompare,
     SH_SIG_IdFileReadString,
@@ -324,6 +326,7 @@ typedef enum sh_sig_id {
     SH_SIG_LocalMapReadCall,
     SH_SIG_LocalSaveDeclChecksumCall,
     SH_SIG_LogicFireDoAction,
+    SH_SIG_LootDropComponentDropLoot,
     SH_SIG_MapGetter,
     SH_SIG_MapInfoCopyToMyMaps,
     SH_SIG_MapInfoDeleteDone,
@@ -579,6 +582,10 @@ typedef enum sh_sig_id {
     SH_SIG_StartSteamVoiceCapture,
     SH_SIG_StaticModelIncRef,
     SH_SIG_StaticModelUpdate,
+    SH_SIG_StatusEffectAddOrRefresh,
+    SH_SIG_StatusEffectAddStatusEffect,
+    SH_SIG_StatusEffectApplyEffect,
+    SH_SIG_StatusEffectRemoveEffect,
     SH_SIG_StridsHash,
     SH_SIG_StridsInsert,
     SH_SIG_StridsSortBody,
@@ -655,14 +662,23 @@ typedef enum sh_sig_id {
     SH_SIG_VtViewPageTable,
     SH_SIG_WaveblastSelectActor,
     SH_SIG_WaveblastShutdown,
+    SH_SIG_WeaponDischargeCharge,
     SH_SIG_WeaponGetAmmoItem,
     SH_SIG_WeaponGetAmmoPerReload,
     SH_SIG_WeaponGetClipSize,
+    SH_SIG_WeaponGiveFullCharge,
+    SH_SIG_WeaponHitscanBody,
     SH_SIG_WeaponHudGameMode,
     SH_SIG_WeaponHudModeCall,
     SH_SIG_WeaponInitForFire,
+    SH_SIG_WeaponPlayFireSound,
+    SH_SIG_WeaponProjectileExplode,
     SH_SIG_WeaponReloadForFireMode,
+    SH_SIG_WeaponReloadStart,
     SH_SIG_WeaponSelectQuickFlip,
+    SH_SIG_WeaponSetChargePercent,
+    SH_SIG_WeaponSetFireMode,
+    SH_SIG_WeaponSoundStart,
     SH_SIG_WeaponTracerManagerAdd,
     SH_SIG_WireConnectCreator1,
     SH_SIG_WorldAreaCellLoad,
@@ -716,6 +732,8 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_GridPropertyChanged 17
 #define SH_SIG_STEAL_GridQuantizeOrigin 15
 #define SH_SIG_STEAL_HandsCanZoom 16
+#define SH_SIG_STEAL_HandsPerformMelee 17
+#define SH_SIG_STEAL_HandsThrowItem 18
 #define SH_SIG_STEAL_ImageAtlasClear 16
 #define SH_SIG_STEAL_ImageAtlasCtor 16
 #define SH_SIG_STEAL_InteractableSpawn 19
@@ -729,6 +747,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_LobbyControllerStartMatch 16
 #define SH_SIG_STEAL_LobbyHandleConnectionRequest 21
 #define SH_SIG_STEAL_LobbySetUserReady 18
+#define SH_SIG_STEAL_LootDropComponentDropLoot 14
 #define SH_SIG_STEAL_MapInfoCopyToMyMaps 19
 #define SH_SIG_STEAL_MapInfoDeleteDone 14
 #define SH_SIG_STEAL_MapInfoUnpublishDone 14
@@ -810,6 +829,8 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_StartMenuThink 19
 #define SH_SIG_STEAL_StaticModelIncRef 15
 #define SH_SIG_STEAL_StaticModelUpdate 16
+#define SH_SIG_STEAL_StatusEffectApplyEffect 16
+#define SH_SIG_STEAL_StatusEffectRemoveEffect 19
 #define SH_SIG_STEAL_StridsSortBody 16
 #define SH_SIG_STEAL_SwfTextOnKeyCall 15
 #define SH_SIG_STEAL_TagInfoLookup 15
@@ -821,7 +842,11 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VtMaterialBind 17
 #define SH_SIG_STEAL_WaveblastSelectActor 14
 #define SH_SIG_STEAL_WaveblastShutdown 16
+#define SH_SIG_STEAL_WeaponHitscanBody 19
+#define SH_SIG_STEAL_WeaponProjectileExplode 14
+#define SH_SIG_STEAL_WeaponReloadStart 15
 #define SH_SIG_STEAL_WeaponSelectQuickFlip 14
+#define SH_SIG_STEAL_WeaponSoundStart 18
 #define SH_SIG_STEAL_WeaponTracerManagerAdd 15
 #define SH_SIG_STEAL_WireConnectCreator1 15
 #define SH_SIG_STEAL_WriteLocalSavedMapText 20

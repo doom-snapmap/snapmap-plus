@@ -246,7 +246,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
   refuses(base([row({ form: 'hook', bus: 'engine', c: undefined, compose: 'notify', client_callable: true, handler: { args: [], returns: [] } })]),
     /hooks use "realm" directly/);
   const t = gen.load(root);
-  const blocked = new Set(['render.hitscan', 'radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'explode']);
+  const blocked = new Set(['render.hitscan', 'weapon.radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'weapon.explode']);
   const mutators = t.rows.filter((x) => x.form !== 'hook' && blocked.has(x.name));
   assert.ok(mutators.length >= blocked.size, 'every combat mutator is still in the table');
   for (const r of mutators) {

@@ -431,8 +431,11 @@ static int push_checked(lua_State *L, const sh_rf_loc *loc, char *err, size_t ca
     case SH_RF_REF: {
         const void *obj = NULL;
         const char *cls = NULL;
-        if (g_host.follow_ref && g_host.follow_ref(g_host.ctx, loc->addr, loc->type, &obj, &cls) && obj && g_ops.push_entity)
-            g_ops.push_entity(L, g_ops.ctx, (void *)obj);
+        if (g_host.follow_ref && g_host.follow_ref(g_host.ctx, loc->addr, loc->type, &obj, &cls) && obj) {
+            if (cls && is_a(cls, "idEntity") && g_ops.push_entity)
+                g_ops.push_entity(L, g_ops.ctx, (void *)obj);
+            else lua_pushboolean(L, 1); /* as for a class pointer, a dotted path can enter it */
+        }
         else lua_pushnil(L);
         return 1;
     }
@@ -765,6 +768,8 @@ static void *subject(lua_State *L, const char *call, const char **cls)
     uint64_t key;
     void *ent;
     if (sh_script_handle_at(L, 1, &kind, &key) == 2) {
+        if (kind == SH_API_KIND_DAMAGE_VIEW && !strcmp(call, "set"))
+            sh_script_refuse(L, "damage parameters are read-only");
         ent = sh_script_handle_object(kind, key, cls);
         if (ent && (!*cls || !ready())) sh_script_refuse(L, "%s needs a reflected object", call);
         return ent;
@@ -1023,6 +1028,7 @@ void sh_script_api_reflect_register(void)
 #ifndef SH_SCRIPT_PURE
 #include <windows.h>
 #include "../typeinfo.h"
+#include "script_hook_sites.h"
 
 #define ENT_DECL_OFF        0x6D0u      /* idEntity: its entityDef */
 #define DECL_CLASSNAME_OFF  0x60u       /* idDeclEntityDef: the class name */
@@ -1121,6 +1127,19 @@ static int e_follow_ref(void *c, const void *addr, const char *declared, const v
     void *ent;
     (void)c;
     if (!e || !e->resolve || !e_read(NULL, (const uint8_t *)addr + SH_RF_REF_SPAWN_ID, &id, sizeof id)) return 0;
+    if (!is_a(declared, "idEntity") && is_a(declared, "idEventReceiver")) {
+        /* Managed non-entities have object numbers, outside the entity table.
+         * Follow only a resolved weak reference. A pending reference can still
+         * carry the previous target in its cache. */
+        uint32_t serial;
+        const void *const *vt;
+        if (!e_read(NULL, (const uint8_t *)addr + 4, &serial, sizeof serial) || serial != id ||
+            !e_read(NULL, (const uint8_t *)addr + 8, &ent, sizeof ent) || !ent ||
+            !e_read(NULL, ent, &vt, sizeof vt) || !(*cls = sh_rtti_class_of(vt)) ||
+            !is_a(*cls, declared)) return 0;
+        *object = ent;
+        return 1;
+    }
     ent = e->resolve(id);
     if (!ent) return 0;
     *object = ent;
@@ -1132,6 +1151,11 @@ static const char *e_object_class(void *c, const void *object, const char *decla
 {
     (void)c;
     if (is_a(declared, "idEntity")) return e_entity_class(NULL, (void *)object);
+    if (is_a(declared, "idEventReceiver")) {
+        const void *const *vt;
+        const char *actual = e_read(NULL, object, &vt, sizeof vt) ? sh_rtti_class_of(vt) : NULL;
+        if (actual && is_a(actual, declared)) return actual;
+    }
     return NULL;
 }
 static char *e_str_read(void *c, const void *idstr, size_t *len)
@@ -1158,7 +1182,18 @@ static const char *e_resource_name(void *c, const void *object)
     __except (EXCEPTION_EXECUTE_HANDLER) { name = NULL; }
     return name;
 }
-/* The decl type a class names: idDeclSnapAIEncounter -> snapAIEncounter, idMaterial -> material. */
+/* A class name does not always invert the registry key. For instance
+ * idDeclWeapon_ArcCannonData is registered as weaponDataArcCannon.
+ * Resolve the class in the same registry used by decl() before journaling
+ * a pointer edit or looking up its owner during map-end restoration. */
+static int registered_class(const char *type, const char *cls)
+{
+    const uint8_t *m = sh_script_decl_type_manager(type);
+    const char *actual = NULL;
+    if (!m || !e_read(NULL, m + 0x10, &actual, sizeof actual) || !actual) return 0;
+    __try { return !strcmp(cls, actual); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
 static void *e_resource_find(void *c, const char *cls, const char *name)
 {
     char type[256];
@@ -1169,6 +1204,15 @@ static void *e_resource_find(void *c, const char *cls, const char *name)
     if (!t[0] || strlen(t) >= sizeof type) return NULL;
     strcpy_s(type, sizeof type, t);
     type[0] = (char)tolower((unsigned char)type[0]);
+    if (!registered_class(type, cls)) {
+        for (size_t i = 0; i < SH_API_DECL_POLICY_COUNT; ++i) {
+            const sh_api_decl_policy *entry = &SH_API_DECL_POLICY[i];
+            if (entry->read && registered_class(entry->type, cls)) {
+                void *match = sh_script_combat_decl(entry->type, name);
+                if (match) return match;
+            }
+        }
+    }
     return sh_script_combat_decl(type, name);
 }
 static void e_push_entity(lua_State *L, void *c, void *ent) { (void)c; sh_script_api_push_engine_entity(L, ent); }

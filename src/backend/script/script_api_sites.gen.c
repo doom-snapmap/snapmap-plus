@@ -73,6 +73,16 @@ void sh_api_sites_register(void)
 }
 #endif
 
+/* The subtrees below a vslot site's class that it leaves alone. */
+static const char *const k_except_weapon_damage_idanimated_animweb[] = { "idAnimated_AnimWeb_Samuel", "idAnimated_DemonicBait", "idAnimated_DemonicEcho", NULL };
+static const char *const k_except_weapon_damage_idanimatedentity[] = { "idAFEntity_Corpse", "idAFEntity_Dummy", "idAI2", "idAnimated_AnimWeb", "idCorpse", "idDemonPlayer", "idDesignSystemsEntity", "idGoreEntity", "idHologram", "idInteractable", "idJostleAnimated", "idMover", "idPlayer", "idProjectile", "idProp_Moveable", "idProp_WeaponStatic", "idRailTurret", "idTurret", NULL };
+static const char *const k_except_weapon_damage_iddesignsystemsentity[] = { "idDesignSystems_ForceFieldGate", "idDesignSystems_Turret", NULL };
+static const char *const k_except_weapon_damage_iddynamicentity[] = { "idDynamicEntity_Damageable", "idWaveShield", NULL };
+static const char *const k_except_weapon_damage_idinteractable[] = { "idInteractable_PowerCoreReceptacle", NULL };
+static const char *const k_except_weapon_damage_idjostleanimated[] = { "idJostleSwivel", NULL };
+static const char *const k_except_weapon_damage_idprojectile[] = { "idProjectile_StrikerGrenade", NULL };
+static const char *const k_except_weapon_damage_idprop_moveable[] = { "idProp_Breakable", "idProp_Explosive", "idProp_FlagMode_Flag", NULL };
+
 const sh_api_site_info SH_API_SITES[] = {
     { "core:post_notice", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PostNotice, NULL },
     { "core:process_event", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ProcessEventArgPtr, NULL },
@@ -80,5 +90,55 @@ const sh_api_site_info SH_API_SITES[] = {
     { "entity:pool_return", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityPoolReturn, NULL },
     { "physics:collide", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 3, NULL, "idPhysicsCallbacks", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_collide) },
     { "physics:physics_update", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 40, NULL, "idPhysics", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_physics_update) },
+    { "weapon:apply_effect", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_StatusEffectApplyEffect, NULL },
+    { "weapon:damage_idafentity_corpse", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAFEntity_Corpse", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idafentity_dummy", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAFEntity_Dummy", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimated_animweb", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimated_AnimWeb", k_except_weapon_damage_idanimated_animweb, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimated_animweb_samuel", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimated_AnimWeb_Samuel", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimated_demonicbait", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimated_DemonicBait", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimated_demonicecho", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimated_DemonicEcho", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimated_smm_pillar", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimated_SMM_Pillar", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idanimatedentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAnimatedEntity", k_except_weapon_damage_idanimatedentity, SH_SIG_NONE, NULL },
+    { "weapon:damage_idbreakable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idBreakable", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idcorpse", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idCorpse", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddamageableentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDamageableEntity", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddesignsystems_forcefieldgate", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDesignSystems_ForceFieldGate", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddesignsystems_turret", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDesignSystems_Turret", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddesignsystemsentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDesignSystemsEntity", k_except_weapon_damage_iddesignsystemsentity, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddestroyableprop", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDestroyableProp", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddynamicentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDynamicEntity", k_except_weapon_damage_iddynamicentity, SH_SIG_NONE, NULL },
+    { "weapon:damage_iddynamicentity_damageable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idDynamicEntity_Damageable", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idgoreentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idGoreEntity", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idhologram", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idHologram", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idinteractable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idInteractable", k_except_weapon_damage_idinteractable, SH_SIG_NONE, NULL },
+    { "weapon:damage_idjostleanimated", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idJostleAnimated", k_except_weapon_damage_idjostleanimated, SH_SIG_NONE, NULL },
+    { "weapon:damage_idjostlespring", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idJostleSpring", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idjostleswivel", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idJostleSwivel", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idmover", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idMover", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprojectile", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProjectile", k_except_weapon_damage_idprojectile, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop2", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp2", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop_breakable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp_Breakable", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop_explosive", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp_Explosive", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop_flagmode_flag", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp_FlagMode_Flag", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop_moveable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp_Moveable", k_except_weapon_damage_idprop_moveable, SH_SIG_NONE, NULL },
+    { "weapon:damage_idprop_weaponstatic", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idProp_WeaponStatic", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idrailturret", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idRailTurret", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idtrigger_damage", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idTrigger_Damage", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idturret", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idTurret", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idvolume_matterballcore", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idVolume_MatterBallCore", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idvolume_trigger_editable_damageable", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idVolume_Trigger_Editable_Damageable", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idwaveshield", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idWaveShield", NULL, SH_SIG_NONE, NULL },
+    { "weapon:damage_idworlddestructibleentity", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idWorldDestructibleEntity", NULL, SH_SIG_NONE, NULL },
+    { "weapon:hitscan", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponHitscanBody, NULL },
+    { "weapon:loot_drop", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_LootDropComponentDropLoot, NULL },
+    { "weapon:melee", SH_API_SITE_KIND_INLINE, 0, 0, 0, 17, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_HandsPerformMelee, NULL },
+    { "weapon:pickup", SH_API_SITE_KIND_VSLOT, 1, 0, 0, 0, SH_SITE_FIX_NONE, 0, 19, NULL, "idUseableComponent", NULL, SH_SIG_NONE, NULL },
+    { "weapon:projectile_explode", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponProjectileExplode, NULL },
+    { "weapon:remove_effect", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_StatusEffectRemoveEffect, NULL },
+    { "weapon:throw_item", SH_API_SITE_KIND_INLINE, 0, 0, 0, 18, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_HandsThrowItem, NULL },
+    { "weapon:weapon_alt_fire", SH_API_SITE_KIND_VSLOT, 1, 0, 0, 0, SH_SITE_FIX_NONE, 0, 98, NULL, "idWeapon", NULL, SH_SIG_NONE, NULL },
+    { "weapon:weapon_reload_start", SH_API_SITE_KIND_INLINE, 0, 0, 0, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponReloadStart, NULL },
+    { "weapon:weapon_sound", SH_API_SITE_KIND_INLINE, 0, 0, 0, 18, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponSoundStart, NULL },
+    { "weapon:weapon_think", SH_API_SITE_KIND_VSLOT, 1, 0, 0, 0, SH_SITE_FIX_NONE, 0, 42, NULL, "idWeapon", NULL, SH_SIG_NONE, NULL },
     { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };

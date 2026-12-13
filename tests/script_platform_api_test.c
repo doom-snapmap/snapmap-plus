@@ -280,7 +280,7 @@ static const char *k_script =
     "    if info.class == 'idSnapMapAction_Voice' then return false end\n"
     "end)\n"
     "on.spawn('proj/test_rocket', function(p)\n"
-    "    assert(p:gravity(800) == true)\n"
+    "    assert(p:set_gravity(800) == true)\n"
     "    assert(p:gravity() == 800)\n"
     "    for i = 1, 50 do assert(p:gravity() == 800) end\n"
     "    local ok, why = pcall(function() return p:set_water_level(1) end)\n"

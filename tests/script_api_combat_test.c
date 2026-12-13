@@ -695,11 +695,11 @@ static void test_hitscan_radius(void)
         "  print('hit', h.position.x, h.normal.x, h.entity:definition())\n"
         "  print('miss', render.hitscan(nil, {x = 0, y = 0, z = 10}, {x = 0, y = 1, z = 0}, 'damage/beam'))\n"
         "  print('short', render.hitscan(nil, {x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam', {range=50}))\n"
-        "  print('radius', radius_damage({x = 5, y = 6, z = 7}, 'damage/rock', self))\n"
-        "  print('world', radius_damage(self, 'damage/rock'))\n"
-        "  local fx = explode({x = 1, y = 2, z = 3}, 'damage/rock', 'fx/blast', self)\n"
+        "  print('radius', weapon.radius_damage({x = 5, y = 6, z = 7}, 'damage/rock', self))\n"
+        "  print('world', weapon.radius_damage(self, 'damage/rock'))\n"
+        "  local fx = weapon.explode({x = 1, y = 2, z = 3}, 'damage/rock', 'fx/blast', self)\n"
         "  print('explode', fx:definition(), fx:position().x)\n"
-        "  print('bare', explode({x = 1, y = 2, z = 3}, 'damage/rock'))\n"
+        "  print('bare', weapon.explode({x = 1, y = 2, z = 3}, 'damage/rock'))\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "hit\t100.0\t-1.0\tdecor/wall"));
@@ -1143,8 +1143,8 @@ static void test_gravity(void)
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
         "  local p = self:launch('rocket', 'muzzle', {x = 300, y = 0, z = 450})\n"
-        "  print('pulled', p:gravity(1066))\n"
-        "  print('free', p:gravity(0))\n"
+        "  print('pulled', p:set_gravity(1066)); assert(p:gravity()==1066)\n"
+        "  print('free', p:set_gravity(0))\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     /* the engine's setGravity event on the projectile, the vector straight down */
@@ -1153,9 +1153,9 @@ static void test_gravity(void)
     CHECK(has(log_now(), "pulled\ttrue"));
     CHECK(has(g_log, "free\ttrue"));
     refused("api = 1\non.spawn('ai/brute', function(self)\n"
-            "  local p = self:launch('rocket', 'muzzle', {x = 1, y = 0, z = 0})\n  p:gravity(-5)\nend)\n",
+            "  local p = self:launch('rocket', 'muzzle', {x = 1, y = 0, z = 0})\n  p:set_gravity(-5)\nend)\n",
             "4", "\"gravity\" needs a gravity of 0 or more, got -5");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):gravity(1066)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):set_gravity(1066)\nend)\n",
             "3", "\"gravity\" works on a projectile this mod's entities launched; this entity is not one");
 }
 
@@ -1869,7 +1869,7 @@ static void test_client_realm_combat_refusals(void)
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('render.hitscan', function() render.hitscan(nil,{0,0,0}, {1,0,0}, 'dmg/test') end)\n"
-        "  expect_host_only('radius_damage', function() radius_damage({0,0,0}, 'dmg/test') end)\n"
+        "  expect_host_only('weapon.radius_damage', function() weapon.radius_damage({0,0,0}, 'dmg/test') end)\n"
         "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
         "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
         "  expect_host_only('damage_hit', function() ai0:damage_hit({ amount = 10 }) end)\n"

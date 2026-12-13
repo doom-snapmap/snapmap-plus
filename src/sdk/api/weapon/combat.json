@@ -3,149 +3,469 @@
   "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
   "api": [
     {
-      "name": "radius_damage", "form": "global", "c": "l_radius_damage",
+      "name": "weapon.radius_damage",
+      "form": "field",
+      "c": "l_radius_damage",
       "args": [
-        { "name": "center", "type": "vec3|entity" },
-        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
-        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" }
+        {
+          "name": "center",
+          "type": "vec3|entity"
+        },
+        {
+          "name": "damage",
+          "type": "string",
+          "doc": "name of a damage decl"
+        },
+        {
+          "name": "attacker",
+          "type": "entity",
+          "optional": true,
+          "doc": "default the world"
+        }
       ],
       "returns": [
-        { "type": "boolean", "name": "ok", "doc": "false when the damage could not be queued" }
+        {
+          "type": "boolean",
+          "name": "ok",
+          "doc": "false when the damage could not be queued"
+        }
       ],
-      "realm": "server", "teardown": "none",
-      "covers": ["weapon.idGameLocal.RadiusDamage"],
-      "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker."
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idGameLocal.RadiusDamage"
+      ],
+      "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); h=e:health(); r=weapon.radius_damage(e,native('damage/code_referenced/telefrag'))",
+        "expect": "r and (not e:exists() or e:health()<h)",
+        "frames": 3
+      }
     },
     {
-      "name": "explode", "form": "global", "c": "l_explode",
+      "name": "weapon.explode",
+      "form": "field",
+      "c": "l_explode",
       "args": [
-        { "name": "position", "type": "vec3|entity" },
-        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
-        { "name": "effect", "type": "string", "optional": true, "doc": "name of one of this mod's entityDefs, spawned at the position" },
-        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" }
+        {
+          "name": "position",
+          "type": "vec3|entity"
+        },
+        {
+          "name": "damage",
+          "type": "string",
+          "doc": "name of a damage decl"
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "optional": true,
+          "doc": "name of one of this mod's entityDefs, spawned at the position"
+        },
+        {
+          "name": "attacker",
+          "type": "entity",
+          "optional": true,
+          "doc": "default the world"
+        }
       ],
       "returns": [
-        { "type": "entity|nil", "name": "effect", "doc": "the spawned effect entity, or nil when no effect was given or it could not be made" }
+        {
+          "type": "entity|nil",
+          "name": "effect",
+          "doc": "the spawned effect entity, or nil when no effect was given or it could not be made"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idGameLocal.RadiusDamage"],
-      "doc": "Deals area damage at a point and optionally spawns an effect entity there."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idGameLocal.RadiusDamage"
+      ],
+      "doc": "Deals area damage at a point and optionally spawns an effect entity there.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); h=e:health(); weapon.explode(e:position(),native('damage/code_referenced/telefrag'))",
+        "expect": "not e:exists() or e:health()<h",
+        "frames": 3
+      }
     },
     {
-      "name": "emp_stun", "form": "method", "on": "entity", "c": "l_emp_stun",
+      "name": "emp_stun",
+      "form": "method",
+      "on": "entity",
+      "c": "l_emp_stun",
       "args": [
-        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop, false stops it; default true" },
-        { "name": "options", "type": "table|boolean", "optional": true, "doc": "optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true" }
+        {
+          "name": "enable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "true starts the native EMP stun loop, false stops it; default true"
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "name": "ok" }
+        {
+          "type": "boolean",
+          "name": "ok"
+        }
       ],
-      "realm": "server", "teardown": "none",
-      "covers": ["weapon.idAI2.emp_stun"],
-      "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity."
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idAI2.emp_stun"
+      ],
+      "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity.",
+      "opts": [
+        {
+          "name": "fx",
+          "type": "boolean",
+          "doc": "Play plasma effects by default."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); r=e:emp_stun(true,{fx=true})",
+        "expect": "r and e:exists()",
+        "frames": 3
+      }
     },
     {
-      "name": "set_burn", "form": "method", "on": "entity", "c": "l_set_burn",
+      "name": "set_burn",
+      "form": "method",
+      "on": "actor",
+      "c": "l_set_burn",
       "args": [
-        { "name": "enable", "type": "boolean", "optional": true, "doc": "true registers or updates burning in idFireManager, false extinguishes it; default true" },
-        { "name": "options", "type": "table|number", "optional": true, "doc": "optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }" }
+        {
+          "name": "enable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "true registers or updates burning in idFireManager, false extinguishes it; default true"
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "name": "ok" }
+        {
+          "type": "boolean",
+          "name": "ok"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idFireManager.burning"],
-      "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idFireManager.burning"
+      ],
+      "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity.",
+      "opts": [
+        {
+          "name": "intensity",
+          "type": "number",
+          "doc": "Initial burn intensity from 0 to 1."
+        },
+        {
+          "name": "rate",
+          "type": "number",
+          "doc": "Change in intensity per second."
+        },
+        {
+          "name": "force_lower",
+          "type": "boolean",
+          "doc": "Allow a lower tier to replace a higher one."
+        },
+        {
+          "name": "attacker",
+          "type": "entity",
+          "doc": "Actor credited with the burn."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); r=e:set_burn(true,{intensity=0.8,rate=0})",
+        "expect": "r and e:is_burning()",
+        "frames": 3
+      }
     },
     {
-      "name": "fire", "form": "method", "on": "ai", "c": "l_fire",
+      "name": "fire",
+      "form": "method",
+      "on": "ai",
+      "c": "l_fire",
       "args": [
-        { "name": "projectile", "type": "string", "doc": "name of a projectile decl" },
-        { "name": "origin", "type": "string|vec3", "doc": "a tag or joint of the demon, or a world position" },
-        { "name": "target", "type": "entity|vec3", "doc": "an entity to aim at or a position to fly toward" }
+        {
+          "name": "projectile",
+          "type": "string",
+          "doc": "name of a projectile decl"
+        },
+        {
+          "name": "origin",
+          "type": "string|vec3",
+          "doc": "a tag or joint of the demon, or a world position"
+        },
+        {
+          "name": "target",
+          "type": "entity|vec3",
+          "doc": "an entity to aim at or a position to fly toward"
+        }
       ],
       "returns": [
-        { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
+        {
+          "type": "projectile|nil",
+          "name": "projectile",
+          "doc": "nil when it could not be launched"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idProjectile.launch_and_control", "ai.capability.weapons"],
-      "doc": "Launches a projectile from a demon toward an entity or a position at the projectile's own speed."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idProjectile.launch_and_control",
+        "ai.capability.weapons"
+      ],
+      "doc": "Launches a projectile from a demon toward an entity or a position at the projectile's own speed.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=e:fire(native('projectile/rocket'),e:position()+vec(0,0,100),first('player'))",
+        "expect": "q and q:exists()",
+        "frames": 3
+      }
     },
     {
-      "name": "launch", "form": "method", "on": "ai", "c": "l_launch",
+      "name": "launch",
+      "form": "method",
+      "on": "ai",
+      "c": "l_launch",
       "args": [
-        { "name": "projectile", "type": "string", "doc": "name of a projectile decl" },
-        { "name": "origin", "type": "string|vec3", "doc": "a tag or joint of the demon, or a world position" },
-        { "name": "velocity", "type": "vec3", "doc": "game units per second, not zero" }
+        {
+          "name": "projectile",
+          "type": "string",
+          "doc": "name of a projectile decl"
+        },
+        {
+          "name": "origin",
+          "type": "string|vec3",
+          "doc": "a tag or joint of the demon, or a world position"
+        },
+        {
+          "name": "velocity",
+          "type": "vec3",
+          "doc": "game units per second, not zero"
+        }
       ],
       "returns": [
-        { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
+        {
+          "type": "projectile|nil",
+          "name": "projectile",
+          "doc": "nil when it could not be launched"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idProjectile.launch_and_control", "ai.capability.weapons"],
-      "doc": "Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idProjectile.launch_and_control",
+        "ai.capability.weapons"
+      ],
+      "doc": "Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); ",
+        "expect": "q:exists()",
+        "frames": 3
+      }
     },
     {
-      "name": "incoming_projectiles", "form": "method", "on": "entity", "c": "l_incoming",
+      "name": "incoming_projectiles",
+      "form": "method",
+      "on": "entity",
+      "c": "l_incoming",
       "args": [
-        { "name": "size", "type": "vec3", "doc": "the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it" }
+        {
+          "name": "size",
+          "type": "vec3",
+          "doc": "the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it"
+        }
       ],
       "returns": [
-        { "type": "table", "name": "hits", "doc": "an array, soonest first, of { projectile = projectile, seconds = number }" }
+        {
+          "type": "table",
+          "name": "hits",
+          "doc": "an array, soonest first, of { projectile = projectile, seconds = number }"
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idProjectile.launch_and_control"],
-      "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); r=e:incoming_projectiles(1000)",
+        "expect": "type(r)=='table'",
+        "frames": 3
+      }
     },
     {
-      "name": "steer", "form": "method", "on": "projectile", "c": "l_steer",
+      "name": "steer",
+      "form": "method",
+      "on": "projectile",
+      "c": "l_steer",
       "args": [
-        { "name": "target", "type": "vec3|entity", "doc": "an entity or a position to fly toward" },
-        { "name": "speed", "type": "number", "optional": true, "doc": "game units per second, above 0; default the current speed" }
+        {
+          "name": "target",
+          "type": "vec3|entity",
+          "doc": "an entity or a position to fly toward"
+        },
+        {
+          "name": "speed",
+          "type": "number",
+          "optional": true,
+          "doc": "game units per second, above 0; default the current speed"
+        }
       ],
       "returns": [
-        { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
+        {
+          "type": "boolean|nil",
+          "name": "ok",
+          "doc": "nil when the projectile is gone"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idProjectile.launch_and_control"],
-      "doc": "Turns a projectile this mod launched to fly toward a target."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Turns a projectile this mod launched to fly toward a target.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:steer(first('player'),120)",
+        "expect": "r and q:exists()",
+        "frames": 3
+      }
     },
     {
-      "name": "explode", "form": "method", "on": "projectile", "c": "l_p_explode",
+      "name": "explode",
+      "form": "method",
+      "on": "projectile",
+      "c": "l_p_explode",
       "args": [],
       "returns": [
-        { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
+        {
+          "type": "boolean|nil",
+          "name": "ok",
+          "doc": "nil when the projectile is gone"
+        }
       ],
-      "realm": "server", "teardown": "none",
-      "covers": ["weapon.idProjectile.launch_and_control"],
-      "doc": "Detonates a projectile this mod launched at once."
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Detonates a projectile this mod launched at once.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:explode()",
+        "expect": "r and not q:alive()",
+        "frames": 3
+      }
     },
     {
-      "name": "gravity", "form": "method", "on": "projectile", "c": "l_p_gravity",
-      "args": [
-        { "name": "gravity", "type": "number", "optional": true, "doc": "game units per second squared, 0 or more; omit to read" }
-      ],
+      "name": "gravity",
+      "form": "method",
+      "on": "projectile",
+      "c": "l_p_gravity",
+      "args": [],
       "returns": [
-        { "type": "number|boolean|nil", "name": "result", "doc": "when reading, the gravity last set (nil when none was set); when setting, true when applied" }
+        {
+          "type": "number|nil"
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idProjectile.launch_and_control"],
-      "doc": "Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity."
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Returns the last gravity set on this projectile in game units per second squared, or nil if unset.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:set_gravity(32)",
+        "expect": "q:gravity()==32",
+        "frames": 3
+      }
     },
     {
-      "name": "projectile_impact", "form": "hook", "bus": "engine",
+      "name": "projectile_impact",
+      "form": "hook",
+      "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          { "name": "projectile", "type": "entity", "doc": "The projectile that collided." },
-          { "name": "info", "type": "table", "doc": "{ decl = string|nil, owner = entity|nil, victim = entity|nil, point = vec3|nil, normal = vec3|nil, body_id = integer, surface_type = integer, model_feature = integer }." }
+          {
+            "name": "projectile",
+            "type": "entity",
+            "doc": "The projectile that collided."
+          },
+          {
+            "name": "info",
+            "type": "table",
+            "doc": "{ decl = string|nil, owner = entity|nil, victim = entity|nil, point = vec3|nil, normal = vec3|nil, body_id = integer, surface_type = integer, model_feature = integer }."
+          }
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks",
-      "covers": ["weapon.idProjectile.impact"],
-      "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces."
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idProjectile.impact"
+      ],
+      "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); seen=false; on.projectile_impact('probe',function() seen=true end); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:steer(e,5000)",
+        "expect": "seen",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_gravity",
+      "form": "method",
+      "on": "projectile",
+      "c": "l_p_set_gravity",
+      "args": [
+        {
+          "name": "gravity",
+          "type": "number",
+          "doc": "Nonnegative game units per second squared."
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Sets the downward acceleration of a projectile this mod launched.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:set_gravity(64)",
+        "expect": "r and q:gravity()==64",
+        "frames": 3
+      }
     }
   ]
 }

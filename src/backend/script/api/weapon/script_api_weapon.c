@@ -8,7 +8,11 @@
 #include <float.h>
 #include <stdlib.h>
 #include <string.h>
-#include "script_api_weapon_internal.h"
+#include "weapon_objects.h"
+#ifndef SH_SCRIPT_PURE
+#include "../../script_hook_sites.h"
+#include "../../script_api_reflect.h"
+#endif
 
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
@@ -978,8 +982,11 @@ static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_ac
     return 1;
 }
 
+static void carried_reset(void);
+
 void sh_script_weapon_reset(void)
 {
+    carried_reset();
     sh_weapon_clear_tracer_visibility(NULL);
     sh_weap_clear_spread_responses(NULL);
     sh_weap_clear_parm_overrides();
@@ -1846,16 +1853,17 @@ static int l_weapon_set_render_parm(lua_State *L)
             if (lua_isnumber(L, -1)) v[i] = (float)lua_tonumber(L, -1);
             lua_pop(L, 1);
         }
-        if (!lua_isnoneornil(L, 4)) slot = parse_hands_slot(L, 4, "weapon_set_render_parm", 1);
-    } else if (lua_isnumber(L, 3)) {
-        v[0] = (float)sh_script_api_check_number(L, 3, "weapon_set_render_parm", "r");
-        v[1] = lua_isnoneornil(L, 4) ? v[0] : (float)sh_script_api_check_number(L, 4, "weapon_set_render_parm", "g");
-        v[2] = lua_isnoneornil(L, 5) ? v[0] : (float)sh_script_api_check_number(L, 5, "weapon_set_render_parm", "b");
-        v[3] = lua_isnoneornil(L, 6) ? 1.0f : (float)sh_script_api_check_number(L, 6, "weapon_set_render_parm", "a");
-        if (!lua_isnoneornil(L, 7)) slot = parse_hands_slot(L, 7, "weapon_set_render_parm", 1);
     } else {
-        sh_script_refuse(L, "\"weapon_set_render_parm\" needs numbers or a {x,y,z,w} table");
+        v[0] = v[1] = v[2] = (float)sh_script_api_check_number(L, 3, "weapon_set_render_parm", "value");
     }
+    if (!lua_isnoneornil(L, 4)) {
+        luaL_checktype(L, 4, LUA_TTABLE);
+        lua_getfield(L, 4, "slot");
+        slot = parse_hands_slot(L, -1, "weapon_set_render_parm", 1);
+        lua_pop(L, 1);
+    }
+    for (int i = 0; i < 4; ++i)
+        if (!isfinite(v[i])) return sh_script_refuse(L, "weapon_set_render_parm needs finite components");
 
     if (ply && parm && parm[0] && g_we && g_we->weapon_set_render_parm) {
         ok = g_we->weapon_set_render_parm(ply, slot, parm, v);
@@ -1928,12 +1936,617 @@ int sh_script_weapon_fire_check(uint64_t ply_h, const char *weapon_decl)
     return sh_script_weapon_fire_check_ex(ply_h, weapon_decl, 0, 0);
 }
 
+/* Inventory identity and controls. No Lua key contains a native address. */
+
+static sh_weapon_objects g_objects;
+void sh_weapon_objects_bind(const sh_weapon_objects *engine)
+{
+    if (engine) g_objects = *engine;
+    else memset(&g_objects, 0, sizeof g_objects);
+}
+
+enum {
+    ITEM_DECL = 0x30, ITEM_QUICK_SLOT = 0x40, WEAPON_CHARGE = 0x1768,
+    PLAYER_STATUS = 0x28a20, STATUS_ACTIVE = 0x20, STATUS_DECL = 0x398,
+    STATUS_SLOTS = 10, WEAPON_UPGRADES = 0x1870
+};
+
+typedef struct carried_ref {
+    sh_script_handle owner;
+    int kind;
+    void *ptr, *decl;
+    uint32_t generation;
+    void *applied;
+    int mod_changed, object_number;
+} carried_ref;
+
+static carried_ref *g_carried;
+static size_t g_carried_count;
+
+static void carried_reset(void)
+{
+    free(g_carried);
+    g_carried = NULL;
+    g_carried_count = 0;
+}
+
+static void *object_ptr(const void *p, unsigned off)
+{
+    return *(void *const *)((const uint8_t *)p + off);
+}
+
+static int object_int(const void *p, unsigned off)
+{
+    return *(const int *)((const uint8_t *)p + off);
+}
+
+static void *object_decl(void *p, int kind)
+{
+    if (kind == SH_API_KIND_HANDS || !p) return NULL;
+    return object_ptr(p, kind == SH_API_KIND_STATUS_EFFECT ? STATUS_DECL : ITEM_DECL);
+}
+
+/* The component on this build is embedded only in idPlayer. Its static
+ * list contains vacant slots. Do not mistake the count for a dense prefix. */
+static void *status_component(void *actor)
+{
+    return actor && sh_script_api_kind(actor) == SH_SCRIPT_KIND_PLAYER ?
+        (uint8_t *)actor + PLAYER_STATUS : NULL;
+}
+
+static void *object_list(void *owner, int kind, int *count)
+{
+    void *list;
+    int n;
+    *count = 0;
+    if (!owner || sh_script_api_kind(owner) != SH_SCRIPT_KIND_PLAYER) return NULL;
+    if (kind == SH_API_KIND_STATUS_EFFECT) {
+        list = (uint8_t *)owner + PLAYER_STATUS + STATUS_ACTIVE;
+    } else {
+        if (!g_objects.inventory || !g_objects.item) return NULL;
+        list = g_objects.inventory(owner);
+    }
+    if (!list || !object_ptr(list, 0)) return NULL;
+    n = object_int(list, 8);
+    if (n < 0 || (kind == SH_API_KIND_STATUS_EFFECT && n > STATUS_SLOTS)) return NULL;
+    *count = n;
+    return list;
+}
+
+static void *member_at(void *list, int kind, int index)
+{
+    if (kind != SH_API_KIND_STATUS_EFFECT) return g_objects.item(list, index);
+    uint8_t *fx = ((void **)object_ptr(list, 0))[index];
+    /* RemoveEffect sets inActive before the component reclaims its slot. */
+    return fx && !fx[0x3a0] ? fx : NULL;
+}
+
+static const char *carried_class(void *p)
+{
+#ifdef SH_SCRIPT_PURE
+    const sh_script_engine *e = sh_script_api_engine();
+    return e && e->class_name ? e->class_name(p) : NULL;
+#else
+    /* idEventReceiver is not an idEntity. The entityDef offset is invalid
+     * here, but the primary vtable names the concrete class on both builds. */
+    return p ? sh_rtti_class_of(*(const void *const *const *)p) : NULL;
+#endif
+}
+
+static int is_weapon_item(void *p)
+{
+#ifdef SH_SCRIPT_PURE
+    const sh_script_engine *e = sh_script_api_engine();
+    return p && e && e->is_class && e->is_class(p, "idWeapon") == 1;
+#else
+    const char *cls = carried_class(p);
+    return cls && (!strcmp(cls, "idWeapon") || sh_rtti_is_a(cls, "idWeapon"));
+#endif
+}
+
+static int member_live(void *owner, void *ptr, int kind)
+{
+    int n;
+    void *list;
+    if (!owner || !ptr) return 0;
+    if (kind == SH_API_KIND_HANDS)
+        return sh_script_api_kind(owner) == SH_SCRIPT_KIND_PLAYER && ptr == (uint8_t *)owner + SH_PLAYER_HANDS_OFF;
+    list = object_list(owner, kind, &n);
+    for (int i = 0; i < n; ++i)
+        if (member_at(list, kind, i) == ptr) return 1;
+    return 0;
+}
+
+static carried_ref *carried_key(uint64_t key)
+{
+    uint32_t index = (uint32_t)key;
+    if (!index || index > g_carried_count) return NULL;
+    carried_ref *r = &g_carried[index - 1];
+    return r->ptr && r->generation == (uint32_t)(key >> 32) ? r : NULL;
+}
+
+static void *carried_object(int kind, uint64_t key, const char **cls)
+{
+    carried_ref *r = carried_key(key);
+    if (!r || r->kind != kind) return NULL;
+    /* Do not try to inspect a saved pointer before finding it in a live list. */
+    if (!member_live(sh_script_handle_entity(r->owner), r->ptr, kind) ||
+        object_int(r->ptr, 8) != r->object_number || object_decl(r->ptr, kind) != r->decl ||
+        (kind == SH_API_KIND_WEAPON && !is_weapon_item(r->ptr))) {
+        r->ptr = NULL;
+        return NULL;
+    }
+    if (cls) {
+        const char *name = carried_class(r->ptr);
+        if (name && *name) *cls = name;
+    }
+    return r->ptr;
+}
+
+static const sh_script_handle_ops carried_ops = { carried_object };
+
+static uint64_t carried_id(void *owner, void *object, int kind)
+{
+    sh_script_handle h = sh_script_api_handle_of(owner);
+    void *decl = object_decl(object, kind);
+    size_t free_index = g_carried_count;
+    if (!h || !object) return 0;
+    for (size_t i = 0; i < g_carried_count; ++i) {
+        carried_ref *r = g_carried + i;
+        if (r->ptr == object && r->owner == h && r->kind == kind && r->decl == decl &&
+            r->object_number == object_int(object, 8))
+            return ((uint64_t)r->generation << 32) | (i + 1);
+        if (!r->ptr || r->ptr == object) free_index = i;
+    }
+    if (free_index == g_carried_count) {
+        carried_ref *next = realloc(g_carried, (g_carried_count + 1) * sizeof *next);
+        if (!next) return 0;
+        g_carried = next;
+        memset(&next[g_carried_count++], 0, sizeof *next);
+    }
+    carried_ref *r = &g_carried[free_index];
+    ++r->generation;
+    r->owner = h;
+    r->kind = kind;
+    r->ptr = object;
+    r->decl = decl;
+    r->object_number = object_int(object, 8);
+    r->applied = NULL;
+    r->mod_changed = 0;
+    return ((uint64_t)r->generation << 32) | (free_index + 1);
+}
+
+static void push_member(lua_State *L, void *player, void *object, int kind)
+{
+    if (kind == SH_API_KIND_ITEM && is_weapon_item(object)) kind = SH_API_KIND_WEAPON;
+    uint64_t id = carried_id(player, object, kind);
+    if (id) sh_script_push_handle(L, kind, id);
+    else lua_pushnil(L);
+}
+
+void sh_weapon_push_object(lua_State *L, void *player, void *object, int kind)
+{
+    if (member_live(player, object, kind)) push_member(L, player, object, kind);
+    else lua_pushnil(L);
+}
+
+static int list_members(lua_State *L, int kind)
+{
+    int n, out = 0;
+    void *p = sh_script_api_entity(L, 1, kind == SH_API_KIND_ITEM ? "items" : "status_effects", NULL);
+    void *list = object_list(p, kind, &n);
+    if (!p) return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; ++i) {
+        void *o = member_at(list, kind, i);
+        if (!o) continue;
+        push_member(L, p, o, kind);
+        lua_rawseti(L, -2, ++out);
+    }
+    return 1;
+}
+
+static int l_items(lua_State *L) { return list_members(L, SH_API_KIND_ITEM); }
+static int l_status_effects(lua_State *L) { return list_members(L, SH_API_KIND_STATUS_EFFECT); }
+
+static int l_hands(lua_State *L)
+{
+    void *p = check_player_weap(L, 1, "hands");
+    if (!p) return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
+    push_member(L, p, (uint8_t *)p + SH_PLAYER_HANDS_OFF, SH_API_KIND_HANDS);
+    return 1;
+}
+
+static int find_member(lua_State *L, int weapon)
+{
+    const char *call = weapon ? "weapon" : "item";
+    void *p = check_player_weap(L, 1, call);
+    int slot = weapon && lua_isinteger(L, 2), n;
+    const char *name = slot || (weapon && lua_isnoneornil(L, 2)) ? NULL : sh_script_check_name(L, 2, call, 1, NULL);
+    void *list = object_list(p, SH_API_KIND_ITEM, &n);
+    void *active = !slot && !name && p && g_objects.equipped ? g_objects.equipped(p) : NULL;
+    for (int i = 0; i < n; ++i) {
+        void *o = member_at(list, SH_API_KIND_ITEM, i);
+        if (!o || (weapon && !is_weapon_item(o))) continue;
+        if (slot) {
+            if (lua_tointeger(L, 2) != object_int(o, ITEM_QUICK_SLOT)) continue;
+        } else if (name) {
+            void *decl = object_ptr(o, ITEM_DECL);
+            const char *actual = decl && g_objects.name ? g_objects.name(decl) : NULL;
+            if (!actual || _stricmp(name, actual)) continue;
+        } else if (active != o) continue;
+        push_member(L, p, o, SH_API_KIND_ITEM);
+        return 1;
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+static int l_item(lua_State *L) { return find_member(L, 0); }
+static int l_weapon(lua_State *L) { return find_member(L, 1); }
+
+static int carried_owner(lua_State *L)
+{
+    uint64_t key;
+    int kind;
+    if (sh_script_handle_at(L, 1, &kind, &key) == 2 && carried_object(kind, key, NULL))
+        sh_script_push_entity(L, carried_key(key)->owner);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int carried_decl(lua_State *L)
+{
+    uint64_t key;
+    int kind;
+    const char *name = NULL;
+    if (sh_script_handle_at(L, 1, &kind, &key) == 2 && carried_object(kind, key, NULL)) {
+        void *decl = carried_key(key)->decl;
+        if (decl && g_objects.name) name = g_objects.name(decl);
+    }
+    lua_pushstring(L, name);
+    return 1;
+}
+
+static int option_flag(lua_State *L, int pos, const char *name, int def)
+{
+    if (!lua_isnoneornil(L, pos)) {
+        luaL_checktype(L, pos, LUA_TTABLE);
+        lua_getfield(L, pos, name);
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1)) sh_script_refuse(L, "opts.%s needs true or false", name);
+            def = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+    }
+    return def;
+}
+
+static int l_add_status_effect(lua_State *L)
+{
+    void *p = sh_script_api_entity(L, 1, "add_status_effect", NULL);
+    void *c = status_component(p);
+    const char *name = sh_script_check_name(L, 2, "add_status_effect", 1, NULL);
+    const sh_script_engine *e = sh_script_api_engine();
+    void *decl = c && e && e->decl ? e->decl("statusEffect", name) : NULL;
+    int apply = option_flag(L, 3, "apply", 1), refresh = option_flag(L, 3, "refresh", 0);
+    lua_Integer slot = -1;
+    if (!lua_isnoneornil(L, 3)) {
+        lua_getfield(L, 3, "slot");
+        slot = luaL_optinteger(L, -1, -1);
+        lua_pop(L, 1);
+    }
+    if (slot < -1 || slot >= STATUS_SLOTS || (refresh && (slot != -1 || !apply)))
+        return sh_script_refuse(L, "add_status_effect needs a slot from -1 to 9 or refresh with automatic placement and apply");
+    int n;
+    void *list = object_list(p, SH_API_KIND_STATUS_EFFECT, &n);
+    if (!decl || !list || !g_objects.add || !g_objects.refresh) goto missing;
+    if (refresh) {
+        g_objects.refresh(c, decl);
+    } else {
+        if (slot >= n || (slot >= 0 && member_at(list, SH_API_KIND_STATUS_EFFECT, (int)slot))) goto missing;
+        slot = g_objects.add(c, decl, (int)slot, (unsigned char)apply);
+        if (slot < 0) goto missing;
+    }
+    list = object_list(p, SH_API_KIND_STATUS_EFFECT, &n);
+    for (int i = 0; i < n; ++i) {
+        void *fx = member_at(list, SH_API_KIND_STATUS_EFFECT, i);
+        if (fx && (slot == -1 || i == slot) && object_ptr(fx, STATUS_DECL) == decl) {
+            push_member(L, p, fx, SH_API_KIND_STATUS_EFFECT);
+            return 1;
+        }
+    }
+missing:
+    lua_pushnil(L);
+    return 1;
+}
+
+static int l_status_remove(lua_State *L)
+{
+    typedef void (*remove_fn)(void *);
+    void *fx = sh_script_check_handle(L, 1, SH_API_KIND_STATUS_EFFECT, "remove", NULL);
+    if (fx) {
+        /* A remove handler may itself request removal of this effect. */
+        static void *removing;
+        if (fx == removing) return sh_script_gone(L, SH_SCRIPT_GONE_ACTION);
+        void *outer = removing;
+        removing = fx;
+        ((remove_fn)(*(void ***)fx)[13])(fx);
+        removing = outer;
+    }
+    lua_pushboolean(L, fx != NULL);
+    return 1;
+}
+
+static int l_burn(lua_State *L)
+{
+    void *actor = sh_script_api_entity(L, 1, "burn", NULL), *source = NULL;
+    float intensity, rate;
+    if (!actor || !g_objects.burning || !g_objects.burning(actor, &intensity, &rate, &source))
+        return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
+    lua_createtable(L, 0, 3);
+    lua_pushnumber(L, intensity); lua_setfield(L, -2, "intensity");
+    lua_pushnumber(L, rate); lua_setfield(L, -2, "rate");
+    sh_script_api_push_engine_entity(L, source); lua_setfield(L, -2, "attacker");
+    return 1;
+}
+
+static int l_is_burning(lua_State *L)
+{
+    void *actor = sh_script_api_entity(L, 1, "is_burning", NULL);
+    if (!actor) return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
+    lua_pushboolean(L, g_objects.burning && g_objects.burning(actor, NULL, NULL, NULL));
+    return 1;
+}
+
+
+/* Controls accept either a chosen inventory weapon or the player's active one. */
+static void *control_weapon(lua_State *L, const char *call, uint64_t *id)
+{
+    int kind;
+    uint64_t key;
+    if (sh_script_handle_at(L, 1, &kind, &key) == 2)
+        return sh_script_check_handle(L, 1, SH_API_KIND_WEAPON, call, id);
+    void *p = check_player_weap(L, 1, call);
+    void *w = p && g_objects.equipped ? g_objects.equipped(p) : NULL;
+    if (!member_live(p, w, SH_API_KIND_WEAPON) || !is_weapon_item(w)) return NULL;
+    if (id) *id = carried_id(p, w, SH_API_KIND_WEAPON);
+    return w;
+}
+
+static int checked_mode(lua_State *L)
+{
+    lua_Integer m = luaL_checkinteger(L, 2);
+    if (m != 0 && m != 1) return sh_script_refuse(L, "fire mode must be 0 or 1");
+    return (int)m;
+}
+
+static int l_weapon_fire_mode(lua_State *L)
+{
+    void *w = control_weapon(L, "weapon_fire_mode", NULL);
+    if (w) lua_pushinteger(L, object_int(w, SH_WEAPON_FIRE_MODE_OFF));
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_set_weapon_fire_mode(lua_State *L)
+{
+    int m = checked_mode(L), force = option_flag(L, 3, "force", 0);
+    void *w = control_weapon(L, "set_weapon_fire_mode", NULL);
+    lua_pushboolean(L, w && g_objects.set_mode && g_objects.set_mode(w, m, (unsigned char)force));
+    return 1;
+}
+
+static int l_weapon_charge(lua_State *L)
+{
+    void *w = control_weapon(L, "weapon_charge", NULL);
+    if (w) lua_pushnumber(L, *(float *)((uint8_t *)w + WEAPON_CHARGE));
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_set_weapon_charge(lua_State *L)
+{
+    double f = sh_script_api_check_number(L, 2, "set_weapon_charge", "charge fraction");
+    if (!(f >= 0 && f <= 1)) return sh_script_refuse(L, "weapon charge must be between 0 and 1");
+    void *w = control_weapon(L, "set_weapon_charge", NULL);
+    if (w && g_objects.full && g_objects.charge) {
+        if (f == 1) g_objects.full(w);
+        else g_objects.charge(w, (float)f);
+        lua_pushboolean(L, 1);
+    } else lua_pushboolean(L, 0);
+    return 1;
+}
+
+static int l_discharge_weapon_charge(lua_State *L)
+{
+    int force = option_flag(L, 2, "force", 0);
+    void *w = control_weapon(L, "discharge_weapon_charge", NULL);
+    if (w && g_objects.discharge) g_objects.discharge(w, (unsigned char)force);
+    lua_pushboolean(L, w && g_objects.discharge);
+    return 1;
+}
+
+static int l_weapon_can_fire(lua_State *L)
+{
+    typedef unsigned char (*can_mode)(void *, int);
+    typedef unsigned char (*can_current)(void *);
+    int mode = lua_isnoneornil(L, 2) ? -1 : checked_mode(L);
+    void *w = control_weapon(L, "weapon_can_fire", NULL);
+    if (!w) return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
+    void **vt = *(void ***)w;
+    lua_pushboolean(L, mode == -1 ? ((can_current)vt[140])(w) : ((can_mode)vt[139])(w, mode));
+    return 1;
+}
+
+static void *weapon_upgrade(carried_ref *r)
+{
+    if (r->mod_changed) return r->applied;
+    const uint8_t *list = (uint8_t *)r->ptr + WEAPON_UPGRADES;
+    uint8_t *row = object_ptr(list, 0);
+    int n = object_int(list, 8);
+    for (int i = 0; row && i < n; ++i, row += 16)
+        if (object_int(row, 8) > 0 && object_ptr(row, 0)) return object_ptr(row, 0);
+    return NULL;
+}
+
+static int l_weapon_mod(lua_State *L)
+{
+    uint64_t key;
+    void *w = control_weapon(L, "weapon_mod", &key);
+    carried_ref *r = w ? carried_key(key) : NULL;
+    void *mod = r ? weapon_upgrade(r) : NULL;
+    lua_pushstring(L, mod && g_objects.name ? g_objects.name(mod) : NULL);
+    return 1;
+}
+
+static int l_set_weapon_mod(lua_State *L)
+{
+    typedef void (*change_fn)(void *, void *, void *);
+    const char *name = lua_isnoneornil(L, 2) ? NULL : sh_script_check_name(L, 2, "set_weapon_mod", 1, NULL);
+    const sh_script_engine *e = sh_script_api_engine();
+    void *mod = name && e && e->decl ? e->decl("upgrade", name) : NULL;
+    uint64_t key;
+    void *w = control_weapon(L, "set_weapon_mod", &key);
+    carried_ref *r = w ? carried_key(key) : NULL;
+    if (!r || (name && !mod)) return sh_script_gone(L, SH_SCRIPT_GONE_ACTION);
+    void *old = weapon_upgrade(r);
+    void *p = sh_script_handle_entity(r->owner);
+    if (!p) return sh_script_gone(L, SH_SCRIPT_GONE_ACTION);
+    if (old != mod) {
+        if (old) ((change_fn)(*(void ***)w)[83])(w, p, old);
+        if (!carried_object(SH_API_KIND_WEAPON, key, NULL)) return sh_script_gone(L, SH_SCRIPT_GONE_ACTION);
+        if (mod) ((change_fn)(*(void ***)w)[82])(w, p, mod);
+        r = carried_key(key);
+        if (r) { r->applied = mod; r->mod_changed = 1; }
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_first_person_weapon_tracers(lua_State *L)
+{
+    const char *name = sh_script_check_name(L, 1, "first_person_weapon_tracers", 0, NULL);
+    lua_pushboolean(L, !sh_weapon_hides_tracers(name));
+    return 1;
+}
+
+static int l_weapon_spread_response(lua_State *L)
+{
+    const char *name = sh_script_check_name(L, 1, "weapon_spread_response", 0, NULL);
+    float range, rate, threshold;
+    int ticks;
+    if (!sh_weapon_spread_profile(name, &range, &ticks, &rate, &threshold)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 4);
+    lua_pushnumber(L, range); lua_setfield(L, -2, "crouch_range");
+    lua_pushinteger(L, ticks); lua_setfield(L, -2, "crouch_recovery_ticks");
+    lua_pushnumber(L, rate); lua_setfield(L, -2, "movement_rate");
+    lua_pushnumber(L, threshold); lua_setfield(L, -2, "movement_threshold");
+    return 1;
+}
+
+static int l_item_owner(lua_State *L) { return carried_owner(L); }
+static int l_item_decl(lua_State *L) { return carried_decl(L); }
+static int l_hands_owner(lua_State *L) { return carried_owner(L); }
+static int l_status_effect_owner(lua_State *L) { return carried_owner(L); }
+static int l_status_effect_decl(lua_State *L) { return carried_decl(L); }
+static int l_weapon_weapon_fire_mode(lua_State *L) { return l_weapon_fire_mode(L); }
+static int l_weapon_set_weapon_fire_mode(lua_State *L) { return l_set_weapon_fire_mode(L); }
+static int l_weapon_weapon_charge(lua_State *L) { return l_weapon_charge(L); }
+static int l_weapon_set_weapon_charge(lua_State *L) { return l_set_weapon_charge(L); }
+static int l_weapon_discharge_weapon_charge(lua_State *L) { return l_discharge_weapon_charge(L); }
+static int l_weapon_weapon_mod(lua_State *L) { return l_weapon_mod(L); }
+static int l_weapon_set_weapon_mod(lua_State *L) { return l_set_weapon_mod(L); }
+static int l_weapon_weapon_can_fire(lua_State *L) { return l_weapon_can_fire(L); }
+
+#include "../render/script_api_combat.h"
+#include "weapon_shot.inc"
+
+typedef struct damage_frame {
+    void *parms;
+    const uint8_t *trace;
+    uint64_t id;
+} damage_frame;
+
+static damage_frame g_damage_views[16];
+static unsigned g_damage_depth;
+static uint32_t g_damage_serial;
+
+uint64_t sh_weapon_damage_begin(void *parms, const void *trace)
+{
+    if (!parms || g_damage_depth >= sizeof g_damage_views / sizeof *g_damage_views) return 0;
+    damage_frame *d = &g_damage_views[g_damage_depth++];
+    d->parms = parms;
+    d->trace = trace;
+    d->id = ((uint64_t)++g_damage_serial << 8) | g_damage_depth;
+    return d->id;
+}
+
+static damage_frame *damage_lookup(uint64_t key)
+{
+    unsigned i = (unsigned)(key & 255);
+    if (!i || i > g_damage_depth || g_damage_views[i - 1].id != key) return NULL;
+    return &g_damage_views[i - 1];
+}
+
+void sh_weapon_damage_end(uint64_t key)
+{
+    if (g_damage_depth && g_damage_views[g_damage_depth - 1].id == key) {
+        --g_damage_depth;
+        memset(g_damage_views + g_damage_depth, 0, sizeof *g_damage_views);
+    }
+}
+
+static void *damage_object(int kind, uint64_t key, const char **name)
+{
+    damage_frame *d = damage_lookup(key);
+    (void)kind;
+    if (name) *name = "idDamageParms";
+    return d ? d->parms : NULL;
+}
+static const sh_script_handle_ops damage_ops = { damage_object };
+
+static int l_damage_location(lua_State *L)
+{
+    int kind;
+    uint64_t key;
+    damage_frame *d = sh_script_handle_at(L, 1, &kind, &key) == 2 && kind == SH_API_KIND_DAMAGE_VIEW
+                    ? damage_lookup(key) : NULL;
+    if (d && d->trace) lua_pushinteger(L, *(const int *)(d->trace + SH_COMBAT_TRACE_BODY_ID));
+    else lua_pushnil(L);
+    return 1;
+}
+
+void sh_weapon_damage_fields(lua_State *L, uint64_t key)
+{
+    damage_frame *d = damage_lookup(key);
+    if (!d) return;
+    sh_script_push_handle(L, SH_API_KIND_DAMAGE_VIEW, key);
+    lua_setfield(L, -2, "parms");
+    if (!d->trace) return;
+    lua_pushinteger(L, *(const int *)(d->trace + SH_COMBAT_TRACE_BODY_ID));
+    lua_setfield(L, -2, "location");
+    lua_pushinteger(L, *(const unsigned *)(d->trace + SH_COMBAT_TRACE_SURF_FLAGS));
+    lua_setfield(L, -2, "surface_flags");
+    sh_script_api_push_vec(L, (const float *)(d->trace + SH_COMBAT_TRACE_POINT));
+    lua_setfield(L, -2, "point");
+    sh_script_api_push_vec(L, (const float *)(d->trace + SH_COMBAT_TRACE_NORMAL));
+    lua_setfield(L, -2, "normal");
+}
+
 #include "script_api_weapon.gen.h"
 
 void sh_script_weapon_register(void)
 {
     if (g_weap_registered) return;
     g_weap_registered = 1;
+    sh_script_handle_kind_ops(SH_API_KIND_DAMAGE_VIEW, &damage_ops);
+    sh_script_handle_kind_ops(SH_API_KIND_ITEM, &carried_ops);
+    sh_script_handle_kind_ops(SH_API_KIND_HANDS, &carried_ops);
+    sh_script_handle_kind_ops(SH_API_KIND_STATUS_EFFECT, &carried_ops);
     sh_script_api_add_rows(k_api_weapon, K_API_WEAPON_COUNT);
     sh_script_api_add_closer(sh_script_weapon_reset);
     sh_script_api_add_mod_closer(sh_weapon_clear_tracer_visibility);

@@ -258,7 +258,7 @@ function entity.spawn(definition, position, yaw_or_opts, opts) end
 ---@return Entity[] # every entity of the map, players first
 function entity.all(filter_or_opts) end
 
----Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity.
+---Runs before damage to a damageable entity and can cancel, scale or redirect the hit.
 ---Realm: server. Handlers combine: filter.
 ---The handler may return boolean|number|table|nil: nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.

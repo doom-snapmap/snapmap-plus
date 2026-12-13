@@ -10,16 +10,17 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
-| `explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
-| `e:emp_stun([enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. |
-| `e:set_burn([enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. |
+| `weapon.radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
+| `weapon.explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
+| `e:emp_stun([enable [, opts]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. Options: `fx` (boolean) Play plasma effects by default. |
+| `act:set_burn([enable [, opts]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. Options: `intensity` (number) Initial burn intensity from 0 to 1; `rate` (number) Change in intensity per second; `force_lower` (boolean) Allow a lower tier to replace a higher one; `attacker` (entity) Actor credited with the burn. |
 | `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
 | `ai:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved. |
 | `e:incoming_projectiles(size)` | `table` | server | none | Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive. |
 | `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile this mod launched to fly toward a target. |
 | `p:explode()` | `boolean\|nil` | server | none | Detonates a projectile this mod launched at once. |
-| `p:gravity([gravity])` | `number\|boolean\|nil` | server | entity | Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity. |
+| `p:gravity()` | `number\|nil` | server | none | Returns the last gravity set on this projectile in game units per second squared, or nil if unset. |
+| `p:set_gravity(gravity)` | `boolean` | server | entity | Sets the downward acceleration of a projectile this mod launched. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
@@ -29,35 +30,84 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 
 A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.
 
+`weapon`: Explosions, area damage and per-weapon presentation settings.
+
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `set_first_person_weapon_tracers(weapon, visible)` | `boolean` | shared | camera | Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection. |
-| `set_weapon_spread_response(weapon, crouch_range, crouch_recovery_ticks [, movement_rate [, movement_threshold]])` | `boolean` | shared | entity | Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions. |
+| `weapon.set_first_person_weapon_tracers(weapon, visible)` | `boolean` | shared | camera | Controls hitscan tracer visibility in the firing player's first-person camera. |
+| `weapon.set_weapon_spread_response(weapon, crouch_range, crouch_recovery_ticks [, movement_rate [, movement_threshold]])` | `boolean` | shared | entity | Applies constant-rate hip spread recovery and stance-specific limits to this weapon. |
 | `ply:active_weapon()` | `string\|nil` | server | none | Returns the name of the weapon the player has equipped. |
-| `ply:give_weapon(weapon [, opts])` | `boolean` | server | entity | Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo. |
+| `ply:give_weapon(weapon [, opts])` | `boolean` | server | entity | Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo. Options: `play_intro` (boolean) Force or suppress the pickup introduction; `select` (boolean) Equip immediately, by default when playing the introduction; `ammo` (integer) Override the starting ammo count with a nonnegative amount. |
 | `ply:select_weapon(weapon)` | `boolean` | server | entity | Makes the player switch to a weapon. |
 | `ply:has_weapon(weapon)` | `boolean` | server | none | Returns whether the player has a given weapon in inventory. |
 | `ply:weapons()` | `string[]` | server | none | Returns all weapon decl names currently in the player's inventory. |
 | `ply:take_weapon(weapon)` | `boolean` | server | entity | Removes a weapon from the player's inventory. |
 | `ply:has_perk(perk)` | `boolean` | server | none | Returns whether the player has a given perk unlocked or available. |
 | `ply:perk_active(perk)` | `boolean` | server | none | Returns whether a given perk is currently active on the player. |
-| `ply:hands_play_action(action [, opts])` | `boolean` | client | entity | Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition. |
+| `ply:hands_play_action(action [, opts])` | `boolean` | client | entity | Triggers a first-person idHands action, custom animation or animWeb state transition. Options: `subweb` (string) Name of the animation subweb; `interrupt_path` (integer) Path interruption mode, 0 none, 1 allowed, 2 immediate; `interrupt_blend` (integer) Blend interruption mode, 0 none, 1 allowed, 2 multiple; `return_to_idle` (boolean) Return to idle by default; `custom_anim` (integer) Custom hands animation index; `custom_weapon_anim` (integer) Custom weapon animation index; `clear` (boolean) Clear a pending hands action. |
 | `ply:hands_state()` | `table\|nil` | shared | none | Returns the player's current first-person hands state, pending action, animWeb node and active weapon. |
 | `ply:weapon_set_submesh(mesh_name, visible [, slot])` | `boolean` | client | entity | Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore. |
 | `ply:weapon_ammo([ammo_name])` | `integer\|nil, integer\|nil, integer\|nil` | server | none | Reads clip or reserve ammo on the player's equipped weapon or inventory. |
-| `ply:weapon_magazine()` | `integer\|nil, integer\|nil, integer\|nil` | server | none | Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload. |
-| `ply:set_weapon_ammo(amount [, ammo_name])` | `boolean` | server | entity | Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone. |
-| `ply:swap_weapon_variant(weapon [, opts])` | `boolean` | server | entity | Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action. |
-| `ply:retime_weapon_zoom(enter_ms, exit_ms)` | `boolean` | client | entity | Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining. |
+| `ply:weapon_magazine()` | `integer\|nil, integer\|nil, integer\|nil` | server | none | Reads the equipped weapon's magazine count, magazine capacity and separate reserve. |
+| `ply:set_weapon_ammo(amount [, ammo_name])` | `boolean` | server | entity | Writes clip or reserve ammo on the player's equipped weapon or inventory. |
+| `ply:swap_weapon_variant(weapon [, opts])` | `boolean` | server | entity | Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action. Options: `preserve_ammo` (boolean) Carry ammo over by default; `instant` (boolean) Skip the switch animation, default false; `give` (boolean) Give the variant if absent, default true; `take_old` (boolean) Remove the previous variant, default false; `action` (string\|integer) Play this hands action on selection; `submeshes` (table) Named submeshes and their visibility. |
+| `ply:retime_weapon_zoom(enter_ms, exit_ms)` | `boolean` | client | entity | Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. |
 | `ply:weapon_muzzle_pos([slot])` | `vec3\|nil, vec3\|nil` | shared | none | Returns the world-space muzzle position and forward direction of the player's active first-person weapon. |
 | `ply:weapon_state()` | `table\|nil` | shared | none | Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin. |
 | `ply:weapon_prop(key [, weapon])` | `any` | server | none | Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps. |
 | `ply:weapon_props([weapon])` | `table` | server | none | Returns all custom sh_props values captured when the weapon was picked up or granted. |
 | `ply:weapon_spin_impulse(dps [, target_degs])` | `boolean` | server | entity | Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel. |
-| `ply:weapon_set_render_parm(parm, r [, g [, b [, a [, slot]]]])` | `boolean` | client | entity | Sets a vec4 render parameter on the player's first-person weapon or hands render model. |
+| `ply:weapon_set_render_parm(parm, value [, opts])` | `boolean` | client | entity | Sets a render parameter on a first-person model for this player. Options: `slot` (string) The right weapon by default, or left, head or hands. |
+| `weapon.first_person_weapon_tracers(weapon)` | `boolean` | shared | none | Returns whether the weapon shows tracers in first person. |
+| `weapon.weapon_spread_response(weapon)` | `table\|nil` | shared | none | Returns the configured crouch range, recovery ticks, movement rate and threshold or nil for stock behavior. |
+| `ply:items()` | `item[]` | server | none | Lists the carried items in inventory order. |
+| `ply:item(decl)` | `item\|nil` | server | none | Finds a carried item by its inventory declaration. |
+| `ply:weapon([decl_or_slot])` | `weapon\|nil` | server | none | Returns the equipped weapon or finds a carried weapon by declaration or quick slot. |
+| `ply:hands()` | `hands\|nil` | server | none | Returns the player's first-person hands. |
+| `act:status_effects()` | `status_effect[]` | server | none | Lists occupied status slots, empty for actors without a status component. |
+| `i:owner()` | `player\|nil` | server | none | Returns the player who owns this handle, or nil when gone. |
+| `i:decl()` | `string\|nil` | server | none | Returns the full declaration name, or nil when gone. |
+| `hands:owner()` | `player\|nil` | server | none | Returns the player who owns this handle, or nil when gone. |
+| `fx:owner()` | `player\|nil` | server | none | Returns the player who owns this handle, or nil when gone. |
+| `fx:decl()` | `string\|nil` | server | none | Returns the full declaration name, or nil when gone. |
+| `act:burn()` | `table\|nil` | server | none | Returns the active burn intensity, rate and attacker or nil when extinguished. |
+| `act:is_burning()` | `boolean\|nil` | server | none | Checks whether the fire manager currently tracks this actor. |
+| `act:add_status_effect(decl [, opts])` | `status_effect\|nil` | server | entity | Adds an effect on an actor with a player status component or returns nil when unavailable. Options: `slot` (integer) Vacant slot 0 to 9, or -1 for the first free slot by default; `apply` (boolean) Apply immediately by default; `refresh` (boolean) Use the native refresh rules with automatic placement and immediate application. |
+| `fx:remove()` | `boolean` | server | entity | Removes this effect through its native override. |
+| `ply:weapon_fire_mode()` | `integer\|nil` | server | none | Returns the current fire mode, 0 or 1. |
+| `ply:set_weapon_fire_mode(mode [, opts])` | `boolean` | server | entity | Selects the requested fire mode. Options: `force` (boolean) Reapply even if already selected, default false. |
+| `ply:weapon_charge()` | `number\|nil` | server | none | Returns the charge fraction. |
+| `ply:set_weapon_charge(fraction)` | `boolean` | server | entity | Sets the charge fraction and uses the full-charge transition at one. |
+| `ply:discharge_weapon_charge([opts])` | `boolean` | server | entity | Begins discharging the weapon. Options: `force` (boolean) Request a forced discharge, default false. |
+| `ply:weapon_mod()` | `string\|nil` | server | none | Returns the active upgrade declaration name or nil. |
+| `ply:set_weapon_mod(upgrade)` | `boolean` | server | entity | Activates an upgrade or deactivates the current upgrade with nil. |
+| `ply:weapon_can_fire([mode])` | `boolean\|nil` | server | none | Checks whether the weapon can fire in the selected or current mode. |
+| `w:weapon_fire_mode()` | `integer\|nil` | server | none | Returns the current fire mode, 0 or 1. |
+| `w:set_weapon_fire_mode(mode [, opts])` | `boolean` | server | entity | Selects the requested fire mode. Options: `force` (boolean) Reapply even if already selected, default false. |
+| `w:weapon_charge()` | `number\|nil` | server | none | Returns the charge fraction. |
+| `w:set_weapon_charge(fraction)` | `boolean` | server | entity | Sets the charge fraction and uses the full-charge transition at one. |
+| `w:discharge_weapon_charge([opts])` | `boolean` | server | entity | Begins discharging the weapon. Options: `force` (boolean) Request a forced discharge, default false. |
+| `w:weapon_mod()` | `string\|nil` | server | none | Returns the active upgrade declaration name or nil. |
+| `w:set_weapon_mod(upgrade)` | `boolean` | server | entity | Activates an upgrade or deactivates the current upgrade with nil. |
+| `w:weapon_can_fire([mode])` | `boolean\|nil` | server | none | Checks whether the weapon can fire in the selected or current mode. |
+| `parms:location()` | `integer\|nil` | server | none | Returns the traced body ID or nil when the hit has no contact record. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.weapon_deploy(key, fn(player, weapon) [, opts])` |  | notify | server | Calls the handler after the player has switched to a weapon. |
-| `on.weapon_holster(key, fn(player, weapon, next) [, opts])` | `boolean\|nil` false blocks the weapon switch and stops later handlers; anything else lets it go ahead. | filter | server | Calls the handler before the player switches away from a weapon; returning false blocks the switch. |
+| `on.before_weapon_holster(key, fn(player, weapon, next) [, opts])` | `boolean\|nil` false blocks the weapon switch and stops later handlers; anything else lets it go ahead. | filter | server | Calls the handler before the player switches away from a weapon; returning false blocks the switch. |
 | `on.weapon_fire(key, fn(player, weapon, info) [, opts])` | `boolean\|nil` false stops the weapon's own firing and later handlers; anything else lets it fire. | exclusive | server | Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own. |
+| `on.weapon_think(key, fn(player, weapon) [, opts])` |  | notify | server | Runs when the engine updates a carried weapon. |
+| `on.before_weapon_alt_fire(key, fn(player, weapon, mode, force) [, opts])` | `boolean\|nil` False cancels this action and skips later handlers. | filter | server | Filters an alternate trigger action with its fire mode and force flag. |
+| `on.before_pickup(key, fn(player, pickup) [, opts])` | `boolean\|nil` False cancels this action and skips later handlers. | filter | server | Filters pickup use before the native checks. |
+| `on.before_hitscan(key, fn(attacker, weapon, projectile, shot) [, opts])` | `boolean\|table\|nil` False cancels this action and skips later handlers. | filter | server | Filters a shot before tracing its pellets, accepting a table with start, direction, range, scale and spread or false to cancel. |
+| `on.weapon_alt_fire(key, fn(player, weapon, mode, force) [, opts])` |  | notify | server | Reports an alternate trigger action with its fire mode and force flag. |
+| `on.pickup(key, fn(player, pickup) [, opts])` |  | notify | server | Reports a successful pickup. |
+| `on.hitscan_shot(key, fn(attacker, weapon, projectile, shot) [, opts])` |  | notify | server | Reports a traced shot with its origin, direction, range, scale, spread and pellet count. |
+| `on.weapon_reload(key, fn(player, weapon, mode, phase) [, opts])` |  | notify | server | Reports the start and finish of a native reload as phases start and finish. |
+| `on.status_effect(key, fn(owner, effect, phase) [, opts])` |  | notify | server | Reports apply and remove transitions while the status slot is available. |
+| `on.before_loot_drop(key, fn(victim, killer, reason) [, opts])` | `boolean\|nil` False cancels this action and skips later handlers. | filter | server | Filters a loot drop before the engine selects items. |
+| `on.projectile_explode(key, fn(projectile, hit) [, opts])` |  | notify | server | Reports a projectile explosion and the entity struck, if any. |
+| `on.before_melee(key, fn(player, force) [, opts])` | `boolean\|nil` False cancels this action and skips later handlers. | filter | server | Filters a first-person melee action. |
+| `on.before_throw_item(key, fn(player, item, slot, speed) [, opts])` | `boolean\|nil` False cancels this action and skips later handlers. | filter | server | Filters an equipment throw with its hand slot and speed. |
+| `on.before_weapon_sound(key, fn(player, weapon, sound) [, opts])` | `boolean\|string\|nil` False cancels this action and skips later handlers. | filter | shared | Filters a local weapon sound, returning a sound declaration name to replace it or false to silence it. |

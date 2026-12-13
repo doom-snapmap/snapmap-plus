@@ -620,21 +620,21 @@ static const char *k_c_api_script =
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
     "    assert(ply ~= nil)\n"
-    "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
-    "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
-    "    assert(set_first_person_weapon_tracers('weapon/player/other', false))\n"
-    "    assert(set_weapon_spread_response('weapon/player/custom', 2.75, 240))\n"
-    "    assert(set_weapon_spread_response('weapon/player/custom', 2.75, 240, 4, 11/190))\n"
-    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, 4))\n"
-    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, -1, 0))\n"
-    "    assert(not pcall(set_weapon_spread_response, native('weapon/stock'), 2.75, 240))\n"
-    "    assert(not pcall(set_weapon_spread_response, 'mods/foreign/weapon/x', 1, 240))\n"
-    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', -1, 240))\n"
-    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 1, -1))\n"
-    "    assert(set_first_person_weapon_tracers('weapon/player/other', true))\n"
-    "    assert(not pcall(set_first_person_weapon_tracers, native('weapon/stock'), false))\n"
-    "    assert(not pcall(set_first_person_weapon_tracers, 'mods/foreign/weapon/x', false))\n"
-    "    assert(not pcall(set_first_person_weapon_tracers, 'weapon/x', 0))\n"
+    "    assert(weapon.set_first_person_weapon_tracers('weapon/player/custom', false))\n"
+    "    assert(weapon.set_first_person_weapon_tracers('weapon/player/custom', false))\n"
+    "    assert(weapon.set_first_person_weapon_tracers('weapon/player/other', false))\n"
+    "    assert(weapon.set_weapon_spread_response('weapon/player/custom', 2.75, 240))\n"
+    "    assert(weapon.set_weapon_spread_response('weapon/player/custom', 2.75, 240, 4, 11/190))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, 4))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, -1, 0))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, native('weapon/stock'), 2.75, 240))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, 'mods/foreign/weapon/x', 1, 240))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, 'weapon/player/custom', -1, 240))\n"
+    "    assert(not pcall(weapon.set_weapon_spread_response, 'weapon/player/custom', 1, -1))\n"
+    "    assert(weapon.set_first_person_weapon_tracers('weapon/player/other', true))\n"
+    "    assert(not pcall(weapon.set_first_person_weapon_tracers, native('weapon/stock'), false))\n"
+    "    assert(not pcall(weapon.set_first_person_weapon_tracers, 'mods/foreign/weapon/x', false))\n"
+    "    assert(not pcall(weapon.set_first_person_weapon_tracers, 'weapon/x', 0))\n"
     "    -- 1. Initial hands_state\n"
     "    local st = ply:hands_state()\n"
     "    assert(st and st.state == 'idle' and st.state_id == 0)\n"
@@ -2294,7 +2294,7 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
     g_src =
         "api = 1\n"
         "on.spawn('ai/imp', function() end)\n"
-        "on.weapon_holster('wh', function() end)\n"
+        "on.before_weapon_holster('wh', function() end)\n"
         "on.map_start(function()\n"
         "    local ps = players()\n"
         "    local p1, p2 = ps[1], ps[2]\n"
@@ -2435,7 +2435,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
 
     /* P2 holstering heavy_cannon for pistol MUST NOT unhide P1's stock reticle! */
     dctx.ply_h = h_p2; dctx.wep1 = "weapon/player/heavy_cannon"; dctx.wep2 = "weapon/player/pistol";
-    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
     sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
     CHECK((mh & 0x08u) == 0x08u);
 
@@ -2490,7 +2490,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
 
     /* P1 holsters heavy_cannon -> stock reticle unhidden! */
     dctx.ply_h = h_p1; dctx.wep1 = "weapon/player/heavy_cannon_pb"; dctx.wep2 = "weapon/player/shotgun";
-    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
     sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
     CHECK((mh & 0x08u) == 0u);
 

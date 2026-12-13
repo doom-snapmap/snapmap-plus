@@ -520,7 +520,7 @@ static void *event_receiver(void *obj, const char *cls, const void *def)
     const char *hc;
     if (!def || !ops || !ops->responds_to || ops->responds_to(obj, def)) return obj;
     if (!ops->object_class || !(event_is(cls, "idPlayer") ||
-        (e && e->is_class && e->is_class(obj, "idPlayer")))) return NULL;
+        (event_is(cls, "idEntity") && e && e->is_class && e->is_class(obj, "idPlayer")))) return NULL;
     hands = (void *)((uintptr_t)obj + 0x17078u);
     hc = ops->object_class(hands);
     if (!event_is(hc, "idHands") || sh_script_event_bus_subject(hands, hc) != obj) return NULL;

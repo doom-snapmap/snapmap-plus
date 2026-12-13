@@ -1,6 +1,60 @@
 {
   "kinds": [
-    { "name": "projectile", "parent": "animated", "class": "idProjectile", "label": "projectile", "lua": "Projectile", "var": "p",
-      "doc": "A projectile in flight." }
+    {
+      "name": "projectile",
+      "parent": "animated",
+      "class": "idProjectile",
+      "label": "projectile",
+      "lua": "Projectile",
+      "var": "p",
+      "doc": "A projectile in flight."
+    },
+    {
+      "name": "item",
+      "class": "idInventoryItem",
+      "entity": false,
+      "label": "item",
+      "lua": "Item",
+      "var": "i",
+      "doc": "An item in the live inventory of its owner."
+    },
+    {
+      "name": "weapon",
+      "class": "idWeapon",
+      "entity": false,
+      "label": "weapon",
+      "lua": "Weapon",
+      "var": "w",
+      "doc": "An inventory weapon, including its inherited item methods.",
+      "parent": "item"
+    },
+    {
+      "name": "hands",
+      "class": "idHands",
+      "entity": false,
+      "label": "hands",
+      "lua": "Hands",
+      "var": "hands",
+      "doc": "The first-person hands of a live player."
+    },
+    {
+      "name": "status_effect",
+      "class": "idStatusEffect",
+      "entity": false,
+      "label": "status effect",
+      "lua": "StatusEffect",
+      "var": "fx",
+      "doc": "A condition in the active effect list of a player."
+    },
+    {
+      "name": "damage_view",
+      "parent": "view",
+      "entity": false,
+      "label": "damage view",
+      "lua": "DamageView",
+      "var": "parms",
+      "doc": "Read-only damage parameters valid during the callback.",
+      "class": "idClass"
+    }
   ]
 }

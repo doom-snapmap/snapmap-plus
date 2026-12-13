@@ -1,0 +1,1892 @@
+{
+  "sites": [
+    {
+      "site": "weapon_think",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 42,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x140ed3940",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b67870",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b68f10",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b92480",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140f21cc0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b80c00",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ecc210",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed26e0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed3e30",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed5fc0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140efb9e0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140f00770",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ef80d0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140efee20",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x140ed2e20",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b66cc0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b68370",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b91940",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140f21130",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140b7fe70",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ecb6f0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed1bc0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed3310",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ed54e0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140efae70",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140effc00",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140ef7560",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x140efe4a0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b66b40.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b67870.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b68f10.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b6abd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b73fc0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b7b2a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b7e7a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b80c00.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b82010.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b87d50.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8aff0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8b7a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8c320.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b91860.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b92480.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b93720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b943f0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b952f0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ecc210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed26e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed3940.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed3e30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed5fc0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed7240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef46e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef4800.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef80d0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140efb9e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140efee20.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140f00770.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140f21cc0.json"
+      },
+      "class": "idWeapon",
+      "call": {
+        "returns": "void",
+        "params": [
+          "idWeapon*"
+        ]
+      },
+      "args": [],
+      "doc": "Calls the handler each frame a carried weapon runs its own update."
+    },
+    {
+      "site": "weapon_alt_fire",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 98,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x140efb8a0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x140efad30",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idWeapon_98_140efb8a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idWeapon_98_140f1f220.json"
+      },
+      "class": "idWeapon",
+      "call": {
+        "returns": "void",
+        "params": [
+          "idWeapon*",
+          "int",
+          "bool"
+        ]
+      },
+      "args": [],
+      "doc": "Calls the handler when a player presses a weapon's alternate trigger; returning false blocks it."
+    },
+    {
+      "site": "pickup",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 19,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1409b4560",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x1409b4560",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1409b3820",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          },
+          {
+            "caller": "0x1409b3820",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3420.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b37c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b38c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3910.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3c20.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3d80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3ec0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3f90.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b4560.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_141451370.json"
+      },
+      "class": "idUseableComponent",
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idUseableComponent*",
+          "idEntity*"
+        ]
+      },
+      "args": [],
+      "doc": "Calls the handler before a player takes a pickup; returning false leaves it."
+    },
+    {
+      "site": "damage_iddamageableentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1407a86a0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1407a7be0",
+            "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idDamageableEntity",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDamageableEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDamageableEntity."
+    },
+    {
+      "site": "damage_iddynamicentity_damageable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idDynamicEntity_Damageable",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDynamicEntity_Damageable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDynamicEntity_Damageable."
+    },
+    {
+      "site": "damage_idhologram",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idHologram",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idHologram*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idHologram."
+    },
+    {
+      "site": "damage_idprojectile",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idProjectile",
+      "except_subtrees": [
+        "idProjectile_StrikerGrenade"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProjectile*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProjectile."
+    },
+    {
+      "site": "damage_idprop_weaponstatic",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idProp_WeaponStatic",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp_WeaponStatic*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp_WeaponStatic."
+    },
+    {
+      "site": "damage_idtrigger_damage",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idTrigger_Damage",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idTrigger_Damage*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idTrigger_Damage."
+    },
+    {
+      "site": "damage_idvolume_trigger_editable_damageable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
+      },
+      "class": "idVolume_Trigger_Editable_Damageable",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idVolume_Trigger_Editable_Damageable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idVolume_Trigger_Editable_Damageable."
+    },
+    {
+      "site": "damage_idafentity_corpse",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14071c410.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAFEntity_Corpse",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAFEntity_Corpse*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAFEntity_Corpse."
+    },
+    {
+      "site": "damage_idafentity_dummy",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14071c6f0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAFEntity_Dummy",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAFEntity_Dummy*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAFEntity_Dummy."
+    },
+    {
+      "site": "damage_idanimatedentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1409c5fe0",
+            "why": "super-call from idRailTurret's own slot-130 override, which weapon.idRailTurret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x14077a7e0",
+            "why": "super-call from idAnimated_AnimWeb's own slot-130 override, which weapon.idAnimated_AnimWeb.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x140f36720",
+            "why": "super-call from idProjectile's own slot-130 override, which weapon.idProjectile.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1409c52d0",
+            "why": "super-call from idRailTurret's own slot-130 override, which weapon.idRailTurret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x140779fc0",
+            "why": "super-call from idAnimated_AnimWeb's own slot-130 override, which weapon.idAnimated_AnimWeb.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x140f35be0",
+            "why": "super-call from idProjectile's own slot-130 override, which weapon.idProjectile.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimatedEntity",
+      "except_subtrees": [
+        "idAFEntity_Corpse",
+        "idAFEntity_Dummy",
+        "idAI2",
+        "idAnimated_AnimWeb",
+        "idCorpse",
+        "idDemonPlayer",
+        "idDesignSystemsEntity",
+        "idGoreEntity",
+        "idHologram",
+        "idInteractable",
+        "idJostleAnimated",
+        "idMover",
+        "idPlayer",
+        "idProjectile",
+        "idProp_Moveable",
+        "idProp_WeaponStatic",
+        "idRailTurret",
+        "idTurret"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimatedEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimatedEntity."
+    },
+    {
+      "site": "damage_idanimated_animweb",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14077a7e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimated_AnimWeb",
+      "except_subtrees": [
+        "idAnimated_AnimWeb_Samuel",
+        "idAnimated_DemonicBait",
+        "idAnimated_DemonicEcho"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimated_AnimWeb*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimated_AnimWeb."
+    },
+    {
+      "site": "damage_idanimated_animweb_samuel",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14077a840.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimated_AnimWeb_Samuel",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimated_AnimWeb_Samuel*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimated_AnimWeb_Samuel."
+    },
+    {
+      "site": "damage_idanimated_demonicbait",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b78580.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimated_DemonicBait",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimated_DemonicBait*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimated_DemonicBait."
+    },
+    {
+      "site": "damage_idanimated_demonicecho",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b78580.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimated_DemonicEcho",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimated_DemonicEcho*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimated_DemonicEcho."
+    },
+    {
+      "site": "damage_idanimated_smm_pillar",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14073e470.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idAnimated_SMM_Pillar",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idAnimated_SMM_Pillar*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idAnimated_SMM_Pillar."
+    },
+    {
+      "site": "damage_idbreakable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14079ea20.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idBreakable",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idBreakable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idBreakable."
+    },
+    {
+      "site": "damage_idcorpse",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408eb830.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idCorpse",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idCorpse*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idCorpse."
+    },
+    {
+      "site": "damage_iddesignsystemsentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1407dbbb0",
+            "why": "super-call from idDesignSystems_Turret's own slot-130 override, which weapon.idDesignSystems_Turret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x1407c6cb0",
+            "why": "super-call from idDesignSystems_ForceFieldGate's own slot-130 override, which weapon.idDesignSystems_ForceFieldGate.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1407dacb0",
+            "why": "super-call from idDesignSystems_Turret's own slot-130 override, which weapon.idDesignSystems_Turret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x1407c5ee0",
+            "why": "super-call from idDesignSystems_ForceFieldGate's own slot-130 override, which weapon.idDesignSystems_ForceFieldGate.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idDesignSystemsEntity",
+      "except_subtrees": [
+        "idDesignSystems_ForceFieldGate",
+        "idDesignSystems_Turret"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDesignSystemsEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDesignSystemsEntity."
+    },
+    {
+      "site": "damage_iddesignsystems_forcefieldgate",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407c6cb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idDesignSystems_ForceFieldGate",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDesignSystems_ForceFieldGate*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDesignSystems_ForceFieldGate."
+    },
+    {
+      "site": "damage_iddesignsystems_turret",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407dbbb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idDesignSystems_Turret",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDesignSystems_Turret*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDesignSystems_Turret."
+    },
+    {
+      "site": "damage_iddestroyableprop",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407ec3e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idDestroyableProp",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDestroyableProp*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDestroyableProp."
+    },
+    {
+      "site": "damage_iddynamicentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1405adbb0",
+            "why": "super-call from idWaveShield's own slot-130 override, which weapon.idWaveShield.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1405acc40",
+            "why": "super-call from idWaveShield's own slot-130 override, which weapon.idWaveShield.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140959b00.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idDynamicEntity",
+      "except_subtrees": [
+        "idDynamicEntity_Damageable",
+        "idWaveShield"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idDynamicEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idDynamicEntity."
+    },
+    {
+      "site": "damage_idgoreentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408e9000.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idGoreEntity",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idGoreEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idGoreEntity."
+    },
+    {
+      "site": "damage_idinteractable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idInteractable",
+      "except_subtrees": [
+        "idInteractable_PowerCoreReceptacle"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idInteractable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idInteractable."
+    },
+    {
+      "site": "damage_idjostleanimated",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140941200.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idJostleAnimated",
+      "except_subtrees": [
+        "idJostleSwivel"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idJostleAnimated*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idJostleAnimated."
+    },
+    {
+      "site": "damage_idjostlespring",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140941350.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idJostleSpring",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idJostleSpring*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idJostleSpring."
+    },
+    {
+      "site": "damage_idjostleswivel",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409414d0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idJostleSwivel",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idJostleSwivel*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idJostleSwivel."
+    },
+    {
+      "site": "damage_idmover",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14096bb60.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idMover",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idMover*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idMover."
+    },
+    {
+      "site": "damage_idprop2",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idProp2",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp2*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp2."
+    },
+    {
+      "site": "damage_idprop_breakable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409935e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idProp_Breakable",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp_Breakable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp_Breakable."
+    },
+    {
+      "site": "damage_idprop_explosive",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409c2280.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idProp_Explosive",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp_Explosive*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp_Explosive."
+    },
+    {
+      "site": "damage_idprop_flagmode_flag",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408b2ae0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idProp_FlagMode_Flag",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp_FlagMode_Flag*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp_FlagMode_Flag."
+    },
+    {
+      "site": "damage_idprop_moveable",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1409935e0",
+            "why": "super-call from idProp_Breakable's own slot-130 override, which weapon.idProp_Breakable.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x1409c2280",
+            "why": "super-call from idProp_Explosive's own slot-130 override, which weapon.idProp_Explosive.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1409926d0",
+            "why": "super-call from idProp_Breakable's own slot-130 override, which weapon.idProp_Breakable.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          },
+          {
+            "caller": "0x1409c1560",
+            "why": "super-call from idProp_Explosive's own slot-130 override, which weapon.idProp_Explosive.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idProp_Moveable",
+      "except_subtrees": [
+        "idProp_Breakable",
+        "idProp_Explosive",
+        "idProp_FlagMode_Flag"
+      ],
+      "call": {
+        "returns": "float",
+        "params": [
+          "idProp_Moveable*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idProp_Moveable."
+    },
+    {
+      "site": "damage_idrailturret",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409c5fe0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idRailTurret",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idRailTurret*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idRailTurret."
+    },
+    {
+      "site": "damage_idturret",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140aa6390.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idTurret",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idTurret*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idTurret."
+    },
+    {
+      "site": "damage_idvolume_matterballcore",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14083f180.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idVolume_MatterBallCore",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idVolume_MatterBallCore*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idVolume_MatterBallCore."
+    },
+    {
+      "site": "damage_idwaveshield",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1405adbb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idWaveShield",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idWaveShield*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idWaveShield."
+    },
+    {
+      "site": "damage_idworlddestructibleentity",
+      "kind": "vslot",
+      "subtree": true,
+      "slot": 130,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b01a60.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
+      },
+      "class": "idWorldDestructibleEntity",
+      "call": {
+        "returns": "float",
+        "params": [
+          "idWorldDestructibleEntity*",
+          "idEntity*",
+          "idEntity*",
+          "idDamageParms*",
+          "float",
+          "const idVec3*",
+          "trace_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "victim",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "hit",
+          "type": "table",
+          "from": 3
+        }
+      ],
+      "doc": "Dispatches before_damage and after_damage around the original slot of idWorldDestructibleEntity."
+    },
+    {
+      "site": "weapon_reload_start",
+      "kind": "inline",
+      "target": "WeaponReloadStart",
+      "stolen": 15,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idWeapon*",
+          "void*",
+          "bool"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts WeaponReloadStart on the script thread."
+    },
+    {
+      "site": "apply_effect",
+      "kind": "inline",
+      "target": "StatusEffectApplyEffect",
+      "stolen": 16,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idStatusEffect*",
+          "idEntity*",
+          "idDeclStatusEffect*"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts StatusEffectApplyEffect on the script thread."
+    },
+    {
+      "site": "remove_effect",
+      "kind": "inline",
+      "target": "StatusEffectRemoveEffect",
+      "stolen": 19,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idStatusEffect*"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts StatusEffectRemoveEffect on the script thread."
+    },
+    {
+      "site": "loot_drop",
+      "kind": "inline",
+      "target": "LootDropComponentDropLoot",
+      "stolen": 14,
+      "call": {
+        "returns": "int",
+        "params": [
+          "idLootDropComponent*",
+          "idEntity*",
+          "int"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts LootDropComponentDropLoot on the script thread."
+    },
+    {
+      "site": "projectile_explode",
+      "kind": "inline",
+      "target": "WeaponProjectileExplode",
+      "stolen": 14,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idProjectile*",
+          "void*",
+          "trace_t*"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts WeaponProjectileExplode on the script thread."
+    },
+    {
+      "site": "melee",
+      "kind": "inline",
+      "target": "HandsPerformMelee",
+      "stolen": 17,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idHands*",
+          "void*",
+          "bool"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts HandsPerformMelee on the script thread."
+    },
+    {
+      "site": "throw_item",
+      "kind": "inline",
+      "target": "HandsThrowItem",
+      "stolen": 18,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idHands*",
+          "int",
+          "float"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts HandsThrowItem on the script thread."
+    },
+    {
+      "site": "hitscan",
+      "kind": "inline",
+      "target": "WeaponHitscanBody",
+      "stolen": 19,
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idGameLocal*",
+          "idFireParms*",
+          "void*",
+          "void*"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts WeaponHitscanBody on the script thread."
+    },
+    {
+      "site": "weapon_sound",
+      "kind": "inline",
+      "target": "WeaponSoundStart",
+      "stolen": 18,
+      "call": {
+        "returns": "void*",
+        "params": [
+          "idSoundWorld*",
+          "void*",
+          "char*",
+          "idSoundShader*",
+          "idVec3*",
+          "idMat3*",
+          "int",
+          "void*"
+        ]
+      },
+      "args": [],
+      "doc": "Intercepts WeaponSoundStart on the script thread."
+    }
+  ]
+}

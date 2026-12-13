@@ -69,9 +69,14 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
+| `hands` | `hands` | `idHands` | The first-person hands of a live player. |
+| `item` | `i` | `idInventoryItem` | An item in the live inventory of its owner. |
+| `weapon` | `w` | `idWeapon` | An inventory weapon, including its inherited item methods. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
 | `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
+| `status_effect` | `fx` | `idStatusEffect` | A condition in the active effect list of a player. |
 | `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
+| `damage_view` | `parms` | `idClass` | Read-only damage parameters valid during the callback. |
 
 ### Realms
 
@@ -126,7 +131,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `world` | 50 | 0 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
 | [`ui`](api/ui.md) | `hud` | 20 | 1 |
-| [`weapon`](api/weapon.md) | `combat`, `weapon` | 34 | 4 |
+| [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 18 |
 
 <!-- api-reference:end -->
 
