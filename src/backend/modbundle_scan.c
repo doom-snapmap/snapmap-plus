@@ -1029,8 +1029,14 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                             }
                         }
                     }
-                } else if (wl == 4 && !memcmp(t + s, "node", 4)) {
-                    int got = mbs_call_arg(t, n, i, 0, &name, &nlen);
+                } else if (wl == 7 && !memcmp(t + s, "snapmap", 7)) {
+                    int lines = 0, got = -1;
+                    size_t j = mbs_skip_space(t, n, i, &lines);
+                    if (j < n && t[j] == '.') {
+                        j = mbs_skip_space(t, n, j + 1, &lines);
+                        if (n - j >= 4 && !memcmp(t + j, "node", 4))
+                            got = mbs_call_arg(t, n, j + 4, 0, &name, &nlen);
+                    }
                     if (got >= 0)
                         fn(context, got ? SH_MB_SCRIPT_OUTPUT : SH_MB_SCRIPT_OUTPUT | SH_MB_SCRIPT_DYNAMIC, "",
                            got ? name : NULL, got ? nlen : 0, line);

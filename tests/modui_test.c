@@ -2049,7 +2049,7 @@ int main(int argc, char **argv)
         char sm[MAX_PATH * 2], s[16] = "", lua[400], *p;
         static const char DOOR[] =
             "api = 1\r\nlocal on_count = 0\r\non.input(\"switch_used\", function(switch_node, activator)\r\n"
-            "  on_count = on_count + 1\r\n  if on_count == 3 then node(\"open_door\"):fire(activator) end\r\nend)\r\n"
+            "  on_count = on_count + 1\r\n  if on_count == 3 then snapmap.node(\"open_door\"):fire(activator) end\r\nend)\r\n"
             "on.think(\"pickups/spin\", function(self, dt) self:set_yaw(self:yaw() + 90 * dt) end)\r\n"
             "on.spawn(\"pickups/spin\", function(self) end)\r\n"
             "local which = \"pickups/spin\"\r\non.damage(which, function(self, hit) end)\r\n";   /* a name set while running */

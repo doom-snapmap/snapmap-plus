@@ -6,7 +6,7 @@
  *   - Pillar 6: Renderer-agnostic 2D HUD (on.hud_paint) + 3D Play draw3d.*
  *   - Pillar 9: Wwise audio (post_event/stop_playing/rtpc/state/switch/register_obj)
  *               + automatic map-end teardown of tracked playing IDs & game objects
- *   - Pillar 10: on.snapmap_action cancel, timeline play/pause/resume/seek/elapsed,
+ *   - Pillar 10: on.before_snapmap_action cancel, timeline play/pause/resume/seek/elapsed,
  *               link_encounter
  *   - Typed handles: a method lives on its handle kind (player and projectile gravity side by side), a call
  *               on another kind raises one sentence, and a handle's kind is read once
@@ -290,7 +290,7 @@ static const char *k_script =
     "    draw3d.box({0,0,0}, {1,1,1}, {0,1,0,1})\n"
     "    assert(hit_out == false)\n"
     "end)\n"
-    "on.snapmap_action('gate_voice', function(act, inv, info)\n"
+    "on.before_snapmap_action('gate_voice', function(act, inv, info)\n"
     "    if info.class == 'idSnapMapAction_Voice' then return false end\n"
     "end)\n"
     "on.spawn('proj/test_rocket', function(p)\n"
@@ -674,14 +674,14 @@ int main(void)
     CHECK(sh_script_draw3d_line_depth(0) == 1);
     CHECK(sh_script_draw3d_line_depth(1) == 0);
 
-    /* Pillar 10 check: on.snapmap_action cancels voice action and allows other actions */
+    /* Pillar 10 check: on.before_snapmap_action cancels voice action and allows other actions */
     CHECK(sh_script_snapmap_action_check(4, 1, "voice_node", "idSnapMapAction_Voice", "Hello Marine") == 0);
     CHECK(sh_script_snapmap_action_check(4, 1, "other_node", "idSnapMapAction_Relay", "") == 1);
 
     /* STRICT MAP ISOLATION: map_end must clear hooks, HUD ops, draw3d lines, stock masks, play cursor, and audio */
     sh_script_map_end();
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT));
-    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION));
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE));
     CHECK(sh_script_hud_op_count() == 0);
     CHECK(sh_script_hud_cursor_enabled() == 0);

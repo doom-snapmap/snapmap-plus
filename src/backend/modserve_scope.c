@@ -959,6 +959,13 @@ static int ms_bundle_has_hands_subwebs(const ms_bundle *b)
     return b && b->registries && strstr(b->registries, "\"" SH_HS_REGISTRY_KEY "\"") != NULL;
 }
 
+static const char *ms_spawn_picker(const ms_file *f)
+{
+    if (!f->served || f->edit || f->is_shadow || f->is_restore ||
+        !ms_is_type(f->ptype, "snapPropertyInspector_Enum")) return NULL;
+    return sh_modregistry_spawn_picker(f->pname);
+}
+
 /* The synthetic files, after ms_resolve (winners known), before the tables. */
 static int ms_registry_files(ms_index *x)
 {
@@ -974,6 +981,8 @@ static int ms_registry_files(ms_index *x)
         if (ms_bundle_has_hands_subwebs(b)) any_hs = 1;
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
+            const char *picker = b->place ? NULL : ms_spawn_picker(f);
+            if (picker) ms_req_list_add(&l, picker, NULL);
             if (f->served && !f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) any_wpn = 1;
             if (!b->place && f->is_shadow && !f->is_restore &&
                 ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))
@@ -1071,15 +1080,19 @@ oom:
 static void ms_registry_relevant(ms_index *x)
 {
     int i, k, r;
+    x->has_spawn_choices = 0;
     x->has_weapon_decls = 0;
     for (i = 0; i < x->nbundles; ++i) {
         ms_bundle *b = &x->bundles[i];
         b->reg_relevant = 0;
+        b->has_spawn_choices = 0;
         b->has_weapon_decls = 0;
         if (!b->admitted) continue;
         b->reg_relevant = b->edits != NULL || ms_bundle_has_hands_subwebs(b);
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
+            if (!b->place && ms_spawn_picker(f))
+                b->reg_relevant = b->has_spawn_choices = x->has_spawn_choices = 1;
             if (!f->is_restore && ((!f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) ||
                 ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
                 b->has_weapon_decls = 1;
@@ -1267,7 +1280,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             } else free(both);
         }
         if (derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
-        if (want_decls || b->has_weapon_decls) {
+        if (want_decls || b->has_weapon_decls || (grow && b->has_spawn_choices)) {
             decls[i] = (sh_mr_decl *)calloc((size_t)(b->file_count ? b->file_count : 1), sizeof **decls);
             if (!decls[i]) goto done;
             for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
@@ -1275,7 +1288,8 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 int kind = -1;
                 size_t len = 0;
                 char *t;
-                if (want_decls && ms_is_type(f->ptype, "snapAiScore")) kind = SH_MR_DECL_SCORE;
+                if (grow && b->has_spawn_choices && ms_spawn_picker(f)) kind = SH_MR_DECL_SPAWN_INSP;
+                else if (want_decls && ms_is_type(f->ptype, "snapAiScore")) kind = SH_MR_DECL_SCORE;
                 else if (want_decls && ms_is_type(f->ptype, "snapAiEncounter")) kind = SH_MR_DECL_ENCOUNTER;
                 else if (b->has_weapon_decls && (f->served || f->alt_of >= 0) && !f->edit && !f->is_shadow &&
                          ms_is_type(f->ptype, "weapon")) kind = SH_MR_DECL_WEAPON;
@@ -1591,7 +1605,7 @@ static int ms_registry_compute(ms_index *x, int on)
     int n = 0, i;
     /* The pickers grow in the editor only: in Play (the editor's, or a launched map) no undeclared mod serves, so
      * a list naming its encounters would name decls nothing serves; the game's lists serve there. */
-    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
+    int grow = (x->has_spawn_choices || x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
                                                              InterlockedCompareExchange(&g_scope_play, 0, 0));
     uint64_t sig = (1469598103934665603ull ^ x->refusal_revision) * 1099511628211ull ^ (uint64_t)grow;
     if (!x->reg_count && !x->has_weapon_decls) {
@@ -1605,8 +1619,8 @@ static int ms_registry_compute(ms_index *x, int on)
         for (i = 0; i < x->nbundles; ++i) {
             ms_bundle *b = &x->bundles[i];
             if (!b->admitted || !b->reg_relevant || b->inert) continue;
-            if (b->rank < 0 && !(grow && !b->place && b->has_weapon_decls)) continue;
-            set[n++] = b;   /* every serving bundle, plus editor-time root weapon bundles */
+            if (b->rank < 0 && !(grow && !b->place && (b->has_weapon_decls || b->has_spawn_choices))) continue;
+            set[n++] = b;   /* every serving bundle, plus installed picker contributions in the editor */
         }
         qsort(set, (size_t)n, sizeof *set, ms_reg_order);
         for (i = 0; i < n; ++i) {

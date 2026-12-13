@@ -22,7 +22,7 @@ static int f_kind(void *ent) { (void)ent; return SH_SCRIPT_KIND_GONE; }
 static int f_slots(void) { return 0; }
 static uint32_t f_slot_sid(int n) { (void)n; return SH_SCRIPT_SPAWN_ID_NONE; }
 
-/* Three mods, each with one handler of a notify, a filter and an exclusive hook. The filter (snapmap_action) is
+/* Three mods, each with one handler of a notify, a filter and an exclusive hook. The filter (before_snapmap_action) is
  * given a number: mod A adds 1, mod B multiplies by 10 or cancels (false) from 100 up, mod C adds 5. On the exclusive
  * hook (camera) A answers nothing, B answers 2, C would answer 3. Every hud_paint handler returns true, which a
  * notify hook ignores. */
@@ -40,16 +40,16 @@ static int src_read(void *ctx, const char *salt, const char *rel, char **out, si
     text = !strcmp(salt, "modaaaa1")
         ? "api = 1\n"
           "on.add('hud_paint', 'a', function() return true end)\n"
-          "on.add('snapmap_action', 'a', function(v) return v + 1 end)\n"
+          "on.add('before_snapmap_action', 'a', function(v) return v + 1 end)\n"
           "on.camera('a', function() return nil end)\n"
         : !strcmp(salt, "modbbbb2")
         ? "api = 1\n"
           "on.add('hud_paint', 'b', function() return true end)\n"
-          "on.add('snapmap_action', 'b', function(v) if v >= 100 then return false end return v * 10 end)\n"
+          "on.add('before_snapmap_action', 'b', function(v) if v >= 100 then return false end return v * 10 end)\n"
           "on.camera('b', function() return 2 end)\n"
         : "api = 1\n"
           "on.add('hud_paint', 'c', function() return true end)\n"
-          "on.add('snapmap_action', 'c', function(v) return v + 5 end)\n"
+          "on.add('before_snapmap_action', 'c', function(v) return v + 5 end)\n"
           "on.camera('c', function() return 3 end)\n";
     *out = _strdup(text);
     *len = strlen(text);
@@ -128,7 +128,7 @@ int main(void)
     CHECK(sh_script_hook_compose_stops(SH_API_COMPOSE_EXCLUSIVE, 1));
     /* The hooks this test drives carry the modes the docs give them. */
     CHECK(SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_HUD_PAINT].compose == SH_API_COMPOSE_NOTIFY);
-    CHECK(SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_SNAPMAP_ACTION].compose == SH_API_COMPOSE_FILTER);
+    CHECK(SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION].compose == SH_API_COMPOSE_FILTER);
     CHECK(SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_BEFORE_DAMAGE].compose == SH_API_COMPOSE_FILTER);
     CHECK(SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_CAMERA].compose == SH_API_COMPOSE_EXCLUSIVE);
 
@@ -168,12 +168,12 @@ int main(void)
     /* filter: each handler sees the one before it changed: (1 + 1) * 10 + 5. */
     memset(&p, 0, sizeof p);
     p.value = 1;
-    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
     CHECK(p.pushes == 3 && p.consumes == 3 && p.value == 25);
     /* filter: B cancels on 100 (99 + 1); C is never asked. */
     memset(&p, 0, sizeof p);
     p.value = 99;
-    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 1);
+    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION, push_value, take_filter, &p) == 1);
     CHECK(p.pushes == 2 && p.consumes == 2 && p.value == 100);
 
     /* exclusive: A answers nothing, B answers, C is never asked. */
@@ -184,7 +184,7 @@ int main(void)
     /* The same chains run again unchanged (the handler order was kept). */
     memset(&p, 0, sizeof p);
     p.value = 2;
-    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+    CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
     CHECK(p.pushes == 3 && p.value == 35);
     memset(&p, 0, sizeof p);
     CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_value, NULL, &p) == 0 && p.pushes == 3);
@@ -196,15 +196,15 @@ int main(void)
         static const char REENT_LUA[] =
             "api = 1\n"
             "local added = false\n"
-            "on.add('snapmap_action', 'a', function(v) return v + 1 end)\n"
-            "on.add('snapmap_action', 'b', function(v)\n"
+            "on.add('before_snapmap_action', 'a', function(v) return v + 1 end)\n"
+            "on.add('before_snapmap_action', 'b', function(v)\n"
             "  if not added then\n"
             "    added = true\n"
-            "    on.add('snapmap_action', 'c', function(x) return x + 100 end)\n"
+            "    on.add('before_snapmap_action', 'c', function(x) return x + 100 end)\n"
             "  end\n"
             "  return v + 10\n"
             "end)\n"
-            "on.unhook('snapmap_action', 'a')\n";
+            "on.unhook('before_snapmap_action', 'a')\n";
         sh_script_source rsrc = { (void *)REENT_LUA, src_list, src_read_literal, src_release };
         CHECK(sh_script_map_start(one, 1, &rsrc, 43, 0.0) == 1);
         sh_script_tick(0.016, 0.016);
@@ -212,12 +212,12 @@ int main(void)
         /* First dispatch runs 'b' (+10), which registers 'c' while compacting dead 'a'. */
         memset(&p, 0, sizeof p);
         p.value = 0;
-        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
         CHECK(p.value == 10);
         /* Second dispatch must invoke both 'b' (+10) and newly registered 'c' (+100) = 110. */
         memset(&p, 0, sizeof p);
         p.value = 0;
-        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
         CHECK(p.value == 110);
         sh_script_map_end();
     }

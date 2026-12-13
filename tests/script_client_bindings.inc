@@ -343,7 +343,7 @@
 "script_api_game_time.gen.h is_paused l_is_paused SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 
 /* snapmap node */
-"script_api_snapmap_node.gen.h node sh_script_node_lua_node SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_snapmap_node.gen.h node sh_script_node_lua_node SH_SCRIPT_API_FIELD SH_API_NS_SNAPMAP SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_snapmap_node.gen.h get sh_script_node_lua_vars_get SH_SCRIPT_API_FIELD SH_API_NS_VARS SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_snapmap_node.gen.h node_props l_node_props SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 

@@ -6,9 +6,9 @@
 ---@class Entity
 local Entity = {}
 
----Fires a named output pin on a custom logic node entity so downstream wires activate.
+---Fires matching stock or custom outputs wired from this entity with each listener's configured delay.
 ---Realm: server. Leaves behind: entity.
----@param output_pin string The name of the output pin to fire on this logic node.
+---@param output_pin string A listener path such as listener/logic/logic_fired or a custom pin name.
 ---@param activator? Entity The entity the output treats as having triggered it.
 ---@return boolean # True when at least one matching output pin listener fired.
 function Entity:fire_output(output_pin, activator) end
@@ -20,10 +20,18 @@ function Entity:node_props() end
 
 ---Fires a SnapMap event from the entity, so the nodes wired to it run.
 ---Realm: server. Leaves behind: entity.
----@param event string The SnapMap event's name, such as "ai_killed".
+---@param event string A simple output event such as logic_fired. Typed events are observation only.
 ---@param activator? Entity The entity credited as the one that triggered it.
----@return boolean|nil # true when it fired; nil when the entity is gone
+---@return boolean # True when the event was sent.
 function Entity:signal(event, activator) end
+
+---Sends an input through the stock action slot, preserving the settings and delay of an existing single-target wire when no properties are supplied.
+---Realm: server. Leaves behind: entity.
+---@param pin string Input path such as action/door/open, with or without snapmaps/.
+---@param activator? Entity The entity that triggered the action.
+---@param props? table Editable reflected paths and values for a private action, including actionDelay.constantValue in seconds.
+---@return boolean
+function Entity:input(pin, activator, props) end
 
 ---The snapmap module's calls on the ai kind, which the ai module declares.
 ---@class AI
@@ -71,24 +79,44 @@ function Timeline:timeline_seek(ms) end
 ---@return integer # Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read.
 function Timeline:timeline_elapsed() end
 
----The map's Integer, Number, Boolean and String variables, by name.
+---The map's Script nodes.
+---@class SnapMap
+snapmap = {}
+
+---Returns a handle for the Script nodes of the map that have this name, so the script can fire them.
+---Realm: shared. Leaves behind: none.
+---@param name string The name given to a Script node in the editor; case does not matter.
+---@return Node
+function snapmap.node(name) end
+
+---Named map variables, player and team resources, cached entities and custom events.
 ---@class Vars
 vars = {}
 
 ---Reads a map variable.
 ---Realm: server. Leaves behind: none.
 ---@param name string The variable's name in the map; case does not matter.
----@return integer|number|boolean|string|nil # The variable's value, of the variable's own type; nil when the map's values cannot be read yet.
-function vars.get(name) end
+---@param who? Player|integer Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.
+---@return integer|number|boolean|string|table|Entity|nil # The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil.
+function vars.get(name, who) end
 
----Writes a map variable, which the map's own logic sees at once.
+---Applies the variable bounds, notifies map logic on change and restores Persistent Integer writes at map end.
 ---Realm: server. Leaves behind: entity.
 ---@param name string The variable's name in the map; case does not matter.
----@param value integer|number|boolean|string Must match the variable's type: a whole number for an Integer (32-bit), a number for a Number, true or false for a Boolean, text for a String.
----@return integer|number|boolean|string|nil # The value the map now holds; nil when the map's values cannot be written yet.
-function vars.set(name, value) end
+---@param value integer|number|boolean|string|table|Entity|nil Use the variable type in the map. A Color takes {r,g,b,a} fields. A Cached Entity takes a live entity or nil to clear it.
+---@param who? Player|integer Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.
+---@return boolean # True when the map accepted the write, even if the value stayed the same.
+---@return integer|number|boolean|string|table|Entity|nil # The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil.
+function vars.set(name, value, who) end
 
----A Script node of the map, as returned by node(name); it only holds the name, so it can be made before the node exists.
+---Fires a placed Custom Event by name, once, with the optional activator.
+---Realm: server. Leaves behind: entity.
+---@param name string Custom Event name in this map.
+---@param activator? Entity The entity that triggered the action.
+---@return boolean
+function vars.fire(name, activator) end
+
+---A handle from snapmap.node(name). It looks up matching nodes when fired.
 ---@class Node
 ---@field name string The name the node was asked for, as written.
 local Node = {}
@@ -96,6 +124,7 @@ local Node = {}
 ---Fires every Script node of this mod in the map that has this name, running whatever the map connects to it.
 ---Realm: server. Leaves behind: entity.
 ---@param activator? Entity The entity the node treats as having triggered it.
+---@return boolean # True if at least one matching Script node fired.
 ---@return integer # How many Script nodes with that name fired; 0 when the map has none.
 function Node:fire(activator) end
 
@@ -106,16 +135,38 @@ function Node:fire(activator) end
 ---@param handler fun(node_ent: Entity, activator: Entity|nil, props: table)
 function on.node_input(node_type, input_pin, handler) end
 
+---Runs after map logic processes a change, including changes to resources.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(name: string, value: integer|number|boolean|string|table|Entity|nil, who: integer|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.variable(key, handler, opts) end
+
 ---Calls the handler before every SnapMap action node runs; returning false suppresses the node.
 ---Realm: server. Handlers combine: filter.
 ---The handler may return boolean|nil: false stops the node from running and stops later handlers; anything else lets it run.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(node: Entity|nil, activator: Entity|nil, info: table): boolean|nil
 ---@param opts? table Priority, class or entityDef filter.
-function on.snapmap_action(key, handler, opts) end
+function on.before_snapmap_action(key, handler, opts) end
 
----Returns a handle for the Script nodes of the map that have this name, so the script can fire them.
----Realm: shared. Leaves behind: none.
----@param name string The name given to a Script node in the editor; case does not matter.
----@return Node
-function node(name) end
+---Observes each listener before it forwards an activation, optionally filtering by class or entityDef.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(listener: Entity, activator: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.wire(key, handler, opts) end
+
+---Runs after SnapMap saves a player's restore point.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player)
+---@param opts? table Priority, class or entityDef filter.
+function on.save(key, handler, opts) end
+
+---Runs after SnapMap applies a player's restore point.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player)
+---@param opts? table Priority, class or entityDef filter.
+function on.restore(key, handler, opts) end

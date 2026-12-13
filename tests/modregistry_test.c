@@ -1701,6 +1701,32 @@ static void test_universal_ammo_composition(void)
     }
 }
 
+static void test_spawn_choices(void)
+{
+    const char stock[] = "{ edit = { useStringCount = true; localizedEnumStrings = { num = 1; "
+                         "item[0] = { enumString = \"#stock\"; } } } }";
+    const char custom[] = "{ edit = { useStringCount = false; localizedEnumStrings = { num = 2; "
+                          "item[0] = { enumString = \"#stock\"; } "
+                          "item[1] = { enumString = \"#mod_wait\"; enumDescString = \"#mod_wait_desc\"; } } } }";
+    sh_mr_decl decl = { "mods/abcd1234/spawn_behaviors/melee", custom, sizeof custom - 1, SH_MR_DECL_SPAWN_INSP };
+    sh_mr_source mods[2] = {0};
+    sh_mr_target targets[] = { { SH_MR_SPAWN_MELEE, stock, sizeof stock - 1 },
+                               { SH_MR_SPAWN_RANGED, stock, sizeof stock - 1 } };
+    sh_mr_result r = {0};
+    mods[0].key = "abcd1234";
+    mods[1].key = "othermod";
+    mods[0].decls = mods[1].decls = &decl;
+    mods[0].ndecls = mods[1].ndecls = 1;
+    mods[0].editor_only = mods[1].editor_only = 1;
+    CHECK(!sh_modregistry_spawn_picker("unrelated/spawn_behaviors/melee"));
+    CHECK(!strcmp(sh_modregistry_spawn_picker("mods/test/spawn_behaviors/ranged"), SH_MR_SPAWN_RANGED));
+    CHECK(sh_modregistry_generate(mods, 2, targets, 2, NULL, 0, NULL, 0, &r));
+    CHECK(r.text && r.text[0] && strstr(r.text[0], "num = 2;") && strstr(r.text[0], "item[1]") &&
+          strstr(r.text[0], "#mod_wait_desc") && strstr(r.text[0], "useStringCount = true;"));
+    CHECK(r.text && !r.text[1] && !r.nclashes && !r.used[0][0] && !r.used[0][1]);
+    sh_modregistry_result_free(&r);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -1717,6 +1743,7 @@ int main(int argc, char **argv)
     test_generation();
     test_large_pack();
     test_pins_kept_absent();
+    test_spawn_choices();
     test_weapon_inspectors_and_families();
     test_universal_ammo_composition();
     test_map_add_remove();

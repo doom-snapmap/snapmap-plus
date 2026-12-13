@@ -2,111 +2,452 @@
   "doc": "SnapMap's own logic: intercepting action nodes, controlling Timelines and linking demons to encounters.",
   "api": [
     {
-      "name": "link_encounter", "form": "method", "on": "ai", "c": "l_link_encounter",
+      "name": "link_encounter",
+      "form": "method",
+      "on": "ai",
+      "c": "l_link_encounter",
       "args": [
-        { "name": "encounter", "type": "entity", "doc": "The encounter entity the demon joins." }
+        {
+          "name": "encounter",
+          "type": "entity",
+          "doc": "The encounter entity the demon joins."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the demon was linked; false when it is not a demon or either entity is gone." }
+        {
+          "type": "boolean",
+          "doc": "True when the demon was linked; false when it is not a demon or either entity is gone."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.system.encounters"],
-      "doc": "Links a demon to a SnapMap encounter so the encounter counts it."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.system.encounters"
+      ],
+      "doc": "Links a demon to a SnapMap encounter so the encounter counts it.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "actor=first('ai') if actor then linked=actor:link_encounter(encounter) else encounter:input('action/encounter/spawn',first('player')) end",
+        "expect": "linked or (not actor and first('ai') and first('ai'):link_encounter(encounter))",
+        "frames": 30
+      }
     },
     {
-      "name": "timeline_play", "form": "method", "on": "timeline", "c": "l_tl_play",
+      "name": "timeline_play",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_play",
       "args": [
-        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the Timeline treats as having started it." }
+        {
+          "name": "activator",
+          "type": "entity",
+          "optional": true,
+          "doc": "The entity the Timeline treats as having started it."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the Timeline started." }
+        {
+          "type": "boolean",
+          "doc": "True when the Timeline started."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idComponentTimeLine.Start"],
-      "doc": "Starts a Timeline from its beginning."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start"
+      ],
+      "doc": "Starts a Timeline from its beginning.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()>initial",
+        "frames": 3
+      }
     },
     {
-      "name": "timeline_stop", "form": "method", "on": "timeline", "c": "l_tl_stop",
+      "name": "timeline_stop",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_stop",
       "args": [],
       "returns": [
-        { "type": "boolean", "doc": "True when the Timeline was stopped." }
+        {
+          "type": "boolean",
+          "doc": "True when the Timeline was stopped."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idComponentTimeLine.Start"],
-      "doc": "Stops a Timeline and resets it."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start"
+      ],
+      "doc": "Stops a Timeline and resets it.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) and tl:timeline_stop() initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()==-1",
+        "frames": 3
+      }
     },
     {
-      "name": "timeline_pause", "form": "method", "on": "timeline", "c": "l_tl_pause",
+      "name": "timeline_pause",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_pause",
       "args": [],
       "returns": [
-        { "type": "boolean", "doc": "True when the Timeline was paused; false when it is not running." }
+        {
+          "type": "boolean",
+          "doc": "True when the Timeline was paused; false when it is not running."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idComponentTimeLine.Start"],
-      "doc": "Pauses a running Timeline where it is."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start"
+      ],
+      "doc": "Pauses a running Timeline where it is.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) and tl:timeline_pause() initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()==initial",
+        "frames": 3
+      }
     },
     {
-      "name": "timeline_resume", "form": "method", "on": "timeline", "c": "l_tl_resume",
+      "name": "timeline_resume",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_resume",
       "args": [],
       "returns": [
-        { "type": "boolean", "doc": "True when the Timeline resumed; false when it was not paused by timeline_pause." }
+        {
+          "type": "boolean",
+          "doc": "True when the Timeline resumed; false when it was not paused by timeline_pause."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idComponentTimeLine.Start"],
-      "doc": "Continues a Timeline that timeline_pause paused."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start"
+      ],
+      "doc": "Continues a Timeline that timeline_pause paused.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) and tl:timeline_pause() and tl:timeline_resume() initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()>initial",
+        "frames": 3
+      }
     },
     {
-      "name": "timeline_seek", "form": "method", "on": "timeline", "c": "l_tl_seek",
+      "name": "timeline_seek",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_seek",
       "args": [
-        { "name": "ms", "type": "integer", "doc": "Milliseconds from the Timeline's start; below 0 counts as 0." }
+        {
+          "name": "ms",
+          "type": "integer",
+          "doc": "Milliseconds from the Timeline's start; below 0 counts as 0."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the Timeline was moved." }
+        {
+          "type": "boolean",
+          "doc": "True when the Timeline was moved."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idComponentTimeLine.Start", "entity.idEntity.slot140_OnTimelineReset"],
-      "doc": "Moves a Timeline to a point in time so playback continues from there."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start",
+        "entity.idEntity.slot140_OnTimelineReset"
+      ],
+      "doc": "Moves a Timeline to a point in time so playback continues from there.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) and tl:timeline_seek(120) initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()>=120",
+        "frames": 3
+      }
     },
     {
-      "name": "timeline_elapsed", "form": "method", "on": "timeline", "c": "l_tl_elapsed",
+      "name": "timeline_elapsed",
+      "form": "method",
+      "on": "timeline",
+      "c": "l_tl_elapsed",
       "args": [],
       "returns": [
-        { "type": "integer", "doc": "Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read." }
+        {
+          "type": "integer",
+          "doc": "Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["snapmap.idComponentTimeLine.Start"],
-      "doc": "Returns how many milliseconds a Timeline has been playing."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "snapmap.idComponentTimeLine.Start"
+      ],
+      "doc": "Returns how many milliseconds a Timeline has been playing.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) initial=tl:timeline_elapsed()",
+        "expect": "ok and tl:timeline_elapsed()>initial",
+        "frames": 3
+      }
     },
     {
-      "name": "snapmap_action", "form": "hook", "bus": "engine",
+      "name": "before_snapmap_action",
+      "form": "hook",
+      "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          { "name": "node", "type": "entity|nil", "doc": "The SnapMap action node that is about to run." },
-          { "name": "activator", "type": "entity|nil", "doc": "The entity that triggered it, if any." },
-          { "name": "info", "type": "table", "doc": "A table with def (the node's entityDef name), class (its engine class name) and text (its message text, empty when it has none)." }
+          {
+            "name": "node",
+            "type": "entity|nil",
+            "doc": "The SnapMap action node that is about to run."
+          },
+          {
+            "name": "activator",
+            "type": "entity|nil",
+            "doc": "The entity that triggered it, if any."
+          },
+          {
+            "name": "info",
+            "type": "table",
+            "doc": "A table with def (the node's entityDef name), class (its engine class name) and text (its message text, empty when it has none)."
+          }
         ],
         "returns": [
-          { "type": "boolean|nil", "doc": "false stops the node from running and stops later handlers; anything else lets it run." }
+          {
+            "type": "boolean|nil",
+            "doc": "false stops the node from running and stops later handlers; anything else lets it run."
+          }
         ]
       },
-      "compose": "filter", "realm": "server", "teardown": "hooks",
-      "covers": ["snapmap.idSnapMapAction.RunAction", "snapmap.idSnapMapAction.DoAction", "snapmap.palette.input_pins", "audio.node.snapmaps.action.audio.play", "audio.node.snapmaps.action.audio.stop", "audio.node.snapmaps.action.audio.update", "audio.node.snapmaps.action.audio.play_music", "audio.node.snapmaps.action.audio.stop_music", "audio.node.snapmaps.action.callout.play"],
-      "doc": "Calls the handler before every SnapMap action node runs; returning false suppresses the node."
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "snapmap.idSnapMapAction.RunAction",
+        "snapmap.idSnapMapAction.DoAction",
+        "snapmap.palette.input_pins",
+        "audio.node.snapmaps.action.audio.play",
+        "audio.node.snapmaps.action.audio.stop",
+        "audio.node.snapmaps.action.audio.update",
+        "audio.node.snapmaps.action.audio.play_music",
+        "audio.node.snapmaps.action.audio.stop_music",
+        "audio.node.snapmaps.action.callout.play"
+      ],
+      "doc": "Calls the handler before every SnapMap action node runs; returning false suppresses the node.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "on.before_snapmap_action('gate',function(a,b,i) if i.class=='idSnapMapAction_Logic_Fire' then seen=true return false end end) ok=relay:input('action/logic/fire') on.before_snapmap_action('gate',nil)",
+        "expect": "ok and seen",
+        "frames": 3
+      }
     },
     {
-      "name": "signal", "form": "method", "on": "entity", "c": "l_signal",
+      "name": "signal",
+      "form": "method",
+      "on": "entity",
+      "c": "l_signal",
       "args": [
-        { "name": "event", "type": "string", "doc": "The SnapMap event's name, such as \"ai_killed\"." },
-        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity credited as the one that triggered it." }
+        {
+          "name": "event",
+          "type": "string",
+          "doc": "A simple output event such as logic_fired. Typed events are observation only."
+        },
+        {
+          "name": "activator",
+          "type": "entity",
+          "optional": true,
+          "doc": "The entity credited as the one that triggered it."
+        }
       ],
       "returns": [
-        { "type": "boolean|nil", "doc": "true when it fired; nil when the entity is gone" }
+        {
+          "type": "boolean",
+          "doc": "True when the event was sent."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["snapmap.idSnapMapEntity.FireOutput", "snapmap.snapListenerEvent_t.signals", "entity.idEntity.slot139_ActivateTargets", "entity.idEntity.slot279_Activate"],
-      "doc": "Fires a SnapMap event from the entity, so the nodes wired to it run."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idSnapMapEntity.FireOutput",
+        "snapmap.snapListenerEvent_t.signals",
+        "entity.idEntity.slot139_ActivateTargets",
+        "entity.idEntity.slot279_Activate"
+      ],
+      "doc": "Fires a SnapMap event from the entity, so the nodes wired to it run.",
+      "probe": {
+        "fixture": "logic",
+        "lua": "on.signal('logic_fired',function(e) if e==relay then seen=true end end) ok=relay:signal('logic_fired')",
+        "expect": "ok and seen",
+        "frames": 3
+      }
+    },
+    {
+      "name": "input",
+      "form": "method",
+      "c": "l_input",
+      "args": [
+        {
+          "name": "pin",
+          "type": "string",
+          "doc": "Input path such as action/door/open, with or without snapmaps/."
+        },
+        {
+          "name": "activator",
+          "type": "entity",
+          "doc": "The entity that triggered the action.",
+          "optional": true
+        },
+        {
+          "name": "props",
+          "type": "table",
+          "doc": "Editable reflected paths and values for a private action, including actionDelay.constantValue in seconds.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "snapmap.idSnapMapAction.ActionSlot",
+        "snapmap.mechanism.input",
+        "snapmap.mechanism.wiring"
+      ],
+      "doc": "Sends an input through the stock action slot, preserving the settings and delay of an existing single-target wire when no properties are supplied.",
+      "on": "entity",
+      "needs": [
+        "SnapActionSlot",
+        "CompanionAddTarget"
+      ],
+      "probe": {
+        "fixture": "logic",
+        "lua": "on.wire('input',function(l) if l==on_relay then seen=true end end) ok=relay:input('action/logic/fire',first('player'),{['actionDelay.constantValue']=0})",
+        "expect": "ok and seen",
+        "frames": 3
+      }
+    },
+    {
+      "name": "wire",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "listener",
+            "type": "entity",
+            "doc": "The output listener."
+          },
+          {
+            "name": "activator",
+            "type": "entity|nil",
+            "doc": "The entity passed through this wire."
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "snapmap.idSnapMapListener.Fire",
+        "snapmap.idSnapMapListener_Activator.RaiseOutput",
+        "snapmap.idSnapMapListener_DroppableActivator.RaiseOutput",
+        "snapmap.idSnapMapListener_AIKilled.RaiseOutput",
+        "snapmap.idSnapMapListener_PlayerIncapacitated.Raise",
+        "snapmap.idSnapMapListener.TypedWalkers",
+        "snapmap.idGameChallenge_Coop.DrainPreGameListenerActivations",
+        "snapmap.palette.output_pins"
+      ],
+      "doc": "Observes each listener before it forwards an activation, optionally filtering by class or entityDef.",
+      "needs": [
+        "ListenerSimpleFire",
+        "SnapActivatorWalk",
+        "SnapDroppableWalk",
+        "SnapAIKilledWalk",
+        "SnapIncapacitatedWalk"
+      ],
+      "probe": {
+        "fixture": "logic",
+        "lua": "on.wire('wire',function(l,who) if l==on_relay then seen=who end end,{class='idSnapMapListener_Simple'}) p=first('player') ok=relay:input('action/logic/fire',p)",
+        "expect": "ok and seen==p",
+        "frames": 3
+      }
+    },
+    {
+      "name": "save",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player",
+            "doc": "The player whose restore point changed."
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "snapmap.idSnapMapAction_Player_SaveApplyRestorePoint.SaveRestorePoint"
+      ],
+      "doc": "Runs after SnapMap saves a player's restore point.",
+      "site": "snapmap:save",
+      "probe": {
+        "fixture": "logic",
+        "lua": "p=first('player') on.save('point',function(v) seen=v end) ok=probe_player:input('action/player/save_restore_point',p)",
+        "expect": "ok and seen==p",
+        "frames": 6
+      }
+    },
+    {
+      "name": "restore",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player",
+            "doc": "The player whose restore point changed."
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "snapmap.idSnapMapGameEntity_Player.ApplyRestorePoint"
+      ],
+      "doc": "Runs after SnapMap applies a player's restore point.",
+      "site": "snapmap:restore",
+      "probe": {
+        "fixture": "logic",
+        "lua": "p=first('player') on.restore('point',function(v) seen=v end) ok=probe_player:input('action/player/save_restore_point',p) and probe_player:input('action/player/apply_restore_point',p)",
+        "expect": "ok and seen==p",
+        "frames": 6
+      }
     }
   ]
 }

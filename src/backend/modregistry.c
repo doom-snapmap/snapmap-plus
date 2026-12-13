@@ -1516,6 +1516,75 @@ static int mr_grow_flags(sh_mr_result *out, const sh_mr_source *src, int k, cons
     return 1;
 }
 
+const char *sh_modregistry_spawn_picker(const char *name)
+{
+    const char *path;
+    if (!name || _strnicmp(name, "mods/", 5)) return NULL;
+    path = strchr(name + 5, '/');
+    if (!path || path == name + 5) return NULL;
+    if (!_stricmp(path, "/spawn_behaviors/melee")) return SH_MR_SPAWN_MELEE;
+    if (!_stricmp(path, "/spawn_behaviors/ranged")) return SH_MR_SPAWN_RANGED;
+    return NULL;
+}
+
+/* Only copy the two string tokens. A contributor cannot change the
+ * inspector's mask, its count mode or any existing numeric selection. */
+static int mr_spawn_choices(sh_dt *base, const sh_mr_decl *decl)
+{
+    sh_dt *extra = sh_dt_parse(decl->text, decl->len, NULL, 0);
+    sh_dt_node *src = extra ? sh_dt_at(sh_dt_root(extra), "edit/localizedEnumStrings") : NULL;
+    sh_dt_node *dst = sh_dt_at(sh_dt_root(base), "edit/localizedEnumStrings");
+    int i, j, added = 0;
+    if (!src || !src->list || !dst || !dst->list) goto done;
+    for (i = 0; i < src->nkids; ++i) {
+        sh_dt_node *item = src->kids[i], *label, *desc;
+        if (!item->block) continue;
+        label = sh_dt_child(item, "enumString");
+        desc = sh_dt_child(item, "enumDescString");
+        if (!label || label->block || label->val_n <= 2 || label->val[0] != '"' ||
+            (desc && (desc->block || !desc->val_n || desc->val[0] != '"'))) continue;
+        for (j = 0; j < dst->nkids; ++j) {
+            sh_dt_node *old = sh_dt_child(dst->kids[j], "enumString");
+            if (old && old->val_n == label->val_n && !_strnicmp(old->val, label->val, label->val_n)) break;
+        }
+        if (j == dst->nkids) {
+            sh_dt_node *fields[2] = { label, desc };
+            sh_dt_node entry = *item;
+            entry.kids = fields;
+            entry.nkids = desc ? 2 : 1;
+            /* The decl writer renumbers dense lists and emits their new num. */
+            if (!sh_dt_copy_child(base, dst, &entry)) { added = -1; break; }
+            ++added;
+        }
+    }
+done:
+    sh_dt_free(extra);
+    return added;
+}
+
+static int mr_grow_spawn(const sh_mr_source *src, int n, const sh_mr_target *target, sh_dt **tree)
+{
+    sh_dt *base = *tree;
+    int i, d, changed = 0;
+    if (_stricmp(target->request, SH_MR_SPAWN_MELEE) && _stricmp(target->request, SH_MR_SPAWN_RANGED)) return 1;
+    for (i = 0; i < n; ++i) for (d = 0; d < src[i].ndecls; ++d) {
+        const sh_mr_decl *decl = &src[i].decls[d];
+        const char *picker;
+        int added;
+        if (decl->score != SH_MR_DECL_SPAWN_INSP || !decl->text) continue;
+        picker = sh_modregistry_spawn_picker(decl->name);
+        if (!picker || _stricmp(target->request, picker)) continue;
+        if (!base) base = sh_dt_parse(target->text, target->len, NULL, 0);
+        if (!base) return 1;
+        added = mr_spawn_choices(base, decl);
+        if (added < 0) { if (!*tree) sh_dt_free(base); return 0; }
+        if (added) changed = 1;
+    }
+    if (changed) *tree = base;
+    else if (!*tree) sh_dt_free(base);
+    return 1;
+}
+
 static int mr_is_grown_list(const char *request)
 {
     int i;
@@ -2139,6 +2208,7 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
             mr_drop_unavailable(t, src, n, 0);
             if (!mr_conductor_serve(t)) { sh_dt_free(t); goto oom; }
         }
+        if (!mr_grow_spawn(src, n, &targets[k], &t)) { sh_dt_free(t); goto oom; }
         if (t) {
             out->text[k] = sh_dt_text(t, &out->len[k]);
             sh_dt_free(t);

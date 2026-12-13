@@ -1,6 +1,6 @@
 /* script_node.h -- the Script node, where a mod's scripts meet SnapMap logic: a generated Toybox row (entityDef
  * mods/<salt>/script inheriting the stock Relay) whose wired Fire input posts SH_SCRIPT_EV_INPUT (text = the
- * node's name) and whose node(name):fire() raises On Fired. vars.get and vars.set access the map's variables. */
+ * node's name) and whose snapmap.node(name):fire() raises On Fired. vars.get and vars.set access the map's variables. */
 /* Engine, build 13954591 (VK / GL): Relay DoAction 0x140A0C430 / 0x140A0B630, FireOutput(entity, 8, activator)
  * 0x140A09AD0 / 0x140A08CC0, variable-changed(logic manager, type, index) 0x140891C60 / 0x140890BA0. Everything
  * runs on the main thread; SH_SCRIPT_PURE builds the engine-free parts. */
@@ -20,13 +20,19 @@ extern "C" {
 #define SH_SCRIPT_NODE_DEF_PARENT  "snapmaps/logic/relay"   /* the stock Relay entityDef */
 #define SH_SCRIPT_NODE_ROW_PARENT  "logic/relay"            /* the stock Relay row */
 #define SH_SCRIPT_NODE_FIRED       8                        /* SNAP_EVENT_LOGIC_FIRED */
-#define SH_SCRIPT_NODE_FIRST       64                       /* node():fire() first asks for this many; the list grows */
+#define SH_SCRIPT_NODE_FIRST       64                       /* snapmap.node():fire() first asks for this many; the list grows */
 
 /* Variable types, as the engine numbers them (snapVarType_t). */
 #define SH_SCRIPT_VAR_INTEGER 0
 #define SH_SCRIPT_VAR_NUMBER  1
 #define SH_SCRIPT_VAR_BOOLEAN 2
+#define SH_SCRIPT_VAR_COLOR   3
 #define SH_SCRIPT_VAR_STRING  4
+#define SH_SCRIPT_VAR_PLAYER  5
+#define SH_SCRIPT_VAR_TEAM    6
+#define SH_SCRIPT_VAR_CACHED  7
+#define SH_SCRIPT_VAR_EVENT   8
+#define SH_SCRIPT_VAR_PERSIST 9
 
 /* 1 when the script text registers an input: a call on.input( outside
  * comments and strings (spaces allowed around the dot). Pure. */
@@ -157,6 +163,9 @@ typedef struct sh_script_node_value {
     double    n;             /* Number */
     int       b;             /* Boolean */
     char     *s;
+    float     rgba[4];
+    int       slot;          /* resource owner, supplied to var_get as well as var_set */
+    sh_script_handle cached;
 } sh_script_node_value;
 
 /* What the API asks of the engine (script_api_snapmap_node.c; the tests supply fakes). Main thread, inside the tick. */
@@ -170,6 +179,9 @@ typedef struct sh_script_node_ops {
     /* stores *in as the stock actions do (clamped), notifies on change; 1 with the stored value */
     int (*var_set)(void *context, int type, int index, const sh_script_node_value *in,
                    sh_script_node_value *stored);
+    int (*event)(void *context, int index, sh_script_handle activator);
+    int (*player_slot)(void *context, sh_script_handle player);
+    void (*reset)(void *context);
 } sh_script_node_ops;
 void sh_script_node_set_ops(const sh_script_node_ops *ops);
 
@@ -177,7 +189,7 @@ void sh_script_node_set_ops(const sh_script_node_ops *ops);
  * by `activator` (0 for none); uid is its uniqueId (-1 unknown). Returns sh_script_queue_post's result. Any thread. */
 int  sh_script_node_post_input(int mod, sh_script_handle node, sh_script_handle activator, int uid);
 
-/* Add node(name), a node's calls and the read-only vars to every state opened later (the rows of
+/* Add snapmap.node(name), a node's calls and the vars namespace to every state opened later (the rows of
  * src/sdk/api/snapmap/node.json). Returns 1; call once, before the first map. */
 int  sh_script_node_api_register(void);
 

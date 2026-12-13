@@ -202,6 +202,133 @@ static const char *place_physics_physics_update(int kind)
     return NULL;
 }
 
+/* snapmap:resource: inline on NodeResourceChanged. void (idGameChallenge_Coop*, int, int, int) */
+extern int sh_snap_push_resource(lua_State *, void *);
+static void tramp_snapmap_resource(void *p0, int p1, int p2, int p3)
+{
+    void (*orig)(void *, int, int, int) = (void (*)(void *, int, int, int))sh_hook_site_original(SH_API_SITE_SNAPMAP_RESOURCE, NULL);
+    site_snapmap_resource f;
+    if (!sh_hook_site_from(SH_API_SITE_SNAPMAP_RESOURCE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_VARIABLE))) {
+        orig(p0, p1, p2, p3);
+        return;
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    f.p2 = p2;
+    f.p3 = p3;
+    orig(f.p0, f.p1, f.p2, f.p3);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_VARIABLE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_VARIABLE, sh_snap_push_resource, NULL, &f);
+}
+
+static const char *place_snapmap_resource(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_SNAPMAP_RESOURCE)) return sh_hook_site_why(SH_API_SITE_SNAPMAP_RESOURCE);
+    sh_hook_site_use(SH_API_SITE_SNAPMAP_RESOURCE, kind);
+    return NULL;
+}
+
+/* snapmap:restore: inline on SnapRestorePointApply. void (idSnapMapGameEntity_Player*, idEntity*) */
+typedef struct site_snapmap_restore {
+    void *p0;
+    void *p1;
+    int skip;
+} site_snapmap_restore;
+
+static int push_snapmap_restore(lua_State *L, void *ctx)
+{
+    const site_snapmap_restore *f = (const site_snapmap_restore *)ctx;
+    sh_script_api_push_engine_entity(L, f->p1);
+    return 1;
+}
+
+static void tramp_snapmap_restore(void *p0, void *p1)
+{
+    void (*orig)(void *, void *) = (void (*)(void *, void *))sh_hook_site_original(SH_API_SITE_SNAPMAP_RESTORE, NULL);
+    site_snapmap_restore f;
+    if (!sh_hook_site_from(SH_API_SITE_SNAPMAP_RESTORE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_RESTORE))) {
+        orig(p0, p1);
+        return;
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    orig(f.p0, f.p1);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_RESTORE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_RESTORE, push_snapmap_restore, NULL, &f);
+}
+
+static const char *place_snapmap_restore(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_SNAPMAP_RESTORE)) return sh_hook_site_why(SH_API_SITE_SNAPMAP_RESTORE);
+    sh_hook_site_use(SH_API_SITE_SNAPMAP_RESTORE, kind);
+    return NULL;
+}
+
+/* snapmap:save: inline on SnapRestorePointSave. void (idSnapMapAction_Player_SaveApplyRestorePoint*, idEntity*) */
+typedef struct site_snapmap_save {
+    void *p0;
+    void *p1;
+    int skip;
+} site_snapmap_save;
+
+static int push_snapmap_save(lua_State *L, void *ctx)
+{
+    const site_snapmap_save *f = (const site_snapmap_save *)ctx;
+    sh_script_api_push_engine_entity(L, f->p1);
+    return 1;
+}
+
+static void tramp_snapmap_save(void *p0, void *p1)
+{
+    void (*orig)(void *, void *) = (void (*)(void *, void *))sh_hook_site_original(SH_API_SITE_SNAPMAP_SAVE, NULL);
+    site_snapmap_save f;
+    if (!sh_hook_site_from(SH_API_SITE_SNAPMAP_SAVE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_SAVE))) {
+        orig(p0, p1);
+        return;
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    orig(f.p0, f.p1);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_SAVE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_SAVE, push_snapmap_save, NULL, &f);
+}
+
+static const char *place_snapmap_save(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_SNAPMAP_SAVE)) return sh_hook_site_why(SH_API_SITE_SNAPMAP_SAVE);
+    sh_hook_site_use(SH_API_SITE_SNAPMAP_SAVE, kind);
+    return NULL;
+}
+
+/* snapmap:variable: inline on NodeVarChanged. void (idGameChallenge_Coop*, int, int) */
+extern int sh_snap_push_variable(lua_State *, void *);
+static void tramp_snapmap_variable(void *p0, int p1, int p2)
+{
+    void (*orig)(void *, int, int) = (void (*)(void *, int, int))sh_hook_site_original(SH_API_SITE_SNAPMAP_VARIABLE, NULL);
+    site_snapmap_variable f;
+    if (!sh_hook_site_from(SH_API_SITE_SNAPMAP_VARIABLE, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_VARIABLE))) {
+        orig(p0, p1, p2);
+        return;
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    f.p2 = p2;
+    orig(f.p0, f.p1, f.p2);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_VARIABLE))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_VARIABLE, sh_snap_push_variable, NULL, &f);
+}
+
+static const char *place_snapmap_variable(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_SNAPMAP_VARIABLE)) return sh_hook_site_why(SH_API_SITE_SNAPMAP_VARIABLE);
+    sh_hook_site_use(SH_API_SITE_SNAPMAP_VARIABLE, kind);
+    return NULL;
+}
+
 /* ui:input_event: callsite on UiInputCall. bool (idCursor*, sysEvent_t*) */
 extern int sh_ui_input_push(lua_State *, void *);
 extern int sh_ui_input_result(lua_State *, int, int, void *);
@@ -234,6 +361,14 @@ static const char *install_all_ai_state(int kind)
     if ((why = place_ai_transition(kind)) != NULL) return why;
     return NULL;
 }
+
+static const char *install_all_variable(int kind)
+{
+    const char *why;
+    if ((why = place_snapmap_resource(kind)) != NULL) return why;
+    if ((why = place_snapmap_variable(kind)) != NULL) return why;
+    return NULL;
+}
 void sh_api_sites_register(void)
 {
     sh_script_set_hook_place(SH_SCRIPT_HOOK_AI_STATE, install_all_ai_state);
@@ -248,6 +383,12 @@ void sh_api_sites_register(void)
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_COLLIDE, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_PHYSICS_UPDATE, place_physics_physics_update);
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_PHYSICS_UPDATE, sh_hook_sites_idle);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_VARIABLE, install_all_variable);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_VARIABLE, sh_hook_sites_idle);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_RESTORE, place_snapmap_restore);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_RESTORE, sh_hook_sites_idle);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_SAVE, place_snapmap_save);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_SAVE, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT, place_ui_input_event);
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT, sh_hook_sites_idle);
 }
@@ -288,6 +429,15 @@ const sh_api_site_info SH_API_SITES[] = {
     { "player:respawn", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerRespawnFinalize, NULL },
     { "player:start_sync", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 329, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
     { "player:use", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerUseFocus, NULL },
+    { "snapmap:activator", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_SnapActivatorWalk, NULL },
+    { "snapmap:ai_killed", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_SnapAIKilledWalk, NULL },
+    { "snapmap:droppable", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_SnapDroppableWalk, NULL },
+    { "snapmap:incapacitated", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_SnapIncapacitatedWalk, NULL },
+    { "snapmap:resource", SH_API_SITE_KIND_INLINE, 0, 0, 3, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NodeResourceChanged, SH_API_TRAMPOLINE(tramp_snapmap_resource) },
+    { "snapmap:restore", SH_API_SITE_KIND_INLINE, 0, 0, 1, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_SnapRestorePointApply, SH_API_TRAMPOLINE(tramp_snapmap_restore) },
+    { "snapmap:save", SH_API_SITE_KIND_INLINE, 0, 0, 1, 14, SH_SITE_FIX_RELATIVE_CALL, 9, -1, NULL, NULL, NULL, SH_SIG_SnapRestorePointSave, SH_API_TRAMPOLINE(tramp_snapmap_save) },
+    { "snapmap:variable", SH_API_SITE_KIND_INLINE, 0, 0, 3, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NodeVarChanged, SH_API_TRAMPOLINE(tramp_snapmap_variable) },
+    { "snapmap:wire", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ListenerSimpleFire, NULL },
     { "ui:input_event", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 14, SH_SITE_FIX_RELATIVE_JCC, 12, -1, NULL, NULL, NULL, SH_SIG_UiInputCall, SH_API_TRAMPOLINE(tramp_ui_input_event) },
     { "weapon:apply_effect", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_StatusEffectApplyEffect, NULL },
     { "weapon:damage_idafentity_corpse", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAFEntity_Corpse", NULL, SH_SIG_NONE, NULL },

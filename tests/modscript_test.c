@@ -63,7 +63,7 @@ static const char GOOD_ENTRY[] =
     "local fsm = require(\"fsm\")\n"
     "on.spawn(\"ai/door\", function(self) end)\n"
     "on.think(\"mods/" SALT "/ai/door\", function(self, dt) end)\n"
-    "on.input(\"switch_used\", function(n, a) node(\"open_door\"):fire(a) end)\n"
+    "on.input(\"switch_used\", function(n, a) snapmap.node(\"open_door\"):fire(a) end)\n"
     "on.input(fsm.name, function() end)\n";
 
 static char g_tmp[MAX_PATH];
@@ -154,7 +154,7 @@ static void test_scan(void)
         "local l = [[ on.spawn(\"s2\") ]] x.on.spawn(\"field\")\n"      /* 4 */
         "on.spawn(\"ai/door\", f) on.think ( 'ai/door' , f )\n"         /* 5 */
         "on.animation(\"ai/brute\", \"throw\", f)\n"                         /* 6 */
-        "on.input(\"switch_used\", function(n) node(\"open_door\"):fire() end)\n"   /* 7 */
+        "on.input(\"switch_used\", function(n) snapmap.node(\"open_door\"):fire() end)\n"   /* 7 */
         "on.spawn(name, f) on.damage(\"a\" .. b, f) on.map_start(f)\n"  /* 8 */
         "local m = require \"fsm\" local u = require(\"util\") require(mod)\n"       /* 9 */
         "on.input(\"esc\\\"aped\", f) on . death ( [[ai/long]] , f)\n"   /* 10 */

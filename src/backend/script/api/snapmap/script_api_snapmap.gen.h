@@ -9,6 +9,7 @@ static const sh_script_api_row k_api_snapmap[] = {
     { "timeline_seek", l_tl_seek, SH_SCRIPT_API_METHOD, SH_API_KIND_TIMELINE, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
     { "timeline_elapsed", l_tl_elapsed, SH_SCRIPT_API_METHOD, SH_API_KIND_TIMELINE, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "signal", l_signal, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
+    { "input", l_input, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_SNAPMAP_COUNT (sizeof k_api_snapmap / sizeof k_api_snapmap[0])
 #define K_API_SNAPMAP_PART  SH_API_PART_SNAPMAP
