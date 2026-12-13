@@ -51,9 +51,10 @@ snapmap-plus status
 snapmap-plus uninstall
 ```
 
-Release binaries are not code-signed, so Windows SmartScreen may say
-"Windows protected your PC" for `snapmap-plus.exe`; choose **More info**, check
-that the file came from this repository's Releases page, then **Run anyway**.
+Release binaries (`snapmap-plus.exe` and both DLLs) are Authenticode code-signed
+via Microsoft Artifact Signing with SHA-256 and an RFC 3161 timestamp. If Windows
+SmartScreen prompts on a newly published build while download reputation settles,
+choose **More info** to confirm the verified publisher signature, then **Run anyway**.
 `gh attestation verify snapmap-plus.exe --repo doom-snapmap/snapmap-plus` proves
 the file was built here from source.
 
