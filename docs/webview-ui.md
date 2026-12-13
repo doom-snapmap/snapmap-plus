@@ -808,7 +808,7 @@ the mod, also for a pinned row its composition serves; `objects` the placed obje
 them; `pinned` a row the save writes with units; the map's stock content is no row), `"vanilla"` (no mod and no
 Snapmap+ feature), `audience` (`snapmap` or `snapmapplus`), `uses` (the product entry's words: `module-sizes`,
 `navigation`, `direct-actors`, `stock-content`), `notice` (for `snapmapplus`, the first line its publish gives the
-description, and `noticeRoom`, how many characters of the mapper's own description follow it; the map window shows both under **Who can play it**) and `registryClashes`
+description, and `noticeRoom`, the remaining UTF-8 byte budget for the mapper's description. The map window shows both under **Who can play it**) and `registryClashes`
 (`{slot, kind, what, providers: [{id: salt, name, value?}], chosen, serving}`; `kind` is `decl`, `binary`,
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).

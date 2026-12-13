@@ -159,6 +159,7 @@ static const site SITES[] = {
     { "vanilla_fixes.c",      "ImageAtlasCtor",             SITE_SIG, 0, 16, REPLAYS, 0 },
     { "vanilla_fixes.c",      "ImageAtlasClear",            SITE_SIG, 0, 16, REPLAYS, 0 },
     { "modvt_resident.c",     "VtFrameFeedback",            SITE_CALL_IN_SIG, 28, 21, REPLAYS, 0 },
+    { "modpublish.c",         "CloudSaveChanged",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "modpublish.c",         "PublishAfterSave",           SITE_SIG, 0, 15, REPLAYS, 0 },
     { "modpublish.c",         "PublishFeedPost",            SITE_SIG, 0, 15, REPLAYS, 0 },
     { "modpublish.c",         "MapInfoUnpublishDone",       SITE_SIG, 0, 14, REPLAYS, 0 },

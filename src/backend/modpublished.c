@@ -34,7 +34,6 @@
 #define PUB_RAISE_TICKS     600     /* about ten seconds at 60 Hz */
 #define PUB_WORKER_TICKS    600     /* wait for an active foreground worker job to finish (~10 s at 60 Hz) */
 #define PUB_PROGRESS_MS     2000ull
-#define PUB_SEEN_MAX        16
 #define PUB_TEXT_CAP        SH_DIALOG_TEXT_CAP
 
 enum { PUB_DIALOG_PENDING = 0, PUB_DIALOG_ACCEPTED = 1 };
@@ -218,15 +217,24 @@ static void pub_record_clear(pub_record *r)
     memset(r, 0, sizeof(*r));
 }
 
-/* ------------------------------------------------------------ maps seen by (item, revision)
- * The warm-cache joiner branch never parses (CacheMapForLobby answers from the in-memory cache), so the manifest the
- * last gated completion saw for that item and revision stands in. */
+/* A warm lobby answer never parses. Only the last successful completion can vouch
+ * for it, and only until another parse or the end of that map. */
 
 typedef struct pub_seen {
     char *id, *revision;                 /* malloc'd */
     sh_modmanifest_list rows;
-    unsigned long stamp;
+    LONG sequence;
+    unsigned session;
 } pub_seen;
+
+static unsigned pub_session(void)
+{
+#ifdef SH_MODPUBLISHED_PURE
+    return 0;
+#else
+    return sh_modscope_map_session();
+#endif
+}
 
 static void pub_seen_clear(pub_seen *slot)
 {
@@ -236,12 +244,12 @@ static void pub_seen_clear(pub_seen *slot)
     memset(slot, 0, sizeof(*slot));
 }
 
-static pub_seen g_seen[PUB_SEEN_MAX];
-static unsigned long g_seen_stamp;
+static pub_seen g_seen;
 
 static int pub_list_copy(sh_modmanifest_list *dst, const sh_modmanifest_list *src)
 {
     memset(dst, 0, sizeof(*dst));
+    dst->uses = src->uses;
     for (size_t i = 0; i < src->count; i++)
         if (!sh_modmanifest_list_add(dst, &src->rows[i])) { sh_modmanifest_list_free(dst); return 0; }
     return 1;
@@ -249,25 +257,15 @@ static int pub_list_copy(sh_modmanifest_list *dst, const sh_modmanifest_list *sr
 
 static pub_seen *pub_seen_find(const char *id, const char *revision)
 {
-    if (!id || !id[0] || !revision) return NULL;
-    for (size_t i = 0; i < PUB_SEEN_MAX; i++)
-        if (g_seen[i].stamp && !strcmp(g_seen[i].id, id) && !strcmp(g_seen[i].revision, revision))
-            return &g_seen[i];
-    return NULL;
+    if (!id || !id[0] || !revision || !revision[0] || !g_seen.id ||
+        strcmp(g_seen.id, id) || strcmp(g_seen.revision, revision)) return NULL;
+    return &g_seen;
 }
 
 static void pub_seen_note(const char *id, const char *revision, const sh_modmanifest_list *rows)
 {
-    pub_seen *slot;
-    if (!id || !id[0] || !revision) return;
-    slot = pub_seen_find(id, revision);
-    if (!slot) {
-        slot = &g_seen[0];
-        for (size_t i = 0; i < PUB_SEEN_MAX; i++) {
-            if (!g_seen[i].stamp) { slot = &g_seen[i]; break; }
-            if (g_seen[i].stamp < slot->stamp) slot = &g_seen[i];
-        }
-    }
+    pub_seen *slot = &g_seen;
+    if (!id || !id[0] || !revision || !revision[0]) { pub_seen_clear(slot); return; }
     pub_seen_clear(slot);
     slot->id = sh_text(id);
     slot->revision = sh_text(revision);
@@ -275,7 +273,8 @@ static void pub_seen_note(const char *id, const char *revision, const sh_modmani
         pub_seen_clear(slot);
         return;
     }
-    slot->stamp = ++g_seen_stamp;
+    slot->session = pub_session();
+    slot->sequence = InterlockedCompareExchange(&g_parse_sequence, 0, 0);
 }
 
 /* ------------------------------------------------------------ the fetch job */
@@ -645,22 +644,12 @@ void sh_modpublished_parse_seen(int kind, const char *text, void *out_map, int p
     g_open_owed = 0;   /* another load: a read waiting for the editor is over (this load's notices replace it) */
     g_notes_held =sh_modmanifest_load_notes_pending() > 0 || (g_ops.content_pending && g_ops.content_pending(g_ops.context));
     g_notes_frame = g_frame;
-    /* The same map launched again while its hold asks or downloads: the hold goes on and this launch is held with
-     * it; another map abandons the hold. */
-    if (g_hold.state != HOLD_IDLE && !g_hold.left_lobby && text && g_hold.text && !pub_is_local(g_hold.hook) &&
-        g_hold.length == strlen(text) && !memcmp(g_hold.text, text, g_hold.length)) {
+    /* Equal bytes are only a possible repeat. The completion supplies the item
+     * and revision, which can change even when the map text did not. */
+    if (g_hold.state != HOLD_IDLE && !g_hold.left_lobby && parsed && text && g_hold.text && !pub_is_local(g_hold.hook) &&
+        g_hold.length == strlen(text) && !memcmp(g_hold.text, text, g_hold.length))
         g_record.repeat = 1;
-        g_record.kind = kind;
-        g_record.parsed = parsed;
-        g_record.map = out_map;
-        g_record.sequence = sequence;
-        g_record.frame = g_frame;
-        g_record.valid = 1;
-        pub_logf("MODS: '%s' was launched again while its mods %s; that launch is held with the first",
-                 g_hold.id && g_hold.id[0] ? g_hold.id : "the held map", g_hold.state == HOLD_FETCHING ? "download" : "are offered");
-        return;
-    }
-    if (g_hold.state != HOLD_IDLE) pub_abandon("another map load started");
+    else if (g_hold.state != HOLD_IDLE) pub_abandon("another map load started");
     memset(&rows, 0, sizeof rows);
     g_record.kind = kind;
     g_record.parsed = parsed;
@@ -800,9 +789,15 @@ static int pub_current_is(const sh_modmanifest_list *rows)
     int same;
     memset(&now, 0, sizeof now);
     (void)sh_modmanifest_current(&now);
-    same = now.count == rows->count;
-    for (size_t i = 0; same && i < rows->count; i++)
-        same = !strcmp(now.rows[i].salt, rows->rows[i].salt) && !_stricmp(now.rows[i].build, rows->rows[i].build);
+    same = now.count == rows->count && now.uses == rows->uses;
+    for (size_t i = 0; same && i < rows->count; i++) {
+        /* A composition hash identifies unit bytes, not their roots or rules. */
+        char *a = sh_modmanifest_format_value(&now.rows[i], NULL);
+        char *b = sh_modmanifest_format_value(&rows->rows[i], NULL);
+        same = a && b && !strcmp(a, b) && !_stricmp(now.rows[i].build, rows->rows[i].build);
+        free(a);
+        free(b);
+    }
     sh_modmanifest_list_free(&now);
     return same;
 }
@@ -882,7 +877,8 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
         /* A warm answer no gate of this process saw, or a seen map whose rows are not the ones last listed and
          * activated (including switching from a modded map back to a cached vanilla map): the cold read runs
          * instead, and its CacheReady gate checks and activates the mods. */
-        if (!seen || !pub_current_is(&seen->rows)) {
+        if (!seen || seen->session != pub_session() || g_hold.state != HOLD_IDLE ||
+            seen->sequence != InterlockedCompareExchange(&g_parse_sequence, 0, 0) || !pub_current_is(&seen->rows)) {
             if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
                 pub_logf("MODS: lobby map '%s' revision '%s' is cached; %s, so it is read again and gated", pub_s(id),
                          pub_s(revision), seen ? "the mods last activated are another map's" : "this session never saw its manifest");
@@ -929,45 +925,53 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
         pub_logf("MODS: %s: the parse that filled its map was not recognized as a published read (another detour "
                  "on the parser changed its return address); the gate identifies it by its map object",
                  pub_hook_name(hook));
-    if (record->repeat) {
-        /* Held with the running hold of the same map (parse_seen above). */
-        int held = g_hold.state != HOLD_IDLE;
+    if (!record->parsed) {
         pub_record_clear(record);
-        return held ? 0 : 1;
-    }
-    if (pub_is_completion(hook) && !(fresh = pub_freeze_unclassified(record, hook, owner))) {
-        pub_record_clear(record);
-        return 0;
+        return 1;   /* the engine handles parse failure, never remember it as vanilla */
     }
     if (pub_is_completion(hook) && g_ops.metadata_ids &&
         !g_ops.metadata_ids(g_ops.context, metadata, &item, &rev)) {
         free(item); free(rev);
         item = rev = NULL;
     }
+    if (hook == SH_MODPUB_CACHE_READY &&
+        (!g_ops.host_matches || !g_ops.host_matches(g_ops.context, pub_s(item), pub_s(rev)))) {
+        /* Native CacheReady ignores an obsolete response. It cannot qualify a warm hit. */
+        pub_record_clear(record);
+        passed = 1;
+        goto out;
+    }
+    if (record->repeat && g_hold.state != HOLD_IDLE) {
+        if (g_hold.hook == hook && g_hold.owner == owner && item && *item && rev && *rev &&
+            !strcmp(g_hold.id, item) && !strcmp(g_hold.revision, rev)) {
+            pub_record_clear(record);
+            passed = 0;
+            goto out;
+        }
+        pub_abandon("another published revision replaced the held map");
+    }
+    if (pub_is_completion(hook) && !(fresh = pub_freeze_unclassified(record, hook, owner))) {
+        pub_record_clear(record);
+        passed = 0;
+        goto out;
+    }
     /* A published item serves the units it was published with (its pinned rows) for every player, the author included;
      * the author's edits reach it only by publishing again. The parse resolved the rows already; this counts them in
      * the gate's frame. */
     record->missing = pub_count_missing(&record->rows);
-    if (pub_is_completion(hook)) pub_seen_note(pub_s(item), pub_s(rev), &record->rows);
     passed = -1;
     if (pub_refuse_scripts(hook, owner, &record->rows)) { pub_record_clear(record); passed = 0; goto out; }
     if (!record->rows.count || (!record->missing && fresh != 2)) {
         int rows = record->rows.count > 0;
+        if (pub_is_completion(hook)) pub_seen_note(item, rev, &record->rows);
         pub_record_clear(record);   /* consumed */
         pub_joiner_ready(hook, item, rev, rows);
         pub_pass_said();
         passed = 1;
         goto out;
     }
-    /* A joiner's read of a map the lobby does not host: CacheReady itself ignores it (it sets nothing unless the
-     * host's item matches), so there is nothing to ask about. */
-    if (hook == SH_MODPUB_CACHE_READY &&
-        (!g_ops.host_matches || !g_ops.host_matches(g_ops.context, pub_s(item), pub_s(rev)))) {
-        pub_record_clear(record);
-        passed = 1;
-        goto out;
-    }
     begun = pub_hold_begin(hook, owner, metadata, extra, pub_s(item), pub_s(rev), &record->rows, record);
+    if (!begun && pub_is_completion(hook)) pub_seen_note(item, rev, &record->rows);
     pub_record_clear(record);
     if (begun < 0) {
         /* Never hand the engine a map whose mods are absent: it ends in the
@@ -1552,6 +1556,7 @@ static void pub_resume(size_t installed)
                  "the resume did not reach the original");
         return;
     }
+    if (pub_is_completion(h->hook)) pub_seen_note(h->id, h->revision, &h->rows);
     if (h->hook == SH_MODPUB_CACHE_READY && g_ops.scope_play)
         g_ops.scope_play(g_ops.context, "lobby join");
     pub_logf("MODS: the held %s of '%s' resumed with %u mod(s) installed", pub_hook_name(h->hook),
@@ -2013,7 +2018,7 @@ void sh_modpub_test_reset(void)
         pub_job_free(job);
     }
     pub_record_clear(&g_record);
-    for (size_t i = 0; i < PUB_SEEN_MAX; i++) pub_seen_clear(&g_seen[i]);
+    pub_seen_clear(&g_seen);
     pub_notice_clear(); g_notice_ticket = 0; g_notice_waited = 0;
     free(g_pass_notice); g_pass_notice = NULL;
     InterlockedExchange(&g_resuming, 0);

@@ -15,6 +15,8 @@ extern "C" {
  * sh_modui_scripted_maps_allowed; NULL: allowed): off, the map's pinned rows run no script, while the player's
  * own local rows always do. */
 void sh_script_source_install(int (*foreign_allowed)(void));
+/* The last collection skipped actual script files. A joiner still plays. */
+const char *sh_script_source_warning(int is_client);
 /* The same policy alone. */
 void sh_script_source_set_policy(int (*foreign_allowed)(void));
 

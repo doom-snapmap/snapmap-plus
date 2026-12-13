@@ -361,6 +361,8 @@ static void install_features(const sig_result *results, size_t db)
     sh_serialized_entities_guard_install(results, db);
     /* Stop a failed map load's loading screen before the engine returns to the menu;
      * while it is armed the shield recovers faults during a load (redirect_policy.h). */
+    if (!sh_load_screen_stop_add_map_end(sh_modscope_map_cancel))
+        backend_log("scope: could not subscribe to CancelMapChange");
     sh_load_screen_stop_install(g_doom_base, results, db);
 
     void *get_decls = sig_pointer(results, db, "GetDeclsOfType");

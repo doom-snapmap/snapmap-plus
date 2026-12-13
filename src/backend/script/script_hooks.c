@@ -338,6 +338,8 @@ int sh_script_hooks_reload(void)
 #include "script_api_ai.h"
 #include "../../fault_shield/load_screen_stop.h"
 #include "script_source.h"
+#include "script_hud_text.h"
+#include "../commands.h"
 #include "script_api_common.h"
 #include "script_api_combat.h"
 #include "script_api_reflect.h"
@@ -505,10 +507,34 @@ static uint32_t spawn_id_of(void *entity)
     return id;
 }
 
-/* End this map's scripts: the runtime runs end handlers when asked, then
- * every state closes; records stop routing first. */
+/* End-of-map state includes the client warning, even without a Lua state. */
+/* The script policy can leave zero Lua states. Keep just the HUD notification
+ * alive until a client frame has a player and an initialized message clip. */
+static const char *g_script_warning;
+static ULONGLONG g_warning_until;
+static int g_warning_printed;
+
+static void client_warning(void)
+{
+    static const float white[4] = {1, 1, 1, 1};
+    const char *clip = "snapmapPlusScriptsOff";
+    if (!g_warning_printed) {
+        sh_printf("%s\n", g_script_warning);
+        g_warning_printed = 1;
+    }
+    if (!g_warning_until) {
+        if (sh_script_hud_text(sh_script_api_local_player(), clip, 2, g_script_warning, white))
+            g_warning_until = GetTickCount64() + 8000;
+    } else if (GetTickCount64() >= g_warning_until &&
+               sh_script_hud_text(sh_script_api_local_player(), clip, 2, "", NULL)) {
+        g_script_warning = NULL;
+    }
+}
+
+/* Stop routing before running the end handlers and closing each state. */
 static void map_close(int run_end_handlers)
 {
+    g_script_warning = NULL;
     if (!g_open) return;
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(run_end_handlers);
@@ -560,12 +586,15 @@ static void run_tick(void)
     if (on_main() != 1) return;
     memset(&s, 0, sizeof s);
     s.open = g_open;
-    if (!s.open) return;
+    if (!s.open && !g_script_warning) return;
     s.in_tick = g_in_tick;
     s.on_main = 1;
     s.is_client = is_client();
     s.loading = loading();
     s.in_play = editor_inactive();
+    if (g_script_warning && !s.in_tick && s.is_client == 1 && s.loading == 0 && s.in_play == 1)
+        client_warning();
+    if (!s.open) return;
     s.started = g_started;
     d = sh_script_tick_decide(&s);
     switch (d) {
@@ -682,13 +711,17 @@ void sh_script_hooks_gate(int gate)
     sh_ai_destructible_reset();     /* a map's scripts name their destructibles again */
     if (!sh_script_gate_opens(gate)) return;
     n = sh_script_map_open();
-    if (n <= 0) {
-        if (n < 0) hooks_log("Mod scripts do not run in this map: its mods could not be read.");
+    const char *warning = n >= 0 ? sh_script_source_warning(1) : NULL;
+    if ((n > 0 || warning) && !commit_tick(gate_name(gate))) {
         sh_script_map_close(0);
         mods_clear();
         return;
     }
-    if (!commit_tick(gate_name(gate))) {
+    g_script_warning = warning;   /* the first client frame decides whether to show it */
+    g_warning_until = 0;
+    g_warning_printed = 0;
+    if (n <= 0) {
+        if (n < 0) hooks_log("Mod scripts do not run in this map: its mods could not be read.");
         sh_script_map_close(0);
         mods_clear();
         return;
@@ -791,6 +824,7 @@ void sh_script_hooks_after_spawn(void *entity, const char *const *names, int cou
 
 void sh_script_hooks_map_cancel(int during_load)
 {
+    g_script_warning = NULL;
     if (!g_open) return;
     if (g_in_tick) {
         g_close_pending = 1;

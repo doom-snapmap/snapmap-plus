@@ -2868,7 +2868,9 @@ static int me_editor_rows(const char *phase, int first, int *todo)
     if (todo) *todo = 0;
     if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;
     t0 = me_now_ms();
-    if (sh_modserve_plan_editor(&plan) < 0) { me_log("%s rows: plan refused (out of memory)", phase); return -1; }
+    /* Native map validation uses this palette as well. The picker applies
+     * the narrower authoring rule even for already registered rows. */
+    if (sh_modserve_plan_palette(&plan) < 0) { me_log("%s rows: plan refused (out of memory)", phase); return -1; }
     if (!plan.count) {
         sh_modserve_plan_free(&plan);
         me_refresh_apply(phase, 0, NULL);

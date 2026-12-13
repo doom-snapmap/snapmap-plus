@@ -5,6 +5,17 @@
 
 static ms_body *ms_reg_body(const ms_index *x, int file);
 
+/* Native palette entries outlive a withdrawal. Rebuild at editor idle, never
+ * inside the scope lock, a level load or a cancellation callback. */
+static volatile LONG g_retired_rows;
+
+int sh_modserve_retired_rows(void)
+{
+    return InterlockedCompareExchange(&g_retired_rows, 0, 0) != 0;
+}
+
+void ms_retired_rows_rebuilt(void) { InterlockedExchange(&g_retired_rows, 0); }
+
 /* Map scope: the file that serves winner `f`'s path for the current listing (ms_scope_compute), or -1 when the
  * game's bytes answer; with map scope off the static winner serves. Read lock-free. */
 int ms_scoped(const ms_index *x, int f)
@@ -397,7 +408,7 @@ const char *const g_why_text[] = {
 
 /* Editor-time content: a bundle whose shadows include the editor's own decls or movies. Those editor tweaks
  * serve in every map the editor opens; the rest of the bundle obeys the declared rule like any bundle's. */
-static int ms_scope_always(const ms_bundle *b) { return b->scope_editor != NULL; }
+static int ms_scope_always(const ms_bundle *b) { return !b->place && b->scope_editor != NULL; }
 
 static int ms_prefab_build(const ms_bundle *b)
 {
@@ -1918,6 +1929,9 @@ int ms_scope_compute(ms_index *x, int mark)
         (void)InterlockedExchange(&f->scope_alt, best);
         if (was >= 0 && was < x->nfiles && was != best)
             (void)InterlockedExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL);
+        if (mark && was != best && was >= 0 && was < x->nfiles && f->is_sedef &&
+            x->bundles[x->files[was].bundle].place)
+            InterlockedExchange(&g_retired_rows, 1);
         if (mark && was != best && f->ptype && !_stricmp(f->ptype, "skeleton"))
             InterlockedIncrement(&g_skeleton_revision);
         f->scope_why = why;

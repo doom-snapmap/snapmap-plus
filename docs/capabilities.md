@@ -350,12 +350,9 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   Workshop & Publishing** has **Save backup...** and **Restore...**: a `.snapmap-plus-key`
   file sealed with a passphrase, which brings the key back on another computer so the maps it
   published can still be republished and unpublished (the earlier key stays, for the maps it
-  published). A mod the map uses that is not on this
-  computer does not stop the publish, and neither do objects whose content is neither on this
-  computer nor in the store, or that the store removed: afterwards one notice says players will see
-  the map without them ("Players will see this map without the Marauder from Eternal Demons: its
-  content is not on this computer or in the mod store.", or "..., which was removed from the mod
-  store.").
+  published). If an object cannot be built, or its content is missing from both this computer
+  and the store, publishing stops. Restore the missing mod or remove the object and try again.
+  Content removed from the store must also be removed from the map.
   Before the map is published, the store is asked to keep its content under a provisional claim,
   and the map is published only once the store agrees, so a map is never public without its
   content. A busy store is waited out for two minutes; after that, or when the store cannot be
@@ -453,7 +450,9 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   downloads, the host sees "Waiting for this map's mod content: Sam 40%." and the host's Start waits
   until every player has it ("The match starts when every player has this map's mod content."). A
   player whose content cannot all be had leaves the lobby with one sentence and can join again
-  later. Maps whose mods are installed, and maps without mods, start exactly as before.
+  later. Joining still works with mod scripts turned off. If the host's map includes downloaded
+  scripts, a message on the HUD and in the console tells you they are off on your computer.
+  Content downloaded for Play does not add objects to the editor's Toybox.
 - A row that names no content is a mod that follows its author's own folder (a map of your own, a
   map saved before its content was sent to the store, or a rawmap). No guard stops such a map from
   loading. If that folder is not on this computer the map still opens: the objects of that mod stand

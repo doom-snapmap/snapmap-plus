@@ -37,9 +37,7 @@
 #include "modzip.h"
 #include "script/script_api_table.gen.h"   /* SH_API_EXCLUSIVE_HOOKS */
 
-#define MU_TAG               "mods" /* the search tag a map with mods carries (modpublish.h) */
-#define MU_NOTICE_LINE       "Needs Snapmap+: snapmapplus.com" /* a modded map's published description begins so (modpublish.h SH_MODPUBLISH_NOTICE_LINE) */
-#define MU_NOTICE_ROOM       96 /* bytes of the mapper's own description kept after it (modpublish.h SH_MODPUBLISH_NOTICE_ROOM) */
+#include "modpublish.h"
 
 /* ------------------------------------------------------------------ state */
 
@@ -2376,8 +2374,8 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             for (w = 0; w < n; w++) { if (w) mu_putn(b, ",", 1); mu_str(b, words[w]); }
             mu_putn(b, "]", 1);
             if (!vanilla) {
-                mu_kstr(b, "notice", MU_NOTICE_LINE, 0);
-                mu_kint(b, "noticeRoom", MU_NOTICE_ROOM, 0);
+                mu_kstr(b, "notice", SH_MODPUBLISH_NOTICE_LINE, 0);
+                mu_kint(b, "noticeRoom", SH_MODPUBLISH_NOTICE_ROOM, 0);
             }
         }
         mu_put_clashes(b, m, mp);
@@ -3674,7 +3672,7 @@ static void mu_drop_rows(const char *key, char builds[][SH_MODMANIFEST_HASH_CAP]
     size_t rows = 0;
     int i, tag = 0;
     for (i = 0; i < n; i++) rows += sh_modmanifest_current_remove(builds[i]);
-    if (untag && e->remove_tag) tag = e->remove_tag(MU_TAG);
+    if (untag && e->remove_tag) tag = e->remove_tag(SH_MODPUBLISH_TAG);
     (void)sh_modscope_now("map remove");
     sh_modscope_note_changed();
     mu_log("map remove %s: %zu row(s) of the map's list of mods dropped%s", key, rows,

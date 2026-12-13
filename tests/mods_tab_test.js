@@ -2043,7 +2043,7 @@ test('Who can play it: SnapMap without a mod or a Snapmap+ feature, else Snapmap
   const t = modsTab.audienceText(stock);
   assert.equal(t.head, 'Needs Snapmap+');
   assert.ok(t.line.startsWith('It uses DOOM campaign content SnapMap does not offer and 7. '));
-  assert.ok(t.line.endsWith('its description begins with this line, followed by the first 96 characters of yours:'));
+  assert.ok(t.line.endsWith('its description begins with this line, followed by up to 96 bytes of your description:'));
   assert.equal(stock.notice, 'Needs Snapmap+: snapmapplus.com');
   const modded = modsTab.normMap({entities: 3, mods: [{salt: 'alexrimp'}, {salt: 'eterndem'}], vanilla: false,
                                   audience: 'snapmapplus', uses: ['navigation'], notice: 'Needs Snapmap+: snapmapplus.com'});

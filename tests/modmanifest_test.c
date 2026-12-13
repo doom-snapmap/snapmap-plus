@@ -1973,6 +1973,26 @@ static void map_rules(void)
     sh_modmanifest_reset();
 }
 
+static void delete_last_placement_drops_support(void)
+{
+    static const char OPEN[] =
+        "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/speakmod/speak\"}}],"
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"speakmod\",\"name\":\"Speech\","
+        "\"size\":42,\"units\":{\"entities/speak\":\"" HASH_B "\",\"support\":\"" HASH_C "\"}}]}}";
+    static const char EMPTY[] = "{\"entities\":[]}";
+    size_t n = 0;
+    char *saved;
+    sh_modmanifest_list cur = {0};
+    sh_modmanifest_reset();
+    sh_modmanifest_prepare_load(OPEN, sizeof OPEN - 1);
+    CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].unit_count == 2 && !cur.rows[0].uses_map);
+    sh_modmanifest_list_free(&cur);
+    saved = sh_modmanifest_on_save(EMPTY, sizeof EMPTY - 1, &n);
+    CHECK(!saved && !sh_modmanifest_current(NULL));
+    if (saved) HeapFree(GetProcessHeap(), 0, saved);
+    sh_modmanifest_reset();
+}
+
 static void save_keeps_unserved_when_nothing_served(void)
 {
     static const char ENGINE_MAP[] =
@@ -2138,6 +2158,7 @@ int main(void)
     attached_pin_keeps_one_row();
     version_rule();
     map_rules();
+    delete_last_placement_drops_support();
     save_keeps_unserved_when_nothing_served();
     regressions_audit_108();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);

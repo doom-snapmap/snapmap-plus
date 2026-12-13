@@ -360,7 +360,14 @@ int sh_script_source_setting_default(const char *salt, const char *key)
 }
 
 static int (*g_foreign_allowed)(void);
-static int g_foreign_said;
+static int g_foreign_skipped;
+
+const char *sh_script_source_warning(int is_client)
+{
+    return is_client == 1 && g_foreign_skipped
+        ? "Mod scripts are off in Settings. The host's mod scripts won't run on your PC."
+        : NULL;
+}
 
 /* Read the map's admitted scripts and derive the session seed from their build hashes. */
 static int collect(uint64_t *seed)
@@ -369,7 +376,7 @@ static int collect(uint64_t *seed)
     int n, i;
     uint64_t fnv = 1469598103934665603ull;
     sh_script_source_clear();
-    g_foreign_said = 0;
+    g_foreign_skipped = 0;
     if (seed) *seed = 0;
     n = sh_modserve_scope_hashes(NULL, 0);
     if (n <= 0) return 0;
@@ -385,16 +392,13 @@ static int collect(uint64_t *seed)
         memset(&hs, 0, sizeof hs);
         hs.hash = hashes[i];
         sh_modserve_each_bundle(salt_of_hash, &hs);
-        if (!hs.salt[0] || find_src(hs.salt)) continue;
+        if (!hs.salt[0] || find_src(hs.salt) || !sh_modserve_script_files(hs.salt, NULL, NULL)) continue;
         if (hs.composition && g_foreign_allowed && !g_foreign_allowed()) {
-            /* content from elsewhere (a pinned row's composition) while the player turned scripts off for it: the
-             * gates' rule, held at the runtime too, whatever path opened the map */
-            if (!g_foreign_said++)
-                backend_log("SCRIPTS: this map's mod content from elsewhere carries scripts and scripts are turned off "
-                            "for it in Settings; they do not run");
+            if (!g_foreign_skipped)
+                backend_log("SCRIPTS: skipping downloaded mod scripts because they are off in Settings");
+            g_foreign_skipped = 1;
             continue;
         }
-        if (!sh_modserve_script_files(hs.salt, NULL, NULL)) continue;
         name = sh_modserve_bundle_name(hashes[i]);
         m = mod_add(hs.salt, name ? name : "a mod");
         free(name);

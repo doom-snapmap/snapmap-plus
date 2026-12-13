@@ -317,11 +317,12 @@ static void *f_metadata_copy(void *c, const void *metadata)
     return &g_metadata_cookie;
 }
 static void f_metadata_free(void *c, void *copy) { (void)c; if (copy == &g_metadata_cookie) F.metadata_frees++; }
+static const char *g_revision = "rev1";
 static int f_metadata_ids(void *c, const void *metadata, char **id, char **rev)
 {
     (void)c;
     ho_set(id, (const char *)metadata);
-    ho_set(rev, "rev1");
+    ho_set(rev, g_revision);
     return 1;
 }
 static unsigned long long f_hold_token(void *c, int hook, void *owner, const void *extra)
@@ -453,6 +454,7 @@ static void reset(void)
     F.owner_ok = 1;
     sh_modpub_test_set_ops(&OPS);
     sh_modmanifest_reset();
+    g_revision = "rev1";
     g_leaves = g_cold_reads = g_scope_plays = 0;
     g_cold_ok = 1;
 }
@@ -1209,13 +1211,46 @@ static void warm_cache_joiner(void)
     parse(SH_MODPUB_PARSE_OTHER, VANILLA, MAP);
     g_cold_reads = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0 && g_cold_reads == 1);
-    /* Seen, nothing missing, its rows the ones last listed: passes, in the Play scope. */
+    /* An ungated parse of identical bytes cannot vouch for a warm join. */
     parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
     g_cold_reads = g_scope_plays = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 1);
     CHECK(g_cold_reads == 0 && g_scope_plays == 1);
     /* Another revision of the item is a different map, never seen: read cold. */
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2") == 0 && g_cold_reads == 1);
+    /* Same build hash, changed manifest. */
+    sh_modmanifest_prepare_load(PINNED_LONG, strlen(PINNED_LONG));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    g_revision = "rev2";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_TWO, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev1"));
+    CHECK(sh_modpub_lobby_map_modded(METADATA, "rev2"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2"));
+    g_revision = "rev3";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, VANILLA, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev3"));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev3"));
+    F.host_ok = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev3"));
+
+    reset();
+    use_lobby();
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev1"));
+    g_revision = "rev2";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(F.hold_ui == 2);
+    tick_until_idle();
+    CHECK(sh_modpub_lobby_map_modded(METADATA, "rev2"));
 }
 
 static void my_maps_play(void)

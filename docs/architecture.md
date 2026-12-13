@@ -2697,10 +2697,10 @@ feature.
   loaded. The player's own maps (local rows) are never refused. The runtime
   holds the same rule whatever path opened the map (`script_source.c`,
   `sh_script_source_install` takes the setting's predicate): with the setting
-  off, no script of a pinned row's composition (content from elsewhere) runs,
-  with one log line (`SCRIPTS: this map's mod content from elsewhere carries
-  scripts and scripts are turned off for it in Settings; they do not run`), and
-  the player's own local rows always run. A rawmap or prefab ZIP import whose units carry scripts (a
+  off, the provider skips downloaded scripts and logs once per load. A joiner
+  sees a HUD message for eight seconds and a console line when the setting
+  skipped a script. The frame hook can show that message even when the script
+  list is empty. Local scripts remain eligible. A rawmap or prefab ZIP import whose units carry scripts (a
   `scripts/` file in a unit's manifest) is refused with the same sentence while
   the setting is off and brings nothing into the content cache (`modexport.c`
   `me_take`), and a rawmap with a pinned row is refused at every open while the
@@ -5372,11 +5372,9 @@ otherwise (a download that failed or was refused, content that is not all to
 be had) leaves the lobby through the
 session's own leave call, the one `OnCacheMapForLobbyError` makes after its dialog
 (slot 0x2F0, checked byte for byte at bind on both renderers), so the host never
-starts it on a map it does not hold; the player is told to join again. A warm-cache join no gate of this process saw
-(or whose rows are not the ones last activated) is read cold again, so
-CacheReady's gate checks it. A joiner runs no mod script, so its scripts setting
-never refuses the host's map; a joiner whose map passed serves in the Play
-scope, as the host's launch does.
+starts it on a map it does not hold. The player is told to join again. The
+joiner's scripts setting never refuses the host's map. The Play scope starts
+after the joiner passes the map check.
 
 A published map is native by default: the product touches its launch only when
 its text carries a manifest row (in its member) the asset rule does not find served (no
@@ -5416,9 +5414,17 @@ None of these completions reads its request argument except the feed's, which
 reads only its action int (1 details, 2 author, 3 play) and frees it. A held or
 refused feed play still runs the completion with the action set to 0, which
 clears the feed's wait state, frees the int and launches nothing. The
-warm-cache branch never parses, so it uses the manifest this session saw for
-that item and revision at an earlier gated completion; an item never seen is
-not gated.
+warm-cache branch never parses. It can reuse only the last successful
+completion for the same item and revision in the same map session. A new
+parse, different manifest, pending hold or missing content sends the lobby
+through the cold read and CacheReady gate. Matching text alone cannot merge
+two outstanding requests for different revisions.
+
+The native palette doubles as the map validator. Active pins may supply its
+rows, but Add Object requires an installed authoring build. Both paths check
+the current provider because the engine retains declarations after a map
+closes. A cancelled hub launch drops its listing on the next idle tick, even
+before lobby entry. A newer editor load owns its own listing.
 
 The launch boundary. Every published play ends in `PublishedMapLobbyLaunch`
 (manager, flag; 0xFA0770 / 0xF9FCA0, steal 18) or `PublishedMapOfflineLaunch`
@@ -5973,15 +5979,13 @@ reads "Preparing this map's mod content." The job makes this computer's publishi
 the units each local row can supply from its folder (`sh_modpin_publish_row`),
 and asks the store which units it holds (`modclaim_plan_units`). A unit the
 store lacks and this computer has the files of is missing (its bytes are the
-files the store does not hold); one the store lacks and this computer does not
-have is absent (S8); one moderation removed is removed.
+files the store does not hold). The plan also distinguishes absent content
+from content removed by moderation.
 
-- If the publisher no longer has an object, the published row records its name in
-  `unavailable`. Each player sees the same stand-in, including a player with an
-  editable copy of the mod installed. Any objects the publisher could pin still
-  travel as verified units. Only real unit hashes enter the store claim. The
-  author's saved slot keeps its local reference so repairing the folder and
-  publishing a new revision can restore the object.
+- Only a validated author folder can supply a local selection. An existing pin
+  must pass the same store check. Missing selections, absent hashes or removed
+  content stop publication before the engine starts. Existing published maps
+  with `unavailable` entries still open with the original stand-ins.
 - Bytes to send: the editor's own Yes/No over the screens asks "Publishing
   uploads 212 MB of mod content that the mod store does not have yet.
   Publish?" (S7, `sh_modpublish_compose_question`). No ends the hold and leaves
@@ -5991,11 +5995,8 @@ have is absent (S8); one moderation removed is removed.
 - Yes: a second job uploads the missing units (`modclaim_upload`, which sends
   each through `sh_cache_publish_unit`), the pacifier reading "Uploading mod
   content: 84 of 212 MB." (`sh_modpublish_progress_text`).
-- Absent or removed units, and the objects of a row no folder here serves, do
-  not stop the publish: one notice follows it,
-  "Players will see this map without the Marauder from Eternal Demons: its
-  content is not on this computer or in the mod store." (S8), or "..., which
-  was removed from the mod store." when only moderation removed units.
+- If the store removes a unit during protection, the provisional claim is
+  abandoned. The saved set of hashes must match the entire protected set.
 - A busy store (429, 5xx, no answer) is waited out within two minutes
   (`MP_STORE_WAIT_MS`, `modclaim_set_budget`, the store's Retry-After honoured).
   Past that the publish is refused with the store's sentence ("The map was not
@@ -6079,15 +6080,17 @@ The request then reads the slot's metadata (`ReadLocalSaveMeta`, at
 (model +0xB8) is the game's hash of the map text (VK 0x1402D6A90 / GL
 0x1402D68F0; the local save and `CreateLocalSavedMapInternal` compute it), so
 that read is relayed and the published copy's checksum is set to the same hash
-of the pinned text. No client recomputes that hash on a download (it has no
-other SnapMap caller on either renderer); `TryCloudSave` compares it to decide
-whether a republish has changes.
-The bound and the claim count the same text (`sh_modpublish_save_seen`). A
-build where that read cannot be reached refuses to publish a map with mods
-("Snapmap+ cannot send its mod content with this game version"), since players
-would otherwise get stand-ins. A row that cannot be pinned is logged, and
-`g_save.local` rows left local are logged at the save ("players get stand-ins
-for them"). Update stays for maps opened pinned: someone else's map, or a kept
+of the pinned text. Before the slot read, the native cloud comparison
+(`CloudSaveChanged`, VK 0x1411F43B0 / GL 0x1411F35D0) compares the local
+edit with cloud metadata. The local checksum cannot represent the prepared
+pins. Only the pending upload for that edit requires a read even on equality.
+The later comparison against the published item still uses the pinned checksum.
+
+The bound and the claim count the same text (`sh_modpublish_save_seen`). The
+description limit is 128 UTF-8 bytes including any existing notice. The UI
+receives the remaining byte budget from `SH_MODPUBLISH_NOTICE_ROOM`.
+A missing hook or a local row left in the upload stops publication.
+Update stays for maps opened pinned, including someone else's map or a kept
 copy, with the mod also installed. A publish whose pin step was not
 reached in 30 seconds logs that its rows were not pinned. The editor leaving,
 or a save while a publish is held, abandons the hold.

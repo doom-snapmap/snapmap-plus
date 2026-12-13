@@ -162,6 +162,30 @@ static void reset_state(int with_lobby)
     log_clear();
 }
 
+static void aborted_and_direct_editor_return(void)
+{
+    for (int direct = 0; direct <= 1; direct++) {
+        sh_modmanifest_list cur = {0};
+        reset_state(1);
+        declare_fixture_manifest();
+        (void)sh_modscope_launch("published launch");
+        CHECK(scope_has_fixture_bundle());
+        if (!direct) {
+            g_busy = 1;
+            sh_modscope_map_cancel(1);
+            (void)sh_modscope_poll_main(NULL);
+            CHECK(scope_has_fixture_bundle());
+            g_busy = 0;
+        } else g_editor = 1;
+        (void)sh_modscope_poll_main(NULL);
+        CHECK(!strcmp(sh_modscope_test_launch_state(), "none"));
+        CHECK(!scope_has_fixture_bundle());
+        CHECK(sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR);
+        CHECK(!sh_modmanifest_current(&cur));
+        sh_modmanifest_list_free(&cur);
+    }
+}
+
 static void joiner_kicked_before_play(void)
 {
     sh_modmanifest_list cur;
@@ -747,6 +771,7 @@ int main(void)
 {
     CHECK(setup_fixture_mod());
     if (!g_failed) {
+        aborted_and_direct_editor_return();
         joiner_kicked_before_play();
         host_browser_gap_migration_and_exit();
         loading_aborted_before_play();

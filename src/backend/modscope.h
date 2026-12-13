@@ -182,6 +182,8 @@ int  sh_modscope_launch(const char *why);
  * current manifest is closed. The serving mode returns to EDITOR. Main thread. Returns the bundles whose serving
  * changed. */
 int  sh_modscope_launch_refused(const char *why);
+/* CancelMapChange subscriber. Withdraw a cancelled hub launch on the next idle tick. */
+void sh_modscope_map_cancel(int during_load);
 
 /* What the tick reads: 1 while the editor shows a map (map_info), 0 not, -1 unbound; and 1 while the game is
  * busy (a map loads or Play runs), else 0. Main thread. */

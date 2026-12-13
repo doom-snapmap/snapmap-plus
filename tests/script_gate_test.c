@@ -27,6 +27,29 @@ void backend_log(const char *message)
 }
 static int log_has(const char *s) { return strstr(g_logbuf, s) != NULL; }
 
+static int g_console, g_hud, g_hidden, g_ready, g_joiner;
+static int scripts_off(void) { return 0; }
+static unsigned char client_role(void *gm) { (void)gm; return (unsigned char)g_joiner; }
+void *sh_script_api_local_player(void) { return g_ready ? &g_ready : NULL; }
+void sh_printf(const char *fmt, ...)
+{
+    va_list ap;
+    char message[256];
+    va_start(ap, fmt);
+    vsnprintf(message, sizeof message, fmt, ap);
+    va_end(ap);
+    CHECK(strstr(message, "Mod scripts are off") && strstr(message, "host's mod scripts"));
+    g_console++;
+}
+int sh_script_hud_text(void *player, const char *name, int slot, const char *text, const float rgba[4])
+{
+    if (!player) return 0;
+    CHECK(slot == 2 && !strcmp(name, "snapmapPlusScriptsOff"));
+    if (*text) { CHECK(rgba && strstr(text, "Mod scripts are off")); g_hud++; }
+    else g_hidden++;
+    return 1;
+}
+
 /* ---- the hook layer -------------------------------------------------------- */
 
 static int g_prepared, g_committed;
@@ -317,6 +340,35 @@ int main(void)
     CHECK(!sh_script_hooks_open() && !g_routing);
     CHECK(gate(SH_SCRIPT_GATE_PLAY));
     CHECK(!sh_script_hooks_open() && g_prepared == 1);
+
+    /* A joiner with no remaining Lua states still gets one message. A
+     * missing HUD delays the banner without repeating the console line. */
+    g_test_game = g_editor_bytes;
+    g_is_client = client_role;
+    sh_script_source_set_policy(scripts_off);
+    g_pinned = 1;
+    map(1, 0);
+    CHECK(gate(SH_SCRIPT_GATE_PLAY) && !g_script_warning);
+    map(1, 1);
+    CHECK(gate(SH_SCRIPT_GATE_PLAY) && !sh_script_hooks_open() && g_script_warning);
+    run_tick();
+    CHECK(!g_console && !g_hud);
+    g_joiner = 1;
+    run_tick();
+    CHECK(g_console == 1 && !g_hud);
+    g_ready = 1;
+    run_tick();
+    run_tick();
+    CHECK(g_console == 1 && g_hud == 1 && !g_hidden);
+    g_warning_until = 1;
+    run_tick();
+    CHECK(!g_script_warning && g_hidden == 1);
+    CHECK(gate(SH_SCRIPT_GATE_PLAY) && g_script_warning);
+    sh_script_hooks_map_cancel(1);
+    CHECK(!g_script_warning);
+    sh_script_source_set_policy(NULL);
+    g_pinned = 0;
+    g_test_game = NULL;
 
     /* Another thread's call is ignored. */
     g_main_id = GetCurrentThreadId() + 1;

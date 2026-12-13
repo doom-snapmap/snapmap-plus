@@ -456,7 +456,7 @@ var modsTab = (function () {
     var reason = parts.length ? 'It uses ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + '. ' : '';
     return {head: 'Needs Snapmap+',
             line: reason + 'Publishing gives it the mods search tag, and its description begins with this line' +
-                  (m.noticeRoom > 0 ? ', followed by the first ' + m.noticeRoom + ' characters of yours:' : ':')};
+                  (m.noticeRoom > 0 ? ', followed by up to ' + m.noticeRoom + ' bytes of your description:' : ':')};
   }
   function normMap(m) {
     m = obj(m);

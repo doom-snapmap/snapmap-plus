@@ -1397,6 +1397,8 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "90 48 89 B7 70 05 00 00 89 B7 7C 05 00 00 89 B7 78 05 00 00", 0xF969A0u, 0xF95ED0u },
     /* Publish-time mod upload, claims and the copy gate (modpublish.c). Unique on both build 13954591
      * executables; steal windows audited by detour_windows_test. */
+    { "CloudSaveChanged", /* (edit, cloud model) returns true for a changed save. A prepared publish must read its pinned copy. */
+      "48 89 5C 24 08 57 48 83 EC 20 8B 81 B0 08 00 00", 0x11F43B0u, 0x11F35D0u },
     { "PublishAfterSave", /* the Save state's publish callback (editorLocal): vtbl+0x160(4), then TryCloudSave; nothing is sent before it. Steal 15. */
       "40 57 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 70 48 8B F9 48 8B 01 BA 04 00 00 00 FF 90 60 01 00 00"
       , 0x119A8C0u, 0x1199B20u },

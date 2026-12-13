@@ -1690,14 +1690,34 @@ int sh_modserve_paste_ready(const sh_modmanifest_list *rows, const char *const *
     return 1;
 }
 
-/* A served file, as the open map serves its path: the build the map declares
- * among several of one salt (ms_scope_compute), else the static winner. */
+/* A placement may come from a map's pins, or from an installed folder.
+ * A retired composition is never a fallback for an unresolved name. */
 static int ms_scoped_or(const ms_index *x, int f)
 {
     int g;
     if (f < 0) return f;
     g = ms_scoped(x, f);
-    return g >= 0 ? g : f;
+    /* With scope off, offline callers intentionally inspect the whole index. */
+    if (g >= 0) return g;
+    return x->bundles[x->files[f].bundle].root_build ? f : -1;
+}
+
+/* Native declarations survive both scope changes and index rebuilds. The
+ * validator needs active map rows. Add Object needs an authoring source.
+ * A retired mods/ row can still exist after its provider has disappeared. */
+int sh_modserve_palette_admit(const char *name, int picker)
+{
+    const ms_index *x;
+    int f, use, allow;
+    if (!name || _strnicmp(name, "mods/", 5)) return 1;
+    sh_modserve_read_begin();
+    x = g_index;
+    f = x ? ms_provider(x, "snapeditorentitydef", name) : -1;
+    use = f >= 0 ? ms_scoped(x, f) : -1;
+    allow = use >= 0 && (x->bundles[x->files[use].bundle].root_build ||
+                         (!picker && sh_modserve_scope_enabled()));
+    sh_modserve_read_end();
+    return allow;
 }
 
 /* A mod is whole in itself: what a file needs is in its own build or is DOOM's. The file `bundle` itself holds

@@ -323,6 +323,7 @@ extern ms_index *volatile g_index;
 extern volatile LONG g_row_revision;
 extern volatile LONG g_skeleton_revision;
 extern LONG g_palette_pass;
+void ms_retired_rows_rebuilt(void);
 extern volatile LONG g_readers, g_plans_alive;
 extern volatile LONG g_refusal_version;
 extern volatile LONG g_scope_on;

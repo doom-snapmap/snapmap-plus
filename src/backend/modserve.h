@@ -47,6 +47,8 @@ int sh_modserve_has_actor_rows(void);
 void sh_modserve_set_actor_derives(int (*derives)(const char *cls, const char *base));
 int sh_modserve_iterator_uses(const char *actor);
 int sh_modserve_actor_enabled(const char *row);
+/* picker=1 for Add Object, 0 for the native map validator. */
+int sh_modserve_palette_admit(const char *name, int picker);
 /* Source for a Play map entity. Returns source unchanged for a healthy placement, or inert text; free *owned. */
 const char *sh_modserve_actor_play_text(const char *inherit, const char *cls, const char *source, char **owned);
 struct sh_modmanifest_list;
@@ -194,9 +196,10 @@ typedef struct sh_modserve_plan {
     int blocked;
 } sh_modserve_plan;
 
-/* Editor plan: every snapEditorEntityDef of every admitted bundle and the
- * closure of bundle-provided decls it needs. Returns the step count or -1. */
+/* Installed editor rows and their closure. The validator additionally
+ * requires the active map's rows, even if they have no authoring folder. */
 int sh_modserve_plan_editor(sh_modserve_plan *out);
+int sh_modserve_plan_palette(sh_modserve_plan *out);
 
 /* Gameplay plan for exactly the named bundles (64-hex bundle hashes): every
  * non-editor, non-shadow decl they provide and the closure of bundle-provided
@@ -459,6 +462,8 @@ int sh_modserve_map_rows_sync(const char *const *bundle_hashes, int n, const sh_
 long sh_modserve_row_revision(void);
 long sh_modserve_skeleton_revision(void);
 void sh_modserve_palette_rebuilt(void);
+/* A cached validation row left scope after the last native palette build. */
+int sh_modserve_retired_rows(void);
 int sh_modserve_boot_finished(int rebuilt);
 
 /* A mod.json may carry {"requirements": {"cvars": {"<cvar>": <value>}, "commands": {"activate": ["<line>"],

@@ -4185,7 +4185,7 @@ static void test_refused_dependency(void)
     CHECK(sh_modserve_plan_bundles(rows, 3, &p, &unknown) > 0 && !unknown);
     (void)sh_modserve_plan_run(&p, &ops, "supplement");
     sh_modserve_plan_free(&p);
-    CHECK(sh_modserve_plan_editor(&p) > 0);
+    CHECK(sh_modserve_plan_palette(&p) > 0);
     (void)sh_modserve_plan_run(&p, &ops, "editor");
     int row_step = step_index(&p, "snapEditorEntityDef", standin_row);
     CHECK(row_step >= 0 && p.steps[row_step].ready == 1);
@@ -8779,6 +8779,58 @@ static void test_render_reload_batch(void)
     CHECK(sh_render_reload_ready(&pass, 1, &slot) && render_joins == 2);
 }
 
+static void test_play_cache_toybox(void)
+{
+    static const fx_file view[] = {
+        {"generated/decls/snapeditorentitydef/mods/view0000/tile.decl", "{}", -1,
+         "snapEditorEntityDef", "mods/view0000/tile", NULL, '1'},
+        {"generated/decls/entitydef/mods/view0000/box.decl", "{}", -1,
+         "entityDef", "mods/view0000/box", NULL, '2'}
+    };
+    static const fx_file local[] = {
+        {"generated/decls/snapeditorentitydef/mods/root0000/tile.decl", "{}", -1,
+         "snapEditorEntityDef", "mods/root0000/tile", NULL, '3'}
+    };
+    char root[MAX_PATH], top[MAX_PATH], content[MAX_PATH], hash[65], found[1][65];
+    const char *rows[] = { hash }, *placed[] = { view[1].pname };
+    sh_modserve_plan plan;
+    strcpy_s(top, sizeof top, g_root);
+    *strrchr(top, '\\') = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\palview\\mods", top);
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
+    mkdirs(root);
+    hash64('c', hash);
+    make_bundle(content, hash, "view0000", 'c', NULL, view, 2, NULL);
+    make_bundle(root, "Local", "root0000", 'a', NULL, local, 1, NULL);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 2);
+    (void)sh_modserve_scope_set(rows, 1, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(sh_modserve_plan_palette(&plan) == 1);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_palette_rebuilt();
+    CHECK(sh_modserve_palette_admit(view[0].pname, 0));
+    CHECK(!sh_modserve_palette_admit(view[0].pname, 1));
+    CHECK(modserve_bundles_for_names(placed, 1, found, 1) == 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_plan_editor(&plan) == 1 && step_index(&plan, "snapEditorEntityDef", local[0].pname) >= 0);
+    sh_modserve_plan_free(&plan);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    CHECK(sh_modserve_plan_palette(&plan) == 1 && step_index(&plan, "snapEditorEntityDef", view[0].pname) < 0);
+    sh_modserve_plan_free(&plan);
+    CHECK(sh_modserve_retired_rows());
+    sh_modserve_palette_rebuilt();
+    CHECK(!sh_modserve_retired_rows());
+    CHECK(!modserve_bundles_for_names(placed, 1, found, 1));
+    CHECK(!sh_modserve_palette_admit(view[0].pname, 0));
+    CHECK(!sh_modserve_palette_admit(view[0].pname, 1));
+    CHECK(!sh_modserve_palette_admit("mods/retired0/tile", 1));
+    CHECK(sh_modserve_palette_admit(local[0].pname, 1));
+    CHECK(sh_modserve_palette_admit("stock/box", 1));
+    sh_modserve_scope_enable(0);
+    CHECK(!sh_modserve_palette_admit(view[0].pname, 1));
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -8875,6 +8927,7 @@ int main(void)
     test_campaign_map_entitydef_and_animweb_planned();
     test_campaign_parent_of_any_type_planned();
     test_editor_blacklist_preview_permissions();
+    test_play_cache_toybox();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

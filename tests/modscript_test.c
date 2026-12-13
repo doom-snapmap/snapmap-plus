@@ -820,9 +820,12 @@ static void test_scripts_setting_at_open(void)
     hashes[0] = COMP;                         /* a pinned row: content from elsewhere */
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 0);
+    CHECK(sh_script_source_warning(1) && strstr(sh_script_source_warning(1), "host's mod scripts"));
+    CHECK(!sh_script_source_warning(0) && !sh_script_source_warning(-1));
     hashes[0] = b.hash;                       /* the player's own folder */
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 1 && !strcmp(mods[0].salt, SALT));
+    CHECK(!sh_script_source_warning(1));
     CHECK(sh_script_source_setting_default(SALT, "ownDefault") && !sh_script_source_setting_default(SALT, "privatePref"));
     CHECK(!sh_script_source_setting_default(SALT, "pinnedDefault"));
     g_foreign_on = 1;
@@ -830,6 +833,7 @@ static void test_scripts_setting_at_open(void)
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 1);
 
+    CHECK(!sh_script_source_warning(1));
     CHECK(sh_script_source_setting_default(SALT, "pinnedDefault") && !sh_script_source_setting_default(SALT, "ownDefault"));
     sh_script_source_set_policy(NULL);
     (void)sh_modserve_scope_set(NULL, 0, 0);

@@ -269,7 +269,7 @@ oom:
     return -1;
 }
 
-int sh_modserve_plan_editor(sh_modserve_plan *out)
+static int ms_plan_rows(sh_modserve_plan *out, int validator)
 {
     const ms_index *x;
     unsigned char *mark;
@@ -281,17 +281,21 @@ int sh_modserve_plan_editor(sh_modserve_plan *out)
     if (!x) { sh_modserve_read_end(); return 0; }
     mark = (unsigned char *)calloc((size_t)x->nfiles + 1, 1);
     if (!mark) { sh_modserve_read_end(); return -1; }
-    /* With map scope on, the rows whose path the listing serves: the root
-     * folder's build of each undeclared salt, the declared build of a
-     * declared one (a composition serves its names only for its map). */
-    for (i = 0; i < x->nfiles; ++i)
-        mark[i] = (unsigned char)(x->files[i].served && x->files[i].is_sedef && ms_plannable(x, &x->files[i]) &&
-                                  ms_scoped(x, i) >= 0);
+    for (i = 0; i < x->nfiles; ++i) {
+        const ms_file *f = &x->files[i];
+        if (!f->served || !f->is_sedef || !ms_plannable(x, f)) continue;
+        int use = ms_scoped(x, i);
+        if (use >= 0 && (x->bundles[x->files[use].bundle].root_build ||
+                         (validator && sh_modserve_scope_enabled()))) mark[i] = 1;
+    }
     r = ms_plan_from(x, mark, 1, out);
     free(mark);
     sh_modserve_read_end();
     return r;
 }
+
+int sh_modserve_plan_editor(sh_modserve_plan *out) { return ms_plan_rows(out, 0); }
+int sh_modserve_plan_palette(sh_modserve_plan *out) { return ms_plan_rows(out, 1); }
 
 /* The bundle at `hash`, the hash half of the row resolver (ms_row_build): the root's folder at that hash, else the
  * content cache's composition of that hash (modcache.h), which a pinned row names and no other folder carries. */
@@ -377,6 +381,7 @@ long sh_modserve_skeleton_revision(void) { return InterlockedCompareExchange(&g_
 void sh_modserve_palette_rebuilt(void)
 {
     ++g_palette_pass;
+    ms_retired_rows_rebuilt();
 }
 
 /* The map validator uses the built palette. A launch can register a declaration without adding its row. */

@@ -328,7 +328,8 @@ static int engine_save(void)
     g_slot[0] = g_uploaded[0] = 0;
     if (text && len < sizeof g_slot) { memcpy(g_slot, text, len); g_slot[len] = 0; }
     /* the cloud save reads the slot back to upload it: the published copy */
-    up = pass && text && !g_cloud_skip ? sh_modpublish_cloud_text(LOCAL_ID, text, len, &ul) : NULL;
+    CHECK(!sh_modpublish_cloud_changed(EDITOR, 0) && sh_modpublish_cloud_changed(EDITOR, 1));
+    up = pass && text && !g_cloud_skip && sh_modpublish_cloud_changed((void *)(uintptr_t)F.token, 0) ? sh_modpublish_cloud_text(LOCAL_ID, text, len, &ul) : NULL;
     if (up && ul < sizeof g_uploaded) { memcpy(g_uploaded, up, ul); g_uploaded[ul] = 0; }
     else if (!up && text && len < sizeof g_uploaded) { memcpy(g_uploaded, text, len); g_uploaded[len] = 0; }
     if (up) HeapFree(GetProcessHeap(), 0, up);
@@ -456,6 +457,15 @@ int main(int argc, char **argv)
             t = sh_modpublish_with_notice(longd);
             CHECK(t && strlen(t) == SH_MODPUBLISH_DESCRIPTION_MAX && !strncmp(t + 32, longd, 96));
             CHECK(t && sh_modpublish_with_notice(t) == NULL);
+            free(t);
+            memcpy(longd, SH_MODPUBLISH_NOTICE_LINE "\r\n", sizeof SH_MODPUBLISH_NOTICE);
+            t = sh_modpublish_with_notice(longd);
+            CHECK(t && strlen(t) == SH_MODPUBLISH_DESCRIPTION_MAX && !memcmp(t, longd, strlen(t)));
+            free(t);
+            memcpy(longd, SH_MODPUBLISH_NOTICE, sizeof SH_MODPUBLISH_NOTICE - 1);
+            memcpy(longd + 127, "\xe2\x82\xac", 3);
+            t = sh_modpublish_with_notice(longd);
+            CHECK(t && strlen(t) == 127 && !memcmp(t, longd, 127) && !sh_modpublish_with_notice(t));
             free(t);
             /* a two-byte character straddling byte 96 is left out whole */
             memset(longd, 'x', 95);
@@ -694,149 +704,53 @@ int main(int argc, char **argv)
         g_fc.nprov = 0;
     }
 
-    printf("-- an object neither here nor in the store, and one moderation removed: said after the publish\n");
+    printf("-- a missing or removed pin never starts a partial publish or replaces the previous claim\n");
     {
-        int starts = F.starts;
-        size_t logged = g_log_n;
+        int starts = F.starts, claims = g_fc.claims, releases = g_fc.releases;
         g_menu_notice[0] = 0;
+        F.toast[0] = 0;
         fc_set_unit(UNIT_T, MODCLAIM_ABSENT, 0);
         publish(0);
-        CHECK(F.starts == starts + 1);
-        CHECK(!strcmp(g_menu_notice, "Players will see this map without the Tyrant from Eternal Demons: its content is "
-                                     "not on this computer or in the mod store."));
-        /* the notice queue logs the notice it takes; the publish does not log it a second time */
-        CHECK(strstr(g_log + logged, "MODS: notice:") == NULL);
-        CHECK(engine_save() == 1);
-        {
-            /* the claim names only what the store holds; the absent Tyrant is left out, so it succeeds, nothing
-             * is queued, and the only notice is S8's */
-            int claims = g_fc.claims, refused = g_fc.claims_refused, queued = g_fc.queued_failed;
-            size_t mark = g_log_n;
-            g_menu_notice[0] = 0;
-            sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc3", "rev1");
-            PUMP_UNTIL(idle_all());
-            CHECK(g_fc.claims == claims + 1 && g_fc.claims_refused == refused && g_fc.queued_failed == queued);
-            CHECK(g_fc.claim_n == 1 && !strcmp(g_fc.claim_units[0], UNIT_M));
-            CHECK(g_menu_notice[0] == 0 && !strstr(g_log + mark, "does not hold every unit"));
-        }
-        g_menu_notice[0] = 0;
+        CHECK(F.starts == starts && !g_menu_notice[0] && strstr(F.toast, "Tyrant from Eternal Demons"));
         fc_set_unit(UNIT_T, MODCLAIM_REMOVED, 0);
         publish(0);
-        CHECK(!strcmp(g_menu_notice, "Players will see this map without the Tyrant from Eternal Demons, which was "
-                                     "removed from the mod store."));
-        CHECK(engine_save() == 1);
-        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc3", "rev2");
-        PUMP_UNTIL(idle_all());
-        fc_set_unit(UNIT_T, MODCLAIM_HELD, 0);
-    }
-
-    printf("-- a mod's map unit neither here nor in the store is named by the mod itself\n");
-    {
-        int starts = F.starts;
+        CHECK(F.starts == starts && strstr(F.toast, "removed from the mod store"));
         rows_whole();
-        g_menu_notice[0] = 0;
         fc_set_unit(UNIT_T, MODCLAIM_ABSENT, 0);
         publish(0);
-        CHECK(F.starts == starts + 1);
-        CHECK(!strcmp(g_menu_notice, "Players will see this map without Eternal Demons: its content is not on this computer "
-                                     "or in the mod store."));
-        CHECK(engine_save() == 1);
-        {
-            /* every unit is on no computer: nothing is claimed, and nothing untrue is said or queued; the map still
-             * names mods, so the emptied claim is no release and the item keeps what it claimed */
-            int claims = g_fc.claims, queued = g_fc.queued, releases = g_fc.releases;
-            size_t mark = g_log_n;
-            g_menu_notice[0] = 0;
-            /* the item an earlier revision claimed (above), republished */
-            sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc3", "rev3");
-            PUMP_UNTIL(idle_all());
-            CHECK(g_fc.claims == claims && g_fc.queued == queued && g_menu_notice[0] == 0);
-            CHECK(g_fc.releases == releases && !strstr(g_log + mark, "uses no mods"));
-            CHECK(strstr(g_log + mark, "its claim is kept as it was") != NULL);
-        }
+        CHECK(F.starts == starts && strstr(F.toast, "Eternal Demons"));
+        CHECK(g_fc.claims == claims && g_fc.releases == releases);
         fc_set_unit(UNIT_T, MODCLAIM_HELD, 0);
-        rows_pinned(1);
+        /* A repair can now publish the whole map. Unpublish below releases this claim. */
+        publish(0);
+        CHECK(F.starts == starts + 1 && engine_save() == 1);
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc3", "rev4");
+        PUMP_UNTIL(idle_all());
+        CHECK(g_fc.claim_n == 1 && !strcmp(g_fc.claim_units[0], UNIT_T));
     }
 
-    printf("-- an unavailable mod publishes with S8, its local slot stays editable and its cloud row freezes\n");
+    printf("-- an unavailable author folder cannot produce a new stand-in publish\n");
     {
-        int starts = F.starts, plans = g_fc.plans, claims = g_fc.claims, queued = g_fc.queued;
+        int starts = F.starts, plans = g_fc.plans, claims = g_fc.claims;
         F.toast[0] = 0;
-        g_menu_notice[0] = 0;
         rows_local();
         publish(0);
-        /* no unit: the store is not asked */
-        CHECK(F.starts == starts + 1 && g_fc.plans == plans && !sh_modpublish_holding() && !F.toast[0]);
-        CHECK(!strcmp(g_menu_notice, "Players will see this map without the Hellguard from Hell Guards: its content is "
-                                     "not on this computer or in the mod store."));
-        {
-            size_t mark = g_log_n;
-            CHECK(engine_save() == 1);
-            CHECK(strstr(g_log + mark, "the published copy carries 1 pinned row(s)") != NULL);
-            CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"unavailable\""));
-            CHECK(!strstr(g_uploaded, "\"local\":true") && strstr(g_uploaded, "\"units\":{}"));
-            CHECK(strstr(g_uploaded, "\"unavailable\":[\"mods/hellguar/entities/ai/hellguard\"]"));
-        }
-        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev1");
-        PUMP_UNTIL(idle_all());
-        CHECK(g_fc.claims == claims && g_fc.queued == queued);   /* nothing is claimed or queued */
+        CHECK(F.starts == starts && g_fc.plans == plans && !sh_modpublish_holding());
+        CHECK(strstr(F.toast, "Hellguard from Hell Guards"));
+        CHECK(g_fc.claims == claims);
 
-        /* An unchanged cloud item can skip reading the local slot. Its previous claim is retained. */
-        {
-            size_t mark;
-            g_menu_notice[0] = 0;
-            publish(0);
-            g_cloud_skip = 1;
-            CHECK(engine_save() == 1);
-            g_cloud_skip = 0;
-            mark = g_log_n;
-            sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev2");
-            PUMP_UNTIL(idle_all());
-            CHECK(strstr(g_log + mark, "never reached Snapmap+") != NULL);
-            /* with a row pinned the save's text is new: a cloud save that never read it is the failure line */
-            rows_pinned(1);
-            publish(0);
-            g_cloud_skip = 1;
-            CHECK(engine_save() == 1);
-            g_cloud_skip = 0;
-            mark = g_log_n;
-            sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev3");
-            PUMP_UNTIL(idle_all());
-            CHECK(strstr(g_log + mark, "the cloud save's read of the slot never reached Snapmap+") != NULL);
-            claims = g_fc.claims;
-            queued = g_fc.queued;
-            starts += 2;   /* the two publishes above */
-            rows_local();
-        }
-
-        /* with no unit to claim, no publishing key is needed */
-        F.toast[0] = 0;
-        g_menu_notice[0] = 0;
-        g_fc.signer_fails = 1;
-        publish(0);
-        CHECK(F.starts == starts + 2 && !F.toast[0] && strstr(g_menu_notice, "without the Hellguard from Hell Guards"));
-        CHECK(engine_save() == 1);
-        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc5", "rev1");
-        PUMP_UNTIL(idle_all());
-        g_fc.signer_fails = 0;
-
-        /* beside a pinned row, a store that does not answer: Claim First stops the publish, nothing is said after it */
-        {
-            sh_modmanifest_row row;
-            rows_pinned(1);
-            memset(&row, 0, sizeof row);
-            strcpy_s(row.salt, sizeof row.salt, "hellguar");
-            strcpy_s(row.build, sizeof row.build, SH_MODMANIFEST_LOCAL_BUILD);
-            sh_modmanifest_row_set_name(&row, "Hell Guards");
-            sh_modmanifest_row_add_name(&row, "mods/hellguar/entities/ai/hellguard");
-            CHECK(sh_modmanifest_list_add(&g_rows, &row));
-            sh_modmanifest_row_free(&row);
-        }
-        g_menu_notice[0] = 0;
-        g_fc.plan_code = MODNET_E_TIMEOUT;
-        publish(0);
-        CHECK(F.starts == starts + 2 && !strncmp(F.toast, "The map was not published: ", 27) && !g_menu_notice[0]);
+        /* A separate detour preventing the slot read still cannot replace the item's claim. */
         rows_pinned(1);
+        publish(0);
+        g_cloud_skip = 1;
+        CHECK(engine_save() == 1);
+        g_cloud_skip = 0;
+        size_t mark = g_log_n;
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev3");
+        PUMP_UNTIL(idle_all());
+        CHECK(strstr(g_log + mark, "the cloud save's read of the slot never reached Snapmap+") != NULL);
+        CHECK(g_fc.claims == claims);
+        g_fc.nprov = 0;
     }
 
     printf("-- the editor leaving abandons the held publish\n");
@@ -1119,23 +1033,22 @@ int main(int argc, char **argv)
                                    "version. Use Send feedback in the Snapmap+ window."));
             g_cloud_unhooked = 0;
         }
-        /* The same source folder supplies a real sibling. Its missing selected name is immutable across republish. */
+        /* A real sibling cannot conceal a missing selection. Keep a legacy
+         * partial pin for the compatibility checks below. */
         {
             sh_modmanifest_list wire = {0};
-            unsigned rejected = 0;
-            char frozen[65], old_wire[sizeof g_uploaded];
+            sh_modpin_row_result result = {0};
+            char frozen[65];
+            int before = F.starts;
             CHECK(sh_modmanifest_row_add_name(&g_rows.rows[0], "mods/repubm01/deleted"));
             publish(1);
-            CHECK(engine_save() == 1 && strstr(g_slot, "\"local\":true") && !strstr(g_uploaded, "\"local\""));
-            CHECK(sh_modmanifest_read(g_uploaded, strlen(g_uploaded), &wire, &rejected) == 1 && !rejected);
+            CHECK(F.starts == before && strstr(F.toast, "Deleted"));
+            CHECK(sh_modmanifest_list_add(&wire, &g_rows.rows[0]));
+            CHECK(sh_modpin_publish_row(&wire.rows[0], &result) == SH_MODPIN_PINNED);
+            free(result.why);
             CHECK(wire.count == 1 && wire.rows[0].pinned && wire.rows[0].unit_count == 1 &&
                   !strcmp(wire.rows[0].units[0], now) && wire.rows[0].missing_count == 1 &&
                   !strcmp(wire.rows[0].missing[0], "mods/repubm01/deleted"));
-            CHECK(strstr(g_menu_notice, "Deleted") && !strstr(g_menu_notice, "Tyrant from"));
-            strcpy_s(old_wire, sizeof old_wire, g_uploaded);
-            sh_modpublish_feed_post((void *)(uintptr_t)F.token, "eeeeeeeeeeeeeeeeeeeeeee1", "mixed");
-            PUMP_UNTIL(idle_all());
-            CHECK(g_fc.claim_n == 1 && !strcmp(g_fc.claim_units[0], now));
             if (wire.count) {
                 strcpy_s(frozen, sizeof frozen, wire.rows[0].build);
                 CHECK(sh_modpin_row_differs(&wire.rows[0]) == 0);
@@ -1158,10 +1071,7 @@ int main(int argc, char **argv)
                 sh_modmanifest_list_free(&g_rows);
                 CHECK(sh_modmanifest_list_add(&g_rows, &wire.rows[0]));
                 publish(1);
-                CHECK(engine_save() == 1 && !strcmp(old_wire, g_uploaded));
-                sh_modpublish_feed_post((void *)(uintptr_t)F.token, "eeeeeeeeeeeeeeeeeeeeeee1", "mixed2");
-                PUMP_UNTIL(idle_all());
-                CHECK(g_fc.claim_n == 1 && !strcmp(g_fc.claim_units[0], now));
+                CHECK(F.starts == before && strstr(F.toast, "Deleted"));
             }
             sh_modmanifest_list_free(&wire);
         }
