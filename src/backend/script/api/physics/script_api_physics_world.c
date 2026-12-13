@@ -1,34 +1,15 @@
-/* script_api_physics_world.c -- the world calls of mod scripts (API version 1):
- *   entities_near(pos, radius) -> the entities within radius, nearest first
- *   trace(from, to, [radius], [ignore]) -> what a line (or a thick line) from
- *                                          `from` to `to` hits, or nil
- *   ground_below(pos) -> the point on the ground under pos, or nil
- *   difficulty() -> the game's difficulty, 0 easy .. 4 nightmare
- *   noting() -> true while a development tool listens for notes
- *   note(text) -> hands the listener one line; does nothing when none listens
- * `pos`, `from` and `to` are positions or entities (their positions). These calls only read, so they work on any
- * entity.
- *
- * Engine paths (script_api_common.h):
- *   entities_near   the spawn ids of every entity number (idGameLocal +0x653F8), each resolved through the game's
- *                   spawn-id lookup and measured from its physics origin
- *   trace           the game's trace query run at once (the SnapMap laser hazard's call shape: a point trace against
- *                   the world, players and demons, contents 0x103085). With a radius the line is thick: nine
- *                   parallel traces, one on the line and eight around it, and the nearest hit is the answer. With
- *                   "demon" as the fifth value a Blocking Box with Block Demons ticked (contents gain 0x20010)
- *                   also stops the line, so a script that places or flies a demon honours the map's blocking volumes
- *   ground_below    the same trace straight down from 16 inches above pos for 4,096 inches; the first surface hit
- *                   counts when its normal is at least 0.7 up (sh_script_api_ground_trace); no navigation areas
- *   difficulty      idGameLocal vtable +0x670 (VK 0x140391A80, GL 0x140391350): the g_gameDifficulty cvar when set,
- *                   else the game's current difficulty
- *   noting, note    the diagnostic build's listener (diag_status.h: sh_diag_note, sh_diag_note_listening); a
- *                   release build has neither, so noting() is false and note() does nothing
- * The time and log calls (now, after, every, run, wait, print, warn) are the runtime's (script_lib_base.c). */
+/* World queries, binding the physics namespace, and shared game rules. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../../script_api_common.h"
-#include "../../script_internal.h"
+#include "physics.h"
+#include "masks.h"
+#ifdef SH_SCRIPT_PURE
+const ph_engine *ph_host;
+#else
+const ph_engine *ph_host = &ph_native;
+#endif
 #ifdef SH_DIAG
 #include "../../../diag_status.h"
 #endif
@@ -92,6 +73,7 @@ static int ignored_id(const query_opts *o, uint32_t sid)
 
 static void parse_query_opts(lua_State *L, int idx, const char *call, const sh_script_engine *e, query_opts *out)
 {
+    ph_options(L,idx,call,"content_mask ignore max_results");
     out->content_mask = OVERLAP_ALL_MASK;
     out->max_results = OVERLAP_DEFAULT_MAX;
     out->nignore = 0;
@@ -101,16 +83,13 @@ static void parse_query_opts(lua_State *L, int idx, const char *call, const sh_s
         sh_script_refuse(L, "\"%s\" needs options as a table, got %s", call, luaL_typename(L, idx));
     lua_getfield(L, idx, "content_mask");
     if (!lua_isnil(L, -1)) {
-        double v = sh_script_api_check_number(L, -1, call, "content_mask");
-        if (!(v >= 0.0 && v <= 4294967295.0))
-            sh_script_refuse(L, "\"%s\" needs content_mask between 0 and 0xFFFFFFFF, got %g", call, v);
-        out->content_mask = (uint32_t)v;
+        out->content_mask = ph_mask(L,-1,call);
     }
     lua_pop(L, 1);
     lua_getfield(L, idx, "max_results");
     if (!lua_isnil(L, -1)) {
         double v = sh_script_api_check_number(L, -1, call, "max_results");
-        if (!(v >= 1.0))
+        if (!(v >= 1.0) || v != floor(v))
             sh_script_refuse(L, "\"%s\" needs max_results of at least 1, got %g", call, v);
         out->max_results = v > (double)OVERLAP_RAW_MAX ? OVERLAP_RAW_MAX : (int)v;
     }
@@ -134,10 +113,13 @@ static void parse_query_opts(lua_State *L, int idx, const char *call, const sh_s
                                      call, luaL_typename(L, -1), (unsigned)i);
                 ent = sh_script_api_entity(L, -1, call, NULL);
                 lua_pop(L, 1);
-                if (ent && e && e->spawn_id && out->nignore < OVERLAP_IGNORE_MAX) {
+                if (ent && e && e->spawn_id) {
                     uint32_t sid = e->spawn_id(ent);
-                    if (sid != SH_SCRIPT_SPAWN_ID_NONE && sid != SH_SCRIPT_SPAWN_ID_WORLD && !ignored_id(out, sid))
+                    if (sid != SH_SCRIPT_SPAWN_ID_NONE && sid != SH_SCRIPT_SPAWN_ID_WORLD && !ignored_id(out, sid)) {
+                        if (out->nignore == OVERLAP_IGNORE_MAX)
+                            sh_script_refuse(L, "\"%s\" takes up to %d ignored entities", call, OVERLAP_IGNORE_MAX);
                         out->ignore[out->nignore++] = sid;
+                    }
                 }
             }
         } else {
@@ -507,7 +489,7 @@ static void cross(const double a[3], const double b[3], double out[3])
 static int push_trace(lua_State *L, const sh_script_engine *e, const sh_script_trace *hit)
 {
     lua_createtable(L, 0, 4);
-    sh_script_api_push_vec(L, hit->end);    lua_setfield(L, -2, "position");
+    sh_script_api_push_vec(L, hit->end); lua_pushvalue(L,-1); lua_setfield(L,-3,"pos"); lua_setfield(L,-2,"position");
     sh_script_api_push_vec(L, hit->normal); lua_setfield(L, -2, "normal");
     lua_pushnumber(L, hit->fraction);       lua_setfield(L, -2, "fraction");
     if (hit->fraction < 1 && hit->hit_spawn_id != SH_SCRIPT_SPAWN_ID_NONE &&
@@ -529,77 +511,237 @@ static int l_sweep_body(lua_State *L)
     return push_trace(L, e, &hit);
 }
 
-static int l_trace(lua_State *L)
+static int l_mask(lua_State *L)
 {
-    const sh_script_engine *e = sh_script_api_engine();
-    float from[3], to[3];
-    double radius = 0;
-    uint32_t ignore = SH_SCRIPT_SPAWN_ID_NONE;
-    sh_script_trace best, t;
-    int have_from, have_to, rays, k, have = 0, as_demon = 0;
-    double dir[3], u[3], v[3], len, up[3] = { 0, 0, 1 }, side[3] = { 1, 0, 0 };
-    have_from = sh_script_api_check_point(L, 1, "trace", "where the line starts", from);
-    have_to = sh_script_api_check_point(L, 2, "trace", "where the line ends", to);
-    if (sh_script_api_opt_number(L, 3, "trace", "the radius", &radius) && !(radius >= 0))
-        sh_script_refuse(L, "\"trace\" needs a radius of 0 or more, got %g", radius);
-    if (!lua_isnoneornil(L, 4)) {
-        void *ent = sh_script_api_entity(L, 4, "trace", NULL);
-        if (ent && e && e->spawn_id) ignore = e->spawn_id(ent);
-    } else if (luaL_testudata(L, 1, "entity")) {
-        void *ent = sh_script_api_entity(L, 1, "trace", NULL);   /* a line from an entity does not hit it */
-        if (ent && e && e->spawn_id) ignore = e->spawn_id(ent);
-    }
-    if (!lua_isnoneornil(L, 5)) {
-        const char *as = lua_type(L, 5) == LUA_TSTRING ? lua_tostring(L, 5) : NULL;
-        if (!as || strcmp(as, "demon"))
-            sh_script_refuse(L, "\"trace\" takes \"demon\" as its fifth value (a line stopped by what stops a demon), "
-                                "or nothing");
-        as_demon = 1;
-    }
-    if (!have_from || !have_to || !e || !e->trace) { lua_pushnil(L); return 1; }
-    dir[0] = (double)to[0] - from[0]; dir[1] = (double)to[1] - from[1]; dir[2] = (double)to[2] - from[2];
-    len = sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-    rays = radius > 0 && len > 1e-6 ? 1 + TRACE_RIM : 1;
-    if (rays > 1) {
-        for (k = 0; k < 3; k++) dir[k] /= len;
-        cross(dir, fabs(dir[2]) < 0.9 ? up : side, u);
-        len = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-        for (k = 0; k < 3; k++) u[k] /= len;
-        cross(dir, u, v);
-    }
-    memset(&best, 0, sizeof best);
-    best.fraction = 1.0f;
-    for (k = 0; k < rays; k++) {
-        float a[3], b[3];
-        int j;
-        double off[3] = { 0, 0, 0 };
-        if (k > 0) {
-            double ang = (k - 1) * (2.0 * PI / TRACE_RIM);
-            for (j = 0; j < 3; j++) off[j] = radius * (cos(ang) * u[j] + sin(ang) * v[j]);
-        }
-        for (j = 0; j < 3; j++) { a[j] = (float)(from[j] + off[j]); b[j] = (float)(to[j] + off[j]); }
-        if (!(as_demon && e->trace_as_demon ? e->trace_as_demon(a, b, ignore, &t) : e->trace(a, b, ignore, &t))) continue;
-        have = 1;
-        if (t.fraction < best.fraction) {
-            best = t;
-            for (j = 0; j < 3; j++) best.end[j] = from[j] + (to[j] - from[j]) * t.fraction;   /* on the line itself */
-        }
-    }
-    if (!have || !(best.fraction < 1.0f)) { lua_pushnil(L); return 1; }
-    return push_trace(L, e, &best);
+    lua_pushinteger(L, ph_mask(L,1,"mask"));
+    return 1;
 }
 
-/* ground_below(pos) -> the point on the ground under pos, or nil */
-static int l_nav_ground(lua_State *L)
+uint32_t ph_mask(lua_State *L, int index, const char *call)
+{
+    if (lua_type(L,index) == LUA_TSTRING) {
+        const char *s = sh_script_api_check_text(L,index,call,"a mask name",SH_SCRIPT_TEXT_ANY);
+        size_t i;
+        for (i=0; i<sizeof ph_masks / sizeof *ph_masks; ++i)
+            if (!strcmp(ph_masks[i].name,s)) return ph_masks[i].value;
+        sh_script_refuse(L,"\"%s\" has no mask named \"%s\", use a MASK_ or CONTENTS_ name",call,s);
+    } else if (lua_isinteger(L,index)) {
+        lua_Integer v = lua_tointeger(L,index);
+        if (v >= INT32_MIN && v <= UINT32_MAX) return (uint32_t)v;
+    }
+    sh_script_refuse(L,"\"%s\" needs a 32-bit mask or mask name",call);
+    return 0;
+}
+
+void ph_options(lua_State *L, int index, const char *call, const char *allowed)
+{
+    if (lua_gettop(L)>index) sh_script_refuse(L,"\"%s\" takes one final options table",call);
+    if (lua_isnoneornil(L,index)) return;
+    if (!lua_istable(L,index)) sh_script_refuse(L,"\"%s\" needs options as a table",call);
+    lua_pushnil(L);
+    while (lua_next(L,index)) {
+        const char *key = sh_script_api_check_text(L,-2,call,"an option name",SH_SCRIPT_TEXT_ANY);
+        const char *p = allowed;
+        size_t n = strlen(key);
+        while (*p) {
+            size_t size = strcspn(p," ");
+            if (size == n && !memcmp(p,key,n)) break;
+            p += size + (p[size] != 0);
+        }
+        if (!*p) sh_script_refuse(L,"\"%s\" has no option \"%s\", use %s",call,key,allowed);
+        lua_pop(L,1);
+    }
+}
+
+static double opt_number(lua_State *L,int index,const char *call,const char *key,double def)
+{
+    if (lua_isnoneornil(L,index)) return def;
+    lua_getfield(L,index,key);
+    if (!lua_isnil(L,-1)) def = sh_script_api_check_number(L,-1,call,key);
+    lua_pop(L,1);
+    return def;
+}
+
+int ph_ignored(const ph_query *q, uint32_t sid)
+{
+    int i;
+    for (i=0; i<q->count; i++) if (q->ignore[i] == sid) return 1;
+    return 0;
+}
+
+void ph_query_options(lua_State *L, int idx, const char *call, ph_query *q)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    float pos[3], at[3];
-    if (!sh_script_api_check_point(L, 1, "ground_below", "the position to look under", pos) || !e || !e->ground ||
-        !e->ground(pos, at)) {
-        lua_pushnil(L);
+    uint32_t *ids;
+    int i, n=0, list=0;
+    q->axis[0] = q->axis[4] = q->axis[8] = 1;
+    if (!lua_isnoneornil(L,idx)) {
+        lua_getfield(L,idx,"mask");
+        if (!lua_isnil(L,-1)) q->mask = ph_mask(L,-1,call);
+        lua_pop(L,1);
+        lua_getfield(L,idx,"ignore");
+    } else lua_pushnil(L);
+    if (lua_isnil(L,-1) && luaL_testudata(L,1,"entity")) { lua_pop(L,1); lua_pushvalue(L,1); }
+    if (!lua_isnil(L,-1)) {
+        list = lua_istable(L,-1);
+        if (list && lua_rawlen(L,-1)>INT_MAX) sh_script_refuse(L,"\"%s\" has too many ignored entities",call);
+        n = list ? (int)lua_rawlen(L,-1) : 1;
+    }
+    /* Keep the buffer rooted until the last native query returns. */
+    ids = lua_newuserdatauv(L,sizeof *ids*(size_t)n,0);
+    q->ignore = ids;
+    for (i=0; i<n; i++) {
+        void *ent;
+        if (list) lua_rawgeti(L,-2,i+1);
+        ent = sh_script_api_entity(L,list ? -1 : -2,call,NULL);
+        if (list) lua_pop(L,1);
+        if (ent && e && e->spawn_id) ids[q->count++] = e->spawn_id(ent);
+    }
+    lua_remove(L,-2);
+}
+
+void ph_push_contact(lua_State *L, const ph_contact *c)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *ent = NULL;
+    if (e && e->resolve && c->spawn_id != SH_SCRIPT_SPAWN_ID_NONE && c->spawn_id != SH_SCRIPT_SPAWN_ID_WORLD)
+        ent = e->resolve(c->spawn_id);
+    sh_script_api_push_vec(L,c->point); lua_setfield(L,-2,"point");
+    sh_script_api_push_vec(L,c->normal); lua_setfield(L,-2,"normal");
+    lua_pushnumber(L,c->distance); lua_setfield(L,-2,"distance");
+    lua_pushnumber(L,c->separation); lua_setfield(L,-2,"separation");
+    lua_pushinteger(L,c->type); lua_setfield(L,-2,"type");
+    lua_pushinteger(L,c->contents); lua_setfield(L,-2,"content_flags");
+    lua_pushinteger(L,c->surface_flags); lua_setfield(L,-2,"surface_flags");
+    lua_pushinteger(L,c->surface_type); lua_setfield(L,-2,"surface_type");
+    lua_pushinteger(L,c->feature); lua_setfield(L,-2,"model_feature");
+    lua_pushinteger(L,c->trace_feature); lua_setfield(L,-2,"trace_feature");
+    lua_pushinteger(L,c->physics_id); lua_setfield(L,-2,"physics_id");
+    lua_pushinteger(L,c->body); lua_setfield(L,-2,"body");
+    if (c->body < 0) { lua_pushinteger(L,-1LL-c->body); lua_setfield(L,-2,"joint"); }
+    lua_pushinteger(L,c->self); lua_setfield(L,-2,"self_id");
+    lua_pushinteger(L,c->flags); lua_setfield(L,-2,"flags");
+    lua_createtable(L,3,0);
+    for (int i=0;i<3;i++) { lua_pushnumber(L,c->color[i]/255.0); lua_rawseti(L,-2,i+1); }
+    lua_setfield(L,-2,"surface_color");
+    if (ent) { sh_script_api_push_engine_entity(L,ent); lua_setfield(L,-2,"entity"); }
+    if (ph_host && ph_host->feature) ph_host->feature(L,c,ent);
+}
+
+int ph_push_trace(lua_State *L, const ph_trace *hit)
+{
+    if (!(hit->fraction < 1)) { lua_pushnil(L); return 1; }
+    lua_createtable(L,0,19);
+    sh_script_api_push_vec(L,hit->end);
+    lua_pushvalue(L,-1); lua_setfield(L,-3,"position"); lua_setfield(L,-2,"pos");
+    lua_pushnumber(L,hit->fraction); lua_setfield(L,-2,"fraction");
+    ph_push_contact(L,&hit->contact);
+    return 1;
+}
+
+static int query_ray(const ph_query *q, ph_trace *hit)
+{
+    if (ph_host && ph_host->trace) return ph_host->trace(q,hit);
+#ifdef SH_SCRIPT_PURE
+    /* Existing SDK suites inject the common point-trace adapter. */
+    {
+        const sh_script_engine *e=sh_script_api_engine();
+        sh_script_trace t = {0};
+        uint32_t ignore=q->count?q->ignore[0]:SH_SCRIPT_SPAWN_ID_NONE;
+        if (!e || !e->trace || q->box || q->count>1) return 0;
+        if (!(q->mask==0x123095 && e->trace_as_demon ? e->trace_as_demon(q->start,q->end,ignore,&t)
+                                                      : e->trace(q->start,q->end,ignore,&t))) return 0;
+        memcpy(hit->end,t.end,12);
+        memcpy(hit->contact.point,t.end,12);
+        memcpy(hit->contact.normal,t.normal,12);
+        hit->fraction=t.fraction;
+        hit->contact.spawn_id=t.hit_spawn_id;
         return 1;
     }
-    sh_script_api_push_vec(L, at);
+#else
+    return 0;
+#endif
+}
+
+static int l_trace(lua_State *L)
+{
+    ph_query q = {0};
+    ph_trace best = {0};
+    float from[3],to[3];
+    double radius, samples, dir[3], u[3], v[3], len, up[3]={0,0,1}, side[3]={1,0,0};
+    int rays=1,i,k;
+    int have = sh_script_api_check_point(L,1,"trace","the start",from);
+    have &= sh_script_api_check_point(L,2,"trace","the end",to);
+    ph_options(L,3,"trace","ignore mask mins maxs radius samples");
+    radius = opt_number(L,3,"trace","radius",0);
+    samples = opt_number(L,3,"trace","samples",TRACE_RIM);
+    if (radius<0) return sh_script_refuse(L,"\"trace\" needs a radius of 0 or more, got %g",radius);
+    if (samples<1 || samples>1024 || samples!=floor(samples))
+        return sh_script_refuse(L,"\"trace\" needs 1 to 1024 whole rim samples");
+    if (lua_istable(L,3)) {
+        lua_getfield(L,3,"mins"); lua_getfield(L,3,"maxs");
+        if (!lua_isnil(L,-2) || !lua_isnil(L,-1)) {
+            sh_script_api_check_vec(L,-2,"trace","mins",q.bounds);
+            sh_script_api_check_vec(L,-1,"trace","maxs",q.bounds+3);
+            if (radius || !bounds_valid(q.bounds,q.bounds+3))
+                return sh_script_refuse(L,"\"trace\" needs ordered box bounds without a radius");
+            q.box=1;
+        }
+        lua_pop(L,2);
+    }
+    if (!have) { lua_pushnil(L); return 1; }
+    q.mask=0x103085;
+    ph_query_options(L,3,"trace",&q);
+    for (i=0;i<3;i++) dir[i]=(double)to[i]-from[i];
+    len=hypot(hypot(dir[0],dir[1]),dir[2]);
+    if (radius>0 && len>1e-6) {
+        rays+=(int)samples;
+        for (i=0;i<3;i++) dir[i]/=len;
+        cross(dir,fabs(dir[2])<0.9?up:side,u);
+        len=hypot(hypot(u[0],u[1]),u[2]);
+        for (i=0;i<3;i++) u[i]/=len;
+        cross(dir,u,v);
+    }
+    best.fraction=1;
+    for (k=0;k<rays;k++) {
+        ph_trace t={0};
+        double angle=(k-1)*2*PI/samples;
+        for (i=0;i<3;i++) {
+            double off=k ? radius*(cos(angle)*u[i]+sin(angle)*v[i]) : 0;
+            q.start[i]=(float)(from[i]+off); q.end[i]=(float)(to[i]+off);
+        }
+        if (query_ray(&q,&t) && t.fraction<best.fraction) {
+            best=t;
+            for (i=0;i<3;i++) best.end[i]=from[i]+(to[i]-from[i])*t.fraction;
+        }
+    }
+    return ph_push_trace(L,&best);
+}
+
+static int l_nav_ground(lua_State *L)
+{
+    const sh_script_engine *e=sh_script_api_engine();
+    ph_query q={0};
+    ph_trace hit={0};
+    double raise, depth, up;
+    int have=sh_script_api_check_point(L,1,"ground_below","the position to look under",q.start);
+    ph_options(L,2,"ground_below","raise depth min_up mask ignore");
+    if (!have) { lua_pushnil(L); return 1; }
+    if (lua_isnoneornil(L,2) && e && e->ground) {
+        if (e->ground(q.start,q.end)) sh_script_api_push_vec(L,q.end); else lua_pushnil(L);
+        return 1;
+    }
+    raise=opt_number(L,2,"ground_below","raise",16);
+    depth=opt_number(L,2,"ground_below","depth",4096);
+    up=opt_number(L,2,"ground_below","min_up",0.7);
+    if (depth<=0 || up < -1 || up>1) return sh_script_refuse(L,"\"ground_below\" needs positive depth and min_up from -1 to 1");
+    q.mask=0x103085;
+    ph_query_options(L,2,"ground_below",&q);
+    q.start[2]+=(float)raise;
+    memcpy(q.end,q.start,12);
+    q.end[2]-=(float)depth;
+    if (query_ray(&q,&hit) && hit.fraction<1 && hit.contact.normal[2]>=up) sh_script_api_push_vec(L,hit.end);
+    else lua_pushnil(L);
     return 1;
 }
 
@@ -758,4 +900,9 @@ void sh_script_api_world_register(void)
     sh_script_api_add_rows(k_api_physics_world, K_API_PHYSICS_WORLD_COUNT);
     sh_script_api_add_rows(k_api_game_rules, K_API_GAME_RULES_COUNT);
     sh_script_api_add_closer(sh_script_time_reset);
+#ifndef SH_SCRIPT_PURE
+    ph_register_math();
+    ph_register_clip();
+    ph_register_body();
+#endif
 }

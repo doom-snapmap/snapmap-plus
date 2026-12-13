@@ -17,21 +17,126 @@ Attaching one entity to another, reading the attachments, and the render look of
 | `e:parent()` | `entity\|nil` | server | none | Returns the entity this one is attached to. |
 | `e:children()` | `entity[]` | server | none | Returns the entities attached to this one. |
 
+## physics/body
+
+Simulation bodies, contacts, articulated constraints and physics callbacks.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:body_count()` | `integer\|nil` | server | none | Counts addressable bodies of the active physics object. |
+| `e:physics_body([index])` | `physics_body\|nil` | server | none | Opens the body at a zero-based index, default zero. |
+| `body:body_index()` | `integer\|nil` | server | none | Returns the zero-based body index. |
+| `body:owner()` | `entity\|nil` | server | none | Returns the entity owning this body. |
+| `body:body_name()` | `string\|nil` | server | none | Returns the articulated body name when available. |
+| `e:mass()` | `number\|nil` | server | none | Reads total mass in kilograms, summed across articulated bodies. |
+| `body:mass()` | `number\|nil` | server | none | Reads the mass of this body in kilograms. |
+| `e:set_mass(mass)` | `boolean` | server | entity | Sets total mass in kilograms, preserving articulated mass ratios until map end. |
+| `body:set_mass(mass)` | `boolean` | server | entity | Sets positive mass in kilograms and restores it at map end. |
+| `body:position()` | `vec3\|nil` | server | none | Reads the world position. |
+| `body:set_position(value)` | `boolean` | server | entity | Sets the world position. |
+| `body:velocity()` | `vec3\|nil` | server | none | Reads the linear velocity in units per second. |
+| `body:set_velocity(value)` | `boolean` | server | entity | Sets the linear velocity in units per second. |
+| `body:angular_velocity()` | `vec3\|nil` | server | none | Reads the angular velocity in radians per second. |
+| `body:set_angular_velocity(value)` | `boolean` | server | entity | Sets the angular velocity in radians per second. |
+| `e:angles()` | `angles\|nil` | server | none | Reads the orientation in degrees. |
+| `body:angles()` | `angles\|nil` | server | none | Reads the orientation in degrees. |
+| `e:set_angles(value)` | `boolean` | server | entity | Sets the orientation in degrees. |
+| `body:set_angles(value)` | `boolean` | server | entity | Sets the orientation in degrees. |
+| `e:rotate(pivot, axis, degrees)` | `boolean` | server | entity | Rotates about a world pivot and nonzero axis by an angle in degrees. |
+| `body:rotate(pivot, axis, degrees)` | `boolean` | server | entity | Rotates about a world pivot and nonzero axis by an angle in degrees. |
+| `e:impact_info(point)` | `table\|nil` | server | none | Returns inverse_mass, inverse_inertia, relative position and velocity at a world point. |
+| `body:impact_info(point)` | `table\|nil` | server | none | Returns inverse_mass, inverse_inertia, relative position and velocity at a world point. |
+| `e:apply_impulse(impulse [, point])` | `boolean` | server | entity | Applies an instantaneous impulse at a world point. |
+| `body:apply_impulse(impulse [, point])` | `boolean` | server | entity | Applies an instantaneous impulse at a world point. |
+| `e:add_force(force [, point])` | `boolean` | server | entity | Applies a force for one simulation step at a world point. |
+| `body:add_force(force [, point])` | `boolean` | server | entity | Applies a force for one simulation step at a world point. |
+| `e:wake_physics()` | `boolean` | server | entity | Wakes the physics simulation. |
+| `body:wake_physics()` | `boolean` | server | entity | Wakes the physics simulation. |
+| `e:sleep_physics()` | `boolean` | server | entity | Puts the simulation to rest. |
+| `body:sleep_physics()` | `boolean` | server | entity | Puts the simulation to rest. |
+| `e:is_pushable([excluded_flags])` | `boolean\|nil` | server | none | Checks whether the body can be pushed with the supplied exclusion bits. |
+| `e:sweep(displacement [, against])` | `table\|nil` | server | none | Tests a displacement against the world or just one other clip model. |
+| `e:sweep_rotation(pivot, axis, degrees [, against])` | `table\|nil` | server | none | Tests a rotation against the world or just one other clip model. |
+| `e:touching_contents([mask [, against]])` | `integer\|nil` | server | none | Reads overlapping contents against the world or one other clip model. |
+| `e:contacts()` | `table[]\|nil` | server | none | Lists the current contacts and their surface and feature data. |
+| `e:resting_entities()` | `entity[]\|nil` | server | none | Lists live entities resting against this entity. |
+| `e:wake_resting()` | `boolean` | server | entity | Wakes the entities resting against this entity. |
+| `physics.is_on_ground(entity [, other [, clip]])` | `boolean\|nil` | server | none | Tests for ground contact, optionally restricted to an entity and its clip index. |
+| `mv:blocked_by()` | `entity\|nil` | server | none | Returns the entity blocking this mover or nil. |
+| `e:is_solid()` | `boolean\|nil` | server | none | Reads collision for the whole object. |
+| `e:set_solid(enabled)` | `boolean` | server | entity | Sets collision for the whole object until map end. |
+| `e:friction()` | `number\|nil, number\|nil, number\|nil` | server | none | Reads linear, angular and contact friction from zero to one. |
+| `e:set_friction(linear, angular, contact)` | `boolean` | server | entity | Sets linear, angular and contact friction from zero to one until map end. |
+| `e:bounce()` | `number\|nil` | server | none | Reads bounciness from zero to one. |
+| `e:set_bounce(factor)` | `boolean` | server | entity | Sets bounciness from zero to one until map end. |
+| `e:inertia_scale()` | `vec3\|nil` | server | none | Reads positive inertia scales for the three axes. |
+| `e:set_inertia_scale(scale)` | `boolean` | server | entity | Sets positive inertia scales for the three axes until map end. |
+| `e:no_impact()` | `boolean\|nil` | server | none | Reads suppression of impacts. |
+| `e:set_no_impact(enabled)` | `boolean` | server | entity | Sets suppression of impacts until map end. |
+| `e:drop_to_floor([enabled])` | `boolean` | server | entity | Requests or cancels a drop to the floor on the next rigid body evaluation. |
+| `e:is_outside_world()` | `boolean\|nil` | server | none | Checks whether the physics bounds are outside the world. |
+| `e:collision_model()` | `table\|nil` | server | none | Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces. |
+| `body:collision_model()` | `table\|nil` | server | none | Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces. |
+| `e:joint_bodies(name)` | `physics_body\|nil, physics_body\|nil, vec3\|nil` | server | none | Reads both endpoints and the center of a named articulated constraint. |
+| `e:set_joint_bodies(name, first [, second])` | `boolean` | server | entity | Connects a named constraint to two distinct bodies of this entity or to the world until map end. |
+| `body:is_on_ground([other [, clip]])` | `boolean\|nil` | server | none | Tests for ground contact, optionally restricted to an entity and its clip index. |
+| `body:friction()` | `number\|nil, number\|nil, number\|nil` | server | none | Reads linear, angular and contact friction from zero to one. |
+| `body:set_friction(linear, angular, contact)` | `boolean` | server | entity | Sets linear, angular and contact friction from zero to one until map end. |
+| `body:bounce()` | `number\|nil` | server | none | Reads bounciness from zero to one. |
+| `body:set_bounce(factor)` | `boolean` | server | entity | Sets bounciness from zero to one until map end. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.physics_update(key, fn(entity, step, end_time, changed) [, opts])` |  | notify | server | Reports the owner, step and end time in seconds and change flag after a physics evaluation. |
+| `on.collide(key, fn(entity, physics_id, hit, velocity) [, opts])` |  | notify | server | Reports an entity collision, its physics id, hit and incoming velocity before the engine responds. |
+
+## physics/clip
+
+Clip model, material and visibility queries.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `physics.trace_box(from, to, mins, maxs [, opts])` | `table\|nil` | server | none | Sweeps a box with local bounds and optional initial angles. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `angles` (angles) Initial box orientation in degrees. |
+| `physics.sweep_rotation(start, pivot, axis, degrees [, opts])` | `table\|nil` | server | none | Sweeps a point or box about a world pivot by an angle in degrees. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `mins` (vec3) Local low corner, paired with maxs; `maxs` (vec3) Local high corner, paired with mins; `angles` (angles) Initial box orientation in degrees. |
+| `physics.point_contents(point [, opts])` | `integer\|nil` | server | none | Returns the contents bits at the supplied world point. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity. |
+| `physics.box_contents(mins, maxs [, opts])` | `integer\|nil` | server | none | Returns the contents bits at the supplied world bounds. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity. |
+| `physics.in_pvs(point)` | `boolean\|nil` | server | none | Tests whether the point lies in the current player visibility set. |
+| `physics.material_surface(material_name)` | `table\|nil` | server | none | Reads content_flags, surface_flags and surface_type from a loaded material parameter block. |
+| `physics.world(path)` | `any` | server | none | Reads a reflected clip or pvs field of the active world by dotted path. |
+
+## physics/math
+
+Vectors, orientations and coordinate conversions.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `physics.vec3(x, y, z)` | `vec3` | shared | none | Builds a vector with arithmetic, length, normalized, dot, cross and distance methods. |
+| `physics.angle_vectors(angles)` | `vec3, vec3, vec3` | shared | none | Returns forward, right and up for pitch, yaw and roll in degrees. |
+| `physics.to_angles(direction)` | `angles` | shared | none | Converts a nonzero direction to pitch and yaw in degrees with zero roll. |
+| `physics.slerp(from, to, fraction)` | `angles` | shared | none | Interpolates degree orientations along the shortest quaternion arc for a fraction from zero to one. |
+| `physics.box_contains(mins, maxs, point)` | `boolean` | shared | none | Tests a point against inclusive axis-aligned bounds. |
+| `physics.boxes_intersect(mins, maxs, other_mins, other_maxs)` | `boolean` | shared | none | Tests two axis-aligned boxes including touching faces. |
+| `e:to_world(point [, direction])` | `vec3\|nil` | server | none | Transforms a point to world space, skipping translation for a direction. |
+| `e:to_local(point [, direction])` | `vec3\|nil` | server | none | Transforms a point to local space, skipping translation for a direction. |
+
 ## physics/world
 
 Queries of the world around the script: nearby entities, line traces, the ground, the difficulty and development notes.
 
+`physics`: World collision, contents, visibility and vector math.
+
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `entities_near(center, radius)` | `entity[]` | server | none | Returns the entities within a radius of a point, nearest first. |
-| `overlap_box(center, half_extents [, options])` | `entity[]` | server | none | Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box. |
-| `overlap_sphere(center, radius [, options])` | `entity[]` | server | none | Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first. |
-| `sweep_capsule(start_pos, end_pos, radius [, options])` | `table[]` | server | none | Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order. |
-| `trace(from, to [, radius [, ignore [, as]]])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. |
+| `physics.entities_near(center, radius)` | `entity[]` | server | none | Returns the entities within a radius of a point, nearest first. |
+| `physics.overlap_box(center, half_extents [, opts])` | `entity[]` | server | none | Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box. Options: `content_mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name, default all; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `max_results` (integer) Result limit from 1 to 1024, default 256. |
+| `physics.overlap_sphere(center, radius [, opts])` | `entity[]` | server | none | Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first. Options: `content_mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name, default all; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `max_results` (integer) Result limit from 1 to 1024, default 256. |
+| `physics.sweep_capsule(start_pos, end_pos, radius [, opts])` | `table[]` | server | none | Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order. Options: `content_mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name, default all; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `max_results` (integer) Result limit from 1 to 1024, default 256. |
+| `physics.trace(from, to [, opts])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `radius` (number) Rim radius in game units for a thick line, exclusive with box bounds; `samples` (integer) Number of rim rays from 1 to 1024, default 8; `mins` (vec3) Local low corner, paired with maxs; `maxs` (vec3) Local high corner, paired with mins. |
 | `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
-| `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |
+| `physics.ground_below(position [, opts])` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. Options: `mask` (integer\|string) A 32-bit mask or a MASK_ or CONTENTS_ name; `ignore` (entity\|entity[]) One entity or an array to skip, defaulting to the start entity; `raise` (number) Distance above the start; `depth` (number) Downward distance in game units; `min_up` (number) Minimum upward normal component from -1 to 1. |
 | `time_scale([scale])` | `number\|boolean\|nil` | server | time | Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends. |
 | `start_slow_motion(scale [, options])` | `boolean` | server | time | Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends. |
 | `stop_slow_motion([immediate])` | `boolean` | server | time | Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0. |
-| `noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
-| `note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
+| `physics.noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
+| `physics.note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
+| `physics.mask(name)` | `integer` | shared | none | Resolves a name from enum("contentMask_t") or enum("contentsFlags_t"), MASK_ALL, MASK_DEMON or a 32-bit integer. |

@@ -55,6 +55,88 @@
       ],
       "rva_vk": "0x15DAEB0",
       "rva_gl": "0x15DBF60"
+    },
+    {
+      "name": "ClipTranslationModel",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 01 00 00 48 8D 6C 24 70",
+      "rva_vk": "0x1638870",
+      "rva_gl": "0x16396F0"
+    },
+    {
+      "name": "ClipRotation",
+      "pattern": [
+        "48 89 5C 24 18 48 89 74 24 20 41 56 48 83 EC 60 4D 8B F1 4D 8B D0 48 8B",
+        "F2 48 8B D9 4D 85 C0 0F 85 AF 01 00 00"
+      ],
+      "rva_vk": "0x16315C0",
+      "rva_gl": "0x1632440"
+    },
+    {
+      "name": "ClipContents",
+      "pattern": "48 89 5C 24 18 48 89 74 24 20 41 56 48 83 EC 50",
+      "rva_vk": "0x1629700",
+      "rva_gl": "0x162A7A0"
+    },
+    {
+      "name": "ClipContentsModel",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 90 01 00 00 48 8D 6C 24 60",
+        "48 89 9D 70 01 00 00 48 8B 05"
+      ],
+      "rva_vk": "0x1629B90",
+      "rva_gl": "0x162AC30"
+    },
+    {
+      "name": "InPlayerPVS",
+      "pattern": "48 85 D2 74 22 83 B9 D8 A1 29 00 07 77 19 45 8B C8",
+      "rva_vk": "0x3987E0",
+      "rva_gl": "0x3980F0"
+    },
+    {
+      "name": "PVSInCurrentPVS",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 41 8B D9 4D 8B D0",
+      "rva_vk": "0x1665200",
+      "rva_gl": "0x1665D80"
+    },
+    {
+      "name": "PhysicsSetupBox",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 83 B9 C0 05 00 00 01",
+      "rva_vk": "0x2CFA60",
+      "rva_gl": "0x2CF8C0"
+    },
+    {
+      "name": "PhysicsParmInteger",
+      "pattern": [
+        "48 83 EC 58 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 40 83 7A 6C 00 75",
+        "36 8B 42 68 4C 8B 4A 08 48 8D 54 24 30 4C 89 44 24 28 44 8B 41 08 89 44",
+        "24 20 E8 ?? ?? ?? ?? F3 0F 2C 44 24 30"
+      ],
+      "rva_vk": "0x15B8420",
+      "rva_gl": "0x15B92D0"
+    },
+    {
+      "name": "PhysicsContentsImmediate",
+      "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 81 EC C8 01 00 00",
+      "rva_vk": "0x1629900",
+      "rva_gl": "0x162A9A0"
+    },
+    {
+      "name": "PhysicsTranslate",
+      "pattern": "40 55 56 57 41 54 41 56 41 57 48 8D AC 24 38 FF FF FF",
+      "rva_vk": "0x1582990",
+      "rva_gl": "0x1583A20"
+    },
+    {
+      "name": "PhysicsContents",
+      "pattern": "40 55 53 41 56 41 57 48 8D 6C 24 98 48 81 EC 68 01 00 00",
+      "rva_vk": "0x157C830",
+      "rva_gl": "0x157D8C0"
+    },
+    {
+      "name": "PhysicsRotate",
+      "pattern": "40 55 56 57 41 55 41 56 48 8D AC 24 70 FF FF FF",
+      "rva_vk": "0x1580260",
+      "rva_gl": "0x15812F0"
     }
   ]
 }

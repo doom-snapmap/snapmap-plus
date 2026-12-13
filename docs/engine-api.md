@@ -61,10 +61,12 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `entity` | `e` | `idEntity` | Any entity of the map. Every other handle kind is an entity too and has all of its calls. |
 | `animated` | `animated` | `idAnimatedEntity` | An entity with an animation stack and a skeletal model. |
 | `ai` | `ai` | `idAI2` | A demon or any other AI actor. |
+| `mover` | `mv` | `idMover` | A moving platform, lift or other animated mover. |
 | `player` | `ply` | `idPlayer` | A player. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
+| `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
 | `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
 
 ### Realms
@@ -115,7 +117,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`entity`](api/entity.md) | `combat`, `entity` | 31 | 2 |
 | [`game`](api/game.md) | `rules` | 1 | 0 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
-| [`physics`](api/physics.md) | `bind`, `world` | 18 | 0 |
+| [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 95 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 31 | 4 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment` | 21 | 0 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |

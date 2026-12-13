@@ -1,0 +1,22 @@
+{
+  "kinds": [
+    {
+      "name": "mover",
+      "parent": "animated",
+      "label": "mover",
+      "lua": "Mover",
+      "var": "mv",
+      "doc": "A moving platform, lift or other animated mover.",
+      "class": "idMover"
+    },
+    {
+      "name": "physics_body",
+      "entity": false,
+      "label": "physics body",
+      "lua": "PhysicsBody",
+      "var": "body",
+      "doc": "A zero-based body of an entity, valid while the owner and index still exist.",
+      "class": "idPhysics"
+    }
+  ]
+}

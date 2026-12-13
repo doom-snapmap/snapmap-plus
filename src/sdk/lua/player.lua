@@ -136,7 +136,7 @@ function M.third_person_camera(opts)
             y = pivot.y - fwd[2] * cfg.distance,
             z = pivot.z - fwd[3] * cfg.distance,
         }
-        local hit = trace(pivot, desired, 0, ply)
+        local hit = physics.trace(pivot, desired, { ignore = ply })
         local final_pos = desired
         if hit and hit.fraction and hit.fraction < 1.0 then
             local dist = math.max(0.25, cfg.distance * hit.fraction - cfg.wall_pad)
@@ -563,8 +563,8 @@ function M.lock_on(ply, opts)
     end
 
     local function gather_candidates(origin, fwd, right_vec, cone_cos)
-        if type(overlap_sphere) ~= "function" then return {} end
-        local raw = overlap_sphere(origin, max_range, { ignore = ply }) or {}
+        if type(physics.overlap_sphere) ~= "function" then return {} end
+        local raw = physics.overlap_sphere(origin, max_range, { ignore = ply }) or {}
         local out = {}
         local ox, oy, oz = vx(origin), vy(origin), vz(origin)
         for i = 1, #raw do
@@ -578,8 +578,8 @@ function M.lock_on(ply, opts)
                     local dot = nx * fwd[1] + ny * fwd[2] + nz * fwd[3]
                     if dot >= cone_cos - 1e-6 then
                         local blocked = false
-                        if want_los and type(trace) == "function" then
-                            local tr = trace(origin, { x = p.x, y = p.y, z = p.z + target_z }, 0, ply)
+                        if want_los and type(physics.trace) == "function" then
+                            local tr = physics.trace(origin, { x = p.x, y = p.y, z = p.z + target_z }, { ignore = ply })
                             if tr and tr.entity ~= ent and tr.fraction and tr.fraction < 0.98 then
                                 blocked = true
                             end
@@ -694,8 +694,8 @@ function M.lock_on(ply, opts)
             z = pivot.z - fwd[3] * distance,
         }
         local final_pos = desired
-        if type(trace) == "function" then
-            local hit = trace(pivot, desired, 0, ply)
+        if type(physics.trace) == "function" then
+            local hit = physics.trace(pivot, desired, { ignore = ply })
             if hit and hit.fraction and hit.fraction < 1.0 then
                 local d = math.max(0.25, distance * hit.fraction - wall_pad)
                 final_pos = {

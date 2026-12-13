@@ -158,7 +158,7 @@ function M.cone_hits(origin, forward, range, half_angle_deg, opts)
         ignore       = opts.ignore,
         max_results  = opts.max_results,
     }
-    local candidates = overlap_sphere(orig, range, query_opts)
+    local candidates = physics.overlap_sphere(orig, range, query_opts)
     local out = {}
     for i = 1, #candidates do
         local ent = candidates[i]
@@ -175,7 +175,7 @@ function M.cone_hits(origin, forward, range, half_angle_deg, opts)
             if dot >= cos_min - 1e-6 then
                 local blocked = false
                 if opts.los then
-                    local tr = trace(orig, pos, 0, opts.los_ignore or (type(opts.ignore) ~= "table" and opts.ignore or nil))
+                    local tr = physics.trace(orig, pos, { ignore = opts.los_ignore or opts.ignore })
                     if tr and tr.entity ~= ent and tr.fraction and tr.fraction < 0.98 then
                         blocked = true
                     end
@@ -219,7 +219,7 @@ function M.swing(attacker, opts)
 
     local raw_hits
     if opts.start_pos and opts.end_pos then
-        raw_hits = sweep_capsule(opts.start_pos, opts.end_pos, radius, query_opts)
+        raw_hits = physics.sweep_capsule(opts.start_pos, opts.end_pos, radius, query_opts)
     elseif opts.half_angle ~= nil then
         local base = opts.origin or (attacker and attacker:position())
         if not base then return {} end
@@ -246,7 +246,7 @@ function M.swing(attacker, opts)
             y = oy + fwd.y * range,
             z = oz + fwd.z * range,
         }
-        raw_hits = sweep_capsule(start_pos, end_pos, radius, query_opts)
+        raw_hits = physics.sweep_capsule(start_pos, end_pos, radius, query_opts)
     end
 
     local hit_set = opts.hit_set

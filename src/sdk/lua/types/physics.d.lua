@@ -44,59 +44,580 @@ function Entity:parent() end
 ---@return Entity[] # at most 64 entities
 function Entity:children() end
 
+---Counts addressable bodies of the active physics object.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function Entity:body_count() end
+
+---Opens the body at a zero-based index, default zero.
+---Realm: server. Leaves behind: none.
+---@param index? integer
+---@return PhysicsBody|nil
+function Entity:physics_body(index) end
+
+---Reads total mass in kilograms, summed across articulated bodies.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Entity:mass() end
+
+---Sets total mass in kilograms, preserving articulated mass ratios until map end.
+---Realm: server. Leaves behind: entity.
+---@param mass number
+---@return boolean
+function Entity:set_mass(mass) end
+
+---Reads the orientation in degrees.
+---Realm: server. Leaves behind: none.
+---@return Angles|nil
+function Entity:angles() end
+
+---Sets the orientation in degrees.
+---Realm: server. Leaves behind: entity.
+---@param value Angles
+---@return boolean
+function Entity:set_angles(value) end
+
+---Rotates about a world pivot and nonzero axis by an angle in degrees.
+---Realm: server. Leaves behind: entity.
+---@param pivot Vec3
+---@param axis Vec3
+---@param degrees number
+---@return boolean
+function Entity:rotate(pivot, axis, degrees) end
+
+---Returns inverse_mass, inverse_inertia, relative position and velocity at a world point.
+---Realm: server. Leaves behind: none.
+---@param point Vec3
+---@return table|nil
+function Entity:impact_info(point) end
+
+---Applies an instantaneous impulse at a world point.
+---Realm: server. Leaves behind: entity.
+---@param impulse Vec3
+---@param point? Vec3 World point of application, defaulting to the body origin.
+---@return boolean
+function Entity:apply_impulse(impulse, point) end
+
+---Applies a force for one simulation step at a world point.
+---Realm: server. Leaves behind: entity.
+---@param force Vec3
+---@param point? Vec3 World point of application, defaulting to the body origin.
+---@return boolean
+function Entity:add_force(force, point) end
+
+---Wakes the physics simulation.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function Entity:wake_physics() end
+
+---Puts the simulation to rest.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function Entity:sleep_physics() end
+
+---Checks whether the body can be pushed with the supplied exclusion bits.
+---Realm: server. Leaves behind: none.
+---@param excluded_flags? integer
+---@return boolean|nil
+function Entity:is_pushable(excluded_flags) end
+
+---Tests a displacement against the world or just one other clip model.
+---Realm: server. Leaves behind: none.
+---@param displacement Vec3
+---@param against? Entity|PhysicsBody
+---@return table|nil # The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss.
+function Entity:sweep(displacement, against) end
+
+---Tests a rotation against the world or just one other clip model.
+---Realm: server. Leaves behind: none.
+---@param pivot Vec3
+---@param axis Vec3
+---@param degrees number
+---@param against? Entity|PhysicsBody
+---@return table|nil # The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss.
+function Entity:sweep_rotation(pivot, axis, degrees, against) end
+
+---Reads overlapping contents against the world or one other clip model.
+---Realm: server. Leaves behind: none.
+---@param mask? integer|string
+---@param against? Entity|PhysicsBody
+---@return integer|nil
+function Entity:touching_contents(mask, against) end
+
+---Lists the current contacts and their surface and feature data.
+---Realm: server. Leaves behind: none.
+---@return table[]|nil # Points, normals, entities, body and joint ids, surface_type, surface_flags, content_flags, material and model features when available.
+function Entity:contacts() end
+
+---Lists live entities resting against this entity.
+---Realm: server. Leaves behind: none.
+---@return Entity[]|nil
+function Entity:resting_entities() end
+
+---Wakes the entities resting against this entity.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function Entity:wake_resting() end
+
+---Reads collision for the whole object.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil
+function Entity:is_solid() end
+
+---Sets collision for the whole object until map end.
+---Realm: server. Leaves behind: entity.
+---@param enabled boolean
+---@return boolean
+function Entity:set_solid(enabled) end
+
+---Reads linear, angular and contact friction from zero to one.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+---@return number|nil
+---@return number|nil
+function Entity:friction() end
+
+---Sets linear, angular and contact friction from zero to one until map end.
+---Realm: server. Leaves behind: entity.
+---@param linear number
+---@param angular number
+---@param contact number
+---@return boolean
+function Entity:set_friction(linear, angular, contact) end
+
+---Reads bounciness from zero to one.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Entity:bounce() end
+
+---Sets bounciness from zero to one until map end.
+---Realm: server. Leaves behind: entity.
+---@param factor number
+---@return boolean
+function Entity:set_bounce(factor) end
+
+---Reads positive inertia scales for the three axes.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil
+function Entity:inertia_scale() end
+
+---Sets positive inertia scales for the three axes until map end.
+---Realm: server. Leaves behind: entity.
+---@param scale Vec3
+---@return boolean
+function Entity:set_inertia_scale(scale) end
+
+---Reads suppression of impacts.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil
+function Entity:no_impact() end
+
+---Sets suppression of impacts until map end.
+---Realm: server. Leaves behind: entity.
+---@param enabled boolean
+---@return boolean
+function Entity:set_no_impact(enabled) end
+
+---Requests or cancels a drop to the floor on the next rigid body evaluation.
+---Realm: server. Leaves behind: entity.
+---@param enabled? boolean
+---@return boolean
+function Entity:drop_to_floor(enabled) end
+
+---Checks whether the physics bounds are outside the world.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil
+function Entity:is_outside_world() end
+
+---Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces.
+---Realm: server. Leaves behind: none.
+---@return table|nil
+function Entity:collision_model() end
+
+---Reads both endpoints and the center of a named articulated constraint.
+---Realm: server. Leaves behind: none.
+---@param name string
+---@return PhysicsBody|nil
+---@return PhysicsBody|nil
+---@return Vec3|nil
+function Entity:joint_bodies(name) end
+
+---Connects a named constraint to two distinct bodies of this entity or to the world until map end.
+---Realm: server. Leaves behind: entity.
+---@param name string
+---@param first PhysicsBody
+---@param second? PhysicsBody
+---@return boolean
+function Entity:set_joint_bodies(name, first, second) end
+
+---Transforms a point to world space, skipping translation for a direction.
+---Realm: server. Leaves behind: none.
+---@param point Vec3
+---@param direction? boolean
+---@return Vec3|nil
+function Entity:to_world(point, direction) end
+
+---Transforms a point to local space, skipping translation for a direction.
+---Realm: server. Leaves behind: none.
+---@param point Vec3
+---@param direction? boolean
+---@return Vec3|nil
+function Entity:to_local(point, direction) end
+
 ---Sweeps a demon's body from where it stands to a point and returns what would stop it.
 ---Realm: server. Leaves behind: none.
 ---@param to Vec3|Entity Where the actor would finish.
 ---@return table|nil # The same { position, normal, fraction, entity } table as trace; nil when the path is clear or cannot be tested
 function Entity:sweep_body(to) end
 
+---A moving platform, lift or other animated mover.
+---@class Mover : Animated
+local Mover = {}
+
+---Returns the entity blocking this mover or nil.
+---Realm: server. Leaves behind: none.
+---@return Entity|nil
+function Mover:blocked_by() end
+
+---A zero-based body of an entity, valid while the owner and index still exist.
+---@class PhysicsBody : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local PhysicsBody = {}
+
+---Returns the zero-based body index.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function PhysicsBody:body_index() end
+
+---Returns the entity owning this body.
+---Realm: server. Leaves behind: none.
+---@return Entity|nil
+function PhysicsBody:owner() end
+
+---Returns the articulated body name when available.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function PhysicsBody:body_name() end
+
+---Reads the mass of this body in kilograms.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function PhysicsBody:mass() end
+
+---Sets positive mass in kilograms and restores it at map end.
+---Realm: server. Leaves behind: entity.
+---@param mass number
+---@return boolean
+function PhysicsBody:set_mass(mass) end
+
+---Reads the world position.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil
+function PhysicsBody:position() end
+
+---Sets the world position.
+---Realm: server. Leaves behind: entity.
+---@param value Vec3
+---@return boolean
+function PhysicsBody:set_position(value) end
+
+---Reads the linear velocity in units per second.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil
+function PhysicsBody:velocity() end
+
+---Sets the linear velocity in units per second.
+---Realm: server. Leaves behind: entity.
+---@param value Vec3
+---@return boolean
+function PhysicsBody:set_velocity(value) end
+
+---Reads the angular velocity in radians per second.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil
+function PhysicsBody:angular_velocity() end
+
+---Sets the angular velocity in radians per second.
+---Realm: server. Leaves behind: entity.
+---@param value Vec3
+---@return boolean
+function PhysicsBody:set_angular_velocity(value) end
+
+---Reads the orientation in degrees.
+---Realm: server. Leaves behind: none.
+---@return Angles|nil
+function PhysicsBody:angles() end
+
+---Sets the orientation in degrees.
+---Realm: server. Leaves behind: entity.
+---@param value Angles
+---@return boolean
+function PhysicsBody:set_angles(value) end
+
+---Rotates about a world pivot and nonzero axis by an angle in degrees.
+---Realm: server. Leaves behind: entity.
+---@param pivot Vec3
+---@param axis Vec3
+---@param degrees number
+---@return boolean
+function PhysicsBody:rotate(pivot, axis, degrees) end
+
+---Returns inverse_mass, inverse_inertia, relative position and velocity at a world point.
+---Realm: server. Leaves behind: none.
+---@param point Vec3
+---@return table|nil
+function PhysicsBody:impact_info(point) end
+
+---Applies an instantaneous impulse at a world point.
+---Realm: server. Leaves behind: entity.
+---@param impulse Vec3
+---@param point? Vec3 World point of application, defaulting to the body origin.
+---@return boolean
+function PhysicsBody:apply_impulse(impulse, point) end
+
+---Applies a force for one simulation step at a world point.
+---Realm: server. Leaves behind: entity.
+---@param force Vec3
+---@param point? Vec3 World point of application, defaulting to the body origin.
+---@return boolean
+function PhysicsBody:add_force(force, point) end
+
+---Wakes the physics simulation.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function PhysicsBody:wake_physics() end
+
+---Puts the simulation to rest.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function PhysicsBody:sleep_physics() end
+
+---Reads enabled, bounds, world_bounds, contents, trace model count and available model surfaces.
+---Realm: server. Leaves behind: none.
+---@return table|nil
+function PhysicsBody:collision_model() end
+
+---Tests for ground contact, optionally restricted to an entity and its clip index.
+---Realm: server. Leaves behind: none.
+---@param other? Entity
+---@param clip? integer
+---@return boolean|nil
+function PhysicsBody:is_on_ground(other, clip) end
+
+---Reads linear, angular and contact friction from zero to one.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+---@return number|nil
+---@return number|nil
+function PhysicsBody:friction() end
+
+---Sets linear, angular and contact friction from zero to one until map end.
+---Realm: server. Leaves behind: entity.
+---@param linear number
+---@param angular number
+---@param contact number
+---@return boolean
+function PhysicsBody:set_friction(linear, angular, contact) end
+
+---Reads bounciness from zero to one.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function PhysicsBody:bounce() end
+
+---Sets bounciness from zero to one until map end.
+---Realm: server. Leaves behind: entity.
+---@param factor number
+---@return boolean
+function PhysicsBody:set_bounce(factor) end
+
+---World collision, contents, visibility and vector math.
+---@class PhysicsApi
+physics = {}
+
+---Tests for ground contact, optionally restricted to an entity and its clip index.
+---Realm: server. Leaves behind: none.
+---@param entity Entity
+---@param other? Entity
+---@param clip? integer
+---@return boolean|nil
+function physics.is_on_ground(entity, other, clip) end
+
+---Sweeps a box with local bounds and optional initial angles.
+---Realm: server. Leaves behind: none.
+---@param from Vec3|Entity
+---@param to Vec3|Entity
+---@param mins Vec3
+---@param maxs Vec3
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[], angles?: Angles }
+---@return table|nil # The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss.
+function physics.trace_box(from, to, mins, maxs, opts) end
+
+---Sweeps a point or box about a world pivot by an angle in degrees.
+---Realm: server. Leaves behind: none.
+---@param start Vec3|Entity
+---@param pivot Vec3
+---@param axis Vec3
+---@param degrees number
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[], mins?: Vec3, maxs?: Vec3, angles?: Angles }
+---@return table|nil # The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss.
+function physics.sweep_rotation(start, pivot, axis, degrees, opts) end
+
+---Returns the contents bits at the supplied world point.
+---Realm: server. Leaves behind: none.
+---@param point Vec3|Entity
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[] }
+---@return integer|nil
+function physics.point_contents(point, opts) end
+
+---Returns the contents bits at the supplied world bounds.
+---Realm: server. Leaves behind: none.
+---@param mins Vec3
+---@param maxs Vec3
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[] }
+---@return integer|nil
+function physics.box_contents(mins, maxs, opts) end
+
+---Tests whether the point lies in the current player visibility set.
+---Realm: server. Leaves behind: none.
+---@param point Vec3|Entity
+---@return boolean|nil
+function physics.in_pvs(point) end
+
+---Reads content_flags, surface_flags and surface_type from a loaded material parameter block.
+---Realm: server. Leaves behind: none.
+---@param material_name string
+---@return table|nil
+function physics.material_surface(material_name) end
+
+---Reads a reflected clip or pvs field of the active world by dotted path.
+---Realm: server. Leaves behind: none.
+---@param path string
+---@return any
+function physics.world(path) end
+
+---Builds a vector with arithmetic, length, normalized, dot, cross and distance methods.
+---Realm: shared. Leaves behind: none.
+---@param x number
+---@param y number
+---@param z number
+---@return Vec3
+function physics.vec3(x, y, z) end
+
+---Returns forward, right and up for pitch, yaw and roll in degrees.
+---Realm: shared. Leaves behind: none.
+---@param angles Angles
+---@return Vec3
+---@return Vec3
+---@return Vec3
+function physics.angle_vectors(angles) end
+
+---Converts a nonzero direction to pitch and yaw in degrees with zero roll.
+---Realm: shared. Leaves behind: none.
+---@param direction Vec3
+---@return Angles
+function physics.to_angles(direction) end
+
+---Interpolates degree orientations along the shortest quaternion arc for a fraction from zero to one.
+---Realm: shared. Leaves behind: none.
+---@param from Angles
+---@param to Angles
+---@param fraction number
+---@return Angles
+function physics.slerp(from, to, fraction) end
+
+---Tests a point against inclusive axis-aligned bounds.
+---Realm: shared. Leaves behind: none.
+---@param mins Vec3
+---@param maxs Vec3
+---@param point Vec3
+---@return boolean
+function physics.box_contains(mins, maxs, point) end
+
+---Tests two axis-aligned boxes including touching faces.
+---Realm: shared. Leaves behind: none.
+---@param mins Vec3
+---@param maxs Vec3
+---@param other_mins Vec3
+---@param other_maxs Vec3
+---@return boolean
+function physics.boxes_intersect(mins, maxs, other_mins, other_maxs) end
+
 ---Returns the entities within a radius of a point, nearest first.
 ---Realm: server. Leaves behind: none.
 ---@param center Vec3|Entity A position or an entity.
 ---@param radius number Game units, 0 or more.
 ---@return Entity[] # every entity within the radius, nearest first
-function entities_near(center, radius) end
+function physics.entities_near(center, radius) end
 
 ---Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box.
 ---Realm: server. Leaves behind: none.
 ---@param center Vec3|Entity Center of the axis-aligned box.
 ---@param half_extents Vec3 Half-size along x, y and z in game units, each 0 or more.
----@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@param opts? { content_mask?: integer|string, ignore?: Entity|Entity[], max_results?: integer }
 ---@return Entity[] # distinct entities whose clip models touch the box
-function overlap_box(center, half_extents, options) end
+function physics.overlap_box(center, half_extents, opts) end
 
 ---Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first.
 ---Realm: server. Leaves behind: none.
 ---@param center Vec3|Entity Center of the sphere.
 ---@param radius number Game units, 0 or more.
----@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@param opts? { content_mask?: integer|string, ignore?: Entity|Entity[], max_results?: integer }
 ---@return Entity[] # distinct entities touching the sphere, sorted nearest first
-function overlap_sphere(center, radius, options) end
+function physics.overlap_sphere(center, radius, opts) end
 
 ---Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order.
 ---Realm: server. Leaves behind: none.
 ---@param start_pos Vec3|Entity Where the capsule sweep starts.
 ---@param end_pos Vec3|Entity Where the capsule sweep ends.
 ---@param radius number Capsule radius in game units, 0 or more.
----@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@param opts? { content_mask?: integer|string, ignore?: Entity|Entity[], max_results?: integer }
 ---@return table[] # array of { entity = entity, fraction = number (0 to 1 along the sweep), point = vec3, distance = number }, ordered by fraction
-function sweep_capsule(start_pos, end_pos, radius, options) end
+function physics.sweep_capsule(start_pos, end_pos, radius, opts) end
 
 ---Traces a line, or a thick line, through the world and returns what it first hits.
 ---Realm: server. Leaves behind: none.
 ---@param from Vec3|Entity Where the line starts.
 ---@param to Vec3|Entity Where the line ends.
----@param radius? number Makes the line thick by this many game units; 0 by default.
----@param ignore? Entity An entity the line passes through; when absent and from is an entity, that entity.
----@param as? string "demon" also stops the line at blocking volumes that block demons.
----@return table|nil # { position = vec3, normal = vec3, fraction = number (0 to 1 along the line), entity = the entity hit (absent for the world) }; nil when nothing is hit
-function trace(from, to, radius, ignore, as) end
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[], radius?: number, samples?: integer, mins?: Vec3, maxs?: Vec3 }
+---@return table|nil # The first hit with fraction, pos, position, point, normal, entity, body, joint, content_flags, surface_type, surface_flags, model_feature, trace_feature, local feature geometry and material when identifiable, or nil on a miss.
+function physics.trace(from, to, opts) end
 
 ---Returns the point on the ground below a position, found by tracing straight down.
 ---Realm: server. Leaves behind: none.
 ---@param position Vec3|Entity A position or an entity.
+---@param opts? { mask?: integer|string, ignore?: Entity|Entity[], raise?: number, depth?: number, min_up?: number }
 ---@return Vec3|nil # nil when there is no ground under it
-function ground_below(position) end
+function physics.ground_below(position, opts) end
+
+---Tells whether a development tool is listening for notes.
+---Realm: shared. Leaves behind: none.
+---@return boolean
+function physics.noting() end
+
+---Hands one line of text to the development tool listening for notes, and does nothing when none listens.
+---Realm: shared. Leaves behind: none.
+---@param text string Up to 4096 bytes.
+function physics.note(text) end
+
+---Resolves a name from enum("contentMask_t") or enum("contentsFlags_t"), MASK_ALL, MASK_DEMON or a 32-bit integer.
+---Realm: shared. Leaves behind: none.
+---@param name integer|string
+---@return integer
+function physics.mask(name) end
+
+---Reports the owner, step and end time in seconds and change flag after a physics evaluation.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(entity: Entity, step: number, end_time: number, changed: boolean)
+---@param opts? table Priority, class or entityDef filter.
+function on.physics_update(key, handler, opts) end
+
+---Reports an entity collision, its physics id, hit and incoming velocity before the engine responds.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(entity: Entity, physics_id: integer, hit: table, velocity: Vec3)
+---@param opts? table Priority, class or entityDef filter.
+function on.collide(key, handler, opts) end
 
 ---Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends.
 ---Realm: server. Leaves behind: time.
@@ -116,13 +637,3 @@ function start_slow_motion(scale, options) end
 ---@param immediate? boolean true snaps gameplay time scale back to 1.0 immediately; false or absent ramps out over ease_out.
 ---@return boolean # true when slow-motion was stopped or reset
 function stop_slow_motion(immediate) end
-
----Tells whether a development tool is listening for notes.
----Realm: shared. Leaves behind: none.
----@return boolean
-function noting() end
-
----Hands one line of text to the development tool listening for notes, and does nothing when none listens.
----Realm: shared. Leaves behind: none.
----@param text string Up to 4096 bytes.
-function note(text) end

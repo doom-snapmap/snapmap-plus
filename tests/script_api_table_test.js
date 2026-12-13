@@ -259,9 +259,9 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
   const t = gen.load(root);
-  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'ai', 'player', 'projectile', 'timeline', 'peer', 'view']);
+  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'ai', 'mover', 'player', 'projectile', 'timeline', 'peer', 'physics_body', 'view']);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
-  assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
+  assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_AI,\n    SH_API_KIND_MOVER,\n    SH_API_KIND_PLAYER,/);
 });
 
 test('a kinds file is named after a module, and its kinds descend from the entity unless they are not entities', () => {

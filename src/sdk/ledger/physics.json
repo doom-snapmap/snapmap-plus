@@ -4157,14 +4157,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "idClip.world",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "game.get(\"clip.world\")"
+    "example": "physics.world(\"clip.world\")"
    }
   },
   {
@@ -4289,14 +4289,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "members",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "game.get(\"pvs.header\")"
+    "example": "physics.world(\"pvs.header\")"
    },
    "set": {
     "selector": "the 49 reflected types core's list assigns to physics that this lane groups \"global\" (whole types)",
@@ -4472,14 +4472,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "members",
     "policy": {
      "access": "read",
      "realm": "shared"
     },
-    "example": "game.get(\"clip.world\")"
+    "example": "physics.world(\"clip.world.collisionModel\")"
    },
    "set": {
     "selector": "the 3 reflected types core's list assigns to physics with a shared-realm read (whole types)",

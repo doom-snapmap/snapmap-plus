@@ -503,7 +503,7 @@ function M.register(def_name, spec)
 
     function handle:hitscan(ply, opts)
         opts = opts or {}
-        if not ply or type(trace) ~= "function" then return nil end
+        if not ply or type(physics.trace) ~= "function" then return nil end
         local origin, fwd = nil, nil
         if type(ply.weapon_muzzle_pos) == "function" then
             origin, fwd = ply:weapon_muzzle_pos(opts.slot)
@@ -515,7 +515,7 @@ function M.register(def_name, spec)
             y = (origin.y or origin[2] or 0) + (fwd.y or fwd[2] or 0) * range,
             z = (origin.z or origin[3] or 0) + (fwd.z or fwd[3] or 0) * range,
         }
-        local tr = trace(origin, to, opts.radius or 0, opts.ignore or ply)
+        local tr = physics.trace(origin, to, { radius = opts.radius or 0, ignore = opts.ignore or ply })
         if tr and tr.entity then
             local hit_opts = {}
             for k, v in pairs(opts) do hit_opts[k] = v end

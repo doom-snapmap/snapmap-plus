@@ -1,0 +1,96 @@
+{
+  "sites": [
+    {
+      "site": "physics_update",
+      "kind": "vslot",
+      "slot": 40,
+      "subtree": true,
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idPhysics*",
+          "int",
+          "int"
+        ]
+      },
+      "args": [
+        {
+          "name": "entity",
+          "type": "entity"
+        },
+        {
+          "name": "step",
+          "type": "number"
+        },
+        {
+          "name": "end_time",
+          "type": "number"
+        },
+        {
+          "name": "changed",
+          "type": "boolean"
+        }
+      ],
+      "push": "ph_push_physics_update",
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": ".local/shared-ghidra/engine-api-complete/physics/xref_bypass_eval_*_{vk,gl}.json"
+      },
+      "doc": "Reports the owner, step and end time in seconds and change flag after a physics evaluation.",
+      "class": "idPhysics",
+      "after_call": true
+    },
+    {
+      "site": "collide",
+      "kind": "vslot",
+      "slot": 3,
+      "subtree": true,
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idPhysicsCallbacks*",
+          "int",
+          "trace_t*",
+          "const idVec3*"
+        ]
+      },
+      "args": [
+        {
+          "name": "entity",
+          "type": "entity"
+        },
+        {
+          "name": "physics_id",
+          "type": "integer"
+        },
+        {
+          "name": "hit",
+          "type": "table"
+        },
+        {
+          "name": "velocity",
+          "type": "vec3"
+        }
+      ],
+      "push": "ph_push_collide",
+      "bypass_audit": {
+        "vk": [
+          {
+            "caller": "0x1408e8e80",
+            "why": "The gore override calls its base directly and the outer virtual dispatch already reports the collision."
+          }
+        ],
+        "gl": [
+          {
+            "caller": "0x1408e7ec0",
+            "why": "The gore override calls its base directly and the outer virtual dispatch already reports the collision."
+          }
+        ],
+        "evidence": ".local/shared-ghidra/engine-api-complete/physics/xref_bypass_collide_*_{vk,gl}.json"
+      },
+      "doc": "Reports an entity collision, its physics id, hit and incoming velocity before the engine responds.",
+      "class": "idPhysicsCallbacks"
+    }
+  ]
+}
