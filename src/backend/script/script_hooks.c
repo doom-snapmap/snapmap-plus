@@ -914,7 +914,7 @@ typedef struct combat_hook {
     void       *tramp;
 } combat_hook;
 
-enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_PROJ_COLLIDE, CH_AF_START, CH_COUNT };
+enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_DEMON_DAMAGE, CH_PLAYER_DEATH, CH_DEMON_DEATH, CH_LANDING, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_PROJ_COLLIDE, CH_AF_START, CH_COUNT };
 static combat_hook g_ch[CH_COUNT];
 static void (*g_ai_self_event)(void *ai, void *receiver, void *event_def);
 static void *g_start_ragdoll;
@@ -1075,7 +1075,65 @@ static int player_vitality(const void *player, float *total)
     return 1;
 }
 
+typedef struct landing_ctx {
+    void *player;
+    float height, velocity[3];
+} landing_ctx;
+
+static __declspec(thread) landing_ctx *t_fall;
+
+static void push_damage_vec(lua_State *L, const float v[3])
+{
+    lua_newtable(L);
+    lua_pushnumber(L, v[0]); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, v[1]); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, v[2]); lua_setfield(L, -2, "z");
+    lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
+    lua_setmetatable(L, -2);
+}
+
+static void push_fall(lua_State *L, const landing_ctx *fall)
+{
+    lua_createtable(L, 0, 2);
+    lua_pushnumber(L, fall->height); lua_setfield(L, -2, "height");
+    push_damage_vec(L, fall->velocity); lua_setfield(L, -2, "velocity");
+}
+
+static int push_landing(lua_State *L, void *raw)
+{
+    landing_ctx *fall = raw;
+    sh_script_push_entity(L, handle_for(fall->player));
+    push_fall(L, fall);
+    return 2;
+}
+
+/* The test runs on airborne and grounded steps alike. Snapshot the old
+ * apex and incoming velocity before the engine resets them on contact.
+ * Only Damage inside this call receives the fall filter context. */
+static void landing_detour(void *player, const float *origin, const float *velocity)
+{
+    typedef void (*landing_fn)(void *, const float *, const float *);
+    landing_fn orig = (landing_fn)g_ch[CH_LANDING].tramp;
+    landing_ctx fall = { player }, *outer = t_fall;
+    const uint8_t *p = player;
+    if (!g_routing || !sh_script_on_owner_thread() || p[0x14d98] || !origin || !velocity ||
+        (!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_LAND) &&
+         !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE))) {
+        orig(player, origin, velocity);
+        return;
+    }
+    /* Player fall distance includes the engine's 16 unit step allowance. */
+    fall.height = *(const float *)(p + 0x14d90) - *(const float *)(p + 0x14e58 + SH_PHYS_ORIGIN_OFF + 8) + 16.0f;
+    memcpy(fall.velocity, velocity, sizeof fall.velocity);
+    t_fall = &fall;
+    __try { orig(player, origin, velocity); }
+    __finally { t_fall = outer; }
+    if (p[0x14d98] && p[0x16990] && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_LAND))
+        sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_PLAYER_LAND, player, push_landing, NULL, &fall);
+}
+
 typedef struct before_damage_ctx {
+    const landing_ctx *fall;
     sh_script_handle victim_h;
     sh_script_handle attacker_h;
     sh_script_handle inflictor_h;
@@ -1100,13 +1158,9 @@ static int push_before_damage(lua_State *L, void *raw)
     lua_setfield(L, -2, "damage");
     lua_pushnumber(L, (lua_Number)c->scale);
     lua_setfield(L, -2, "scale");
+    if (c->fall) { push_fall(L, c->fall); lua_setfield(L, -2, "fall"); }
     if (c->has_dir) {
-        lua_newtable(L);
-        lua_pushnumber(L, c->dir[0]); lua_setfield(L, -2, "x");
-        lua_pushnumber(L, c->dir[1]); lua_setfield(L, -2, "y");
-        lua_pushnumber(L, c->dir[2]); lua_setfield(L, -2, "z");
-        lua_getfield(L, LUA_REGISTRYINDEX, "snapmap.Vec3");
-        lua_setmetatable(L, -2);
+        push_damage_vec(L, c->dir);
         lua_setfield(L, -2, "direction");
     }
     return 2;
@@ -1167,6 +1221,7 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
     if (!sh_script_on_owner_thread()) return 1;
     if (t_before_damage_depth >= 4) return 1;
     memset(&ctx, 0, sizeof ctx);
+    if (t_fall && t_fall->player == victim && !t_before_damage_depth) ctx.fall = t_fall;
     ctx.victim_h = handle_for(victim);
     if (!ctx.victim_h) return 1;
     ctx.attacker_h = handle_for(attacker);
@@ -1179,7 +1234,7 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
         __except (av_only(GetExceptionCode())) { ctx.has_dir = 0; }
     }
     t_before_damage_depth++;
-    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_DAMAGE, push_before_damage, consume_before_damage, &ctx);
+    sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_BEFORE_DAMAGE, victim, push_before_damage, consume_before_damage, &ctx);
     t_before_damage_depth--;
     free(decl);
     if (ctx.cancel) return 0;
@@ -1236,7 +1291,13 @@ static void after_damage_notify(void *victim, void *inflictor, void *attacker, v
     }
     ctx.dealt = dealt;
     engine = sh_script_api_engine();
-    if (engine && engine->ai_health && engine->ai_health(victim, &cur, &max)) {
+    if (sh_script_api_kind(victim) == SH_SCRIPT_KIND_PLAYER && g_player_health) {
+        cur = *(const float *)((const uint8_t *)victim + g_player_health);
+        ctx.has_health = 1;
+        ctx.health = cur;
+        ctx.killed = cur <= 0.0f;
+    } else if (sh_script_api_kind(victim) == SH_SCRIPT_KIND_AI &&
+               engine && engine->ai_health && engine->ai_health(victim, &cur, &max)) {
         ctx.has_health = 1;
         ctx.health = cur;
         ctx.killed = cur <= 0.0f;
@@ -1274,10 +1335,10 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
     return dealt;
 }
 
-static float player_damage_detour(void *player, void *inflictor, void *attacker, void *parms, float scale,
+static float damage_player(int which, void *player, void *inflictor, void *attacker, void *parms, float scale,
                                   const float *direction, void *hit)
 {
-    actor_damage_slot_fn apply = (actor_damage_slot_fn)g_ch[CH_PLAYER_DAMAGE].tramp;
+    actor_damage_slot_fn apply = (actor_damage_slot_fn)g_ch[which].tramp;
     sh_script_player_hit current = {player, 0, 0, t_player_hit};
     sh_script_event ev = {0};
     float after, dealt = 0.0f;
@@ -1291,6 +1352,8 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
         __except (av_only(GetExceptionCode())) { slot = NULL; }
         if (slot) return ((actor_damage_slot_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, hit);
     }
+    if (which == CH_DEMON_DAMAGE)
+        return apply(player, inflictor, attacker, parms, scale, direction, hit);
     if (g_routing) {
         if (attacker) source = sh_script_hit_recipient(spawn_id_of(attacker), &ev.other);
         ev.self = sh_script_hooks_handle_of(player, &victim);
@@ -1321,6 +1384,18 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
     return dealt;
 }
 
+static float player_damage_detour(void *player, void *inflictor, void *attacker, void *parms,
+                                  float scale, const float *direction, void *hit)
+{
+    return damage_player(CH_PLAYER_DAMAGE, player, inflictor, attacker, parms, scale, direction, hit);
+}
+
+static float demon_damage_detour(void *player, void *inflictor, void *attacker, void *parms,
+                                 float scale, const float *direction, void *hit)
+{
+    return damage_player(CH_DEMON_DAMAGE, player, inflictor, attacker, parms, scale, direction, hit);
+}
+
 static int32_t read_i32(const void *base, size_t off)
 {
     int32_t v = 0;
@@ -1328,6 +1403,50 @@ static int32_t read_i32(const void *base, size_t off)
     __try { v = *(const int32_t *)((const uint8_t *)base + off); }
     __except (av_only(GetExceptionCode())) { v = 0; }
     return v;
+}
+
+/* Both player implementations take five parameters. A transformed player
+ * forwards the same kill to its human owner, so report only the outer
+ * victim. A respawn can reuse a handle and must permit another death. */
+typedef struct forwarded_death { void *parms, *attacker, *inflictor; } forwarded_death;
+static __declspec(thread) forwarded_death *t_forwarded_death;
+
+static void player_death(int which, void *player, void *inflictor, void *attacker, void *parms, uint64_t detail)
+{
+    typedef void (*death_fn)(void *, void *, void *, void *, uint64_t);
+    death_fn orig = (death_fn)g_ch[which].tramp;
+    sh_script_event ev = {0};
+    char *name = NULL;
+    forwarded_death frame = { parms, attacker, inflictor }, *outer = t_forwarded_death;
+    if (g_routing && sh_script_hook_active(SH_SCRIPT_HOOK_KILL) &&
+        !(which == CH_PLAYER_DEATH && outer && outer->parms == parms &&
+          outer->attacker == attacker && outer->inflictor == inflictor)) {
+        const sh_script_engine *engine = sh_script_api_engine();
+        ev.kind = SH_SCRIPT_EV_KILL;
+        ev.self = handle_for(player);
+        ev.other = handle_for(attacker);
+        ev.third = handle_for(inflictor);
+        ev.text = name = decl_name(read_ptr(parms, SH_COMBAT_PARMS_DECL));
+        ev.extra[0] = read_i32(parms, SH_COMBAT_PARMS_TYPES);
+        if (engine && engine->origin && engine->origin(player, ev.vec)) ev.flags |= SH_SCRIPT_EVF_VEC;
+    }
+    if (which == CH_DEMON_DEATH) t_forwarded_death = &frame;
+    __try { orig(player, inflictor, attacker, parms, detail); }
+    __finally {
+        t_forwarded_death = outer;
+        if (!AbnormalTermination() && ev.self) sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev);
+        free(name);
+    }
+}
+
+static void player_killed_detour(void *ply, void *inflictor, void *attacker, void *parms, uint64_t detail)
+{
+    player_death(CH_PLAYER_DEATH, ply, inflictor, attacker, parms, detail);
+}
+
+static void demon_killed_detour(void *ply, void *inflictor, void *attacker, void *parms, uint64_t detail)
+{
+    player_death(CH_DEMON_DEATH, ply, inflictor, attacker, parms, detail);
 }
 
 static void killed_detour(void *ai, void *inflictor, void *attacker, void *parms, uint64_t a5, void *a6, void *a7,
@@ -1626,6 +1745,22 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
     combat_hook_set(CH_PLAYER_DAMAGE, "player damage",
                     sh_sig_resolve_id(module_base, SH_SIG_CombatPlayerDamage, &s) == SIG_OK ? s.addr : 0,
                     (void *)player_damage_detour, SH_COMBAT_PLAYER_DAMAGE_STOLEN);
+    s.addr = 0;
+    combat_hook_set(CH_DEMON_DAMAGE, "demon player damage",
+                    sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerDamage, &s) == SIG_OK ? s.addr : 0,
+                    (void *)demon_damage_detour, SH_SIG_STEAL_DemonPlayerDamage);
+    s.addr = 0;
+    combat_hook_set(CH_PLAYER_DEATH, "player death",
+                    sh_sig_resolve_id(module_base, SH_SIG_PlayerKilled, &s) == SIG_OK ? s.addr : 0,
+                    (void *)player_killed_detour, SH_SIG_STEAL_PlayerKilled);
+    s.addr = 0;
+    combat_hook_set(CH_DEMON_DEATH, "demon player death",
+                    sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerKilled, &s) == SIG_OK ? s.addr : 0,
+                    (void *)demon_killed_detour, SH_SIG_STEAL_DemonPlayerKilled);
+    s.addr = 0;
+    combat_hook_set(CH_LANDING, "player landing",
+                    sh_sig_resolve_id(module_base, SH_SIG_PlayerLanding, &s) == SIG_OK ? s.addr : 0,
+                    (void *)landing_detour, SH_SIG_STEAL_PlayerLanding);
     s.addr = 0;
     combat_hook_set(CH_AI_DAMAGE, "AI pre-damage",
                     sh_sig_resolve_id(module_base, SH_SIG_CombatAiDamageBody, &s) == SIG_OK ? s.addr : 0,

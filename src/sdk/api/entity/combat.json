@@ -14,7 +14,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot118_DamageFromDecl", "entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage"],
-      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); h=e:health(); ok=e:damage(native('damage/player/coop/loadout/combat_shotgun_mp_base'),players()[1])", "expect": "ok and (not e:alive() or e:health()<h)", "frames": 3 },
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); h=e:health(); ok=e:damage(native('damage/player/coop/loadout/combat_shotgun_mp_base'),player.all()[1])", "expect": "ok and (not e:alive() or e:health()<h)", "frames": 3 },
       "doc": "Deals damage from a damage decl to this entity, credited to the attacker."
     },
     {

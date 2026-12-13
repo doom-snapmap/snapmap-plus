@@ -46,26 +46,6 @@
       "doc": "Creates an instance owned by the calling mod and applies its edits before spawn callbacks run."
     },
     {
-      "name": "players", "form": "global", "c": "l_players",
-      "args": [],
-      "returns": [
-        { "type": "player[]", "doc": "every player in the map" }
-      ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["snapmap.system.iterators"],
-      "doc": "Returns a list of the players currently in the map."
-    },
-    {
-      "name": "local_player", "form": "global", "c": "l_local_player",
-      "args": [],
-      "returns": [
-        { "type": "player|nil", "doc": "this machine's player, or nil when none is in the map" }
-      ],
-      "realm": "shared", "teardown": "none",
-      "covers": ["player.idPlayer.IsLocallyControlled"],
-      "doc": "Returns this machine's local player, or nil when none is in the map."
-    },
-    {
       "name": "position", "form": "method", "on": "entity", "c": "l_pos",
       "args": [],
       "returns": [
@@ -241,7 +221,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.handles.player_kind"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:is_player()", "expect": "v==false and players()[1]:is_player()", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:is_player()", "expect": "v==false and player.all()[1]:is_player()", "frames": 3 },
       "doc": "Tells whether the entity is a player."
     },
     {
@@ -267,7 +247,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["entity.idEntity.view_angle"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=players()[1]:view_angle_to(e,true)", "expect": "v>=0 and v<=180 and players()[1]:view_angle_to(e)>=0", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=player.all()[1]:view_angle_to(e,true)", "expect": "v>=0 and v<=180 and player.all()[1]:view_angle_to(e)>=0", "frames": 3 },
       "doc": "Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target."
     },
     {
@@ -492,7 +472,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot180_GetInteractionType", "entity.idEntity.slot181_CanBeUsedBy", "entity.idEntity.slot183_IsPlayerUsable"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=players()[1]; v=e:is_usable(p)", "expect": "type(v)=='boolean' and e:is_usable(p)==v", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=player.all()[1]; v=e:is_usable(p)", "expect": "type(v)=='boolean' and e:is_usable(p)==v", "frames": 3 },
       "doc": "Checks interaction eligibility with an origin-to-origin focus trace, including the native player restriction, defaulting to the local player."
     },
     {
@@ -511,7 +491,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot188_Use", "entity.idEntity.slot189_UseDefault", "entity.idEntity.slot201_TryUse", "entity.idEntity.slot202_TryPurchaseUse"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:use({mode='try',activator=players()[1]})", "expect": "v==false and not e:is_usable(players()[1])", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:use({mode='try',activator=player.all()[1]})", "expect": "v==false and not e:is_usable(player.all()[1])", "frames": 3 },
       "doc": "Uses the entity directly or requests a specific interaction and returns its result."
     },
     {
@@ -602,7 +582,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["entity.idEntity.on_activate"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=players()[1]; seen=false; on.activate(e,function(s,o) seen=s==e and o==p end); e:run_event('activate',p)", "expect": "seen", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idInteractable_Obstacle_SnapDoor')[1]); p=player.all()[1]; seen=false; on.activate(e,function(s,o) seen=s==e and o==p end); e:run_event('activate',p)", "expect": "seen", "frames": 3 },
       "doc": "Observes activate through on.event, sharing its keys and filters and ignoring all callback returns."
     },
     {

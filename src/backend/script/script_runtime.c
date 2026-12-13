@@ -2230,9 +2230,7 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, int opts_id
 static int hook_allowed_in_client(int kind)
 {
     if (kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT) return 0;
-    if (SH_SCRIPT_HOOKS[kind].realm != SH_API_REALM_SERVER) return 1;
-    if (kind == SH_SCRIPT_HOOK_PLAYER_INPUT) return 1;
-    return 0;
+    return SH_SCRIPT_HOOKS[kind].realm != SH_API_REALM_SERVER;
 }
 
 static int on_hook_typed(lua_State *L)

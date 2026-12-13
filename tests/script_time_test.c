@@ -265,8 +265,9 @@ static int f_event(void *ent, const char *name, const sh_script_earg *args, int 
 /* Fake player physics impulse/velocity */
 static int p_get_vel(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->vel, 12); return 1; }
 static int p_set_vel(void *e, const float v[3]) { memcpy(((fake_ent *)e)->vel, v, 12); return 1; }
-static int p_add_imp(void *e, const float v[3])
+static int p_add_imp(void *e, const float v[3], int body, const float *point)
 {
+    (void)body; (void)point;
     fake_ent *f = (fake_ent *)e;
     f->impulse[0] += v[0]; f->impulse[1] += v[1]; f->impulse[2] += v[2];
     return 1;

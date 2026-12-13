@@ -65,6 +65,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `player` | `ply` | `idPlayer` | A player. |
 | `mover` | `mv` | `idMover` | A moving platform, lift or other animated mover. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
+| `camera` | `cam` | `idCamera` | A map camera that can take control of the local view. |
 | `effect` | `fx` | `idEntityFx` | A native effect entity identified by its spawn ID. |
 | `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
@@ -118,11 +119,11 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
-| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 42 | 9 |
+| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 40 | 9 |
 | [`game`](api/game.md) | `rules` | 1 | 0 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 92 | 2 |
-| [`player`](api/player.md) | `camera`, `player` | 31 | 4 |
+| [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `world` | 50 | 0 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
 | [`ui`](api/ui.md) | `hud` | 20 | 1 |

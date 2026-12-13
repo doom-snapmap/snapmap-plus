@@ -278,9 +278,6 @@ typedef struct sh_proj_collision_info {
 /* Parse a raw trace_t collision buffer (pure, testable). Returns 1 if collision was non-NULL. */
 int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision_info *out);
 
-/* Pure queue-post helpers for on.kill and on.projectile_impact (used by hooks and offline unit tests). */
-int sh_script_combat_post_kill(sh_script_handle victim, sh_script_handle attacker, sh_script_handle inflictor,
-                               const char *damage_decl, int32_t damage_types, const float *pos);
 int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,
                                       sh_script_handle victim, const sh_proj_collision_info *col);
 

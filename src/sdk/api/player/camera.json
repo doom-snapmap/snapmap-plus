@@ -8,58 +8,72 @@
         { "type": "entity|nil", "doc": "The player's third-person body; nil when it has none." }
       ],
       "realm": "client", "teardown": "none",
-      "covers": ["anim.idPlayer.third_person_body"],
+      "covers": ["player.camera.view", "anim.idPlayer.third_person_body"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:third_person_body()", "expect": "v~=nil and p:third_person_body()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the entity that is the player's third-person body."
     },
     {
       "name": "set_fp_hands", "form": "method", "on": "player", "c": "l_set_fp_hands",
       "args": [
-        { "name": "enable", "type": "boolean", "doc": "true shows the first-person hands and weapon, false hides them." }
+        { "name": "enable", "type": "boolean", "doc": "true shows the first-person hands and weapon, false hides them." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the change was made." }
       ],
+      "opts": [
+        { "name": "transition", "type": "integer", "doc": "0 instant (default), 1 animated, 2 intro, 3 accent intro, 4 extra slow." },
+        { "name": "reason", "type": "integer", "doc": "Visibility reason to change, 4 game flow (default), 2 perk switch or 8 energy shield." }
+      ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.idPlayer.enableFPHands", "anim.idPlayer.first_person_hands"],
-      "doc": "Shows or hides the player's first-person hands."
+      "probe": { "fixture": "arena_player", "frames": 5, "lua": "p=assert(player.local_player()); r=p:set_fp_hands(false,{reason=4,transition=0})", "expect": "(function() local h=p:fp_hands(); p:set_fp_hands(true); return r and h==false end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "disableFPHandsReasons" }, "field": "value", "op": "eq", "value": 4 } },
+      "doc": "Changes the local first-person hands visibility for one reason while respecting other active reasons."
     },
     {
       "name": "set_camera", "form": "method", "on": "player", "c": "l_set_camera",
       "args": [
-        { "name": "camera", "type": "entity", "optional": true, "doc": "A camera entity; nil or left out returns the view to the player." }
+        { "name": "camera", "type": "camera", "optional": true, "doc": "A camera entity; nil or left out returns the view to the player." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera",
-      "covers": ["entity.idEntity.slot013_GetCameraView", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "render.snapmap.idSnapMapGameEntity_Camera", "render.snapmap.idSnapMapGameEntity_PlayerCamera", "snapmap.system.camera"],
+      "covers": ["player.camera.view", "entity.idEntity.slot013_GetCameraView", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "render.snapmap.idSnapMapGameEntity_Camera", "render.snapmap.idSnapMapGameEntity_PlayerCamera", "snapmap.system.camera"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Makes the player's view come from a camera entity, or back from the player's own eyes when given none."
     },
     {
       "name": "release_camera", "form": "method", "on": "player", "c": "l_release_camera",
       "args": [
-        { "name": "camera", "type": "entity", "optional": true, "doc": "The camera to release; nil or left out returns the view to the player whatever camera is active." }
+        { "name": "camera", "type": "camera", "optional": true, "doc": "The camera to release; nil or left out returns the view to the player whatever camera is active." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera",
-      "covers": ["game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
+      "covers": ["player.camera.view", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c); r=r and p:release_camera(c)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Releases a camera entity so the player's view comes from the player again."
     },
     {
       "name": "fade_screen", "form": "method", "on": "player", "c": "l_fade_screen",
       "args": [
         { "name": "duration", "type": "number", "doc": "Seconds the fade takes." },
-        { "name": "from", "type": "color", "optional": true, "doc": "The colour the fade starts from; opaque black when left out." },
-        { "name": "to", "type": "color", "optional": true, "doc": "The colour the fade ends at; opaque black when left out." },
-        { "name": "hold", "type": "number", "optional": true, "doc": "Seconds the end colour is held; 0 when left out." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the fade was started." }
       ],
+      "opts": [
+        { "name": "from", "type": "color", "doc": "Starting RGBA, opaque black by default." },
+        { "name": "to", "type": "color", "doc": "Ending RGBA, opaque black by default." },
+        { "name": "hold", "type": "number", "doc": "Seconds to hold the end color, zero by default." },
+        { "name": "priority", "type": "integer", "doc": "Native fade priority, zero by default." }
+      ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.idPlayer.fadeView", "player.idPlayer.fadeOutView", "game.Snapmap+.CameraControl", "net.system.client_presentation", "render.idPlayerViewCallbacks.EndFade", "render.idPlayerViewCallbacks.Fade", "render.idPlayerViewCallbacks.FadeWithColour", "render.message.idClientGameMsg_CameraFadeFromTo", "render.message.idClientGameMsg_CameraFadeTo", "render.message.idClientGameMsg_PlayerCameraFadeFromTo", "render.message.idClientGameMsg_PlayerCameraFadeTo", "render.snapmap.idSnapMapAction_Camera_FadeCamera", "render.snapmap.idSnapMapAction_Camera_FadeFromToCamera", "render.snapmap.idSnapMapAction_PlayerCamera_FadeCamera", "render.snapmap.idSnapMapAction_PlayerCamera_FadeFromToCamera", "render.system.screen_overlay", "snapmap.system.camera"],
+      "probe": { "fixture": "arena_player", "frames": 14, "lua": "p=assert(player.local_player()); r=p:fade_screen(0.15,{from={0,0,0,0.15},to={0,0,0,0},hold=0,priority=0})", "expect": "r==true", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Fades the player's screen from one colour to another over a number of seconds."
     },
     {
@@ -73,7 +87,8 @@
         { "type": "boolean", "doc": "True when the fade was started." }
       ],
       "realm": "client", "teardown": "camera",
-      "covers": ["game.Snapmap+.CameraControl", "render.idPlayerViewCallbacks.EndFade", "render.idPlayerViewCallbacks.Fade", "render.idPlayerViewCallbacks.FadeWithColour"],
+      "covers": ["player.camera.view", "game.Snapmap+.CameraControl", "render.idPlayerViewCallbacks.EndFade", "render.idPlayerViewCallbacks.Fade", "render.idPlayerViewCallbacks.FadeWithColour"],
+      "probe": { "fixture": "arena_player", "frames": 18, "lua": "p=assert(player.local_player()); r=p:fade_letterbox(0.2,0.05,0)", "expect": "r==true", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Fades the cinematic letterbox bars from one size to another over a number of seconds."
     },
     {
@@ -91,6 +106,7 @@
       },
       "compose": "exclusive", "realm": "client", "teardown": "hooks",
       "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); seen=false; on.camera('pevent',function(v,x,y) if v==p and (type(x.fov)=='number') then seen=true end end)", "expect": "(function() on.camera('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing."
     },
     {
@@ -107,8 +123,81 @@
         ]
       },
       "compose": "exclusive", "realm": "client", "teardown": "hooks",
-      "covers": ["anim.idPlayer.third_person_body"],
+      "covers": ["player.camera.view", "anim.idPlayer.third_person_body"],
+      "probe": { "fixture": "arena_player", "frames": 12, "lua": "p=assert(player.local_player()); seen=false; on.player_anim('pevent',function(v,x,y) if v==p and (x==nil or x:exists()) then seen=true end end)", "expect": "(function() on.player_anim('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Calls the handler before the game updates the player's third-person animation; returning false takes over that animation."
+    },
+    {
+      "name": "fp_hands", "form": "method", "on": "player", "c": "l_fp_hands",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" },
+        { "type": "integer" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.idPlayer.enableFPHands"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v,mask=p:fp_hands()", "expect": "v==(mask==0) and p:fp_hands()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns whether first-person hands are enabled and the active disable mask, or nil without a local player."
+    },
+    {
+      "name": "camera", "form": "method", "on": "player", "c": "l_camera",
+      "args": [],
+      "returns": [
+        { "type": "camera|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the camera controlling this local player or nil for the normal view."
+    },
+    {
+      "name": "view", "form": "method", "on": "camera", "c": "l_camera_view",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders."
+    },
+    {
+      "name": "fov", "form": "method", "on": "camera", "c": "l_camera_fov",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" },
+        { "type": "number" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally."
+    },
+    {
+      "name": "activate", "form": "method", "on": "camera", "c": "l_camera_activate",
+      "args": [
+        { "name": "viewer", "type": "player", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "camera",
+      "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=c:activate(p)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Switches the specified local player or this machine's player to this camera."
+    },
+    {
+      "name": "deactivate", "form": "method", "on": "camera", "c": "l_camera_deactivate",
+      "args": [
+        { "name": "viewer", "type": "player", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "camera",
+      "covers": ["player.camera.view"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c); r=r and c:deactivate(p)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Releases this camera for the specified local player or this machine's player."
     }
   ]
 }

@@ -37,8 +37,6 @@ Entity queries, transforms, physics, interaction and lifetime notifications.
 |---|---|---|---|---|
 | `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
 | `entity.spawn(definition, position [, yaw_or_opts [, opts]])` | `entity\|nil` | server | entity | Creates an instance owned by the calling mod and applies its edits before spawn callbacks run. Options: `yaw` (number) Overrides positional yaw, in degrees; `angles` (vec3) Full pitch, yaw and roll in degrees, overriding yaw; `scale` (number\|vec3) Positive uniform scale or scale on each model axis; `args` (table) Writable inline edit properties by reflected path, with boolean, numeric or enum values. Invalid edits reject the whole spawn. |
-| `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
-| `local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
 | `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
 | `e:set_position(position)` | `boolean` | server | entity | Moves the entity to a position, keeping its facing. |
 | `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |

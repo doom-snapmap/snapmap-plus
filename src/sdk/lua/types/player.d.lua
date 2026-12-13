@@ -11,32 +11,31 @@ local Player = {}
 ---@return Entity|nil # The player's third-person body; nil when it has none.
 function Player:third_person_body() end
 
----Shows or hides the player's first-person hands.
+---Changes the local first-person hands visibility for one reason while respecting other active reasons.
 ---Realm: client. Leaves behind: camera.
 ---@param enable boolean true shows the first-person hands and weapon, false hides them.
+---@param opts? { transition?: integer, reason?: integer }
 ---@return boolean # True when the change was made.
-function Player:set_fp_hands(enable) end
+function Player:set_fp_hands(enable, opts) end
 
 ---Makes the player's view come from a camera entity, or back from the player's own eyes when given none.
 ---Realm: client. Leaves behind: camera.
----@param camera? Entity A camera entity; nil or left out returns the view to the player.
+---@param camera? Camera A camera entity; nil or left out returns the view to the player.
 ---@return boolean # True when the view was changed.
 function Player:set_camera(camera) end
 
 ---Releases a camera entity so the player's view comes from the player again.
 ---Realm: client. Leaves behind: camera.
----@param camera? Entity The camera to release; nil or left out returns the view to the player whatever camera is active.
+---@param camera? Camera The camera to release; nil or left out returns the view to the player whatever camera is active.
 ---@return boolean # True when the view was changed.
 function Player:release_camera(camera) end
 
 ---Fades the player's screen from one colour to another over a number of seconds.
 ---Realm: client. Leaves behind: camera.
 ---@param duration number Seconds the fade takes.
----@param from? Color The colour the fade starts from; opaque black when left out.
----@param to? Color The colour the fade ends at; opaque black when left out.
----@param hold? number Seconds the end colour is held; 0 when left out.
+---@param opts? { from?: Color, to?: Color, hold?: number, priority?: integer }
 ---@return boolean # True when the fade was started.
-function Player:fade_screen(duration, from, to, hold) end
+function Player:fade_screen(duration, opts) end
 
 ---Fades the cinematic letterbox bars from one size to another over a number of seconds.
 ---Realm: client. Leaves behind: camera.
@@ -46,11 +45,23 @@ function Player:fade_screen(duration, from, to, hold) end
 ---@return boolean # True when the fade was started.
 function Player:fade_letterbox(duration, from_ratio, to_ratio) end
 
+---Returns whether first-person hands are enabled and the active disable mask, or nil without a local player.
+---Realm: client. Leaves behind: none.
+---@return boolean|nil
+---@return integer
+function Player:fp_hands() end
+
+---Returns the camera controlling this local player or nil for the normal view.
+---Realm: client. Leaves behind: none.
+---@return Camera|nil
+function Player:camera() end
+
 ---Pushes the player with a one-off impulse, changing its velocity.
 ---Realm: server. Leaves behind: entity.
 ---@param impulse Vec3
+---@param opts? { point?: Vec3, body?: integer }
 ---@return boolean # True when the impulse was applied.
-function Player:add_impulse(impulse) end
+function Player:add_impulse(impulse, opts) end
 
 ---Sets the player's gravity, as a scale factor or as a vector.
 ---Realm: server. Leaves behind: entity.
@@ -108,26 +119,22 @@ function Player:set_view_angles(pitch, yaw, roll) end
 ---@return table|nil # { pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable.
 function Player:view_kick() end
 
----Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim.
+---Applies per-frame weapon kick to the view and aim, or clears it when the options are omitted.
 ---Realm: server. Leaves behind: entity.
----@param pitch? number|table|nil Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear.
----@param yaw? number Yaw offset in degrees; 0 when omitted.
----@param roll? number Roll offset in degrees; 0 when omitted.
----@param fov? number FOV offset in degrees; 0 when omitted.
+---@param opts? { pitch?: number, yaw?: number, roll?: number, fov?: number }
 ---@return boolean # True when the weapon kick offset was accepted.
-function Player:set_view_kick(pitch, yaw, roll, fov) end
+function Player:set_view_kick(opts) end
 
----Reads the player's gravity vector and scale, or sets it when given an argument.
----Realm: server. Leaves behind: entity.
----@param gravity? number|Vec3 When given, sets the gravity exactly as set_gravity does.
----@return Vec3|nil vector # The player's gravity vector (z -1066 by default); nil when it cannot be read or when a gravity was given.
+---Returns the gravity vector and scale for this player.
+---Realm: server. Leaves behind: none.
+---@return Vec3|nil vector # Gravity vector or nil when the player is gone.
 ---@return number scale # The gravity scale; returned only when the vector is.
-function Player:gravity(gravity) end
+function Player:gravity() end
 
 ---Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision.
 ---Realm: server. Leaves behind: entity.
 ---@param anim string|integer An MD6 animation alias name on the player's third-person body, or a numeric alias handle.
----@param opts? table Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer).
+---@param opts? { blend_in?: number, rate?: number, loop?: boolean, duration?: number, root_motion?: boolean, yaw?: number, flags?: integer }
 ---@return boolean # True when native third-person clip playback started.
 function Player:play_third_person_anim(anim, opts) end
 
@@ -153,7 +160,50 @@ function Player:set_body_yaw(yaw) end
 ---@return boolean # True when the body-yaw override was cleared.
 function Player:clear_body_yaw() end
 
----The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input.
+---Returns the independent body yaw in degrees or nil when the body follows the view.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Player:body_yaw() end
+
+---Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil
+function Player:is_invulnerable() end
+
+---Protects this player for a duration in seconds or until cleared with false or zero.
+---Realm: server. Leaves behind: entity.
+---@param duration number|boolean At least 0.001 seconds, true until cleared, or false or zero to end protection.
+---@return boolean
+function Player:set_invulnerable(duration) end
+
+---A map camera that can take control of the local view.
+---@class Camera : Entity
+local Camera = {}
+
+---Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders.
+---Realm: client. Leaves behind: none.
+---@return table|nil
+function Camera:view() end
+
+---Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally.
+---Realm: client. Leaves behind: none.
+---@return number|nil
+---@return number
+function Camera:fov() end
+
+---Switches the specified local player or this machine's player to this camera.
+---Realm: client. Leaves behind: camera.
+---@param viewer? Player
+---@return boolean
+function Camera:activate(viewer) end
+
+---Releases this camera for the specified local player or this machine's player.
+---Realm: client. Leaves behind: camera.
+---@param viewer? Player
+---@return boolean
+function Camera:deactivate(viewer) end
+
+---The player's input record for one frame, passed to on.before_player_input handlers; changes to it are applied to the player's input.
 ---@class UserCmd
 ---@field forward integer Forward (positive) or backward (negative) movement, clamped to -127..127 when applied.
 ---@field right integer Strafe right (positive) or left (negative), clamped to -127..127 when applied.
@@ -202,6 +252,27 @@ function UserCmd:clear_move() end
 ---@return boolean # True when the named keyboard key is held by that player (local keyboard for the local player; synced SHIFT, CTRL and ALT modifiers for remote co-op players).
 function UserCmd:key_held(key) end
 
+---Returns the selected button bits still set in this frame after preceding edits.
+---Realm: server. Leaves behind: none.
+---@param button string|integer A button name or bitmask, as for cmd:held.
+---@return integer
+function UserCmd:button(button) end
+
+---Lists players and identifies the player on this machine.
+---@class Players
+player = {}
+
+---Returns a list of the players currently in the map.
+---Realm: server. Leaves behind: none.
+---@param opts? { alive?: boolean, local_only?: boolean }
+---@return Player[] # every player in the map
+function player.all(opts) end
+
+---Returns this machine's local player, or nil when none is in the map.
+---Realm: shared. Leaves behind: none.
+---@return Player|nil # this machine's player, or nil when none is in the map
+function player.local_player() end
+
 ---Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing.
 ---Realm: client. Handlers combine: exclusive.
 ---The handler may return table|nil: A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
@@ -223,7 +294,7 @@ function on.player_anim(key, handler, opts) end
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, cmd: UserCmd)
 ---@param opts? table Priority, class or entityDef filter.
-function on.player_input(key, handler, opts) end
+function on.before_player_input(key, handler, opts) end
 
 ---Calls the handler before the game moves the player each step; returning true replaces that movement.
 ---Realm: server. Handlers combine: exclusive.
@@ -232,3 +303,75 @@ function on.player_input(key, handler, opts) end
 ---@param handler fun(player: Player, move: table): boolean|nil
 ---@param opts? table Priority, class or entityDef filter.
 function on.player_move(key, handler, opts) end
+
+---Reports each player at first observation and after each completed respawn.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, info: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_spawn(key, handler, opts) end
+
+---Runs before an attempt to use the focused entity.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: Return false to cancel the action.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, target: Entity|nil): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_player_use(key, handler, opts) end
+
+---Runs before an equipment use or pickup.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: Return false to cancel the action.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, item: string|nil, action: string): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_player_equipment(key, handler, opts) end
+
+---Reports successful use of the focused entity.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, target: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_use(key, handler, opts) end
+
+---Reports successful equipment use and pickup.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, item: string|nil, action: string)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_equipment(key, handler, opts) end
+
+---Reports the physics jump callback for a player.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_jump(key, handler, opts) end
+
+---Reports ground contact after a fall, whose damage can be changed in on.before_damage when hit.fall is present.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, fall: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_land(key, handler, opts) end
+
+---Reports inventory changes before the engine handles the notification.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, item: string|nil, action: string, count: integer|nil, flag_a: boolean|nil, flag_b: boolean|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_inventory(key, handler, opts) end
+
+---Reports the start of a synchronized interaction.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, partner: Entity|nil, sync: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.sync_start(key, handler, opts) end
+
+---Reports the end of a synchronized interaction before the partner is released.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, partner: Entity|nil, flag_a: boolean, flag_b: boolean, sync: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.sync_end(key, handler, opts) end

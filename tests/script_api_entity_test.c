@@ -104,6 +104,7 @@ static void entity_setup(void)
     sh_script_ai_set_engine(&k_ai_engine);
     sh_script_api_install(NULL, 0, NULL);
     sh_script_entity_combat_register();
+    sh_script_player_register();
     sh_script_api_register();
     sh_script_handles_set_resolver(h_resolve);
 }

@@ -11,11 +11,17 @@ The player's view: camera override, third-person body and animation, first-perso
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `ply:third_person_body()` | `entity\|nil` | client | none | Returns the entity that is the player's third-person body. |
-| `ply:set_fp_hands(enable)` | `boolean` | client | camera | Shows or hides the player's first-person hands. |
+| `ply:set_fp_hands(enable [, opts])` | `boolean` | client | camera | Changes the local first-person hands visibility for one reason while respecting other active reasons. Options: `transition` (integer) 0 instant (default), 1 animated, 2 intro, 3 accent intro, 4 extra slow; `reason` (integer) Visibility reason to change, 4 game flow (default), 2 perk switch or 8 energy shield. |
 | `ply:set_camera([camera])` | `boolean` | client | camera | Makes the player's view come from a camera entity, or back from the player's own eyes when given none. |
 | `ply:release_camera([camera])` | `boolean` | client | camera | Releases a camera entity so the player's view comes from the player again. |
-| `ply:fade_screen(duration [, from [, to [, hold]]])` | `boolean` | client | camera | Fades the player's screen from one colour to another over a number of seconds. |
+| `ply:fade_screen(duration [, opts])` | `boolean` | client | camera | Fades the player's screen from one colour to another over a number of seconds. Options: `from` (color) Starting RGBA, opaque black by default; `to` (color) Ending RGBA, opaque black by default; `hold` (number) Seconds to hold the end color, zero by default; `priority` (integer) Native fade priority, zero by default. |
 | `ply:fade_letterbox(duration, from_ratio, to_ratio)` | `boolean` | client | camera | Fades the cinematic letterbox bars from one size to another over a number of seconds. |
+| `ply:fp_hands()` | `boolean\|nil, integer` | client | none | Returns whether first-person hands are enabled and the active disable mask, or nil without a local player. |
+| `ply:camera()` | `camera\|nil` | client | none | Returns the camera controlling this local player or nil for the normal view. |
+| `cam:view()` | `table\|nil` | client | none | Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders. |
+| `cam:fov()` | `number\|nil, number` | client | none | Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally. |
+| `cam:activate([viewer])` | `boolean` | client | camera | Switches the specified local player or this machine's player to this camera. |
+| `cam:deactivate([viewer])` | `boolean` | client | camera | Releases this camera for the specified local player or this machine's player. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
@@ -24,13 +30,17 @@ The player's view: camera override, third-person body and animation, first-perso
 
 ## player/player
 
-Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.
+Player physics, movement mode, view angles and the input record that on.before_player_input hands to scripts.
 
-`cmd`: The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.pressed_buttons` (integer: Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button), `cmd.released_buttons` (integer: Bitmask of the buttons released on this frame; use cmd:released to test a single button), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
+`cmd`: The player's input record for one frame, passed to on.before_player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.pressed_buttons` (integer: Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button), `cmd.released_buttons` (integer: Bitmask of the buttons released on this frame; use cmd:released to test a single button), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
+
+`player`: Lists players and identifies the player on this machine.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `ply:add_impulse(impulse)` | `boolean` | server | entity | Pushes the player with a one-off impulse, changing its velocity. |
+| `player.all([opts])` | `player[]` | server | none | Returns a list of the players currently in the map. Options: `alive` (boolean) Filter by positive health, or omit for both living and dead players; `local_only` (boolean) Only the player on this machine, false by default. |
+| `player.local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
+| `ply:add_impulse(impulse [, opts])` | `boolean` | server | entity | Pushes the player with a one-off impulse, changing its velocity. Options: `point` (vec3) World point where the impulse acts, defaulting to the player origin; `body` (integer) Physics body index, zero by default. |
 | `ply:set_gravity(gravity)` | `boolean` | server | entity | Sets the player's gravity, as a scale factor or as a vector. |
 | `ply:water_level()` | `number` | server | none | Returns how deep the player is in water. |
 | `ply:set_water_level(level)` | `boolean` | server | entity | Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives. |
@@ -41,9 +51,9 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
 | `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event. |
 | `ply:view_kick()` | `table\|nil` | server | none | Returns the player's active native weapon kick offsets. |
-| `ply:set_view_kick([pitch [, yaw [, roll [, fov]]]])` | `boolean` | server | entity | Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim. |
-| `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
-| `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
+| `ply:set_view_kick([opts])` | `boolean` | server | entity | Applies per-frame weapon kick to the view and aim, or clears it when the options are omitted. Options: `pitch` (number) Offset in degrees, zero by default and clamped to +/-89; `yaw` (number) Offset in degrees, zero by default and clamped to +/-89; `roll` (number) Offset in degrees, zero by default and clamped to +/-89; `fov` (number) Offset in degrees, zero by default and clamped to +/-60. |
+| `ply:gravity()` | `vec3\|nil, number` | server | none | Returns the gravity vector and scale for this player. |
+| `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. Options: `blend_in` (number) Blend time in seconds, 4/60 by default; `rate` (number) Speed multiplier, 1 by default; `loop` (boolean) Repeat the clip, false by default; `duration` (number) Override the clip duration in seconds; `root_motion` (boolean) Apply collision-aware root motion, false by default; `yaw` (number) Body facing in degrees, unchanged by default; `flags` (integer) Additional native motion flags, zero by default. |
 | `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |
 | `ply:third_person_anim_state()` | `table\|nil` | server | none | Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player. |
 | `ply:set_body_yaw(yaw)` | `boolean` | server | entity | Decouples the player's third-person body facing yaw from the camera view direction. |
@@ -55,8 +65,22 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
 | `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
 | `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
+| `ply:body_yaw()` | `number\|nil` | server | none | Returns the independent body yaw in degrees or nil when the body follows the view. |
+| `ply:is_invulnerable()` | `boolean\|nil` | server | none | Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read. |
+| `ply:set_invulnerable(duration)` | `boolean` | server | entity | Protects this player for a duration in seconds or until cleared with false or zero. |
+| `cmd:button(button)` | `integer` | server | none | Returns the selected button bits still set in this frame after preceding edits. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.player_input(key, fn(player, cmd) [, opts])` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
+| `on.before_player_input(key, fn(player, cmd) [, opts])` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
 | `on.player_move(key, fn(player, move) [, opts])` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
+| `on.player_spawn(key, fn(player, info) [, opts])` |  | notify | server | Reports each player at first observation and after each completed respawn. |
+| `on.before_player_use(key, fn(player, target) [, opts])` | `boolean\|nil` Return false to cancel the action. | filter | server | Runs before an attempt to use the focused entity. |
+| `on.before_player_equipment(key, fn(player, item, action) [, opts])` | `boolean\|nil` Return false to cancel the action. | filter | server | Runs before an equipment use or pickup. |
+| `on.player_use(key, fn(player, target) [, opts])` |  | notify | server | Reports successful use of the focused entity. |
+| `on.player_equipment(key, fn(player, item, action) [, opts])` |  | notify | server | Reports successful equipment use and pickup. |
+| `on.player_jump(key, fn(player) [, opts])` |  | notify | server | Reports the physics jump callback for a player. |
+| `on.player_land(key, fn(player, fall) [, opts])` |  | notify | server | Reports ground contact after a fall, whose damage can be changed in on.before_damage when hit.fall is present. |
+| `on.player_inventory(key, fn(player, item, action, count, flag_a, flag_b) [, opts])` |  | notify | server | Reports inventory changes before the engine handles the notification. |
+| `on.sync_start(key, fn(player, partner, sync) [, opts])` |  | notify | server | Reports the start of a synchronized interaction. |
+| `on.sync_end(key, fn(player, partner, flag_a, flag_b, sync) [, opts])` |  | notify | server | Reports the end of a synchronized interaction before the partner is released. |

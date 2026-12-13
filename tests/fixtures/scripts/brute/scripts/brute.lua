@@ -7,7 +7,7 @@ api = 1
 -- ae_notify "attack_done".
 
 on.think("ai/brute", function(self)
-  local p = self:enemy() or players()[1]
+  local p = self:enemy() or player.all()[1]
   if not p or self.state.busy then return end
   self:set_enemy(p)
   self:face(p)

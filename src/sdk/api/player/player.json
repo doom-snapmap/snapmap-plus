@@ -1,9 +1,9 @@
 {
-  "doc": "Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.",
+  "doc": "Player physics, movement mode, view angles and the input record that on.before_player_input hands to scripts.",
   "namespaces": [
     {
       "name": "cmd", "global": false, "call": ":", "lua": "UserCmd",
-      "doc": "The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input.",
+      "doc": "The player's input record for one frame, passed to on.before_player_input handlers; changes to it are applied to the player's input.",
       "fields": [
         { "name": "forward", "type": "integer", "doc": "Forward (positive) or backward (negative) movement, clamped to -127..127 when applied." },
         { "name": "right", "type": "integer", "doc": "Strafe right (positive) or left (negative), clamped to -127..127 when applied." },
@@ -13,19 +13,57 @@
         { "name": "released_buttons", "type": "integer", "doc": "Bitmask of the buttons released on this frame; use cmd:released to test a single button." },
         { "name": "inhibited", "type": "boolean", "doc": "True when the game is ignoring the player's input this frame." }
       ]
+    },
+    {
+      "name": "player", "global": true, "call": ".", "lua": "Players",
+      "doc": "Lists players and identifies the player on this machine."
     }
   ],
   "api": [
     {
+      "name": "player.all", "form": "field", "c": "l_players",
+      "args": [
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "player[]", "doc": "every player in the map" }
+      ],
+      "opts": [
+        { "name": "alive", "type": "boolean", "doc": "Filter by positive health, or omit for both living and dead players." },
+        { "name": "local_only", "type": "boolean", "doc": "Only the player on this machine, false by default." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idPlayer.IsLocallyControlled", "snapmap.system.iterators"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); ps=player.all({alive=true,local_only=true})", "expect": "#ps==1 and ps[1]==p and player.all()[1]==p", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns a list of the players currently in the map."
+    },
+    {
+      "name": "player.local_player", "form": "field", "c": "l_local_player",
+      "args": [],
+      "returns": [
+        { "type": "player|nil", "doc": "this machine's player, or nil when none is in the map" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["player.idPlayer.IsLocallyControlled"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=player.local_player()", "expect": "v==p and v:is_player()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns this machine's local player, or nil when none is in the map."
+    },
+    {
       "name": "add_impulse", "form": "method", "on": "player", "c": "l_add_impulse",
       "args": [
-        { "name": "impulse", "type": "vec3" }
+        { "name": "impulse", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the impulse was applied." }
       ],
+      "opts": [
+        { "name": "point", "type": "vec3", "doc": "World point where the impulse acts, defaulting to the player origin." },
+        { "name": "body", "type": "integer", "doc": "Physics body index, zero by default." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPhysics_Player.impulse"],
+      "probe": { "fixture": "arena_player", "frames": 5, "lua": "p=assert(player.local_player()); z=p:position().z; r=p:add_impulse({0,0,12000},{body=0,point=p:position()})", "expect": "r and p:position().z>z", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Pushes the player with a one-off impulse, changing its velocity."
     },
     {
@@ -37,7 +75,8 @@
         { "type": "boolean", "doc": "True when the gravity was changed." }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.SetGravity"],
+      "covers": ["player.idPhysics_Player.evaluate", "physics.idPhysics.SetGravity"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); g,old=p:gravity(); r=p:set_gravity(0.75)", "expect": "(function() local _,s=p:gravity(); p:set_gravity(old); return r and s==0.75 end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.gravityScale" }, "field": "value", "op": "eq", "value": 0.75 } },
       "doc": "Sets the player's gravity, as a scale factor or as a vector."
     },
     {
@@ -47,7 +86,8 @@
         { "type": "number", "doc": "0 dry to 1 submerged; 0 when it cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["physics.idPhysics.GetWaterLevel"],
+      "covers": ["player.idPhysics_Player.evaluate", "physics.idPhysics.GetWaterLevel"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:water_level()", "expect": "v>=0 and v<=1 and p:water_level()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns how deep the player is in water."
     },
     {
@@ -59,7 +99,8 @@
         { "type": "boolean", "doc": "True when the level was set." }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.SetWaterLevel"],
+      "covers": ["player.idPhysics_Player.evaluate", "physics.idPhysics.SetWaterLevel"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:water_level(); r=p:set_water_level(0.25)", "expect": "(function() local v=p:water_level(); p:set_water_level(old); return r and v==0.25 end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.waterLevel" }, "field": "value", "op": "eq", "value": 0.25 } },
       "doc": "Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives."
     },
     {
@@ -70,6 +111,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPhysics_Player.movement_mode"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:move_type()", "expect": "v=='normal' and p:move_type()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the player's movement mode."
     },
     {
@@ -82,6 +124,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPhysics_Player.movement_mode"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_move_type('noclip')", "expect": "(function() local m=p:move_type(); p:set_move_type('normal'); return r and m=='noclip' end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.current.movementType" }, "field": "value", "op": "eq", "value": 4 } },
       "doc": "Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error."
     },
     {
@@ -92,6 +135,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPhysics_Player.movement_mode"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:is_crouching()", "expect": "type(v)=='boolean' and p:is_crouching()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true while the player is crouching."
     },
     {
@@ -102,6 +146,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPlayer.isPlayerOnGround"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:is_on_ground()", "expect": "type(v)=='boolean' and p:is_on_ground()==v", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true while the player is standing on the ground."
     },
     {
@@ -112,6 +157,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPlayer.getViewAngles"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:view_angles()", "expect": "type(v.pitch)=='number' and math.abs(p:view_angles().pitch-v.pitch)<1", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the direction the player is looking, in degrees."
     },
     {
@@ -126,6 +172,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.setViewAngles"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:view_angles(); r=p:set_view_angles(10,40,0)", "expect": "(function() local a=p:view_angles(); p:set_view_angles(v); return r and math.abs(a.pitch-10)<0.2 and math.abs(a.yaw-40)<0.2 end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.viewAngles.yaw" }, "field": "value", "op": "near", "value": 40 } },
       "doc": "Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event."
     },
     {
@@ -135,48 +182,62 @@
         { "type": "table|nil", "doc": "{ pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.weapon_kick"],
+      "covers": ["player.idPlayer.getViewAngles", "weapon.idPlayer.weapon_kick"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:view_kick()", "expect": "type(v.pitch)=='number' and p:view_kick().yaw~=nil", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the player's active native weapon kick offsets."
     },
     {
       "name": "set_view_kick", "form": "method", "on": "player", "c": "l_set_view_kick",
       "args": [
-        { "name": "pitch", "type": "number|table|nil", "optional": true, "doc": "Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear." },
-        { "name": "yaw", "type": "number", "optional": true, "doc": "Yaw offset in degrees; 0 when omitted." },
-        { "name": "roll", "type": "number", "optional": true, "doc": "Roll offset in degrees; 0 when omitted." },
-        { "name": "fov", "type": "number", "optional": true, "doc": "FOV offset in degrees; 0 when omitted." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the weapon kick offset was accepted." }
       ],
+      "opts": [
+        { "name": "pitch", "type": "number", "doc": "Offset in degrees, zero by default and clamped to +/-89." },
+        { "name": "yaw", "type": "number", "doc": "Offset in degrees, zero by default and clamped to +/-89." },
+        { "name": "roll", "type": "number", "doc": "Offset in degrees, zero by default and clamped to +/-89." },
+        { "name": "fov", "type": "number", "doc": "Offset in degrees, zero by default and clamped to +/-60." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_kick"],
-      "doc": "Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim."
+      "covers": ["player.idPlayer.getViewAngles", "weapon.idPlayer.weapon_kick"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_view_kick({pitch=-2,yaw=1,roll=1,fov=2})", "expect": "(function() local a=p:view_kick(); p:set_view_kick(); return r and a and math.abs(a.pitch+2)<0.1 end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "weaponKickComponent.pitchOffset" }, "field": "value", "op": "near", "value": -2 } },
+      "doc": "Applies per-frame weapon kick to the view and aim, or clears it when the options are omitted."
     },
     {
       "name": "gravity", "form": "method", "on": "player", "c": "l_gravity",
-      "args": [
-        { "name": "gravity", "type": "number|vec3", "optional": true, "doc": "When given, sets the gravity exactly as set_gravity does." }
-      ],
+      "args": [],
       "returns": [
-        { "type": "vec3|nil", "name": "vector", "doc": "The player's gravity vector (z -1066 by default); nil when it cannot be read or when a gravity was given." },
+        { "type": "vec3|nil", "name": "vector", "doc": "Gravity vector or nil when the player is gone." },
         { "type": "number", "name": "scale", "doc": "The gravity scale; returned only when the vector is." }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["physics.idPhysics.GetGravity"],
-      "doc": "Reads the player's gravity vector and scale, or sets it when given an argument."
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idPhysics_Player.evaluate", "physics.idPhysics.GetGravity"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); g,s=p:gravity()", "expect": "g.z<0 and s>0 and p:gravity().z==g.z", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the gravity vector and scale for this player."
     },
     {
       "name": "play_third_person_anim", "form": "method", "on": "player", "c": "l_play_third_person_anim",
       "args": [
         { "name": "anim", "type": "string|integer", "doc": "An MD6 animation alias name on the player's third-person body, or a numeric alias handle." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer)." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when native third-person clip playback started." }
       ],
+      "opts": [
+        { "name": "blend_in", "type": "number", "doc": "Blend time in seconds, 4/60 by default." },
+        { "name": "rate", "type": "number", "doc": "Speed multiplier, 1 by default." },
+        { "name": "loop", "type": "boolean", "doc": "Repeat the clip, false by default." },
+        { "name": "duration", "type": "number", "doc": "Override the clip duration in seconds." },
+        { "name": "root_motion", "type": "boolean", "doc": "Apply collision-aware root motion, false by default." },
+        { "name": "yaw", "type": "number", "doc": "Body facing in degrees, unchanged by default." },
+        { "name": "flags", "type": "integer", "doc": "Additional native motion flags, zero by default." }
+      ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idPlayer.third_person_body"],
+      "covers": ["player.idPlayer.body_yaw", "anim.idPlayer.third_person_body"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:play_third_person_anim(0,{loop=true,rate=1,duration=2})", "expect": "(function() local playing=p:third_person_anim_state().playing; p:stop_third_person_anim(); return r and playing end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision."
     },
     {
@@ -188,7 +249,8 @@
         { "type": "boolean", "doc": "True when scripted third-person clip playback was stopped." }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idPlayer.third_person_body"],
+      "covers": ["player.idPlayer.body_yaw", "anim.idPlayer.third_person_body"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); assert(p:play_third_person_anim(0,{loop=true})); r=p:stop_third_person_anim(0)", "expect": "r and not p:third_person_anim_state().playing", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Stops scripted third-person body clip playback on the player and restores normal locomotion state."
     },
     {
@@ -198,7 +260,8 @@
         { "type": "table|nil", "doc": "A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["anim.idPlayer.third_person_body"],
+      "covers": ["player.idPlayer.body_yaw", "anim.idPlayer.third_person_body"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:third_person_anim_state()", "expect": "type(v.playing)=='boolean' and type(p:third_person_anim_state().elapsed)=='number'", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player."
     },
     {
@@ -211,6 +274,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.body_yaw"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_body_yaw(23); v=p:body_yaw()", "expect": "(function() local y=p:body_yaw(); p:clear_body_yaw(); return r and v==23 and y==23 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Decouples the player's third-person body facing yaw from the camera view direction."
     },
     {
@@ -221,6 +285,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.body_yaw"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_body_yaw(23); r=r and p:clear_body_yaw()", "expect": "r and p:body_yaw()==nil", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Restores the player's third-person body facing yaw to follow the camera view direction."
     },
     {
@@ -233,6 +298,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPlayer.getUserButtons", "net.idUserCmdMgr.usercmd", "snapmap.system.input", "weapon.idPlayer.trigger_input"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return type(c:held('USE'))=='boolean' end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true when the button is held in this frame's input."
     },
     {
@@ -244,7 +310,8 @@
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from up to down on this frame." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["net.idUserCmdMgr.usercmd", "snapmap.system.input", "weapon.idPlayer.trigger_input"],
+      "covers": ["player.usercmd.frame", "net.idUserCmdMgr.usercmd", "snapmap.system.input", "weapon.idPlayer.trigger_input"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return type(c:pressed('USE'))=='boolean' end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true on the rising edge when the button is newly pressed this frame."
     },
     {
@@ -256,7 +323,8 @@
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from down to up on this frame." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.trigger_input"],
+      "covers": ["player.usercmd.frame", "weapon.idPlayer.trigger_input"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return type(c:released('USE'))=='boolean' end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true on the falling edge when the button is released this frame."
     },
     {
@@ -266,7 +334,8 @@
       ],
       "returns": [],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["net.idUserCmdMgr.usercmd", "weapon.idPlayer.trigger_input", "weapon.idWeapon.SetZoomed", "weapon.idWeapon.PullTriggerForFireMode_Impl", "weapon.idWeapon.PullTriggerForFireMode", "weapon.idWeapon.PullTrigger", "weapon.idWeapon.PullAltTrigger"],
+      "covers": ["player.usercmd.frame", "net.idUserCmdMgr.usercmd", "weapon.idPlayer.trigger_input", "weapon.idWeapon.SetZoomed", "weapon.idWeapon.PullTriggerForFireMode_Impl", "weapon.idWeapon.PullTriggerForFireMode", "weapon.idWeapon.PullTrigger", "weapon.idWeapon.PullAltTrigger"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() local b=c.buttons; c:set_button('WALK'); local x=c:held('WALK'); c.buttons=b; return x end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Presses the button in this frame's input."
     },
     {
@@ -276,7 +345,8 @@
       ],
       "returns": [],
       "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.trigger_input", "weapon.idWeapon.ReleaseAltTriggerForFireMode", "weapon.idWeapon.ReleaseAltTrigger", "weapon.idWeapon.ReleaseTriggerForFireMode_Impl", "weapon.idWeapon.ReleaseTriggerForFireMode", "weapon.idWeapon.ReleaseTrigger"],
+      "covers": ["player.usercmd.frame", "weapon.idPlayer.trigger_input", "weapon.idWeapon.ReleaseAltTriggerForFireMode", "weapon.idWeapon.ReleaseAltTrigger", "weapon.idWeapon.ReleaseTriggerForFireMode_Impl", "weapon.idWeapon.ReleaseTriggerForFireMode", "weapon.idWeapon.ReleaseTrigger"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() local b=c.buttons; c:set_button('WALK'); c:clear_button('WALK'); local x=not c:held('WALK'); c.buttons=b; return x end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Releases the button in this frame's input."
     },
     {
@@ -285,6 +355,7 @@
       "returns": [],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.usercmd.frame"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() c:clear_move(); return c.forward==0 and c.right==0 and c.up==0 end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Zeroes the forward, right and up movement in this frame's input."
     },
     {
@@ -297,10 +368,11 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.usercmd.frame"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return type(c:key_held('SPACE'))=='boolean' end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets."
     },
     {
-      "name": "player_input", "form": "hook", "bus": "engine",
+      "name": "before_player_input", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
@@ -311,7 +383,8 @@
         "returns": []
       },
       "compose": "filter", "realm": "shared", "teardown": "hooks",
-      "covers": ["net.idUserCmdMgr.usercmd", "snapmap.system.input"],
+      "covers": ["player.usercmd.frame", "net.idUserCmdMgr.usercmd", "snapmap.system.input"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return type(c.buttons)=='number' and type(c.forward)=='number' end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it."
     },
     {
@@ -329,7 +402,229 @@
       },
       "compose": "exclusive", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPhysics_Player.evaluate"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.player_move('pevent',function(v,x,y) if v==p and (x.dt>0) then seen=true end end)", "expect": "(function() on.player_move('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Calls the handler before the game moves the player each step; returning true replaces that movement."
+    },
+    {
+      "name": "body_yaw", "form": "method", "on": "player", "c": "l_body_yaw",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idPlayer.body_yaw"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_body_yaw(23); v=p:body_yaw()", "expect": "(function() local y=p:body_yaw(); p:clear_body_yaw(); return r and v==23 and y==23 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the independent body yaw in degrees or nil when the body follows the view."
+    },
+    {
+      "name": "is_invulnerable", "form": "method", "on": "player", "c": "l_is_invulnerable",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idPlayer.SetInvulnerable"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:is_invulnerable(); r=p:set_invulnerable(10)", "expect": "(function() local v=p:is_invulnerable(); p:set_invulnerable(old); return r and v==true end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "isInvulnerable" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read."
+    },
+    {
+      "name": "set_invulnerable", "form": "method", "on": "player", "c": "l_set_invulnerable",
+      "args": [
+        { "name": "duration", "type": "number|boolean", "doc": "At least 0.001 seconds, true until cleared, or false or zero to end protection." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["player.idPlayer.SetInvulnerable"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:is_invulnerable(); r=p:set_invulnerable(10)", "expect": "(function() local v=p:is_invulnerable(); p:set_invulnerable(old); return r and v==true end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "isInvulnerable" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Protects this player for a duration in seconds or until cleared with false or zero."
+    },
+    {
+      "name": "cmd.button", "form": "field", "c": "cmd_button",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [
+        { "type": "integer" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.usercmd.frame"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.before_player_input('pcmd',function(v,c) if v==p then seen=(function() return (c:button('USE')~=0)==c:held('USE') end)() end end)", "expect": "(function() on.before_player_input('pcmd',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the selected button bits still set in this frame after preceding edits."
+    },
+    {
+      "name": "player_spawn", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "info", "type": "table", "doc": "first marks initial observation of this spawn ID, count is the respawn count, position is the player origin and flag is the native finalization flag when available." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.RespawnFinalize"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.player_spawn('pevent',function(v,x,y) if v==p and (x.first~=nil and x.position~=nil) then seen=true end end)", "expect": "(function() on.player_spawn('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reports each player at first observation and after each completed respawn."
+    },
+    {
+      "name": "before_player_use", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "target", "type": "entity|nil", "doc": "The focused entity, when present." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "Return false to cancel the action." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.UseFocusEntity"],
+      "probe": { "fixture": "arena_player", "frames": 28, "lua": "p=assert(player.local_player()); local screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-56,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.before_player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true end end)", "expect": "(function() on.before_player_use('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.12", "settle_ms": 400 } } },
+      "doc": "Runs before an attempt to use the focused entity."
+    },
+    {
+      "name": "before_player_equipment", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "item", "type": "string|nil", "doc": "Inventory declaration name." },
+          { "name": "action", "type": "string", "doc": "Either use or pickup." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "Return false to cancel the action." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.UseEquipmentItem", "player.idPlayer.PickupEquipmentItem"],
+      "probe": { "fixture": "arena_player", "frames": 32, "lua": "p=assert(player.local_player()); seen=false; on.before_player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true end end)", "expect": "(function() on.before_player_equipment('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:ctrl:0.12", "settle_ms": 400 } } },
+      "doc": "Runs before an equipment use or pickup."
+    },
+    {
+      "name": "player_use", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "target", "type": "entity|nil", "doc": "The focused entity, when present." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.UseFocusEntity"],
+      "probe": { "fixture": "arena_player", "frames": 30, "lua": "p=assert(player.local_player()); local screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-56,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true end end)", "expect": "(function() on.player_use('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.12", "settle_ms": 400 } } },
+      "doc": "Reports successful use of the focused entity."
+    },
+    {
+      "name": "player_equipment", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "item", "type": "string|nil", "doc": "Inventory declaration name." },
+          { "name": "action", "type": "string", "doc": "Either use or pickup." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.UseEquipmentItem", "player.idPlayer.PickupEquipmentItem"],
+      "probe": { "fixture": "arena_player", "frames": 42, "lua": "p=assert(player.local_player()); seen=false; on.player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true end end)", "expect": "(function() on.player_equipment('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:ctrl:0.12", "settle_ms": 400 } } },
+      "doc": "Reports successful equipment use and pickup."
+    },
+    {
+      "name": "player_jump", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.PhysicsHandler_Jump"],
+      "probe": { "fixture": "arena_player", "frames": 36, "lua": "p=assert(player.local_player()); seen=false; on.player_jump('pevent',function(v,x,y) if v==p and (true) then seen=true end end)", "expect": "(function() on.player_jump('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.12", "settle_ms": 400 } } },
+      "doc": "Reports the physics jump callback for a player."
+    },
+    {
+      "name": "player_land", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "fall", "type": "table", "doc": "height is the native fall distance in game units and velocity is the incoming vector in units per second." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.TestForAndRespondToLanding"],
+      "probe": { "fixture": "arena_player", "frames": 100, "lua": "p=assert(player.local_player()); seen=false; on.player_land('pevent',function(v,x,y) if v==p and (x.height>0 and x.velocity.z<=0) then seen=true end end)", "expect": "(function() on.player_land('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.12", "settle_ms": 1600 } } },
+      "doc": "Reports ground contact after a fall, whose damage can be changed in on.before_damage when hit.fall is present."
+    },
+    {
+      "name": "player_inventory", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "item", "type": "string|nil", "doc": "Inventory declaration name." },
+          { "name": "action", "type": "string", "doc": "Either added or removed." },
+          { "name": "count", "type": "integer|nil", "doc": "Quantity added or nil on removal." },
+          { "name": "flag_a", "type": "boolean|nil", "doc": "First addition flag or nil on removal." },
+          { "name": "flag_b", "type": "boolean|nil", "doc": "Second addition flag or nil on removal." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.InventoryAdded", "player.idPlayer.InventoryRemoved"],
+      "probe": { "fixture": "arena_player", "frames": 40, "lua": "p=assert(player.local_player()); seen=false; on.player_inventory('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='added') then seen=true end end)", "expect": "(function() on.player_inventory('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "player_move", "params": { "to": "plasma_rifle", "direction": "forward", "seconds": 0.4 } } },
+      "doc": "Reports inventory changes before the engine handles the notification."
+    },
+    {
+      "name": "sync_start", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "partner", "type": "entity|nil", "doc": "First other active participant, if present." },
+          { "name": "sync", "type": "entity|nil", "doc": "The interaction entity." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.StartSync"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); local ai=assert(entity.all('ai')[1]); local at=assert(ai:position()); assert(p:set_position({at.x-60,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.sync_start('pevent',function(v,x,y) if v==p and (x~=nil) then seen=true end end)", "expect": "(function() on.sync_start('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.12", "settle_ms": 1000 } } },
+      "doc": "Reports the start of a synchronized interaction."
+    },
+    {
+      "name": "sync_end", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "partner", "type": "entity|nil", "doc": "First other active participant, if still present." },
+          { "name": "flag_a", "type": "boolean", "doc": "First engine completion flag." },
+          { "name": "flag_b", "type": "boolean", "doc": "Second engine completion flag." },
+          { "name": "sync", "type": "entity|nil", "doc": "The most recent interaction entity." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["player.idPlayer.EndSync"],
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); local ai=assert(entity.all('ai')[1]); local at=assert(ai:position()); assert(p:set_position({at.x-60,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.sync_end('pevent',function(v,x,y) if v==p and (x~=nil) then seen=true end end)", "expect": "(function() on.sync_end('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.12", "settle_ms": 3000 } } },
+      "doc": "Reports the end of a synchronized interaction before the partner is released."
     }
   ]
 }

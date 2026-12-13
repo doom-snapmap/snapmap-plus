@@ -31,7 +31,8 @@ local function ent(t)
   return e
 end
 entity = { all = function() return world end }
-function players() error("the SDK chose a target by listing players; the engine's relations decide") end
+player = {}
+function player.all() error("the SDK chose a target by listing players; the engine's relations decide") end
 
 local rel = {}           -- [demon] = the engine's relation rows of that demon (ai:relations)
 local enemy = {}

@@ -138,8 +138,9 @@ static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *at
 /* Fake player engine */
 static int p_get_vel(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->vel, 12); return 1; }
 static int p_set_vel(void *e, const float v[3]) { memcpy(((fake_ent *)e)->vel, v, 12); return 1; }
-static int p_add_imp(void *e, const float v[3])
+static int p_add_imp(void *e, const float v[3], int body, const float *point)
 {
+    (void)body; (void)point;
     fake_ent *f = (fake_ent *)e;
     f->vel[0] += v[0]; f->vel[1] += v[1]; f->vel[2] += v[2];
     memcpy(f->last_impulse, v, 12);
@@ -354,7 +355,7 @@ static void src_rel(void *c, char *p) { (void)c; free(p); }
 static const char *k_script_core =
     "api = 1\n"
     "local pk = require('player')\n"
-    "local ply = players()[1]\n"
+    "local ply = player.all()[1]\n"
     "assert(ply ~= nil)\n"
     "-- 1. Direct native 3P clip playback + state + body yaw\n"
     "assert(ply:set_body_yaw(135) == true)\n"
@@ -415,7 +416,7 @@ static const char *k_script_core =
 static const char *k_script_kit =
     "api = 1\n"
     "local pk = require('player')\n"
-    "local ply = players()[1]\n"
+    "local ply = player.all()[1]\n"
     "assert(ply ~= nil)\n"
     "-- 1. input_dir_yaw 8-way / 360-deg camera-relative math\n"
     "assert(math.abs(pk.input_dir_yaw(0, 1, 0) - 0) < 0.01)\n"
@@ -461,7 +462,7 @@ static const char *k_script_kit =
 static const char *k_script_ctrl =
     "api = 1\n"
     "local pk = require('player')\n"
-    "local ply = players()[1]\n"
+    "local ply = player.all()[1]\n"
     "assert(ply ~= nil)\n"
     "-- 5. action_controller: idle -> attack -> buffered roll on cancel_after -> stagger interrupt\n"
     "local transitions = {}\n"
@@ -635,7 +636,7 @@ int main(void)
     CHECK(g_ents[0].anim_root_motion == 1);
     CHECK(g_ents[0].has_body_yaw == 1 && fabsf(g_ents[0].body_yaw - 45.0f) < 0.01f);
 
-    /* Verify recovery input lock clears movement and attack buttons via on.player_input */
+    /* Verify recovery input lock clears movement and attack buttons via on.before_player_input */
     {
         int fwd = 127, right = -64, up = 0, inhib = 0;
         uint32_t btns = sh_script_player_button_bit("PRIMARY") | sh_script_player_button_bit("MELEE");
@@ -710,7 +711,7 @@ int main(void)
         static const char *k_fallback =
             "api = 1\n"
             "local pk = require('player')\n"
-            "local ply = players()[1]\n"
+            "local ply = player.all()[1]\n"
             "G_FB = pk.omni_roll(ply, 90, { duration = 0.4, speed = 10, lift = 2 })\n"
             "assert(G_FB ~= nil and G_FB.used_root_motion() == false)\n"
             "-- Also test parry miss callback when window expires unhit\n"
@@ -737,8 +738,8 @@ int main(void)
     {
         static const char *k_kick =
             "api = 1\n"
-            "local ply = players()[1]\n"
-            "assert(ply:set_view_kick(-4.5, 1.25, -0.5, 2.0) == true)\n"
+            "local ply = player.all()[1]\n"
+            "assert(ply:set_view_kick({pitch=-4.5, yaw=1.25, roll=-0.5, fov=2.0}) == true)\n"
             "local k = ply:view_kick()\n"
             "assert(k and math.abs(k.pitch + 4.5) < 0.01 and math.abs(k.yaw - 1.25) < 0.01)\n"
             "assert(math.abs(k.roll + 0.5) < 0.01 and math.abs(k.fov - 2.0) < 0.01)\n"
@@ -748,7 +749,7 @@ int main(void)
             "assert(ply:set_view_kick(nil) == true)\n"
             "local k3 = ply:view_kick()\n"
             "assert(k3.pitch == 0 and k3.yaw == 0)\n"
-            "assert(ply:set_view_kick(-3.0, 0.5) == true)\n";
+            "assert(ply:set_view_kick({pitch=-3.0, yaw=0.5}) == true)\n";
         setup_entities();
         g_now_ms = 1000;
         g_kick_reset_calls = 0;
