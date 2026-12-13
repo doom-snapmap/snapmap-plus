@@ -81,11 +81,10 @@ char *sh_dt_diff(const char *request, const char *stock, size_t stock_len, const
 char *sh_dt_edits_keep(const char *element, size_t len, int (*keep)(void *context, const char *entry), void *context,
                        sh_dt_counts *counts, int *dropped);
 
-/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An operation is support when it adds an
- * entry or a field, at least one name its value spells is under the mod's namespace `ns` ("mods/<salt>/") and no
- * name it spells is another (a name is a value with a '/' in it); every other operation (a changed or removed
- * value, a removed entry, an addition naming DOOM's content or naming nothing) is rule scope. An element whose
- * `rule` root names a rules/<id>/ rule ("rule/<id>") is rule scope whole. */
+/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An added entry or field is support
+ * if it names only the mod's own content under ns ("mods/<salt>/"). A nameless entry is also support, but a
+ * nameless new field (OP_SET) overrides a stock default and has rule scope. Changes, removals and additions
+ * naming other content have rule scope. A named rule ("rule/<id>") puts the whole element in rule scope. */
 typedef struct sh_dt_scope {
     int support, rule;                 /* operations of each scope */
     char *edits;                       /* malloc'd "startingInventory removed, item added (names art/x)": the rule

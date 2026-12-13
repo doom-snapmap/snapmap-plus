@@ -1,9 +1,9 @@
-/* script_runtime.h -- mod scripts: one sandboxed Lua 5.4 state per scripted mod per map, the queue every engine
- * hook writes into, and the one tick that delivers it. Scripts are a mod's assets\mods\<salt>\scripts\*.lua
- * entry files and scripts\lib\*.lua (loaded only through require), read through the serving layer. */
-/* A map's scripted mods are prepared at the Play gate (sh_script_map_open, no script code runs); the first tick
- * runs every entry file once in byte-wise name order, then the on.map_start handlers. Synchronous hooks run on
- * the owning game thread. Worker notifications post to the mod's queue (script_queue.h) for a later tick. */
+/* script_runtime.h -- one sandboxed Lua 5.4 state per scripted mod per map. The serving layer supplies
+ * scripts\*.lua entry files and scripts\lib\*.lua libraries. Solo and host scripts run in the server realm.
+ * A joiner with scripts enabled runs the client presentation realm with its own API and hook permissions. */
+/* sh_script_map_open prepares the mods at the Play gate. The first tick runs their entry files in byte-wise
+ * name order, then on.map_start. Synchronous hooks can enter Lua between ticks on the main game thread.
+ * Workers post notifications to the mod's queue (script_queue.h) for delivery on a later tick. */
 /* The sandbox (script_lib_base.c) offers base (no dofile, loadfile, load, require, collectgarbage except "count"),
  * string (no dump), table, math (no randomseed), utf8 and coroutine; no io, os, debug or package. Chunks load as
  * text only, and require(name) loads scripts\lib\<name>.lua of the same mod once. */
@@ -15,10 +15,9 @@
  * the map (state closed, bindings withdrawn, queue refused) and writes one line:
  *   Script stopped: <mod name>, scripts\<file>.lua line <n>: <what>. <what to do>.
  * That line, prints and warnings form the mod's script log, kept until its next map start. Other mods keep running. */
-/* Threads: sh_script_map_start, sh_script_tick and sh_script_map_close run Lua under one lock (a call made while
- * Lua runs on the same thread is deferred: map end waits for the running call, a nested tick is skipped);
- * sh_script_binds, sh_script_entity_owner and the log queries are any-thread. A joiner runs its scripts in the
- * client presentation realm. SH_SCRIPT_PURE builds without the backend log. */
+/* The main game thread owns Lua execution, including sh_script_hook_dispatch. A reentrant map end waits
+ * for the running call and a nested tick is skipped. sh_script_binds, sh_script_entity_owner and log queries
+ * are any-thread. SH_SCRIPT_PURE builds without the backend log. */
 #ifndef SH_SCRIPT_RUNTIME_H
 #define SH_SCRIPT_RUNTIME_H
 
@@ -82,7 +81,7 @@ int sh_script_map_open(void);
 int sh_script_map_start(const sh_script_mod_desc *mods, int n, const sh_script_source *source,
                         uint64_t seed, double now);
 
-/* One game frame (main thread, host, Play); `now` and `dt` are seconds. The first frame opens each prepared mod's
+/* One Play frame on the main game thread in either realm; `now` and `dt` are seconds. The first frame opens each prepared mod's
  * state and runs its files and map_start; each frame delivers handle-table spawns and removals, then per mod its
  * queued records, think(self, dt), timers and coroutines, in up to SH_SCRIPT_PASSES passes. */
 void sh_script_tick(double now, double dt);
@@ -241,8 +240,8 @@ void sh_script_set_hook_choice(sh_script_hook_choice_fn fn);
  *              and returns 0, or returns non-zero to cancel: the handlers after it do not run;
  *   exclusive  the first handler whose consume_result returns non-zero (an answer) is the last asked.
  * `push_args(L, ctx)` pushes arguments and returns nargs.
- * Returns 1 if a handler stopped the chain (a cancel or an answer), 0 otherwise. Re-entrancy guarded (nested depth
- * cap). */
+ * Returns 1 if a handler stopped the chain (a cancel or an answer), 0 otherwise. Off-thread dispatch returns 0 without entering Lua.
+ * Nested calls have a depth limit. */
 typedef int (*sh_script_hook_push_fn)(lua_State *L, void *ctx);
 typedef int (*sh_script_hook_result_fn)(lua_State *L, int first_ret, int nret, void *ctx);
 int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
