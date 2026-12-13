@@ -27,6 +27,7 @@ typedef struct mixer_voice {
     double   pos;             /* fractional source frame cursor */
     float    volume;
     float    pitch;
+    float    peak;
     uint32_t fade_total;
     uint32_t fade_remaining;
 } mixer_voice;
@@ -133,6 +134,10 @@ uint32_t sh_audio_mixer_play_pcm_take(float *samples, uint32_t frame_count,
         local_opts.volume = 1.0f;
         local_opts.pitch = 1.0f;
     }
+    if (!(local_opts.seek >= 0 && local_opts.seek * sample_rate < frame_count)) {
+        free(samples);
+        return 0;
+    }
     local_opts.volume = sanitize_volume(local_opts.volume);
     local_opts.pitch = sanitize_pitch(local_opts.pitch);
 
@@ -201,7 +206,7 @@ uint32_t sh_audio_mixer_play_pcm_take(float *samples, uint32_t frame_count,
     g_voices[slot].loop = local_opts.loop ? 1u : 0u;
     g_voices[slot].volume = local_opts.volume;
     g_voices[slot].pitch = local_opts.pitch;
-    g_voices[slot].pos = 0.0;
+    g_voices[slot].pos = local_opts.seek * sample_rate;
 
     if (local_opts.is_3d) {
         g_voices[slot].state = VOICE_PENDING;
@@ -444,6 +449,33 @@ int sh_audio_mixer_set_voice_position(uint32_t voice_id, const float pos[3])
     return be->set_position(obj, pos, k_def_fwd, k_def_up);
 }
 
+int sh_audio_mixer_voice_state(uint32_t id, double seek, sh_audio_voice_state *out)
+{
+    int i, ok = 0;
+    if (!id || !out) return 0;
+    mixer_lock();
+    for (i = 0; i < SH_AUDIO_MIXER_MAX_VOICES; i++) {
+        mixer_voice *v = g_voices + i;
+        if (v->voice_id != id || v->state == VOICE_DONE || v->state == VOICE_FREE) continue;
+        if (seek >= 0) {
+            double pos = seek * v->sample_rate;
+            if (!(pos < v->frame_count)) break;
+            v->pos = pos;
+            v->peak = 0;
+        }
+        out->time = v->pos / v->sample_rate;
+        out->length = (double)v->frame_count / v->sample_rate;
+        out->level = v->peak > 1 ? 1 : v->peak;
+        out->volume = v->volume;
+        out->pitch = v->pitch;
+        out->loop = v->loop;
+        ok = 1;
+        break;
+    }
+    mixer_unlock();
+    return ok;
+}
+
 int sh_audio_mixer_is_playing(uint32_t voice_id)
 {
     int i, playing = 0;
@@ -508,6 +540,7 @@ static uint16_t mix_voice_into(mixer_voice *v, float *out_l, float *out_r, uint1
     uint16_t src_ch = v->channels;
     uint16_t i;
 
+    v->peak = 0;
     if (!src || nframes == 0) {
         v->state = VOICE_DONE;
         return 0;
@@ -558,6 +591,8 @@ static uint16_t mix_voice_into(mixer_voice *v, float *out_l, float *out_r, uint1
             sr = (r0 + (r1 - r0) * frac) * gain;
         }
 
+        if (fabsf(sl) > v->peak) v->peak = fabsf(sl);
+        if (fabsf(sr) > v->peak) v->peak = fabsf(sr);
         if (out_r) {
             out_l[i] += sl;
             out_r[i] += sr;

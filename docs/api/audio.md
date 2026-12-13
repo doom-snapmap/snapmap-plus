@@ -6,36 +6,65 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## audio/audio
 
-Plays and controls the game's sound through its Wwise audio engine; every sound a script starts is stopped when the map ends.
+Controls sound events, spatial playback and the software mixer for the current map.
 
-`audio`: Wwise sound events, parameters, states, switches and sound sources. A source is an entity or a numeric game object id; leaving it out means the global source.
+`audio`: Wwise sound events, parameters, states, switches and sound sources. A source is an entity or a numeric game object id registered by your mod, with the global source used by default.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `audio.id(name)` | `integer` | client | none | Looks up the Wwise id of a name. |
-| `audio.post_event(event [, source])` | `integer` | client | audio | Starts a Wwise sound event and returns its playing id. |
-| `audio.stop_playing(playing_id [, fade_ms])` | `boolean` | client | audio | Stops one playing sound, with an optional fade-out. |
-| `audio.stop_all([source])` | `boolean` | client | audio | Stops every sound playing on a source. |
-| `audio.set_rtpc(name, value [, source [, fade_ms]])` | `boolean` | client | audio | Sets a Wwise real-time parameter, optionally for one source and with a fade. |
+| `audio.post_event(event [, source [, opts]])` | `boolean, integer` | client | audio | Starts a Wwise sound event and returns its playing id. Options: `on_end` (function) Called on a script tick with the playing id after Wwise finishes. |
+| `audio.stop_playing(playing_id [, fade_ms [, opts]])` | `boolean` | client | audio | Stops one playing sound, with an optional fade-out. Options: `curve` (integer) Wwise fade curve from 0 to 8, default 4 for linear. |
+| `audio.stop_all([source])` | `boolean` | client | audio | Stops this mod's posted events on one source or all sources when omitted. |
+| `audio.set_rtpc(name, value [, source [, fade_ms [, opts]]])` | `boolean` | client | audio | Sets a Wwise real-time parameter, optionally for one source and with a fade. Options: `curve` (integer) Wwise fade curve from 0 to 8, default 4 for linear; `bypass` (boolean) Bypass internal interpolation, default false. |
 | `audio.set_state(group, state)` | `boolean` | client | audio | Sets a Wwise state group to a state. |
 | `audio.set_switch(group, state [, source])` | `boolean` | client | audio | Sets a Wwise switch group to a switch for a source. |
 | `audio.register_obj(id [, flags])` | `boolean` | client | audio | Creates a custom sound source with a numeric id; it is removed when the map ends. |
 | `audio.unregister_obj(id)` | `boolean` | client | audio | Removes a custom sound source. |
 | `audio.set_position(source, position [, forward [, up]])` | `boolean` | client | audio | Places a sound source at a world position and orientation. |
 | `audio.pcm_available()` | `boolean` | client | none | Reports whether the game's audio-input (PCM) seam is available. |
-| `audio.play_wav(path [, opts])` | `integer` | client | audio | Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space. |
-| `audio.play_speech(name [, opts])` | `integer` | client | audio | Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS. |
-| `audio.speak(text [, opts])` | `integer` | client | audio | Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space. |
+| `audio.play_wav(path [, opts])` | `boolean, integer` | client | audio | Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space. Options: `volume` (number) Linear gain, default 1; `pitch` (number) Playback speed multiplier from 0.1 to 4, default 1; `loop` (boolean) Repeat playback, default false; `position` (vec3) World position, default nonspatial; `entity` (entity) Follow this entity instead of a fixed position; `min_dist` (number) Near attenuation hint in world units, default 0; `max_dist` (number) Far attenuation hint in world units, default 0; `seek` (number) Initial offset in seconds, default 0. |
+| `audio.play_speech(name [, opts])` | `boolean, integer` | client | audio | Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS. Options: `volume` (number) Linear gain, default 1; `pitch` (number) Playback speed multiplier from 0.1 to 4, default 1; `loop` (boolean) Repeat playback, default false; `position` (vec3) World position, default nonspatial; `entity` (entity) Follow this entity instead of a fixed position; `min_dist` (number) Near attenuation hint in world units, default 0; `max_dist` (number) Far attenuation hint in world units, default 0; `seek` (number) Initial offset in seconds, default 0. |
+| `audio.speak(text [, opts])` | `boolean, integer` | client | audio | Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space. Options: `volume` (number) Linear gain, default 1; `playback_pitch` (number) Playback speed multiplier from 0.1 to 4, default 1; `loop` (boolean) Repeat playback, default false; `position` (vec3) World position, default nonspatial; `entity` (entity) Follow this entity instead of a fixed position; `min_dist` (number) Near attenuation hint in world units, default 0; `max_dist` (number) Far attenuation hint in world units, default 0; `seek` (number) Initial offset in seconds, default 0; `voice` (string) Voice name, default system voice; `rate` (integer) Speech rate from -10 to 10, default 0; `tone` (integer) Speech pitch from -10 to 10, default 0; `speed` (integer) Speech rate when rate is omitted; `pitch` (integer) Speech pitch when tone is omitted. |
 | `audio.stop_voice(voice_id [, fade_ms])` | `boolean` | client | audio | Stops one software-mixed voice, with an optional fade-out. |
 | `audio.stop_all_voices([fade_ms])` | `boolean` | client | audio | Stops every active software-mixed voice. |
 | `audio.set_voice_volume(voice_id, volume)` | `boolean` | client | audio | Changes the volume of a playing software-mixed voice. |
 | `audio.set_voice_pitch(voice_id, pitch)` | `boolean` | client | audio | Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking. |
 | `audio.is_voice_playing(voice_id)` | `boolean` | client | none | Reports whether a software-mixed voice is currently playing. |
+| `audio.event_action(event, action [, source [, fade_ms [, opts]]])` | `boolean` | client | audio | Stops, pauses, resumes or breaks this mod's instances of one Wwise event. Options: `curve` (integer) Wwise fade curve from 0 to 8, default 4 for linear. |
+| `audio.set_aux_sends(source, sends)` | `boolean` | client | audio | Routes one of the mod's sound sources into reverb buses. |
+| `audio.set_dry_level(source, level)` | `boolean` | client | audio | Sets the dry (direct) level of one of the mod's sound sources. |
+| `audio.set_occlusion(source, obstruction, occlusion [, listener])` | `boolean` | client | audio | Sets obstruction and occlusion on one of the mod's sound sources. |
+| `audio.set_attenuation_scale(source, scale)` | `boolean` | client | audio | Scales the distance one of the mod's sound sources carries. |
+| `audio.rtpc(name [, source])` | `number\|nil` | client | none | Reads a Wwise real-time parameter, globally or on one source. |
+| `audio.state(group)` | `integer\|nil` | client | none | Reads the current state of a Wwise state group. |
+| `audio.play_at(shader, position [, opts])` | `sound\|nil` | client | audio | Plays a sound decl at a world position and returns a handle to it. Options: `volume` (number\|table) Gain in dB, as a value or {min, max, granularity}, default from shader; `pitch` (number\|table) Pitch in semitones, as a value or {min, max, granularity}, default from shader; `delay` (number\|table) Delay in seconds, as a value or {min, max, granularity}, default from shader; `min_distance` (number) Distance in world units, default from shader; `max_distance` (number) Distance in world units, default from shader; `fade_in` (number) Fade in seconds, default from shader; `fade_out` (number) Fade in seconds, default from shader; `global` (boolean) Use nonspatial playback, default from shader; `environmental` (boolean) Use environmental playback, default from shader; `no_occlusion` (boolean) Disable occlusion, default from shader; `looping` (boolean) Loop the event, default from shader; `amplitude` (boolean) Request amplitude feedback, default from shader; `ignore_dry` (boolean) Ignore the dry send, default from shader; `no_virtualize` (boolean) Keep the voice active, default from shader; `axis` (table) Three orientation vectors, default identity; `listener` (integer) Listener id, default -1 for the first active listener. |
+| `snd:stop([fade_ms])` | `boolean` | client | audio | Stops the sound, fading out over fade_ms. |
+| `snd:set_volume(db [, fade_ms])` | `boolean` | client | audio | Fades the sound to a gain in decibels. |
+| `snd:volume()` | `number\|nil` | client | none | Reads the current volume fade in decibels, or nil after the sound ends. |
+| `snd:set_pitch(pitch [, fade_ms])` | `boolean` | client | audio | Fades the sound to a pitch in semitones over the specified number of milliseconds. |
+| `snd:pitch()` | `number\|nil` | client | none | Reads the current pitch fade in semitones, or nil after the sound ends. |
+| `snd:set_position(position)` | `boolean` | client | audio | Moves the sound. |
+| `snd:position()` | `vec3\|nil` | client | none | Returns the emitter's world position, or nil after the sound ends. |
+| `snd:is_playing()` | `boolean` | client | none | Reports whether the sound world is playing this handle. |
+| `snd:amplitude()` | `number\|nil` | client | none | Returns amplitude feedback for a sound that requested it. |
+| `snd:is_audible()` | `boolean` | client | none | True when the sound's area is audible from the listener's area. |
+| `audio.set_area_environment(position, environment [, opts])` | `boolean` | client | audio | Sets the reverb environment of the sound area that contains a point. Options: `dry` (number) Direct gain from 0 to 1, default unchanged; `aux` (number) Auxiliary gain from 0 to 1, default unchanged; `transition` (number) Transition in seconds, default unchanged; `override_listener` (boolean) Override the listener environment, default unchanged; `gun_environment` (string) Environment switch, default unchanged. |
+| `audio.set_portal_openness(door, openness)` | `boolean` | client | audio | Sets how far a sound portal is open. |
+| `audio.occluded_distance(position, callback [, listener])` | `boolean` | client | audio | Asks for the sound-path distance from a point to the listener; the answer arrives in a later frame. |
+| `audio.event_info(event)` | `table\|nil` | client | none | Describes a Wwise event from the game's event table. |
+| `audio.play_ai_sound(target, ai, shader [, channel])` | `boolean` | server | net | Sends the selected clients a stock AI sound message for a networked AI and sound declaration. |
+| `audio.play_pcm(samples, sample_rate [, opts])` | `boolean, integer` | client | audio | Plays generated samples through the software mixer. Options: `volume` (number) Linear gain, default 1; `pitch` (number) Playback speed multiplier from 0.1 to 4, default 1; `loop` (boolean) Repeat playback, default false; `position` (vec3) World position, default nonspatial; `entity` (entity) Follow this entity instead of a fixed position; `min_dist` (number) Near attenuation hint in world units, default 0; `max_dist` (number) Far attenuation hint in world units, default 0; `seek` (number) Initial offset in seconds, default 0; `channels` (integer) One for mono or two for interleaved stereo, default one. |
+| `audio.voice_state(voice_id [, seek])` | `table\|nil` | client | none | Reads a mixer voice's time, length and level, optionally seeking first. |
+| `e:play_sound(shader [, channel])` | `boolean` | client | audio | Starts a sound on this entity on the calling machine. |
+| `spk:set_sound(shader)` | `boolean` | server | entity | Assigns the sound shader of this speaker. |
+| `spk:sound()` | `string\|nil` | server | none | Returns the current sound shader name of this speaker. |
+| `spk:is_playing()` | `boolean` | server | none | Reports whether this speaker is playing on its voice channel. |
+| `audio.area_environment(position)` | `table\|nil` | client | none | Reads the bus, gun environment, transition, gains and listener override at a point. |
+| `audio.portal_openness(door)` | `number\|nil` | client | none | Reads how far a sound portal is open, from zero to one. |
+| `audio.voice_volume(voice_id)` | `number\|nil` | client | none | Reads the current mixer volume multiplier or nil for an inactive voice. |
+| `audio.voice_pitch(voice_id)` | `number\|nil` | client | none | Reads the current mixer pitch multiplier or nil for an inactive voice. |
 
-## audio/combat
-
-Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
-
-| Call | Returns | Realm | Leaves | What it does |
+| Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
+| `on.before_entity_sound(key, fn(entity, shader, channel) [, opts])` | `boolean\|string\|game_name\|decl\|nil` | filter | client | Return false to silence an entity or return a sound name or decl to replace its shader before playback. |

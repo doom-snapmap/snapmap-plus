@@ -713,7 +713,7 @@ static void test_hitscan_radius(void)
     CHECK(has(g_log, "bare\tnil"));
 }
 
-static void test_effects_sound(void)
+static void test_effects(void)
 {
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
@@ -723,7 +723,6 @@ static void test_effects_sound(void)
         "  print('moved', render.move_effect(e, {x = 20, y = 0, z = 0}, {x = -1, y = 0, z = 0}), e:position().x, math.floor(e:yaw() + 0.5))\n"
         "  print('effect', render.play_effect(e, 'FX_CINEMATIC_8'), render.stop_effect(e, 'FX_NONE'))\n"
         "  print('stopped', render.stop_effect(e))\n"
-        "  print('sound', sound(self, 'brute/roar'), sound(self, 'brute/roar', 'weapon'))\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "fx\ttrue\ttrue"));
@@ -739,9 +738,6 @@ static void test_effects_sound(void)
     CHECK(!strstr(g_events, "entity StartFX@mods/" SALT "/ai/brute"));
     CHECK(has(g_log, "stopped\ttrue"));
     CHECK(has(g_events, "post remove@mods/" SALT "/fx/beam_impact();"));
-    CHECK(has(g_log, "sound\ttrue\ttrue"));
-    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/roar_" SALT ",0);"));
-    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/roar_" SALT ",7);"));
 }
 
 /* The Graphics SDK's calls: an SDK effect played at a point and on an entity's joint with a colour, an environment set
@@ -1224,8 +1220,6 @@ static void test_refusals(void)
             "3", "\"end_effects_at_once\" can only use this mod's own content");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  render.move_effect(ent(3), {x = 1, y = 2, z = 3})\nend)\n",
             "3", "\"move_effect\" moves an effect made by play_effect(effect, pos); this entity is not one");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  sound(self, 'brute/roar', 'loud')\nend)\n",
-            "3", "\"sound\" knows no channel \"loud\"; use any, voice, body, weapon or item");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):fire('rocket', 'muzzle', ent(2))\nend)\n",
             "3", "\"fire\" works on demons; this entity is not one");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  self:fire('damage/rock', 'muzzle', ent(2))\nend)\n",
@@ -1906,7 +1900,7 @@ int main(void)
     test_decal_burn_owner();
     test_client_realm_combat_refusals();
     test_hitscan_radius();
-    test_effects_sound();
+    test_effects();
     test_sdk_calls();
     test_fx_hard_stops();
     test_fx_model_birth();

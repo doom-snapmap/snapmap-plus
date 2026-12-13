@@ -890,13 +890,14 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
                            sh_mb_script_call_fn fn, void *context, char forced)
 {
     static const struct { const char *word; int arg; } plain[] = {
-        { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 }, { "owns", 1 } };
-    static const char *const audio[] = { "post_event", "play_wav", "play_speech" };
+        { "native", 1 }, { "play_effect", 1 }, { "decl", 2 }, { "uses", 1 }, { "owns", 1 } };
+    static const char *const audio[] = { "post_event", "play_wav", "play_speech", "play_at", "play_ai_sound", "event_action", "event_info" };
     const char *call = NULL, *name = NULL, *first = NULL;
     char callee[96];
     size_t nlen = 0, flen = 0, native_at = (size_t)-1, next = 0, k, j;
     int which = 1, l2 = 0, got, what = SH_MB_SCRIPT_ASSET;
     char lib = forced;
+    if (forced == ':') call = "sound";
     for (k = 0; !forced && k < sizeof plain / sizeof plain[0] && !call; k++)
         if (strlen(plain[k].word) == wl && !memcmp(t + s, plain[k].word, wl)) { call = plain[k].word; which = plain[k].arg; }
     if (!call) {
@@ -921,6 +922,9 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
             if (strlen(audio[k]) == e - j && !memcmp(t + j, audio[k], e - j)) {
                 _snprintf_s(callee, sizeof callee, _TRUNCATE, "audio.%s", audio[k]);
                 call = callee;
+                if (!strcmp(call, "audio.play_ai_sound")) { call = "sound"; which = 3; }
+                else if (!strcmp(call, "audio.play_at")) call = "sound";
+                else if (!strcmp(call, "audio.event_info") || !strcmp(call, "audio.event_action")) call = "audio.post_event";
             }
         if (!call) return;
         i = e;
@@ -929,7 +933,7 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
     if (j >= n) return;
     if (t[j] == '(') {
         got = mbs_arg(t, n, j + 1, &name, &nlen, &native_at, &next);
-        if (which == 2) {
+        while (which-- > 1) {
             if (got == 1) { first = name; flen = nlen; }
             if (next >= n || t[next] != ',') return;       /* the argument that names the asset is not given */
             native_at = (size_t)-1;
@@ -992,6 +996,9 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
             size_t nlen = 0;
             while (i < n && mbs_ident(t[i])) i++;
             wl = i - s;
+            if (field == 2 && ((wl == 10 && !memcmp(t + s, "play_sound", 10)) ||
+                               (wl == 9 && !memcmp(t + s, "set_sound", 9))))
+                mbs_asset_call(&st, t, n, s, wl, i, line, fn, context, ':');
             if (!field) {
                 if (wl == 2 && !memcmp(t + s, "on", 2)) {
                     int l2 = 0;
@@ -1001,7 +1008,7 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                         e = j;
                         while (e < n && mbs_ident(t[e])) e++;
                         if (e > j && mbs_ident_start(t[j])) {
-                            char ev[16];
+                            char ev[64];
                             int what = 0, got;
                             size_t el = e - j;
                             if (el < sizeof ev) {
@@ -1061,7 +1068,7 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
         }
         if (c == ':') {
             if (i + 1 < n && t[i + 1] == ':') { i += 2; field = 0; }
-            else { i++; field = 1; }
+            else { i++; field = 2; }
             continue;
         }
         i++;

@@ -546,8 +546,7 @@ static void *check_decl(lua_State *L, int arg, const char *call, const char *typ
     if (lua_type(L, arg) != LUA_TSTRING && !lua_isuserdata(L, arg))
         sh_script_refuse(L, "\"%s\" needs %s (the name of a %s decl of this mod, or of DOOM's with native(name)), "
                             "got %s", call, what, type, lua_isnoneornil(L, arg) ? "nothing" : luaL_typename(L, arg));
-    full = strcmp(type, "sound") ? sh_script_check_name(L, arg, call, 1, &is_game)
-                                 : sh_script_check_sound_name(L, arg, call, 1, &is_game);
+    full = sh_script_check_name(L, arg, call, 1, &is_game);
     if (!CE(decl)) return NULL;
     decl = g_ce.decl(type, full);
     if (!decl && is_game)
@@ -1375,26 +1374,6 @@ static int l_explode(lua_State *L)
     call_spawn(L, 3, pos, 0.0);
     if (!lua_isnil(L, -1)) effects_mark(L, lua_gettop(L));
     return 1;
-}
-
-/* sound(e, sound, [channel]) */
-static int l_sound(lua_State *L)
-{
-    sh_script_earg a[2];
-    int channel = 0;
-    void *ent = sh_script_api_entity(L, 1, "sound", NULL);
-    void *decl = check_decl(L, 2, "sound", "sound", "the sound");
-    if (!lua_isnoneornil(L, 3)) {
-        const char *c = sh_script_api_check_text(L, 3, "sound", "the channel", SH_SCRIPT_TEXT_ANY);
-        channel = sh_script_combat_channel(c);
-        if (channel < 0)
-            sh_script_refuse(L, "\"sound\" knows no channel \"%s\"; use any, voice, body, weapon or item", c);
-    }
-    if (!ent || !decl) return bool1(L, 0);
-    memset(a, 0, sizeof a);
-    a[0].type = 'd'; a[0].p = decl;
-    a[1] = sh_script_earg_int(channel);
-    return bool1(L, sh_script_api_event(ent, "startSoundShader", a, 2, NULL));
 }
 
 /* The joint `name` of `ent` in world space. 1 when the entity has it. */
@@ -2397,7 +2376,6 @@ static int l_incoming(lua_State *L)
 #include "script_api_render_combat.gen.h"
 #include "script_api_weapon_combat.gen.h"
 extern void sh_script_entity_damage_register(void);
-#include "script_api_audio_combat.gen.h"
 #include "script_api_anim_combat.gen.h"
 #ifdef SH_SCRIPT_PURE
 #define SH_AI_EMBED_COMBAT
@@ -2413,7 +2391,6 @@ void sh_script_combat_register(void)
     sh_script_api_add_rows(k_api_render_combat, K_API_RENDER_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_weapon_combat, K_API_WEAPON_COMBAT_COUNT);
     sh_script_entity_damage_register();
-    sh_script_api_add_rows(k_api_audio_combat, K_API_AUDIO_COMBAT_COUNT);
     sh_script_api_add_rows(k_api_anim_combat, K_API_ANIM_COMBAT_COUNT);
     sh_ai_combat_register(&g_ce, store_ai_twitch);
 }

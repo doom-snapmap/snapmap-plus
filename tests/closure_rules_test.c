@@ -214,7 +214,7 @@ static void test_scan(void)
         "local s = \"sound(e, 'in a string')\" --[[ native(\"c3\") ]]\n"                      /* 2 */
         "entity.spawn(\"gib\", pos) entity.spawn(native(\"campaign/boss\"), pos) entity.spawn(name, pos)\n"        /* 3 */
         "play_effect(\"fx/sparks\", at) play_effect(self, \"FX_HIT\")\n"                      /* 4 */
-        "sound(self, \"crate/creak\", \"voice\") sound(self, native(\"play_alarm\")) sound(self, pick())\n"  /* 5 */
+        "self:play_sound(\"crate/creak\", \"voice\") self:play_sound(native(\"play_alarm\")) self:play_sound(pick())\n"  /* 5 */
         "decl(\"damage\", \"claw\") decl(\"fx\", native(\"fx/boom\")) decl(kind, \"x\") decl(\"damage\")\n"  /* 6 */
         "audio.post_event(\"play_boom\", obj) audio.play_wav('hit.wav', { volume = 1 })\n"   /* 7 */
         "audio.play_speech [[lines/hello]] audio.stop_all()\n"                                /* 8 */
@@ -223,8 +223,10 @@ static void test_scan(void)
         "uses(\"effects/boss_\") uses(prefix) uses \"sounds/\"\n"                             /* 11 */
         "self:sound(\"method\") x.spawn(\"field\") t.audio.play_wav(\"field\")\n"             /* 12 */
         "local n = native(\"fx/later\") after(1, function() local a, b = 1, 2 end)\n"         /* 13 */
-        "sound(pick(function() return a, b end), \"second\")\n"                               /* 14 */
-        "on.camera(function() end) on.weapon_fire(f) on.map_start(f) on.spawn(\"ai/imp\", f)\n";   /* 15 */
+        "pick(function() return a, b end):play_sound(\"second\")\n"                               /* 14 */
+        "on.camera(function() end) on.weapon_fire(f) on.map_start(f) on.spawn(\"ai/imp\", f)\n"    /* 15 */
+        "s:set_sound(\"chime\") audio.play_at(\"bell\",pos) audio.play_ai_sound(\"all\",pick(a,b),native(\"alert\"))\n"
+        "audio.event_info(\"play_hello\") audio.event_action(\"play_bell\",\"stop\")\n";
     static const char want[] =
         "3:spawn:gib|3:spawn!:campaign/boss|3:spawn?:|4:play_effect:fx/sparks|4:play_effect?:|"
         "5:sound:crate/creak|5:sound!:play_alarm|5:sound?:|"
@@ -232,7 +234,8 @@ static void test_scan(void)
         "7:audio.post_event:play_boom|7:audio.play_wav:hit.wav|8:audio.play_speech:lines/hello|"
         "10:enemy.bind:ai/imp|10:weapon.register:weapon/player/blade|10:enemy.bind:no|"   /* a library's bind binds an entity */
         "11:uses:effects/boss_|11:uses?:|11:uses:sounds/|"
-        "13:native!:fx/later|14:sound:second|15:hook camera:|15:hook weapon_fire:|";
+        "13:native!:fx/later|14:sound:second|15:hook camera:|15:hook weapon_fire:|"
+        "16:sound:chime|16:sound:bell|16:sound!:alert|17:audio.post_event:play_hello|17:audio.post_event:play_bell|";
     printf("-- the static pass: the calls that take an asset's name, uses() and the engine's hooks\n");
     g_scan[0] = 0;
     sh_mb_script_scan(text, sizeof text - 1, scan_cb, NULL);
@@ -260,7 +263,7 @@ static void test_build_feed(const char *top)
              "  local fx = native(\"fx/s3_boom\")\n"
              "  local mega = native(\"maps/game/sp/intro/intro/s3_mega.decl\")\n"
              "  decl(\"damage\", native(\"s3_claw\"))\n"
-             "  sound(e, native(\"play_s3_alarm\"))\n"
+             "  e:play_sound(native(\"play_s3_alarm\"))\n"
              "  audio.post_event(\"play_s3_alarm\")\n"
              "  uses(e.prefix)\n"
              "end)\n"
@@ -315,7 +318,7 @@ static void test_closure(const char *top)
     mt_write(folder, "scripts\\crate.lua",
              "api = 1\n"
              "on.spawn(\"crate\", function(e)\n"
-             "  sound(e, \"crate/creak\")\n"
+             "  e:play_sound(\"crate/creak\")\n"
              "  audio.play_wav(\"hit.wav\")\n"
              "  audio.play_speech(\"lines/hello\")\n"
              "  uses(\"materials/loose_\")\n"
@@ -505,7 +508,7 @@ static void test_reasons(const char *top)
     printf("-- why each file of a mod travels: its root, and the files that lead to it\n");
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\reasons", top);
     write_sounds_pack(folder);
-    mt_write(folder, "scripts\\crate.lua", "api = 1\non.spawn(\"crate\", function(e) sound(e, \"crate/creak\") end)\n");
+    mt_write(folder, "scripts\\crate.lua", "api = 1\non.spawn(\"crate\", function(e) e:play_sound(\"crate/creak\") end)\n");
     mt_write(folder, "scripts\\everywhere.lua", "api = 1\non.map_start(function() uses(\"materials/loose_a\") end)\n");
     if (!build(folder, &b)) { sh_mb_free(&b); return; }
     CHECK(sh_unit_reasons(&b, folder, &r, &why));

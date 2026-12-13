@@ -1,9 +1,9 @@
 {
-  "doc": "Plays and controls the game's sound through its Wwise audio engine; every sound a script starts is stopped when the map ends.",
+  "doc": "Controls sound events, spatial playback and the software mixer for the current map.",
   "namespaces": [
     {
       "name": "audio", "global": true, "call": ".", "lua": "Audio",
-      "doc": "Wwise sound events, parameters, states, switches and sound sources. A source is an entity or a numeric game object id; leaving it out means the global source."
+      "doc": "Wwise sound events, parameters, states, switches and sound sources. A source is an entity or a numeric game object id registered by your mod, with the global source used by default."
     }
   ],
   "api": [
@@ -17,32 +17,45 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["audio.AK.GetIDFromString", "audio.AK.GetIDFromString_w"],
+      "probe": { "fixture": "empty", "lua": "id=audio.id('play_pianoc4')", "expect": "id>0 and id==audio.id('play_pianoc4')", "frames": 3 },
       "doc": "Looks up the Wwise id of a name."
     },
     {
       "name": "audio.post_event", "form": "field", "c": "l_audio_post_event",
       "args": [
-        { "name": "event", "type": "string|integer", "doc": "A Wwise event name or its id." },
-        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, the sound comes from; the global source when left out." }
+        { "name": "event", "type": "string|integer|game_name", "doc": "A Wwise event name or its id." },
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, the sound comes from; the global source when left out." },
+        { "name": "opts", "type": "table", "doc": "Optional settings.", "optional": true }
       ],
       "returns": [
-        { "type": "integer", "doc": "The playing id to pass to audio.stop_playing; 0 when nothing started." }
+        { "type": "boolean", "name": "started" },
+        { "type": "integer", "name": "playing_id", "doc": "Playing id, or zero on failure." }
+      ],
+      "opts": [
+        { "name": "on_end", "type": "function", "doc": "Called on a script tick with the playing id after Wwise finishes." }
       ],
       "realm": "client", "teardown": "audio",
-      "covers": ["audio.AK.PostEvent", "audio.AK.LoadBank", "audio.AK.PostEvent_queue", "audio.product.rule_s_banks", "audio.system.ui_sound", "net.system.client_presentation", "snapmap.system.audio_music"],
+      "needs": ["AkPostEvent", "AkCancelEventCallback"],
+      "covers": ["audio.AK.PostEvent_end_callback", "audio.AK.PostEvent", "audio.AK.LoadBank", "audio.AK.PostEvent_queue", "audio.product.rule_s_banks", "audio.system.ui_sound", "net.system.client_presentation", "snapmap.system.audio_music"],
+      "probe": { "fixture": "empty", "lua": "o=50020; assert(audio.register_obj(o)); ok,id=audio.post_event('play_pianoc4',o,{on_end=function(i) ended=i end}); stopped=ok and audio.stop_playing(id,5)", "expect": "ok and stopped and ended==id", "frames": 12, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
       "doc": "Starts a Wwise sound event and returns its playing id."
     },
     {
       "name": "audio.stop_playing", "form": "field", "c": "l_audio_stop_playing",
       "args": [
         { "name": "playing_id", "type": "integer", "doc": "A playing id from audio.post_event." },
-        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." }
+        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." },
+        { "name": "opts", "type": "table", "doc": "Optional settings.", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the sound was stopped." }
       ],
+      "opts": [
+        { "name": "curve", "type": "integer", "doc": "Wwise fade curve from 0 to 8, default 4 for linear." }
+      ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.StopPlayingID"],
+      "probe": { "fixture": "empty", "lua": "o=50021; assert(audio.register_obj(o)); ok,id=audio.post_event('play_pianoc4',o); stopped=audio.stop_playing(id,1)", "expect": "ok and stopped and not audio.stop_playing(id)", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
       "doc": "Stops one playing sound, with an optional fade-out."
     },
     {
@@ -55,7 +68,8 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.StopAll", "entity.idEntity.slot095_StopAllSounds"],
-      "doc": "Stops every sound playing on a source."
+      "probe": { "fixture": "empty", "lua": "o=50022; assert(audio.register_obj(o)); ok,id=audio.post_event('play_pianoc4',o); stopped=audio.stop_all(o)", "expect": "ok and stopped and not audio.stop_playing(id)", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
+      "doc": "Stops this mod's posted events on one source or all sources when omitted."
     },
     {
       "name": "audio.set_rtpc", "form": "field", "c": "l_audio_set_rtpc",
@@ -63,13 +77,20 @@
         { "name": "name", "type": "string", "doc": "The name of the Wwise real-time parameter." },
         { "name": "value", "type": "number" },
         { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, to set it on; the global source when left out." },
-        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to move to the value over; 0 when left out." }
+        { "name": "fade_ms", "type": "integer", "doc": "Fade in milliseconds, default zero.", "optional": true },
+        { "name": "opts", "type": "table", "doc": "Optional settings.", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the value was set." }
       ],
+      "opts": [
+        { "name": "curve", "type": "integer", "doc": "Wwise fade curve from 0 to 8, default 4 for linear." },
+        { "name": "bypass", "type": "boolean", "doc": "Bypass internal interpolation, default false." }
+      ],
       "realm": "client", "teardown": "audio",
-      "covers": ["audio.AK.SetRTPCValue_id", "audio.AK.SetRTPC_internal"],
+      "needs": ["AkSetRTPCValue", "AkQueryGetRTPCValue"],
+      "covers": ["audio.AK.SetRTPCValue_name", "audio.AK.SetRTPCValue_id", "audio.AK.SetRTPC_internal"],
+      "probe": { "fixture": "empty", "lua": "ok=audio.set_rtpc('sound_volume',0.5)", "expect": "ok and math.abs(audio.rtpc('sound_volume')-0.5)<0.001", "frames": 3 },
       "doc": "Sets a Wwise real-time parameter, optionally for one source and with a fade."
     },
     {
@@ -82,7 +103,9 @@
         { "type": "boolean", "doc": "True when the state was set; false when a name has no id." }
       ],
       "realm": "client", "teardown": "audio",
-      "covers": ["audio.AK.SetState_flags"],
+      "needs": ["AkSetState", "AkQueryGetState"],
+      "covers": ["audio.AK.SetState", "audio.AK.SetState_flags"],
+      "probe": { "fixture": "empty", "lua": "id=audio.id('Light'); ok=audio.set_state('Combat_States','Light')", "expect": "ok and audio.state('Combat_States')==id", "frames": 3 },
       "doc": "Sets a Wwise state group to a state."
     },
     {
@@ -96,13 +119,15 @@
         { "type": "boolean", "doc": "True when the switch was set." }
       ],
       "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no switch query.",
       "covers": ["audio.AK.SetSwitch", "audio.AK.SetSwitch_id"],
+      "probe": { "fixture": "empty", "lua": "o=50023; assert(audio.register_obj(o)); ok=audio.set_switch('locality','first_person',o)", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
       "doc": "Sets a Wwise switch group to a switch for a source."
     },
     {
       "name": "audio.register_obj", "form": "field", "c": "l_audio_register_obj",
       "args": [
-        { "name": "id", "type": "integer", "doc": "The numeric game object id to create." },
+        { "name": "id", "type": "integer", "doc": "A unique positive id above 16383 outside the reserved entity and mixer ranges." },
         { "name": "flags", "type": "integer", "optional": true, "doc": "Wwise game object flags; 0 when left out." }
       ],
       "returns": [
@@ -110,6 +135,7 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.RegisterGameObj", "audio.AK.RegisterGameObj_named"],
+      "probe": { "fixture": "empty", "lua": "ok=audio.register_obj(50001)", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
       "doc": "Creates a custom sound source with a numeric id; it is removed when the map ends."
     },
     {
@@ -122,12 +148,13 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.UnregisterGameObj"],
+      "probe": { "fixture": "empty", "lua": "o=50024; assert(audio.register_obj(o)); ok=audio.unregister_obj(o)", "expect": "ok and audio.register_obj(o)", "frames": 3, "observe": { "read": "audio_playing", "field": "game_objects", "op": "gt", "value": 0 } },
       "doc": "Removes a custom sound source."
     },
     {
       "name": "audio.set_position", "form": "field", "c": "l_audio_set_position",
       "args": [
-        { "name": "source", "type": "entity|integer|nil", "doc": "The entity, or numeric game object id, to move; pass nil for the global source." },
+        { "name": "source", "type": "integer", "doc": "An id registered by this mod with audio.register_obj." },
         { "name": "position", "type": "vec3", "doc": "World position; the game's own axes are converted for the audio engine." },
         { "name": "forward", "type": "vec3", "optional": true, "doc": "The direction the source faces; 1, 0, 0 when left out." },
         { "name": "up", "type": "vec3", "optional": true, "doc": "The source's up direction; 0, 0, 1 when left out." }
@@ -136,7 +163,9 @@
         { "type": "boolean", "doc": "True when the position was set." }
       ],
       "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no position query.",
       "covers": ["audio.AK.SetPosition"],
+      "probe": { "fixture": "empty", "lua": "o=50025; assert(audio.register_obj(o)); ok=audio.set_position(o,{0,0,0})", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
       "doc": "Places a sound source at a world position and orientation."
     },
     {
@@ -147,51 +176,93 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok=audio.pcm_available()", "expect": "ok and audio.pcm_available()", "frames": 3 },
       "doc": "Reports whether the game's audio-input (PCM) seam is available."
     },
     {
       "name": "audio.play_wav", "form": "field", "c": "l_audio_play_wav",
       "args": [
         { "name": "path", "type": "string", "doc": "Mod-relative path to a .wav file inside this mod's served assets." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist." }
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings." }
       ],
       "returns": [
-        { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
+        { "type": "boolean", "name": "started" },
+        { "type": "integer", "name": "voice_id", "doc": "Voice id, or zero on failure." }
+      ],
+      "opts": [
+        { "name": "volume", "type": "number", "doc": "Linear gain, default 1." },
+        { "name": "pitch", "type": "number", "doc": "Playback speed multiplier from 0.1 to 4, default 1." },
+        { "name": "loop", "type": "boolean", "doc": "Repeat playback, default false." },
+        { "name": "position", "type": "vec3", "doc": "World position, default nonspatial." },
+        { "name": "entity", "type": "entity", "doc": "Follow this entity instead of a fixed position." },
+        { "name": "min_dist", "type": "number", "doc": "Near attenuation hint in world units, default 0." },
+        { "name": "max_dist", "type": "number", "doc": "Far attenuation hint in world units, default 0." },
+        { "name": "seek", "type": "number", "doc": "Initial offset in seconds, default 0." }
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.AK.LoadBank", "audio.product.mixer", "audio.system.ui_sound"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_wav('audio/probe.wav',{loop=true})", "expect": "ok and audio.is_voice_playing(v)", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space."
     },
     {
       "name": "audio.play_speech", "form": "field", "c": "l_audio_play_speech",
       "args": [
         { "name": "name", "type": "string", "doc": "Name of a baked type speech decl (with or without .wav/.decl extension)." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist." }
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings." }
       ],
       "returns": [
-        { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
+        { "type": "boolean", "name": "started" },
+        { "type": "integer", "name": "voice_id", "doc": "Voice id, or zero on failure." }
+      ],
+      "opts": [
+        { "name": "volume", "type": "number", "doc": "Linear gain, default 1." },
+        { "name": "pitch", "type": "number", "doc": "Playback speed multiplier from 0.1 to 4, default 1." },
+        { "name": "loop", "type": "boolean", "doc": "Repeat playback, default false." },
+        { "name": "position", "type": "vec3", "doc": "World position, default nonspatial." },
+        { "name": "entity", "type": "entity", "doc": "Follow this entity instead of a fixed position." },
+        { "name": "min_dist", "type": "number", "doc": "Near attenuation hint in world units, default 0." },
+        { "name": "max_dist", "type": "number", "doc": "Far attenuation hint in world units, default 0." },
+        { "name": "seek", "type": "number", "doc": "Initial offset in seconds, default 0." }
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.speech"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_speech('audio/probe.wav',{loop=true})", "expect": "ok and audio.is_voice_playing(v)", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS."
     },
     {
       "name": "audio.speak", "form": "field", "c": "l_audio_speak",
       "args": [
-        { "name": "text", "type": "string", "doc": "The words to speak; empty text plays nothing and returns 0." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: voice, rate (or speed, -10..10), tone (or pitch, -10..10), volume, loop, position (vec3), entity, min_dist, max_dist." }
+        { "name": "text", "type": "string", "doc": "Words to speak." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings." }
       ],
       "returns": [
-        { "type": "integer", "doc": "A voice id for audio.stop_voice, audio.is_voice_playing and audio.set_voice_volume; 0 when speech could not be played." }
+        { "type": "boolean", "name": "started" },
+        { "type": "integer", "name": "voice_id", "doc": "Voice id, or zero on failure." }
+      ],
+      "opts": [
+        { "name": "volume", "type": "number", "doc": "Linear gain, default 1." },
+        { "name": "playback_pitch", "type": "number", "doc": "Playback speed multiplier from 0.1 to 4, default 1." },
+        { "name": "loop", "type": "boolean", "doc": "Repeat playback, default false." },
+        { "name": "position", "type": "vec3", "doc": "World position, default nonspatial." },
+        { "name": "entity", "type": "entity", "doc": "Follow this entity instead of a fixed position." },
+        { "name": "min_dist", "type": "number", "doc": "Near attenuation hint in world units, default 0." },
+        { "name": "max_dist", "type": "number", "doc": "Far attenuation hint in world units, default 0." },
+        { "name": "seek", "type": "number", "doc": "Initial offset in seconds, default 0." },
+        { "name": "voice", "type": "string", "doc": "Voice name, default system voice." },
+        { "name": "rate", "type": "integer", "doc": "Speech rate from -10 to 10, default 0." },
+        { "name": "tone", "type": "integer", "doc": "Speech pitch from -10 to 10, default 0." },
+        { "name": "speed", "type": "integer", "doc": "Speech rate when rate is omitted." },
+        { "name": "pitch", "type": "integer", "doc": "Speech pitch when tone is omitted." }
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.speech"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.speak('Test',{loop=true})", "expect": "ok and audio.is_voice_playing(v)", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space."
     },
     {
       "name": "audio.stop_voice", "form": "field", "c": "l_audio_stop_voice",
       "args": [
-        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." },
         { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." }
       ],
       "returns": [
@@ -199,6 +270,7 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.stop_voice(v)", "expect": "ok and r and not audio.is_voice_playing(v)", "frames": 3, "observe": { "read": "audio_playing", "field": "game_objects", "op": "gt", "value": 0 } },
       "doc": "Stops one software-mixed voice, with an optional fade-out."
     },
     {
@@ -211,12 +283,13 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.stop_all_voices()", "expect": "ok and r and not audio.is_voice_playing(v)", "frames": 3, "observe": { "read": "audio_playing", "field": "game_objects", "op": "gt", "value": 0 } },
       "doc": "Stops every active software-mixed voice."
     },
     {
       "name": "audio.set_voice_volume", "form": "field", "c": "l_audio_set_voice_volume",
       "args": [
-        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav, audio.play_speech or audio.speak." },
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." },
         { "name": "volume", "type": "number", "doc": "Linear volume multiplier (0 silent, 1 unity)." }
       ],
       "returns": [
@@ -224,12 +297,13 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.set_voice_volume(v,0.5)", "expect": "ok and r and audio.voice_volume(v)==0.5", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Changes the volume of a playing software-mixed voice."
     },
     {
       "name": "audio.set_voice_pitch", "form": "field", "c": "l_audio_set_voice_pitch",
       "args": [
-        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav, audio.play_speech or audio.speak." },
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." },
         { "name": "pitch", "type": "number", "doc": "Live playback speed and pitch multiplier (0.1..4.0; 1.0 normal)." }
       ],
       "returns": [
@@ -237,19 +311,552 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.set_voice_pitch(v,0.5)", "expect": "ok and r and audio.voice_pitch(v)==0.5", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking."
     },
     {
       "name": "audio.is_voice_playing", "form": "field", "c": "l_audio_is_voice_playing",
       "args": [
-        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." }
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True while the voice is still active in the mixer." }
       ],
       "realm": "client", "teardown": "none",
       "covers": ["audio.product.mixer"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true});", "expect": "ok and audio.is_voice_playing(v) and audio.voice_state(v).length>0", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
       "doc": "Reports whether a software-mixed voice is currently playing."
+    },
+    {
+      "name": "audio.event_action", "form": "field", "c": "l_audio_event_action",
+      "args": [
+        { "name": "event", "type": "string|integer|game_name", "doc": "A Wwise event name or id; resolved through the mod's own bank first, as audio.post_event does." },
+        { "name": "action", "type": "string", "doc": "stop, pause, resume or break" },
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The source; the global source when left out." },
+        { "name": "fade_ms", "type": "integer", "optional": true },
+        { "name": "opts", "type": "table", "doc": "Optional settings.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "curve", "type": "integer", "doc": "Wwise fade curve from 0 to 8, default 4 for linear." }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["AkGetIDFromString", "AkExecuteActionOnEvent"],
+      "covers": ["audio.AK.ExecuteActionOnEvent"],
+      "probe": { "fixture": "empty", "lua": "o=50026; assert(audio.register_obj(o)); ok,id=audio.post_event('play_pianoc4',o); paused=audio.event_action('play_pianoc4','pause',o,0)", "expect": "ok and paused and audio.event_action('play_pianoc4','resume',o)", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_playing", "op": "gt", "value": 0 } },
+      "doc": "Stops, pauses, resumes or breaks this mod's instances of one Wwise event."
+    },
+    {
+      "name": "audio.set_aux_sends", "form": "field", "c": "l_audio_set_aux_sends",
+      "args": [
+        { "name": "source", "type": "integer", "doc": "A game object the mod registered." },
+        { "name": "sends", "type": "table", "doc": "Up to four {bus = name or id, level = 0..1} entries; empty clears them." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no aux sends query.",
+      "needs": ["AkSetGameObjectAuxSendValues"],
+      "covers": ["audio.AK.SetGameObjectAuxSendValues"],
+      "probe": { "fixture": "empty", "lua": "o=50027; assert(audio.register_obj(o)); ok=audio.set_aux_sends(o,{})", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
+      "doc": "Routes one of the mod's sound sources into reverb buses."
+    },
+    {
+      "name": "audio.set_dry_level", "form": "field", "c": "l_audio_set_dry_level",
+      "args": [
+        { "name": "source", "type": "integer", "doc": "A game object the mod registered." },
+        { "name": "level", "type": "number", "doc": "0..1" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no dry level query.",
+      "needs": ["AkSetGameObjectOutputBusVolume"],
+      "covers": ["audio.AK.SetGameObjectOutputBusVolume"],
+      "probe": { "fixture": "empty", "lua": "o=50028; assert(audio.register_obj(o)); ok=audio.set_dry_level(o,0.75)", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
+      "doc": "Sets the dry (direct) level of one of the mod's sound sources."
+    },
+    {
+      "name": "audio.set_occlusion", "form": "field", "c": "l_audio_set_occlusion",
+      "args": [
+        { "name": "source", "type": "integer", "doc": "A game object the mod registered." },
+        { "name": "obstruction", "type": "number", "doc": "0..1" },
+        { "name": "occlusion", "type": "number", "doc": "0..1" },
+        { "name": "listener", "type": "integer", "doc": "Listener index from 0 to 7, default zero.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no occlusion query.",
+      "needs": ["AkSetObjectObstructionAndOcclusion"],
+      "covers": ["audio.AK.SetObjectObstructionAndOcclusion"],
+      "probe": { "fixture": "empty", "lua": "o=50029; assert(audio.register_obj(o)); ok=audio.set_occlusion(o,0.2,0.3)", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
+      "doc": "Sets obstruction and occlusion on one of the mod's sound sources."
+    },
+    {
+      "name": "audio.set_attenuation_scale", "form": "field", "c": "l_audio_set_attenuation_scale",
+      "args": [
+        { "name": "source", "type": "integer", "doc": "A game object the mod registered." },
+        { "name": "scale", "type": "number", "doc": "greater than 0; 1 is the authored distance" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "write_only": "This Wwise build has no attenuation scale query.",
+      "needs": ["AkSetAttenuationScalingFactor"],
+      "covers": ["audio.AK.SetAttenuationScalingFactor"],
+      "probe": { "fixture": "empty", "lua": "o=50030; assert(audio.register_obj(o)); ok=audio.set_attenuation_scale(o,1.25)", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "script_audio.ntracked_objs", "op": "gt", "value": 0 } },
+      "doc": "Scales the distance one of the mod's sound sources carries."
+    },
+    {
+      "name": "audio.rtpc", "form": "field", "c": "l_audio_rtpc",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "source", "type": "entity|integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["AkGetIDFromString", "AkQueryGetRTPCValue"],
+      "covers": ["audio.AK.Query_GetRTPCValue"],
+      "probe": { "fixture": "empty", "lua": "ok=audio.set_rtpc('sound_volume',0.5)", "expect": "ok and math.abs(audio.rtpc('sound_volume')-0.5)<0.001", "frames": 3 },
+      "doc": "Reads a Wwise real-time parameter, globally or on one source."
+    },
+    {
+      "name": "audio.state", "form": "field", "c": "l_audio_state",
+      "args": [
+        { "name": "group", "type": "string|integer" }
+      ],
+      "returns": [
+        { "type": "integer|nil", "doc": "State id to compare with audio.id(name), or nil for an unavailable group." }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["AkGetIDFromString", "AkQueryGetState"],
+      "covers": ["audio.AK.Query_GetState"],
+      "probe": { "fixture": "empty", "lua": "id=audio.id('Light'); ok=audio.set_state('Combat_States','Light')", "expect": "ok and audio.state('Combat_States')==id", "frames": 3 },
+      "doc": "Reads the current state of a Wwise state group."
+    },
+    {
+      "name": "audio.play_at", "form": "field", "c": "l_audio_play_at",
+      "args": [
+        { "name": "shader", "type": "string|game_name|decl", "doc": "A sound decl, a mod sound name or native(name)." },
+        { "name": "position", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Override individual sound shader settings." }
+      ],
+      "returns": [
+        { "type": "sound|nil" }
+      ],
+      "opts": [
+        { "name": "volume", "type": "number|table", "doc": "Gain in dB, as a value or {min, max, granularity}, default from shader." },
+        { "name": "pitch", "type": "number|table", "doc": "Pitch in semitones, as a value or {min, max, granularity}, default from shader." },
+        { "name": "delay", "type": "number|table", "doc": "Delay in seconds, as a value or {min, max, granularity}, default from shader." },
+        { "name": "min_distance", "type": "number", "doc": "Distance in world units, default from shader." },
+        { "name": "max_distance", "type": "number", "doc": "Distance in world units, default from shader." },
+        { "name": "fade_in", "type": "number", "doc": "Fade in seconds, default from shader." },
+        { "name": "fade_out", "type": "number", "doc": "Fade in seconds, default from shader." },
+        { "name": "global", "type": "boolean", "doc": "Use nonspatial playback, default from shader." },
+        { "name": "environmental", "type": "boolean", "doc": "Use environmental playback, default from shader." },
+        { "name": "no_occlusion", "type": "boolean", "doc": "Disable occlusion, default from shader." },
+        { "name": "looping", "type": "boolean", "doc": "Loop the event, default from shader." },
+        { "name": "amplitude", "type": "boolean", "doc": "Request amplitude feedback, default from shader." },
+        { "name": "ignore_dry", "type": "boolean", "doc": "Ignore the dry send, default from shader." },
+        { "name": "no_virtualize", "type": "boolean", "doc": "Keep the voice active, default from shader." },
+        { "name": "axis", "type": "table", "doc": "Three orientation vectors, default identity." },
+        { "name": "listener", "type": "integer", "doc": "Listener id, default -1 for the first active listener." }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime", "SoundWorldStartSoundParms"],
+      "covers": ["audio.idSoundWorldLocal.StartSoundParms"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true}));", "expect": "s:exists() and s:is_playing()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Plays a sound decl at a world position and returns a handle to it."
+    },
+    {
+      "name": "stop", "form": "method", "on": "sound", "c": "l_sound_stop",
+      "args": [
+        { "name": "fade_ms", "type": "integer", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.stop"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:stop(1)", "expect": "r and (not s:exists() or not s:is_playing())", "frames": 10 },
+      "doc": "Stops the sound, fading out over fade_ms."
+    },
+    {
+      "name": "set_volume", "form": "method", "on": "sound", "c": "l_sound_set_volume",
+      "args": [
+        { "name": "db", "type": "number", "doc": "Gain in dB." },
+        { "name": "fade_ms", "type": "integer", "doc": "Fade in milliseconds, default zero.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_volume"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:set_volume(-6,1)", "expect": "r and math.abs(s:volume()+6)<0.001", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Fades the sound to a gain in decibels."
+    },
+    {
+      "name": "volume", "form": "method", "on": "sound", "c": "l_sound_volume",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_volume"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:set_volume(-6,1)", "expect": "r and math.abs(s:volume()+6)<0.001", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Reads the current volume fade in decibels, or nil after the sound ends."
+    },
+    {
+      "name": "set_pitch", "form": "method", "on": "sound", "c": "l_sound_set_pitch",
+      "args": [
+        { "name": "pitch", "type": "number", "doc": "Pitch in semitones." },
+        { "name": "fade_ms", "type": "integer", "doc": "Fade in milliseconds, default zero.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_pitch"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:set_pitch(1,1)", "expect": "r and math.abs(s:pitch()-1)<0.001", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Fades the sound to a pitch in semitones over the specified number of milliseconds."
+    },
+    {
+      "name": "pitch", "form": "method", "on": "sound", "c": "l_sound_pitch",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_pitch"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:set_pitch(1,1)", "expect": "r and math.abs(s:pitch()-1)<0.001", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Reads the current pitch fade in semitones, or nil after the sound ends."
+    },
+    {
+      "name": "set_position", "form": "method", "on": "sound", "c": "l_sound_set_position",
+      "args": [
+        { "name": "position", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_position"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "r and math.abs(s:position().x-p.x)<0.01", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Moves the sound."
+    },
+    {
+      "name": "position", "form": "method", "on": "sound", "c": "l_sound_position",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.set_position"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "r and math.abs(s:position().x-p.x)<0.01", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Returns the emitter's world position, or nil after the sound ends."
+    },
+    {
+      "name": "is_playing", "form": "method", "on": "sound", "c": "l_sound_is_playing",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.is_playing"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:is_playing()", "expect": "s:is_playing() and s:exists()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Reports whether the sound world is playing this handle."
+    },
+    {
+      "name": "amplitude", "form": "method", "on": "sound", "c": "l_sound_amplitude",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.amplitude"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:amplitude()", "expect": "r and (type(s:amplitude())=='number')", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Returns amplitude feedback for a sound that requested it."
+    },
+    {
+      "name": "is_audible", "form": "method", "on": "sound", "c": "l_sound_is_audible",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.sound.is_audible"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_pianoc4'),p,{amplitude=true,looping=true})); r=s:is_audible()", "expect": "s:is_audible() and s:exists()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "True when the sound's area is audible from the listener's area."
+    },
+    {
+      "name": "audio.set_area_environment", "form": "field", "c": "l_audio_set_area_environment",
+      "args": [
+        { "name": "position", "type": "vec3", "doc": "Any point in the sound area to change." },
+        { "name": "environment", "type": "string", "doc": "A Wwise environment (aux bus) name, as soundEnvironment_t.soundBus holds." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "dry (0..1), aux (0..1), transition (seconds), override_listener (boolean)" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "dry", "type": "number", "doc": "Direct gain from 0 to 1, default unchanged." },
+        { "name": "aux", "type": "number", "doc": "Auxiliary gain from 0 to 1, default unchanged." },
+        { "name": "transition", "type": "number", "doc": "Transition in seconds, default unchanged." },
+        { "name": "override_listener", "type": "boolean", "doc": "Override the listener environment, default unchanged." },
+        { "name": "gun_environment", "type": "string", "doc": "Environment switch, default unchanged." }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime", "IdStrAssign"],
+      "covers": ["audio.idSoundWorldLocal.SetAreaEnvironment"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); e=assert(audio.area_environment(p)); ok=audio.set_area_environment(p,e.bus or '',{dry=0.625})", "expect": "ok and audio.area_environment(p).dry==0.625", "frames": 3 },
+      "doc": "Sets the reverb environment of the sound area that contains a point."
+    },
+    {
+      "name": "audio.set_portal_openness", "form": "field", "c": "l_audio_set_portal_openness",
+      "args": [
+        { "name": "door", "type": "entity|integer", "doc": "An idSoundDoor entity (its doorNum) or a portal number." },
+        { "name": "openness", "type": "number", "doc": "0 closed .. 1 open" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.idSoundWorldLocal.SetDoorState"],
+      "probe": { "fixture": "room_entities", "lua": "ok=audio.set_portal_openness(0,0.375)", "expect": "ok and audio.portal_openness(0)==0.375", "frames": 3 },
+      "doc": "Sets how far a sound portal is open."
+    },
+    {
+      "name": "audio.occluded_distance", "form": "field", "c": "l_audio_occluded_distance",
+      "args": [
+        { "name": "position", "type": "vec3" },
+        { "name": "callback", "type": "function", "doc": "Called with the distance, or -1 when there is no path." },
+        { "name": "listener", "type": "integer", "doc": "Listener id, default first active listener.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.idSoundWorldLocal.OccludedDistance"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); ok=audio.occluded_distance(p,function(d) distance=d end)", "expect": "ok and type(distance)=='number' and distance>=-1", "frames": 12 },
+      "doc": "Asks for the sound-path distance from a point to the listener; the answer arrives in a later frame."
+    },
+    {
+      "name": "audio.event_info", "form": "field", "c": "l_audio_event_info",
+      "args": [
+        { "name": "event", "type": "string|integer" }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundSystemFindEventData", "SoundWorldGetSoundTime"],
+      "covers": ["audio.idSoundSystemLocal.FindEventData"],
+      "probe": { "fixture": "empty", "lua": "e=audio.event_info('play_pianoc4')", "expect": "e and e.id==audio.id('play_pianoc4')", "frames": 3 },
+      "doc": "Describes a Wwise event from the game's event table."
+    },
+    {
+      "name": "audio.play_ai_sound", "form": "field", "c": "l_audio_play_ai_sound",
+      "args": [
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "A player, peer, peer index, local, remote, all, or nil for everyone." },
+        { "name": "ai", "type": "ai" },
+        { "name": "shader", "type": "string|game_name|decl", "doc": "A sound decl, a mod sound name or native(name)." },
+        { "name": "channel", "type": "string|integer", "doc": "Sound channel name or number from 0 to 39, default any.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "net",
+      "covers": ["audio.idClientGameMsg_PlayAISound.message"],
+      "probe": { "fixture": "arena_ai", "lua": "ok=audio.play_ai_sound('local',assert(first('ai')),native('play_pianoc4'),'body')", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "doc": "Sends the selected clients a stock AI sound message for a networked AI and sound declaration."
+    },
+    {
+      "name": "audio.play_pcm", "form": "field", "c": "l_audio_play_pcm",
+      "args": [
+        { "name": "samples", "type": "table|string", "doc": "Samples from -1 to 1 or signed 16-bit little-endian PCM bytes." },
+        { "name": "sample_rate", "type": "integer", "doc": "Source sample rate from 4000 to 192000 Hz." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings." }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "started" },
+        { "type": "integer", "name": "voice_id", "doc": "Voice id, or zero on failure." }
+      ],
+      "opts": [
+        { "name": "volume", "type": "number", "doc": "Linear gain, default 1." },
+        { "name": "pitch", "type": "number", "doc": "Playback speed multiplier from 0.1 to 4, default 1." },
+        { "name": "loop", "type": "boolean", "doc": "Repeat playback, default false." },
+        { "name": "position", "type": "vec3", "doc": "World position, default nonspatial." },
+        { "name": "entity", "type": "entity", "doc": "Follow this entity instead of a fixed position." },
+        { "name": "min_dist", "type": "number", "doc": "Near attenuation hint in world units, default 0." },
+        { "name": "max_dist", "type": "number", "doc": "Far attenuation hint in world units, default 0." },
+        { "name": "seek", "type": "number", "doc": "Initial offset in seconds, default 0." },
+        { "name": "channels", "type": "integer", "doc": "One for mono or two for interleaved stereo, default one." }
+      ],
+      "realm": "client", "teardown": "audio",
+      "needs": ["AkAudioInputExecCall"],
+      "covers": ["audio.product.play_pcm"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true});", "expect": "ok and audio.is_voice_playing(v) and audio.voice_state(v).length>0", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
+      "doc": "Plays generated samples through the software mixer."
+    },
+    {
+      "name": "audio.voice_state", "form": "field", "c": "l_audio_voice_state",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." },
+        { "name": "seek", "type": "number", "optional": true, "doc": "Seconds to jump to." }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "Playing and loop flags, volume, pitch, time and length in seconds, plus the last mixed peak level." }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["AkAudioInputExecCall"],
+      "covers": ["audio.product.voice_state"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true});", "expect": "ok and audio.is_voice_playing(v) and audio.voice_state(v).length>0", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
+      "doc": "Reads a mixer voice's time, length and level, optionally seeking first."
+    },
+    {
+      "name": "play_sound", "form": "method", "on": "entity", "c": "l_play_sound",
+      "args": [
+        { "name": "shader", "type": "string|game_name|decl", "doc": "A sound decl, a mod sound name or native(name)." },
+        { "name": "channel", "type": "string|integer", "doc": "Sound channel name or number from 0 to 39, default any.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "audio",
+      "covers": ["audio.idEntity.StartSoundShader", "ai.idAI2.slot093_StartSoundShaderThreaded", "entity.idEntity.slot093_StartSoundShader"],
+      "probe": { "fixture": "empty", "lua": "ok=first('player'):play_sound(native('play_pianoc4'),'body')", "expect": "ok", "frames": 3, "observe": { "read": "audio_playing", "field": "sounding_entities", "op": "gt", "value": 0 } },
+      "doc": "Starts a sound on this entity on the calling machine."
+    },
+    {
+      "name": "set_sound", "form": "method", "on": "speaker", "c": "l_speaker_set_sound",
+      "args": [
+        { "name": "shader", "type": "string|game_name|decl", "doc": "A sound decl, a mod sound name or native(name)." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["audio.event.setSoundShader"],
+      "probe": { "fixture": "room_entities", "lua": "sp=assert(entity.spawn(native('speaker'),first('player'):position())); ok=sp:set_sound(native('play_pianoc4'))", "expect": "ok and sp:sound():lower()=='play_pianoc4' and type(sp:is_playing())=='boolean' and sp:remove()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSpeaker", "path": "soundShader" }, "field": "value", "op": "exists" } },
+      "doc": "Assigns the sound shader of this speaker."
+    },
+    {
+      "name": "sound", "form": "method", "on": "speaker", "c": "l_speaker_sound",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["audio.fields.entity_settings"],
+      "probe": { "fixture": "room_entities", "lua": "sp=assert(entity.spawn(native('speaker'),first('player'):position())); ok=sp:set_sound(native('play_pianoc4'))", "expect": "ok and sp:sound():lower()=='play_pianoc4' and type(sp:is_playing())=='boolean' and sp:remove()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSpeaker", "path": "soundShader" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the current sound shader name of this speaker."
+    },
+    {
+      "name": "is_playing", "form": "method", "on": "speaker", "c": "l_speaker_is_playing",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["audio.event.isPlayingSound"],
+      "probe": { "fixture": "room_entities", "lua": "sp=assert(entity.spawn(native('speaker'),first('player'):position())); ok=sp:set_sound(native('play_pianoc4'))", "expect": "ok and sp:sound():lower()=='play_pianoc4' and type(sp:is_playing())=='boolean' and sp:remove()", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSpeaker", "path": "soundShader" }, "field": "value", "op": "exists" } },
+      "doc": "Reports whether this speaker is playing on its voice channel."
+    },
+    {
+      "name": "before_entity_sound", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "entity", "type": "entity" },
+          { "name": "shader", "type": "string|nil" },
+          { "name": "channel", "type": "integer" }
+        ],
+        "returns": [
+          { "type": "boolean|string|game_name|decl|nil" }
+        ]
+      },
+      "compose": "filter",
+      "site": "audio:entity_sound",
+      "realm": "client", "teardown": "hooks",
+      "covers": ["audio.idEntity.StartSoundShader"],
+      "probe": { "fixture": "empty", "lua": "seen=false; on.before_entity_sound('audio_probe',function(e,name,ch) seen=name and name:lower()=='play_pianoc4'; return false end); first('player'):play_sound(native('play_pianoc4'),'body')", "expect": "seen", "frames": 3 },
+      "doc": "Return false to silence an entity or return a sound name or decl to replace its shader before playback."
+    },
+    {
+      "name": "audio.area_environment", "form": "field", "c": "l_audio_area_environment",
+      "args": [
+        { "name": "position", "type": "vec3", "doc": "Any point in the sound area to change." }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.idSoundWorldLocal.SetAreaEnvironment"],
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); e=assert(audio.area_environment(p))", "expect": "audio.area_environment(p).bus==e.bus", "frames": 3 },
+      "doc": "Reads the bus, gun environment, transition, gains and listener override at a point."
+    },
+    {
+      "name": "audio.portal_openness", "form": "field", "c": "l_audio_portal_openness",
+      "args": [
+        { "name": "door", "type": "entity|integer", "doc": "An idSoundDoor entity (its doorNum) or a portal number." }
+      ],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["SoundWorldGetSoundTime"],
+      "covers": ["audio.idSoundWorldLocal.SetDoorState"],
+      "probe": { "fixture": "room_entities", "lua": "ok=audio.set_portal_openness(0,0.375)", "expect": "ok and audio.portal_openness(0)==0.375", "frames": 3 },
+      "doc": "Reads how far a sound portal is open, from zero to one."
+    },
+    {
+      "name": "audio.voice_volume", "form": "field", "c": "l_audio_voice_volume",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." }
+      ],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["audio.product.voice_state"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.set_voice_volume(v,0.5)", "expect": "ok and r and audio.voice_volume(v)==0.5", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
+      "doc": "Reads the current mixer volume multiplier or nil for an inactive voice."
+    },
+    {
+      "name": "audio.voice_pitch", "form": "field", "c": "l_audio_voice_pitch",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "The second result of a successful mixer playback call." }
+      ],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["audio.product.voice_state"],
+      "probe": { "fixture": "empty", "lua": "ok,v=audio.play_pcm({0,0.1,0,-0.1},8000,{loop=true}); r=audio.set_voice_pitch(v,0.5)", "expect": "ok and r and audio.voice_pitch(v)==0.5", "frames": 3, "observe": { "read": "audio_playing", "field": "voices", "op": "gt", "value": 0 } },
+      "doc": "Reads the current mixer pitch multiplier or nil for an inactive voice."
     }
   ]
 }

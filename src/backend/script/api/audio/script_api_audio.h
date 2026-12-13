@@ -1,24 +1,4 @@
-/* script_api_audio.h -- Wwise Audio, Music & AkAudioInput PCM synthesis seam
- * (Pillar 9 of the DOOM 2016 Engine API). Pure half builds under SH_SCRIPT_PURE.
- *
- * Lua global `audio`:
- *   audio.id(name)                            -> uint32 Wwise ID (GetIDFromString)
- *   audio.post_event(name_or_id, [ent])       -> playing_id (auto-stopped on map_end)
- *   audio.stop_playing(playing_id, [fade_ms]) -> bool
- *   audio.stop_all([ent])                     -> bool
- *   audio.set_rtpc(name, val, [ent], [fade_ms]) -> bool
- *   audio.set_state(group, state)             -> bool
- *   audio.set_switch(group, state, [ent])     -> bool
- *   audio.register_obj(id, [flags])           -> bool (auto-unregistered on map_end)
- *   audio.unregister_obj(id)                  -> bool
- *   audio.set_position(ent_or_id, pos, [fwd], [up]) -> bool
- *   audio.pcm_available()                     -> bool (compiled-in AkAudioInput seam)
- *   audio.play_wav(path, [opts])              -> voice_id (0 on failure; 2D bus or 3D spatialized)
- *   audio.stop_voice(voice_id, [fade_ms])     -> bool
- *   audio.stop_all_voices([fade_ms])          -> bool
- *   audio.set_voice_volume(voice_id, volume)  -> bool
- *   audio.is_voice_playing(voice_id)          -> bool
- */
+/* Audio Engine API. The public Lua contract is generated from src/sdk/api/audio. */
 #ifndef SH_SCRIPT_API_AUDIO_H
 #define SH_SCRIPT_API_AUDIO_H
 
@@ -40,6 +20,9 @@ extern "C" {
  *   +0x41: 48 8B 05 <disp32> -> g_pDefaultBankCallback (AkBankCallbackFunc *) */
 #define SH_AUDIO_LOADBANK_MGR_OFF 0x1Eu
 #define SH_AUDIO_LOADBANK_CB_OFF  0x41u
+
+struct lua_State;
+typedef struct sh_audio_send { uint32_t bus; float level; } sh_audio_send;
 
 typedef struct sh_script_audio_engine {
     uint32_t (*id_from_string)(const char *name);
@@ -64,10 +47,28 @@ typedef struct sh_script_audio_engine {
     /* Optional. An event of the mod's own sound bank, by the id of the name its author gave it: the id the served
      * bank holds it under (modbundle.h, the sound rules), or 0 when no bank of the mod holds that event. */
     uint32_t (*own_event)(const char *salt, uint32_t event_id);
+    /* Game-thread calls. Wwise's end notification writes only to the supplied token. */
+    uint32_t (*post_end)(uint32_t event_id, uint64_t object, volatile long *ended);
+    void (*cancel_end)(uint32_t playing_id);
+    int (*state)(const char *group, uint32_t *state);
+    int (*rtpc)(const char *name, uint64_t object, float *value);
+    int (*action)(uint32_t event, int action, uint64_t object, int ms, int curve, uint32_t playing);
+    int (*aux)(uint64_t object, const sh_audio_send *sends, uint32_t count);
+    int (*dry)(uint64_t object, float level);
+    int (*occlusion)(uint64_t object, uint32_t listener, float obstruction, float occlusion);
+    int (*scale)(uint64_t object, float factor);
+    int (*rtpc_fade)(const char *name, float value, uint64_t object, int ms, int curve, int bypass);
+    int (*stop_fade)(uint32_t playing, int ms, int curve);
+    void *(*system)(void);
+    void (*intern)(const char **dest, const char *name);
+    const char *(*shader_name)(const void *shader);
+    int (*send_ai)(struct lua_State *L, uint32_t spawn, uint32_t resource, unsigned channel);
 } sh_script_audio_engine;
 
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
 void sh_script_audio_register(void);
+int sh_audio_push_sound(struct lua_State *L, void *ctx);
+int sh_audio_filter_sound(struct lua_State *L, int first, int count, void *ctx);
 void sh_script_audio_tick(void);
 void sh_script_audio_reset(void);
 

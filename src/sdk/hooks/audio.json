@@ -1,0 +1,41 @@
+{
+  "sites": [
+    {
+      "site": "entity_sound",
+      "kind": "inline",
+      "target": "EntityStartSoundShader",
+      "stolen": 19,
+      "doc": "Base idEntity::StartSoundShader receives AI playback on the game thread and excludes the separate weapon path.",
+      "call": {
+        "returns": "void *",
+        "params": [
+          "idEntity *",
+          "void *",
+          "int",
+          "idSoundShader *",
+          "const int *",
+          "bool"
+        ]
+      },
+      "args": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "from": 0
+        },
+        {
+          "name": "shader",
+          "type": "string|nil",
+          "from": 3
+        },
+        {
+          "name": "channel",
+          "type": "integer",
+          "from": 2
+        }
+      ],
+      "push": "sh_audio_push_sound",
+      "result": "sh_audio_filter_sound"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 /* Non-server hook contracts, reviewed independently of the generated table.
  * Keyed input filters run on both sides. View and HUD work is local. */
+{ "engine", "before_entity_sound", SH_API_REALM_CLIENT },
 { "engine", "before_weapon_sound", SH_API_REALM_SHARED },
 { "engine", "before_player_input", SH_API_REALM_SHARED },
 { "engine", "hud_paint", SH_API_REALM_CLIENT },

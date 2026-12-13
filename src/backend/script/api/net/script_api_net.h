@@ -108,6 +108,7 @@ typedef struct sh_net_user {
 #define SH_NET_MSG_SNAP_MESSAGE      0x7D  /* idClientGameMsg_SendSnapMessage */
 #define SH_NET_MSG_TRANSMISSION      0x7E  /* idClientGameMsg_SendSnapTransmissionMessage */
 #define SH_NET_MSG_CODEX             0x7F  /* idClientGameMsg_SendSnapCodexMessage */
+#define SH_NET_MSG_PLAY_AI_SOUND     0x63
 #define SH_NET_MSG_PLAY_SOUND        0x80  /* idClientGameMsg_PlaySnapSound */
 #define SH_NET_MSG_STOP_SOUND        0x81  /* idClientGameMsg_StopSnapSound */
 #define SH_NET_MSG_PLAY_MUSIC        0x82  /* idClientGameMsg_PlaySnapMusic */
@@ -313,6 +314,7 @@ void    sh_script_net_ensure_recv(void);
 int sh_script_net_broadcast_message(uint16_t peer_mask, int also_local, const char *text, int32_t style);
 int sh_script_net_broadcast_transmission(uint16_t peer_mask, int also_local, uint32_t spawn_id);
 int sh_script_net_broadcast_codex(uint16_t peer_mask, int also_local, uint32_t spawn_id);
+int sh_script_net_play_ai_sound(struct lua_State *L, uint32_t spawn, uint32_t resource, unsigned channel);
 int sh_script_net_broadcast_play_sound(uint16_t peer_mask, int also_local, int32_t speaker_id,
                                        int32_t sound_id, int32_t flags);
 int sh_script_net_broadcast_stop_sound(uint16_t peer_mask, int also_local, int32_t speaker_id);

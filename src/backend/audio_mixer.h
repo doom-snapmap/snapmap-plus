@@ -65,6 +65,7 @@ typedef struct sh_ak_audio_buffer {
 
 /* Playback options for sh_audio_mixer_play_pcm / sh_audio_mixer_play_pcm_take. */
 typedef struct sh_audio_play_opts {
+    double   seek;       /* initial playback time in seconds */
     float    volume;     /* linear gain (<= 0 uses silent; negative or 0 with default helper -> 1.0) */
     float    pitch;      /* playback speed multiplier (clamped [0.1, 4.0]; 0 -> 1.0) */
     int      loop;       /* 0 = one-shot, 1 = loop */
@@ -110,6 +111,15 @@ int      sh_audio_mixer_is_playing(uint32_t voice_id);
 int      sh_audio_mixer_active_count(void);
 uint32_t sh_audio_mixer_voice_playing_id(uint32_t voice_id);
 uint32_t sh_audio_mixer_bus_2d_playing_id(void);
+
+typedef struct sh_audio_voice_state {
+    double time, length;
+    float volume, pitch, level;
+    int loop;
+} sh_audio_voice_state;
+
+/* A negative seek only reads. Both operations share the render thread's lock. */
+int sh_audio_mixer_voice_state(uint32_t id, double seek, sh_audio_voice_state *out);
 
 /* Main-thread deferred cleanup: frees buffers and unregisters temporary 3D game objects
  * for voices that finished on the Wwise audio thread. */

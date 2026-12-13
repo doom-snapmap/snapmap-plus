@@ -68,6 +68,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `camera` | `cam` | `idCamera` | A map camera that can take control of the local view. |
 | `effect` | `fx` | `idEntityFx` | A native effect entity identified by its spawn ID. |
 | `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
+| `speaker` | `spk` | `idSpeaker` | An entity that plays a sound shader on its voice channel. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
 | `ai_manager` | `manager` | `idAIManager` | The current map AI manager. |
@@ -76,6 +77,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `weapon` | `w` | `idWeapon` | An inventory weapon, including its inherited item methods. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
 | `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
+| `sound` | `snd` | `idSoundWorld_SoundHandle` | One spatial sound started by audio.play_at, valid while the sound world owns its emitter. |
 | `status_effect` | `fx` | `idStatusEffect` | A condition in the active effect list of a player. |
 | `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
 | `damage_view` | `parms` | `idClass` | Read-only damage parameters valid during the callback. |
@@ -123,7 +125,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 |---|---|---|---|
 | [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 98 | 3 |
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
-| [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
+| [`audio`](api/audio.md) | `audio` | 52 | 1 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
 | [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 40 | 9 |
 | [`game`](api/game.md) | `rules` | 1 | 0 |

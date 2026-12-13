@@ -498,7 +498,7 @@ int sh_net_encode_hide_show(uint8_t *buf, size_t cap, const int32_t *hide_ids, i
 
 static int valid_stock_opcode(int msg_id)
 {
-    return msg_id == SH_NET_MSG_HIDE_SHOW ||
+    return msg_id == SH_NET_MSG_PLAY_AI_SOUND || msg_id == SH_NET_MSG_HIDE_SHOW ||
            (msg_id >= SH_NET_MSG_SNAP_MESSAGE && msg_id <= SH_NET_MSG_DEACTIVATE_CAMERA);
 }
 
@@ -2813,6 +2813,22 @@ static int l_net_send_codex(lua_State *L)
     sid = parse_spawn_id_arg(L, 2, "net.send_codex");
     lua_pushboolean(L, sh_script_net_broadcast_codex(mask, also_local, sid));
     return 1;
+}
+
+/* idClientGameMsg_PlayAISound writes a managed spawn id, a sound resource id
+ * and a six-bit soundChannel_t. The target is argument one of the audio call. */
+int sh_script_net_play_ai_sound(lua_State *L, uint32_t spawn, uint32_t resource, unsigned channel)
+{
+    uint16_t mask;
+    int local;
+    uint8_t payload[8];
+    sh_net_bitwriter bw;
+    if (!spawn || spawn == SH_SCRIPT_SPAWN_ID_NONE || (spawn & 0xffffffu) == 0xfffffeu ||
+        !resource || channel >= 40 || !parse_target(L, 1, "audio.play_ai_sound", &mask, &local)) return 0;
+    sh_net_bw_init(&bw, payload, sizeof payload);
+    return sh_net_bw_write_bits(&bw, spawn, 24) && sh_net_bw_write_bits(&bw, resource, 32) &&
+           sh_net_bw_write_bits(&bw, channel, 6) &&
+           net_send_verified(SH_NET_MSG_PLAY_AI_SOUND, payload, sh_net_bw_size(&bw), local, mask);
 }
 
 static int l_net_play_sound(lua_State *L)

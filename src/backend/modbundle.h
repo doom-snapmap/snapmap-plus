@@ -519,7 +519,7 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_OUTPUT   3
 #define SH_MB_SCRIPT_REQUIRE  4
 /* A call that takes the name of an asset, by its argument that does: spawn(<name>), play_effect(<name>),
- * sound(entity, <name>), decl("<type>", <name>), audio.post_event(<event>), audio.play_wav(<path>),
+ * entity:play_sound(<name>), speaker:set_sound(<name>), audio.play_at(<name>, position), decl("<type>", <name>), audio.post_event(<event>), audio.play_wav(<path>),
  * audio.play_speech(<name>), and the SDK's enemy.bind(<name>) and weapon.register(<name>) through whatever local the
  * script gave require("enemy") or require("weapon"). `event` is the call as written here ("spawn", "audio.play_wav",
  * "enemy.bind"; for decl "decl <type>", or "decl" when the type is not a literal). SH_MB_SCRIPT_NATIVE is or'ed in

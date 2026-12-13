@@ -151,6 +151,8 @@ static uint32_t a_post(uint32_t ev, uint64_t obj) { (void)ev; g_last_audio_obj =
 static int a_stop_pid(uint32_t pid, int fade) { (void)fade; if (g_naudio_stopped < 16) g_audio_stopped_ids[g_naudio_stopped++] = (int)pid; return 1; }
 static int a_stop_all(uint64_t obj) { g_last_audio_obj = obj; return 1; }
 static int a_rtpc(const char *n, float v, uint64_t o, int f) { (void)f; g_last_audio_obj = o; strncpy_s(g_last_rtpc, 32, n, _TRUNCATE); g_last_rtpc_val = v; return 1; }
+static int a_get_state(const char *name, uint32_t *out) { (void)name; *out = 19; return 1; }
+static int a_get_rtpc(const char *name, uint64_t obj, float *out) { (void)name; (void)obj; *out = 2; return 1; }
 static int a_state(uint32_t g, uint32_t s) { g_last_state_g = g; g_last_state_s = s; return 1; }
 static int a_switch(const char *g, const char *s, uint64_t o) { g_last_audio_obj = o; strncpy_s(g_last_sw_g, 32, g, _TRUNCATE); strncpy_s(g_last_sw_s, 32, s, _TRUNCATE); return 1; }
 static int a_reg(uint64_t o, uint32_t fl) { (void)fl; if (g_naudio_reg < 16) g_audio_reg_objs[g_naudio_reg++] = o; return 1; }
@@ -338,13 +340,13 @@ static const char *k_script =
     "    draw3d.line({0,0,0}, {1,2,3}, {1,0,0,1}, true)\n"
     "    draw3d.line({0,0,0}, {1,2,3}, {0,0,1,1}, false)\n"
     "    draw3d.box({0,0,0}, {1,1,1}, {0,1,0,1})\n"
-    "    local pid = audio.post_event('play_test_sfx', ply)\n"
+    "    local ok, pid = audio.post_event('play_test_sfx', ply)\n"
     "    assert(pid > 100)\n"
-    "    audio.set_position(ply, {1, 2, 3})\n"
+    "    assert(audio.register_obj(50001))\n"
+    "    audio.set_position(50001, {1, 2, 3})\n"
     "    audio.set_rtpc('combat_intensity', 75.0)\n"
     "    audio.set_state('music_state', 'combat_heavy')\n"
     "    audio.set_switch('footstep', 'water', ply)\n"
-    "    audio.register_obj(9001)\n"
     "    assert(audio.pcm_available() == true)\n"
     "    assert(ui.hide_widget('health', true) == true)\n"
     "    assert(ui.hide_widget('ammo', true) == true)\n"
@@ -398,6 +400,7 @@ int main(void)
 
     memset(&aeng, 0, sizeof aeng);
     aeng.id_from_string = a_id; aeng.post_event = a_post; aeng.stop_playing = a_stop_pid;
+    aeng.state = a_get_state; aeng.rtpc = a_get_rtpc;
     aeng.stop_all = a_stop_all; aeng.set_rtpc = a_rtpc; aeng.set_state = a_state;
     aeng.set_switch = a_switch; aeng.register_obj = a_reg; aeng.unregister_obj = a_unreg;
     aeng.set_position = a_pos; aeng.entity_game_obj = a_ent_obj; aeng.pcm_available = a_pcm;
@@ -579,7 +582,7 @@ int main(void)
 
     /* Pillar 9 checks before ucmd test modifies g_last_rtpc/g_last_audio_obj */
     CHECK(g_last_audio_obj == SH_AUDIO_GAMEOBJ_ENT0);
-    CHECK(g_naudio_reg == 2 && g_audio_reg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_reg_objs[1] == 9001);
+    CHECK(g_naudio_reg == 2 && g_audio_reg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_reg_objs[1] == 50001);
     CHECK(strcmp(g_last_rtpc, "combat_intensity") == 0 && fabsf(g_last_rtpc_val - 75.0f) < 0.01f);
     CHECK(g_last_state_g == a_id("music_state") && g_last_state_s == a_id("combat_heavy"));
     CHECK(strcmp(g_last_sw_g, "footstep") == 0 && strcmp(g_last_sw_s, "water") == 0);
@@ -681,7 +684,7 @@ int main(void)
     }
     CHECK(sh_script_draw3d_line_count() == 0);
     CHECK(g_naudio_stopped == 1 && g_audio_stopped_ids[0] == 101);
-    CHECK(g_naudio_unreg == 2 && g_audio_unreg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_unreg_objs[1] == 9001);
+    CHECK(g_naudio_unreg == 2 && g_audio_unreg_objs[0] == 50001 && g_audio_unreg_objs[1] == SH_AUDIO_GAMEOBJ_ENT0);
 
     /* Every successful hide must survive the other owners closing, including owner 33. */
     {

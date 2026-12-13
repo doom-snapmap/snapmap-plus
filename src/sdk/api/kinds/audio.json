@@ -1,0 +1,22 @@
+{
+  "kinds": [
+    {
+      "name": "speaker",
+      "class": "idSpeaker",
+      "parent": "entity",
+      "label": "speaker",
+      "lua": "Speaker",
+      "var": "spk",
+      "doc": "An entity that plays a sound shader on its voice channel."
+    },
+    {
+      "name": "sound",
+      "class": "idSoundWorld_SoundHandle",
+      "entity": false,
+      "label": "sound",
+      "lua": "Sound",
+      "var": "snd",
+      "doc": "One spatial sound started by audio.play_at, valid while the sound world owns its emitter."
+    }
+  ]
+}

@@ -151,10 +151,11 @@ static int fake_setpos(uint64_t o, const float p[3], const float f[3], const flo
 
 static const char k_lua_speech[] =
     "api = 1\n"
-    "v_id = audio.play_speech('intro', { volume = 0.75 })\n"
+    "ok_v_id, v_id = audio.play_speech('intro', { volume = 0.75 })\n"
     "v_playing = audio.is_voice_playing(v_id)\n"
-    "v_miss = audio.play_speech('does_not_exist')\n"
-    "v_dyn = audio.speak('Alert [pause 200] [pitch +4]incoming[/pitch]!', { rate = 1, tone = -1, volume = 0.8 })\n"
+    "ok_v_miss, v_miss = audio.play_speech('does_not_exist')\n"
+    "ok_v_dyn, v_dyn = audio.speak('Alert [pause 200] [pitch +4]incoming[/pitch]!', { rate = 1, tone = -1, volume = 0.8 })\n"
+    "assert(ok_v_dyn and ok_v_id and not ok_v_miss)\n"
     "v_mod = audio.set_voice_pitch(v_dyn, 1.25)\n";
 
 static int mem_list(void *c, const char *salt, sh_script_file_fn fn, void *fc)

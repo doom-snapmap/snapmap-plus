@@ -121,6 +121,35 @@ static const char *place_ai_transition(int kind)
     return NULL;
 }
 
+/* audio:entity_sound: inline on EntityStartSoundShader. void * (idEntity *, void *, int, idSoundShader *, const int *, bool) */
+extern int sh_audio_push_sound(lua_State *, void *);
+extern int sh_audio_filter_sound(lua_State *, int, int, void *);
+static void *tramp_audio_entity_sound(void *p0, void *p1, int p2, void *p3, void *p4, unsigned char p5)
+{
+    void *(*orig)(void *, void *, int, void *, void *, unsigned char) = (void *(*)(void *, void *, int, void *, void *, unsigned char))sh_hook_site_original(SH_API_SITE_AUDIO_ENTITY_SOUND, NULL);
+    site_audio_entity_sound f;
+    if (!sh_hook_site_from(SH_API_SITE_AUDIO_ENTITY_SOUND, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND))) {
+        return orig(p0, p1, p2, p3, p4, p5);
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    f.p2 = p2;
+    f.p3 = p3;
+    f.p4 = p4;
+    f.p5 = p5;
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND, sh_audio_push_sound, sh_audio_filter_sound, &f);
+    return f.skip ? f.ret : orig(f.p0, f.p1, f.p2, f.p3, f.p4, f.p5);
+}
+
+static const char *place_audio_entity_sound(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_AUDIO_ENTITY_SOUND)) return sh_hook_site_why(SH_API_SITE_AUDIO_ENTITY_SOUND);
+    sh_hook_site_use(SH_API_SITE_AUDIO_ENTITY_SOUND, kind);
+    return NULL;
+}
+
 /* physics:collide: slot 3 of idPhysicsCallbacks and its subtree. bool (idPhysicsCallbacks*, int, trace_t*, const idVec3*) */
 extern int ph_push_collide(lua_State *, void *);
 static unsigned char tramp_physics_collide(void *p0, int p1, void *p2, void *p3)
@@ -188,6 +217,8 @@ void sh_api_sites_register(void)
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_AI_ENEMY_CHANGED, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_AI_STIMULUS, place_ai_stimulus);
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_AI_STIMULUS, sh_hook_sites_idle);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND, place_audio_entity_sound);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_COLLIDE, place_physics_collide);
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_COLLIDE, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_PHYSICS_UPDATE, place_physics_physics_update);
@@ -210,6 +241,7 @@ const sh_api_site_info SH_API_SITES[] = {
     { "ai:enemy", SH_API_SITE_KIND_INLINE, 0, 0, 5, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_AiEnemy, SH_API_TRAMPOLINE(tramp_ai_enemy) },
     { "ai:stimulus", SH_API_SITE_KIND_INLINE, 0, 0, 5, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_AiStimulus, SH_API_TRAMPOLINE(tramp_ai_stimulus) },
     { "ai:transition", SH_API_SITE_KIND_INLINE, 0, 0, 4, 18, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_AiTransition, SH_API_TRAMPOLINE(tramp_ai_transition) },
+    { "audio:entity_sound", SH_API_SITE_KIND_INLINE, 0, 0, 3, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityStartSoundShader, SH_API_TRAMPOLINE(tramp_audio_entity_sound) },
     { "core:post_notice", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PostNotice, NULL },
     { "core:process_event", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_ProcessEventArgPtr, NULL },
     { "entity:entity_dtor", SH_API_SITE_KIND_INLINE, 0, 0, 0, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityDtorBody, NULL },

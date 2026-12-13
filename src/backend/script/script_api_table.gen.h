@@ -21,6 +21,7 @@ enum sh_api_kind {
     SH_API_KIND_CAMERA,
     SH_API_KIND_EFFECT,
     SH_API_KIND_LIGHT,
+    SH_API_KIND_SPEAKER,
     SH_API_KIND_TIMELINE,
     SH_API_KIND_TRIGGER,
     SH_API_KIND_AI_MANAGER,
@@ -29,6 +30,7 @@ enum sh_api_kind {
     SH_API_KIND_WEAPON,
     SH_API_KIND_PEER,
     SH_API_KIND_PHYSICS_BODY,
+    SH_API_KIND_SOUND,
     SH_API_KIND_STATUS_EFFECT,
     SH_API_KIND_VIEW,
     SH_API_KIND_DAMAGE_VIEW,
@@ -104,6 +106,7 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_AI_ENEMY_CHANGED,
     SH_SCRIPT_HOOK_AI_STIMULUS,
     SH_SCRIPT_HOOK_AI_STATE,
+    SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND,
     SH_SCRIPT_HOOK_BEFORE_DAMAGE,
     SH_SCRIPT_HOOK_AFTER_DAMAGE,
     SH_SCRIPT_HOOK_KILL,
@@ -206,6 +209,17 @@ typedef struct site_ai_transition {
     int skip;
 } site_ai_transition;
 
+typedef struct site_audio_entity_sound {
+    void *p0;
+    void *p1;
+    int p2;
+    void *p3;
+    void *p4;
+    unsigned char p5;
+    void *ret;
+    int skip;
+} site_audio_entity_sound;
+
 typedef struct site_physics_collide {
     void *p0;
     int p1;
@@ -245,7 +259,6 @@ enum sh_api_part {
     SH_API_PART_ANIM_MODEL,
     SH_API_PART_ANIM_POSE,
     SH_API_PART_AUDIO,
-    SH_API_PART_AUDIO_COMBAT,
     SH_API_PART_CORE_BASE,
     SH_API_PART_CORE_EVENT_BUS,
     SH_API_PART_CORE_GAME,
@@ -315,6 +328,7 @@ enum sh_api_site {
     SH_API_SITE_AI_ENEMY,
     SH_API_SITE_AI_STIMULUS,
     SH_API_SITE_AI_TRANSITION,
+    SH_API_SITE_AUDIO_ENTITY_SOUND,
     SH_API_SITE_CORE_POST_NOTICE,
     SH_API_SITE_CORE_PROCESS_EVENT,
     SH_API_SITE_ENTITY_ENTITY_DTOR,
@@ -517,8 +531,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   622
-#define SH_API_PLACE_COUNT 47
+#define SH_API_ROW_COUNT   661
+#define SH_API_PLACE_COUNT 49
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];
