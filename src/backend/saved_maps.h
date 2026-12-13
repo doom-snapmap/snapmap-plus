@@ -30,6 +30,11 @@ typedef void (*sh_saved_map_fn)(void *context, const char *local_id, const char 
  * (optional) counts slots whose map.decl exists but does not decode; a slot without map.decl is not a map. */
 int   sh_saved_maps_each(sh_saved_map_fn fn, void *context, size_t *unreadable);
 
+/* As above, with this slot's own game.details (possibly NULL), even when
+ * another profile has the same local id. All strings are borrowed. */
+typedef void (*sh_saved_details_fn)(void *context, const char *local_id, const char *details, const char *text, size_t len);
+int sh_saved_maps_with_details(sh_saved_details_fn fn, void *context, size_t *unreadable);
+
 /* The game.details text of the slot `local_id` in the active profile (malloc'd), or NULL. The id must be the engine's
  * own: letters and digits only, at most 40. */
 char *sh_saved_map_details(const char *local_id);

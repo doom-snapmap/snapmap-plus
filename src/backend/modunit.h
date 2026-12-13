@@ -121,12 +121,14 @@ int  sh_unit_release(const sh_mb_bundle *b, const char *folder, const sh_unit_en
  * settings; root {"kind":"stock","name":<name>}. 1 with *out (sh_unit_free); `empty` (no pointer) when SnapMap offers
  * the name, so the map needs no unit for it. 0 with *why (malloc'd) when the installed game cannot be read. */
 int  sh_unit_stock(const char *name, sh_unit *out, char **why);
+/* 1 with the exact pinned stock unit regenerated from the installed archives (including the earlier recipe). */
+int  sh_unit_stock_for_pin(const char *name, const char *pin, sh_unit *out, char **why);
 
 /* The files of `b` a map is served when it places `roots` (`count` names, each as sh_unit_of takes one, a rule's
  * "map" or "rule/<id>" when the map turned it on): per file of the bundle, 1 when the unit of one of the roots, or
  * the mod's support unit, carries it or points to it. It is the
- * union of those units' files, found without making a unit: no manifest, no proof, no question to the game, and
- * no file read that an earlier walk of the build has read. A name the mod does not have adds nothing. 1 with
+ * union of those units' files, found without a manifest, proof or engine call. The first trace of an inherited
+ * stock MD6 can read the installed archives. A name the mod does not have adds nothing. 1 with
  * *keep (malloc'd, b->file_count bytes); 0 with *why (malloc'd) when a file the closure reads does not read or is
  * no longer the build's. */
 int  sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,

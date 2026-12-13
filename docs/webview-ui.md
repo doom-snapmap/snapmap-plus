@@ -5,6 +5,13 @@ JavaScript are embedded at build time and rendered by the system WebView2
 runtime. The native host owns the window, message bridge and UI thread; engine
 operations use the interface in `src/common/snapmap_plus_iface.h`.
 
+Studio enables the WebView2 DevTools shortcuts only in a diagnostic build with a valid
+profile `devtools-port`. Editing and navigation use the normal WebView2 shortcuts.
+
+The Model Workbench's animation selector shows the selected model's animWeb state paths.
+**Copy path** copies the selected state, or the clip alias or filename stem when no state
+names it. Multiple states can play the same clip.
+
 ## Source layout
 
 | File | Responsibility |
@@ -107,6 +114,11 @@ crash submission use a short-lived HTTPS worker in the host and the
 
 ## Asset explorer
 
+The model inspector's Surface & Material section uses the texture reply's
+`pages` metadata to explain map UVs and surface patches. A failed preview
+also shows a short check for the author. Hover the affected material for
+the individual reason, when available.
+
 The Assets tab and the entity's Apply asset dialog each own a workspace.
 Their open folders, filters, keyboard cursor and selected asset are independent.
 The shared splitter saves a width fraction to `assets.tab_split` or
@@ -129,7 +141,17 @@ and logic declarations), falling back to the built-in `decl` stage (syntax-highl
 the first 256 bytes in hex for a binary row). Per-stage preferences persist in `assets.stage_prefs`.
 Single-asset and folder-batch export run through `asset_export.c` on the `assets` slot (raw archive
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
-remember their destination in `dialogs.asset_export`. Requests use
+remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
+front faces, so the exterior is visible with backface culling enabled in Blender. A GLB embeds
+the available base-color, tangent normal and metallic-roughness textures when the complete
+file fits the format's 32-bit length field. OBJ writes an MTL with separate PNG maps
+in a `textures/` folder. For larger GLB exports, Studio saves the images in a sibling
+`textures-...` folder and links them from the GLB. Keep that folder beside the model
+when moving or sharing the export.
+After the destination is chosen, the Workbench shows export progress. Model exports count
+materials as they are processed. Folder exports count assets, with material counts for the
+current model. The bar switches to an activity indicator for stages with no known total.
+Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
 `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
@@ -157,13 +179,44 @@ The tree keeps the real asset type and path on each visible leaf, including soun
 Favorites. The inspector uses that pair for the image preview and dimensions, sound
 audition and bank, or geometry and collision details. **Apply to selection** names
 the target and explains any class restriction. **Place in map** lists the available
-entity variants and becomes the primary action when Apply is unavailable. A variant
+entity variants and becomes the primary action when Apply is unavailable.
+Placement prepares the content used by the new entity before the model appears
+at the cursor. If a required mod or stock resource cannot be prepared, the editor
+reports the failed placement. A variant
 that needs saying what it makes carries one muted line under its title in the
 **Create as** list (`AB_NEW` `why`: a material's Blocking volume and Projected decal).
+Projected decal and Apply to a selected decal stamp use the same material check. The cooked
+material must declare a decal diffuse, bump, or specular map. Folder names and preview dimensions
+do not determine eligibility. Both actions write the stamp's `edit.material`.
 An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
 so the last control's options are never cut off at the pane's edge.
 Material placement shares the inspector's Custom Material or Virtual Mapping
-choice, tiling and bloom settings. Entity defs set the Entity State **Inherit**
+choice, tiling and bloom settings. **Custom Material** on a blocking volume
+pairs a material from the hotspots directory with
+`industrial/metal_panels_darkgrey.hotspot` for native panel layout on resize.
+**Use hotspot tiling** opts another panel atlas into the same layout. Switching
+a procedural volume to an ordinary material or Virtual Mapping restores the
+stock box. Other models keep their geometry.
+
+**Center on cursor** appears for models and brush models whose pivot falls
+outside the sphere enclosing their vertex bounds (centered on the box, radius
+half its diagonal). The host supplies those bounds in `modelPlacementInfoResult`.
+Place subtracts the local bounds center from the prefab translation before
+the editor applies the camera transform. Turn centering off to align several
+pieces around their original shared pivot. In both modes SnapMap needs the
+entity pivot inside a room to accept the placement.
+
+In the Sound Workbench, the clock, waveform ruler, hover time and Length use
+playback seconds. Seeking uses the original recording's samples. Preview volume
+and speed stay in the workbench. Stock speakers take the sound event alone.
+At an adjusted speed, **Copy Lua snippet** also shows the equivalent
+`audio.play_wav` pitch multiplier for a WAV supplied by a mod.
+
+Entity State reserves the four `sh_*` logic fields and the contents of
+`sh_props` for custom logic nodes on `idSnapMapLogic_Relay`. An explicit class
+takes precedence over hints in a standalone declaration.
+
+Entity defs set the Entity State **Inherit**
 field through its ordinary save path. **Copy & reference** holds the path and
 copy buttons, guidance for reference assets, and the Editor defs property ID lookup.
 
@@ -378,7 +431,9 @@ The page reads a prefab's details as the view, the flat object
 `{desc, tags, ...summary..., mods}` that `META_READ` returns from the block.
 A prefab whose file has no block but a `<name>.meta.json` beside it, or a block
 in an earlier shape, is refused for placement and export with "This prefab was
-saved by an earlier Snapmap+; run the Snapmap+ installer to update it."; its details show nothing and an edit writes nothing. The list
+saved by an earlier Snapmap+; run the Snapmap+ installer to update it."; the host sets `earlier: true` on `prefabDetail`.
+The preview remains available. Description and Tags are read-only, the card points to the installer,
+and leaving either field sends no edit. The list
 reads from the last 1 MB, extending the window if necessary to find the block
 with its tags, module kind and mods. A list message carries no scene,
 and a `.meta.json` is never listed as a prefab. Such a prefab still moves
@@ -504,8 +559,10 @@ anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`), read thr
 
 **Settings > Mods > Storage.** Two rows the Mods tab keeps in step (`settings_modal.js`
 `settingsSyncExternalRows`, refreshed each time the dialog opens): **Mods folder**, its path in Consolas with
-Open folder (`openFolder` with no argument); and **Map content cache**, its storage line and **Clear cache**
-(`sweepContent`; "Clearing..." while it runs).
+Open folder (`openFolder` with no argument); and **Map content cache**, the amount **Clear cache**
+can remove plus any bytes kept for maps, prefabs or mods. The button is disabled during a cache read or Mods action,
+when a saved reference is unreadable, and when there are no clearable bytes. It says "Clearing..." during the sweep.
+If a background status read still holds the worker, the sweep runs when that read finishes.
 
 **Settings > Workshop & Publishing.** **This PC**: a status pill (Checking..., Linked, Linking..., Not linked, from
 `wsUi.linkState()`) and Link this PC... (or Open Workshop once linked), which open the Workshop window's This PC page.
@@ -718,6 +775,13 @@ you restore it from the Recycle Bin." (`install.savedMaps` above 0), or, when an
 mod stays installed (`install.keptBuild`: the player's own, or the copy a map brought), "Another
 folder of this mod, <folder>, stays installed; maps that use the mod open with it."
 
+With no other build installed, the preview lists affected My Maps titles,
+rawmap paths and prefab paths in separate groups. Saved titles come from
+`game.details`, then the map name, then the slot ID. Each group is sorted
+and deduplicated. Up to five names appear inline. Larger groups open with
+**Show all N**. The console dry run prints the same names. An incomplete scan
+shows a warning alongside the names that could be read.
+
 The page sends `modsWatch {active: 1}` when the Mods tab, its map window, a modded entity's script details, or a prefab with mod information needs updates. While the window is visible and subscribed, the host compares generations every 500 ms and posts `{"kind":"mods","pushed":true,"data":...}` after a change. It catches up after a hidden interval. Each document carries the generation at the start of its read, so changes during capture trigger another update. A pushed document preserves the status line.
 
 In the browser preview, `preview_standin.js` answers the document and Refresh with
@@ -787,10 +851,14 @@ the mod, also for a pinned row its composition serves; `objects` the placed obje
 them; `pinned` a row the save writes with units; the map's stock content is no row), `"vanilla"` (no mod and no
 Snapmap+ feature), `audience` (`snapmap` or `snapmapplus`), `uses` (the product entry's words: `module-sizes`,
 `navigation`, `direct-actors`, `stock-content`), `notice` (for `snapmapplus`, the first line its publish gives the
-description, and `noticeRoom`, how many characters of the mapper's own description follow it; the map window shows both under **Who can play it**) and `registryClashes`
+description, and `noticeRoom`, the remaining UTF-8 byte budget for the mapper's description. The map window shows both under **Who can play it**) and `registryClashes`
 (`{slot, kind, what, providers: [{id: salt, name, value?}], chosen, serving}`; `kind` is `decl`, `binary`,
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).
+
+For a built static mesh in a mod's namespace, the Files view shows **Model name**. Selecting
+the field highlights the full cooked request for copying into `renderModelInfo.model`. The
+backend supplies it as `modelName` on that file in the `modFiles` response.
 
 The Files view's `modFiles` answer carries `whyKnown` and, per file of the mod's build, `why`:
 `{root, roots, via}`. `root` is what a map must place for the file to travel with it (an object's file
@@ -823,7 +891,7 @@ offer answered.
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
 | `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
-| `content` | `arg` empty: the map content cache report, `{storage, lines, rows}` for Settings -> Mods; `removePlayed`: Clear cache (evicts cached content not pinned by My Maps, Downloaded Maps, rawmaps or Prefabs), then the same answer. |
+| `content` | `arg` empty: the map content cache report, `{storage, lines, rows, evictableBytes, retainedBytes, unreadable}` for Settings -> Mods; `removePlayed`: Clear cache (evicts cached content not pinned by My Maps, Downloaded Maps, rawmaps or Prefabs), then the same answer. |
 | `mapUpdate` | `arg` is a salt: the Update of the This map card and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
 | `publishingKey` | Settings modal's Workshop & Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
@@ -860,7 +928,8 @@ touches the busy state or the job, and is answered with `modsScripts` (above).
 `map` is null when the open map does not use the mod, else `{name, entities, entityCount,
 references: [{kind, name}], manifestRow, tagRemoved, vanillaAfter, published, usesMap?}`; `install`
 is null for `mapRemoveMod`, else `{folder, disposition: "recycle", "savedMaps", "undoCleared",
-keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message`.
+savedMapNames: string[], rawmaps: string[], prefabs: string[], incomplete?, keptBuild?}`.
+`savedMaps` counts slots even when two titles match. A refused dry run is `ok: false` with the plain reason in `message`.
 
 | Console verb | Tab equivalent |
 |---|---|
@@ -947,6 +1016,10 @@ Both paths end in the tree's one move function (`pfMoveSelection`,
 and a long one scrolls.
 
 ## Keyboard, dialogs and messages
+
+In the Asset Workbench, Ctrl+A selects just the declaration text when its source pane has focus
+or contains the selection. The line numbers stay outside the selection. Search inputs and editable
+declaration fields keep their own shortcuts.
 
 Keys belong to the control they are typed in (`page_keys.js`): arrow keys, Delete and
 Escape act on a list only from its filter box or when no text field, list box, dialog or

@@ -909,6 +909,10 @@ static int l_console_run(lua_State *L)
         return sh_script_refuse(L, "console.run needs one command without quotes or separators");
     name = lua_pushlstring(L, text, strcspn(text, " \t"));
     cmd = command_find(name);
+    /* The engine command policy includes gameplay mutations. A client can
+     * invoke its own VM's commands, never a native command on the host. */
+    if (!cmd && sh_script_realm() == SH_API_REALM_CLIENT)
+        return sh_script_refuse(L, "console.run cannot run an engine command on a client");
     if (!identifier(name) || (cmd ? strcmp(cmd->salt, sh_script_salt(L)) != 0 : !sh_policy_command_runs(name, &why)))
         return sh_script_refuse(L, "console.run cannot run %s: %s", name, why ? why : "use a command registered by this mod");
     lua_pushboolean(L, OP(run_command) && g_ops.run_command(lua_pushfstring(L, "%s\n", text)));
@@ -1115,6 +1119,14 @@ static int g_cvar_set_text(const char *name, const char *value)
     __try { flags = *(const unsigned *)(c + SH_IDCVAR_FLAGS); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return -2; }
     if (flags & (CVAR_READ_ONLY | CVAR_INIT_ONLY)) return -1;
+    /* The engine reports a change, so an exact repeat can return zero. Only
+     * accept a no-op after the normal scope, policy and flag checks. */
+    {
+        char *before = g_cvar_get(name);
+        int same = before && !strcmp(before, value);
+        free(before);
+        if (same) return 1;
+    }
     __try { ok = g_cvar_set(c, value, 1); }
     __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
     return ok ? 1 : -2;

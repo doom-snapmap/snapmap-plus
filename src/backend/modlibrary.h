@@ -221,10 +221,12 @@ int  sh_ms_boot_sync(const sh_mb_resolver *resolver, sh_ms_boot_finish_fn finish
  * folders put back, or -1 when the store cannot be read. */
 int  sh_ms_recover_work(void);
 
-/* The startup install is done with the store: the background boot scan (it waits up to two minutes for this)
+/* The startup install is done with the store: the background boot scan
  * may start, and yields the store to a waiting operation between two folders. Any thread; idempotent.
  * sh_ms_boot_released: 1 once called. */
 void sh_ms_boot_release(void);
+void sh_ms_boot_begin(void);
+void sh_ms_boot_wait_for_map(void);
 int  sh_ms_boot_released(void);
 #ifdef SH_MODLIBRARY_TESTING
 void sh_ms_test_boot_rearm(void);                            /* the next boot build waits for a release again */

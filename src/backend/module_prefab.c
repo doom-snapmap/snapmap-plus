@@ -1150,6 +1150,7 @@ int sh_module_prefab_slot(struct sh_iface *self, sh_module_prefab_call *call)
     case SH_MODULE_PREFAB_MODS_RESOLVE:
     case SH_MODULE_PREFAB_MODS_POLL:
     case SH_MODULE_PREFAB_META_WRITE:
+    case SH_MODULE_PREFAB_META_INSPECT:
     case SH_MODULE_PREFAB_META_READ:
     case SH_MODULE_PREFAB_EXPORT:
     case SH_MODULE_PREFAB_IMPORT:

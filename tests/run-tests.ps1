@@ -95,6 +95,7 @@ $tests = @(
     @{ name = "saved_views_test"; src = 'saved_views_test.c'; arg = "" }
     @{ name = "fly_to_test"; src = 'fly_to_test.c'; arg = "" }
     @{ name = "typeinfo_cache_test"; src = 'typeinfo_cache_test.c ..\src\backend\modtypeinfo.c'; defs = '/DSH_MODTYPEINFO_PURE'; arg = "" }
+    @{ name = "typeinfo_inherit_text_test"; src = 'typeinfo_inherit_text_test.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\strkeys.c'; defs = '/Gy'; arg = "" }
     @{ name = "budget_table_test"; src = 'budget_table_test.c ..\src\backend\budget_table.c'; defs = '/DSH_BUDGET_TABLE_PURE'; arg = "" }
     @{ name = "budget_snapshot_test"; src = 'budget_snapshot_test.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
     @{ name = "sha256_test"; src = 'sha256_test.c ..\src\backend\sha256.c ..\src\backend\map_shards.c'; arg = "" }
@@ -119,12 +120,14 @@ $tests = @(
     @{ name = "modhud_scene_test"; src = 'modhud_scene_test.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = "" }
     @{ name = "script_hud_text_test"; src = 'script_hud_text_test.c ..\src\backend\script\api\ui\script_hud_text.c'; arg = "" }
     @{ name = "modscene_place_test"; src = 'modscene_place_test.c ..\src\backend\modscene_place.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING /DSH_MODSCENE_PLACE_PURE'; arg = "" }
-    @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\backend\prefab_grab.c ..\src\backend\entity_bounds.c ..\src\backend\mp_json.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
+    @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\fault_shield\shield_module.c ..\src\backend\prefab_grab.c ..\src\backend\entity_bounds.c ..\src\backend\mp_json.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_placed_names_test"; src = 'editor_placed_names_test.c ..\src\backend\editor_placed_names.c ..\src\backend\editor_undo.c'; defs = '/DSH_EDITOR_UNDO_TESTING'; arg = "" }
+    @{ name = "entity_game_test"; src = 'entity_game_test.c'; arg = "" }
     @{ name = "snapstack_pair_test"; src = 'snapstack_pair_test.c ..\src\backend\editor_toast.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_toast_test"; src = 'editor_toast_test.c ..\src\backend\editor_toast.c'; arg = "" }
     @{ name = "crash_report_test"; src = 'crash_report_test.c ..\src\fault_shield\shield_module.c ..\src\fault_shield\crash_record_format.c ..\src\backend\config_json.c'; arg = "" }
-    @{ name = "recovery_dialog_test"; src = 'recovery_dialog_test.c'; defs = '/Gy'; arg = "" }
+    @{ name = "recovery_dialog_test"; src = 'recovery_dialog_test.c recovery_parser_fixture.cpp'; defs = '/Gy'; cxx = $true; arg = "" }
+    @{ name = "map_cancel_test"; src = 'map_cancel_test.c ..\src\backend\hook.c ..\src\backend\patch.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; arg = "" }
     @{ name = "shield_format_test"; src = 'shield_format_test.c ..\src\fault_shield\fault_record.c ..\src\common\log_rotate.c'; arg = "" }
     @{ name = "redirect_policy_test"; src = 'redirect_policy_test.c'; arg = "" }
     @{ name = "hook_test";          src = 'hook_test.c ..\src\backend\hook.c ..\src\backend\patch.c'; defs = '/DSH_PATCH_TESTING';                       arg = "" }
@@ -196,9 +199,10 @@ $tests = @(
     @{ name = "asset_stage_env_test"; src = 'asset_stage_env_test.c ..\src\backend\archive_index.c ..\src\backend\modbankinfo.c ..\src\backend\asset_inspect.c ..\src\backend\asset_export.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\decl_tree.c ..\src\backend\editor_sheets.c ..\src\backend\strkeys.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
     @{ name = "asset_stage_media_test"; src = 'asset_stage_media_test.c ..\src\backend\archive_index.c ..\src\backend\modbankinfo.c ..\src\backend\asset_inspect.c ..\src\backend\asset_export.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\decl_tree.c ..\src\backend\editor_sheets.c ..\src\backend\strkeys.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
     @{ name = "asset_stage_gameplay_test"; src = 'asset_stage_gameplay_test.c ..\src\backend\archive_index.c ..\src\backend\modbankinfo.c ..\src\backend\asset_inspect.c ..\src\backend\asset_export.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\decl_tree.c ..\src\backend\editor_sheets.c ..\src\backend\strkeys.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
-    @{ name = "asset_export_test"; src = 'asset_export_test.c ..\src\backend\archive_index.c ..\src\backend\modbankinfo.c ..\src\backend\asset_inspect.c ..\src\backend\asset_export.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\decl_tree.c ..\src\backend\editor_sheets.c ..\src\backend\strkeys.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
+    @{ name = "asset_export_test"; src = 'asset_export_test.c ..\src\backend\archive_index.c ..\src\backend\modbankinfo.c ..\src\backend\asset_inspect.c ..\src\backend\asset_export.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\decl_tree.c ..\src\backend\editor_sheets.c ..\src\backend\strkeys.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; defs = '/DSH_ASSET_EXPORT_TESTING'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
     @{ name = "prefabpreview_test"; src = 'prefabpreview_test.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
     @{ name = "prefab_grab_test"; src = 'prefab_grab_test.c ..\src\backend\prefab_grab.c';          arg = "" }
+    @{ name = "decl_descendants_test"; src = 'decl_descendants_test.c'; arg = "" }
     @{ name = "entity_bounds_test"; src = 'entity_bounds_test.c ..\src\backend\entity_bounds.c';    arg = "" }
     @{ name = "megapreview_test";  src = 'megapreview_test.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
     @{ name = "decltree_test"; src = 'decltree_test.c ..\src\backend\modstock.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\sha256.c'; libs = 'shell32.lib ole32.lib'; arg = @($(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }), $(if ($env:LOCALAPPDATA) { "mods=" + (Join-Path $env:LOCALAPPDATA 'snapmap-plus\mods') } else { "nomods" })) }
@@ -270,6 +274,7 @@ if ($DoomAlt) {
     $tests += @{ name = "globals_test_alt"; src = 'globals_test.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $alt }
 }
 
+$tests += @{ name = "game_mode_test"; src = 'game_mode_test.c' }
 # Executable identity and the raw-RVA gate; hashes the given images too.
 $identityImages = @(@($da, $alt) | Where-Object { $_ })
 $tests += @{ name = "build_identity_test"; src = 'build_identity_test.c ..\src\backend\host_image.c ..\src\backend\signatures.c'; defs = '/DSH_SIGNATURE_SCAN_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
@@ -326,6 +331,7 @@ $tests += @{ name = "level_templates_sigs_test"; src = 'level_templates_sigs_tes
 # The kill score (kill_score.h): a ported demon's type read as its stand-in's; with images, the Player Score
 # switch's pattern, its uniqueness, its window's one relocated short branch and its 18 field reads.
 $tests += @{ name = "encounter_spawn_test"; src = "encounter_spawn_test.c"; arg = "" }
+$tests += @{ name = "actor_cleanup_test"; src = "actor_cleanup_test.c"; arg = "" }
 $tests += @{ name = "ribbonmotion_test"; src = 'ribbonmotion_test.c ..\src\backend\ribbonmotion_math.c ..\src\backend\modsalt.c'; arg = "" }
 $tests += @{ name = "kill_score_test"; src = 'kill_score_test.c ..\src\backend\kill_score_rule.c'; arg = "" }
 $tests += @{ name = "kill_score_sigs_test"; src = 'kill_score_sigs_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_SIGNATURE_SCAN_TESTING /DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
@@ -341,6 +347,7 @@ $tests += @{ name = "phase_sync_sigs_test"; src = 'phase_sync_sigs_test.c ..\src
 # Native MD6 pose-driver injection and projected-role phase sync (pose_driver_rule.c + src/sdk/sigs/backend/pose_driver.json).
 $tests += @{ name = "pose_driver_test"; src = 'pose_driver_test.c ..\src\backend\pose_driver_rule.c'; arg = "" }
 $tests += @{ name = "pose_driver_sigs_test"; src = 'pose_driver_sigs_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
+$tests += @{ name = "ai_gore_test"; src = 'ai_gore_test.c ..\src\backend\ai_gore_rule.c'; arg = "" }
 # Owner-bound companions: the grammar and transform; with images, the private
 # signatures, CallSpawn's stolen bytes, the idEntity cast and Bind's error text.
 # The engine side of companions against a faked engine table: the serving build, rebuilds at a safe point.
@@ -491,6 +498,10 @@ foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -F
 }
 
 foreach ($test in $tests) {
+    if ($test.src -match '\\asset_export\.c(?: |$)') {
+        $test.src += ' ..\src\backend\asset_glb_storage.c'
+        if ($test.src -notmatch '\\sha256\.c(?: |$)') { $test.src += ' ..\src\backend\sha256.c' }
+    }
     if ($test.src -match '\\modstock\.c(?: |$)') {
         $path = '..\src\backend\archive_index.c'
         if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
@@ -537,6 +548,9 @@ foreach ($test in $tests) {
     }
     if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c ..\src\backend\script\script_api_policy.gen.c ..\src\backend\script\api\ai\script_api_ai_fsm.c ..\src\backend\script\script_policy.c' }
 }
+
+$tests += @{ name = "script_authority_test"; src = 'script_authority_test.c ..\src\backend\script\script_api_table.gen.c'; arg = (Join-Path $here '..\src\backend\script') }
+$tests += @{ name = "weapon_sync_test"; src = 'weapon_sync_test.c'; arg = "" }
 
 if ($Skip.Count) {
     $unknown = @($Skip | Where-Object { $_ -notin $tests.name })

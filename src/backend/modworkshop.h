@@ -240,7 +240,7 @@ typedef struct sh_ws_publish_result {
 } sh_ws_publish_result;
 /* Publish to the Workshop / Publish update: the release unit of the mod in mods\<folder> (built), the files the store
  * lacks, then POST /workshop/mods/<salt>/releases. A salt another author holds: the mod takes a new salt
- * (modlibrary.h sh_ms_assign_salt), builds, and is published once more. */
+ * (modlibrary.h sh_ms_resalt_folder), builds, and is published once more. */
 int  sh_ws_publish(const char *folder, const char *label, const char *notes, const modnet_io *io,
                    sh_ws_publish_result *out, char **why);
 

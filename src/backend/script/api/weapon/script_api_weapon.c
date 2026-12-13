@@ -1266,8 +1266,8 @@ static int l_give_weapon(lua_State *L)
             if (!lua_isnumber(L, -1))
                 luaL_error(L, "give_weapon needs opts.ammo as a number");
             v = lua_tonumber(L, -1);
-            if (v < 0.0 || v > 1000000.0)
-                luaL_error(L, "give_weapon needs opts.ammo between 0 and 1000000");
+            if (!isfinite(v) || v < 0.0 || v > INT_MAX)
+                luaL_error(L, "give_weapon needs a non-negative engine ammo count");
             has_ammo = 1;
             ammo_val = (int)v;
         }
@@ -1447,8 +1447,8 @@ static int l_set_weapon_ammo(lua_State *L)
     void *ply = check_player_weap(L, 1, "set_weapon_ammo");
     double amount_d = sh_script_api_check_number(L, 2, "set_weapon_ammo", "amount");
     const char *ammo_name = NULL;
-    if (amount_d < 0.0 || amount_d > 1000000.0)
-        luaL_error(L, "set_weapon_ammo needs amount between 0 and 1000000");
+    if (!isfinite(amount_d) || amount_d < 0.0 || amount_d > INT_MAX)
+        luaL_error(L, "set_weapon_ammo needs a non-negative engine ammo count");
     if (!lua_isnoneornil(L, 3)) {
         ammo_name = sh_script_api_check_text(L, 3, "set_weapon_ammo", "ammo_name", SH_SCRIPT_TEXT_ANY);
     }

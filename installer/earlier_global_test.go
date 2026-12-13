@@ -33,6 +33,28 @@ func oneStockRequest(t *testing.T, root, request string) {
 	writeF(t, filepath.Join(root, "base/gameresources.resources"), "{}")
 }
 
+func TestEarlierPickupNamesUseTheFieldsDeclaredType(t *testing.T) {
+	var names earlierGlobalNames
+	for _, kind := range []string{"propitem", "weapon", "snappropertyinspector_weaponcomponentfromentity"} {
+		ref := "decls/" + kind + "/shared"
+		if err := names.add(earlierGlobalName{kind: kind, name: "shared", reference: ref, engine: "mods/a1234567/shared"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ owner, field, kind string }{
+		{"entitydef", "useableComponentDecl", "propitem"},
+		{"propitem", "inventoryDecl", "weapon"},
+		{"snapeditorentitydef", "inspector", "snappropertyinspector_weaponcomponentfromentity"},
+	} {
+		src := `{ edit = { ` + tc.field + ` = "shared"; displayName = "shared"; } }`
+		got, err := names.decl(src, tc.owner)
+		want := strings.Replace(src, `"shared"`, `"decls/`+tc.kind+`/shared"`, 1)
+		if err != nil || got != want {
+			t.Errorf("%s.%s = %s, %v; want %s", tc.owner, tc.field, got, err, want)
+		}
+	}
+}
+
 func TestEarlierGlobalSnapshotPlacesItsOwnEntity(t *testing.T) {
 	data := t.TempDir()
 	retail := filepath.Join(data, "retail")

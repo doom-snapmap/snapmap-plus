@@ -317,11 +317,12 @@ static void *f_metadata_copy(void *c, const void *metadata)
     return &g_metadata_cookie;
 }
 static void f_metadata_free(void *c, void *copy) { (void)c; if (copy == &g_metadata_cookie) F.metadata_frees++; }
+static const char *g_revision = "rev1";
 static int f_metadata_ids(void *c, const void *metadata, char **id, char **rev)
 {
     (void)c;
     ho_set(id, (const char *)metadata);
-    ho_set(rev, "rev1");
+    ho_set(rev, g_revision);
     return 1;
 }
 static unsigned long long f_hold_token(void *c, int hook, void *owner, const void *extra)
@@ -453,6 +454,7 @@ static void reset(void)
     F.owner_ok = 1;
     sh_modpub_test_set_ops(&OPS);
     sh_modmanifest_reset();
+    g_revision = "rev1";
     g_leaves = g_cold_reads = g_scope_plays = 0;
     g_cold_ok = 1;
 }
@@ -537,7 +539,7 @@ static void wait_progress_sent(void)
 }
 
 /* What the joiner told its host (modlobby.h codes), and where its lobby stands. */
-static struct { unsigned codes[64]; int count; int place; } g_lobby;
+static struct { unsigned codes[64]; int count; int place; int has_joiner_place; int joiner_place; } g_lobby;
 static void f_lobby_report(void *c, unsigned code)
 {
     (void)c;
@@ -545,6 +547,11 @@ static void f_lobby_report(void *c, unsigned code)
     g_lobby.count++;
 }
 static int f_lobby_state(void *c, const char *id, const char *revision) { (void)c; (void)id; (void)revision; return g_lobby.place; }
+static int f_joiner_lobby_state(void *c, const char *id, const char *revision)
+{
+    (void)c; (void)id; (void)revision;
+    return g_lobby.has_joiner_place ? g_lobby.joiner_place : g_lobby.place;
+}
 static unsigned last_code(void) { return g_lobby.count ? g_lobby.codes[(g_lobby.count < 64 ? g_lobby.count : 64) - 1] : 0; }
 static int sent_code(unsigned code)
 {
@@ -557,9 +564,11 @@ static void use_lobby(void)
     use_content();
     g_ops_content.lobby_report = f_lobby_report;
     g_ops_content.lobby_state = f_lobby_state;
+    g_ops_content.joiner_lobby_state = f_joiner_lobby_state;
     sh_modpub_test_set_ops(&g_ops_content);
     memset(&g_lobby, 0, sizeof g_lobby);
     g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
     g_content.armed = 1;
     g_content.served = 1;       /* a composed row serves; incomplete until its fetch (content_complete) */
 }
@@ -642,6 +651,37 @@ static void a_passing_map_says_its_stand_ins(void)
     CHECK(g_content.said == 1 && said_notice("This map is playing without the Tyrant", 38));
 }
 
+static void browser_refusal_status(void)
+{
+    const char *reason = "The author needs to update and republish this map.";
+    int kinds[] = { SH_MODPUB_PARSE_PUBLISHED_OFFLINE, SH_MODPUB_PARSE_PUBLISHED_ONLINE };
+    int errors[] = { -1, 403 };
+    for (int i = 0; i < 2; ++i) {
+        reset();
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        sh_modmanifest_load_refuse(reason);
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        F.owner_ok = 0;
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        F.owner_ok = 1;
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[1-i]));
+        CHECK(!sh_modpub_browser_refusal(MANAGER, 404));
+        CHECK(F.drop_ui == 0);
+        CHECK(sh_modpub_browser_refusal(MANAGER, errors[i]));
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        CHECK(F.drop_ui == 1);
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        tick(1);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        tick(3);
+        CHECK(F.asks == 1 && !strcmp(F.last_ask, reason));
+        parse(kinds[i], VANILLA, MAP);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+    }
+    reset();
+}
+
 static void vanilla_and_installed_pass_through(void)
 {
     printf("-- a vanilla map, and a map whose mods are installed, pass through untouched\n");
@@ -693,6 +733,13 @@ static void vanilla_and_installed_pass_through(void)
     CHECK(!sh_modpublished_holding());
 }
 
+static int legacy_stock(const char *name, char hash[65])
+{
+    if (strcmp(name, "campaign/relay")) return 0;
+    strcpy_s(hash, 65, HASH_B);
+    return 1;
+}
+
 static void unrecognized_parse_is_still_gated(void)
 {
     printf("-- a parse whose return address another detour changed is still gated by its map object\n");
@@ -706,6 +753,31 @@ static void unrecognized_parse_is_still_gated(void)
     tick_until_idle();
     CHECK(F.asks == 0 && F.fetch_calls == 1);
     CHECK(F.resumes == 1 && F.resume_hook == SH_MODPUB_BROWSER_PLAY && !strcmp(F.resume_text, PINNED_MAP));
+
+    /* The editor prepared an unpinned local stock unit. A later public gate trusts only the map's rows. */
+    {
+        const char *texts[] = {"{\"inherit\":\"campaign/relay\"}",
+            "{\"inherit\":\"campaign/relay\"" MEMBER("{\"mod\":\"snapmap-plus\",\"uses\":[\"stock-content\"]}") "}"};
+        for (int i = 0; i < 2; i++) {
+            sh_modmanifest_list current = {0};
+            reset();
+            sh_modmanifest_set_stock(legacy_stock, NULL);
+            parse(SH_MODPUB_PARSE_OTHER, texts[i], MAP);
+            CHECK(sh_modmanifest_current(&current) == 1 && sh_modmanifest_row_is_stock(&current.rows[0]));
+            sh_modmanifest_list_free(&current);
+            CHECK(sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 1);
+            CHECK(!sh_modpublished_holding() && F.fetch_calls == 0 && !sh_modmanifest_current(&current));
+            sh_modmanifest_list_free(&current);
+            sh_modmanifest_set_stock(NULL, NULL);
+        }
+    }
+    /* A public gate cannot establish the origin of retained rows when the map text was unavailable. */
+    reset();
+    use_units();
+    sh_modmanifest_prepare_load(PINNED_MAP, strlen(PINNED_MAP));
+    sh_modpublished_parse_seen(SH_MODPUB_PARSE_OTHER, NULL, MAP, 1);
+    CHECK(!sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpublished_holding() && F.fetch_calls == 0);
 
     /* A legacy local row behind a foreign hook must reparse in published scope, even with a same-salt folder. */
     reset();
@@ -925,6 +997,15 @@ static void one_notice_queue(void)
         tick(3);
         CHECK(F.asks == 3 && !strcmp(F.last_ask, big2));
     }
+    {
+        char long_notice[512] = "The map was not loaded. ";
+        while (strlen(long_notice) < 350) strcat_s(long_notice, sizeof long_notice, "caf\xc3\xa9 ");
+        sh_modpublished_notice(long_notice);
+        F.answer = 1;
+        tick(3);
+        CHECK(strlen(F.last_ask) <= 255 && strstr(F.last_ask, "The map was not loaded.") == F.last_ask);
+        CHECK(strstr(F.last_ask, "caf\xc3\xa9... See the console for details.") != NULL);
+    }
     /* P2-9: a notice kept past the busy-tick limit is raised when the game can ask. */
     reset();
     F.can_ask_after = 1000;
@@ -1035,7 +1116,7 @@ static void fetch_failure_drops(void)
     tick_until_idle();
     tick(2);
     CHECK(F.rescans == 1 && F.resumes == 0 && F.activations == 0 && F.drop_ui == 1);
-    CHECK(!strcmp(F.last_ask, "Eternal Demons was downloaded but cannot be used. The map was not loaded."));
+    CHECK(!strcmp(F.last_ask, "Eternal Demons could not be used. The map was not loaded."));
 }
 
 static void second_load_abandons(void)
@@ -1078,7 +1159,7 @@ static void second_load_abandons(void)
     parse(SH_MODPUB_PARSE_PUBLISHED_OFFLINE, PINNED_MAP, (void *)0x7200);   /* Play pressed again */
     CHECK(sh_modpublished_holding() && sh_modpub_test_state() == 2);
     CHECK(sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, (void *)0x7200, NULL, NULL, NULL) == 0);
-    CHECK(sh_modpublished_holding() && F.asks == 0 && F.hold_ui == 1);
+    CHECK(sh_modpublished_holding() && F.asks == 0 && F.hold_ui >= 1);
     SetEvent(F.fetch_gate);
     tick_until_idle();
     CHECK(F.fetch_cancelled == 0 && F.fetch_calls == 1 && F.resumes == 1);
@@ -1168,13 +1249,46 @@ static void warm_cache_joiner(void)
     parse(SH_MODPUB_PARSE_OTHER, VANILLA, MAP);
     g_cold_reads = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0 && g_cold_reads == 1);
-    /* Seen, nothing missing, its rows the ones last listed: passes, in the Play scope. */
+    /* An ungated parse of identical bytes cannot vouch for a warm join. */
     parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
     g_cold_reads = g_scope_plays = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 1);
     CHECK(g_cold_reads == 0 && g_scope_plays == 1);
     /* Another revision of the item is a different map, never seen: read cold. */
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2") == 0 && g_cold_reads == 1);
+    /* Same build hash, changed manifest. */
+    sh_modmanifest_prepare_load(PINNED_LONG, strlen(PINNED_LONG));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    g_revision = "rev2";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_TWO, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev1"));
+    CHECK(sh_modpub_lobby_map_modded(METADATA, "rev2"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2"));
+    g_revision = "rev3";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, VANILLA, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev3"));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev3"));
+    F.host_ok = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev3"));
+
+    reset();
+    use_lobby();
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev1"));
+    g_revision = "rev2";
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
+    CHECK(F.hold_ui == 2);
+    tick_until_idle();
+    CHECK(sh_modpub_lobby_map_modded(METADATA, "rev2"));
 }
 
 static void my_maps_play(void)
@@ -1312,19 +1426,45 @@ static void download_progress(void)
     finish_gated_fetch();
     CHECK(F.resumes == 1 && F.progress_hides == 1 && !F.progress_up && F.asks == 0 && F.releases == 0);
 
-    printf("-- the progress line without a total says the megabytes alone; with two rows it counts them\n");
-    progress_line_for(PINNED_MAP);
-    F.prog_set = 1;
-    F.prog_done = 5ull << 20;
-    F.prog_total = 0;
-    tick(1);
-    wait_progress_sent();
-    tick(1);
-    CHECK(!strcmp(F.last_progress, "Eternal Demons: 5 MB."));
-    finish_gated_fetch();
-    CHECK(F.resumes == 1);
+    printf("-- only a started transfer with a known length displays a byte pair\n");
+    {
+        const struct { unsigned long long done, total; const char *text; } cases[] = {
+            { 5ull << 20, 0, "Preparing download..." },
+            { 0, 250ull << 20, "Preparing download..." },
+            { 1, 333, "Eternal Demons: 1 of 333 B." },
+            { 1, 250ull << 20, "Eternal Demons: 1 B of 250 MB." },
+            { 1024, 4096, "Eternal Demons: 1 of 4 KB." }
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            progress_line_for(PINNED_MAP);
+            F.prog_set = 1;
+            F.prog_done = cases[i].done;
+            F.prog_total = cases[i].total;
+            tick(1);
+            wait_progress_sent();
+            tick(1);
+            CHECK(!strcmp(F.last_progress, cases[i].text));
+            finish_gated_fetch();
+            CHECK(F.resumes == 1);
+        }
+    }
 
     /* a long mod name is cut with "..." so the line never wraps */
+    /* Stock-only and mixed rows use local preparation copy while the stock unit is current. */
+    {
+        const char *cases[] = {
+            "{\"entities\":[]" MEMBER("{\"mod\":\"snapmap-plus\",\"units\":{\"campaign/relay\":\"" HASH_A "\"}}") "}",
+            "{\"entities\":[]" MEMBER("{\"mod\":\"snapmap-plus\",\"units\":{\"campaign/relay\":\"" HASH_A "\"}},"
+                                      "{\"mod\":\"" SALT_A "\",\"units\":{\"imp\":\"" HASH_B "\"}}") "}"};
+        for (int i = 0; i < 2; i++) {
+            progress_line_for(cases[i]);
+            tick(1);
+            wait_progress_sent();
+            tick(1);
+            CHECK(!strcmp(F.last_progress, "Preparing DOOM campaign content...") && F.asks == 0);
+            finish_gated_fetch();
+        }
+    }
     progress_line_for(PINNED_LONG);
     F.prog_set = 1;
     F.prog_done = 84ull << 20;
@@ -1659,13 +1799,25 @@ static void coop_lobby_joiner_follows_its_lobby(void)
     wait_fetching();
     CHECK(sh_modpublished_holding() && F.fetch_calls == 1);
     g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    CHECK(sh_modpub_joiner_start_held());
     tick(1);
     CHECK(!sh_modpublished_holding() && g_leaves == 0 && F.resumes == 0);
+    CHECK(F.drop_ui == 1 && F.launch_refused == 1 && g_scope_plays == 0);
     for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
     CHECK(F.fetch_cancelled == 1);               /* the worker stopped; its partial files stay for the next time */
     CHECK(said_notice("You are no longer in the lobby, so this map's mod content stopped downloading.", 77));
     CHECK(!F.progress_up);
     CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* A disband between CacheReady and the first frame also wins over a queued start. */
+    reset();
+    use_lobby();
+    join_pinned();
+    CHECK(sh_modpub_joiner_start_held());
+    g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    tick(2);
+    CHECK(!sh_modpublished_holding() && !F.fetch_calls && !F.resumes && !g_leaves);
+    CHECK(F.metadata_frees == 1 && F.drop_ui == 1 && F.launch_refused == 1);
 
     printf("-- co-op: the host chose another map: the old download stops without a word\n");
     reset();
@@ -1675,6 +1827,7 @@ static void coop_lobby_joiner_follows_its_lobby(void)
     tick(1);
     wait_fetching();
     g_lobby.place = SH_MODPUB_LOBBY_OTHER_MAP;
+    CHECK(sh_modpub_joiner_start_held());
     tick(1);
     CHECK(!sh_modpublished_holding() && g_leaves == 0 && !sh_modpub_test_notice()[0] && !F.progress_up);
     for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
@@ -1714,6 +1867,12 @@ static void coop_lobby_map_is_modded(void)
     CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 1);
     CHECK(sh_modpub_lobby_map_modded(METADATA, "rev1"));
     CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev2"));
+    CHECK(sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_OTHER_MAP;
+    CHECK(!sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    CHECK(!sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
 
     printf("-- co-op: a host whose copy stands in waits only while some player could get it (R-LB1 F5, SPEC 5.19)\n");
     {
@@ -2323,7 +2482,7 @@ static void progress_monotonic_and_remaining_bytes(void)
     CHECK(F.fetch_calls == 1 && F.resumes == 1 && F.progress_shows == 0);
     CHECK(g_lobby.count == 1 && g_lobby.codes[0] == SH_MODLOBBY_CODE_HOLDS);
 
-    /* 4. Slow manifest check (> 400 ms with 0 bytes so far): shows ": preparing..." instead of ": 0 MB.". */
+    /* 4. Slow manifest check (> 400 ms with 0 bytes so far): shows a check without an amount. */
     reset();
     use_lobby();
     F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -2338,7 +2497,7 @@ static void progress_monotonic_and_remaining_bytes(void)
     CHECK(F.progress_shows == 0 && g_lobby.count == 0);   /* suppressed inside 400 ms grace window */
     Sleep(450);
     tick(1);
-    CHECK(F.progress_shows == 1 && !strcmp(F.last_progress, "Eternal Demons: preparing..."));
+    CHECK(F.progress_shows == 1 && !strcmp(F.last_progress, "Checking map content..."));
     CHECK(sent_code(SH_MODLOBBY_CODE_PROGRESS));
     SetEvent(F.fetch_gate);
     tick_until_idle();
@@ -2464,9 +2623,88 @@ static void stock_paths_unpublished_skip_and_honest_finish(void)
     CHECK(!strcmp(F.last_ask, "Eternal Demons was removed from the mod store. The map was not loaded."));
 }
 
+static void disbanded_party_and_cold_read_spinner_cleanup(void)
+{
+    static const char BAD_MANIFEST_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"NOT_A_VALID_SALT!\",\"name\":\"Bad\",\"size\":1}]}}";
+
+    printf("-- P1.4b: disbanded party / BecomeHost / OnCacheMapForLobbyError never strand lobby LOADING spinner\n");
+
+    /* 1. CacheMapForLobby cold-read error (404 or non-404) hides the "LOADING..." spinner. */
+    reset();
+    use_lobby();
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0);
+    CHECK(g_cold_reads == 1 && !sh_modpublished_holding());
+    F.progress_up = 1;   /* eng_cold_read called show_wait(manager, "#str_snap_server_request_wait") */
+    sh_modpub_cold_read_failed(MANAGER);
+    CHECK(!F.progress_up && F.progress_hides == 1);
+
+    /* 2. Party disbands + BecomeHost promotes joiner while untracked cold read is in flight (HOLD_IDLE):
+     * joiner_lobby_state answers GONE while general lobby_state stays SAME; next poll clears spinner + scope. */
+    reset();
+    use_lobby();
+    g_lobby.has_joiner_place = 1;
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0);
+    F.progress_up = 1;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_GONE;   /* host dropped; BecomeHost promoted client */
+    tick(1);
+    CHECK(!F.progress_up && F.progress_hides == 1 && F.launch_refused == 1);
+
+    /* 3. sh_modpub_lobby_migrated() clears native DeferredReadMap spinner on BecomeHost before SetupMapInfo's
+     * cached-history ApplyCachedMapInfo early exit, and unwinds an active joiner download hold without kicking self. */
+    reset();
+    use_lobby();
+    F.progress_up = 1;   /* native DeferredReadMap showed "LOADING..." before BecomeHost */
+    sh_modpub_lobby_migrated();
+    CHECK(!F.progress_up && F.progress_hides == 1);
+
+    reset();
+    use_lobby();
+    g_lobby.has_joiner_place = 1;
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    join_pinned();
+    tick(1);
+    wait_fetching();
+    F.progress_up = 1;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_GONE;
+    sh_modpub_lobby_migrated();
+    CHECK(!sh_modpublished_holding() && !F.progress_up && F.drop_ui == 1 && F.launch_refused == 1 && g_leaves == 0);
+    for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
+    CHECK(F.fetch_cancelled == 1);
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* 4. Unclassified completion parse refused by pub_freeze_unclassified runs hold_ui + drop_ui so wait UI clears. */
+    reset();
+    use_units();
+    sh_modmanifest_prepare_load(ONE_MOD, strlen(ONE_MOD));
+    sh_modpublished_parse_seen(SH_MODPUB_PARSE_OTHER, BAD_MANIFEST_MAP, MAP, 1);
+    CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    CHECK(F.hold_ui == 1 && F.drop_ui == 1 && F.launch_refused == 1);
+
+    /* 5. Repeat CACHE_READY while hold is active before progress_shown clears the re-shown wait spinner via hold_ui. */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    F.prog_set = 1; F.prog_done = 0; F.prog_total = 0;   /* keep progress_shown == 0 inside grace window */
+    join_pinned();
+    CHECK(F.hold_ui == 1);
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, (void *)0x7300);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, (void *)0x7300, NULL, NULL, NULL) == 0);
+    CHECK(F.hold_ui == 2 && sh_modpublished_holding());
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+}
+
 int main(void)
 {
     classification();
+    browser_refusal_status();
     vanilla_and_installed_pass_through();
     unrecognized_parse_is_still_gated();
     feed_play_is_gated();
@@ -2506,6 +2744,7 @@ int main(void)
     regression_lobby_rejoin_busy_and_shared_standin();
     progress_monotonic_and_remaining_bytes();
     stock_paths_unpublished_skip_and_honest_finish();
+    disbanded_party_and_cold_read_spinner_cleanup();
     reset();
     sh_modpub_test_set_ops(NULL);
     printf("modpublished_test: %d checks, %d failed\n", g_checks, g_failed);

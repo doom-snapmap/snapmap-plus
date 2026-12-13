@@ -45,7 +45,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     var p = declLanguage.parse(declTokens);
     var cls = $('fClassname').value;
     /* Keep schema diagnostics for problem counts without exposing internal schema status. */
-    declLanguage.checkSchema(p.rootEntries, cls, p.diags);
+    declLanguage.checkSchema(p.rootEntries, cls, p.diags, $('fInherit').value);
     renderHl(text, declTokens, p.diags);
     renderProblems(p.diags);
     updateDeclGutter(text);
@@ -96,7 +96,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   function acCollect(forced) {
     var inh = $('fInherit') ? $('fInherit').value : '';
     var schema = typeof lookupLogicNodeSchema === 'function' ? lookupLogicNodeSchema(inh) : null;
-    return declLanguage.complete(declTokens, $('declText').selectionStart, $('fClassname').value, forced, schema);
+    return declLanguage.complete(declTokens, $('declText').selectionStart, $('fClassname').value, forced, schema, inh);
   }
   function caretXY() {
     var ta = $('declText'), pos = ta.selectionStart, before = ta.value.slice(0, pos);

@@ -509,7 +509,7 @@ const char *sh_mb_decl_type(const char *folder, size_t folder_len)
 static int mb_path_char(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-           (c && strchr("._-$+@~() ", c) != NULL);
+           (c && strchr("._-$+@~()[]' ", c) != NULL);
 }
 
 /* Set *cause (when cause is not NULL) to the formatted sentence, replacing
@@ -1476,8 +1476,7 @@ int sh_mb_logical_name(const char *r, char type[SH_MB_TYPE_CAP], char **name)
 /* The engine's binary name for an extension-differs load: "<root>/<list type>/<stem>.<ext>", stem = name
  * without extension or compression suffix, then every character outside [A-Za-z0-9$./\\] becomes '_' (':' kept at
  * index 1). The product lower-cases what the hook sees. */
-/* The engine's binary name as a heap string, or NULL (no stem, or out of memory). */
-char *mb_binary_name(const char *root, const char *list, const char *name, const char *ext)
+static char *mb_binary_spelling(const char *root, const char *list, const char *name, const char *ext, int sanitize)
 {
     const char *slash = strrchr(name, '/');
     const char *dot = strrchr(slash ? slash : name, '.');
@@ -1492,11 +1491,16 @@ char *mb_binary_name(const char *root, const char *list, const char *name, const
         char c = out[i];
         int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                    c == '$' || c == '.' || c == '/' || c == '\\' || (c == ':' && i == 1);
-        c = keep ? c : '_';
+        if (sanitize && !keep) c = '_';
         if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
         out[i] = c;
     }
     return out;
+}
+
+char *mb_binary_name(const char *root, const char *list, const char *name, const char *ext)
+{
+    return mb_binary_spelling(root, list, name, ext, 1);
 }
 
 /* An image name that carries options ("<path>.tga$bc7", "<path>$borderclamp$alpha") names one generated file: the
@@ -1578,36 +1582,53 @@ void sh_mb_requests_free(char *out[], int count)
     for (i = 0; out && i < count; i++) { free(out[i]); out[i] = NULL; }
 }
 
-char *sh_mb_model_key(const char *name)
+static int mb_model_source_ext(const char *name, size_t n)
 {
-    size_t n;
-    if (!name) return NULL;
-    n = strlen(name);
-    if (!n || strchr(name, '"') || strchr(name, ' ')) return NULL;
-    if (mb_iends(name, n, ".bmodel")) return mb_own_name(name);
-    if (!mb_iends(name, n, ".lwo") && !mb_iends(name, n, ".ase") && !mb_iends(name, n, ".ma") &&
-        !mb_iends(name, n, ".obj") && !mb_iends(name, n, ".fbx"))
-        return NULL;
-    return mb_binary_name("cooked", "model", name, "bmodel");
+    return mb_iends(name, n, ".lwo") || mb_iends(name, n, ".ase") || mb_iends(name, n, ".ma") ||
+           mb_iends(name, n, ".obj") || mb_iends(name, n, ".fbx");
+}
+
+/* The loader opens a binary spelling literally. An authored mesh has one cooked file and
+ * the product serves its short binary spelling as an alias of that file. */
+static int mb_model_requests(const char *name, size_t n, char *out[], int max)
+{
+    int k = 0;
+    if (mb_iends(name, n, ".bmodel")) {
+        char *request = !_strnicmp(name, "mods/", 5) ? sh_textf("cooked/model/%s", name) : mb_strdup(name);
+        if (request) mb_lower(request);
+        mb_put_req(out, &k, max, request);
+        return k;
+    }
+    mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
+    if (k && k < max && !_strnicmp(name, "mods/", 5)) {
+        /* The engine folds punctuation in a source name. The request table serves that spelling,
+         * while the manifest contains the mesh file's original punctuation. */
+        char *literal = mb_binary_spelling("cooked", "model", name, "bmodel", 0);
+        if (literal && strcmp(out[0], literal)) {
+            mb_put_req(out, &k, max, literal);
+            return k;
+        }
+        free(literal);
+    }
+    if (k < max) mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
+    return k;
 }
 
 int sh_mb_model_keys(const char *name, char *out[], int max)
 {
-    size_t n;
-    int k = 0;
-    if (!name || !out || max <= 0) return 0;
-    n = strlen(name);
-    if (!n || strchr(name, '"') || strchr(name, ' ')) return 0;
-    if (mb_iends(name, n, ".bmodel")) { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
-    if (!mb_iends(name, n, ".lwo") && !mb_iends(name, n, ".ase") && !mb_iends(name, n, ".ma") &&
-        !mb_iends(name, n, ".obj") && !mb_iends(name, n, ".fbx"))
-        return 0;
-    /* As sh_mb_need_requests resolves a model need: cooked/model/ for
-     * authored models, generated/model/ for the md6 collision models the game
-     * ships only there. */
-    mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
-    mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
-    return k;
+    if (!name || !out || max <= 0 || !*name || strchr(name, '"') || strchr(name, ' ')) return 0;
+    size_t n = strlen(name);
+    const char *leaf = strrchr(name, '/');
+    if (!mb_model_source_ext(name, n) && !mb_iends(name, n, ".bmodel") &&
+        (_strnicmp(name, "mods/", 5) || !leaf || !leaf[1] || strchr(leaf, '.'))) return 0;
+    return mb_model_requests(name, n, out, max);
+}
+
+char *sh_mb_model_key(const char *name)
+{
+    char *request = NULL;
+    sh_mb_model_keys(name, &request, 1);
+    return request;
 }
 
 int sh_mb_editor_time(const char *request)
@@ -1682,25 +1703,25 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
         if (decal) mb_put_req(out, &k, max, mb_binary_name("generated", "decalatlas", name, "bimage"));
         return k;
     }
+    if (mb_ieq_n(type, tl, "decalatlas")) {
+        const char *slash = strrchr(name, '/');
+        mb_put_req(out, &k, max, strchr(slash ? slash : name, '$') ? mb_image_variant("decalatlas", name)
+                                                                  : mb_binary_name("generated", "decalatlas", name, "bimage"));
+        return k;
+    }
     if (mb_ieq_n(type, tl, "lightatlas")) {
         mb_put_req(out, &k, max, mb_binary_name("generated", "lightatlas", name, "bimage"));
         return k;
     }
     if (mb_ieq_n(type, tl, SH_MB_RENDER_INCLUDE)) {
-        /* A render program's include, by its path below decls/renderprogs/ (mb_scan_includes). */
+        /* A render program's include, by its path below decls/renderprogs/ (mb_scan_shader). */
         char *req = sh_textf("decls/renderprogs/%s", name);
         if (req) mb_lower(req);
         mb_put_req(out, &k, max, req);
         return k;
     }
     if (mb_ieq_n(type, tl, "model")) {
-        if (mb_iends(name, nl, ".bmodel")) { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
-        /* cooked/model/ for authored models; the md6 collision models (md6/.../collision/<x>.lwo, named by
-         * the death-collision entities) ship only as generated/model/md6/... beside generated/cm/md6/...,
-         * and 13954591 holds no cooked/model/md6/ row. */
-        mb_put_req(out, &k, max, mb_binary_name("cooked", "model", name, "bmodel"));
-        mb_put_req(out, &k, max, mb_binary_name("generated", "model", name, "bmodel"));
-        return k;
+        return mb_model_requests(name, nl, out, max);
     }
     if (mb_ieq_n(type, tl, "discreteAnimation")) {
         mb_put_req(out, &k, max, mb_iends(name, nl, ".dmodel") ? mb_own_name(name)
@@ -1729,11 +1750,12 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
                 mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 13, "bcm"));
             } else if (nl > 16 && !_strnicmp(name, "generated/model/", 16)) {
                 mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 16, "bcm"));
+            } else if (!_strnicmp(name, "mods/", 5)) {
+                mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name, "bcm"));
             }
             return k;
         }
-        if (mb_iends(name, nl, ".lwo") || mb_iends(name, nl, ".ase") || mb_iends(name, nl, ".ma") ||
-            mb_iends(name, nl, ".obj") || mb_iends(name, nl, ".fbx"))
+        if (mb_model_source_ext(name, nl))
             mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name, "bcm"));
         return k;
     }
@@ -1981,6 +2003,12 @@ static const char *mb_reflected_field(const char *owner, const char *field, size
     return mb_reflected_span(owner, field, len, list, &at) ? MB_REF_FIELDS[at].type : NULL;
 }
 
+const char *mb_entity_field_type(const char *field, size_t length, int list, size_t index)
+{
+    size_t first = 0;
+    return index < mb_reflected_span("entityDef", field, length, list, &first) ? MB_REF_FIELDS[first + index].type : NULL;
+}
+
 static const char *mb_contextual_field(const mb_scan *sc, const char *key, size_t len)
 {
     if (sc->is_md6 && mb_ieq_n(key, len, "sound")) return "sound";
@@ -2112,6 +2140,11 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         return;
     }
     if (sc->is_material && (quoted || val->kind == TK_WORD) &&
+        (mb_ieq_n(k, kn, "decaldiffusemap") || mb_ieq_n(k, kn, "decalspecularmap") || mb_ieq_n(k, kn, "decalbumpmap"))) {
+        sc->fn(sc->ctx, "decalatlas", v, vn);
+        return;
+    }
+    if (sc->is_material && (quoted || val->kind == TK_WORD) &&
         (mb_ieq_n(k, kn, "lightprojectmap") || mb_ieq_n(k, kn, "lightfalloffmap"))) {
         size_t i = vn;
         while (i && !isspace((unsigned char)v[i - 1])) --i;
@@ -2166,6 +2199,11 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         return;
     }
     if (!quoted) return;
+    if (sc->is_md6 && sc->depth == 2 && mb_ieq_n(parent, parent_n, "init") &&
+        mb_ieq_n(k, kn, "inherit")) {
+        sc->fn(sc->ctx, "md6Def", v, vn);
+        return;
+    }
     if (sc->depth == 1 && mb_ieq_n(k, kn, "inherit")) {
         if (vn > 5 && mb_ieq_n(v, 5, "mods/")) sc->fn(sc->ctx, sc->decl_type, v, vn);
         else if (sc->optional) sc->optional(sc->ctx, sc->decl_type, v, vn);
@@ -2257,48 +2295,93 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
     }
 }
 
-/* The include files a render program's text names: `#include "<path>"`, which the OpenGL renderer reads below
- * decls/renderprogs/ when it compiles the program from its text (a leading '/' or that folder spelled out names
- * the same file; Vulkan binds the cooked stages and opens none). Each is probed as a render include: a need only
- * when the campaign's archive alone holds the file (13954591: slime.inc of slime, water.inc of newwater; SnapMap
- * holds the other 33), so a campaign program a map borrows compiles on OpenGL too. */
-static void mb_scan_includes(const unsigned char *text, size_t len, sh_mb_need_fn optional, void *ctx)
+/* Shader source is read on either renderer when the cooked program is unavailable.
+ * Keep each include and $renderParm on the file that reads it so slicing a unit
+ * retains the same dependencies as building the whole mod. */
+static void mb_scan_shader(const unsigned char *text, size_t len, sh_mb_need_fn optional, void *ctx)
 {
-    static const char folder[] = "decls/renderprogs/";
-    const size_t folder_n = sizeof folder - 1;
+    const char folder[] = "decls/renderprogs/";
     size_t i = 0;
     while (i < len) {
-        size_t end = i, s = 0, n, k;
-        int ok = 0;
-        while (end < len && text[end] != '\n') end++;
-        /* the directive, unless a line comment precedes it */
-        for (; i < end && text[i] != '#'; i++)
-            if (text[i] == '/' && i + 1 < end && text[i + 1] == '/') { i = end; break; }
-        if (i < end) {
-            i++;
-            while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
-            if (end - i > 7 && !memcmp(text + i, "include", 7)) {
-                i += 7;
-                while (i < end && (text[i] == ' ' || text[i] == '\t')) i++;
-                if (i < end && text[i] == '"') {
-                    s = ++i;
-                    while (i < end && text[i] != '"') i++;
-                    ok = i < end;
-                }
-            }
+        unsigned char ch = text[i++];
+        if (ch == '/' && i < len && text[i] == '/') {
+            while (i < len && text[i] != '\n') ++i;
+        } else if (ch == '/' && i < len && text[i] == '*') {
+            ++i;
+            while (i + 1 < len && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < len ? i + 2 : len;
+        } else if (ch == '"') {
+            while (i < len && text[i] != '"' && text[i] != '\n') ++i;
+            if (i < len && text[i] == '"') ++i;
+        } else if (ch == '$' && i < len && (isalpha(text[i]) || text[i] == '_')) {
+            size_t start = i++;
+            while (i < len && (isalnum(text[i]) || text[i] == '_')) ++i;
+            optional(ctx, "renderParm", (const char *)text + start, i - start);
+        } else if (ch == '#') {
+            size_t start, end;
+            unsigned char close;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) ++i;
+            if (len - i < 7 || memcmp(text + i, "include", 7)) continue;
+            i += 7;
+            while (i < len && (text[i] == ' ' || text[i] == '\t')) ++i;
+            if (i == len || (text[i] != '"' && text[i] != '<')) continue;
+            close = text[i++] == '<' ? '>' : '"';
+            start = i;
+            while (i < len && text[i] != close && text[i] != '\n') ++i;
+            if (i == len || text[i] != close) continue;
+            end = i++;
+            while (start < end && text[start] == '/') ++start;
+            if (end - start >= sizeof folder - 1 &&
+                !_strnicmp((const char *)text + start, folder, sizeof folder - 1)) start += sizeof folder - 1;
+            size_t k = start;
+            while (k < end && text[k] != '\\' && text[k] != ':' &&
+                   !(text[k] == '.' && k + 1 < end && text[k + 1] == '.')) ++k;
+            if (k == end && k > start) optional(ctx, SH_MB_RENDER_INCLUDE, (const char *)text + start, end - start);
         }
-        if (ok) {
-            while (s < i && text[s] == '/') s++;
-            n = i - s;
-            if (n > folder_n && !_strnicmp((const char *)text + s, folder, folder_n)) { s += folder_n; n -= folder_n; }
-            /* a path that stays below the folder, in the game's own spelling */
-            ok = n > 0 && n < 200;
-            for (k = 0; ok && k < n; k++)
-                if (text[s + k] == '\\' || text[s + k] == ':' || (text[s + k] == '.' && k + 1 < n && text[s + k + 1] == '.')) ok = 0;
-            if (ok) optional(ctx, SH_MB_RENDER_INCLUDE, (const char *)text + s, n);
-        }
-        i = end + 1;
     }
+}
+
+typedef struct mb_component_text {
+    const char *salt, *next;
+    sh_mb_component_fn bind;
+    void *context;
+    mb_buf output;
+    int bare;
+} mb_component_text;
+
+static void mb_component_ref(void *context, const char *type, const char *value, size_t len)
+{
+    mb_component_text *c = context;
+    if (c->output.oom || strcmp(type, "propUseComponent") ||
+        (len >= 5 && !_strnicmp(value, "mods/", 5)) || (len >= 6 && !_strnicmp(value, "decls/", 6)) ||
+        (len >= 7 && !_strnicmp(value, "native:", 7))) return;
+    c->bare = 1;
+    char *bare = sh_textn(value, len), *qualified = bare ? sh_textf("mods/%s/%s", c->salt, bare) : NULL;
+    int bind = qualified ? c->bind(c->context, bare, qualified) : -1;
+    if (bind > 0) {
+        mb_put(&c->output, c->next, (size_t)(value - c->next));
+        mb_puts(&c->output, qualified);
+        c->next = value + len;
+    } else if (bind < 0) c->output.oom = 1;
+    free(bare);
+    free(qualified);
+}
+
+static void mb_ignore_ref(void *context, const char *type, const char *name, size_t len)
+{ (void)context; (void)type; (void)name; (void)len; }
+
+int sh_mb_bind_use_components(const char *salt, const char *text, size_t len, sh_mb_component_fn bind, void *context,
+                              char **out, size_t *out_len, int *has_bare)
+{
+    mb_component_text c = {salt, text, bind, context};
+    *out = NULL;
+    mb_scan_refs("entityDef", (const unsigned char *)text, len, mb_component_ref, mb_ignore_ref, &c);
+    if (has_bare) *has_bare = c.bare;
+    if (c.next != text) mb_put(&c.output, c.next, (size_t)(text + len - c.next));
+    if (c.output.oom) { free(c.output.p); return 0; }
+    *out = c.output.p;
+    if (*out) *out_len = c.output.n;
+    return 1;
 }
 
 void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, sh_mb_need_fn optional,
@@ -2310,7 +2393,7 @@ void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, 
     enum { EXPECT_KEY, AFTER_KEY, AFTER_VALUE } state = EXPECT_KEY;
     if (!decl_type || !text || !fn) return;
     if (optional && (!strcmp(decl_type, "renderProg") || !strcmp(decl_type, SH_MB_RENDER_INCLUDE)))
-        mb_scan_includes(text, len, optional, ctx);
+        mb_scan_shader(text, len, optional, ctx);
     if (!strcmp(decl_type, SH_MB_RENDER_INCLUDE)) return;   /* shader text: no key and value of a decl */
     memset(&sc, 0, sizeof sc);
     sc.decl_type = decl_type;

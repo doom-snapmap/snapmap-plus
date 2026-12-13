@@ -252,7 +252,7 @@ static int list_stages(sh_text_buf *out)
         }
         sh_text_append_str(out, "]}");
     }
-    sh_text_append_str(out, "]}");
+    sh_text_append_str(out, "],\"exportProgress\":true}");
     return 1;
 }
 
@@ -317,13 +317,15 @@ int sh_assets_slot(struct sh_iface *self, sh_assets_call *call)
             ok = decl_text(&req, &out, why, sizeof why);
         else
             ok = inspect(&req, call->args, &out, why, sizeof why);
-    } else if (call->op == SH_ASSETS_EXPORT || call->op == SH_ASSETS_EXPORT_FOLDER) {
-        if (!valid_kind(call->kind) || (call->op == SH_ASSETS_EXPORT && (!call->name || !call->name[0])))
+    } else if (call->op == SH_ASSETS_EXPORT || call->op == SH_ASSETS_EXPORT_FOLDER ||
+               call->op == SH_ASSETS_EXPORT_TRACKED || call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED) {
+        int folder = call->op == SH_ASSETS_EXPORT_FOLDER || call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED;
+        if (!valid_kind(call->kind) || (!folder && (!call->name || !call->name[0])))
             ok = sh_asset_fail(why, sizeof why, "Choose an asset first.");
         else {
             __try {
-                ok = call->op == SH_ASSETS_EXPORT ? sh_asset_export_one(call, &out, why, sizeof why)
-                                                  : sh_asset_export_folder(call, &out, why, sizeof why);
+                ok = folder ? sh_asset_export_folder(call, &out, why, sizeof why)
+                            : sh_asset_export_one(call, &out, why, sizeof why);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 ok = sh_asset_fail(why, sizeof why, "The export failed while reading this asset.");
             }

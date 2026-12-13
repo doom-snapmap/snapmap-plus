@@ -56,7 +56,6 @@ static volatile LONG64 g_last_hud_tick_ms;
 
 /* Stock HUD widget override masks (applied at end of idPlayerHud::InternalUpdate).
  * Tracked per script/mod owner so concurrent mods cannot unhide each other's widgets. */
-#define SH_HUD_MAX_OWNERS 32
 typedef struct sh_hud_mask_owner {
     int      in_use;
     char     salt[SH_SCRIPT_SALT_CAP];
@@ -66,7 +65,8 @@ typedef struct sh_hud_mask_owner {
     uint32_t sp_show;
 } sh_hud_mask_owner;
 
-static sh_hud_mask_owner g_stock_owners[SH_HUD_MAX_OWNERS];
+static sh_hud_mask_owner *g_stock_owners;
+static size_t g_stock_capacity;
 static uint32_t       g_stock_hide_mask;
 static uint32_t       g_stock_show_mask;
 static uint32_t       g_stock_special_hide;
@@ -87,16 +87,26 @@ static const char *hud_owner_key(lua_State *L)
 
 static sh_hud_mask_owner *hud_find_owner_locked(const char *salt, int create)
 {
-    int i, free_idx = -1;
+    size_t i, free_idx = g_stock_capacity;
     const char *key = salt ? salt : "";
-    for (i = 0; i < SH_HUD_MAX_OWNERS; i++) {
+    for (i = 0; i < g_stock_capacity; i++) {
         if (g_stock_owners[i].in_use) {
             if (!_stricmp(g_stock_owners[i].salt, key)) return &g_stock_owners[i];
-        } else if (free_idx < 0) {
+        } else if (free_idx == g_stock_capacity) {
             free_idx = i;
         }
     }
-    if (!create || free_idx < 0) return NULL;
+    if (!create) return NULL;
+    if (free_idx == g_stock_capacity) {
+        size_t cap = g_stock_capacity ? 2 * g_stock_capacity : 8;
+        sh_hud_mask_owner *grown;
+        if (cap < g_stock_capacity || cap > SIZE_MAX / sizeof *grown) return NULL;
+        grown = realloc(g_stock_owners, cap * sizeof *grown);
+        if (!grown) return NULL;
+        memset(grown + g_stock_capacity, 0, (cap - g_stock_capacity) * sizeof *grown);
+        g_stock_owners = grown;
+        g_stock_capacity = cap;
+    }
     memset(&g_stock_owners[free_idx], 0, sizeof g_stock_owners[free_idx]);
     g_stock_owners[free_idx].in_use = 1;
     strncpy_s(g_stock_owners[free_idx].salt, sizeof g_stock_owners[0].salt, key, _TRUNCATE);
@@ -110,8 +120,8 @@ static int hud_recompute_stock_masks_locked(void)
     uint32_t prev_sp_hide = g_stock_special_hide;
     uint32_t prev_sp_show = g_stock_special_show;
     uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
-    int i, cleared;
-    for (i = 0; i < SH_HUD_MAX_OWNERS; i++) {
+    int cleared;
+    for (size_t i = 0; i < g_stock_capacity; i++) {
         if (!g_stock_owners[i].in_use) continue;
         hide    |= g_stock_owners[i].hide;
         show    |= g_stock_owners[i].show;
@@ -227,7 +237,9 @@ void sh_script_hud_reset(void)
     AcquireSRWLockExclusive(&g_hud_lock);
     g_nfront = 0;
     g_nd3d_front = 0;
-    memset(g_stock_owners, 0, sizeof g_stock_owners);
+    free(g_stock_owners);
+    g_stock_owners = NULL;
+    g_stock_capacity = 0;
     if (g_stock_ever_modified || g_stock_hide_mask || g_stock_show_mask ||
         g_stock_special_hide || g_stock_special_show) {
         g_stock_unhide_el |= g_stock_hide_mask;
@@ -948,6 +960,10 @@ static int l_hud_set_stock_mask(lua_State *L)
     AcquireSRWLockExclusive(&g_hud_lock);
     {
         sh_hud_mask_owner *ow = hud_find_owner_locked(owner, (hide || show || sp_hide || sp_show) ? 1 : 0);
+        if (!ow && (hide || show || sp_hide || sp_show)) {
+            ReleaseSRWLockExclusive(&g_hud_lock);
+            return luaL_error(L, "Could not store the HUD mask.");
+        }
         if (ow) {
             ow->hide = hide;
             ow->show = show;
@@ -978,6 +994,11 @@ static int l_hud_hide_widget(lua_State *L)
     AcquireSRWLockExclusive(&g_hud_lock);
     {
         sh_hud_mask_owner *ow = hud_find_owner_locked(owner, hidden ? 1 : 0);
+        if (!ow && hidden) {
+            ReleaseSRWLockExclusive(&g_hud_lock);
+            lua_pushboolean(L, 0);
+            return 1;
+        }
         if (ow) {
             if (is_special) {
                 if (hidden) {

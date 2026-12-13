@@ -94,14 +94,19 @@ func storeBase() (string, error) {
 	if base == "" {
 		base = defaultStoreBase
 	}
+	// A bare IPv6 loopback needs brackets before URL parsing and HTTP use.
+	if scheme, rest, ok := strings.Cut(base, "://"); ok && strings.EqualFold(scheme, "http") {
+		if authority, path, _ := strings.Cut(rest, "/"); authority == "::1" {
+			base = "http://[::1]/" + path
+		}
+	}
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("The mod store address %q is not a web address Snapmap+ can use, so nothing was changed.", base)
 	}
-	host := strings.ToLower(u.Hostname())
 	switch {
 	case u.Scheme == "https":
-	case u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost"):
+	case u.Scheme == "http" && loopbackHost(u.Hostname()):
 	default:
 		return "", fmt.Errorf("The mod store address %q does not use https, so nothing was changed.", base)
 	}

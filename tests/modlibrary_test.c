@@ -1009,6 +1009,32 @@ static DWORD WINAPI named_holder(void *p)
     return 0;
 }
 
+static DWORD WINAPI read_build_cause(void *folder)
+{
+    char *cause = sh_ms_build_cause((const char *)folder);
+    int found = cause && !strcmp(cause, "missing declaration");
+    free(cause);
+    return found;
+}
+
+/* Reading an index diagnostic must finish even while a different thread owns the store. */
+static void test_build_cause_during_store_write(const char *tmp)
+{
+    DWORD result = 0, wait;
+    sh_ms_note_build_failure(tmp, "missing declaration");
+    modlibrary_lock();
+    HANDLE reader = CreateThread(NULL, 0, read_build_cause, (void *)tmp, 0, NULL);
+    CHECK(reader != NULL);
+    wait = reader ? WaitForSingleObject(reader, 3000) : WAIT_FAILED;
+    modlibrary_unlock();
+    CHECK(wait == WAIT_OBJECT_0);
+    if (reader) {
+        CHECK(WaitForSingleObject(reader, 3000) == WAIT_OBJECT_0);
+        CHECK(GetExitCodeThread(reader, &result) && result == 1);
+        CloseHandle(reader);
+    }
+}
+
 static void test_named_locks(const char *tmp)
 {
     char root[MAX_PATH], *text = NULL;
@@ -1113,6 +1139,44 @@ static void test_lock(const char *tmp)
 }
 
 static volatile LONG g_boot_rescans, g_boot_settled;
+static HANDLE publish_entered, publish_release, reader_started;
+
+static int held_publication(int rebuilt)
+{
+    (void)rebuilt;
+    SetEvent(publish_entered);
+    return WaitForSingleObject(publish_release, 10000) == WAIT_OBJECT_0;
+}
+
+static DWORD WINAPI open_during_boot(void *unused)
+{
+    (void)unused;
+    SetEvent(reader_started);
+    sh_ms_boot_wait_for_map();
+    return 0;
+}
+
+static void test_map_open_waits_for_publication(void)
+{
+    sh_ms_boot_wait_for_map();
+    publish_entered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    publish_release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    reader_started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    sh_ms_boot_begin();
+    HANDLE reader = CreateThread(NULL, 0, open_during_boot, NULL, 0, NULL);
+    CHECK(WaitForSingleObject(reader_started, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(reader, 0) == WAIT_TIMEOUT);
+    CHECK(sh_ms_boot_sync(&RESOLVER, held_publication, 1) == 1);
+    sh_ms_boot_release();
+    CHECK(WaitForSingleObject(publish_entered, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(reader, 0) == WAIT_TIMEOUT);
+    SetEvent(publish_release);
+    CHECK(WaitForSingleObject(reader, 5000) == WAIT_OBJECT_0);
+    CloseHandle(reader);
+    CloseHandle(reader_started);
+    CloseHandle(publish_entered);
+    CloseHandle(publish_release);
+}
 static int boot_rescan(int rebuilt)
 {
     if (rebuilt) InterlockedIncrement(&g_boot_rescans);
@@ -1674,6 +1738,7 @@ int main(int argc, char **argv)
     test_add_copy(tmp);
     test_new_mod(tmp);
     test_lock(tmp);
+    test_build_cause_during_store_write(tmp);
     test_named_locks(tmp);
     test_recycle(tmp);
     test_work_folder_names(tmp);
@@ -1683,6 +1748,7 @@ int main(int argc, char **argv)
     test_rehome(tmp);
     test_install_to_root(tmp);
     test_boot_sync(fixture, tmp);
+    test_map_open_waits_for_publication();
     test_boot_release(tmp);
     test_foreign_workshop_salt_rotation(tmp);
     sh_ms_set_root(NULL);

@@ -126,6 +126,10 @@ func TestMigrateCommandSelectiveFlagsAndBackups(t *testing.T) {
 }
 
 func TestVanillaFallbackAllowsSnapmapPlusProductRow(t *testing.T) {
+	oldUI := ui
+	c, output := testConsole(false)
+	ui = c
+	t.Cleanup(func() { ui = oldUI })
 	data := t.TempDir()
 	missing := tinyPin("mods/alex.missing/a")
 	missing["id"], missing["bundle"] = pinJSON("alex.missing"), pinJSON(strings.Repeat("9", 64))
@@ -137,6 +141,7 @@ func TestVanillaFallbackAllowsSnapmapPlusProductRow(t *testing.T) {
 	orig := earlierTestMap(product, missing)
 	mapPath := filepath.Join(data, "maps", "resized.json")
 	writeF(t, mapPath, orig)
+	writeF(t, filepath.Join(data, "rawmaps", "resized.json"), `{"~type":"idSnapMap","entities":[],"instances":[]}`)
 
 	plan, done, err := preparePlayerMigration("", data, "")
 	defer done()
@@ -148,6 +153,17 @@ func TestVanillaFallbackAllowsSnapmapPlusProductRow(t *testing.T) {
 	}
 	if err := plan.commit(); err != nil {
 		t.Fatalf("commit: %v", err)
+	}
+	ui.finishCommand(nil)
+	before, summary, ok := strings.Cut(output.String(), "Migration summary")
+	backup := strings.Index(before, "Backing up originals")
+	migration := strings.Index(before, "Migrating content")
+	if !ok || backup < 0 || migration <= backup || strings.Count(before, "Migrating content") != 1 ||
+		strings.Count(before[migration:], "MADE VANILLA") != 1 ||
+		!strings.Contains(before[migration:], "Original mod files unavailable: alex.missing. Kept the stock content.") ||
+		!strings.Contains(before[migration:], "SKIPPED") || strings.Contains(summary, "resized.json") ||
+		!strings.HasSuffix(strings.Join(strings.Fields(summary), " "), "Total 0 1 1 0") {
+		t.Fatal(output.String())
 	}
 	// Untouched pre-1.0 map is safely backed up before projection to vanilla.
 	backedUp := filepath.Join(plan.BackupDir, "maps", "resized.json")

@@ -1630,6 +1630,9 @@ static int vanilla_put(const char *file, const char *body)
     return fclose(f) == 0 && ok;
 }
 
+static int boot_waits;
+static void count_boot_wait(void) { ++boot_waits; }
+
 static int vanilla_trial(const char *root)
 {
     static const char id[] = "001122334455667788AB", account[] = "123";
@@ -1658,7 +1661,9 @@ static int vanilla_trial(const char *root)
     *(const char **)(native + 16) = old;
     local_read_return = sender;
     local_parse_return = sender + 1;
+    sh_rawmap_set_boot_wait(count_boot_wait);
     sh_rawmap_local_read(sender, id, native, 0);
+    CHECK(boot_waits == 1);
     CHECK(rawmap_parse_from(old, (void *)1, sender + 1) && !strcmp(g_parsed, clean));
     CHECK(!g_open_is_rawmap && !g_open_unsaved);
     CHECK(!rawmap_parse_from(old, (void *)1, sender + 1)); /* consumed */
@@ -1666,6 +1671,8 @@ static int vanilla_trial(const char *root)
     CHECK(!rawmap_parse_from(old, (void *)1, sender + 1)); /* cloud read */
     sh_rawmap_local_read(sender, id, native, 4);
     CHECK(!rawmap_parse_from(old, (void *)1, sender + 1)); /* native read failed */
+    CHECK(boot_waits == 1); /* neither a cloud read nor a failed read needs the boot index */
+    sh_rawmap_set_boot_wait(NULL);
     sh_rawmap_local_read(sender, id, native, 0);
     CHECK(!rawmap_parse_from(old, (void *)1, sender));     /* unrelated parse */
     sh_rawmap_local_read(sender, id, native, 0);

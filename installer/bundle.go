@@ -30,6 +30,10 @@ const githubAPI = "https://api.github.com"
 // and any value that is not a loopback URL is ignored, so it cannot redirect downloads elsewhere.
 const apiBaseEnv = "SNAPMAP_PLUS_API_BASE"
 
+func loopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
+}
+
 // apiBase returns githubAPI, or the loopback override named by apiBaseEnv.
 func apiBase() string {
 	v := strings.TrimRight(strings.TrimSpace(os.Getenv(apiBaseEnv)), "/")
@@ -37,8 +41,7 @@ func apiBase() string {
 		return githubAPI
 	}
 	if u, err := url.Parse(v); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		switch u.Hostname() {
-		case "127.0.0.1", "::1", "localhost":
+		if loopbackHost(u.Hostname()) {
 			return v
 		}
 	}

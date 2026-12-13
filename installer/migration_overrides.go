@@ -185,6 +185,79 @@ func (p *migrationPlan) targetConflicts(dst, src string) (bool, error) {
 	return old != "" && old != next, nil
 }
 
+// The prompt and the migration recognize the same catalogs. Read strids
+// last so explicit English translations take priority over older entries.
+func looseStringCatalogs(dir string, preview bool) (map[string]map[string]string, []string) {
+	if dir == "" || !plainPath(dir) {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !preview && !os.IsNotExist(err) {
+			ui.Warn("Could not read strings folder %s: %v.", dir, err)
+		}
+		return nil, nil
+	}
+	langPairs := map[string]map[string]string{}
+	var files []string
+	add := func(code, path string) {
+		if !plainPath(path) || !isRegular(path) {
+			return
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			if !preview {
+				ui.Warn("Skipped unreadable string file %s: %v.", path, err)
+			}
+			return
+		}
+		words, err := readEditorWords(raw, !preview)
+		if err != nil {
+			if !preview {
+				ui.Warn("Skipped invalid string file %s: %v.", path, err)
+			}
+			return
+		}
+		if len(words) == 0 {
+			return
+		}
+		if langPairs[code] == nil {
+			langPairs[code] = words
+		} else {
+			for _, id := range slices.Sorted(maps.Keys(words)) {
+				if current, ok := langPairs[code][id]; ok && current != words[id] {
+					ui.Warn("String %q in %s differs from a higher-priority catalog. Keeping the higher-priority value.", id, path)
+					continue
+				}
+				langPairs[code][id] = words[id]
+			}
+		}
+		files = append(files, path)
+	}
+	var strids string
+	for _, entry := range entries {
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		if entry.IsDir() || !strings.EqualFold(ext, ".json") {
+			continue
+		}
+		if strings.EqualFold(name, "strids.json") {
+			strids = filepath.Join(dir, name)
+			continue
+		}
+		if code, ok := normalizeEditorLocale(strings.TrimSuffix(name, ext)); ok {
+			add(code, filepath.Join(dir, name))
+			if preview && len(files) > 0 {
+				return langPairs, files
+			}
+		}
+	}
+	if strids != "" {
+		add("en", strids)
+	}
+	return langPairs, files
+}
+
 func (p *migrationPlan) loose(home string) error {
 	return p.looseAt(filepath.Join(home, "overrides"), filepath.Join(home, "strings"))
 }
@@ -257,71 +330,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 			files = append(files, file)
 		}
 	}
-	langPairs := map[string]map[string]string{}
-	var stringFiles []string
-	if stringsDir != "" && plainPath(stringsDir) {
-		addStrings := func(code, path string, words map[string]string) {
-			if len(words) == 0 {
-				return
-			}
-			if langPairs[code] == nil {
-				langPairs[code] = map[string]string{}
-			}
-			for _, id := range slices.Sorted(maps.Keys(words)) {
-				val := words[id]
-				if current, ok := langPairs[code][id]; ok && current != val {
-					ui.Warn("String %q in %s differs from higher-priority catalog; keeping higher-priority value.", id, path)
-					continue
-				}
-				langPairs[code][id] = val
-			}
-			stringFiles = append(stringFiles, path)
-		}
-		// Read locale files (e.g. en.json) before strids.json so en.json takes precedence.
-		if entries, err := os.ReadDir(stringsDir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".json") || strings.EqualFold(e.Name(), "strids.json") {
-					continue
-				}
-				stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-				code, ok := normalizeEditorLocale(stem)
-				if !ok {
-					continue
-				}
-				path := filepath.Join(stringsDir, e.Name())
-				if !plainPath(path) || !isRegular(path) {
-					continue
-				}
-				raw, err := os.ReadFile(path)
-				if err != nil {
-					ui.Warn("Skipped unreadable string file %s: %v.", path, err)
-					continue
-				}
-				words, err := editorWords(raw)
-				if err != nil {
-					ui.Warn("Skipped invalid string file %s: %v.", path, err)
-					continue
-				}
-				if len(words) == 0 {
-					continue
-				}
-				addStrings(code, path, words)
-			}
-		} else if !os.IsNotExist(err) {
-			ui.Warn("Could not read strings folder %s: %v.", stringsDir, err)
-		}
-		stridsFile := filepath.Join(stringsDir, "strids.json")
-		if plainPath(stridsFile) && isRegular(stridsFile) {
-			raw, err := os.ReadFile(stridsFile)
-			if err != nil {
-				ui.Warn("Skipped unreadable string file %s: %v.", stridsFile, err)
-			} else if words, werr := editorWords(raw); werr != nil {
-				ui.Warn("Skipped invalid string file %s: %v.", stridsFile, werr)
-			} else if len(words) > 0 {
-				addStrings("en", stridsFile, words)
-			}
-		}
-	}
+	langPairs, stringFiles := looseStringCatalogs(stringsDir, false)
 	if len(files) == 0 && len(policies) == 0 && len(langPairs) == 0 {
 		return nil
 	}

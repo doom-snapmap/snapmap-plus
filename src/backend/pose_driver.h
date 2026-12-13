@@ -75,7 +75,7 @@ typedef struct sh_pose_leaf_phase {
 int sh_pose_driver_extract_leaves(const uint8_t *commands, int count,
                                   sh_pose_leaf_phase *out, int cap);
 float sh_pose_driver_match_phase(const sh_pose_leaf_phase *owner, int owner_count,
-                                 int leaf_idx, uint16_t frames);
+                                 int leaf_idx, uint16_t frames, unsigned native_sync_group);
 
 /* Diagnostic counters. */
 long sh_pose_driver_applied_count(void);

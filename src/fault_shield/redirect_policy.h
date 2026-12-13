@@ -1,8 +1,7 @@
-/* When the shield may turn a fault into Error(6). The redirect throws an idException that only
- * idCommonLocal::Frame's catch handles (VK FUN_14159d930, catch funclet 0x141f5ecd7), a full teardown
- * through CancelMapChange. It is declined, leaving the fault to the fatal handlers, when the thread is not
+/* When the shield may turn a fault into Error(6). The engine can handle the exception locally or
+ * cancel the map from its outer frame. The policy declines when the thread is not
  * the engine main thread, the loading-screen thread (byte +0x4b2) runs without the load-screen stop armed,
- * a redirect already happened in this Frame call (a second throw ends the process), or the stack does not
+ * a redirect already happened in this Frame call, or the stack does not
  * unwind to Frame. An input of -1 (unknown) never declines. */
 #ifndef SHIELD_REDIRECT_POLICY_H
 #define SHIELD_REDIRECT_POLICY_H
@@ -36,7 +35,7 @@ static __inline const char *shield_redirect_decline_reason(shield_redirect_verdi
         return "the loading-screen thread is running and the load-screen stop is not armed; recovering "
                "would leave it rendering beside the recovery";
     case SHIELD_DECLINE_IN_RECOVERY:
-        return "an earlier redirect is still being recovered in this frame; a second throw would end the process";
+        return "a redirect was already recorded in this frame";
     case SHIELD_DECLINE_NO_FRAME:
         return "the stack does not unwind to idCommonLocal::Frame, so no engine catch would receive Error(6)";
     default:

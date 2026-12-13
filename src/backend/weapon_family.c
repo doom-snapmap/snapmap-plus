@@ -3,9 +3,10 @@
 #include <windows.h>
 #include <stdint.h>
 #include <stddef.h>
-#include <string.h>
+#include <stdlib.h>
 
 #include "weapon_family.h"
+#include "modserve.h"
 #include "backend_log.h"
 #include "hook.h"
 #include "patch.h"
@@ -20,9 +21,13 @@ static void         *g_tramp_excl;
 static wf_loadout_fn g_orig_evict;
 static void         *g_tramp_evict;
 
-static __declspec(thread) int      g_loadout_excl_active;
-static __declspec(thread) int      g_loadout_excl_n;
-static __declspec(thread) uint32_t g_loadout_excl_ids[SH_WF_LOADOUT_MAX_SLOTS];
+typedef struct wf_loadout {
+    sh_wf_slot *slots;
+    int count;
+    int current;
+} wf_loadout;
+
+static __declspec(thread) const wf_loadout *g_loadout;
 
 static int wf_av_only(DWORD code)
 {
@@ -46,14 +51,42 @@ static const uint8_t *wf_palette_find(const void *palette, const void *editor_de
     return NULL;
 }
 
-static int wf_palette_row_family(const uint8_t *row, uint32_t *out_fam)
+static sh_wf_slot wf_slot(const uint8_t *row)
 {
-    const uint8_t *weapon_decl;
-    if (!row || !out_fam) return 0;
-    weapon_decl = *(const uint8_t *const *)(row + SH_WF_PALETTE_WEAPON_OFF);
-    if (!weapon_decl) return 0;
-    *out_fam = *(const uint32_t *)(weapon_decl + SH_WF_DECL_FAMILY_OFF);
-    return 1;
+    sh_wf_slot slot = {0};
+    if (row) {
+        slot.row = *(void *const *)row;
+        slot.weapon = *(const void *const *)(row + SH_WF_PALETTE_WEAPON_OFF);
+        if (slot.weapon) slot.family = *(const uint32_t *)((const uint8_t *)slot.weapon + SH_WF_DECL_FAMILY_OFF);
+    }
+    return slot;
+}
+
+static wf_loadout wf_read_loadout(void *self)
+{
+    wf_loadout view = {0};
+    if (!self) return view;
+    __try {
+        const uint8_t *controller = self;
+        const void *palette = *(const void *const *)(controller + SH_WF_LOADOUT_PALETTE_OFF);
+        void *const *slots = *(void *const *const *)(controller + SH_WF_LOADOUT_SLOTS_OFF);
+        int count = *(const int *)(controller + SH_WF_LOADOUT_COUNT_OFF);
+        int current = *(const int *)(controller + SH_WF_LOADOUT_CUR_OFF);
+        if (palette && slots && current >= 0 && current < count) {
+            view.slots = calloc((size_t)count, sizeof *view.slots);
+            if (view.slots) {
+                view.count = count;
+                view.current = current;
+                for (int i = 0; i < count; i++)
+                    if (slots[i]) view.slots[i] = wf_slot(wf_palette_find(palette, slots[i]));
+            }
+        }
+    } __except (wf_av_only(GetExceptionCode())) {
+        free(view.slots);
+        view.slots = NULL;
+        view.count = 0;
+    }
+    return view;
 }
 
 /* Hook A: EntityPalette weapon-family filter predicate (VK 0x11a9a10 / GL 0x11a8b00). */
@@ -67,8 +100,8 @@ static uint8_t detour_palette_filter(const uint32_t *filter_pair, const void *pa
     if (!filter_pair || !palette_row) return g_orig_filter(filter_pair, palette_row);
     mask = filter_pair[0];
     exclude_mode = ((uint8_t)filter_pair[1] != 0) ? 1 : 0;
-    /* Fast path: wildcard or stock-only filter with no extended loadout exclusions active. */
-    if (mask == 0xFFFFFFFFu || (!sh_weapon_family_is_extended(mask) && !g_loadout_excl_active))
+    /* During loadout selection a family-less weapon's -1 cannot be part of an OR mask. */
+    if (!exclude_mode && !sh_weapon_family_is_extended(mask) && !SH_MR_WPN_IS_FILTER(mask))
         return g_orig_filter(filter_pair, palette_row);
     __try {
         weapon_decl = *(const uint8_t *const *)((const uint8_t *)palette_row + SH_WF_PALETTE_WEAPON_OFF);
@@ -81,7 +114,7 @@ static uint8_t detour_palette_filter(const uint32_t *filter_pair, const void *pa
      * weapon_decl + 0x13D4 (non-weapon pickups can also populate palette_row + 0x578). */
     {
         uint32_t any_weapon[2] = { 0xFFFFFFFFu, 0u };
-        if (!g_orig_filter(any_weapon, palette_row)) return 0;
+        if (!g_orig_filter(any_weapon, palette_row)) return g_orig_filter(filter_pair, palette_row);
     }
     __try {
         fam = *(const uint32_t *)(weapon_decl + SH_WF_DECL_FAMILY_OFF);
@@ -90,117 +123,55 @@ static uint8_t detour_palette_filter(const uint32_t *filter_pair, const void *pa
         have_fam = 0;
     }
     if (!have_fam) return g_orig_filter(filter_pair, palette_row);
-    return (uint8_t)sh_weapon_family_filter_match(fam, mask, exclude_mode,
-                                                  g_loadout_excl_ids, g_loadout_excl_n);
+    if (exclude_mode && g_loadout) {
+        sh_wf_slot candidate = { NULL, weapon_decl, fam };
+        for (int i = 0; i < g_loadout->count; i++)
+            if (i != g_loadout->current && sh_weapon_family_conflict(&candidate, &g_loadout->slots[i])) return 0;
+        return 1;
+    }
+    if (SH_MR_WPN_IS_FILTER(mask)) {
+        int included = sh_modserve_weapon_filter_contains(mask, fam);
+        return (uint8_t)(exclude_mode ? !included : included);
+    }
+    if (exclude_mode && !g_loadout && fam != UINT32_MAX)
+        return g_orig_filter(filter_pair, palette_row);
+    return (uint8_t)sh_weapon_family_filter_match(fam, mask, exclude_mode, NULL, 0);
 }
 
 /* Hook B: idWeaponContextListController loadout exclusion-mask builder (VK 0x11576d0 / GL 0x11568c0). */
 static void detour_loadout_excl(void *self)
 {
-    int prev_active = g_loadout_excl_active;
-    int prev_n = g_loadout_excl_n;
-    uint32_t prev_ids[SH_WF_LOADOUT_MAX_SLOTS];
-    uint32_t local_ids[SH_WF_LOADOUT_MAX_SLOTS];
-    int local_n = 0;
-
-    if (prev_active && prev_n > 0) {
-        if (prev_n > SH_WF_LOADOUT_MAX_SLOTS) prev_n = SH_WF_LOADOUT_MAX_SLOTS;
-        memcpy(prev_ids, g_loadout_excl_ids, (size_t)prev_n * sizeof prev_ids[0]);
+    wf_loadout view = wf_read_loadout(self);
+    const wf_loadout *previous = g_loadout;
+    g_loadout = view.slots ? &view : NULL;
+    __try {
+        g_orig_excl(self);
+    } __finally {
+        g_loadout = previous;
+        free(view.slots);
     }
-
-    if (self) {
-        __try {
-            const void *palette = *(const void *const *)((const uint8_t *)self + SH_WF_LOADOUT_PALETTE_OFF);
-            void *const *slots = *(void *const *const *)((const uint8_t *)self + SH_WF_LOADOUT_SLOTS_OFF);
-            int count = *(const int *)((const uint8_t *)self + SH_WF_LOADOUT_COUNT_OFF);
-            int cur = *(const int *)((const uint8_t *)self + SH_WF_LOADOUT_CUR_OFF);
-            int i;
-            if (palette && slots && count > 0) {
-                if (count > SH_WF_LOADOUT_MAX_SLOTS) count = SH_WF_LOADOUT_MAX_SLOTS;
-                for (i = 0; i < count; ++i) {
-                    const uint8_t *row;
-                    uint32_t fam = 0;
-                    if (i == cur || !slots[i]) continue;
-                    row = wf_palette_find(palette, slots[i]);
-                    if (wf_palette_row_family(row, &fam) && sh_weapon_family_is_extended(fam)) {
-                        if (local_n < SH_WF_LOADOUT_MAX_SLOTS)
-                            local_ids[local_n++] = fam;
-                    }
-                }
-            }
-        } __except (wf_av_only(GetExceptionCode())) {
-            local_n = 0;
-        }
-    }
-
-    if (local_n > 0) {
-        memcpy(g_loadout_excl_ids, local_ids, (size_t)local_n * sizeof local_ids[0]);
-        g_loadout_excl_n = local_n;
-        g_loadout_excl_active = 1;
-    } else {
-        g_loadout_excl_n = 0;
-        g_loadout_excl_active = 0;
-    }
-
-    g_orig_excl(self);
-
-    g_loadout_excl_active = prev_active;
-    g_loadout_excl_n = prev_n;
-    if (prev_active && prev_n > 0)
-        memcpy(g_loadout_excl_ids, prev_ids, (size_t)prev_n * sizeof prev_ids[0]);
 }
 
-/* Hook C: idWeaponContextListController slot 13 duplicate-family eviction (VK 0x1157480 / GL 0x1156670). */
+/* Hook C: restore valid slots removed by native bitwise duplicate detection. */
 static void detour_loadout_evict(void *self)
 {
-    void *saved_slots[SH_WF_LOADOUT_MAX_SLOTS];
-    uint32_t saved_fams[SH_WF_LOADOUT_MAX_SLOTS];
-    int saved_count = 0;
-
-    if (self) {
-        __try {
-            const void *palette = *(const void *const *)((const uint8_t *)self + SH_WF_LOADOUT_PALETTE_OFF);
-            void *const *slots = *(void *const *const *)((const uint8_t *)self + SH_WF_LOADOUT_SLOTS_OFF);
-            int count = *(const int *)((const uint8_t *)self + SH_WF_LOADOUT_COUNT_OFF);
-            int i;
-            if (palette && slots && count > 0) {
-                if (count > SH_WF_LOADOUT_MAX_SLOTS) count = SH_WF_LOADOUT_MAX_SLOTS;
-                for (i = 0; i < count; ++i) {
-                    const uint8_t *row;
-                    uint32_t fam = 0;
-                    saved_slots[i] = slots[i];
-                    saved_fams[i] = 0;
-                    if (slots[i]) {
-                        row = wf_palette_find(palette, slots[i]);
-                        if (wf_palette_row_family(row, &fam))
-                            saved_fams[i] = fam;
-                    }
-                }
-                saved_count = count;
+    wf_loadout before = wf_read_loadout(self);
+    __try {
+        g_orig_evict(self);
+        if (before.slots) {
+            const uint8_t *controller = self;
+            const void *palette = *(const void *const *)(controller + SH_WF_LOADOUT_PALETTE_OFF);
+            void **slots = *(void ***)(controller + SH_WF_LOADOUT_SLOTS_OFF);
+            int count = *(const int *)(controller + SH_WF_LOADOUT_COUNT_OFF);
+            int current = *(const int *)(controller + SH_WF_LOADOUT_CUR_OFF);
+            if (palette && slots && before.count == count && before.current == current) {
+                sh_wf_slot picked = wf_slot(wf_palette_find(palette, slots[current]));
+                if (picked.weapon)
+                    sh_weapon_family_loadout_restore(&picked, current, slots, before.slots, count);
             }
-        } __except (wf_av_only(GetExceptionCode())) {
-            saved_count = 0;
         }
-    }
-
-    g_orig_evict(self);
-
-    if (self && saved_count > 0) {
-        __try {
-            const void *palette = *(const void *const *)((const uint8_t *)self + SH_WF_LOADOUT_PALETTE_OFF);
-            void **slots = *(void ***const)((const uint8_t *)self + SH_WF_LOADOUT_SLOTS_OFF);
-            int count = *(const int *)((const uint8_t *)self + SH_WF_LOADOUT_COUNT_OFF);
-            int cur = *(const int *)((const uint8_t *)self + SH_WF_LOADOUT_CUR_OFF);
-            if (palette && slots && cur >= 0 && cur < count && cur < saved_count && slots[cur]) {
-                const uint8_t *cur_row = wf_palette_find(palette, slots[cur]);
-                uint32_t cur_fam = 0;
-                int n = count < saved_count ? count : saved_count;
-                if (wf_palette_row_family(cur_row, &cur_fam)) {
-                    (void)sh_weapon_family_loadout_restore(cur_fam, cur, slots, saved_slots, saved_fams, n);
-                }
-            }
-        } __except (wf_av_only(GetExceptionCode())) {
-        }
+    } __finally {
+        free(before.slots);
     }
 }
 

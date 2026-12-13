@@ -254,6 +254,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 4C 24 08 53 57 48 81 EC 88 00 00 00 48 83 B9 30 06 00 00 00 48 8B FA 48 8B D9 0F 84 ?? ?? "
       "?? ?? 48 83 3A 00 0F 84 ?? ?? ?? ?? 4C 89 6C 24 70 4C 89 7C 24 60 4C 8D B9 B0 06 00 00",
       0x9021C0u, 0x901270u },
+    { "AiSpawn",
+      "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 08 FF FF FF 48 81 EC D0 01 00 00 48 C7 45 98 FE FF "
+      "FF FF",
+      0x42A0A0u, 0x4292F0u },
     /* the threat table's per-reaction check (detoured) */
     { "AiThreatRow",
       "48 89 5C 24 10 48 89 6C 24 18 56 48 83 EC 40 41 0F B6 40 46 41 8B E9 49 8B D8 48 8B F2 38 84 24 "
@@ -529,6 +533,9 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "ClearSelection",
       "45 33 D2 44 39 91 88 00 00 00",
       0x11FB540u, 0x11FA7E0u },
+    { "CloudSaveChanged",
+      "48 89 5C 24 08 57 48 83 EC 20 8B 81 B0 08 00 00",
+      0x11F43B0u, 0x11F35D0u },
     /* the cloud-save request's ReadLocalSaveMeta(model->localId, &model, ...): the slot's metadata into the model it uploads; relayed so the published copy's declChecksum is its own text's (modpublish.c eng_cloud_meta_detour). */
     { "CloudSaveMetaReadCall",
       "E8 ?? ?? ?? ?? 44 8B E0 85 C0 0F 84 C9 00 00 00",
@@ -903,6 +910,9 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "Frame",
       "40 57 41 54 41 55 41 56 41 57 B8 C0 ?? 01 00 E8 ?? ?? ?? ?? 48 2B E0",
       0x159D930u, 0x159E9A0u },
+    { "FxSetAnimatorModel",
+      "40 57 48 83 EC 30 48 8B F9 48 89 51 28 48 8B 49 18",
+      0x16EBFC0u, 0x16EC940u },
     /* Game-manager getter starts with MOV RAX,[rip+slot]. Decode the pointer slot and dereference lazily; it may be NULL at startup. */
     { "GameMgrLea",
       "48 8B 05 ?? ?? ?? ?? 48 83 B8 A0 54 0A 00 00 0F 94 C0",
@@ -924,6 +934,17 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 6C 24 20 56 48 83 EC 20 48 8B F1 48 8B EA 48 8B 0D ?? ?? ?? ?? E8 ?? ?? 9B FF 84 C0 0F 85 "
       "A7 00 00 00 8B 86 F8 03 00 00 48 89 7C 24 38 33",
       0x9DF500u, 0x9DE7F0u },
+    { "GoreFindNode",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 20 33 ED "
+      "4C 8B E2 4C 8B F9 39 69 70 7E 46 45 33 F6 66 90 49 8B 47 68 33 DB 49 8B 3C 06 39 5F 20 7E 26 90 "
+      "48 8B 07 8B D3 48 8B CF FF 50 28",
+      0x16909E0u, 0x16918E0u },
+    { "GoreSpawnBloodPool",
+      "48 89 54 24 10 53 48 83 EC 60 48 C7 44 24 20 FE FF FF FF",
+      0x8F9FD0u, 0x8F9000u },
+    { "GoreSubGraphIndex",
+      "48 63 41 70 45 33 C9 4C 8B D1 85 C0 7E 2E 4C 8B D8",
+      0x1690E00u, 0x1691D00u },
     { "GridAddActionHelp",
       "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 80 39 00 48 8D 59 30 41 8B F0 8B FA 74 7B 44 8B 43",
       0x11B13B0u, 0x11B0770u },
@@ -1769,6 +1790,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "PlayerSelectWeapon",
       "48 89 6C 24 18 56 41 56 41 57 48 83 EC 30 45 0F B6 F9",
       0xE44330u, 0xE43810u },
+    { "PlayerSelectWeaponByDeclExplicit",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 45 "
+      "0F B6 F1",
+      0xE446A0u, 0xE43B80u },
     { "PlayerSetControl",
       "40 57 48 83 EC 50 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 68 48 89 74 24 70 48 8B F2",
       0xE2C710u, 0xE2BC00u },
@@ -2257,6 +2282,9 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "C0 7E 26 48 8B 99 30 79 00 00 4C 8B D8 41 8B C2 48 8B 0C C3 48 85 C9 74 05 85 51 70 75 29 41 FF "
       "C2 48 FF C0 49 3B C3 7C E7",
       0x8904D0u, 0x88F400u },
+    { "SnapBrowserActionError",
+      "48 89 5C 24 10 48 89 7C 24 20 55 48 8D 6C 24 A9 48 81 EC E0 00 00 00",
+      0xFD0C30u, 0xFD0120u },
     /* void(idSnapEditorLocal *): idSnapEditorLocal::OnActivate. Makes the editor's render world again (editor+0x198) when Play tore it down; its one caller is the set-active slot of the editor's table. */
     { "SnapEditorOnActivate",
       "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 08 FF FF FF 48 81 EC D0 01 00 00 48 C7 44 24 50 FE "
@@ -2770,6 +2798,12 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VtViewPageTable",
       "4C 8B 05 ?? ?? ?? ?? 49 8B CF 48 8B 15 ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B 83 E0 00 00 00 49 8B CF",
       0x17B4578u, 0x17B5808u },
+    { "WaveblastSelectActor",
+      "40 53 41 56 48 83 EC 28 4C 8B F2 48 8B D9 48 39 91 50 60 00 00",
+      0x5B1090u, 0x5B01B0u },
+    { "WaveblastShutdown",
+      "48 89 5C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 8B 79 20",
+      0x5B15F0u, 0x5B0710u },
     { "WeaponGetAmmoItem",
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 8B 41 08 33 FF 48 8B EA "
       "4C 8B F9 85 C0 7E 7B 33 F6 45 33 F6 0F 1F 40 00",
@@ -2821,9 +2855,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { NULL, NULL, 0u, 0u }
 };
 
-const char *const SH_SIGNATURE_FILES[26] = {
+const char *const SH_SIGNATURE_FILES[27] = {
     "src/sdk/sigs/ai.json",
     "src/sdk/sigs/audio.json",
+    "src/sdk/sigs/backend/ai_gore.json",
     "src/sdk/sigs/backend/attach_tags.json",
     "src/sdk/sigs/backend/cachewrites.json",
     "src/sdk/sigs/backend/clip_events.json",
@@ -2851,32 +2886,33 @@ const char *const SH_SIGNATURE_FILES[26] = {
 };
 
 const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
-    6, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 6, 6, 6, 6, 21, 21,
-    25, 12, 15, 25, 25, 25, 21, 0, 21, 13, 3, 6, 6, 6, 6, 6, 6, 6, 6, 20, 20, 20, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 22, 22, 22, 22, 22, 22, 22, 22,
-    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 5, 5, 5, 13, 6, 6, 25, 18, 6, 6, 6, 6,
-    6, 24, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 23, 23, 6, 6, 6, 6, 20, 6, 13, 6, 6, 6, 6, 13, 6, 6, 24, 6, 6,
-    6, 6, 6, 25, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 24, 24,
-    24, 24, 24, 21, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 25, 6, 6, 6, 6, 25, 6, 6, 23, 17, 17, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 23, 6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 4, 4, 4, 4, 21,
-    6, 6, 6, 6, 6, 6, 6, 25, 20, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 19, 19, 19, 19, 19, 19, 19, 19, 6, 23, 23, 6, 6, 6, 6, 6, 6, 6, 17, 6, 6,
-    6, 11, 11, 11, 6, 21, 21, 21, 21, 6, 6, 6, 21, 25, 21, 25, 21, 21, 25, 24, 24, 25, 24, 25,
-    21, 21, 21, 25, 21, 24, 21, 25, 21, 25, 21, 21, 25, 18, 6, 6, 6, 6, 6, 18, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 24, 6, 6, 6, 6, 6,
-    6, 6, 21, 6, 6, 6, 6, 6, 6, 6, 7, 6, 6, 14, 14, 14, 14, 14, 10, 10, 6, 10, 18, 18,
-    22, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 6, 6,
-    6, 6, 6, 6, 6, 21, 13, 6, 6, 6, 6, 6, 8, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 23, 6, 6, 6, 6, 6, 6, 6, 8, 23, 6, 6, 6, 6, 9, 9, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 19, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 2, 23, 23, 23, 23, 6, 6, 6, 6, 6, 6, 6, 18, 20, 25, 25, 25, 16, 16, 16, 16, 16,
-    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 25, 25, 25, 6, 6, 25, 25, 25, 25, 6, 6, 6,
+    7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 7, 7, 7, 7, 22,
+    22, 26, 13, 16, 26, 26, 26, 22, 0, 22, 14, 4, 7, 7, 7, 7, 7, 7, 7, 7, 21, 21, 21, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 23, 23, 23, 23, 23, 23,
+    23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 6, 6, 6, 14, 7, 7, 26, 19, 7, 7,
+    7, 7, 7, 25, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 24, 24, 7, 7, 7, 7, 21, 7, 14, 7, 7, 7, 7, 14, 7, 7, 25,
+    7, 7, 7, 7, 7, 7, 26, 2, 2, 2, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 25, 25, 25, 25, 25, 22, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 26, 26, 7, 7, 7, 7, 26, 7, 7,
+    24, 18, 18, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 24, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5,
+    5, 5, 5, 5, 5, 22, 7, 7, 7, 7, 7, 7, 7, 26, 21, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 20, 20, 20, 20, 20, 20, 20, 20, 7, 24, 24, 7, 7, 7, 7,
+    7, 7, 7, 18, 7, 7, 7, 12, 12, 12, 7, 22, 22, 22, 22, 7, 7, 7, 22, 26, 22, 26, 22, 22,
+    26, 25, 25, 26, 25, 26, 22, 22, 22, 26, 26, 22, 25, 22, 26, 22, 26, 22, 22, 26, 19, 7, 7, 7,
+    7, 7, 19, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    26, 25, 7, 7, 7, 7, 7, 7, 7, 22, 7, 7, 7, 7, 7, 7, 7, 8, 7, 7, 15, 15, 15, 15,
+    15, 11, 11, 7, 11, 19, 19, 23, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    19, 19, 19, 19, 19, 7, 7, 7, 7, 7, 7, 7, 22, 14, 7, 7, 7, 7, 7, 9, 7, 8, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 24, 7, 7, 7, 7, 7, 7, 7, 9, 24, 7, 7, 7, 7, 10,
+    10, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 20, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 24, 24, 24, 24, 7, 7, 7, 7, 7, 7, 7, 19, 21,
+    26, 26, 26, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
+    17, 17, 17, 17, 17, 17, 17, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 26, 26, 26, 7, 7,
+    26, 26, 26, 26, 7, 7, 7,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
@@ -2888,8 +2924,9 @@ const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 5;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[159] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
+    { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
     { SH_SIG_AlgoInverse, 0x0u, -1, 0, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/algo.c" },
     { SH_SIG_AlgoMatMul, 0x0u, -1, 0, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/algo.c" },
@@ -2901,6 +2938,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_BrowserCopyToMyMaps, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
     { SH_SIG_CacheMapForLobby, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublished.c" },
     { SH_SIG_CancelMapChange, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "fault_shield/load_screen_stop.c" },
+    { SH_SIG_CloudSaveChanged, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
     { SH_SIG_CompanionCallSpawn, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/companion_engine.c" },
     { SH_SIG_CompileAnimGraph, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/pose_driver.c" },
     { SH_SIG_ConnectOutputCreator, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
@@ -2915,6 +2953,10 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_EventDispatchBase, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/modhud_scene.c" },
     { SH_SIG_EventLink, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "fault_shield/mapload_guards.c" },
     { SH_SIG_FinalizePose, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/pose_driver.c" },
+    { SH_SIG_FxSetAnimatorModel, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/actor_cleanup.c" },
+    { SH_SIG_GoreFindNode, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
+    { SH_SIG_GoreSpawnBloodPool, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
+    { SH_SIG_GoreSubGraphIndex, 0x0u, -1, 14, SH_SIG_RELOCATES, 0xCu, "backend/ai_gore.c" },
     { SH_SIG_GridAddVec3, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/grid_room_editor.c" },
     { SH_SIG_GridApplyEntityTree, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/apply_engine.c" },
     { SH_SIG_GridBlueprintHelp, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/grid_room_editor.c" },
@@ -2962,6 +3004,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_ParticleWriteVerts, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/particlemotion.c" },
     { SH_SIG_PlayerApplyWeaponCustomization, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_PlayerHudUpdateHudInfo, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
+    { SH_SIG_PlayerSelectWeaponByDeclExplicit, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_PlayerWeaponSpread, 0x0u, -1, 17, SH_SIG_RELOCATES, 0xAu, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_PrefabGrabFrame, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/apply_engine.c" },
     { SH_SIG_PublishAfterSave, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
@@ -3005,6 +3048,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_SettingsCategoryCycle, 0x0u, -1, 15, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/settings_tab.c" },
     { SH_SIG_SettingsCategorySelect, 0x0u, -1, 16, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/settings_tab.c" },
     { SH_SIG_SnapAIScoreLookup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/kill_score.c" },
+    { SH_SIG_SnapBrowserActionError, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modpublished.c" },
     { SH_SIG_SnapEditorOnActivate, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/entity_relink.c" },
     { SH_SIG_SnapEncounterChooseActor, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/encounter_spawn.c" },
     { SH_SIG_SnapEncounterSpawnMembers, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/encounter_spawn.c" },
@@ -3034,9 +3078,11 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[149] = {
     { SH_SIG_VtFrameCall, 0x0u, 0x11u, 15, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
     { SH_SIG_VtFrameFeedback, 0x0u, 0x1Cu, 21, SH_SIG_REPLAYS, 0x0u, "backend/modvt_resident.c" },
     { SH_SIG_VtMaterialBind, 0x0u, -1, 17, SH_SIG_RELOCATES, 0xAu, "backend/modvt.c" },
+    { SH_SIG_WaveblastSelectActor, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/actor_cleanup.c" },
+    { SH_SIG_WaveblastShutdown, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/actor_cleanup.c" },
     { SH_SIG_WeaponSelectQuickFlip, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_WeaponTracerManagerAdd, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 149;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 159;

@@ -32,9 +32,9 @@ func TestMigrationShowsCurrentWorkAndStopsBeforeConsent(t *testing.T) {
 		t.Fatal("accepted a declined migration")
 	}
 	screen := output.String()
-	if !strings.Contains(screen, fieldLabel("Maps and rawmaps")+"1") ||
-		!strings.Contains(screen, "Skipped Room.json.") ||
-		!strings.Contains(screen, "Missing versions: doors\n") ||
+	if !strings.Contains(screen, fieldLabel("Items to migrate")+"1") ||
+		!strings.Contains(screen, "Room.json") || !strings.Contains(screen, "SKIPPED") ||
+		!strings.Contains(screen, "Original mod files unavailable: doors\n") ||
 		!strings.HasSuffix(strings.TrimSpace(screen), "Continue with migration? [Y/N]") ||
 		strings.Contains(screen, "file change") || strings.Contains(screen, p.data) ||
 		strings.Contains(screen, strings.Repeat("a", 64)) || strings.ContainsAny(screen, "\r\x1b") {
@@ -57,22 +57,48 @@ func TestTerminalClearsActivityBeforeWritingResult(t *testing.T) {
 	}
 }
 
-func TestMigrationCountColorsAndListsPlannedMods(t *testing.T) {
-	previous := ui
-	t.Cleanup(func() { ui = previous })
+func TestMigrationRowsKeepStatusNameAndReasonWithoutColor(t *testing.T) {
 	c, output := testConsole(true)
-	ui = c
-	showMigrationCount("Mods", 2, []string{"Airlock", "Doors"})
-	showMigrationCount("Prefabs", 0, nil)
-	want := fieldLabel("Mods") + ansiCyan + "2\n                    Airlock\n                    Doors" + ansiReset + "\n" +
-		fieldLabel("Prefabs") + ansiGrey + "0" + ansiReset + "\n"
-	if output.String() != want {
-		t.Fatalf("migration counts = %q", output.String())
+	item := migrationItem{Kind: "Rawmap", Name: "Rooms/Air\nLock.json"}
+	for _, tc := range []struct{ status, color string }{
+		{"MIGRATED", ansiGreen}, {"MADE VANILLA", ansiYellow}, {"SKIPPED", ansiYellow}, {"FAILED", ansiRed},
+	} {
+		output.Reset()
+		c.migrationResult(item, tc.status, "Example reason.")
+		if !strings.Contains(output.String(), tc.color+tc.status+ansiReset) ||
+			!strings.Contains(output.String(), "Rooms/Air Lock.json") {
+			t.Fatal(output.String())
+		}
 	}
 	output.Reset()
 	c.setPlain(true)
-	showMigrationCount("Mods", 1, []string{"Doors"})
-	if output.String() != fieldLabel("Mods")+"1\n                    Doors\n" {
-		t.Fatalf("plain migration count = %q", output.String())
+	c.migrationResult(item, "FAILED", "Malformed JSON.")
+	if strings.ContainsAny(output.String(), "\x1b\r") || !strings.Contains(output.String(), "FAILED\n") ||
+		!strings.Contains(output.String(), "Malformed JSON.") {
+		t.Fatal(output.String())
+	}
+}
+
+func TestMigrationSummaryEndsCommandWithActualCountsOnly(t *testing.T) {
+	c, output := testConsole(false)
+	c.beginMigration()
+	c.migrationResult(migrationItem{Kind: "Mod", Name: "Airlock"}, "MIGRATED", "")
+	c.migrationResult(migrationItem{Kind: "Map", Name: "Transit Annex"}, "MADE VANILLA", "Original mod files unavailable: doors. Kept the stock content.")
+	c.migrationResult(migrationItem{Kind: "Rawmap", Name: "Silos"}, "SKIPPED", "Already current.")
+	c.Note("Installer update finished.")
+	c.finishCommand(&migrationFileError{file: "Doors.json", err: io.ErrUnexpectedEOF})
+	before, summary, ok := strings.Cut(output.String(), "Migration summary\n")
+	if !ok || !strings.Contains(before, "Installer update finished.") || !strings.Contains(before, "Doors.json") {
+		t.Fatal(output.String())
+	}
+	got := strings.Join(strings.Fields(summary), " ")
+	want := "----------------- Migrated Made vanilla Skipped Failed Mods 1 0 0 0 Maps 0 1 0 0 Rawmaps 0 0 1 0 Exports 0 0 0 1 Total 1 1 1 1"
+	if got != want {
+		t.Fatalf("summary: %q", got)
+	}
+	output.Reset()
+	c.finishCommand(nil)
+	if output.Len() != 0 {
+		t.Fatalf("summary leaked into next command: %q", output.String())
 	}
 }

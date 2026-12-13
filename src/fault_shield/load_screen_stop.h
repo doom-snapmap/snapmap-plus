@@ -23,9 +23,10 @@ static const uint8_t k_cancel_map_change_prologue[LOAD_SCREEN_STOP_STOLEN] = {
 int sh_load_screen_stop_install(const uint8_t *module_base, const sig_result *results, size_t count);
 
 /* Map-end subscribers run on the engine main thread at every CancelMapChange, in add order, before the
- * original frees the game; during_load is 1 when the loading-screen thread was still drawing. Returns 1 when
+ * original frees the game. An interrupted load or a redirect in this frame sets aborting.
+ * Subscribers still close their state and skip callbacks into the interrupted game. Returns 1 when
  * subscribed (a repeat keeps one), 0 when fn is NULL or all four places are taken. */
-typedef void (*sh_map_end_fn)(int during_load);
+typedef void (*sh_map_end_fn)(int aborting);
 int sh_load_screen_stop_add_map_end(sh_map_end_fn fn);
 
 /* 1 once the detour is committed, else 0. The redirect policy reads it. */

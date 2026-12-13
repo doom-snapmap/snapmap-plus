@@ -162,7 +162,7 @@ function page(opts) {
   doc.querySelector = sel => doc.body.querySelector(sel);
   const log = {posts: [], applied: [], configs: [], gets: [], toasts: [], calls: [], dialogs: []};
   const storage = Object.assign({loaded: true, root: 'C:\\Users\\player\\AppData\\Local\\snapmap-plus\\mods', busy: '', sweeping: false,
-                                 content: {known: true, loading: false, storage: 'Map content: 1.3 GB for 14 maps.', maps: 14, played: 3}},
+                                 content: {known: true, loading: false, storage: '1.1 GB can be cleared. 205.8 MB kept for maps, prefabs or mods.', evictableBytes: 1181116006, maps: 14, played: 3}},
                                 opts.storage || {});
   const link = Object.assign({known: true, linked: false, linking: false}, opts.link || {});
   const ctx = {
@@ -289,7 +289,7 @@ test('Mods > Storage: the mods folder and the map content cache, with one Clear 
   assert.ok(p.log.calls.indexOf('refreshStorage') >= 0, 'opening asks for the map content');
   assert.ok(p.log.calls.indexOf('wsRefresh') >= 0, 'and for the link state');
   assert.equal(p.byId('settingsModsRoot').textContent, p.storage.root);
-  assert.equal(p.byId('settingsContentNote').textContent, 'Map content: 1.3 GB for 14 maps.');
+  assert.equal(p.byId('settingsContentNote').textContent, '1.1 GB can be cleared. 205.8 MB kept for maps, prefabs or mods.');
   assert.equal(p.byId('settingsContentView'), null, 'View maps button is gone');
   const sweep = p.byId('settingsContentSweep');
   assert.equal(sweep.textContent.trim(), 'Clear cache');
@@ -302,11 +302,14 @@ test('Mods > Storage: the mods folder and the map content cache, with one Clear 
   p.ctx.settingsSyncExternalRows();
   assert.equal(sweep.textContent, 'Clearing...');
   assert.equal(sweep.disabled, true);
-  p.storage.busy = ''; p.storage.sweeping = false; p.storage.content.storage = 'Map content: 205.8 MB for 1 map.';
+  p.storage.busy = ''; p.storage.sweeping = false; p.storage.content.evictableBytes = 0;
+  p.storage.content.storage = '0 B can be cleared. 205.8 MB kept for maps, prefabs or mods.';
   p.ctx.settingsSyncExternalRows();
   assert.equal(sweep.textContent, 'Clear cache');
-  assert.equal(p.byId('settingsContentNote').textContent, 'Map content: 205.8 MB for 1 map.');
-  /* Clear cache remains clickable even when played is 0 so unreferenced orphan units can always be swept */
+  assert.equal(p.byId('settingsContentNote').textContent, '0 B can be cleared. 205.8 MB kept for maps, prefabs or mods.');
+  assert.equal(sweep.disabled, true);
+  /* Orphan bytes can be cleared even when played is 0. */
+  p.storage.content.evictableBytes = 1;
   p.storage.content.played = 0;
   p.ctx.settingsSyncExternalRows();
   assert.equal(sweep.disabled, false);

@@ -76,7 +76,7 @@ static inline int ep_validate(const char *raw, enum ep_kind kind, char *cause, s
             s = ep_string(value);
             if (!ep_identifier(s) ||
                 ((!strcmp(key, "title") || !strcmp(key, "description")) &&
-                 !sh_editor_id_valid(!strncmp(s, "#str_", 5) ? s + 5 : s)) ||
+                 !sh_editor_id_valid(!_strnicmp(s, "#str_", 5) ? s + 5 : s)) ||
                 !( !strcmp(key, "title") || !strcmp(key, "description") ||
                   (kind != EP_SETTING && (!strcmp(key, "before") || !strcmp(key, "after"))) ||
                   (kind == EP_PROPERTY && !strcmp(key, "inspector")) ||
@@ -223,7 +223,7 @@ static inline int sh_editor_entity_props_validate(const char *props_map, char *c
             s = ep_string(value);
             if (!ep_identifier(s) ||
                 !((!strcmp(key, "title") || !strcmp(key, "description")) &&
-                  sh_editor_id_valid(!strncmp(s, "#str_", 5) ? s + 5 : s))) {
+                  sh_editor_id_valid(!_strnicmp(s, "#str_", 5) ? s + 5 : s))) {
                 free(s);
                 ep_problem(cause, cap, id, key);
                 goto done;

@@ -60,7 +60,7 @@
     {
       key: '__map.render_unlocked',
       label: 'Unlock View Distance',
-      description: 'Raises the far clip to its maximum in the editor and Play. Environment fog is unchanged. Saved with this map.',
+      description: 'See farther in the editor and Play. Clears Default room fog in Object mode. Authored fog stays visible. Saved with this map.',
       group: 'World & Rendering',
       type: 'bool',
       defaultValue: false
@@ -534,9 +534,9 @@
     settingsSetText(byId('settingsModsRoot'), (mods && mods.root) ? String(mods.root) : 'Open the Mods tab once to read it.');
     var content = mods && mods.content;
     var contentNote = 'No map content stored on this computer.';
-    if (content && content.known && content.storage) contentNote = String(content.storage);
+    if (content && content.error) contentNote = String(content.error);
+    else if (content && content.known && content.storage) contentNote = String(content.storage);
     else if (content && content.loading) contentNote = 'Reading the map content...';
-    else if (content && content.error) contentNote = String(content.error);
     else if (!content || !content.known) contentNote = 'Open the Mods tab once to read it.';
     settingsSetText(byId('settingsContentNote'), contentNote);
     var openBtn = byId('settingsModsOpenFolder');
@@ -544,7 +544,7 @@
     var sweepBtn = byId('settingsContentSweep');
     if (sweepBtn) {
       settingsSetText(sweepBtn, (mods && mods.sweeping) ? 'Clearing...' : 'Clear cache');
-      sweepBtn.disabled = !mods || !!mods.busy || !!(content && content.loading);
+      sweepBtn.disabled = !content || !!mods.busy || content.loading || !!content.error || !(content.evictableBytes > 0);
     }
 
     var statusEl = byId('settingsWsStatus');

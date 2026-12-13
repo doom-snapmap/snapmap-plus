@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 type earlierGlobalName struct{ kind, name, file, reference, engine, build string }
@@ -338,7 +339,12 @@ func (p *earlierPins) classifiedNames(id, build, work string, files []earlierPro
 }
 
 func (g earlierGlobalNames) at(name, kind string) (earlierGlobalName, string, bool) {
-	n := strings.TrimPrefix(strings.ToLower(name), "native:")
+	if utf8.ValidString(name) {
+		name = strings.ToLower(name)
+	} else {
+		name = asciiLower(name)
+	}
+	n := strings.TrimPrefix(name, "native:")
 	suffix := ""
 	if kind == "image" {
 		switch path.Ext(n) {
@@ -352,6 +358,16 @@ func (g earlierGlobalNames) at(name, kind string) (earlierGlobalName, string, bo
 		n = strings.TrimSuffix(n, suffix)
 	}
 	f, ok := g.names[n][kind]
+	if !ok {
+		for _, concrete := range earlierDeclFamilies[kind] {
+			if candidate, found := g.names[n][concrete]; found {
+				if ok {
+					return earlierGlobalName{}, "", false
+				}
+				f, ok = candidate, true
+			}
+		}
+	}
 	return f, suffix, ok
 }
 
@@ -412,7 +428,15 @@ func earlierReferenceKind(owner, key, container string) string {
 		}
 	case "rendermodeltouse":
 		return "model"
-	case "useablecomponentdecl", "inventoryitemdecl", "inventorydecl", "weapondecl", "weapon":
+	case "useablecomponentdecl", "usecomponentdecl":
+		return "propusecomponent"
+	case "inventoryitemdecl", "inventorydecl":
+		return "inventory"
+	case "inspector":
+		if owner == "snapeditorentitydef" {
+			return "snappropertyinspector"
+		}
+	case "weapondecl", "weapon":
 		return "weapon"
 	case "damagedecl", "damage", "splashdamagedecl":
 		return "damage"

@@ -21,6 +21,9 @@ void crash_report_init(void);
  * handlers. Call after initialization. */
 void crash_report_arm_fatal_handlers(void);
 
+/* Confirm outstanding main-thread redirects once the game returns a running frame. */
+void crash_report_frame_returned(void);
+
 /* Publish complete JSON through a write-through temporary file and rename.
  * Uses bounded static storage and a nonblocking guard: concurrent or recursive
  * capture is skipped, never awaited. At most eight attempts per session. */

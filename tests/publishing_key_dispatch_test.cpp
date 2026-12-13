@@ -150,6 +150,20 @@ static bool has(const std::string &s, const char *needle) { return s.find(needle
 
 int main(int argc, char **argv)
 {
+    // Settings sends the publishing status and the cache request through the same worker.
+    sh_mods_message::PendingClear clear;
+    clear.started(SH_MODS_ACT_KEY, "status");
+    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed"));
+    CHECK(!clear.defer(SH_MODS_ACT_INSTALL, "x"));
+    CHECK(clear.take() && !clear.take());
+    clear.started(SH_MODS_ACT_WORKSHOP_READ, "status");
+    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take());
+    clear.started(0, "");
+    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take());
+    clear.started(SH_MODS_ACT_KEY, "restore");
+    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take());
+    clear.started(SH_MODS_ACT_CONTENT, "removePlayed");
+    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take());
     Page page;
     char offer[32];
     if (argc < 3 || !argv[1][0]) { std::printf("publishing_key_dispatch_test: no node or driver given; skipped\n"); return 0; }

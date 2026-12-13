@@ -4,7 +4,29 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "signatures.h"
+
+#define SH_DIALOG_TEXT_CAP 256
+
+/* Keep complete words of a long informational notice. A whitespace boundary is also a UTF-8 boundary. */
+static __inline void sh_dialog_notice_text(char out[SH_DIALOG_TEXT_CAP], const char *text)
+{
+    static const char tail[] = "See the console for details.";
+    if (strlen(text) < SH_DIALOG_TEXT_CAP) {
+        strcpy_s(out, SH_DIALOG_TEXT_CAP, text);
+        return;
+    }
+    size_t n = SH_DIALOG_TEXT_CAP - sizeof tail - 4;
+    while (n && !strchr(" \t\r\n", text[n])) n--;
+    while (n && strchr(" \t\r\n", text[n - 1])) n--;
+    if (n) {
+        memcpy(out, text, n);
+        memcpy(out + n, "... ", 4);
+        n += 4;
+    }
+    memcpy(out + n, tail, sizeof tail);
+}
 
 /* Shows custom text through the native shell dialog wrapper: the queued descriptor's idStr overrides the GDM default
  * text. Button action IDs report the answer, not descriptor flags. One ticket is tracked at a time. */

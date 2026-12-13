@@ -28,10 +28,8 @@ extern "C" {
 #define SH_MODPUBLISH_DESCRIPTION_MAX 128u
 /* What is left of that bound for the mapper's own text after the notice: the first this many bytes are kept. */
 #define SH_MODPUBLISH_NOTICE_ROOM (SH_MODPUBLISH_DESCRIPTION_MAX - (sizeof SH_MODPUBLISH_NOTICE - 1))
-/* `description` with the notice as its first line (malloc'd), or NULL when its first line is the notice already
- * (whatever line ending follows it): writing it twice changes nothing. The result stays within
- * SH_MODPUBLISH_DESCRIPTION_MAX bytes: a longer text keeps its first SH_MODPUBLISH_NOTICE_ROOM bytes, cut before a
- * UTF-8 sequence, never inside one. */
+/* A bounded copy with one notice (malloc'd), or NULL when the first line is already the notice
+ * and the description fits. Preserve existing line endings and cut only at UTF-8 boundaries. */
 char *sh_modpublish_with_notice(const char *description);
 /* Item -> saved-map links written at the feed post, in the store root. */
 #define SH_MODPUBLISH_LINKS_SECTION "links"   /* the section of mods\snapmap-plus.json */
@@ -78,6 +76,7 @@ int  sh_modpublish_save_tag(const char *local_id, void *model);
 /* The cloud save's read of a map's slot (ReadLocalSavedMapText, while it uploads a publish): the slot's text with the
  * publish's pinned rows (the published copy, HeapFree), or NULL to upload the slot as it is. The slot itself keeps the
  * map's own rows. Main thread. */
+int sh_modpublish_cloud_changed(const void *edit, int native_changed);
 char *sh_modpublish_cloud_text(const char *local_id, const char *text, size_t length, size_t *out_length);
 
 /* PublishAfterSave(editorLocal): 1 to call the original now, 0 when the

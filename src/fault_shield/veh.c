@@ -756,7 +756,7 @@ static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva
     }
 
     _snprintf_s(g_classb_log, sizeof g_classb_log, _TRUNCATE,
-        "shield: caught fault 0x%lx at rip+0x%llx -> recovered via Error(6) (redirect %d of this incident)",
+        "shield: caught fault 0x%lx at rip+0x%llx -> attempting recovery via Error(6) (redirect %d of this incident)",
         (unsigned long)code, (unsigned long long)rva, g_incident.count);
     shield_fault f = { "load", -1, g_classb_log, rva, (uintptr_t)fault_addr };
     shield_emit(&f);
@@ -769,8 +769,8 @@ static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva
             capture_fault_stack(ep->ContextRecord, g_crashstk, sizeof g_crashstk, 14);
             shield_fault sk = { "stack", (int)code, g_crashstk, rva, (uintptr_t)fault_addr };
             shield_emit(&sk);   /* the full call stack -> shield_faults.log */
-            crash_report_file("classB", code, rva, (uintptr_t)fault_addr, sh_host_image_name(),
-                              g_crashstk, SHIELD_RECOVERED_TEXT, "");
+            crash_report_file("recoveryAttempt", code, rva, (uintptr_t)fault_addr, sh_host_image_name(),
+                              g_crashstk, "Snapmap+ attempted to recover from a game fault.", "");
             /* Free the mouse: un-clip the cursor and force it visible (ShowCursor is a refcount, so the
              * loop is bounded) so the user can reach the Snapmap+ crash dialog. */
             ClipCursor(NULL);
@@ -778,9 +778,7 @@ static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
-    /* Request normal editor teardown so an incomplete render world is not reused. */
-    recovery_arm();
-    /* A later fault in this same Frame call is inside the catch's recovery. */
+    /* Record the frame. A local declaration catch can resume it without cancelling the map. */
     recovery_note_redirect();
 
     /* Clear both resolved suppressors before Error(6). A failed write is logged;

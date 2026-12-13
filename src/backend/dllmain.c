@@ -8,6 +8,7 @@
 #include <string.h>
 #pragma comment(lib, "user32.lib")   /* MessageBoxW: the unsupported-build notice */
 #include "signatures.h"
+#include "game_mode.h"
 #include "hook.h"
 #include "smoke.h"
 #include "rawmap.h"
@@ -94,6 +95,8 @@
 #include "sync_clock.h"
 #include "phase_sync.h"
 #include "pose_driver.h"
+#include "ai_gore.h"
+#include "actor_cleanup.h"
 #include "typeinfo.h"
 #include "megapreview.h"
 #include "modvt.h"
@@ -314,6 +317,8 @@ static void install_features(const sig_result *results, size_t db)
     /* Map loading: rawmaps and the map carrier (mods, map settings) run inside
      * the DeserializeFromJson detour. */
     void *deser = sig_pointer(results, db, "DeserializeFromJson");
+    sh_ms_boot_begin();
+    sh_rawmap_set_boot_wait(sh_ms_boot_wait_for_map);
     need(sh_rawmap_swap_install(deser), "map loads cannot be intercepted",
          SH_FEATURE_RAWMAPS, SH_FEATURE_MODS, SH_FEATURE_MAP_SETTINGS);
     /* Answer "is the open map a branch?" for a swapped map, so the engine's own Save asks for
@@ -358,6 +363,8 @@ static void install_features(const sig_result *results, size_t db)
     sh_serialized_entities_guard_install(results, db);
     /* Stop a failed map load's loading screen before the engine returns to the menu;
      * while it is armed the shield recovers faults during a load (redirect_policy.h). */
+    if (!sh_load_screen_stop_add_map_end(sh_modscope_map_cancel))
+        backend_log("scope: could not subscribe to CancelMapChange");
     sh_load_screen_stop_install(g_doom_base, results, db);
 
     void *get_decls = sig_pointer(results, db, "GetDeclsOfType");
@@ -438,6 +445,8 @@ static void install_features(const sig_result *results, size_t db)
         sh_cache_set_resolver(&boot_r);
         sh_cache_set_rescan(sh_modserve_index_rescan);
         sh_modmanifest_set_content(boot_on_load);
+        sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
+        sh_modmanifest_set_stock_field(sh_mb_stock_field);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
         {
@@ -618,6 +627,8 @@ static void install_features(const sig_result *results, size_t db)
     /* Placed entities follow a level purge (entity_relink.h): one that names a campaign material, decal or sound
      * inline holds a level-1 resource, which Play frees; it reads its definition again when the editor is active. */
     (void)sh_entity_relink_install(g_doom_base);
+    if (!sh_actor_cleanup_install(results, db, g_doom_base))
+        backend_log("Actor cleanup: one or more model or wave cleanup hooks are unavailable");
     /* Clip events (clip_events.h): the three event lookups, detoured at the first Play whose mods add rows to
      * their own clips. */
     if (overrides_installed) (void)sh_clip_events_install(g_doom_base);
@@ -648,6 +659,8 @@ static void install_features(const sig_result *results, size_t db)
     if (overrides_installed) (void)sh_phase_sync_install(g_doom_base);
     /* Native MD6 pose-driver injection and projected-role phase sync (pose_driver.h). */
     if (overrides_installed) (void)sh_pose_driver_install(g_doom_base);
+    /* Null-goreGraph serialization guards and generic-demon spawn gore init (ai_gore.h). */
+    if (overrides_installed) (void)sh_ai_gore_install();
 
     /* Mod scripts (script/script_hooks.h): the frame hook (committed only at a Play whose mods carry
      * scripts), the CallSpawn-chain spawn subscriber and the map-end subscriber. A failed install records
@@ -819,14 +832,21 @@ static DWORD WINAPI bootstrap_thread(LPVOID p)
 
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 {
+#ifdef SH_DIAG
+    static int diag_started;
+#endif
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
+        /* Campaign and Multiplayer only need the independent XInput proxy.
+         * Switching to SnapMap starts a new process with +com_gameType 1. */
+        if (!sh_game_is_snapmap(GetCommandLineA())) return TRUE;
         backend_set_logpath_from_module(hinst);   /* sh_backend.log under <DOOM>\snapmap-plus\logs\ */
         shield_set_logpath_from_module(hinst);     /* shield_faults.log beside it */
 #ifdef SH_DIAG
         /* Diagnostic builds record faults and environment details without recovering. */
         shield_diag_install(hinst);
+        diag_started = 1;
 #endif
         /* Don't do engine work in DllMain (loader lock). Spin the bootstrap onto its own thread. */
         HANDLE h = CreateThread(NULL, 0, bootstrap_thread, NULL, 0, NULL);
@@ -836,7 +856,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
     }
     else if (reason == DLL_PROCESS_DETACH) {
 #ifdef SH_DIAG
-        shield_diag_detach();   /* record crash-vs-clean-exit in sh_diag.log */
+        if (diag_started) shield_diag_detach();   /* record crash-vs-clean-exit in sh_diag.log */
 #endif
         /* Process exit releases the preview worker and log handle.
          * Waiting or taking their locks here can deadlock the loader. */

@@ -553,6 +553,7 @@ var PREVIEW_MODS = {"v":4,"gen":12,"root":"C:\\Users\\player\\AppData\\Local\\sn
 var PREVIEW_MOD_FILES = {"alex.r2-imp":{"files":[{"path":"mod.json","size":1840,"kind":"text","class":"descriptor","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/entitydef/mods/alexrimp/imp_copy.decl","size":2210,"kind":"text","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/entitydef/mods/alexrimp/single_imp.decl","size":640,"kind":"text","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/snapeditorentitydef/mods/alexrimp/imp_copy.decl","size":880,"kind":"text","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/snapeditorentitydef/mods/alexrimp/imp_copy_b.decl","size":902,"kind":"text","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/md6def/mods/alexrimp/imp_copy.md6.decl","size":4120,"kind":"text","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/basemodel/md6/mods/alexrimp/imp_copy/assets/mesh/imp_copy.bmd6model","size":812400,"kind":"binary","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/cooked/anim/md6/mods/alexrimp/imp_copy/motion/idle.bmd6anim","size":41000,"kind":"binary","class":"add","game":false,"container":"","inFolder":true,"cause":""},{"path":"assets/generated/decls/entitydef/player/coop.decl","size":6100,"kind":"text","class":"edit","game":true,"container":"snap_gameresources","inFolder":true,"cause":""},{"path":"assets/generated/decls/aifsmmanager/states/imp.decl","size":3020,"kind":"text","class":"edit","game":true,"container":"gameresources","inFolder":true,"cause":""},{"path":"assets/models/monsters/imp/imp.lwo","size":0,"kind":"binary","class":"borrow","game":true,"container":"gameresources","inFolder":false,"cause":""},{"path":"assets/generated/decls/material/models/monsters/imp/imp.decl","size":0,"kind":"text","class":"borrow","game":true,"container":"gameresources","inFolder":false,"cause":""}],"texts":{}}};
 // The Mods tab in the browser preview: the document and the Files view answer from the sample data
 // above; every action that changes something runs only in the game.
+var previewClearable = 1181116006;
 function previewMods(o) {
   var a = String(o.action || ''), arg = String(o.arg || ''), tab = arg.indexOf('\t');
   var key = tab < 0 ? arg : arg.slice(0, tab), path = tab < 0 ? '' : arg.slice(tab + 1);
@@ -567,10 +568,13 @@ function previewMods(o) {
                                        : result(false, 'The browser preview has no files for this mod.')];
   if (a === 'modFileText') return [result(true, '', {key: key, path: path, productBlock: path === 'mod.json',
                                                      text: "// Browser preview: in the game this is the file's text.\r\n"})];
-  if (a === 'content') return [result(true, 'Map content: 1.3 GB for 14 maps.', {storage: 'Map content: 1.3 GB for 14 maps.',
-    lines: ['Map content: 1.3 GB for 14 maps.', 'Eternal Demons in Tyrant Pit: 3 objects, 205.8 MB (40.1 MB of it shared with other maps).',
-            'Hell Guards in Hell Guard Arena: 3 objects, 1.2 MB.'],
-    rows: ['', 'u1', 'u2']})];
+  if (a === 'content') {
+    if (key === 'removePlayed') previewClearable = 0;
+    return [result(true, key === 'removePlayed' ? 'Cleared cached map content.' : '', {
+      evictableBytes: previewClearable, retainedBytes: 215796941, unreadable: 0,
+      lines: [previewClearable ? 'Map content: 1.3 GB for 14 maps.' : 'Map content: 205.8 MB for 1 map.',
+              'Eternal Demons in Tyrant Pit: 3 objects, 205.8 MB.'], rows: ['', 'u1']})];
+  }
   return [result(false, 'Browser preview: this runs in the game.')];
 }
 /* Small catalogs for exploring each category without the game installed. */
@@ -657,6 +661,9 @@ function previewHandle(o) {
       campaignNames:previewCampaign[o.assetKind] || ''});
   }
   /* Asset Workbench reads: sample declaration text for every name, and a few hex bytes. */
+  else if (o.cmd === 'modelPlacementInfo') {
+    onMessage({kind:'modelPlacementInfoResult', name:o.name, ok:true, data:{hasBounds:false}});
+  }
   else if (o.cmd === 'assetRequest') {
     var arReply = {kind:'assetResult', id:o.id, op:o.op, ok:true};
     var arRecord = {name:o.name, type:'decl', source:(o.assetKind & 0x200) ? 'campaign' : 'snapmap', patched:false};

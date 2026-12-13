@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 static int is_decl_space(unsigned char c)
 {
@@ -177,7 +178,14 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
             i = strip_skip_space(t, n, i);
         }
         if (tok_count == 0 || last_key_len == 0 || i >= n) return 0;
-        if (tree->count >= tree->capacity) return 0;
+        if (tree->count == tree->capacity) {
+            if (tree->capacity > INT_MAX / (2 * (int)sizeof(strip_node))) return 0;
+            int capacity = tree->capacity ? 2 * tree->capacity : 64;
+            strip_node *nodes = realloc(tree->nodes, (size_t)capacity * sizeof *nodes);
+            if (!nodes) return 0;
+            tree->nodes = nodes;
+            tree->capacity = capacity;
+        }
         int index = tree->count++;
         strip_node *node = &tree->nodes[index];
         node->key = last_key;
@@ -186,7 +194,7 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
         node->value_length = 0;
         node->first_child = -1;
         node->next = -1;
-        node->keep = 0;
+        node->keep = 1;
 
         if (i < n && t[i] == '=') {
             had_eq = 1;
@@ -258,10 +266,6 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
 static int strip_parse(strip_tree *tree, const unsigned char *t, size_t n, int *first)
 {
     size_t pos = strip_skip_space(t, n, 0);
-    tree->capacity = (int)(n / 2 + 2);
-    tree->count = 0;
-    tree->nodes = (strip_node *)malloc(sizeof(strip_node) * (size_t)tree->capacity);
-    if (!tree->nodes) return 0;
     if (pos < n && t[pos] == '{') {
         pos++;
         if (!strip_parse_list(tree, t, n, &pos, 1, first)) return 0;
@@ -308,9 +312,9 @@ static void strip_put(strip_out *o, const void *s, size_t n)
 {
     if (o->overflow) return;
     if (o->len + n + 1 > o->cap) { o->overflow = 1; return; }
-    memcpy(o->buf + o->len, s, n);
+    if (o->buf) memcpy(o->buf + o->len, s, n);
     o->len += n;
-    o->buf[o->len] = '\0';
+    if (o->buf) o->buf[o->len] = '\0';
 }
 
 static void strip_emit(strip_out *o, const strip_tree *tree, int list, int depth)
@@ -333,6 +337,59 @@ static void strip_emit(strip_out *o, const strip_tree *tree, int list, int depth
             strip_put(o, "}", 1);
         }
     }
+}
+
+/* Overlay a derived block one member at a time. All indices belong to one arena.
+ * The next sibling is saved before relinking a node from the derived list. */
+static void strip_overlay(strip_node *nodes, int *base, int derived)
+{
+    while (derived >= 0) {
+        strip_node *field = &nodes[derived];
+        int next = field->next;
+        int *slot = base;
+        while (*slot >= 0 && !(nodes[*slot].key_length == field->key_length &&
+               !_strnicmp((const char *)nodes[*slot].key, (const char *)field->key, field->key_length)))
+            slot = &nodes[*slot].next;
+        if (*slot >= 0 && !nodes[*slot].value && !field->value) {
+            strip_overlay(nodes, &nodes[*slot].first_child, field->first_child);
+        } else {
+            field->next = *slot >= 0 ? nodes[*slot].next : -1;
+            *slot = derived;
+        }
+        derived = next;
+    }
+}
+
+char *sh_decl_text_effective_edit(const char *const *layers, const size_t *lengths, size_t count, size_t *length)
+{
+    strip_tree tree = {0};
+    int edit, first;
+    char *text = NULL;
+    strip_out out = {NULL, (size_t)-1, 0, 0};
+    *length = 0;
+    if (!strip_parse(&tree, (const unsigned char *)"edit = {}", 9, &edit)) goto done;
+    /* The resolver encounters the child first. Apply the oldest ancestor first. */
+    while (count) {
+        --count;
+        if (!strip_parse(&tree, (const unsigned char *)layers[count], lengths[count], &first)) goto done;
+        for (int i = first; i >= 0; i = tree.nodes[i].next) {
+            strip_node *n = &tree.nodes[i];
+            if (n->key_length != 4 || _strnicmp((const char *)n->key, "edit", 4)) continue;
+            if (n->value) goto done;
+            strip_overlay(tree.nodes, &tree.nodes[edit].first_child, n->first_child);
+        }
+    }
+    strip_emit(&out, &tree, edit, 0);
+    out.cap = out.len + 1;
+    out.buf = text = malloc(out.cap);
+    if (text) {
+        out.len = 0;
+        strip_emit(&out, &tree, edit, 0);
+        *length = out.len;
+    }
+done:
+    free(tree.nodes);
+    return text;
 }
 
 int sh_decl_text_own_state(const unsigned char *prepared, size_t prepared_length,

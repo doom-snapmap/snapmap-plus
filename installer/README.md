@@ -147,8 +147,9 @@ non-zero exit, before any network request or dialog. A valid link then:
 
 1. Reads the store address: `SNAPMAP_PLUS_STORE` when set (tests and a local
    Worker), else the `mods.store` setting in `config.json`, else
-   `https://api.snapmapplus.com`. Only https, or http to `127.0.0.1` or
-   `localhost`, is used.
+   `https://api.snapmapplus.com`. HTTP is allowed only for `127.0.0.1`,
+   `localhost` and IPv6 loopback (`[::1]` or bare `::1`). For a port, use
+   brackets, as in `http://[::1]:8787`. Other addresses require HTTPS.
 2. Asks `GET <store>/workshop/mods/<id>` (10-second limit, no redirects). A 404,
    or a state other than `listed` or `unlisted`, is "This mod is not on the
    Workshop."; a 451 or the `removed` state is "This mod was removed from the
@@ -178,13 +179,11 @@ redirected output never carries escape codes. `--plain`, accepted with any comma
 or on its own for the interactive prompt, and a non-empty `NO_COLOR` turn colour
 off. The changelog renderer stays colourless.
 
-Before confirmation, the migration summary lists each mod it will update once.
-Settings and shared mod data appear separately. Cyan marks planned changes and
-grey marks zero counts. **Make vanilla** names each earlier map that will lose its
-mod content. A missing prefab dependency is reported separately. An earlier
-item the migration cannot update is never dropped silently: **Kept as they
-are** counts them, and each is named with its folder and the reason it was
-kept, however many there are.
+Before confirmation, the installer counts the items it plans to update. It names
+maps and prefabs that will lose mod content so the player can decide whether to
+continue. **Migrating content** then lists each item's outcome and the reason
+for any stock-only conversion, skip or failure. The final **Migration summary**
+contains only counts by category and a total.
 
 ## Layout contract
 
@@ -227,6 +226,7 @@ After any install, update or migration:
   `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, `backups`, and the
   `pinned.json` file when present), and the saved GitHub `token` when present.
   Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
+  Migration matches string references to catalog keys regardless of capitalization.
   [Updating earlier maps, prefabs and mods](#updating-earlier-mods-maps-and-prefabs)
   Empty `override-backups`, `package-cache` and `package-staging` folders are
   removed; one that holds files is kept and listed.
@@ -307,7 +307,14 @@ step that has something to report.
    other files `legacy.go` recognises in DOOM; player data under
    `%USERPROFILE%\snaphak`). Detection needs one of its own marker files, so an
    unrelated proxy DLL alone never triggers it. "Removing the original SnapHak"
-   lists the removed files. Player files stay in the original profile.
+   lists the removed files. Migration checks `%LOCALAPPDATA%\open-snaphak`
+   first, then `%USERPROFILE%\snaphak`. It copies recognized vanilla prefab
+   JSON and `rawmap.json` into missing destinations and leaves the originals
+   intact. When the current profile has no `config.json`, it adopts a cleaned
+   copy of the first supported legacy config. The originals stay in place.
+   Translated strings from `strings\<locale>.json` move to
+   `mods\my-overrides\editor\strings\` after backup. English entries in
+   `en.json` take precedence over the same keys in `strids.json`.
 2. **From v0.2.1-beta.19** (its 2018 pair in an April 2024 folder, recorded or not,
    and packages under `overrides`). "Cleaning the DOOM folder" removes the 2018
    pair. The installer places the April 2024 pair and updates recognized override packages. On the
@@ -338,8 +345,24 @@ manual runtime installation link. See
 
 ## Updating earlier mods, maps and prefabs
 
-Install or update first checks the whole library and its pinned dependencies.
-If changes are needed, it lists the affected file counts and asks once.
+Install or update first checks the library and its pinned dependencies. After the
+player confirms, the installer copies and verifies the originals it will replace
+or remove before applying changes. If it cannot back up a player item, it reports
+the failure and continues with independent items.
+
+Under **Migrating content**, green **MIGRATED** marks a verified update. Amber
+**MADE VANILLA** marks a verified conversion that kept the stock content and
+removed mod content. The next line explains why and names unavailable mods when
+known. Amber **SKIPPED** gives the reason an item was left in place. Red **FAILED**
+identifies the item, its location and the error. These labels remain readable
+with color disabled or output redirected. The command ends with a counts-only
+summary with a separate column for each outcome.
+If a file is locked during migration, the installer continues with independent
+items and keeps its journal. Close the program holding the file and repeat the
+command. Running `update` again resumes an interrupted update even when the new
+release is already installed. It verifies and reuses the original backup, skips
+completed items and finishes the remaining files. A fully current library needs
+no migration backup.
 Answer **Y** to apply the migration. Any other answer cancels it. For a manual copy of the earlier versions, copy
 the listed folders before accepting. In automation, `--yes` accepts the plan.
 
@@ -348,7 +371,12 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    folder with their preference. In a recognized `config.json`, the installer
    retires `packages.embed_in_saved_maps` and `mods.upload_confirmed`. It keeps
    the active `navmesh.embed_in_saved_maps` setting and preserves unrelated
-   preferences. It splits inline build data into
+   preferences. An unsupported config stays in place. The installer reports
+   disabled loose overrides only when that preference is present.
+   Earlier author descriptors get a format-2 `snapmap-plus` block. The
+   installer reuses the mod's namespace, derives one from the earlier ID,
+   or creates one when neither exists. It retires stale build data when
+   repairing an identity. For current identities it splits inline build data into
    `.build/manifest.json` and moves generated serving and content caches
    outside `mods/`. If an earlier build removed a stock file that the author
    included, the installer restores it from DOOM when its recorded hash matches.
@@ -362,29 +390,43 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    `.unused/`, which a build never enters, and the summary says so: the mod
    builds as it worked, and nothing the author had is lost. Shader files stay where they are; a build ignores
    them.
+   For example, DOOM reads ribbon declarations from `generated/decls/ribbon/`.
+   Migration preserves a file from `generated/ribbon/` under `.unused/` so the
+   author can recover the original bytes.
+   A later install recovers a material an earlier migration put under
+   `.unused/generated/material/mods/<old-id>/` when that ID belongs to the current
+   editable mod. An existing material takes precedence and a differing copy is
+   reported and kept in place.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.
-   When an earlier map's required mod files are missing, the same migration
-   makes the map vanilla. It removes all of the map's mods, their placements,
-   overrides and dependent links. Stock placements, their surviving logic,
-   and built-in Grid Rooms remain. For a native save converted this way,
+   When mods are missing, the installer keeps recoverable rows and removes
+   unavailable placements, overrides and dependent links. A map with no
+   recoverable mods can become vanilla. Both paths check SnapMap and campaign
+   resources by type, keeping stock placements, surviving logic and built-in
+   Grid Rooms. Resource renames in maps and prefabs preserve single-byte text
+   alongside UTF-8. For a native save converted this way,
    open the same entry in **My Maps** to edit or play. Snapmap+ reads the
    verified conversion from `rawmaps/Updated saves/` after DOOM reads the original slot.
    A fully recovered modded native save also has a portable copy in that folder.
    Open its ZIP with **File > Load Rawmap** and choose **Save As** in DOOM.
 3. **Prefabs.** The installer converts recognized mod pins in prefab JSON
    and ZIPs. Keep an earlier modded prefab's metadata beside its JSON so the
-   conversion can carry its description, tags and scripts. Every earlier
+   conversion can carry its description, tags and scripts. A matching
+   `<name>.meta.json` file marks an earlier prefab even when empty or
+   malformed. Migration backs up the pair or original ZIP, folds usable
+   metadata into the prefab, and retires the sidecar. Existing inline
+   fields take priority. An unreadable JSON value contributes no metadata.
+   Every earlier
    prefab is brought to the current format, with or without its original mod
    files. A row whose build is missing takes another build of the same mod
    when one is here. Otherwise the installer checks the names the row listed
    against DOOM's own files, SnapMap's and the campaign's:
    - When DOOM provides every name, the prefab needs no mod and keeps no row
-     for it. Snapmap+ serves campaign files as stock content. The summary
-     lists these prefabs under **Uses DOOM files**.
+     for it. Snapmap+ serves campaign files as stock content. The installer
+     lists these prefabs under **Uses DOOM files** before migration.
    - When the mod had content of its own, the prefab keeps a row that names
-     the mod and those names, with no units. The summary lists these prefabs
+     the mod and those names, with no units. The installer lists these prefabs
      under **Missing a mod**. The Prefabs tab shows the prefab with the mod
      marked as missing content, and Load / Place says which mod it needs.
    Nothing a prefab places is removed in either case. A module prefab bound

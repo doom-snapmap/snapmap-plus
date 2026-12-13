@@ -126,6 +126,7 @@ typedef struct sh_modscope_engine {
     /* The game lobby's state (SH_MODSCOPE_LOBBY_*; sh_modlobby_scope_state in the product). Unbound: UNKNOWN.
      * Main thread. */
     int (*lobby_state)(void);
+    int (*lobby_replay)(void);   /* the active lobby still owns this published map and revision */
     /* DOOM's own text for a "#str_..." tag in the game's language (sh_strids_label): an owned copy the caller
      * frees, or NULL when the game's string table has no such tag. Unbound: NULL. Any thread. */
     char *(*label)(const char *tag);
@@ -173,7 +174,7 @@ int  sh_modscope_placed_names(char ***names, size_t *count);
 int  sh_modscope_live_names(char ***names, size_t *count);
 
 /* A hub launch (a My Maps play, a published launch) passed its gate: the map scope declares exactly the launched
- * map's rows and the serving mode is Play, kept until the tick clears it once that Play has run and ended.
+ * map's rows in Play, including between matches while the lobby holds that revision.
  * Main thread. Returns the builds whose serving changed. */
 int  sh_modscope_launch(const char *why);
 
@@ -182,6 +183,8 @@ int  sh_modscope_launch(const char *why);
  * current manifest is closed. The serving mode returns to EDITOR. Main thread. Returns the bundles whose serving
  * changed. */
 int  sh_modscope_launch_refused(const char *why);
+/* At idle, withdraw an aborted launch or check the destination of a normally ended match. */
+void sh_modscope_map_cancel(int aborting);
 
 /* 1 from a hub launch's gate until the tick clears it once its Play has run and ended (launched, loading, playing or
  * running): the Play running now, if any, is that launch's. Any thread. */

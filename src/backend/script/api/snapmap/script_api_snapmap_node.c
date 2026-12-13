@@ -1277,7 +1277,7 @@ int sh_script_node_dispatch_input(sh_script_handle node, sh_script_handle activa
     const sh_node_prop_bag *bag;
     char nt_buf[160] = { 0 }, disp_buf[160] = { 0 };
 
-    if (!node || !input_pin || !input_pin[0] || !g_nin_listeners) return 0;
+    if (!sh_script_on_owner_thread() || !node || !input_pin || !input_pin[0] || !g_nin_listeners) return 0;
 
     if (g_ops.node_uid) uid = g_ops.node_uid(g_ops.context, node);
     if (uid >= 0) custom_node_lookup_uid(uid, nt_buf, sizeof nt_buf, disp_buf, sizeof disp_buf, NULL);
@@ -1797,7 +1797,7 @@ static void *resolve_target_ref(const uint8_t *ref)
 static void logic_fire_detour(void *pin_ent, void *activator)
 {
     char node_type[160] = { 0 }, pin_name[64] = { 0 };
-    if (pin_ent && identify_pin_entity(pin_ent, 0, node_type, sizeof node_type, pin_name, sizeof pin_name)) {
+    if (pin_ent && sh_script_on_owner_thread() && identify_pin_entity(pin_ent, 0, node_type, sizeof node_type, pin_name, sizeof pin_name)) {
         void *tdata = NULL;
         uint32_t tcount = 0, i;
         sh_script_handle act_h = 0;

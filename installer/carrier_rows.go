@@ -56,14 +56,17 @@ func retiredRows(raw json.RawMessage) bool {
 // "roots"; format 2 listed the names in "names" and said "attached" for the map root.
 func rowRoots(row earlierObject) ([]string, bool, error) {
 	var listed []string
+	var err error
 	usesMap := false
 	if raw := row["roots"]; raw != nil {
-		if json.Unmarshal(raw, &listed) != nil {
+		if listed, err = documentStrings(raw); err != nil {
 			return nil, false, fmt.Errorf("invalid saved mod roots")
 		}
 	} else {
-		if raw := row["names"]; raw != nil && json.Unmarshal(raw, &listed) != nil {
-			return nil, false, fmt.Errorf("invalid earlier object names")
+		if raw := row["names"]; raw != nil {
+			if listed, err = documentStrings(raw); err != nil {
+				return nil, false, fmt.Errorf("invalid earlier object names")
+			}
 		}
 		if raw := row["attached"]; raw != nil && json.Unmarshal(raw, &usesMap) != nil {
 			return nil, false, fmt.Errorf("invalid earlier attachment")
@@ -80,6 +83,38 @@ func rowRoots(row earlierObject) ([]string, bool, error) {
 	return names, usesMap, nil
 }
 
+// Roots in a pinned row are object keys. Decoding those into a Go map with
+// encoding/json would coalesce distinct single-byte names into the same key.
+func readDocumentUnits(raw json.RawMessage) (map[string]string, error) {
+	fields, err := configMembers(raw)
+	if err != nil {
+		return nil, err
+	}
+	units := make(map[string]string, len(fields))
+	for _, f := range fields {
+		name := documentString(earlierJSONString.Find(raw[f.start:f.value]))
+		value := raw[f.value:f.end]
+		if value[0] != '"' && string(value) != "null" {
+			return nil, fmt.Errorf("expected a unit hash")
+		}
+		units[name] = documentString(value)
+	}
+	return units, nil
+}
+
+func quoteDocumentUnits(units map[string]string) json.RawMessage {
+	out := []byte{'{'}
+	for i, key := range slices.Sorted(maps.Keys(units)) {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, quoteDocumentString(key)...)
+		out = append(out, ':')
+		out = append(out, quoteDocumentString(units[key])...)
+	}
+	return append(out, '}')
+}
+
 // A pinned row's unit hashes by root. Format 3 says "units"; format 2 said "objects" for the objects' units and
 // "whole" for the whole mod's, which is read as the unit of the map root.
 func rowUnits(row earlierObject) (map[string]string, error) {
@@ -91,7 +126,8 @@ func rowUnits(row earlierObject) (map[string]string, error) {
 	if raw := row[key]; raw != nil {
 		trimmed := strings.TrimSpace(string(raw))
 		if trimmed != "null" && trimmed != "[]" {
-			if json.Unmarshal(raw, &units) != nil || units == nil {
+			var err error
+			if units, err = readDocumentUnits(raw); err != nil {
 				return nil, fmt.Errorf("invalid saved mod units")
 			}
 		}
@@ -129,15 +165,27 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 		return nil, err
 	}
 	if string(row["local"]) == "true" {
-		if row["roots"] == nil && (row["names"] != nil || row["attached"] != nil) {
+		// Some sidecars mix local names and an old pinned-unit table.
+		// Keep the roots, but no earlier member may reach the runtime.
+		if row["roots"] == nil && row["names"] == nil && row["objects"] != nil {
+			if units, err := rowUnits(row); err == nil {
+				for _, root := range slices.Sorted(maps.Keys(units)) {
+					if root != supportRoot && root != mapRoot {
+						names = append(names, root)
+					}
+				}
+			}
+		}
+		if row["roots"] == nil && (row["names"] != nil || row["attached"] != nil || len(names) != 0) {
 			roots := []string{}
 			if usesMap {
 				roots = append(roots, mapRoot)
 			}
-			row["roots"] = pinJSON(append(roots, names...))
+			row["roots"] = quoteDocumentStrings(append(roots, names...))
 		}
-		delete(row, "names")
-		delete(row, "attached")
+		for _, key := range retiredRowMembers {
+			delete(row, key)
+		}
 		return row, nil
 	}
 	if row["objects"] != nil || row["whole"] != nil {
@@ -145,13 +193,13 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 		if err != nil {
 			return nil, err
 		}
-		row["units"] = pinJSON(units)
+		row["units"] = quoteDocumentUnits(units)
 		delete(row, "objects")
 		delete(row, "whole")
 	}
 	var missing []string
 	if raw := row["unavailable"]; raw != nil {
-		if json.Unmarshal(raw, &missing) != nil {
+		if missing, err = documentStrings(raw); err != nil {
 			return nil, fmt.Errorf("invalid saved unavailable roots")
 		}
 		renamed := false
@@ -161,7 +209,7 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 			}
 		}
 		if renamed {
-			row["unavailable"] = pinJSON(missing)
+			row["unavailable"] = quoteDocumentStrings(missing)
 		}
 	}
 	if row["names"] != nil || row["attached"] != nil || row["roots"] != nil {
@@ -191,7 +239,7 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 		}
 		outRoots = append(outRoots, extraRules...)
 		if len(outRoots) > 0 {
-			row["roots"] = pinJSON(outRoots)
+			row["roots"] = quoteDocumentStrings(outRoots)
 		}
 	}
 	return row, nil
@@ -228,10 +276,6 @@ func orderedRowJSON(row earlierObject) json.RawMessage {
 }
 
 // Put every row of a block in the format 3 shape, its members in the product's order.
-func currentBlockRows(block earlierObject) error {
-	return currentBlockRowsMode(block, false)
-}
-
 func currentBlockRowsMode(block earlierObject, recoverable bool) error {
 	raw := block["mods"]
 	if raw == nil {

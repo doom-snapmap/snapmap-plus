@@ -17,6 +17,7 @@
 #include "commands.h"
 #include "backend_log.h"
 #include "editor_toast.h"
+#include "modscope.h"
 #include "rawmap.h"        /* sh_rawmap_load_generation: the map the ids belong to */
 #include "mkcmd_template.inc"
 
@@ -893,6 +894,12 @@ static void do_class_inherit(sh_iface *iface, const char *op, int argc, const ch
 {
     int *ids = NULL, stack;
     int completed = 0, refused = 0, again = 0;
+    char cause[256];
+    /* Check at dispatch, before taking any ids. Play can start after the command was queued. */
+    if (sh_modscope_busy(cause, sizeof cause)) {
+        ss_toastf(iface, "%s: %s.", op, cause);
+        return;
+    }
     ss_sync();
     int n = ss_take(argc, argv, &ids, &stack);
     if (n <= 0) { free(ids); ss_toastf(iface, "%s: no entities on the stack.", op); return; }

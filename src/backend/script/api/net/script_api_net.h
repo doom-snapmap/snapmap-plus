@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../../signatures.h"
+#include "../../weapon_sync.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +41,7 @@ struct lua_State;
 #define SH_NET_SUBOP_PRODUCT         0x10u
 #define SH_NET_PRODUCT_MAX_BODY      32u
 #define SH_NET_SUBOP_INPUT_MODS      0x11u  /* scope 0 client -> host physical modifier key bitmask (6 bytes) */
+#define SH_NET_SUBOP_MAGAZINE        0x12u  /* scope 0 reload event or host inventory result */
 
 #define SH_NET_MOD_LSHIFT            0x01u
 #define SH_NET_MOD_RSHIFT            0x02u
@@ -304,6 +306,7 @@ void sh_script_net_set_product_receiver(sh_net_product_fn fn);
 int     sh_script_net_send_input_mods(uint8_t mod_mask);
 uint8_t sh_script_net_peer_input_mods(int peer);
 int     sh_script_net_player_peer(void *player);
+int     sh_script_net_magazine(int peer, const sh_mag_message *message);
 void    sh_script_net_ensure_recv(void);
 
 /* Clean C host-broadcast helpers usable from other backend subsystems and future Phase 6 lanes. */

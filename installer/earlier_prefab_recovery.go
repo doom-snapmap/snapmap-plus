@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -36,34 +35,6 @@ func (e prefabCatalogError) Error() string {
 	return fmt.Sprintf("DOOM's resource catalogs could not be read, so its mod content could not be checked: %v", e.err)
 }
 func (e prefabCatalogError) Unwrap() []error { return []error{e.err, e.exact} }
-
-// The names DOOM's own archives hold, lower case: SnapMap's and the campaign's.
-func (p *earlierPins) doomOwnNames() (map[string]bool, error) {
-	if p.doomNames != nil {
-		return p.doomNames, nil
-	}
-	doom := p.doom
-	if doom == "" {
-		var err error
-		if doom, err = resolveDoom(""); err != nil {
-			return nil, prefabCatalogError{err: err}
-		}
-	}
-	names := map[string]bool{}
-	for _, index := range []string{"snap_gameresources.pindex", "gameresources.pindex"} {
-		err := visitEarlierResourceFile(filepath.Join(doom, "base", index), func(_, n, _ []byte, row earlierResourceSlice) error {
-			if row.size != 0 && row.stored != 0 {
-				names[strings.ToLower(string(n))] = true
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, prefabCatalogError{err: err}
-		}
-	}
-	p.doomNames = names
-	return names, nil
-}
 
 type prefabRowAnswer struct {
 	row earlierObject
@@ -133,7 +104,7 @@ func (r *prefabRows) absent(row earlierObject) (earlierObject, error) {
 		// A row that names no mod has nothing to keep or to say.
 		return nil, nil
 	}
-	if name := strings.TrimSpace(pinString(row, "name")); name != "" {
+	if name := strings.TrimSpace(documentString(row["name"])); name != "" {
 		label = name
 	}
 	var listed []string
@@ -146,8 +117,7 @@ func (r *prefabRows) absent(row earlierObject) (earlierObject, error) {
 		}
 	}
 	if raw := row["unavailable"]; raw != nil {
-		var names []string
-		if json.Unmarshal(raw, &names) == nil {
+		if names, err := documentStrings(raw); err == nil {
 			listed = append(listed, names...)
 		}
 	}
@@ -168,9 +138,9 @@ func (r *prefabRows) absent(row earlierObject) (earlierObject, error) {
 		// DOOM has no file under a mod's namespace, so only a plain name needs its catalogs.
 		own, err := r.pins.doomOwnNames()
 		if err != nil {
-			return nil, err
+			return nil, prefabCatalogError{err: err}
 		}
-		if !own[low] {
+		if len(own[low]) == 0 {
 			only = append(only, strings.TrimSpace(name))
 		}
 	}
@@ -194,10 +164,10 @@ func (r *prefabRows) absent(row earlierObject) (earlierObject, error) {
 	r.missing = appendOnce(r.missing, label)
 	return earlierObject{
 		"mod":         pinJSON(salt),
-		"name":        pinJSON(label),
+		"name":        quoteDocumentString(label),
 		"size":        json.RawMessage("0"),
 		"units":       json.RawMessage("{}"),
-		"unavailable": pinJSON(only),
+		"unavailable": quoteDocumentStrings(only),
 	}, nil
 }
 
@@ -269,7 +239,7 @@ func (pins *earlierPins) recoverPrefab(original, side []byte) (prefabRecovery, e
 		out := res.rows
 		for _, lost := range res.droppedRows {
 			if len(res.droppedRoots) > 0 {
-				lost["unavailable"] = pinJSON(res.droppedRoots)
+				lost["unavailable"] = quoteDocumentStrings(res.droppedRoots)
 			}
 			next, err := rows.absent(lost)
 			if err != nil {
@@ -393,5 +363,9 @@ func (pins *earlierPins) migratePrefab(original, side []byte, exact error) (migr
 		}
 		return migratedDocument{}, exact
 	}
-	return migratedDocument{body: rec.body, changed: true, vanilla: rec.vanilla, stockMods: rec.stock, missingMods: rec.missing}, nil
+	doc := migratedDocument{body: rec.body, changed: true, vanilla: rec.vanilla, stockMods: rec.stock, missingMods: rec.missing}
+	if rec.vanilla {
+		doc.vanillaReason = vanillaConversionReason(exact)
+	}
+	return doc, nil
 }

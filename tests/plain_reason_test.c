@@ -45,7 +45,7 @@ int main(void)
     CHECK(!strcmp(R(SH_REASON_STORE, MODNET_E_UNAVAILABLE, NULL, 0), "the mod store is busy; try again in a few minutes"));
     CHECK(!strcmp(R(SH_REASON_NAME, 0xe9, "assets/generated/image/mods/a/caf\xc3\xa9.bimage", 0),
                   "assets/generated/image/mods/a/caf\xc3\xa9.bimage has the character '\xc3\xa9' (U+00E9) in its name; the "
-                  "game reads only ASCII file names (letters, digits, spaces and . _ - $ + @ ~ ( )), so rename it"));
+                  "game reads only ASCII file names (letters, digits, spaces and . _ - $ + @ ~ ( ) [ ] '), so rename it"));
     CHECK(strstr(R(SH_REASON_NAME, '*', "a*b.decl", 0), "has the character '*' (U+002A) in its name, which the game does not accept"));
     CHECK(strstr(R(SH_REASON_NAME, 0x20ac, "x", 0), "'\xe2\x82\xac' (U+20AC)"));
     CHECK(strstr(R(SH_REASON_NAME, 0x1f600, "x", 0), "'\xf0\x9f\x98\x80' (U+1F600)"));

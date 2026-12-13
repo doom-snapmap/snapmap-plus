@@ -16,6 +16,7 @@
 #include <windows.h>
 #include "hook.h"
 #include "engine_globals.h"
+#include "engine_build.h"
 #include "grid_room_editor.h"
 #include "modserve.h"
 #include "editor_undo.h"
@@ -654,6 +655,49 @@ char *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *
     return out.p;
 }
 
+static const uint8_t *ep_decal_inspector(const void *property_editor, const void *decal_vtable)
+{
+    const uint8_t *pe = (const uint8_t *)property_editor;
+    const uint8_t *const *inspectors;
+    int i, count;
+    if (!pe || !decal_vtable) return NULL;
+    inspectors = *(const uint8_t *const *const *)(pe + 8);
+    count = *(const int *)(pe + 0x10);
+    for (i = 0; inspectors && i < count; ++i) {
+        const uint8_t *instance = inspectors[i];
+        if (instance && *(const void *const *)instance == decal_vtable)
+            return instance + 8; /* idSnapPropertyInspector::Model<idSnapDecalInspector> */
+    }
+    return NULL;
+}
+
+/* Native Decal Apply reads the selection even if the picker never changed.
+ * Check the actual rows on this sheet. The fallback has no distinct index. */
+void *sh_entity_props_decal_original(void *property_editor, const void *decal_vtable,
+                                    const void *confirmed_widget)
+{
+    const uint8_t *decal = ep_decal_inspector(property_editor, decal_vtable);
+    const uint8_t *widget, *picker, *rows;
+    const char *name;
+    void *original;
+    int j, n;
+    if (!decal) return NULL;
+    widget = *(const uint8_t *const *)(decal + 0x568);
+    original = *(void *const *)(decal + 0x608);
+    if (!widget || !original || widget == confirmed_widget) return NULL;
+    picker = *(const uint8_t *const *)(widget + 0xd8);
+    if (!picker || *(const int *)(picker + 8) != 0) return NULL;
+    rows = *(const uint8_t *const *)(picker + 0x10);
+    n = *(const int *)(picker + 0x18);
+    name = *(const char *const *)((const uint8_t *)original + 8);
+    if (!rows || n <= 0 || !name || !*name) return NULL;
+    for (j = 0; j < n; ++j) {
+        const char *choice = *(const char *const *)(rows + (size_t)j * 0x30 + 0x10);
+        if (choice && !_stricmp(choice, name)) return NULL;
+    }
+    return original;
+}
+
 /* ======================================================== engine hooks */
 #ifndef SH_ENTITY_PROPS_PURE
 
@@ -692,6 +736,18 @@ typedef void    *(*ep_deshare_fn)(void *slot);
 typedef void     (*ep_read_render_model_fn)(void *ent, void *tree);
 
 static ep_populate_fn          g_orig_populate;
+static const void             *g_decal_vtable;
+static const void             *g_decal_picker, *g_confirmed_picker;
+typedef struct ep_decal_apply { void *tree, *material; } ep_decal_apply;
+static __declspec(thread) ep_decal_apply g_decal_apply;
+
+/* Only the synchronous GridApplyEntityTree for this property editor. The
+ * inspector has just written entity+0x408, even for an unrelated edit. */
+void sh_entity_props_before_tree(void *entity, void *tree)
+{
+    if (entity && tree && tree == g_decal_apply.tree && g_decal_apply.material)
+        *(void **)((uint8_t *)entity + 0x408) = g_decal_apply.material;
+}
 static ep_prop_editor_fn       g_orig_apply;
 static ep_prop_editor_fn       g_orig_revert_all;
 static ep_prop_editor_fn       g_orig_cancel;
@@ -866,6 +922,7 @@ static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
     if (!sh_read_ptr((const uint8_t *)g_common_slot, &common) || !common) return;
 
     entered = sh_process_heap_enter(&g_heap_api, &heap);
+    if (!entered) return;
     __try {
         typedef void *(*get_typeinfo_fn)(void *);
         void **vt = *(void ***)common;
@@ -891,7 +948,7 @@ static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
             }
         }
     } __finally {
-        if (entered) (void)sh_process_heap_leave(&heap);
+        (void)sh_process_heap_leave(&heap);
     }
 }
 
@@ -909,10 +966,9 @@ static void ep_write_defsub_bag(void *defsub, const sh_node_prop_bag *bag)
     patched = sh_entity_props_patch_decl(cur, bag);
     if (patched && strcmp(patched, cur) != 0) {
         entered = sh_process_heap_enter(&g_heap_api, &heap);
-        __try {
-            g_decl_rebuild(defsub, patched, 1);
-        } __finally {
-            if (entered) (void)sh_process_heap_leave(&heap);
+        if (entered) {
+            __try { g_decl_rebuild(defsub, patched, 1); }
+            __finally { (void)sh_process_heap_leave(&heap); }
         }
     }
     free(patched);
@@ -945,6 +1001,9 @@ static int ep_property_changed(void *panel, void *widget, int action)
     size_t idx;
     if (InterlockedCompareExchange(&g_faulted, 0, 0) || !widget) return 0;
     __try {
+        /* A picker confirms with 100 even when the user picks row zero. */
+        if (action == 100 && widget == g_decal_picker) g_confirmed_picker = widget;
+        else if (action == -100 && g_confirmed_picker == widget) g_confirmed_picker = NULL;
         id = *(const unsigned *)((const uint8_t *)widget + 0x40u);
         if (id < EP_ROW_ID_BASE || id - EP_ROW_ID_BASE >= EP_MAX_SESSION_ROWS) return 0;
         idx = (size_t)(id - EP_ROW_ID_BASE);
@@ -973,11 +1032,14 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
     char sedef_name[256] = "";
     size_t matches[EP_MAX_SESSION_ROWS], nmatch = 0, i;
 
+    g_decal_picker = g_confirmed_picker = NULL;
     g_orig_populate(prop_editor, panel);
     if (InterlockedCompareExchange(&g_faulted, 0, 0)) return;
     if (!prop_editor || !panel || !g_add_toggle || !g_hash) return;
 
     __try {
+        const uint8_t *decal = ep_decal_inspector(prop_editor, g_decal_vtable);
+        if (decal) g_decal_picker = *(const void *const *)(decal + 0x568);
         if (!sh_read_i32((const uint8_t *)prop_editor + EP_PE_SHEET_IDX_OFF, &sheet_idx)) return;
         if (!ep_resolve_entity(prop_editor, &map, &eid, &defsub, sedef_name, sizeof sedef_name)) return;
         if (!sedef_name[0]) return;
@@ -1075,6 +1137,7 @@ static void detour_obj_props_apply(void *prop_editor)
     char sedef_name[256] = "";
     sh_node_prop_bag saved_bag;
     int had_entity = 0, session_match = 0, any_changed = 0;
+    ep_decal_apply previous = g_decal_apply, decal = {0};
     size_t i;
 
     memset(&saved_bag, 0, sizeof saved_bag);
@@ -1082,6 +1145,8 @@ static void detour_obj_props_apply(void *prop_editor)
     /* Capture existing sh_props BEFORE GridApplyEntityTree regenerates defsub decl text. */
     if (!InterlockedCompareExchange(&g_faulted, 0, 0) && prop_editor) {
         __try {
+            decal.tree = *(void **)prop_editor;
+            decal.material = sh_entity_props_decal_original(prop_editor, g_decal_vtable, g_confirmed_picker);
             had_entity = ep_resolve_entity(prop_editor, &map, &eid, &defsub, sedef_name, sizeof sedef_name);
             if (had_entity && defsub) {
                 char *before_text = ep_read_defsub_text(defsub);
@@ -1096,7 +1161,12 @@ static void detour_obj_props_apply(void *prop_editor)
         }
     }
 
-    g_orig_apply(prop_editor);
+    g_decal_apply = decal;
+    __try {
+        g_orig_apply(prop_editor);
+    } __finally {
+        g_decal_apply = previous;
+    }
 
     if (InterlockedCompareExchange(&g_faulted, 0, 0) || !had_entity || !defsub) {
         sh_node_prop_bag_free(&saved_bag);
@@ -1224,6 +1294,10 @@ int sh_entity_props_install(const sig_result *results, size_t count, const uint8
     s_rebuild = sig_ok(results, count, "DeclSourceRebuild");
     if (!s_pop || !s_apply || !s_rev || !s_cancel || !s_toggle || !s_hash || !s_rebuild) return 0;
 
+    {
+        uint32_t rva = SH_RVA(0x235bc60u, 0x23759b0u);
+        g_decal_vtable = module_base && rva ? module_base + rva : NULL;
+    }
     g_add_toggle   = (ep_add_toggle_fn)s_toggle->addr;
     g_hash         = (ep_hash_fn)s_hash->addr;
     g_decl_rebuild = (ep_decl_rebuild_fn)s_rebuild->addr;

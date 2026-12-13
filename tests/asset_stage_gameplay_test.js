@@ -110,6 +110,34 @@ vm.runInContext(fs.readFileSync(path.join(WEBVIEW, 'assets_workbench.js'), 'utf8
 vm.runInContext(fs.readFileSync(path.join(WEBVIEW, 'asset_stage_gameplay.js'), 'utf8'), sandbox);
 const wbApi = sandbox.assetsWorkbench;
 
+// A source click, or a drag ending on a highlighted token with focus back on the body.
+{
+  const pane = {closest: s => s === 'pre.ab-decl-text' ? pane : null, getClientRects: () => [{}]};
+  const token = {nodeType: 3, parentElement: pane};
+  const selection = {rangeCount: 1, isCollapsed: false, getRangeAt: () => ({commonAncestorContainer: token}),
+    removeAllRanges() { this.chosen = null; }, addRange(r) { this.chosen = r.node; }};
+  const doc = {getSelection: () => selection, createRange: () => ({selectNodeContents(n) { this.node = n; }})};
+  function press(target, extra) {
+    selection.chosen = null;
+    const ev = Object.assign({target, key: 'a', ctrlKey: true, preventDefault() { this.prevented = true; }}, extra);
+    wbApi.selectDeclaration(ev, doc);
+    assert.strictEqual(!!ev.prevented, selection.chosen === pane);
+    return selection.chosen;
+  }
+  assert.strictEqual(press({}), pane);
+  for (const tag of ['input', 'textarea', 'select']) {
+    assert.strictEqual(press({closest: selector => selector.split(', ').includes(tag)}), null);
+  }
+  assert.strictEqual(press({isContentEditable: true}), null);
+  selection.isCollapsed = true;
+  assert.strictEqual(press({}), null);
+  assert.strictEqual(press(pane), pane);
+  assert.strictEqual(press(pane, {shiftKey: true}), null);
+  assert.strictEqual(press(pane, {ctrlKey: false}), null);
+  pane.getClientRects = () => [];
+  assert.strictEqual(press(pane), null);
+}
+
 // ---- registration ----
 const TYPES = ['snapDef', 'entityDef', 'perk', 'projectile', 'weapon', 'ammo', 'upgrade', 'damage', 'explosion',
   'statusEffect', 'throwable', 'inventory', 'lootDrop', 'encounter', 'callout', 'screenShake', 'rumble', 'table',

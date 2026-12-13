@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestEarlierTypedReferenceKeepsRawBytes(t *testing.T) {
+	var g earlierGlobalNames
+	const name = "actor/own\x97"
+	if err := g.add(earlierGlobalName{kind: "entitydef", name: name, engine: "mods/a1234567/" + name}); err != nil {
+		t.Fatal(err)
+	}
+	src := []byte(`{"entities":[{"entityDef":{"inherit":"` + name + `"}}]}`)
+	got, err := g.placedReferences(src)
+	if err != nil || !bytes.Equal(got, bytes.Replace(src, []byte(name), []byte("mods/a1234567/"+name), 1)) {
+		t.Fatalf("%q: %v", got, err)
+	}
+}
+
 func TestEarlierSavedEntityStateUsesOnlyTypedReferences(t *testing.T) {
 	var g earlierGlobalNames
 	a := earlierGlobalName{"entitydef", "actor/own", "entities/actor/own.decl", "entities/actor/own", "mods/a1234567/actor/own", "pin one"}

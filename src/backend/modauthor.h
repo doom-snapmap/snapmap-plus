@@ -28,6 +28,9 @@ int sh_ma_rule_of(const char *path, char *id, size_t cap);
  * or 0 with *cause NULL for a file beside mod.json. */
 int sh_ma_request(const char *salt, const char *path, char **request, char **cause);
 
+/* Short binary name of an authored static mesh, borrowed from its cooked request, or NULL. */
+const char *sh_ma_static_model_alias(const char *request);
+
 /* The author path of an engine request of the mod with `salt` (the inverse of sh_ma_request), malloc'd; a request
  * of DOOM's own is native/<request>. NULL only when out of memory. */
 char *sh_ma_path(const char *salt, const char *request);

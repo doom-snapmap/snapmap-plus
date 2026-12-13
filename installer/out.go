@@ -51,6 +51,7 @@ type console struct {
 	blank      bool // the last line written was empty
 	activityOn bool
 	pending    string // a section title printed only once something is written under it
+	migration  migrationTally
 }
 
 // colorFiles are the console streams whose virtual-terminal processing setupOutput enabled.

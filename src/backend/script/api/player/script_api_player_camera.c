@@ -510,6 +510,10 @@ static void apply_hands_axis(void *player, const cam_hook_ctx *ctx)
 static void *detour_calc_rv(void *player)
 {
     void *rv = ((calc_rv_fn)g_tramp_calc_rv)(player);
+    if (!sh_script_on_owner_thread()) {
+        if (player && rv) capture_render_view(player, rv);
+        return rv;
+    }
     restore_hands_axis();
     if (!rv || !player) return rv;
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
@@ -565,7 +569,7 @@ static void *detour_calc_rv(void *player)
 static void detour_present_3p(void *player)
 {
     ((present_3p_fn)g_tramp_present_3p)(player);
-    if (player && g_drawviewer_player == player && g_fn_anim_present) {
+    if (sh_script_on_owner_thread() && player && g_drawviewer_player == player && g_fn_anim_present) {
         void *body = ce_third_person_body(player);
         if (body) {
             __try { g_fn_anim_present(body); }
@@ -600,7 +604,7 @@ static int consume_anim(lua_State *L, int base, int nret, void *raw)
 
 static void detour_update_3p_anim(void *player)
 {
-    if (player && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_ANIM)) {
+    if (player && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_ANIM) && sh_script_on_owner_thread()) {
         anim_hook_ctx ctx;
         void *body = ce_third_person_body(player);
         ctx.ply_h = handle_for_ply_cam(player);

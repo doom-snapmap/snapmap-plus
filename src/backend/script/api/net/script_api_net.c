@@ -22,6 +22,7 @@
 #include "../../../entity.h"
 #include "../../../hook.h"
 #include "../../script_store.h"
+#include "../weapon/script_api_weapon.h"
 #endif
 
 /* Verify exact 48-byte DOOM 2016 idBitMsg binary layout at compile time. */
@@ -2172,11 +2173,34 @@ static int net_walk_sync(int ent, const char *salt, const uint8_t *pkt, size_t l
     return !r.err && r.pos == r.len;
 }
 
+static int net_from_host(int sender_peer);
+
+/* The two supported Windows renderers use the same little-endian 32-bit
+ * fields. No engine pointers, Lua values or struct padding go on the wire. */
+typedef char mag_wire_size[sizeof(sh_mag_message) == 36 ? 1 : -1];
+
+static int mag_frame(const uint8_t *data, size_t len)
+{
+    return len == 5 + sizeof(sh_mag_message) && data[0] == SH_NET_CUSTOM_MAGIC_0 &&
+           data[1] == SH_NET_CUSTOM_MAGIC_1 && data[2] == SH_NET_CUSTOM_VERSION &&
+           data[3] == SH_NET_SUBOP_MAGAZINE && data[4] == 0;
+}
+
 static void dispatch_rx_packet(const net_rx_pkt *pkt)
 {
     sh_net_custom_hdr hdr;
     const uint8_t *body;
     size_t body_len;
+    if (mag_frame(pkt->data, pkt->len)) {
+        sh_mag_message m;
+        memcpy(&m, pkt->data + 5, sizeof m);
+        if (sh_mag_valid(&m, net_is_client_now(), net_from_host(pkt->sender_peer))) {
+#ifndef SH_SCRIPT_PURE
+            sh_weapon_receive_magazine(pkt->sender_peer, &m);
+#endif
+        }
+        return;
+    }
     if (!sh_net_custom_parse_header(pkt->data, pkt->len, &hdr)) return;
     body = pkt->data + hdr.payload_off;
     body_len = pkt->len - hdr.payload_off;
@@ -2374,12 +2398,9 @@ static void net_sync_send_wants(void)
 
 void sh_script_net_pump(void)
 {
-    uint32_t owner_tid;
     sh_script_net_drain();
     net_sync_advance_all();
-    if (!sh_script_active() || !sh_script_started()) return;
-    owner_tid = sh_script_owner_thread();
-    if (!owner_tid || GetCurrentThreadId() != owner_tid) return;
+    if (!sh_script_on_owner_thread() || !sh_script_started()) return;
     if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
 
     {
@@ -2433,8 +2454,19 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     sh_net_custom_hdr hdr;
     net_buf_r r;
     int from_host, sender, queue = 1;
-    if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
+    if (!pkt) return 0;
     from_host = net_from_host(sender_peer);
+    /* Magazine replies must retain the physical host index for the second
+     * direction check on the owner thread. Only Lua sees the host as -1. */
+    if (mag_frame(pkt, len)) {
+        sh_mag_message m;
+        if (sender_peer < 0 || sender_peer >= SH_NET_MAX_PEERS) return 0;
+        memcpy(&m, pkt + 5, sizeof m);
+        if (!sh_mag_valid(&m, net_is_client_now(), from_host)) return 0;
+        sender = sender_peer;
+        goto enqueue;
+    }
+    if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
     /* Senders are numbered as every machine numbers them: the host -1, a client its peer index on the host. */
     sender = from_host ? -1 : sender_peer;
     r.buf = pkt;
@@ -2486,6 +2518,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
         return 0;
     }
 
+enqueue:
     if (queue) {
         AcquireSRWLockExclusive(&g_net_lock);
         if (!g_rx_queue) g_rx_queue = (net_rx_pkt *)calloc(NET_MAX_RX_QUEUE, sizeof *g_rx_queue);
@@ -2500,8 +2533,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
         ReleaseSRWLockExclusive(&g_net_lock);
     }
 
-    if (sh_script_active() && sh_script_started() &&
-        GetCurrentThreadId() == sh_script_owner_thread() &&
+    if (sh_script_on_owner_thread() && sh_script_started() &&
         t_net_dispatch_depth < NET_MAX_DISPATCH_DEP) {
         sh_script_net_pump();
     }
@@ -2573,6 +2605,20 @@ void sh_script_net_set_product_receiver(sh_net_product_fn fn) { g_product_fn = f
 
 static void net_ensure_recv_hook(void);
 static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
+
+int sh_script_net_magazine(int peer, const sh_mag_message *message)
+{
+    uint8_t pkt[5 + sizeof *message] = {
+        SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_MAGAZINE, 0
+    };
+    int client = net_is_client_now();
+    if (!message || !g_ne || !g_ne->is_multiplayer || !g_ne->is_multiplayer()) return 0;
+    if (!client && (peer < 0 || peer >= SH_NET_MAX_PEERS)) return 0;
+    if (!sh_mag_valid(message, !client, !client)) return 0;
+    net_ensure_recv_hook();
+    memcpy(pkt + 5, message, sizeof *message);
+    return net_send_custom_wire(pkt, sizeof pkt, client, client ? 0 : (uint16_t)(1u << peer));
+}
 
 int sh_script_net_send_input_mods(uint8_t mod_mask)
 {
@@ -3367,7 +3413,6 @@ static net_handle_reliable_fn  g_orig_handle_reliable;
 static int                     g_handle_reliable_hooked;
 static int                     g_handle_reliable_failed;
 static void                  **g_session_slot;
-static void                  **g_game_slot;
 static void                  **g_common_slot;
 
 static int av_only(unsigned long code)
@@ -3415,9 +3460,9 @@ static int eng_connected_remote_peers(void *lobby)
 static int eng_is_host(void)
 {
     int host = 1;
-    if (!g_game_slot || !g_fn_game_is_server) return 1;
+    if (!g_fn_game_is_server) return 1;
     __try {
-        void *game = *g_game_slot;
+        void *game = sh_entity_gamemgr();
         if (game) host = g_fn_game_is_server(game) != 0 ? 1 : 0;
     } __except (av_only(GetExceptionCode())) {
         host = 1;
@@ -3908,7 +3953,6 @@ int sh_script_net_install(const uint8_t *module_base)
     if (sh_sig_resolve_id(module_base, SH_SIG_NetPlayerPeerMask, &r) == SIG_OK) {
         g_fn_player_peer_mask = (net_player_peer_mask_fn)r.addr;
         g_session_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_SESSION_OFF);
-        g_game_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_GAME_OFF);
         ok++;
     }
     if (sh_sig_resolve_id(module_base, SH_SIG_NetGameIsServer, &r) == SIG_OK) {
@@ -3919,16 +3963,13 @@ int sh_script_net_install(const uint8_t *module_base)
     if (!g_common_slot) {
         g_common_slot = (void **)glb_resolve(module_base, "validator_manager", NULL);
     }
-    if (!g_game_slot) {
-        g_game_slot = (void **)glb_resolve(module_base, "game_manager_slot", NULL);
-    }
 
     sh_script_net_set_engine(&k_net_engine);
     sh_script_net_register();
     sh_script_net_peer_register();
     /* A mod's saved data (store.mod, store.map, store.player) installs with the session's services. */
     (void)sh_script_store_install();
-    if (ok >= 3 && g_session_slot && g_game_slot && g_common_slot) {
+    if (ok >= 3 && g_session_slot && sh_entity_game_bound() && g_common_slot) {
         backend_log(custom_ok >= 2
             ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 recv)"
             : "SCRIPTS: host co-op reliable presentation transport (0x18, 0x7D-0x85) resolved");

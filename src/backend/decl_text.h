@@ -9,6 +9,10 @@
  * own decl parser remains the semantic authority. */
 int sh_decl_text_well_formed(const unsigned char *text, size_t length);
 
+/* Caller-owned effective edit block from a complete declaration chain, leaf first.
+ * Accepts native prepared edit text and source declarations in the same chain. */
+char *sh_decl_text_effective_edit(const char *const *layers, const size_t *lengths, size_t count, size_t *length);
+
 /* A placed entity's own decl text from its `prepared` text and its inherit's `inherited` text (may be
  * empty): leaves equal to the inherit's and blocks left empty are dropped, the first statement is kept.
  * Writes tab-indented `key = value;` lines; returns 0 with `out` empty for malformed text or a full `out`. */

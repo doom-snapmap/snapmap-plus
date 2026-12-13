@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,8 +23,7 @@ type vanillaOwners struct {
 	ids          map[string]bool
 	protected    map[string]bool
 	protectedIDs map[string]bool
-	stock        map[string]map[string]bool
-	doom         string
+	pins         *earlierPins
 }
 
 func (o *vanillaOwners) addID(id string) {
@@ -177,40 +176,15 @@ func (o *vanillaOwners) implicated(value string) bool {
 	return false
 }
 
-// SnapMap has its own typed retail catalog. A campaign-only asset can have exactly the same logical name.
-func (o *vanillaOwners) ensureStock() error {
-	if o.stock != nil {
-		return nil
+func (o *vanillaOwners) stockKinds(name string) ([]string, error) {
+	if o.pins == nil {
+		o.pins = &earlierPins{}
 	}
-	doom := o.doom
-	if doom == "" {
-		var err error
-		doom, err = resolveDoom("")
-		if err != nil {
-			return vanillaStockError{fmt.Errorf("need the installed SnapMap resource catalog: %w", err)}
-		}
-	}
-	index := map[string]map[string]bool{}
-	err := visitEarlierResourceFile(filepath.Join(doom, "base", "snap_gameresources.pindex"), func(k, n, provider []byte, row earlierResourceSlice) error {
-		if row.size == 0 || row.stored == 0 {
-			return nil
-		}
-		low := strings.ToLower(string(n))
-		// All explicitly requested names and any recorded namespace may have a retail provider.
-		if !o.implicated(low) {
-			return nil
-		}
-		if index[low] == nil {
-			index[low] = map[string]bool{}
-		}
-		index[low][strings.ToLower(string(k))] = true
-		return nil
-	})
+	index, err := o.pins.doomOwnNames()
 	if err != nil {
-		return vanillaStockError{fmt.Errorf("cannot check the SnapMap resource catalog: %w", err)}
+		return nil, vanillaStockError{fmt.Errorf("cannot check DOOM's resource catalogs: %w", err)}
 	}
-	o.stock = index
-	return nil
+	return index[strings.ToLower(name)], nil
 }
 
 func (o *vanillaOwners) unavailable(kind, name string) (bool, error) {
@@ -220,17 +194,20 @@ func (o *vanillaOwners) unavailable(kind, name string) (bool, error) {
 	if isModNamespacePath(name) {
 		return true, nil
 	}
-	if err := o.ensureStock(); err != nil {
+	kinds, err := o.stockKinds(name)
+	if err != nil {
 		return false, err
 	}
-	kinds := o.stock[strings.ToLower(name)]
 	switch kind {
 	case "model":
-		return !kinds["model"] && !kinds["md6def"], nil
-	case "inventory":
-		return !kinds["weapon"] && !kinds["throwable"] && !kinds["ammo"] && !kinds["inventoryitem"] && !kinds["propitem"] && !kinds["inventory"], nil
+		return !slices.Contains(kinds, "model") && !slices.Contains(kinds, "md6def"), nil
 	}
-	return !kinds[strings.ToLower(kind)], nil
+	for _, concrete := range earlierDeclFamilies[kind] {
+		if slices.Contains(kinds, concrete) {
+			return false, nil
+		}
+	}
+	return !slices.Contains(kinds, strings.ToLower(kind)), nil
 }
 
 func (o *vanillaOwners) edit(raw []byte, container string) ([]byte, error) {
@@ -311,7 +288,7 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		strings.EqualFold(baseKey, "subWeb") || strings.EqualFold(container, "animWebs"):
 		kind = "animweb"
 	case strings.EqualFold(baseKey, "inventoryItemDecl") || strings.EqualFold(baseKey, "inventoryDecl") ||
-		strings.EqualFold(baseKey, "useableComponentDecl") || strings.EqualFold(baseKey, "weaponDecl") ||
+		strings.EqualFold(baseKey, "weaponDecl") ||
 		strings.EqualFold(baseKey, "ammoDecl") || strings.EqualFold(baseKey, "throwableDecl") ||
 		strings.EqualFold(container, "weapons"):
 		kind = "inventory"
@@ -365,13 +342,14 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		if isModNamespacePath(name) {
 			return nil, nil
 		}
-		if err := o.ensureStock(); err != nil {
+		kinds, err := o.stockKinds(name)
+		if err != nil {
 			return nil, err
 		}
-		if len(o.stock[strings.ToLower(name)]) == 1 {
+		if len(kinds) == 1 {
 			return raw, nil
 		}
-		// Not uniquely provided by stock SnapMap; strip this implicated override so the entity falls back to its default.
+		// An untyped override needs one unambiguous provider type.
 		return nil, nil
 	}
 	missing, err := o.unavailable(kind, name)

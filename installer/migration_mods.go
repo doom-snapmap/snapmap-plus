@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,22 +15,43 @@ import (
 )
 
 func walkLibrary(root string, fn fs.WalkDirFunc) error {
-	return filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
-		if path == root && errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
+	return visitLibrary(root, fn, func(path string, linked bool, err error) error {
+		if !linked {
 			if path == root {
 				return err
 			}
 			ui.Warn("Skipped unreadable path %s: %v.", path, err)
-			if e != nil && e.IsDir() {
-				return filepath.SkipDir
-			}
+		}
+		return nil
+	})
+}
+
+// Keep a broken entry or library from discarding work staged for its siblings.
+func (p *migrationPlan) walkPlayerLibrary(root, kind string, fn fs.WalkDirFunc) error {
+	return visitLibrary(root, fn, func(path string, linked bool, err error) error {
+		if linked {
+			p.unchangedItem(kind, filepath.Base(path), path, "Linked path left in place")
+		} else {
+			p.skipKind(kind, filepath.Base(path), path, err)
+		}
+		return nil
+	})
+}
+
+func visitLibrary(root string, fn fs.WalkDirFunc, issue func(string, bool, error) error) error {
+	return filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		if path == root && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if !plainPath(path) {
-			if e.IsDir() {
+		linked := err == nil && !plainPath(path)
+		if err == nil && !linked && path == root && !e.IsDir() {
+			err = fmt.Errorf("expected a library folder at %s", path)
+		}
+		if err != nil || linked {
+			if err := issue(path, linked, err); err != nil {
+				return err
+			}
+			if e != nil && e.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
@@ -152,6 +174,8 @@ func (p *migrationPlan) convertMod(src, dst string, pruned prunedStock) error {
 	if _, err = p.translateLocalAuthor(src, target, dst, bundle, consumed, recovered); err != nil {
 		return err
 	}
+	// A generated build belongs to the old descriptor and file layout.
+	consumed[filepath.Join(src, ".build", "manifest.json")] = true
 	if err = earlierExtraFiles(src, target, consumed); err != nil {
 		return err
 	}
@@ -213,18 +237,89 @@ func (p *migrationPlan) splitAuthor(dir string) error {
 	return p.putBytes(path, out, "Mods", true)
 }
 
-func (p *migrationPlan) authored(dir string) error {
+// Some earlier installers kept an owned material's bytes under .unused because its
+// path omitted decls/. Its old namespace must identify this editable mod.
+func (p *migrationPlan) recoverUnusedMaterials(dir, salt string) (bool, error) {
+	if !modSalt.MatchString(salt) {
+		return false, nil
+	}
+	unused := filepath.Join(dir, earlierUnusedFolder)
+	root := filepath.Join(unused, "generated", "material", "mods")
+	changed := false
+	err := walkLibrary(root, func(path string, entry fs.DirEntry, _ error) error {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		id, _, nested := strings.Cut(filepath.ToSlash(rel), "/")
+		if !earlierID.MatchString(id) || earlierSalt(id) != salt {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !nested || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".decl") {
+			return nil
+		}
+		author, err := earlierAuthorPath(id, "generated/material/mods/"+filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// No original provider inventory survives in this folder. Keep references to
+		// its namespace exact rather than guessing a provider for an untyped name.
+		names := earlierModNames{id: strings.ToLower(id), salt: salt}
+		text := names.authorText(replaceEarlierNamespace(string(raw), id, salt))
+		next, err := upgradeEarlierMaterial([]byte(text))
+		if err != nil {
+			ui.Warn("Kept earlier material %s: %v.", path, err)
+			return nil
+		}
+		target := filepath.Join(dir, filepath.FromSlash(author))
+		current, err := p.effectiveBytes(target)
+		if err == nil {
+			if !bytes.Equal(current, next) {
+				ui.Warn("Kept existing material %s and differing earlier copy %s.", target, path)
+			}
+			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err = p.putBytes(target, next, "Mods", false); err != nil {
+			return err
+		}
+		// Bind removal to the exact source bytes translated above. The journal
+		// checks them again before backup and application.
+		if err = p.record(path, fmt.Sprintf("%x", sha256.Sum256(raw)), "", "", "Mods"); err != nil {
+			return err
+		}
+		for parent := filepath.Dir(path); under(unused, parent); parent = filepath.Dir(parent) {
+			p.empty(parent)
+		}
+		p.empty(unused)
+		changed = true
+		return nil
+	})
+	return changed, err
+}
+
+func (p *migrationPlan) authored(dir string, doc map[string]any) error {
 	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
-	if err := editorTiles(dir, func(path string, data []byte) error {
+	invalidated, err := p.cleanAuthorDescriptor(dir, doc)
+	if err != nil {
+		return err
+	}
+	salt, _ := descriptorFields(doc)
+	if err := editorTiles(dir, salt, func(path string, data []byte) error {
 		return p.putBytes(path, data, "Mods", samePath(path, importedTiles))
 	}, func(path string) error {
 		p.empty(filepath.Dir(path))
 		return p.remove(path, "Mods")
 	}); err != nil {
-		return err
-	}
-	invalidated, err := p.cleanAuthorDescriptor(dir)
-	if err != nil {
 		return err
 	}
 	materialRoot := filepath.Join(dir, "materials")
@@ -254,6 +349,18 @@ func (p *migrationPlan) authored(dir string) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	if salt != "" {
+		recovered, err := p.recoverUnusedMaterials(dir, salt)
+		if err != nil {
+			return err
+		}
+		if recovered && !invalidated {
+			if err := p.invalidateBuild(dir); err != nil {
+				return err
+			}
+			invalidated = true
+		}
 	}
 	if !invalidated && needsRule17Rebuild(dir) {
 		if err := p.invalidateBuild(dir); err != nil {
@@ -291,79 +398,20 @@ func (p *migrationPlan) removeSidecarBuild(dir string) error {
 	return p.remove(side, "Mods")
 }
 
-func (p *migrationPlan) cleanAuthorDescriptor(dir string) (bool, error) {
+func (p *migrationPlan) cleanAuthorDescriptor(dir string, doc map[string]any) (bool, error) {
+	if !earlierAuthorSettings(doc) {
+		return false, nil
+	}
 	path := filepath.Join(dir, "mod.json")
-	if !plainPath(path) {
-		return false, fmt.Errorf("linked author manifest %s", path)
-	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
+	_, salt, err := authorModIdentity(doc)
 	if err != nil {
-		return false, err
-	}
-	var doc map[string]any
-	r := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
-	r.UseNumber()
-	if err = r.Decode(&doc); err != nil || doc == nil {
-		return false, nil
-	}
-	dirty := false
-	for _, k := range earlierRetiredModKeys {
-		if _, ok := doc[k]; ok {
-			dirty = true
-			break
+		// No id or namespace survived. Give this mod a new identity once,
+		// even when another folder has the same name.
+		for salt == "" || salt == "zzstock0" { // SH_SALT_STOCK belongs to DOOM.
+			salt = earlierSalt(rand.Text())
 		}
 	}
-	if !dirty {
-		if hud, ok := doc["hud"].(map[string]any); ok {
-			if _, has := hud["schema"]; has {
-				dirty = true
-			}
-		}
-	}
-	if !dirty {
-		if _, has := doc["clip_events"]; has {
-			dirty = true
-		}
-	}
-	if !dirty {
-		return false, nil
-	}
-	id, _ := doc["id"].(string)
-	var salt string
-	var campaignCVars any
-	if block, ok := doc["snapmap-plus"].(map[string]any); ok {
-		if s, ok := block["salt"].(string); ok && modSalt.MatchString(s) {
-			salt = s
-		}
-		campaignCVars = block["campaign_cvars"]
-	}
-	if salt == "" && earlierID.MatchString(id) {
-		salt = earlierSalt(id)
-	}
-	for _, k := range earlierRetiredModKeys {
-		delete(doc, k)
-	}
-	if hud, ok := doc["hud"].(map[string]any); ok {
-		delete(hud, "schema")
-	}
-	if events, ok := doc["clip_events"]; ok {
-		if _, conflict := doc["animation_events"]; conflict {
-			ui.Warn("Mod %s defines both clip_events and animation_events; keeping animation_events and dropping clip_events.", dir)
-		} else {
-			doc["animation_events"] = events
-		}
-		delete(doc, "clip_events")
-	}
-	if salt != "" {
-		identity := map[string]any{"format": 2, "salt": salt}
-		if campaignCVars != nil {
-			identity["campaign_cvars"] = campaignCVars
-		}
-		doc["snapmap-plus"] = identity
-	}
+	setAuthorIdentity(dir, doc, salt)
 	if err = p.removeSidecarBuild(dir); err != nil {
 		return false, err
 	}
@@ -469,7 +517,7 @@ func hasEarlierPackageSubdir(dir string) bool {
 }
 
 func (p *migrationPlan) modLibrary(root, destination string, overrides bool) error {
-	return walkLibrary(root, func(dir string, e fs.DirEntry, _ error) error {
+	return p.walkPlayerLibrary(root, "Mod", func(dir string, e fs.DirEntry, _ error) error {
 		if !e.IsDir() || dir == root {
 			return nil
 		}
@@ -479,7 +527,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		}
 		doc, descriptor, err := earlierDescriptor(dir)
 		if err != nil {
-			if !hasEarlierPackageSubdir(dir) {
+			if descriptor == "package.json" && !hasEarlierPackageSubdir(dir) {
 				return filepath.SkipDir
 			}
 			if p.Export == "" {
@@ -491,12 +539,15 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		if doc == nil {
 			return nil
 		}
+		if descriptor == "mod.json" && newerAuthorDescriptor(doc) {
+			return filepath.SkipDir
+		}
 		p.progress.detail(e.Name())
 		_, hasID := doc["id"].(string)
 		_, build := doc["snapmap-plus"].(map[string]any)
 		assets := earlierDirExists(filepath.Join(dir, "assets"))
 		pruned := prunedAuthorPaths(doc)
-		previous := (assets || len(pruned.paths) != 0) && (hasID || build)
+		previous := (assets || len(pruned.paths) != 0) && (hasID || build || earlierAuthorSettings(doc))
 		if descriptor == "package.json" {
 			previous = hasEarlierPackageSubdir(dir)
 		}
@@ -509,7 +560,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			}
 			target = filepath.Join(destination, rel)
 			if overrides && !samePath(dir, target) && earlierPathExists(target) && p.Export == "" {
-				p.skipItem(e.Name(), dir, fmt.Errorf("already present in %s", target))
+				p.Skipped = append(p.Skipped, migrationSkip{Name: e.Name(), Path: dir, Reason: "Already present in " + target, Kept: true})
 				return filepath.SkipDir
 			}
 			if err = p.convertMod(dir, target, pruned); err != nil {
@@ -525,7 +576,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 				return fmt.Errorf("%s: %w", dir, err)
 			}
 		} else if descriptor == "mod.json" && !overrides && samePath(root, destination) {
-			if err = p.authored(dir); err != nil {
+			if err = p.authored(dir, doc); err != nil {
 				p.rollbackTo(start, startEmpty)
 				if p.Export == "" {
 					p.skipItem(e.Name(), dir, err)
@@ -538,6 +589,16 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			p.editorAuthors = append(p.editorAuthors, target)
 		}
 		p.noteModChanges(target, start)
+		if len(p.Changes) == start {
+			reason := "No migration needed."
+			if p.held[dir] {
+				reason = "An earlier map still needs this version."
+			} else if !samePath(dir, target) || !samePath(root, destination) {
+				reason = "Left in its original library."
+			}
+			name, _ := doc["name"].(string)
+			p.unchangedItem("Mod", name, dir, reason)
+		}
 		return filepath.SkipDir
 	})
 }

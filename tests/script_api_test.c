@@ -1086,10 +1086,16 @@ static void test_shared_pose(void)
     pose_tick=56;
     frame(16);
     CHECK(snapshot_calls==4 && pose_sets==6);
+    pose_tick=-1;  /* The animator temporarily has no published sample. */
+    frame(16);
+    CHECK(snapshot_calls==5 && pose_sets==6 && pose_clears==0);
+    pose_tick=72;
+    frame(16);
+    CHECK(snapshot_calls==6 && pose_sets==8);
     pose_tick=35;
     frame(16);
     frame(16);
-    CHECK(snapshot_calls==5 && pose_sets==6 && pose_clears==2);
+    CHECK(snapshot_calls==7 && pose_sets==8 && pose_clears==2);
     pose_room=4;
     run("api = 1\nlocal p=pose_program(nil,{'body','jaw'},{1,2},{{1,2},{1,2}})\n"
         "on.spawn('ai/brute',function(self) print('both',self:bind_pose(p,{spawn('props/crate',{0,0,0})})) end)\n");
@@ -1301,6 +1307,9 @@ static void test_spatial_queries(void)
 static void test_client_pose_on_replicated_mod_entity(void)
 {
     sh_script_engine test_engine = k_engine;
+    test_engine.synchronous_joint_event_room = f_pose_room;
+    pose_room = 128;
+    pose_clears = 0;
     test_engine.joint_snapshot = f_joint_snapshot;
     test_engine.pose_bind = f_pose_bind;
     test_engine.pose_publish = f_pose_publish;
@@ -1332,6 +1341,7 @@ static void test_client_pose_on_replicated_mod_entity(void)
     CHECK(has(g_log, "cli_bound\ttrue"));
     CHECK(has(g_log, "cli_unbound"));
     CHECK(native_binds == 1 && native_publishes >= 2 && native_unbinds == 1);
+    CHECK(pose_clears == 0); /* Native role teardown owns no script joint events. */
 
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);

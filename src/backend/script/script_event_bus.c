@@ -852,7 +852,6 @@ static int run_listeners(void *self, uint32_t evnum, const void *def, const void
                          unsigned passes)
 {
     const sh_script_engine *eng;
-    uint32_t owner_tid;
     int subject_checked = 0;
     match matched_stack[64];
     match *matched = matched_stack;
@@ -861,9 +860,10 @@ static int run_listeners(void *self, uint32_t evnum, const void *def, const void
     int i, suppress = 0;
     evbus_decoded *decoded;
 
-    if (evnum >= SH_EVBUS_MAX_EVENTS || !g_ev_heads_init) return 1;
-    owner_tid = sh_script_owner_thread();
-    if (!owner_tid || GetCurrentThreadId() != owner_tid) return 1;
+    if (evnum >= SH_EVBUS_MAX_EVENTS) return 1;
+    if (!sh_script_on_owner_thread() || !g_ev_heads_init) return 1;
+
+    /* Re-entrancy guard: bound depth and break same-(self, evnum) cycles. */
     if (t_depth >= SH_EVBUS_MAX_DEPTH) return 1;
     for (i = 0; i < t_depth; i++)
         if (t_stack[i].self == self && t_stack[i].evnum == evnum) return 1;

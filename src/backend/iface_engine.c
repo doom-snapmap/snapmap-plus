@@ -983,15 +983,14 @@ static void ie_read_defsub_inherit(const void *defsub, char *out, size_t cap)
 static void ie_strip_against_inherit_name(const char *inh_name, char *buf, size_t cap)
 {
     size_t len;
-    size_t pcap = 4u * 1024u * 1024u;
+    size_t plen = 0;
     char *parent, *own;
     if (!inh_name || !inh_name[0] || !buf || !buf[0]) return;
     len = strlen(buf);
     if (cap < len + 1u) cap = len + 1u;
-    parent = (char *)malloc(pcap);
+    parent = sh_typeinfo_inherit_text(inh_name, &plen);
     own = (char *)malloc(cap);
     if (parent && own) {
-        size_t plen = sh_typeinfo_inherit_text(inh_name, parent, pcap);
         size_t olen = 0;
         if (plen > 0 &&
             sh_decl_text_own_state((const unsigned char *)buf, len,
@@ -1027,8 +1026,8 @@ static char *slot_get_declsource(sh_iface *self, int id)
     int len = 0;
     void *data = NULL;
     if (!sh_read_i32((const uint8_t *)defsub + DEFSUB_SRC_LEN_OFF, &len) ||
-        !sh_read_ptr((const uint8_t *)defsub + DEFSUB_SRC_PTR_OFF, &data) || data == NULL || len <= 0)
-        return sh_iface_text("");
+        !sh_read_ptr((const uint8_t *)defsub + DEFSUB_SRC_PTR_OFF, &data) || len < 0) return NULL;
+    if (!len) return sh_iface_text("");
     return ie_owned_bytes(data, (size_t)len);
 }
 
@@ -1065,6 +1064,14 @@ int sh_iface_class_inherit_ok(int id, const char *newClass, const char *newInher
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     if (!cls || !inh) return 1;                       /* can't determine the resulting pair -> fail-open */
+    if (!sh_modserve_inherit_available(inh, 0)) {
+        char msg[400];
+        _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                    "The mod definition %s is unavailable. Refresh the mod or choose another Inherit.", inh);
+        backend_log(msg);
+        slot_toast(NULL, "Entity edit", msg);
+        return 0;
+    }
     char ybuf[256];
     const char *Y = ybuf;
     if (!sh_iface_pair_derives(cls, inh, ybuf, sizeof ybuf)) {     /* Known incompatible pair. */
@@ -1139,10 +1146,20 @@ static int es_write_pair(void *ctx, int id, const char *cls, const char *inh)
 
 /* A Campaign or Multiplayer definition the map names for the first time is registered here, before the
  * rebuild parses the body under it and before anything draws the entity. */
-static void es_activate(void *ctx, int id)
+static int es_activate(void *ctx, int id, const char *cls, const char *inh)
 {
-    (void)ctx; (void)id;
+    (void)ctx;
     (void)sh_modscope_refresh("entity edit");
+    if (!inh || _strnicmp(inh, "mods/", 5)) return 1;
+    if (!sh_modserve_inherit_available(inh, 1)) {
+        char msg[400];
+        _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                    "The map could not activate %s. Check its mod in the Mods tab.", inh);
+        backend_log(msg);
+        slot_toast(NULL, "Entity edit", msg);
+        return 0;
+    }
+    return sh_iface_class_inherit_ok(id, cls, inh);
 }
 
 static const void *es_row_for(void *ctx, int id, const char *cls, const char *inh)
@@ -1158,12 +1175,10 @@ static void es_no_row(void *ctx, int id, const char *inh)
     char msg[400];
     (void)ctx;
     _snprintf_s(msg, sizeof msg, _TRUNCATE,
-                "IFACE: inherit change REFUSED -- id=%d: no editor row serves '%s' and none could be made; "
-                "the previous class and inherit were put back.", id, inh);
+                "IFACE: inherit change refused for id=%d: no editor row serves '%s' and none could be made.", id, inh);
     backend_log(msg);
     _snprintf_s(msg, sizeof msg, _TRUNCATE,
-                "Inherit %s cannot be placed in a map: the editor has no entry for it and could not make one. "
-                "Nothing was changed.", inh);
+                "Inherit %s cannot be placed in a map because the editor could not make an entry for it.", inh);
     slot_toast(NULL, "Entity edit", msg);
 }
 
@@ -1177,25 +1192,19 @@ static char *es_current_text(void *ctx, int id)
  * dropped (sh_decl_text_rebase decides what a move away from old_inh keeps). NULL keeps `text` as given. */
 static char *es_own_text(void *ctx, int id, const char *text, const char *old_inh, const char *new_inh)
 {
-    const size_t pcap = 4u * 1024u * 1024u;
     size_t len = strlen(text), cap = len * 2u + 64u, plen = 0, nlen = 0, olen = 0;
     char *prev = NULL, *next = NULL, *own = NULL;
     (void)ctx; (void)id;
     if (!len) return NULL;
     own = (char *)HeapAlloc(GetProcessHeap(), 0, cap);
-    next = (char *)malloc(pcap);
-    if (old_inh && old_inh[0]) prev = (char *)malloc(pcap);
-    if (own && next) {
-        if (new_inh && new_inh[0]) nlen = sh_typeinfo_inherit_text(new_inh, next, pcap);
-        if (prev) plen = sh_typeinfo_inherit_text(old_inh, prev, pcap);
+    if (own) {
+        next = sh_typeinfo_inherit_text(new_inh, &nlen);
+        prev = sh_typeinfo_inherit_text(old_inh, &plen);
         if (!sh_decl_text_rebase((const unsigned char *)text, len, (const unsigned char *)prev, plen,
                                  (const unsigned char *)next, nlen, own, cap, &olen)) {
             HeapFree(GetProcessHeap(), 0, own);
             own = NULL;
         }
-    } else if (own) {
-        HeapFree(GetProcessHeap(), 0, own);
-        own = NULL;
     }
     free(prev);
     free(next);
@@ -1212,22 +1221,28 @@ static int es_rebuild(void *ctx, int id, const char *own)
 {
     sh_process_heap_scope scope;
     void *defsub;
-    int heap_pushed, ok = 0;
+    int result = SH_EDIT_PAIR_PARTIAL;
     (void)ctx;
-    if (!g_decl_rebuild || !(defsub = deshare_defsub_for_id(id))) return 0;
+    if (!g_decl_rebuild || !(defsub = deshare_defsub_for_id(id))) return SH_EDIT_PAIR_REFUSED;
+    if (!sh_process_heap_enter(&g_mods_heap, &scope)) {
+        backend_log("IFACE: could not enter the process heap; entity definition rebuild refused");
+        return SH_EDIT_PAIR_REFUSED;
+    }
     sh_apply_engine_note_edit();
-    heap_pushed = sh_process_heap_enter(&g_mods_heap, &scope);
     __try {
         __try {
             g_decl_rebuild(defsub, own, 1);
-            ok = 1;
-        } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
+            result = SH_EDIT_PAIR_APPLIED;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("IFACE: the engine faulted while rebuilding the entity definition");
+        }
     } __finally {
-        if (heap_pushed && !sh_process_heap_leave(&scope))
+        if (!sh_process_heap_leave(&scope)) {
             backend_log("IFACE: process heap scope could not be restored");
+            result = SH_EDIT_PAIR_PARTIAL;
+        }
     }
-    if (!ok) backend_log("IFACE: the engine faulted rebuilding an entity's definition; its text is unchanged");
-    return ok;
+    return result;
 }
 
 static void es_bind_row(void *ctx, int id, const void *row)
@@ -1456,8 +1471,7 @@ static int slot_enum_valid_classes(sh_iface *self, const char *inherit, char **o
     return sh_ti_pack_finish(&pack, names, out, out_count);
 }
 
-/* Collect loaded entityDef names (including installed mods) and all indexed SnapMap + Campaign/MP
- * SH_ASSET_ENTITYDEF archive names, sort/deduplicate, and pack into caller storage. */
+/* Combine the game's names with the private entityDefs available in the current serving index. */
 static int ec_cstr_ptr_cmp(const void *a, const void *b)
 {
     const char *sa = *(const char * const *)a, *sb = *(const char * const *)b;
@@ -1467,53 +1481,43 @@ static int ec_cstr_ptr_cmp(const void *a, const void *b)
 static int slot_enum_inherits(sh_iface *self, char **out, int *out_count)
 {
     sh_ti_pack pack = { NULL, 0, 0, 0 };
-    const char **live = NULL, **all = NULL;
-    char *cat = NULL;
+    const char **all;
+    char *catalogs[3];
     size_t total = 0, cap = 0;
-    int k, cnt = 0;
+    int cnt = 0;
     (void)self;
     if (out_count) *out_count = 0;
     if (out) *out = NULL;
     if (!out) return 0;
 
-    k = sh_typeinfo_collect_inherits(&live);
-    if (k < 0) k = 0;
-    cat = sh_imgpreview_list(SH_ASSET_ENTITYDEF);
-    if (k > 0 || (cat && cat[0])) {
-        size_t lines = 0;
-        char *p;
-        for (p = cat; p && *p; ++p) if (*p == '\n') ++lines;
-        cap = (size_t)k + lines + 2u;
-        all = (const char **)malloc(cap * sizeof *all);
-        if (all) {
-            int i;
-            for (i = 0; i < k; ++i) all[total++] = live[i];
-            p = cat;
-            while (p && *p) {
-                char *nl = strchr(p, '\n');
-                if (nl) *nl = '\0';
-                if (nl && nl > p && nl[-1] == '\r') nl[-1] = '\0';
-                if (*p && total < cap) all[total++] = p;
-                if (!nl) break;
-                p = nl + 1;
-            }
+    catalogs[0] = sh_typeinfo_loaded_inherits();
+    catalogs[1] = sh_imgpreview_list(SH_ASSET_ENTITYDEF);
+    catalogs[2] = sh_modserve_mod_inherits();
+    for (int j = 0; j < 3; ++j) {
+        if (catalogs[j]) ++cap;
+        for (char *p = catalogs[j]; p && *p; ++p) if (*p == '\n') ++cap;
+    }
+    all = cap ? (const char **)malloc(cap * sizeof *all) : NULL;
+    for (int j = 0; all && j < 3; ++j) {
+        for (char *p = catalogs[j]; p && *p;) {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            if (nl && nl > p && nl[-1] == '\r') nl[-1] = '\0';
+            if (*p && (j == 2 || _strnicmp(p, "mods/", 5))) all[total++] = p;
+            if (!nl) break;
+            p = nl + 1;
         }
     }
-    if (!all || total == 0) {
-        free((void *)all);
-        free((void *)live);
-        sh_iface_text_free(cat);
-        return 0;
-    }
-    qsort((void *)all, total, sizeof(const char *), ec_cstr_ptr_cmp);
+    if (total > 1) qsort((void *)all, total, sizeof(const char *), ec_cstr_ptr_cmp);
     for (size_t i = 0; i < total; i++) {
         if (i > 0 && _stricmp(all[i], all[i - 1]) == 0) continue;
         if (!vcm_pack(&pack, all[i])) break;
         cnt++;
     }
     free((void *)all);
-    free((void *)live);
-    sh_iface_text_free(cat);
+    free(catalogs[0]);
+    sh_iface_text_free(catalogs[1]);
+    free(catalogs[2]);
     return sh_ti_pack_finish(&pack, cnt, out, out_count);
 }
 

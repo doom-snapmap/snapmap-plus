@@ -52,6 +52,7 @@ typedef enum sh_sig_id {
     SH_SIG_AiRigSite,
     SH_SIG_AiRigSolve,
     SH_SIG_AiShowWound,
+    SH_SIG_AiSpawn,
     SH_SIG_AiThreatRow,
     SH_SIG_AiUpdateRelations,
     SH_SIG_AiWeaponInSlot,
@@ -115,6 +116,7 @@ typedef enum sh_sig_id {
     SH_SIG_CancelMapChange,
     SH_SIG_ClearDialogWrapper,
     SH_SIG_ClearSelection,
+    SH_SIG_CloudSaveChanged,
     SH_SIG_CloudSaveMetaReadCall,
     SH_SIG_CloudSaveSlotReadCall,
     SH_SIG_CmdSystemLea,
@@ -197,11 +199,15 @@ typedef enum sh_sig_id {
     SH_SIG_FindTypeInfoByName,
     SH_SIG_FontGetGlyphInfo,
     SH_SIG_Frame,
+    SH_SIG_FxSetAnimatorModel,
     SH_SIG_GameMgrLea,
     SH_SIG_GameModeBuildChallengeTable,
     SH_SIG_GetDeclsOfType,
     SH_SIG_GetProfileUsername,
     SH_SIG_GiveItemDoAction,
+    SH_SIG_GoreFindNode,
+    SH_SIG_GoreSpawnBloodPool,
+    SH_SIG_GoreSubGraphIndex,
     SH_SIG_GridAddActionHelp,
     SH_SIG_GridAddVec3,
     SH_SIG_GridApplyEntityTree,
@@ -394,6 +400,7 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerReleaseControl,
     SH_SIG_PlayerResetControl,
     SH_SIG_PlayerSelectWeapon,
+    SH_SIG_PlayerSelectWeaponByDeclExplicit,
     SH_SIG_PlayerSetControl,
     SH_SIG_PlayerShouldShowCursor,
     SH_SIG_PlayerUpdate3PAnim,
@@ -499,6 +506,7 @@ typedef enum sh_sig_id {
     SH_SIG_SettingsPanelClearCall,
     SH_SIG_SettingsRepopulate,
     SH_SIG_SnapAIScoreLookup,
+    SH_SIG_SnapBrowserActionError,
     SH_SIG_SnapEditorOnActivate,
     SH_SIG_SnapEncounterChooseActor,
     SH_SIG_SnapEncounterSpawnMembers,
@@ -615,6 +623,8 @@ typedef enum sh_sig_id {
     SH_SIG_VtSetSource,
     SH_SIG_VtViewFeedback,
     SH_SIG_VtViewPageTable,
+    SH_SIG_WaveblastSelectActor,
+    SH_SIG_WaveblastShutdown,
     SH_SIG_WeaponGetAmmoItem,
     SH_SIG_WeaponGetAmmoPerReload,
     SH_SIG_WeaponGetClipSize,
@@ -633,6 +643,7 @@ typedef enum sh_sig_id {
 
 /* The byte count each hook overwrites, for a signature with one fixed detour window (its "detours" entry). */
 #define SH_SIG_STEAL_AddCommand 15
+#define SH_SIG_STEAL_AiSpawn 19
 #define SH_SIG_STEAL_AmmoItemGetMaxCount 14
 #define SH_SIG_STEAL_AnimAddSyncLeaf 15
 #define SH_SIG_STEAL_AnimReanchor 15
@@ -640,6 +651,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_BrowserCopyToMyMaps 16
 #define SH_SIG_STEAL_CacheMapForLobby 20
 #define SH_SIG_STEAL_CancelMapChange 15
+#define SH_SIG_STEAL_CloudSaveChanged 16
 #define SH_SIG_STEAL_CompanionCallSpawn 14
 #define SH_SIG_STEAL_CompileAnimGraph 15
 #define SH_SIG_STEAL_ConnectOutputCreator 15
@@ -654,6 +666,10 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_EventDispatchBase 14
 #define SH_SIG_STEAL_EventLink 15
 #define SH_SIG_STEAL_FinalizePose 18
+#define SH_SIG_STEAL_FxSetAnimatorModel 17
+#define SH_SIG_STEAL_GoreFindNode 15
+#define SH_SIG_STEAL_GoreSpawnBloodPool 19
+#define SH_SIG_STEAL_GoreSubGraphIndex 14
 #define SH_SIG_STEAL_GridAddVec3 18
 #define SH_SIG_STEAL_GridApplyEntityTree 18
 #define SH_SIG_STEAL_GridBlueprintHelp 15
@@ -701,6 +717,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_ParticleWriteVerts 19
 #define SH_SIG_STEAL_PlayerApplyWeaponCustomization 15
 #define SH_SIG_STEAL_PlayerHudUpdateHudInfo 14
+#define SH_SIG_STEAL_PlayerSelectWeaponByDeclExplicit 15
 #define SH_SIG_STEAL_PlayerWeaponSpread 17
 #define SH_SIG_STEAL_PrefabGrabFrame 19
 #define SH_SIG_STEAL_PublishAfterSave 15
@@ -744,6 +761,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_SettingsCategoryCycle 15
 #define SH_SIG_STEAL_SettingsCategorySelect 16
 #define SH_SIG_STEAL_SnapAIScoreLookup 15
+#define SH_SIG_STEAL_SnapBrowserActionError 16
 #define SH_SIG_STEAL_SnapEditorOnActivate 19
 #define SH_SIG_STEAL_SnapEncounterChooseActor 21
 #define SH_SIG_STEAL_SnapEncounterSpawnMembers 19
@@ -771,6 +789,8 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VtFrameCall 15
 #define SH_SIG_STEAL_VtFrameFeedback 21
 #define SH_SIG_STEAL_VtMaterialBind 17
+#define SH_SIG_STEAL_WaveblastSelectActor 14
+#define SH_SIG_STEAL_WaveblastShutdown 16
 #define SH_SIG_STEAL_WeaponSelectQuickFlip 14
 #define SH_SIG_STEAL_WeaponTracerManagerAdd 15
 #define SH_SIG_STEAL_WireConnectCreator1 15

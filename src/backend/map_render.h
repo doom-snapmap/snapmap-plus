@@ -14,7 +14,7 @@
 #define SH_RENDER_SETTINGS_TITLE "Map Rendering"
 /* "Unlock View Distance", one on/off map setting. Off is fully native and the map carries no render setting;
  * on sets the far clip to SH_RENDER_MAX_DISTANCE (r_zfar's maximum) in the editor and in Play. The far clip is
- * all it changes: every environment's fog, colour and lighting parms keep the values the engine blended. */
+ * extended in Blueprint too. The Object camera clears the stock Default room's distance fog when unlocked. */
 typedef struct sh_map_render { int unlocked; } sh_map_render;
 void sh_map_render_default(sh_map_render *settings);
 void sh_map_render_from_toggle(int on, sh_map_render *settings);

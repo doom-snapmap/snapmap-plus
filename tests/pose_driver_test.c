@@ -53,24 +53,26 @@ int main(void)
     CHECK(leaves[1].frames == 241 && fabsf(leaves[1].frame - 40.25f) < 1e-5f);
 
     /* Exact index match. */
-    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 0, 241) - (45.75f / 241.0f)) < 1e-6f);
-    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 1, 241) - (40.25f / 241.0f)) < 1e-6f);
+    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 0, 241, 0) - (45.75f / 241.0f)) < 1e-6f);
+    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 1, 241, 0) - (40.25f / 241.0f)) < 1e-6f);
 
     /* Weight-culled sibling leaf falls back to owner's matching sync-group leaf. */
-    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 2, 241) - (45.75f / 241.0f)) < 1e-6f);
+    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 2, 241, 1) - (45.75f / 241.0f)) < 1e-6f);
+    CHECK(sh_pose_driver_match_phase(leaves, n, 2, 241, 0) < 0.0f);
 
     /* Mismatched frame count returns -1. */
-    CHECK(sh_pose_driver_match_phase(leaves, n, 0, 120) < 0.0f);
+    CHECK(sh_pose_driver_match_phase(leaves, n, 0, 120, 1) < 0.0f);
 
     /* Second leaf with different frame count matches by scan. */
     make_leaf(cmds + 1 * 0x68, clip_b, 60, 0.0f);
     n = sh_pose_driver_extract_leaves(cmds, 4, leaves, 8);
     CHECK(n == 2);
-    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 0, 120) - 0.5f) < 1e-6f);
+    CHECK(fabsf(sh_pose_driver_match_phase(leaves, n, 0, 120, 1) - 0.5f) < 1e-6f);
+    CHECK(sh_pose_driver_match_phase(leaves, n, 0, 120, 0) < 0.0f);
 
     /* Wrap-around past clip frame count stays in [0, 1). */
     leaves[0].frame = 241.0f + 12.05f;
-    CHECK(fabsf(sh_pose_driver_match_phase(leaves, 1, 0, 241) - (12.05f / 241.0f)) < 1e-5f);
+    CHECK(fabsf(sh_pose_driver_match_phase(leaves, 1, 0, 241, 0) - (12.05f / 241.0f)) < 1e-5f);
 
     printf("%s\n", g_fail ? "FAILED" : "OK");
     return g_fail;

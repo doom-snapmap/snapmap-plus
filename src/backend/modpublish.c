@@ -198,6 +198,7 @@ static int mp_units_add(char (**units)[MODNET_HASH_HEX + 1], size_t *n, size_t *
  * `sequence` is the save it was armed for; `served` says the read got it. */
 static struct {
     int armed, served;
+    const void *edit;
     unsigned long sequence;
     ULONGLONG at;
     sh_modmanifest_list rows;
@@ -281,6 +282,19 @@ void sh_modpublish_cloud_sum_note(const char *local_id, unsigned sum)
     g_cloud_sum.sum = sum;
     if (g_cloud_sum.set) strcpy_s(g_cloud_sum.local, sizeof g_cloud_sum.local, local_id);
     ReleaseSRWLockExclusive(&g_upload_lock);
+}
+
+/* TryCloudSave compares the author's local model before it ever reads the pinned
+ * text. Equality there says nothing about this publish's units. Only the edit
+ * whose FINISH save armed this copy needs the native upload path. */
+int sh_modpublish_cloud_changed(const void *edit, int native_changed)
+{
+    int changed;
+    if (native_changed || !edit) return native_changed;
+    AcquireSRWLockShared(&g_upload_lock);
+    changed = g_upload.armed && g_upload.edit == edit;
+    ReleaseSRWLockShared(&g_upload_lock);
+    return changed;
 }
 
 static int mp_cloud_required(const char *id)
@@ -419,14 +433,16 @@ char *sh_modpublish_with_notice(const char *description)
     const char *d = description ? description : "";
     size_t n = sizeof SH_MODPUBLISH_NOTICE_LINE - 1;
     size_t keep = strlen(d);
-    if (!strncmp(d, SH_MODPUBLISH_NOTICE_LINE, n) && (d[n] == 0 || d[n] == '\n' || d[n] == '\r')) return NULL;
-    if (keep > SH_MODPUBLISH_NOTICE_ROOM) {
-        keep = SH_MODPUBLISH_NOTICE_ROOM;
+    int present = !strncmp(d, SH_MODPUBLISH_NOTICE_LINE, n) && (d[n] == 0 || d[n] == '\n' || d[n] == '\r');
+    size_t room = present ? SH_MODPUBLISH_DESCRIPTION_MAX : SH_MODPUBLISH_NOTICE_ROOM;
+    if (present && keep <= room) return NULL;
+    if (keep > room) {
+        keep = room;
         /* never cut inside a UTF-8 sequence: back up over its continuation bytes to its lead */
         while (keep && ((unsigned char)d[keep] & 0xC0) == 0x80) keep--;
         while (keep && (d[keep - 1] == ' ' || d[keep - 1] == '\n' || d[keep - 1] == '\r')) keep--;
     }
-    return sh_textf("%s%.*s", SH_MODPUBLISH_NOTICE, (int)keep, d);
+    return sh_textf("%s%.*s", present ? "" : SH_MODPUBLISH_NOTICE, (int)keep, d);
 }
 
 int sh_modpublish_save_tag(const char *local_id, void *model)
@@ -490,7 +506,7 @@ typedef struct mp_job {
     char *why;                                 /* the failure, for the log (malloc'd) */
     size_t nunbuilt;                           /* rows with unavailable selections */
     int made_key;                              /* the key was made by this job (the first publish) */
-    char *after;                               /* prepare: the absent or removed sentence, said after the publish */
+    char *incomplete;                          /* why this selection cannot be published */
     unsigned long long done_bytes, total_bytes;   /* upload progress, written by the worker */
     char (*salts)[SH_MODMANIFEST_SALT_CAP];    /* claim: the namespaces its units serve (the Mods tab's record) */
     size_t nsalts;
@@ -517,7 +533,7 @@ static void mp_job_free(mp_job *job)
     free(job->ref);
     free(job->units);
     free(job->why);
-    free(job->after);
+    free(job->incomplete);
     free(job->removed);
     free(job->salts);
     free(job->items);
@@ -548,16 +564,14 @@ static void mp_progress(void *context, unsigned long long done, unsigned long lo
     if (job) InterlockedExchange64((volatile LONG64 *)&job->done_bytes, (LONG64)done);
 }
 
-/* The objects of the plan players will not get, named as the load notices name them: absent units first (the author's to
- * fix), then the objects of a local row no folder here serves (the publish proceeds; players see stand-ins). Removed
- * units are named last ("which was removed from the mod store"). */
-static char *mp_missing_sentence(const mp_job *job, int planned)
+/* Name the missing selections before publication, while the author can fix them. */
+static char *mp_missing_sentence(const mp_job *job)
 {
     sh_cache_absent *a;
     char **names;
     size_t n = 0, i, r, k;
-    size_t units = planned ? job->plan.n : 0;   /* the plan's units only when the store answered */
-    int removed_only = !(planned && job->plan.absent) && !job->nunbuilt;
+    size_t units = job->plan.n;
+    int removed_only = !job->plan.absent && !job->nunbuilt;
     char *subject, *out = NULL;
     size_t cap = units + 1;
     for (r = 0; r < job->rows.count; r++)
@@ -596,10 +610,10 @@ static char *mp_missing_sentence(const mp_job *job, int planned)
     }
     subject = n ? sh_cache_objects_subject(a, n) : NULL;
     if (subject) {
-        if (removed_only) out = sh_textf("Players will see this map without %s, which %s removed from the mod store.", subject,
-                                         n > 1 ? "were" : "was");
-        else out = sh_textf("Players will see this map without %s: %s content is not on this computer or in the mod store.",
-                            subject, n > 1 ? "their" : "its");
+        if (removed_only) out = sh_textf("The map was not published because %s %s removed from the mod store. "
+                                         "Remove that content and publish again.", subject, n > 1 ? "were" : "was");
+        else out = sh_textf("The map was not published because content is missing for %s. "
+                            "Restore the mod or remove the missing content and publish again.", subject);
     }
     free(subject);
     for (i = 0; i < n; i++) free(names[i]);
@@ -626,7 +640,7 @@ static int mp_prepare(mp_job *job, const modnet_io *io)
             free(r.why);
             if (state < 0) { free(units); return MODNET_E_NOMEM; }
         }
-        if (row->unavailable) job->nunbuilt++;
+        if (row->unavailable || row->missing_count || !row->pinned || !row->unit_count) job->nunbuilt++;
         for (k = 0; row->pinned && k < row->unit_count; k++)
             if (!mp_units_add(&units, &n, &cap, row->units[k])) { free(units); return MODNET_E_NOMEM; }
     }
@@ -641,10 +655,8 @@ static int mp_prepare(mp_job *job, const modnet_io *io)
         free((void *)list);
     }
     free(units);
-    /* The notice for the rows on no computer, whatever the store answered (an unreachable store goes on, queued, and
-     * still says it); the plan's absent and removed units only when it answered. */
-    if ((code == MODNET_OK && (job->plan.absent || job->plan.removed)) || job->nunbuilt)
-        job->after = mp_missing_sentence(job, code == MODNET_OK);
+    if (code == MODNET_OK && (job->plan.absent || job->plan.removed || job->nunbuilt))
+        job->incomplete = mp_missing_sentence(job);
     return code;
 }
 
@@ -1021,9 +1033,6 @@ static void mp_flight_abandon(const char *why)
     if (g_flight.prov[0]) mp_abandon_prov(g_flight.prov, why);
     mp_flight_clear();
 }
-/* The units the last prepared publish found neither here nor in the store, or removed from it: left out of its claim.
- * Set at the resume, cleared when a publish begins. */
-static struct { char (*v)[MODNET_HASH_HEX + 1]; size_t n; } g_left_out;
 static int g_editor_ticking;            /* inside sh_modpublish_editor_tick */
 static sh_modpublish_published_fn g_published_fn;   /* sh_modpublish_set_published_listener */
 void sh_modpublish_set_published_listener(sh_modpublish_published_fn fn) { g_published_fn = fn; }
@@ -1114,16 +1123,6 @@ static void mp_resume(void)
     }
     after = h->after;
     h->after = NULL;
-    {
-        /* what no claim of this publish can name: the plan's absent and removed units */
-        size_t i;
-        free(g_left_out.v);
-        memset(&g_left_out, 0, sizeof g_left_out);
-        if (h->plan.n && (g_left_out.v = calloc(h->plan.n, sizeof *g_left_out.v)) != NULL)
-            for (i = 0; i < h->plan.n; i++)
-                if (h->plan.state[i] == MODCLAIM_ABSENT || h->plan.state[i] == MODCLAIM_REMOVED)
-                    strcpy_s(g_left_out.v[g_left_out.n++], MODNET_HASH_HEX + 1, h->plan.units[i]);
-    }
     sh_modmanifest_list_free(&g_pin.rows);
     g_pin.rows = h->prepared;
     memset(&h->prepared, 0, sizeof h->prepared);
@@ -1230,8 +1229,6 @@ static int mp_hold_begin(void *editor, unsigned char overwrite)
     sh_modmanifest_list_free(&g_pin.rows);
     memset(&g_pin, 0, sizeof g_pin);
     mp_upload_clear();
-    free(g_left_out.v);
-    memset(&g_left_out, 0, sizeof g_left_out);
     memset(&rows, 0, sizeof rows);
     n = mp_rows_now(&rows);
     if (n <= 0) {
@@ -1295,7 +1292,11 @@ int sh_modpublish_pin_save(sh_modmanifest_list *rows, const char *json, size_t l
         prepared = &g_pin.rows.rows[p];
         sh_modmanifest_row view = *prepared;
         ok = prepared->pinned && !strcmp(saved->salt, prepared->salt);
-        if (ok && saved->pinned) ok = !strcmp(saved->build, prepared->build);
+        if (ok && saved->pinned) {
+            ok = !strcmp(saved->build, prepared->build) && saved->unit_count == prepared->unit_count;
+            for (size_t j = 0; ok && j < saved->unit_count; j++)
+                ok = !strcmp(saved->roots[j], prepared->roots[j]) && !strcmp(saved->units[j], prepared->units[j]);
+        }
         if (ok && !saved->pinned) {
             ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map &&
                  saved->rule_count == prepared->rule_count;
@@ -1349,9 +1350,12 @@ int sh_modpublish_after_save(void *editor)
     g_ctx.at = GetTickCount64();
     if (g_pin.required) {
         g_pin.required = 0;
-        AcquireSRWLockShared(&g_upload_lock);
-        int ready = g_upload.armed && g_save.valid && g_upload.sequence == g_save.sequence && !g_save.local && g_upload.local[0];
-        ReleaseSRWLockShared(&g_upload_lock);
+        int ready;
+        AcquireSRWLockExclusive(&g_upload_lock);
+        ready = token && g_upload.armed && g_save.valid && g_upload.sequence == g_save.sequence &&
+                !g_save.local && g_upload.local[0];
+        if (ready) g_upload.edit = (const void *)(uintptr_t)token;
+        ReleaseSRWLockExclusive(&g_upload_lock);
         if (!ready || g_ctx.at - g_save.at > MP_SAVE_FRESH_MS) {
             mp_upload_clear();
             if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
@@ -1406,54 +1410,39 @@ int sh_modpublish_after_save(void *editor)
         mp_flight_abandon("the map's mod list refers to local folders");
         return 0;
     }
+    /* The save and the provisional claim must name the same set in both
+     * directions. A shortened Save As must not quietly drop protected units. */
+    if (held) {
+        int exact = g_save.nunits == g_flight.n;
+        for (size_t i = 0; exact && i < g_save.nunits; ++i) {
+            size_t k = 0;
+            while (k < g_flight.n && strcmp(g_flight.units[k], g_save.units[i])) ++k;
+            exact = k < g_flight.n;
+        }
+        if (!exact) {
+            mp_upload_clear();
+            if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
+            mp_editor_notice(editor, "The map was not published because its prepared mod list changed or could not be saved. Save and publish again.");
+            mp_ctx_clear();
+            mp_flight_abandon("the save and the protected units differ");
+            return 0;
+        }
+    }
     if (!g_save.nunits) {
         g_ctx.kind = g_save.count ? CTX_KEEP : CTX_NO_ROWS;
         return 1;
     }
     g_ctx.kind = CTX_ROWS;
-    if ((g_ctx.units = calloc(g_save.nunits, sizeof *g_ctx.units)) != NULL) {
-        /* The claim names only what the store holds or this publish sent: a unit neither on this computer nor in the
-         * store, or one moderation removed, is left out, since no claim of it can succeed. */
-        size_t i, k, out = 0, left = 0;
-        for (i = 0; i < g_save.nunits; i++) {
-            int skip = 0;
-            for (k = 0; k < g_left_out.n && !skip; k++) skip = !strcmp(g_left_out.v[k], g_save.units[i]);
-            if (skip) { left++; continue; }
-            memcpy(g_ctx.units[out++], g_save.units[i], sizeof *g_ctx.units);
-        }
-        g_ctx.nunits = out;
-        if (left)
-            mp_logf("MODS: publish: %zu unit(s) left out of the claim: neither on this computer nor in the mod store, or "
-                    "removed from it", left);
-        if (!out) {
-            /* The map still names mods: an emptied claim is no release; the item keeps what it claims. */
-            free(g_ctx.units);
-            g_ctx.units = NULL;
-            g_ctx.nunits = 0;
-            g_ctx.kind = CTX_KEEP;
-            mp_log("MODS: publish: no unit of the map's mods can be claimed; the published item keeps its claim");
-            return 1;
-        }
+    if (!(g_ctx.units = calloc(g_save.nunits, sizeof *g_ctx.units))) {
+        mp_upload_clear();
+        if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
+        mp_editor_notice(editor, "The map was not published because Snapmap+ ran out of memory. Restart DOOM and publish again.");
+        mp_ctx_clear();
+        mp_flight_abandon("no memory for the saved units");
+        return 0;
     }
-    if (held && g_ctx.units) {
-        /* Claim First: every unit the item will claim was protected before the engine took the publish; one that
-         * was not stops it before the map service is contacted. */
-        size_t i, k, bad = 0;
-        for (i = 0; i < g_ctx.nunits; i++) {
-            int found = 0;
-            for (k = 0; k < g_flight.n && !found; k++) found = !strcmp(g_flight.units[k], g_ctx.units[i]);
-            if (!found) bad++;
-        }
-        if (bad) {
-            mp_logf("MODS: publish refused: %zu unit(s) of the save were not protected before the publish", bad);
-            mp_upload_clear();
-            if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
-            mp_editor_notice(editor, "The map was not published because its prepared mod list changed or could not be saved. Save and publish again.");
-            mp_ctx_clear();
-            mp_flight_abandon("the save names units the publish did not protect");
-            return 0;
-        }
-    }
+    memcpy(g_ctx.units, g_save.units, g_save.nunits * sizeof *g_ctx.units);
+    g_ctx.nunits = g_save.nunits;
     if (g_save.nsalts && (g_ctx.salts = calloc(g_save.nsalts, sizeof *g_ctx.salts)) != NULL) {
         memcpy(g_ctx.salts, g_save.salts, g_save.nsalts * sizeof *g_ctx.salts);
         g_ctx.nsalts = g_save.nsalts;
@@ -2368,17 +2357,14 @@ static void mp_after_add(mp_hold *h, const char *line)
     if ((joined = sh_textf("%s %s", h->after, line)) != NULL) { free(h->after); h->after = joined; }
 }
 
-/* Claim First: the units the store holds now (the plan's, less those on no computer or removed) are claimed under a
- * new provisional ref, on the worker; the publish goes on only once the store has acknowledged it (mp_protected). */
+/* Claim First protects every pinned hash before handing the publish to the engine. */
 static void mp_protect(void)
 {
     mp_hold *h = &g_hold;
     char prov[MODCLAIM_PROVISIONAL_CAP];
     mp_job *job;
-    size_t i, n = 0;
-    for (i = 0; i < h->plan.n; i++)
-        if (h->plan.state[i] != MODCLAIM_ABSENT && h->plan.state[i] != MODCLAIM_REMOVED) n++;
-    if (!n) { mp_resume(); return; }   /* nothing the store holds: nothing to protect or claim */
+    size_t i, n = h->plan.n;
+    if (!n) { mp_resume(); return; }
     if (!modclaim_provisional_ref(prov)) {
         mp_refuse("The map was not published: Snapmap+ could not protect its mod content. Publish it again.",
                   "no random provisional ref");
@@ -2390,9 +2376,8 @@ static void mp_protect(void)
                   "no memory for the protect job");
         return;
     }
-    for (i = 0; i < h->plan.n; i++)
-        if (h->plan.state[i] != MODCLAIM_ABSENT && h->plan.state[i] != MODCLAIM_REMOVED)
-            strcpy_s(job->units[job->nunits++], MODNET_HASH_HEX + 1, h->plan.units[i]);
+    for (i = 0; i < n; i++)
+        strcpy_s(job->units[job->nunits++], MODNET_HASH_HEX + 1, h->plan.units[i]);
     if (!g_ops.editor_ids || !g_ops.editor_ids(g_ops.context, h->editor, job->cloud, sizeof job->cloud, job->local,
                                                sizeof job->local))
         job->cloud[0] = job->local[0] = 0;
@@ -2410,7 +2395,6 @@ static void mp_protected(void)
 {
     mp_hold *h = &g_hold;
     mp_job *job = h->job;
-    size_t i, k;
     h->job = NULL;
     h->started = 0;
     h->waited = 0;
@@ -2422,11 +2406,13 @@ static void mp_protected(void)
         free(line);
         return;
     }
-    /* units moderation removed meanwhile are left out of the claim, as the plan's removed units are */
-    for (i = 0; i < job->nremoved; i++)
-        for (k = 0; k < h->plan.n; k++)
-            if (!strcmp(h->plan.units[k], job->removed[i])) h->plan.state[k] = MODCLAIM_REMOVED;
     strcpy_s(h->prov, sizeof h->prov, job->ref);
+    if (job->nremoved || job->nunits != h->plan.n) {
+        mp_job_free(job);
+        mp_refuse("The map was not published because the mod store could not protect all its content. "
+                  "Check the mods and publish again.", "incomplete provisional claim");
+        return;
+    }
     h->prot = job->units;
     h->nprot = job->nunits;
     job->units = NULL;
@@ -2457,6 +2443,13 @@ static void mp_prepared(void)
         }
         return;
     }
+    if (job->nunbuilt || job->plan.absent || job->plan.removed) {
+        mp_refuse(job->incomplete ? job->incomplete :
+                  "The map was not published because some mod content is missing. Check the mods and publish again.",
+                  "the map has missing or removed mod content");
+        mp_job_free(job);
+        return;
+    }
     h->made_key = job->made_key;
     if (h->made_key) {
         /* The first publish made the key: offer its backup once, where the Snapmap+ window shows it. */
@@ -2468,7 +2461,6 @@ static void mp_prepared(void)
     }
     h->plan = job->plan;
     memset(&job->plan, 0, sizeof job->plan);
-    if (job->after) { mp_after_add(h, job->after); }
     mp_logf("MODS: publish: %zu unit(s): %zu held by the store, %zu to upload (%llu bytes), %zu absent, %zu removed",
             h->plan.n, h->plan.n - h->plan.missing - h->plan.absent - h->plan.removed, h->plan.missing,
             h->plan.missing_bytes, h->plan.absent, h->plan.removed);
@@ -2804,11 +2796,11 @@ typedef void (*eng_gdm_show_fn)(void *, const void *);
 #define ENG_PUBLISHED_STRIDE 0x588     /* idPublishedMapModel in the search answer; id idStr at +0 */
 
 enum { ENG_AFTER_SAVE, ENG_FEED_POST, ENG_UNPUBLISHED, ENG_MAPINFO_COPY, ENG_BROWSER_COPY, ENG_DELETED,
-       ENG_PUBLISH_START, ENG_WRITE_LOCAL, ENG_HOOKS };
+       ENG_PUBLISH_START, ENG_WRITE_LOCAL, ENG_CLOUD_CHANGED, ENG_HOOKS };
 static const char *const ENG_HOOK_NAMES[ENG_HOOKS] = {
     "PublishAfterSave", "PublishFeedPost", "MapInfoUnpublishDone", "MapInfoCopyToMyMaps", "BrowserCopyToMyMaps",
-    "MapInfoDeleteDone", "PublishStart", "WriteLocalSavedMapText" };
-static const size_t ENG_STEAL[ENG_HOOKS] = { 15, 15, 14, 19, 16, 14, 15, 20 };
+    "MapInfoDeleteDone", "PublishStart", "WriteLocalSavedMapText", "CloudSaveChanged" };
+static const size_t ENG_STEAL[ENG_HOOKS] = { 15, 15, 14, 19, 16, 14, 15, 20, 16 };
 
 static struct {
     const uint8_t *site[ENG_HOOKS];
@@ -3609,6 +3601,13 @@ static void mp_sweep_if_live(void)
     if (eng_live()) sh_cache_sweep_async();
 }
 
+static unsigned char eng_cloud_changed_detour(void *edit, const void *cloud)
+{
+    typedef unsigned char (*changed_fn)(void *, const void *);
+    unsigned char changed = ((changed_fn)g_eng.original[ENG_CLOUD_CHANGED])(edit, cloud);
+    return eng_live() ? (unsigned char)sh_modpublish_cloud_changed(edit, changed) : changed;
+}
+
 static void eng_after_save_detour(void *editor)
 {
     int pass = 1;
@@ -3950,7 +3949,8 @@ int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t
     void *detours[ENG_HOOKS] = { (void *)eng_after_save_detour, (void *)eng_feed_post_detour,
                                  (void *)eng_unpublished_detour, (void *)eng_mapinfo_copy_detour,
                                  (void *)eng_browser_copy_detour, (void *)eng_deleted_detour,
-                                 (void *)eng_publish_start_detour, (void *)eng_write_local_detour };
+                                 (void *)eng_publish_start_detour, (void *)eng_write_local_detour,
+                                 (void *)eng_cloud_changed_detour };
     if (InterlockedCompareExchange(&g_eng.ready, 0, 0)) return 1;
     if (!results || !module_base || !eng_bind(results, count, module_base)) {
         backend_log("MODS: publish hooks are not installed on this build; maps publish natively and their mod "

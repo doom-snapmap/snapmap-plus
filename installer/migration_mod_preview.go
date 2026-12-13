@@ -48,6 +48,7 @@ func (p *migrationPlan) noteModChanges(dir string, start int) {
 		name = modFolderLabel(filepath.Base(folder))
 	}
 	p.modFolders[strings.ToLower(folder)] = migrationMod{folder: folder, name: name}
+	p.markItem(p.describeItem("Mod", name, dir), start)
 }
 
 func modPreviewLabel(s string) string {

@@ -23,6 +23,9 @@
 #include "prefab_host.h"
 #include "theme_bootstrap.h"
 #include "webview_profile.h"
+#ifdef SH_DIAG
+#include <fstream>
+#endif
 #include "../../common/profile_dir.h"
 
 using namespace Microsoft::WRL;
@@ -56,6 +59,7 @@ UiCommandQueue   g_cmd_queue;
 /* ---- Core lifecycle & polling state (private to this translation unit) ------------------------- */
 
 static ICoreWebView2Controller              *g_controller = nullptr;
+static BOOL g_devtools_enabled = FALSE;
 static ComPtr<ICoreWebView2Environment>      g_webview_environment;
 static ComPtr<ICoreWebView2Environment12>    g_webview_environment12;
 static ComPtr<ICoreWebView2_17>              g_webview17;
@@ -1220,6 +1224,7 @@ static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *co
         ICoreWebView2Settings *settings = nullptr;
         if (SUCCEEDED(g_webview->get_Settings(&settings)) && settings) {
             settings->put_AreDefaultContextMenusEnabled(FALSE);
+            settings->put_AreDevToolsEnabled(g_devtools_enabled);
             settings->Release();
         }
     }
@@ -1258,20 +1263,8 @@ static int ui_devtools_port(const wchar_t *local)
 {
     if (!local || !*local) return 0;
     std::wstring path = std::wstring(local) + L"\\devtools-port";
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    char buf[16] = {}; DWORD got = 0;
-    BOOL ok = ReadFile(h, buf, (DWORD)(sizeof buf - 1), &got, nullptr);
-    CloseHandle(h);
-    if (!ok) return 0;
-    long port = 0; int digits = 0;
-    for (DWORD i = 0; i < got; i++) {
-        char c = buf[i];
-        if (c >= '0' && c <= '9') { port = port * 10 + (c - '0'); digits++; if (digits > 5) return 0; }
-        else if (c == ' ' || c == '\r' || c == '\n' || c == '\t') { if (digits) break; }
-        else return 0;
-    }
-    return (digits && port >= 1024 && port <= 65535) ? (int)port : 0;
+    std::ifstream file(path.c_str(), std::ios::binary);
+    return sh_webview_profile::diagnostic_port(file);
 }
 #endif
 
@@ -1288,6 +1281,7 @@ static void ui_start_webview()
         L"--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
 #ifdef SH_DIAG
     int devtools_port = ui_devtools_port(local.c_str());
+    g_devtools_enabled = devtools_port != 0;
     if (devtools_port) {
         wchar_t port_arg[64];
         _snwprintf_s(port_arg, _countof(port_arg), _TRUNCATE, L" --remote-debugging-port=%d", devtools_port);

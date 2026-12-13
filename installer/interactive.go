@@ -2,7 +2,7 @@ package main
 
 import (
 	"bufio"
-	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -101,22 +101,22 @@ func hasPendingOrPre10Content(doom, data string) bool {
 	if plainPath(pending) && earlierPathExists(pending) && !emptyMigrationJournal(pending) {
 		return true
 	}
-	keepOverrides := false
-	if cfgPath := filepath.Join(data, "config.json"); plainPath(cfgPath) && isRegular(cfgPath) {
-		if raw, err := os.ReadFile(cfgPath); err == nil && len(raw) <= maxConfigBytes {
-			if next, keepLoose, err := migratePlayerConfig(raw, true); err == nil {
-				if !bytes.Equal(raw, next) {
-					return true
-				}
-				keepOverrides = keepLoose
-			}
-		}
+	p := &migrationPlan{Doom: doom, data: data}
+	cfg := p.configUpdate(true)
+	if cfg.next != nil {
+		return true
 	}
+	keepOverrides := cfg.keepLoose
 	errFound := errors.New("found")
-	homes := (&migrationPlan{data: data}).legacyHomes()
+	homes := p.legacyHomes()
 	for _, home := range homes {
-		if !keepOverrides && (dirHasEntries(filepath.Join(home, "overrides")) || dirHasEntries(filepath.Join(home, "strings"))) {
-			return true
+		if !keepOverrides {
+			if dirHasEntries(filepath.Join(home, "overrides")) {
+				return true
+			}
+			if catalogs, _ := looseStringCatalogs(filepath.Join(home, "strings"), true); len(catalogs) > 0 {
+				return true
+			}
 		}
 		modsDir := filepath.Join(home, "mods")
 		for _, sub := range []string{".content", ".served", ".builds"} {
@@ -138,13 +138,15 @@ func hasPendingOrPre10Content(doom, data string) bool {
 				}
 				modJSON := filepath.Join(dir, "mod.json")
 				if isRegular(modJSON) {
-					if earlierPathExists(filepath.Join(dir, "assets")) {
-						return errFound
+					doc, _, err := earlierDescriptor(dir)
+					if err != nil || newerAuthorDescriptor(doc) {
+						return filepath.SkipDir
 					}
-					if raw, err := os.ReadFile(modJSON); err == nil {
-						if _, block, _ := inlineModBuild(raw); block != nil {
-							return errFound
-						}
+					block, _ := doc["snapmap-plus"].(map[string]any)
+					salt, _ := block["salt"].(string)
+					inline := block["format"] == json.Number("2") && modSalt.MatchString(salt) && block["rules"] != nil
+					if earlierPathExists(filepath.Join(dir, "assets")) || samePath(home, data) && (inline || earlierAuthorSettings(doc)) {
+						return errFound
 					}
 					return filepath.SkipDir
 				}
@@ -154,8 +156,26 @@ func hasPendingOrPre10Content(doom, data string) bool {
 				return true
 			}
 		}
+		if !samePath(home, data) {
+			err := walkLibrary(filepath.Join(home, "prefabs"), func(file string, e fs.DirEntry, _ error) error {
+				if e.IsDir() || !strings.EqualFold(filepath.Ext(file), ".json") || strings.HasSuffix(strings.ToLower(file), ".meta.json") {
+					return nil
+				}
+				rel, err := filepath.Rel(home, file)
+				if err == nil && !earlierPathExists(filepath.Join(data, rel)) {
+					if raw, err := os.ReadFile(file); err == nil && isSnapMapDocument(raw, "Prefabs") {
+						return errFound
+					}
+				}
+				return nil
+			})
+			if errors.Is(err, errFound) {
+				return true
+			}
+		}
 		if rawmap := filepath.Join(home, "rawmap.json"); plainPath(rawmap) && isRegular(rawmap) {
-			if raw, err := os.ReadFile(rawmap); err == nil && documentEvidence(raw, nil) {
+			if raw, err := os.ReadFile(rawmap); err == nil && (documentEvidence(raw, nil) ||
+				!samePath(home, data) && !earlierPathExists(filepath.Join(data, "rawmap.json")) && isSnapMapDocument(raw, "Maps")) {
 				return true
 			}
 		}
@@ -215,13 +235,12 @@ func commandLoop(enterCmd string, installerChecked bool) {
 			checked = installerChecked
 			installerChecked = false
 		}
-		if err := runCommand(cmd, fields[1:], checked); err != nil {
-			if errors.Is(err, errUnknownCommand) {
-				ui.Warn("Unknown command %q -- type help for the list, or quit to close.", cmd)
-				continue
-			}
-			ui.Fail("%v", err)
+		err := runCommand(cmd, fields[1:], checked)
+		if errors.Is(err, errUnknownCommand) {
+			ui.Warn("Unknown command %q -- type help for the list, or quit to close.", cmd)
+			continue
 		}
+		ui.finishCommand(err)
 	}
 }
 

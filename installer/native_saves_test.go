@@ -270,7 +270,8 @@ func TestModdedNativeSaveWritesAndBackfillsLocalSlotRedirect(t *testing.T) {
 		t.Fatalf("repeat scan: %v", err)
 	}
 	pins2.close()
-	if p2.ready() || p2.alreadyUpdatedSaves != 1 {
-		t.Fatalf("repeat run: ready=%v alreadyUpdatedSaves=%d", p2.ready(), p2.alreadyUpdatedSaves)
+	notes := p2.itemNotices()
+	if p2.ready() || len(notes) != 1 || notes[0].Status != "SKIPPED" || notes[0].Reason != "An updated copy already exists." {
+		t.Fatalf("repeat run: ready=%v notices=%+v", p2.ready(), notes)
 	}
 }

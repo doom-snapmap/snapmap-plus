@@ -414,7 +414,7 @@ static void extract_action_text(void *action, const char *cls, char *out, size_t
 static void detour_run_action(void *action, void *ret_arg, void *activator)
 {
     run_action_fn orig = (run_action_fn)g_tramp_run_action;
-    if (sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION)) {
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION) && sh_script_on_owner_thread()) {
         const sh_script_engine *e = sh_script_api_engine();
         uint32_t asid = (e && e->spawn_id && action) ? e->spawn_id(action) : SH_SCRIPT_SPAWN_ID_NONE;
         uint32_t vsid = (e && e->spawn_id && activator) ? e->spawn_id(activator) : SH_SCRIPT_SPAWN_ID_NONE;

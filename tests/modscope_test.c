@@ -60,6 +60,7 @@ static char g_bundle_salt[32];
 static int g_editor;
 static int g_busy;
 static int g_lobby = SH_MODSCOPE_LOBBY_NONE;
+static int g_same_revision;
 static int g_apply_count;
 static char g_last_apply[64];
 
@@ -82,6 +83,7 @@ static int fake_scope_apply(const char *phase)
     return 1;
 }
 static int fake_lobby_state(void) { return g_lobby; }
+static int fake_lobby_replay(void) { return g_same_revision; }
 
 static int setup_fixture_mod(void)
 {
@@ -142,6 +144,7 @@ static void bind_engine(int with_lobby)
     e.map_info = fake_map_info;
     e.scope_apply = fake_scope_apply;
     e.lobby_state = with_lobby ? fake_lobby_state : NULL;
+    e.lobby_replay = with_lobby ? fake_lobby_replay : NULL;
     sh_modscope_bind(&e);
     sh_modserve_scope_enable(1);
 }
@@ -151,6 +154,7 @@ static void reset_state(int with_lobby)
     g_editor = 0;
     g_busy = 0;
     g_lobby = SH_MODSCOPE_LOBBY_NONE;
+    g_same_revision = 0;
     g_apply_count = 0;
     g_last_apply[0] = 0;
     log_clear();
@@ -160,6 +164,30 @@ static void reset_state(int with_lobby)
     g_apply_count = 0;
     g_last_apply[0] = 0;
     log_clear();
+}
+
+static void aborted_and_direct_editor_return(void)
+{
+    for (int direct = 0; direct <= 1; direct++) {
+        sh_modmanifest_list cur = {0};
+        reset_state(1);
+        declare_fixture_manifest();
+        (void)sh_modscope_launch("published launch");
+        CHECK(scope_has_fixture_bundle());
+        if (!direct) {
+            g_busy = 1;
+            sh_modscope_map_cancel(1);
+            (void)sh_modscope_poll_main(NULL);
+            CHECK(scope_has_fixture_bundle());
+            g_busy = 0;
+        } else g_editor = 1;
+        (void)sh_modscope_poll_main(NULL);
+        CHECK(!strcmp(sh_modscope_test_launch_state(), "none"));
+        CHECK(!scope_has_fixture_bundle());
+        CHECK(sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR);
+        CHECK(!sh_modmanifest_current(&cur));
+        sh_modmanifest_list_free(&cur);
+    }
 }
 
 static void joiner_kicked_before_play(void)
@@ -315,6 +343,38 @@ static void normal_play_lifecycle(void)
     CHECK(!scope_has_fixture_bundle());
     CHECK(g_apply_count == 1 && !strcmp(g_last_apply, "hub"));
     CHECK(strstr(g_log, "Play is over") != NULL);
+}
+
+static void repeated_lobby_play(void)
+{
+    for (int exit = 0; exit < 4; exit++) {
+        reset_state(1);
+        declare_fixture_manifest();
+        g_lobby = SH_MODSCOPE_LOBBY_ACTIVE;
+        g_same_revision = 1;
+        (void)sh_modscope_launch("published launch");
+        int applies = g_apply_count;
+        for (int play = 0; play < 3; play++) {
+            (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+            g_busy = 1;
+            (void)sh_modscope_poll_main(NULL);
+            if (play != 0) sh_modscope_map_cancel(0);
+            g_busy = 0;
+            g_lobby = SH_MODSCOPE_LOBBY_TRANSITION;
+            (void)sh_modscope_poll_main(NULL);
+            g_lobby = SH_MODSCOPE_LOBBY_ACTIVE;
+            (void)sh_modscope_poll_main(NULL);
+            CHECK(scope_has_fixture_bundle() && sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY);
+            CHECK(g_apply_count == applies);
+        }
+        if (exit == 0) g_lobby = SH_MODSCOPE_LOBBY_NONE;
+        if (exit == 1) g_same_revision = 0;
+        if (exit == 2) g_editor = 1;
+        if (exit == 3) sh_modscope_map_cancel(1);
+        (void)sh_modscope_poll_main(NULL);
+        CHECK(!scope_has_fixture_bundle() && sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR);
+        CHECK(g_apply_count == applies + 1);
+    }
 }
 
 static void unbound_lobby_state_holds(void)
@@ -747,10 +807,12 @@ int main(void)
 {
     CHECK(setup_fixture_mod());
     if (!g_failed) {
+        aborted_and_direct_editor_return();
         joiner_kicked_before_play();
         host_browser_gap_migration_and_exit();
         loading_aborted_before_play();
         normal_play_lifecycle();
+        repeated_lobby_play();
         unbound_lobby_state_holds();
         editor_campaign_stock_placement_activates_scope();
         editor_placement_poll_activates_an_owed_listing();

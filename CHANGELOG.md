@@ -3,6 +3,58 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.10 -- 2026-12-13 (beta)
+
+**Surface map exports, co-op weapon reloads, and lobby fixes**
+
+Snapmap+ now stays off in Campaign and Multiplayer so you can leave it installed, and GLB and OBJ exports include available normal, roughness, and metalness maps. This update also syncs compatible custom weapon reloads in co-op, improves blocking volume and brush placement, and fixes demon kill and lobby crashes.
+
+### New
+- GLB and OBJ exports include available normal, roughness, and metalness maps, upright Y-up static meshes, and untinted base-color textures.
+- In co-op, custom weapons using ammo from the same mod sync clip and reserve counts on reload when host and joining players are updated.
+
+### Improved
+- Snapmap+ stays off during Campaign and Multiplayer while forwarding controller input, so you can leave it installed outside SnapMap.
+- Hotspot textures auto-tile on blocking volumes, off-origin brush pieces can center on the cursor, and uninstall previews name affected saved maps, rawmaps, and prefabs.
+- When upgrading an older map with missing mod files, the installer keeps other recoverable mods and campaign placements instead of stripping every mod.
+
+### Fixed
+- Co-op demon kills and lobby replays of published maps no longer crash, disbanding a party closes download waits, and decal edits keep custom materials.
+
+_Plus 4 smaller fixes and internal changes._
+
+## v1.0.0-beta.9 -- 2026-12-12 (beta)
+
+**Installer reports each item's migration outcome**
+
+The installer now shows the result for each mod, map, and prefab while upgrading older Snapmap+ content, verifies backups before changing files, and resumes interrupted upgrades on retry.
+
+### Improved
+- The installer lists each migrated, skipped, failed, or stock-only mod, map, and prefab with the reason beside the item, followed by a counts-only summary.
+- Install and update verify backups before changing files, keep upgrading independent items when one fails or is locked, and resume unfinished items on retry.
+
+_Plus 1 smaller fix and internal change._
+
+## v1.0.0-beta.8 -- 2026-12-10 (beta)
+
+**Campaign models in maps and prefabs**
+
+Ordinary Bethesda.net maps open directly in PLAY. When a map uses stock campaign models, Snapmap+ can find the files in your installed copy of DOOM.
+
+### New
+- Studio shows export progress as it processes each material in a model or each asset in a folder.
+
+### Improved
+- Room prefabs keep their campaign models when you share them. Prefab Details also lists the models used by older prefabs.
+
+### Fixed
+- With view distance unlocked, the stock Default environment no longer hides distant walls in Object mode. Custom Environment FX and Play keep their fog.
+- GLB and OBJ models show their outer surfaces correctly in Blender with backface culling enabled.
+- When a model and its textures exceed the GLB file limit, Studio saves its base-color textures in a folder beside the model. Keep them together when moving or sharing the export.
+- Changing the material on a projected decal with Apply keeps its size and orientation.
+
+_Plus 16 smaller fixes and internal changes._
+
 ## v1.0.0-beta.7 -- 2026-12-09 (beta)
 
 **Place Campaign entities and fix Play, prefab, and AI issues**

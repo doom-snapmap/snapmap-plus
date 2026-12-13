@@ -122,7 +122,7 @@ POLY_NAMES = {
 }
 
 # Contextual fields resolved by their containing record or clip-model mode in modbundle_scan.c.
-CONTEXTUAL = {"decl", "inventoryDecl", "componentDecl", "animWebs", "clipModelName"}
+CONTEXTUAL = {"decl", "componentDecl", "animWebs", "clipModelName"}
 
 STOP_SUPERS = {
     "idClass", "idEventReceiver", "idManagedClass", "idResource",
@@ -252,7 +252,7 @@ def field_rows_and_polys(schema):
         for s in expand_owner_structs(roots):
             for field in structs[s]["fields"]:
                 key, typ = field["name"], field["type"]
-                if key in CONTEXTUAL or not re.fullmatch(r"\w+", key):
+                if key in CONTEXTUAL or (owner == "entityDef" and key == "inventoryDecl") or not re.fullmatch(r"\w+", key):
                     continue
                 for ref in VALUE_REF_RE.findall(typ):
                     dest = resolve_target(ref[0] or ref[1])
@@ -302,12 +302,49 @@ def render_polys(polys):
     return "\n".join(lines) + "\n"
 
 
+def migration_families(polys):
+    lines = ["// Declaration families used by earlier mod migration. See tools/gen_asset_fields.py.",
+             "package main", "", "var earlierDeclFamilies = map[string][]string{"]
+    for name, targets in polys:
+        if name in {"propUseComponent", "inventory", "snapPropertyInspector"}:
+            lines.append(f'\t"{name.lower()}": {{')
+            lines.extend(f'\t\t"{target.lower()}",' for target in targets)
+            lines.append("\t},")
+    return "\n".join(lines + ["}", ""])
+
+
+def spawner_prop_bindings(schema):
+    structs = schema["structs"]
+
+    def fields(name):
+        result = {}
+        while name in structs:
+            record = structs[name]
+            for field in record["fields"]:
+                result.setdefault(field["name"], field["type"])
+            name = record.get("super")
+        return result
+
+    spawner = fields("idSnapMapGameEntity_Spawner")
+    prop = fields("idProp2")
+    rows = ["/* Spawner bindings with different storage on idProp2. See tools/gen_asset_fields.py. */"]
+    for name, kind in sorted(spawner.items()):
+        if prop.get(name) == kind:
+            continue
+        rows.append(f'    {{"{name}", NULL}},')
+        for leaf, value_type in sorted(fields(kind.replace("::", "_")).items()):
+            if prop.get(leaf) == value_type:
+                rows.append(f'    {{"{name}.{leaf}", "{leaf}"}},')
+    return "\n".join(rows) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("schema", type=Path, help="snaphak-re/reference/idlib_schema.json")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    rows, polys = field_rows_and_polys(json.loads(args.schema.read_bytes()))
+    schema = json.loads(args.schema.read_bytes())
+    rows, polys = field_rows_and_polys(schema)
     lines = ["/* Typed gameplay fields from the DOOM 2016 reflection export. See tools/gen_asset_fields.py. */"]
     lines += [f'    {{"{owner}", "{key}", "{dest}", {int(array)}}},' for owner, key, array, dest in rows]
     data = "\n".join(lines) + "\n"
@@ -317,13 +354,15 @@ def main():
     ids += "".join(f'    "{slot}",\n' if slot else "    NULL,\n" for slot in slots)
     outputs = {
         BACKEND / "mod_asset_fields.inc": data,
+        BACKEND / "mod_spawner_prop_fields.inc": spawner_prop_bindings(schema),
         BACKEND / "mod_ai_component_types.inc": ids,
         BACKEND / "mod_poly_decls.inc": render_polys(polys),
+        BACKEND.parents[1] / "installer/earlier_decl_families.go": migration_families(polys),
     }
     if args.check:
         return int(any(not path.exists() or path.read_text(encoding="utf8") != body for path, body in outputs.items()))
     for path, body in outputs.items():
-        path.write_text(body, encoding="utf8")
+        path.write_text(body, encoding="utf8", newline="\n" if path.suffix == ".go" else None)
     return 0
 
 

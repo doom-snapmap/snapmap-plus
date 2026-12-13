@@ -97,7 +97,7 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 	for leaf, body := range map[string]string{"maps/stock.json": stock, "maps/current.json": current, "maps/current-settings.json": `{"snapmap-plus":{"format":3,"settings":{"render":"4;8192","bounds":"1;16000"}}}`, "maps/variables.json": vars(rows),
 		"maps/published-stand-in.json": `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","units":{},"unavailable":["mods/a1234567/tyrant"],"size":0}]}}`,
 		"maps/ambiguous.json":          "{\"snapmap-plus\":{\"format\":1,\"settings\":{\"author\":\"me\"},\"mods\":[]}}",
-		"prefabs/vanilla.json":         stock, "prefabs/vanilla.meta.json": "{\"note\":\"unrelated third-party file\"}",
+		"prefabs/vanilla.json":         stock, "prefabs/unpaired.meta.json": "{\"note\":\"unrelated third-party file\"}",
 		"mods/snapmap-plus.json": "{\"format\":1,\"claims\":{\"a1234567\":{}},\"my-note\":3}",
 		"config.json":            "{\"schema_version\":1,\"settings\":{\"overrides.user_enabled\":false}}",
 		"overrides/generated/decls/material/stock/file.decl": "my disabled file"} {

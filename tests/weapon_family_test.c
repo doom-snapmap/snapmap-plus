@@ -34,6 +34,7 @@ static void test_filter_match(void)
     /* Wildcard mask (0xFFFFFFFF) always matches. */
     CHECK(sh_weapon_family_filter_match(ext1, 0xFFFFFFFFu, 0, NULL, 0) == 1);
     CHECK(sh_weapon_family_filter_match(stock_sg, 0xFFFFFFFFu, 1, excl, 2) == 1);
+    CHECK(sh_weapon_family_filter_match(UINT32_MAX, stock_sg, 1, NULL, 0) == 1);
 
     /* Include mode (exclude_mode == 0, Weapon Mod dropdown): exact equality on extended IDs. */
     CHECK(sh_weapon_family_filter_match(ext1, ext1, 0, NULL, 0) == 1);
@@ -64,11 +65,10 @@ static void test_loadout_restore(void)
 
     /* Slot 0 picked ext1. Native bitwise & evicted slot 1 (same ext1), slot 2 (distinct ext2),
      * while leaving slot 3 (stock_sg) untouched. Restore must bring back ONLY slot 2 (distinct ext2). */
-    void *saved_slots[4] = { &a, &b, &c, &d };
-    uint32_t saved_fams[4] = { ext1, ext1, ext2, stock_sg };
+    sh_wf_slot saved[4] = { { &a, &a, ext1 }, { &b, &b, ext1 }, { &c, &c, ext2 }, { &d, &d, stock_sg } };
     void *live_slots[4] = { &a, &def, &def, &d };
 
-    CHECK(sh_weapon_family_loadout_restore(ext1, 0, live_slots, saved_slots, saved_fams, 4) == 1);
+    CHECK(sh_weapon_family_loadout_restore(&saved[0], 0, live_slots, saved, 4) == 1);
     CHECK(live_slots[0] == &a);
     CHECK(live_slots[1] == &def);  /* genuine duplicate stays evicted */
     CHECK(live_slots[2] == &c);    /* distinct extended family restored */
@@ -76,8 +76,20 @@ static void test_loadout_restore(void)
 
     /* Selecting a stock weapon does not restore anything. */
     live_slots[2] = &def;
-    CHECK(sh_weapon_family_loadout_restore(stock_sg, 0, live_slots, saved_slots, saved_fams, 4) == 0);
+    CHECK(sh_weapon_family_loadout_restore(&saved[3], 0, live_slots, saved, 4) == 0);
     CHECK(live_slots[2] == &def);
+
+    saved[0].family = UINT32_MAX;
+    saved[1].family = UINT32_MAX;
+    CHECK(!sh_weapon_family_conflict(saved, saved + 1));
+    CHECK(!sh_weapon_family_conflict(saved, saved + 3));
+    CHECK(!sh_weapon_family_conflict(saved + 3, saved));
+    CHECK(sh_weapon_family_conflict(saved, saved));
+    CHECK(sh_weapon_family_loadout_restore(saved, 0, live_slots, saved, 4) == 2);
+    CHECK(live_slots[1] == &b && live_slots[2] == &c);
+    live_slots[0] = &def;
+    CHECK(sh_weapon_family_loadout_restore(saved + 3, 3, live_slots, saved, 4) == 1);
+    CHECK(live_slots[0] == &a);
 }
 
 int main(void)

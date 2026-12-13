@@ -15,6 +15,23 @@ const page = require('./page_fixture.js');
 const lift = name => page.lift(pageAll, name);
 const between = (begin, end) => page.between(pageAll, begin, end);
 
+/* The host forwards the backend's classification, including a sidecar with no metadata text. */
+{
+  const fields = {pcDesc: {placeholder: 'autosave', dataset: {}}, pcTags: {placeholder: 'tags', dataset: {}}, pcReadOnly: {}};
+  const toggle = new Function('document', lift('pfDetailsReadOnly') + '\nreturn pfDetailsReadOnly;')({
+    getElementById: id => fields[id]
+  });
+  toggle(true);
+  toggle(true);
+  check(fields.pcDesc.readOnly && fields.pcTags.readOnly && !fields.pcReadOnly.hidden && !fields.pcDesc.placeholder,
+        'earlier details are read-only without an autosave hint');
+  check(lift('renderPrefabDetail').includes('metaBaseline = d.earlier ? null') &&
+        lift('savePrefabMetaIfChanged').includes('metaBaseline === null'), 'read-only blur cannot post an edit');
+  toggle(false);
+  check(!fields.pcDesc.readOnly && !fields.pcTags.readOnly && fields.pcReadOnly.hidden &&
+        fields.pcDesc.placeholder === 'autosave', 'the next current prefab is editable again');
+}
+
 /* Create follows the live selection */
 {
   const api = {};

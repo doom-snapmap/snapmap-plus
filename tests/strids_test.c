@@ -683,8 +683,8 @@ static void test_shared_tab_labels(void)
 {
     const char *tag = "smp_tab_644c69c9ee6421f27968e627d0106b11e7457f6c06cb6d7b0a9c5016347daa92";
     const fake_bundle packs[] = {
-        {"amber000", "", 0, 1, "{\"editor\":{\"tabs\":{\"shared/campaign-interactables\":{\"title\":\"caption\"}}},"
-         "\"strings\":{\"en\":{\"amber000_caption\":\"Interactables\"},\"it\":{\"amber000_caption\":\"Interattivi\"}}}"},
+        {"amber000", "", 0, 1, "{\"editor\":{\"tabs\":{\"shared/campaign-interactables\":{\"title\":\"#STR_CAPTION\"}}},"
+         "\"strings\":{\"en\":{\"amber000_caption\":\"Interactables\"},\"it\":{\"amber000_Caption\":\"Interattivi\"}}}"},
         {"blue0000", "", 0, 1, "{\"editor\":{\"tabs\":{\"shared/campaign-interactables\":{\"title\":\"name\"}}},"
          "\"strings\":{\"en\":{\"blue0000_name\":\"Campaign\"}}}"},
         {"cached00", "", 1, 1, "{\"editor\":{\"tabs\":{\"shared/campaign-interactables\":{\"title\":\"name\"}}},"

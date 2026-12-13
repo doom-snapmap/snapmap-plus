@@ -11,6 +11,7 @@
 #include "../common/text.h"
 #include "modregistry.h"
 #include "decl_tree.h"
+#include "mp_json.h"
 
 int sh_modregistry_stock_bit(unsigned value)
 {
@@ -1158,6 +1159,18 @@ static char *mr_unquote(const sh_dt_node *n)
     return sh_textn(v, len);
 }
 
+char *sh_mr_weapon_family_parent(const char *text, size_t len)
+{
+    sh_dt *tree = sh_dt_parse(text, len, NULL, 0);
+    sh_dt_node *root = tree ? sh_dt_root(tree) : NULL;
+    sh_dt_node *edit = root ? sh_dt_child(root, "edit") : NULL;
+    char *parent = NULL;
+    if (edit && edit->block && !sh_dt_child(edit, "snapWeaponFamily"))
+        parent = mr_unquote(sh_dt_child(root, "inherit"));
+    sh_dt_free(tree);
+    return parent;
+}
+
 /* The bit a map pinned for a source's encounter (a choice SH_MR_PIN "<bit>/<encounter>" keyed by the source's
  * salt), 0 for none. */
 static unsigned mr_pin(const sh_mr_choice *choices, int nchoices, const char *key, const char *encounter)
@@ -1408,9 +1421,13 @@ static int mr_remap_sources(const sh_mr_source *src, int n, sh_dt_source *ds, ch
             }
         }
         if (!m) continue;
-        if (src[s].edits) {
-            rewritten[s] = sh_modregistry_rewrite_edits(src[s].edits, src[s].edits_len, from, to, m, &len);
-            if (rewritten[s]) { ds[s].edits = rewritten[s]; ds[s].edits_len = len; }
+        if (ds[s].edits) {
+            char *replacement = sh_modregistry_rewrite_edits(ds[s].edits, ds[s].edits_len, from, to, m, &len);
+            if (replacement) {
+                free(rewritten[s]);
+                ds[s].edits = rewritten[s] = replacement;
+                ds[s].edits_len = len;
+            }
         }
         for (d = 0; d < src[s].ndecls; ++d) {
             char *tx;
@@ -1560,7 +1577,111 @@ static unsigned mr_wf_preferred_ext_id(const char *s)
     return (id >= SH_MR_WPN_EXT_MIN && id <= SH_MR_WPN_EXT_MAX) ? id : 0;
 }
 
-static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
+int sh_mr_weapon_filter_contains(const sh_mr_weapon_filter *filter, unsigned family)
+{
+    if (!filter || family == (unsigned)-1) return 0;
+    if (!SH_MR_WPN_IS_EXT(family)) return (filter->stock & family) != 0;
+    for (int i = 0; i < filter->count; i++) if (filter->families[i] == family) return 1;
+    return 0;
+}
+
+/* The enum parser accepts one decimal or a list of named stock bits. A list containing a
+ * decimal and stock names loses the decimal. Give such a picker one numeric set handle. */
+static int mr_picker_filter(sh_mr_result *r, const char *body, size_t size, char **replacement, size_t *length)
+{
+    size_t pos = 0;
+    mr_tok key;
+    while ((key = mr_next(body, size, &pos)).kind != MT_END) {
+        if (!mr_word_is(body, &key, "weaponFamily")) continue;
+        if (mr_next(body, size, &pos).kind != MT_EQ) continue;
+        mr_tok val = mr_next(body, size, &pos);
+        if (val.kind != MT_STR || val.n < 3) continue;
+        sh_mr_weapon_filter f = {0};
+        const char *p = body + val.at + 1, *end = p + val.n - 2;
+        while (p < end) {
+            while (p < end && isspace((unsigned char)*p)) p++;
+            const char *word = p;
+            while (p < end && !isspace((unsigned char)*p)) p++;
+            size_t n = (size_t)(p - word);
+            if (!n) break;
+            unsigned value = 0;
+            size_t i;
+            for (i = 0; i < sizeof MR_WPN_FAMILY_STOCK / sizeof *MR_WPN_FAMILY_STOCK; i++)
+                if (n == strlen(MR_WPN_FAMILY_STOCK[i]) && !_strnicmp(word, MR_WPN_FAMILY_STOCK[i], n)) break;
+            if (i < sizeof MR_WPN_FAMILY_STOCK / sizeof *MR_WPN_FAMILY_STOCK)
+                value = i ? 1u << (i - 1) : (unsigned)-1;
+            else {
+                char *next;
+                value = (unsigned)strtoul(word, &next, 10);
+                if (next != p) { free(f.families); return 1; }
+            }
+            if (value == (unsigned)-1 || value <= 65535) f.stock |= value;
+            else if (!sh_mr_weapon_filter_contains(&f, value)) {
+                if (!mr_grow((void **)&f.families, f.count, sizeof *f.families)) { free(f.families); return 0; }
+                f.families[f.count++] = value;
+            }
+        }
+        if (!f.count || (f.count == 1 && !f.stock)) { free(f.families); return 1; }
+        unsigned handle = SH_MR_WPN_FILTER_TAG + (unsigned)r->nweapon_filters;
+        mr_buf text = {0};
+        char decimal[20];
+        if (f.stock == (unsigned)-1) {
+            free(f.families);
+            strcpy_s(decimal, sizeof decimal, "\"-1\"");
+        } else {
+            if (!SH_MR_WPN_IS_FILTER(handle) ||
+                !mr_grow((void **)&r->weapon_filters, r->nweapon_filters, sizeof f)) { free(f.families); return 0; }
+            r->weapon_filters[r->nweapon_filters++] = f;
+            snprintf(decimal, sizeof decimal, "\"%u\"", handle);
+        }
+        mr_put(&text, body, val.at);
+        mr_puts(&text, decimal);
+        mr_put(&text, body + val.at + val.n, size - val.at - val.n);
+        char *result = mr_done(&text, length);
+        if (!result) return 0;
+        free(*replacement);
+        *replacement = result;
+        return 1;
+    }
+    return 1;
+}
+
+/* Operate on each contributor's decoded entries before the decl tree merges or chooses between them. */
+static int mr_family_edits(const sh_mr_source *s, mr_wf_collect *collect, const char **from,
+                           unsigned *to, int n, char **rewritten)
+{
+    const char *weapon = "generated/decls/weapon/";
+    const char *inspector = "generated/decls/snappropertyinspector_weaponcomponentfromentity/";
+    if (!s->edits || (!strstr(s->edits, weapon) && !strstr(s->edits, inspector))) return 1;
+    mpj *edits = mpj_parse_decoded(s->edits, s->edits_len, 0);
+    int changed = 0, ok = edits && edits->type == MPJ_ARR;
+    for (int i = 0; ok && i < edits->n; i++) {
+        mpj *file = mpj_get(edits->items[i], "file"), *ops = mpj_get(edits->items[i], "ops");
+        if (!file || file->type != MPJ_STR || !ops || ops->type != MPJ_ARR ||
+            (strncmp(file->text, weapon, strlen(weapon)) && strncmp(file->text, inspector, strlen(inspector)))) continue;
+        for (int j = 0; j < ops->n; j++) {
+            mpj *entry = mpj_get(ops->items[j], "entry");
+            if (!entry || entry->type != MPJ_STR) continue;
+            if (collect) {
+                mr_wpn_family_scan(entry->text, entry->len, mr_wf_add_tok, collect);
+                if (collect->oom) { ok = 0; break; }
+            } else {
+                size_t len = 0;
+                char *body = sh_modregistry_rewrite_weapon_families(entry->text, entry->len, from, to, n, &len);
+                if (!body) continue;
+                free(entry->text);
+                entry->text = body;
+                entry->len = len;
+                changed = 1;
+            }
+        }
+    }
+    if (ok && changed) ok = (*rewritten = mpj_dump_canonical(edits, NULL, NULL, 0)) != NULL;
+    mpj_free(edits);
+    return ok;
+}
+
+static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r, char **rewritten)
 {
     unsigned taken[(SH_MR_WPN_EXT_MAX + 32u) / 32u];
     unsigned next_free = SH_MR_WPN_EXT_MIN;
@@ -1581,6 +1702,7 @@ static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
             mr_wpn_family_scan(src[s].decls[d].text, src[s].decls[d].len, mr_wf_add_tok, &col);
             if (col.oom) return 0;
         }
+        if (!mr_family_edits(&src[s], &col, NULL, NULL, 0, NULL)) return 0;
         if (r->nweapon_families - col.start > 1)
             qsort(r->weapon_families + col.start, (size_t)(r->nweapon_families - col.start),
                   sizeof *r->weapon_families, mr_wf_cmp);
@@ -1629,12 +1751,15 @@ static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
             to[m++] = r->weapon_families[i].bit;
         }
         if (!m) continue;
+        if (!mr_family_edits(&src[s], NULL, from, to, m, &rewritten[s])) goto done;
         for (d = 0; d < src[s].ndecls; ++d) {
             int kind = src[s].decls[d].score;
             size_t len = 0;
             char *tx;
             if (kind != SH_MR_DECL_WEAPON && kind != SH_MR_DECL_WEAPON_INSP) continue;
             tx = sh_modregistry_rewrite_weapon_families(src[s].decls[d].text, src[s].decls[d].len, from, to, m, &len);
+            if (kind == SH_MR_DECL_WEAPON_INSP && !mr_picker_filter(r, tx ? tx : src[s].decls[d].text,
+                    tx ? len : src[s].decls[d].len, &tx, &len)) { free(tx); goto done; }
             if (!tx) continue;
             if (!mr_grow((void **)&r->rewrites, r->nrewrites, sizeof *r->rewrites)) { free(tx); goto done; }
             r->rewrites[r->nrewrites].id = src[s].decls[d].id;
@@ -1956,21 +2081,21 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
     memset(out, 0, sizeof *out);
     out->ntargets = ntargets > 0 ? ntargets : 0;
     out->nsources = n > 0 ? n : 0;
-    if (n > 0 && src && !mr_weapon_families(src, n, out)) goto oom;
-    if (ntargets <= 0) return 1;
+    rewritten = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
+    if (!rewritten || (n > 0 && src && !mr_weapon_families(src, n, out, rewritten))) goto oom;
+    if (ntargets <= 0) goto done;
     if (n > 0 && src && !mr_collect_weapon_ammo(src, n, &ammo_recs, &nammo_recs)) goto oom;
     out->text = (char **)calloc((size_t)ntargets, sizeof(char *));
     out->len = (size_t *)calloc((size_t)ntargets, sizeof(size_t));
     out->used = (unsigned char **)calloc((size_t)ntargets, sizeof(unsigned char *));
     ds = (sh_dt_source *)calloc((size_t)(n > 0 ? n : 1), sizeof *ds);
     dc = (sh_dt_choice *)calloc((size_t)(nchoices > 0 ? nchoices : 1), sizeof *dc);
-    rewritten = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
     if (!out->text || !out->len || !out->used || !ds || !dc || !rewritten) goto oom;
     for (i = 0; i < n; ++i) {
         ds[i].key = src[i].key;
         ds[i].who = src[i].who;
-        ds[i].edits = src[i].edits;
-        ds[i].edits_len = src[i].edits_len;
+        ds[i].edits = rewritten[i] ? rewritten[i] : src[i].edits;
+        ds[i].edits_len = rewritten[i] ? strlen(rewritten[i]) : src[i].edits_len;
         ds[i].rule_filter = src[i].rule_filter;
         ds[i].rules = src[i].rules;
     }
@@ -2084,6 +2209,9 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
         if (grown && out->nentries && !_stricmp(targets[k].request, SH_MR_FLAG_PICKER) &&
             !mr_grow_flags(out, src, k, targets)) goto oom;
         if (!out->text[k]) continue;
+        static const char inspector[] = "generated/decls/snappropertyinspector_weaponcomponentfromentity/";
+        if (!strncmp(targets[k].request, inspector, sizeof inspector - 1) &&
+            !mr_picker_filter(out, out->text[k], out->len[k], &out->text[k], &out->len[k])) goto oom;
         if (!_stricmp(targets[k].request, SH_MB_REGISTRY_BODY)) {
             int srcs = 0;   /* sources whose edits name the body (identical ones merge) */
             for (i = 0; i < n; ++i) srcs += src[i].edits && strstr(src[i].edits, SH_MB_REGISTRY_BODY) != NULL;
@@ -2094,6 +2222,7 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
                     out->len[k], srcs, srcs == 1 ? "" : "s");
         }
     }
+done:
     for (i = 0; i < nammo_recs; ++i) free(ammo_recs[i].name);
     free(ammo_recs);
     for (i = 0; rewritten && i < n; ++i) free(rewritten[i]);
@@ -2131,6 +2260,8 @@ void sh_modregistry_result_free(sh_mr_result *r)
     for (i = 0; i < r->nlines; ++i) free(r->lines[i]);
     for (i = 0; i < r->nentries; ++i) { free(r->entries[i].def); free(r->entries[i].encounter); }
     for (i = 0; i < r->nweapon_families; ++i) free(r->weapon_families[i].authored);
+    for (i = 0; i < r->nweapon_filters; ++i) free(r->weapon_filters[i].families);
+    free(r->weapon_filters);
     for (i = 0; i < r->nclashes; ++i) free(r->clashes[i].slot);
     free(r->text); free(r->len); free(r->used);
     free(r->entries); free(r->weapon_families); free(r->singles); free(r->rewrites); free(r->clashes); free(r->lines);

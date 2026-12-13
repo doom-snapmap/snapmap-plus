@@ -341,7 +341,7 @@ static void flight_layout(sh_grid_kind kind, const flight *volumes, unsigned cou
 static const char flight_module[] =
     "{edit={module={name=\"modules/ind_dlc/ind_totally_blank_room_4x.map\";"
     "bounds={b={b[0]={x=-2560;y=-1280;z=0;}b[1]={x=2560;y=3840;z=3392;}}}"
-    "portals={num=0;}entities={num=3;"
+    "portals={num=0;}entities={num=5;"
     "item[0]={name=\"volume_flight_2\";text=\"{inherit=\\\"volume/flight\\\";edit={spawnPosition={x=1208;y=104;z=1644;}"
         "renderModelInfo={model=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2\\\";}"
         "clipModelInfo={clipModelName=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2\\\";}}}\";}"
@@ -349,6 +349,8 @@ static const char flight_module[] =
         "renderModelInfo={model=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_3\\\";}"
         "clipModelInfo={clipModelName=\\\"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_3\\\";}}}\";}"
     "item[2]={name=\"cover\";text=\"{inherit=\\\"info/cover\\\";edit={spawnPosition={x=-1024;}}}\";}"
+    "item[3]={name=\"Edge Disconnect Fix #01\";text=\"{inherit=\\\"target/example\\\";edit={spawnPosition={x=2592;}}}\";}"
+    "item[4]={name=\"sibling\";text=\"{inherit=\\\"info/cover\\\";edit={spawnPosition={y=-1296;z=3400;}}}\";}"
     "}}}}";
 typedef struct flight_clips { unsigned calls; int fail; } flight_clips;
 static int flight_clip(void *context, const char *clip_model, float bounds[6])
@@ -415,7 +417,16 @@ static void flight_declaration(void)
             if (!i) for (a=0;a<3;++a) assert(flight_near(center[a],f->origin[a]));
         }
         /* Every other entity keeps the point warp. */
-        {float cover[3]; spawn_position(at,cover); assert(flight_near(cover[0],sh_grid_coordinate(&w,0,-1024)));}
+        {float cover[3]; at=spawn_position(at,cover); assert(flight_near(cover[0],sh_grid_coordinate(&w,0,-1024)));}
+        /* Synthetic exterior template helpers follow their wall, regardless of label.
+         * A mapper's launch destination is a placement, outside this declaration. */
+        {float v[3];
+            at=spawn_position(at,v);
+            assert(flight_near(v[0],sizes[i].xyz[0]*.5f+32));
+            spawn_position(at,v);
+            assert(flight_near(v[1],1280-sizes[i].xyz[1]*.5f-16));
+            assert(flight_near(v[2],(float)sizes[i].xyz[2]+8));
+        }
         free(variant);
     }
     {flight_clips clips={0,0}; size_t bytes; char *text, *bad, *p; char alias[768]; float bounds[6]={-8,-8,-8,8,8,8};

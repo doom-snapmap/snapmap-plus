@@ -1029,6 +1029,26 @@ typedef struct mc_row {
     int notice;                        /* the absent objects wait for the notice */
 } mc_row;
 
+/* A pinned stock manifest can be reproduced from the player's own archives. All row consumers use the same
+ * exact-hash rule before trying a portable archive or the store. A different unit never replaces the pin. */
+static void mc_load_row_unit(mc_unit *unit, const mc_row *row, size_t i)
+{
+    const char *hash = row->units[i];
+    sh_unit generated = {0};
+    char *why = NULL;
+    mc_unit_load(unit, hash);
+    if (unit->state != -1 || strcmp(row->salt, SH_MODMANIFEST_STOCK_SALT) || !row->roots || !row->roots[i]) return;
+    if (sh_unit_stock_for_pin(row->roots[i], hash, &generated, &why)) {
+        if (sh_cache_put_manifest(hash, generated.manifest, generated.manifest_len)) {
+            mc_unit_free(unit);
+            mc_unit_load(unit, hash);
+            mc_logf("MODS: stock: reproduced pinned %s (%s) from installed archives", row->roots[i], hash);
+        } else mc_logf("MODS: stock: could not store the reproduced manifest for %s", row->roots[i]);
+    } else mc_logf("MODS: stock: could not reproduce pin %s for %s: %s", hash, row->roots[i], why ? why : "unknown");
+    sh_unit_free(&generated);
+    free(why);
+}
+
 static mc_row *g_rows;
 static size_t g_nrows;
 
@@ -2171,6 +2191,8 @@ static int mc_safe_rel_path(const char *s)
     return 1;
 }
 
+static int mc_stock_entity(const mc_unit *u, const char *root);
+
 /* The sidecar beside a composition: what it holds. */
 static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, int complete,
                       const char *generation, const mpj *prior_shapes)
@@ -2193,7 +2215,24 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
         sh_text_append_str(&t, field);
         first = 0;
     }
-    sh_text_append_str(&t, "],\"absent\":[");
+    sh_text_append_str(&t, "]");
+    if (!strcmp(r->salt, SH_MODMANIFEST_STOCK_SALT)) {
+        sh_text_append_str(&t, ",\"stockRoots\":{");
+        first = 1;
+        for (i = 0; i < r->n; i++) {
+            int standin = units[i].state == -3 && units[i].root && !_stricmp(units[i].root, r->roots[i]) &&
+                          mc_stock_entity(&units[i], units[i].root);
+            if (!units[i].root || (units[i].state != 1 && !standin)) continue;
+            if (!first) sh_text_append_str(&t, ",");
+            mc_append_json_str(&t, units[i].hash);
+            sh_text_append_str(&t, ":{\"name\":");
+            mc_append_json_str(&t, units[i].root);
+            sh_text_append_str(&t, standin ? ",\"standin\":true}" : "}");
+            first = 0;
+        }
+        sh_text_append_str(&t, "}");
+    }
+    sh_text_append_str(&t, ",\"absent\":[");
     first = 1;
     for (i = 0; i < r->n; i++) {
         if (units[i].state == 1) continue;
@@ -2595,7 +2634,8 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     here = initial != NULL;
     had_complete = here && mpj_get(initial, "complete")->b;
     int check_modules = snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]");
-    if (here && had_complete && !check_modules) { ok = 1; goto record; }
+    stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
+    if (here && had_complete && !check_modules && !stock) { ok = 1; goto record; }
     if (here && !had_complete && mode == MC_PUBLISHED_PROBE &&
         (!(snapshot.n || snapshot.unavailable) || mc_view_has_bundle(chash, initial))) {
         if ((!snapshot.unavailable && !check_modules) || mc_side_shapes_same(initial, &snapshot)) {
@@ -2621,7 +2661,6 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         mode = MC_LOAD;
     }
 
-    stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
     {
         int reuse = preloaded_units && *preloaded_units && preloaded_n == snapshot.n &&
                     !(mode == MC_PUBLISHED_PROBE && !had_complete);
@@ -2643,11 +2682,15 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
                 strcpy_s(units[i].hash, sizeof units[i].hash, snapshot.units[i]);
                 units[i].state = -1;
             } else if (!reuse) {
-                mc_unit_load(&units[i], snapshot.units[i]);
+                mc_load_row_unit(&units[i], &snapshot, i);
             }
             if (units[i].state == 1 && !mc_product_ok(&units[i])) units[i].state = -2;
             /* A stock unit is DOOM's own files: one whose files differ on this computer stands in, the others play. */
-            if (units[i].state == 1 && stock && !mc_game_ok(&units[i])) units[i].state = -3;
+            if (units[i].state == 1 && stock) {
+                if (!units[i].kind || strcmp(units[i].kind, "stock") || !units[i].root || !*units[i].root || units[i].nfiles)
+                    units[i].state = -2;
+                else if (!mc_game_ok(&units[i])) units[i].state = -3;
+            }
             if (units[i].state == 1) { manifests[nm] = units[i].bytes; lens[nm] = units[i].len; nm++; continue; }
             complete = 0;
             units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : units[i].state == -3 ? SH_CACHE_ABSENT_GAME :
@@ -2659,7 +2702,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
      * stands in. */
     if (!snapshot.n || snapshot.unavailable) complete = 0;
     if (mode != MC_PREFAB) mc_module_marks(units, snapshot.n, snapshot.salt, snapshot.modules);
-    if (here && had_complete) { complete = ok = 1; goto record; }
+    if (here && had_complete && (complete || !stock)) { complete = ok = 1; goto record; }
     if (mode == MC_PREFAB && !complete) {
         /* A prefab is placed whole or not at all: no stand-ins. The cause is the fetch's (sh_cache_prepare_prefab). */
         for (i = 0; i < snapshot.n; i++) if (units[i].state != 1) {
@@ -2820,7 +2863,11 @@ publish:
     mc_logf("MODS: content: prepared %s.v-%s", chash, generation);
     AcquireSRWLockExclusive(&g_disk);
     current = mc_composition_info(chash);
-    if (current && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
+    /* Another writer wins. A stale stock view we just checked may be replaced with its actual state. */
+    int stale_stock = stock && had_complete && !complete && current &&
+                      mpj_get(initial, "generation") && mpj_get(initial, "generation")->type == MPJ_STR &&
+                      mpj_str_is(mpj_get(current, "generation"), mpj_get(initial, "generation")->text);
+    if (current && !stale_stock && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
         ReleaseSRWLockExclusive(&g_disk);
         mc_view_drop(chash, generation);
         viewed = 0;
@@ -3358,17 +3405,29 @@ static int mc_game_ok(const mc_unit *u)
 {
     mpj *m = mpj_parse(u->bytes, u->len);
     const mpj *game = m ? mpj_get(m, "game") : NULL;
-    int i, ok = 1;
+    int stock = u->kind && !strcmp(u->kind, "stock");
+    int i, ok = !stock || (game && game->type == MPJ_ARR && game->n > 0);
     for (i = 0; ok && game && game->type == MPJ_ARR && i < game->n; i++) {
         const mpj *p = mpj_get(game->items[i], "path"), *s = mpj_get(game->items[i], "sha256"), *src = mpj_get(game->items[i], "source");
         unsigned long long size = 0;
+        if (stock) {
+            const mpj *at = mpj_get(game->items[i], "at");
+            if (!p || p->type != MPJ_STR || !s || s->type != MPJ_STR || !mc_hex64(s->text) ||
+                !src || src->type != MPJ_STR || !at || at->type != MPJ_STR ||
+                strncmp(at->text, SH_MA_NATIVE, sizeof SH_MA_NATIVE - 1) ||
+                strcmp(at->text + sizeof SH_MA_NATIVE - 1, p->text)) { ok = 0; break; }
+        }
         if (!p || p->type != MPJ_STR || !s || s->type != MPJ_STR) continue;
         if (src && src->type == MPJ_STR && !sh_cache_pointer_checked(src->text)) continue;   /* the product's own */
         {
             char *cause = NULL;
             int v = sh_mb_stock_verify(p->text, s->text, &size, p->text, &cause);
             free(cause);
-            if (v == SH_MB_STOCK_ABSENT || v == SH_MB_STOCK_MISMATCH) ok = 0;   /* unreadable: the composition says */
+            if ((stock && v != SH_MB_STOCK_OK) || v == SH_MB_STOCK_ABSENT || v == SH_MB_STOCK_MISMATCH) {
+                if (stock) mc_logf("MODS: stock: %s in %s failed archive verification (expected %s, status %d)",
+                                   p->text, src->text, s->text, v);
+                ok = 0;
+            }
         }
     }
     mpj_free(m);
@@ -4353,7 +4412,7 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     all_units = (mc_unit *)calloc(snapshot->n, sizeof *all_units);
     if (!all_units) { code = MODNET_E_NOMEM; goto done; }
     for (i = 0; i < snapshot->n; i++) {
-        mc_unit_load(&all_units[i], snapshot->units[i]);
+        mc_load_row_unit(&all_units[i], snapshot, i);
         if (all_units[i].state != 1) ntodo++;
     }
     if (!ntodo) goto handoff;
@@ -4457,6 +4516,11 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     /* Validate every incomplete unit's manifest identically to sh_cache_fetch_unit before downloading payload bytes. */
     stock = !strcmp(snapshot->salt, SH_MODMANIFEST_STOCK_SALT);
     for (i = 0; i < snapshot->n; i++) {
+        if (stock && all_units[i].state >= 0 && (!all_units[i].kind || strcmp(all_units[i].kind, "stock") ||
+            !all_units[i].root || !*all_units[i].root || all_units[i].nfiles)) {
+            all_units[i].state = -2;
+            causes[i] = SH_CACHE_ABSENT_NEWER;
+        }
         if (causes[i] || all_units[i].state == 1) continue;
         if (all_units[i].state == -2 || (all_units[i].state >= 0 && !mc_product_ok(&all_units[i]))) {
             causes[i] = SH_CACHE_ABSENT_NEWER;
@@ -4742,7 +4806,10 @@ void sh_cache_on_load(const sh_modmanifest_list *rows, char *const *placed, size
         int built = 0;
         if (!rows->rows[i].pinned) continue;
         /* Cheap when nothing changed; a stand-in composition whose units are all here now is composed in full. */
-        enum mc_compose_mode mode = t_published_probe && rows->rows[i].unit_count ? MC_PUBLISHED_PROBE : MC_LOAD;
+        /* Stock pins can be answered entirely from DOOM on the first read, including offline launches
+         * with no native completion to resume. Third-party metadata stays on its existing worker path. */
+        enum mc_compose_mode mode = t_published_probe && rows->rows[i].unit_count && !sh_modmanifest_row_is_stock(&rows->rows[i])
+                                  ? MC_PUBLISHED_PROBE : MC_LOAD;
         if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, mode) && built) made++;
         free(why);
     }
@@ -5067,34 +5134,20 @@ static int mc_clean_json_view(const char *text, size_t len, char **owned, const 
     return 1;
 }
 
-/* Keep pinned units and compositions referenced by a valid JSON map under rawmaps\ or .local\. Non-map or malformed
- * scratch .json files in user folders are ignored; only genuine file-read/OOM errors increment k->unreadable. */
-static void mc_kept_note_map(mc_kept *k, const char *text, size_t len)
+static void mc_kept_rawmap(void *ctx, const char *path, const char *p, size_t n)
 {
-    char *owned = NULL;
-    const char *p = NULL;
-    size_t n = 0, i, u, pinned = 0;
-    int rc;
+    mc_kept *k = (mc_kept *)ctx;
+    size_t i, u, pinned = 0;
     sh_carrier_view member;
-    sh_modmanifest_list rows;
-    rc = mc_clean_json_view(text, len, &owned, &p, &n);
-    if (rc < 0) { k->unreadable++; return; }
-    if (!rc) return;
-    if (!sh_carrier_view_read(p, n, &member) || member.format == 1) {
-        free(owned);
-        return;
-    }
+    sh_modmanifest_list rows = {0};
+    (void)path;
+    if (!sh_carrier_view_read(p, n, &member) || member.format == 1) return;
     if (member.format >= 2 && member.format < SH_CARRIER_FORMAT[0] - '0') {
         mc_kept_earlier_units(k, p + member.value_from, member.value_to - member.value_from);
-        free(owned);
         return;
     }
-    if (member.state != SH_CARRIER_PRESENT || !member.mods.present) {
-        free(owned);
-        return;
-    }
-    memset(&rows, 0, sizeof rows);
-    sh_modmanifest_read(p, n, &rows, NULL);
+    if (member.state != SH_CARRIER_PRESENT || !member.mods.present) return;
+    sh_modmanifest_read_member(p, &member.mods, &rows, NULL);
     for (i = 0; i < rows.count; i++) {
         if (!rows.rows[i].pinned) continue;
         pinned++;
@@ -5103,15 +5156,33 @@ static void mc_kept_note_map(mc_kept *k, const char *text, size_t len)
     }
     if (pinned) k->maps++;
     sh_modmanifest_list_free(&rows);
-    free(owned);
 }
 
-static void mc_kept_opt_json_file(mc_kept *k, const char *path)
+typedef struct mc_raw_reader {
+    sh_cache_rawmap_fn visit;
+    void *ctx;
+    size_t prefix, unreadable;
+} mc_raw_reader;
+
+/* Share the same exclusions, comment handling and migration paths across
+ * retention, storage reporting and the uninstall preview. */
+static void mc_read_rawmap(mc_raw_reader *k, const char *path)
+{
+    size_t len = 0, n = 0;
+    unsigned char *text = path ? sh_mb_read_file(path, (size_t)1 << 31, &len) : NULL;
+    char *owned = NULL;
+    const char *p = NULL;
+    int rc = text ? mc_clean_json_view((const char *)text, len, &owned, &p, &n) : -1;
+    if (rc > 0) k->visit(k->ctx, path + k->prefix, p, n);
+    if (rc < 0) k->unreadable++;
+    free(owned);
+    free(text);
+}
+
+static void mc_kept_opt_json_file(mc_raw_reader *k, const char *path)
 {
     wchar_t *w;
     DWORD a;
-    size_t len = 0;
-    unsigned char *text;
     if (!path) { k->unreadable++; return; }
     w = sh_mb_wpath(path);
     if (!w) { k->unreadable++; return; }
@@ -5123,15 +5194,12 @@ static void mc_kept_opt_json_file(mc_kept *k, const char *path)
         return;
     }
     if ((a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return;
-    text = sh_mb_read_file(path, (size_t)1 << 31, &len);
-    if (text) mc_kept_note_map(k, (const char *)text, len);
-    else k->unreadable++;
-    free(text);
+    mc_read_rawmap(k, path);
 }
 
 /* Recursively walk a user maps folder (rawmaps\ or maps\, including .local redirect directories across all Steam
  * accounts while skipping .git/other dot folders, reparse points, and .zip/.meta.json files). */
-static void mc_kept_walk_json(mc_kept *k, const char *dir, const char *skip_mods, int depth)
+static void mc_kept_walk_json(mc_raw_reader *k, const char *dir, const char *skip_mods)
 {
     wchar_t *wdir, *wp;
     char *pat;
@@ -5139,7 +5207,7 @@ static void mc_kept_walk_json(mc_kept *k, const char *dir, const char *skip_mods
     WIN32_FIND_DATAW fd;
     HANDLE h;
     if (!dir) { k->unreadable++; return; }
-    if (depth > 16 || (skip_mods && !_stricmp(dir, skip_mods))) return;
+    if (skip_mods && !_stricmp(dir, skip_mods)) return;
     wdir = sh_mb_wpath(dir);
     if (!wdir) { k->unreadable++; return; }
     a = GetFileAttributesW(wdir);
@@ -5170,26 +5238,67 @@ static void mc_kept_walk_json(mc_kept *k, const char *dir, const char *skip_mods
             leaf = sh_mb_utf8(fd.cFileName);
             sub = leaf ? sh_textf("%s\\%s", dir, leaf) : NULL;
             if (!leaf || !sub) k->unreadable++;
-            else mc_kept_walk_json(k, sub, skip_mods, depth + 1);
+            else mc_kept_walk_json(k, sub, skip_mods);
             free(sub);
             free(leaf);
         } else {
-            size_t wl = wcslen(fd.cFileName), len = 0;
+            size_t wl = wcslen(fd.cFileName);
             char *leaf, *path;
-            unsigned char *text;
             if (wl <= 5 || _wcsicmp(fd.cFileName + wl - 5, L".json") != 0) continue;
             if (wl > 10 && _wcsicmp(fd.cFileName + wl - 10, L".meta.json") == 0) continue;
             leaf = sh_mb_utf8(fd.cFileName);
             path = leaf ? sh_textf("%s\\%s", dir, leaf) : NULL;
-            text = path ? sh_mb_read_file(path, (size_t)1 << 31, &len) : NULL;
-            if (text) mc_kept_note_map(k, (const char *)text, len);
-            else k->unreadable++;
-            free(text);
+            mc_read_rawmap(k, path);
             free(path);
             free(leaf);
         }
     } while (FindNextFileW(h, &fd));
+    if (GetLastError() != ERROR_NO_MORE_FILES) k->unreadable++;
     FindClose(h);
+}
+
+size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx)
+{
+    mc_raw_reader reader = {visit, ctx};
+    char *mods_root, *user_root;
+    mods_root = mc_mods_root();
+    user_root = mc_user_root_from_mods(mods_root);
+    if (user_root) {
+        reader.prefix = strlen(user_root) + 1;
+        char *rawmaps = sh_textf("%s\\rawmaps", user_root);
+        char *maps_dir = sh_textf("%s\\maps", user_root);
+        char *root_raw = sh_textf("%s\\rawmap.json", user_root);
+        mc_kept_walk_json(&reader, rawmaps, mods_root);
+        mc_kept_walk_json(&reader, maps_dir, mods_root);
+        mc_kept_opt_json_file(&reader, root_raw);
+        free(root_raw);
+        free(maps_dir);
+        free(rawmaps);
+    }
+    free(user_root);
+    free(mods_root);
+    return reader.unreadable;
+}
+
+int sh_cache_each_prefab(sh_cache_prefab_fn visit, void *ctx)
+{
+    int ok;
+    AcquireSRWLockExclusive(&g_library_lock);
+    ok = !g_library || g_library(visit, ctx);
+    ReleaseSRWLockExclusive(&g_library_lock);
+    return ok;
+}
+
+static void mc_keep_prefab(void *ctx, const char *path, const sh_modmanifest_list *rows)
+{
+    mc_kept *kept = (mc_kept *)ctx;
+    (void)path;
+    for (size_t i = 0; i < rows->count; i++) {
+        const sh_modmanifest_row *r = &rows->rows[i];
+        if (!r->pinned) continue;
+        mc_set_add(&kept->comps, r->build);
+        for (size_t k = 0; k < r->unit_count; k++) mc_set_add(&kept->units, r->units[k]);
+    }
 }
 
 /* The kept maps: the player's local saves (My Maps slots, the only copy of a map saved offline), migrated .local
@@ -5197,7 +5306,7 @@ static void mc_kept_walk_json(mc_kept *k, const char *dir, const char *skip_mods
  * `drop_played`, the published maps the game keeps. */
 static void mc_kept_read(mc_kept *k, int drop_played)
 {
-    char *saved, *published, *mods_root, *user_root;
+    char *saved, *published;
     size_t bad = 0;
     AcquireSRWLockShared(&g_lock);
     saved = g_saved_dir ? sh_text(g_saved_dir) : sh_saved_maps_cloud_dir(0);
@@ -5207,21 +5316,7 @@ static void mc_kept_read(mc_kept *k, int drop_played)
     k->unreadable += bad;
     mc_kept_dir(k, saved, 1);
     if (!drop_played) mc_kept_dir(k, published, 0);
-    mods_root = mc_mods_root();
-    user_root = mc_user_root_from_mods(mods_root);
-    if (user_root) {
-        char *rawmaps = sh_textf("%s\\rawmaps", user_root);
-        char *maps_dir = sh_textf("%s\\maps", user_root);
-        char *root_raw = sh_textf("%s\\rawmap.json", user_root);
-        mc_kept_walk_json(k, rawmaps, mods_root, 0);
-        mc_kept_walk_json(k, maps_dir, mods_root, 0);
-        mc_kept_opt_json_file(k, root_raw);
-        free(root_raw);
-        free(maps_dir);
-        free(rawmaps);
-    }
-    free(user_root);
-    free(mods_root);
+    k->unreadable += sh_cache_each_rawmap(mc_kept_rawmap, k);
     free(saved);
     free(published);
 }
@@ -5231,7 +5326,7 @@ static void mc_kept_read(mc_kept *k, int drop_played)
 static sh_cache_held_fn g_held, g_held_releases;
 
 static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int include_providers,
-                        sh_cache_sweep_stats *out)
+                        int preview, sh_cache_sweep_stats *out)
 {
     mc_kept kept;
     mc_set blobs = { 0 };
@@ -5245,16 +5340,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
     /* Import writes a library entry and its blobs as one reference for collection. */
     AcquireSRWLockExclusive(&g_library_lock);
     mc_kept_read(&kept, drop_played);
-    if (g_library) {
-        sh_modmanifest_list library = {0};
-        if (!g_library(&library)) kept.unreadable++;
-        for (i = 0; i < library.count; i++) {
-            const sh_modmanifest_row *r = &library.rows[i];
-            mc_set_add(&kept.comps, r->build);
-            for (size_t k = 0; k < r->unit_count; k++) mc_set_add(&kept.units, r->units[k]);
-        }
-        sh_modmanifest_list_free(&library);
-    }
+    if (g_library && !g_library(mc_keep_prefab, &kept)) kept.unreadable++;
     memset(&cur, 0, sizeof cur);
     if (sh_modmanifest_current(&cur)) {
         for (i = 0; i < cur.count; i++) {
@@ -5275,7 +5361,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
     st.maps = kept.maps;
     if (kept.unreadable) {
         /* A kept map that does not read may use any unit here: nothing is removed until it reads. */
-        mc_logf("MODS: content: the sweep removed nothing because it could not read every kept map or prefab (%zu unreadable)",
+        if (!preview) mc_logf("MODS: content: the sweep removed nothing because it could not read every kept map or prefab (%zu unreadable)",
                 kept.unreadable);
         st.unreadable = kept.unreadable;
         goto done;
@@ -5352,7 +5438,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
                 if (!strcmp(g_inflight_units[j].hash, hash)) { held_now = 1; break; }
             ReleaseSRWLockShared(&g_lock);
             if (!held_now) {
-                if (mc_delete(path)) st.units_removed++;
+                if (!preview && mc_delete(path)) st.units_removed++;
                 free(path);
                 continue;
             }
@@ -5381,7 +5467,8 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
             unsigned long long size = 0;
             if (path && mc_hex64(leaves[j]) && !mc_set_has(&blobs, leaves[j])) {
                 (void)mc_exists(path, &size);
-                if (mc_delete(path)) { st.blobs_removed++; st.bytes_removed += size; }
+                if (preview || mc_delete(path)) { st.blobs_removed++; st.bytes_removed += size; }
+                else st.bytes_kept += size;
             } else if (path && mc_exists(path, &size)) st.bytes_kept += size;
             free(path);
         }
@@ -5389,6 +5476,10 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         free(sub);
     }
     mc_list_free(names, names ? n : 0);
+    if (preview) {
+        ReleaseSRWLockExclusive(&g_disk);
+        goto done;
+    }
     /* Compositions no kept map's row uses, and what a crash left of a composition being made or replaced. */
     names = sdir ? mc_list(sdir, "*", 1, &n) : NULL;
     for (i = 0; names && i < n; i++) {
@@ -5640,69 +5731,18 @@ static void mc_report_dir(mc_report *rep, const char *dir, int published)
     mc_list_free(names, names ? n : 0);
 }
 
-static void mc_report_user_json_file(mc_report *rep, const char *path, const char *key)
+static void mc_report_rawmap(void *ctx, const char *relative, const char *text, size_t len)
 {
-    size_t len = 0, clen = 0;
-    unsigned char *text;
-    char *owned = NULL;
-    const char *clean = NULL;
-    if (!path || !key || rep->failed || !mc_exists(path, NULL)) return;
-    text = sh_mb_read_file(path, (size_t)1 << 31, &len);
-    if (!text) return;
-    if (mc_clean_json_view((const char *)text, len, &owned, &clean, &clen) > 0)
-        mc_report_text(rep, key, clean, clen, "kept");
-    free(owned);
-    free(text);
-}
-
-static void mc_report_walk_json(mc_report *rep, const char *dir, const char *rel_prefix, const char *skip_mods,
-                                int depth)
-{
-    char *pat;
-    wchar_t *wp;
-    WIN32_FIND_DATAW fd;
-    HANDLE h;
-    if (!dir || !rel_prefix || depth > 16 || rep->failed) return;
-    if ((skip_mods && !_stricmp(dir, skip_mods)) || !mc_dir_exists(dir)) return;
-    pat = sh_textf("%s\\*", dir);
-    wp = pat ? sh_mb_wpath(pat) : NULL;
-    h = wp ? FindFirstFileW(wp, &fd) : INVALID_HANDLE_VALUE;
-    free(wp);
-    free(pat);
-    while (h != INVALID_HANDLE_VALUE) {
-        if (!rep->failed && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-            wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                if (fd.cFileName[0] != L'.' || !_wcsicmp(fd.cFileName, L".local")) {
-                    char *leaf = sh_mb_utf8(fd.cFileName);
-                    char *sub = leaf ? sh_textf("%s\\%s", dir, leaf) : NULL;
-                    char *subrel = leaf ? sh_textf("%s\\%s", rel_prefix, leaf) : NULL;
-                    if (sub && subrel) mc_report_walk_json(rep, sub, subrel, skip_mods, depth + 1);
-                    free(subrel);
-                    free(sub);
-                    free(leaf);
-                }
-            } else {
-                size_t wl = wcslen(fd.cFileName);
-                if (wl > 5 && !_wcsicmp(fd.cFileName + wl - 5, L".json") &&
-                    !(wl > 10 && !_wcsicmp(fd.cFileName + wl - 10, L".meta.json"))) {
-                    char *leaf = sh_mb_utf8(fd.cFileName);
-                    char *path = leaf ? sh_textf("%s\\%s", dir, leaf) : NULL;
-                    char *key = leaf ? sh_textf("rawmap:%s\\%s", rel_prefix, leaf) : NULL;
-                    mc_report_user_json_file(rep, path, key);
-                    free(key);
-                    free(path);
-                    free(leaf);
-                }
-            }
-        }
-        if (!FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
-    }
+    mc_report *rep = (mc_report *)ctx;
+    char *key = sh_textf("rawmap:%s", relative);
+    if (!key) rep->failed = 1;
+    else if (!rep->failed) mc_report_text(rep, key, text, len, "kept");
+    free(key);
 }
 
 static void mc_report_run(mc_report *rep)
 {
-    char *saved, *published, *root = mc_mods_root(), *user_root = mc_user_root_from_mods(root), *links = NULL;
+    char *saved, *published, *root = mc_mods_root(), *links = NULL;
     if (root && sh_mb_record_get(root, SH_MODPUBLISH_LINKS_SECTION, &links) == 1 && links)
         rep->links = mpj_parse(links, strlen(links));
     free(links);
@@ -5713,18 +5753,7 @@ static void mc_report_run(mc_report *rep)
     (void)sh_saved_maps_each(mc_report_slot, rep, NULL);
     mc_report_dir(rep, saved, 0);
     mc_report_dir(rep, published, 1);
-    if (user_root) {
-        char *rawmaps = sh_textf("%s\\rawmaps", user_root);
-        char *maps_dir = sh_textf("%s\\maps", user_root);
-        char *root_raw = sh_textf("%s\\rawmap.json", user_root);
-        mc_report_walk_json(rep, rawmaps, "rawmaps", root, 0);
-        mc_report_walk_json(rep, maps_dir, "maps", root, 0);
-        mc_report_user_json_file(rep, root_raw, "rawmap:rawmap.json");
-        free(root_raw);
-        free(maps_dir);
-        free(rawmaps);
-    }
-    free(user_root);
+    (void)sh_cache_each_rawmap(mc_report_rawmap, rep);
     free(root);
     free(saved);
     free(published);
@@ -5818,12 +5847,17 @@ void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
 
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, held, held_count, 0, out);
+    return mc_sweep_run(drop_played, held, held_count, 0, 0, out);
 }
 
 int sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, NULL, 0, 1, out);
+    return mc_sweep_run(drop_played, NULL, 0, 1, 0, out);
+}
+
+void sh_cache_preview_clear(sh_cache_sweep_stats *out)
+{
+    (void)mc_sweep_run(1, NULL, 0, 1, 1, out);
 }
 
 /* The sweep at start and after a map is deleted or a mod uninstalled, off the calling thread. */

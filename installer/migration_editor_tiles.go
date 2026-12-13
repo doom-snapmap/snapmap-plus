@@ -99,25 +99,15 @@ func mergeImportedTilesJSON(existingRaw, incomingRaw []byte) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func editorTiles(dir string, put func(string, []byte) error, remove func(string) error) error {
+func editorTiles(dir, salt string, put func(string, []byte) error, remove func(string) error) error {
 	if err := editorNativeDecls(dir, put, remove); err != nil {
 		return err
 	}
-	var doc struct {
-		Build modSourceIdentity `json:"snapmap-plus"`
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "mod.json"))
-	if err != nil {
-		return err
-	}
-	if err = json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &doc); err != nil {
-		return err
-	}
-	shared := campaignTabOwner(doc.Build.Salt)
+	shared := campaignTabOwner(salt)
 	tiles := map[string]map[string]string{}
 	root := filepath.Join(dir, "decls", "snapeditorentitydef")
 	out := map[string]any{"tiles": tiles}
-	err = walkLibrary(root, func(path string, entry fs.DirEntry, _ error) error {
+	err := walkLibrary(root, func(path string, entry fs.DirEntry, _ error) error {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".decl") {
 			return nil
 		}
@@ -254,7 +244,12 @@ func editorNativeDecls(dir string, put func(string, []byte) error, remove func(s
 // This folder is private installer staging. The journal handles all writes to the player folder.
 func stageEditorTiles(dir string) error {
 	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
-	return editorTiles(dir, func(path string, body []byte) error {
+	doc, _, err := earlierDescriptor(dir)
+	if err != nil {
+		return err
+	}
+	salt, _ := descriptorFields(doc)
+	return editorTiles(dir, salt, func(path string, body []byte) error {
 		if !plainPath(path) {
 			return fmt.Errorf("linked editor file %s", path)
 		}

@@ -60,7 +60,8 @@ func preparePlayerMigration(doom, data, explicit string) (*migrationPlan, func()
 }
 
 func preparePlayerMigrationWithScope(doom, data, explicit string, scope migrationScope) (*migrationPlan, func(), error) {
-	ui.Section("Checking earlier content")
+	ui.beginMigration()
+	ui.LazySection("Preparing migration")
 	if explicit == "" {
 		scope = scope.normalized()
 		if !scope.all() {
@@ -83,13 +84,12 @@ func preparePlayerMigrationWithScope(doom, data, explicit string, scope migratio
 			}
 		}
 		if !retry {
-			p.reportDeferred()
-			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 {
+			if !p.ready() {
+				ui.Section("Migrating content")
+				p.reportDeferred()
+			}
+			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 && len(p.Unchanged) == 0 {
 				ui.OK("No earlier content needs migration.")
-				if p.alreadyUpdatedSaves > 0 {
-					ui.Note("%d earlier My Maps save(s) already have updated copies in %s (My Maps opens them automatically).",
-						p.alreadyUpdatedSaves, filepath.Join(data, "rawmaps", "Updated saves"))
-				}
 			}
 			return p, cleanup, nil
 		}
@@ -149,7 +149,7 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 			} else {
 				existing.data, existing.work = data, pending
 				existing.journalHash = journalHash(body)
-				if ierr := existing.inspect(true); ierr != nil {
+				if ierr := existing.inspect(true, nil); ierr != nil {
 					if err := archiveStale(ierr.Error()); err != nil {
 						return nil, func() {}, err
 					}
@@ -299,44 +299,14 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 	return p, cleanup, nil
 }
 
-func (p *migrationPlan) preferences() error {
-	file := filepath.Join(p.data, "config.json")
-	if !plainPath(file) {
-		p.keepOverrides = true
-		ui.Warn("Skipped linked config.json and its loose overrides.")
-		return nil
-	}
-	src := file
-	adopted := false
-	f, err := os.Open(src)
-	if errors.Is(err, fs.ErrNotExist) {
-		for _, home := range p.legacyHomes() {
-			if samePath(home, p.data) {
-				continue
-			}
-			cand := filepath.Join(home, "config.json")
-			if !plainPath(cand) || !isRegular(cand) {
-				continue
-			}
-			if lf, lerr := os.Open(cand); lerr == nil {
-				f, err, src, adopted = lf, nil, cand, true
-				break
-			}
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-	}
-	var body []byte
-	if err == nil {
-		defer f.Close()
-		body, err = io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
-	}
-	if err != nil {
-		p.keepOverrides = true
-		ui.Warn("Could not read %s. Kept it and its loose overrides: %v.", src, err)
-		return nil
-	}
+type configUpdate struct {
+	next             []byte
+	adopt, keepLoose bool
+}
+
+// The current file always wins. In its absence, look for the first supported
+// legacy file, in the same order for the interactive prompt and the plan.
+func (p *migrationPlan) configUpdate(preview bool) configUpdate {
 	hasLoose := false
 	for _, home := range p.legacyHomes() {
 		if earlierPathExists(filepath.Join(home, "overrides")) || earlierPathExists(filepath.Join(home, "strings")) {
@@ -347,22 +317,63 @@ func (p *migrationPlan) preferences() error {
 	if !hasLoose && p.Doom != "" && earlierPathExists(filepath.Join(p.Doom, "base", "overrides")) {
 		hasLoose = true
 	}
-	next, keepLoose, err := migratePlayerConfig(body, hasLoose)
-	p.keepOverrides = keepLoose
-	if err != nil {
-		p.keepOverrides = true
-		ui.Warn("Kept config.json and its loose overrides: %v.", err)
-		return nil
+	var result configUpdate
+	for _, home := range p.legacyHomes() {
+		src := filepath.Join(home, "config.json")
+		adopt := !samePath(home, p.data)
+		var body []byte
+		var err error
+		if !plainPath(src) {
+			err = fmt.Errorf("linked or inaccessible path")
+		} else {
+			var f *os.File
+			f, err = os.Open(src)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				body, err = io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+				f.Close()
+			}
+		}
+		keep, supported := hasLoose, false
+		var next []byte
+		if err == nil {
+			next, keep, supported, err = migratePlayerConfig(body, hasLoose)
+		}
+		if !supported {
+			if !preview {
+				if err == nil {
+					err = fmt.Errorf("unsupported or ambiguous preferences")
+				}
+				ui.Warn("Left %s unchanged (%v).", src, err)
+			}
+			if adopt {
+				result.keepLoose = hasLoose
+				continue
+			}
+			return configUpdate{keepLoose: keep}
+		}
+		if !preview && keep {
+			ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json. Enable it or move them into mods/ to use them.")
+		}
+		if !adopt && bytes.Equal(body, next) {
+			next = nil
+		}
+		return configUpdate{next: next, adopt: adopt, keepLoose: keep}
 	}
-	if keepLoose {
-		ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json; enable it or move them into mods/ to use them.")
-	}
-	if adopted || !bytes.Equal(body, next) {
-		if err := p.putBytes(file, next, "Mods", !adopted); err != nil {
+	return result
+}
+
+func (p *migrationPlan) preferences() error {
+	cfg := p.configUpdate(false)
+	p.keepOverrides = cfg.keepLoose
+	if cfg.next != nil {
+		file := filepath.Join(p.data, "config.json")
+		if err := p.putBytes(file, cfg.next, "Mods", !cfg.adopt); err != nil {
 			p.keepOverrides = true
-			ui.Warn("Could not stage updated config.json; kept it and its loose overrides: %v.", err)
+			ui.Warn("Could not stage updated config.json. Kept it and its loose overrides: %v.", err)
 			p.skipItem("config.json", file, err)
-			return nil
 		}
 	}
 	return nil
@@ -372,37 +383,23 @@ func (p *migrationPlan) ready() bool {
 	return len(p.Changes) > 0 || samePath(p.work, migrationJournal(p.data))
 }
 
-func showMigrationCount(label string, n int, names []string) {
-	color := ansiGrey
-	if n > 0 {
-		color = ansiCyan
-	}
-	value := fmt.Sprint(n)
-	if len(names) > 0 {
-		value += "\n" + strings.Join(names, "\n")
-	}
-	ui.field(label, value, color)
-}
-
 func (p *migrationPlan) consent(yes bool) bool {
-	ui.Section("Migration summary")
+	ui.LazySection("Before migration")
 	if samePath(p.work, migrationJournal(p.data)) {
 		ui.Note("Resume the interrupted migration.")
-	} else {
+	} else if !yes {
 		preview := p.modPreview()
-		showMigrationCount("Mods", len(preview.Names), preview.Names)
+		ui.Field("Items to migrate", fmt.Sprint(len(preview.Names)+p.Maps+p.Prefabs))
 		if preview.Settings {
 			ui.field("Settings", "Update config.json", ansiCyan)
 		}
 		if preview.Shared {
 			ui.field("Shared mod data", "Update", ansiCyan)
 		}
-		showMigrationCount("Maps and rawmaps", p.Maps, nil)
-		showMigrationCount("Prefabs", p.Prefabs, nil)
 	}
 	if len(p.VanillaMaps) > 0 {
 		ui.field("Make vanilla", strings.Join(p.VanillaMaps, "\n"), ansiYellow)
-		ui.Note("Earlier mod files are missing. These maps and prefabs will lose their mod content and keep their stock content.")
+		ui.Note("These maps and prefabs will keep their stock content and lose their earlier mod content.")
 	}
 	if len(p.PrefabStock) > 0 {
 		ui.field("Uses DOOM files", strings.Join(p.PrefabStock, "\n"), ansiCyan)
@@ -413,26 +410,6 @@ func (p *migrationPlan) consent(yes bool) bool {
 		ui.Note("Earlier mod files are missing. These prefabs keep everything they place, and the Prefabs tab names the mod each one needs.")
 		if p.BackupDir != "" {
 			ui.Note("To convert one from its original mod files later, restore them, copy the prefab back from the pre-1.0 backup and run the installer again.")
-		}
-	}
-	if len(p.Skipped) > 0 {
-		names := make([]string, 0, len(p.Skipped))
-		for _, s := range p.Skipped {
-			names = append(names, s.Name)
-		}
-		ui.field("Skipped (untouched)", strings.Join(names, "\n"), ansiYellow)
-		ui.Note("These items could not be migrated and were left untouched; the rest will still migrate.")
-	}
-	if len(p.Deferred) > 0 {
-		ui.field("Kept as they are", fmt.Sprint(len(p.Deferred)), ansiYellow)
-		ui.Note("These earlier items were not updated; each is named above with its reason. The rest will still migrate.")
-	}
-	if p.BackupDir != "" {
-		ui.PathField("Pre-1.0 backup", p.BackupDir)
-	}
-	if yes {
-		if p.BackupDir != "" {
-			ui.Note("Untouched pre-1.0 files will be backed up to %s before anything changes.", p.BackupDir)
 		}
 	}
 	prompt := "Continue with migration?"
@@ -472,16 +449,15 @@ func convertWithConsent(data, file string, yes bool) error {
 		var missing *missingEarlierPins
 		var prototype unavailablePrototype
 		var catalog prefabCatalogError
-		if errors.As(err, &catalog) {
-			return catalog
+		switch {
+		case errors.As(err, &catalog):
+			err = catalog
+		case errors.As(err, &missing):
+			err = fmt.Errorf("restore this export's original mod files and try again")
+		case errors.As(err, &prototype):
+			err = fmt.Errorf("this export uses an unrecognized earlier mod record")
 		}
-		if errors.As(err, &missing) {
-			return fmt.Errorf("restore this export's original mod files and try again")
-		}
-		if errors.As(err, &prototype) {
-			return fmt.Errorf("this export uses an unrecognized earlier mod record")
-		}
-		return err
+		return &migrationFileError{file, err}
 	}
 	if !plan.ready() {
 		return nil

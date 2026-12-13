@@ -42,6 +42,8 @@ char *sh_dt_enemy_behavior(const char *salt, const char *entitydef, sh_dt_enemy_
 char *sh_dt_scripted_enemy_route(int route_kind, const char *text, size_t len, size_t *out_len);
 /* Read the placed entity and caption tag of a Toybox row. Each returned string is caller-owned. */
 void sh_dt_tile_fields(const char *text, size_t len, char **entity, char **tag);
+/* Materialize a derived editor tile's sparse property sheets against its native parent. */
+int sh_editor_sheets_inherit(sh_dt *tree, const sh_dt *parent);
 void sh_dt_remove_child(sh_dt_node *parent, int index);
 /* Allocate a detached block or scalar, then attach it to its containing tree. */
 sh_dt_node *sh_dt_member(sh_dt *t, const char *key, int block);
@@ -79,11 +81,10 @@ char *sh_dt_diff(const char *request, const char *stock, size_t stock_len, const
 char *sh_dt_edits_keep(const char *element, size_t len, int (*keep)(void *context, const char *entry), void *context,
                        sh_dt_counts *counts, int *dropped);
 
-/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An operation is support when it adds an
- * entry or a field, at least one name its value spells is under the mod's namespace `ns` ("mods/<salt>/") and no
- * name it spells is another (a name is a value with a '/' in it); every other operation (a changed or removed
- * value, a removed entry, an addition naming DOOM's content or naming nothing) is rule scope. An element whose
- * `rule` root names a rules/<id>/ rule ("rule/<id>") is rule scope whole. */
+/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An added entry or field is support
+ * if it names only the mod's own content under ns ("mods/<salt>/"). A nameless entry is also support, but a
+ * nameless new field (OP_SET) overrides a stock default and has rule scope. Changes, removals and additions
+ * naming other content have rule scope. A named rule ("rule/<id>") puts the whole element in rule scope. */
 typedef struct sh_dt_scope {
     int support, rule;                 /* operations of each scope */
     char *edits;                       /* malloc'd "startingInventory removed, item added (names art/x)": the rule

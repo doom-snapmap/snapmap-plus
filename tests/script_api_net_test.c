@@ -1468,6 +1468,15 @@ static void test_coop_local_player_and_input_mods(void)
           g_customs[0].pkt[4] == 0 &&
           g_customs[0].pkt[5] == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
 
+    {
+        sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 0, 6 }, 0, 0 };
+        CHECK(sh_script_net_magazine(-1, &m));
+        CHECK(g_ncustoms == 2 && g_customs[1].to_host && g_customs[1].len == sizeof m + 5);
+        CHECK(!sh_script_net_receive_raw(0, g_customs[1].pkt, g_customs[1].len));
+        m.kind = SH_MAG_SET;
+        CHECK(!sh_script_net_magazine(1, &m));
+    }
+
     /* Switch to Host realm and receive peer 1's modifier frame via HandleReliableMsg(0x32). */
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);
@@ -1488,6 +1497,20 @@ static void test_coop_local_player_and_input_mods(void)
     CHECK(sh_script_api_net_remote_input_mods(&g_ents[1], &rmask) == 1 &&
           rmask == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
     CHECK(sh_script_api_net_remote_input_mods(&g_ents[0], &rmask) == 0);
+
+    {
+        sh_mag_message m = { SH_MAG_RESULT, { 1, 2, 3, 0, 0, 6 }, 6, 0 };
+        CHECK(sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len));
+        CHECK(!sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len - 1));
+        CHECK(sh_script_net_magazine(1, &m));
+        CHECK(g_ncustoms == 3 && !g_customs[2].to_host && g_customs[2].peer_mask == 2);
+        CHECK(!sh_script_net_receive_raw(1, g_customs[2].pkt, g_customs[2].len));
+        g_fake_is_host = 0;
+        g_fake_host_peer = 0;
+        CHECK(!sh_script_net_receive_raw(1, g_customs[2].pkt, g_customs[2].len));
+        CHECK(sh_script_net_receive_raw(0, g_customs[2].pkt, g_customs[2].len));
+        g_fake_is_host = 1;
+    }
 
     sh_script_net_set_product_receiver(NULL);
     sh_script_net_reset();
@@ -1965,6 +1988,35 @@ static void test_late_join(void)
     g_fake_is_host = 1; g_fake_local_peer = -1; g_fake_host_peer = 0;
 }
 
+static void test_magazine_frames(void)
+{
+    sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 4, 5 }, 0, 0 };
+    uint8_t frame[5 + sizeof m] = {
+        SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_MAGAZINE, 0
+    };
+    setup_fake_env();
+    g_fake_is_mp = 1;
+    g_fake_is_host = 1;
+    g_fake_peer_count = 3;
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    memcpy(frame + 5, &m, sizeof m);
+    CHECK(!sh_script_net_receive_raw(-1, frame, sizeof frame));
+    CHECK(!sh_script_net_receive_raw(1, frame, sizeof frame - 1));
+    CHECK(sh_script_net_receive_raw(1, frame, sizeof frame));
+    m.kind = SH_MAG_RESULT;
+    memcpy(frame + 5, &m, sizeof m);
+    CHECK(!sh_script_net_receive_raw(1, frame, sizeof frame));
+    g_fake_is_host = 0;
+    g_fake_host_peer = 2;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(!sh_script_net_receive_raw(0, frame, sizeof frame));
+    CHECK(sh_script_net_receive_raw(2, frame, sizeof frame));
+    frame[4] = 1;
+    CHECK(!sh_script_net_receive_raw(2, frame, sizeof frame));
+    sh_script_net_reset();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 int main(void)
 {
     test_bitmsg_layout();
@@ -1985,6 +2037,7 @@ int main(void)
     test_entity_net_vars();
     test_entity_net_var_cap();
     test_late_join();
+    test_magazine_frames();
     if (g_fail) return 1;
     printf("script_api_net_test: ok\n");
     return 0;

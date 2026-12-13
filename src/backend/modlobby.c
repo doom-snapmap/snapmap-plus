@@ -243,6 +243,17 @@ int sh_modlobby_migration_action(int game_lobby, int modded, int in_match)
     return in_match ? SH_MODLOBBY_MIGRATION_LEAVE : SH_MODLOBBY_MIGRATION_GREET;
 }
 
+int sh_modlobby_active_place(int session_state, int lobby_type, int is_host, int is_peer, int peer_only)
+{
+    if (session_state < 4 || (lobby_type != 1 && lobby_type != 2)) return 0;
+    return peer_only ? (!is_host && is_peer != 0) : (is_host != 0 || is_peer != 0);
+}
+
+int sh_modlobby_migration_clears_wait(int game_lobby, int is_host, int in_match)
+{
+    return game_lobby != 0 && is_host != 0 && !in_match;
+}
+
 size_t sh_modlobby_hello_frame(uint8_t *out, size_t cap, int migrated)
 {
     if (!out || cap < 3) return 0;
@@ -279,7 +290,7 @@ static void lb_member_text(const sh_modlobby_member *m, int with_parens, char *o
 {
     int percent, state = sh_modlobby_state_of(m->user, &percent);
     const char *name = m->name && m->name[0] ? m->name : "a player";
-    if (state == SH_MODLOBBY_DOWNLOADING)
+    if (state == SH_MODLOBBY_DOWNLOADING && percent > 0)
         _snprintf_s(out, cap, _TRUNCATE, with_parens ? "%s (%d%%)" : "%s %d%%", name, percent);
     else if (state == SH_MODLOBBY_FAILED)
         _snprintf_s(out, cap, _TRUNCATE, with_parens ? "%s (could not get it)" : "%s could not get it", name);
@@ -471,6 +482,7 @@ const char *sh_modlobby_check_sites(const sh_modlobby_sites *s, sh_modlobby_boun
 #include "engine_globals.h"
 #include "modpublished.h"
 #include "script/api/net/script_api_net.h"
+#include "../fault_shield/load_screen_stop.h"
 
 /* idLobby (the session's game lobby, session vtable +0x210). */
 #define LB_TYPE          0x1E80   /* 1: a game lobby */
@@ -974,11 +986,19 @@ static void lb_become_host_detour(void *lobby)
     ((lb_become_host_fn)g_lb.orig_become)(lobby);
     if (!InterlockedCompareExchange(&g_lb.ready, 0, 0) || !lb_is_host(lobby)) return;
     item[0] = rev[0] = 0;
-    __try {
-        action = sh_modlobby_migration_action(lb_int(lobby, LB_TYPE) == 1,
-                                              lb_lobby_modded(lobby, item, sizeof item, rev, sizeof rev),
-                                              lb_in_match(lobby));
-    } __except (EXCEPTION_EXECUTE_HANDLER) { action = SH_MODLOBBY_MIGRATION_NONE; }
+    {
+        int is_game = lb_int(lobby, LB_TYPE) == 1;
+        int in_match = lb_in_match(lobby);
+        if (sh_modlobby_migration_clears_wait(is_game, 1, in_match)) {
+            g_lb.line_at = 0;
+            sh_modpub_lobby_migrated();
+        }
+        __try {
+            action = sh_modlobby_migration_action(is_game,
+                                                  lb_lobby_modded(lobby, item, sizeof item, rev, sizeof rev),
+                                                  in_match);
+        } __except (EXCEPTION_EXECUTE_HANDLER) { action = SH_MODLOBBY_MIGRATION_NONE; }
+    }
     if (action == SH_MODLOBBY_MIGRATION_LEAVE) {
         lb_logf("MODS: lobby: became host of '%s' during its match; the match ends", item);
         lb_leave(lobby, SH_MODLOBBY_HOST_LEFT);
@@ -1087,11 +1107,18 @@ static void lb_host_left_tick(void *lobby)
     lb_leave(lobby, SH_MODLOBBY_HOST_LEFT);
 }
 
-/* The joiner: clears a stale cached state code on lobby/map change, and answers a HELLO's requests. */
+/* The joiner: clears stale cached state/HELLO requests outside a peer game lobby, and answers a HELLO's requests. */
 static void lb_joiner_tick(void *lobby)
 {
     char item[128], rev[128];
-    if (!lobby || lb_is_host(lobby) || !lb_lobby_modded(lobby, item, sizeof item, rev, sizeof rev)) {
+    if (!lobby || lb_is_host(lobby)) {
+        g_lb.join_item[0] = g_lb.join_rev[0] = 0;
+        InterlockedExchange(&g_lb.last_code, 0);
+        InterlockedExchange(&g_lb.reply_due, 0);
+        if (!lobby) InterlockedExchange(&g_lb.newer_due, 0);
+        return;
+    }
+    if (!lb_lobby_modded(lobby, item, sizeof item, rev, sizeof rev)) {
         if (g_lb.join_item[0]) {
             g_lb.join_item[0] = g_lb.join_rev[0] = 0;
             InterlockedExchange(&g_lb.last_code, 0);
@@ -1129,6 +1156,17 @@ static void lb_host_tick(void *lobby, unsigned long long now)
         if (sh_script_net_send_product(lobby, p, body, len)) g_lb.greeted |= 1u << p;
     }
     (void)lb_admit(lobby, members, n, now);
+}
+
+static void lb_map_cancel(int aborting)
+{
+    if (!InterlockedCompareExchange(&g_lb.ready, 0, 0)) return;
+    g_lb.line_at = 0;
+    if (aborting && g_lb.line_shown) {
+        sh_modpublished_lobby_line(NULL);
+        g_lb.line_shown = 0;
+        g_lb.line[0] = 0;
+    }
 }
 
 void sh_modlobby_poll(void)
@@ -1249,6 +1287,7 @@ int sh_modlobby_install(const sig_result *results, size_t count, const uint8_t *
     orig[3] = &g_lb.orig_peer; orig[4] = &g_lb.orig_become; orig[5] = &g_lb.orig_connect;
     for (size_t i = 0; i < LB_HOOKS; i++) if (!*orig[i]) goto failed;
     for (size_t i = 0; i < LB_HOOKS; i++) if (hook_commit(*orig[i]) != B2_PATCH_OK) goto failed;
+    (void)sh_load_screen_stop_add_map_end(lb_map_cancel);
     InterlockedExchange(&g_lb.ready, 1);
     backend_log("MODS: lobby: co-op lobbies for modded maps installed (the host's start waits for every player's map "
                 "content and removes players without this Snapmap+; a joiner downloads in the lobby; a host "

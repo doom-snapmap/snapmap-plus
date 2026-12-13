@@ -77,7 +77,11 @@ static void snapshot_dimensions_follow_array_order(void)
     assert(out.regions[0].depth == 91 && out.regions[1].depth == 64);
     assert(out.regions[1].c[0][0] == -8.0f);
 }
-void backend_log(const char *text) { (void)text; }
+static char callback_log[1024];
+void backend_log(const char *text)
+{
+    if (strstr(text, "main-thread callback")) strncpy_s(callback_log, sizeof callback_log, text, _TRUNCATE);
+}
 sh_iface *sh_ui_get_iface(void) { return NULL; }
 
 static int execute(int kind, int id, const char *text)
@@ -818,8 +822,61 @@ static void test_grab_model_box_frame(void)
     g_grab_frame_tramp = NULL;
 }
 
+static struct {
+    unsigned char reserved[0x44];
+    int ids[32], depth;
+} editor_allocator;
+
+static void *test_editor_allocator(void) { return &editor_allocator; }
+static void test_editor_push(void *self, int heap)
+{
+    assert(self == &editor_allocator);
+    editor_allocator.ids[editor_allocator.depth++] = heap;
+}
+static void test_editor_pop(void *self)
+{
+    assert(self == &editor_allocator);
+    --editor_allocator.depth;
+}
+
+static int test_materialize(void *context)
+{
+    int *heap = context;
+    *heap = editor_allocator.ids[editor_allocator.depth - 1];
+    return 1;
+}
+
+static int test_faulting_callback(void *context)
+{
+    (void)context;
+    RaiseException(0xe0000042u, 0, 0, NULL);
+    return 1;
+}
+
+static void test_editor_decl_heap(void)
+{
+    int allocation = -1;
+    g_editor_heap.get = test_editor_allocator;
+    g_editor_heap.push = test_editor_push;
+    g_editor_heap.pop = test_editor_pop;
+    editor_allocator.depth = 1;
+    editor_allocator.ids[0] = 2;
+    assert(ae_main_call_invoke(test_materialize, &allocation) == 1 && allocation == 0);
+    assert(editor_allocator.depth == 1 && editor_allocator.ids[0] == 2);
+    assert(!ae_main_call_invoke(test_faulting_callback, NULL));
+    assert(editor_allocator.depth == 1 && editor_allocator.ids[0] == 2);
+    assert(strstr(callback_log, "status=0xe0000042") && strstr(callback_log, ".dll+0x") &&
+           strstr(callback_log, "callback=apply_dispatch_test.exe+0x"));
+    assert(ae_main_call_invoke(test_materialize, &allocation) == 1);
+    editor_allocator.depth = 32;
+    allocation = -1;
+    assert(!ae_main_call_invoke(test_materialize, &allocation) && allocation == -1);
+    editor_allocator.depth = 1;
+}
+
 int main(void)
 {
+    test_editor_decl_heap();
     snapshot_dimensions_follow_array_order();
     test_network_static_edit();
     test_entity_bounds_detour();

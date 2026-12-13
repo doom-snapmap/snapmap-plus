@@ -10,23 +10,33 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'snapmap-plus-workers-'));
 
 async function run() {
   let issueWrites = 0;
+  async function github(request) {
+    const url = new URL(request.url);
+    assert.equal(url.hostname, 'api.github.com');
+    if (request.method === 'GET' && url.pathname.endsWith('/issues')) return Response.json([]);
+    assert.equal(request.method, 'POST');
+    assert.ok(url.pathname.endsWith('/issues'));
+    const issue = await request.json();
+    assert.equal(issue.title, '[Bug] Local runtime test');
+    assert.ok(issue.labels.includes('vulkan'));
+    issueWrites++;
+    return Response.json({ number: 123 });
+  }
+  const mainModule = 'feedback/worker.js';
+  const modules = {};
+  for (const file of [mainModule, 'src/workers/request_body.js']) {
+    modules[file] = { type: 'esm', contents: fs.readFileSync(path.join(root, file), 'utf8') };
+  }
   const feedback = new Miniflare({
-    name: 'feedback-runtime-test',
-    modules: true, modulesRoot: root, scriptPath: path.join(root, 'feedback/worker.js'),
-    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
-    compatibilityDate: '2026-07-01', bindings: { GITHUB_TOKEN: 'local-test-token' },
-    outboundService: async request => {
-      const url = new URL(request.url);
-      assert.equal(url.hostname, 'api.github.com');
-      if (request.method === 'GET' && url.pathname.endsWith('/issues')) return Response.json([]);
-      assert.equal(request.method, 'POST');
-      assert.ok(url.pathname.endsWith('/issues'));
-      const issue = await request.json();
-      assert.equal(issue.title, '[Bug] Local runtime test');
-      assert.ok(issue.labels.includes('vulkan'));
-      issueWrites++;
-      return Response.json({ number: 123 });
-    },
+    workers: [{
+      config: {
+        name: 'feedback-runtime-test',
+        compatibilityDate: '2026-07-01',
+        manifest: { mainModule, modulesRoot: root, modules },
+        env: { GITHUB_TOKEN: { type: 'text', value: 'local-test-token' } },
+      },
+      dev: { outboundService: { type: 'fetcher', handler: github } },
+    }],
   });
   try {
     const response = await feedback.dispatchFetch('http://local.test/report', { method: 'POST',

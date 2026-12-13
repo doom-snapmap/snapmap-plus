@@ -18,6 +18,12 @@ char *sh_iface_textf(const char *fmt, ...)
 }
 void sh_iface_text_free(void *text) { if (text) HeapFree(GetProcessHeap(), 0, text); }
 
+static const char *busy;
+int sh_modscope_busy(char *cause, size_t cap)
+{
+    if (busy) strcpy_s(cause, cap, busy);
+    return busy != NULL;
+}
 static int state_calls[6];
 static int toasts, applies, apply_result = 1;
 static unsigned long generation = 7;
@@ -60,6 +66,18 @@ int main(void)
     table.apply_sync = apply_sync;
     iface.vtbl = &table;
     sh_snapstack_push_ids_backend(0, ids, 6);
+    for (int phase = 0; phase < 2; phase++) {
+        busy = phase ? "Play is running" : "Play is starting";
+        h_bsin(&iface, 3, args);
+        assert(strstr(message, "bsin: ") && strstr(message, busy));
+        h_bscls(&iface, 3, args);
+        assert(strstr(message, "bscls: ") && strstr(message, busy));
+        h_bsincls(&iface, 4, args);
+        assert(strstr(message, "bsincls: ") && strstr(message, busy));
+        assert(g_stacks[0]->count == 6);
+        for (int i = 0; i < 6; i++) assert(!state_calls[i]);
+    }
+    busy = NULL;
     h_bsincls(&iface, 4, args);
     /* Exactly one Entity State edit per entity: no second pass, no separate rebuild. */
     assert(strstr(message, "4 changed, 1 refused, 1 need the command again (of 6 entities)"));

@@ -22,6 +22,7 @@ int sh_engine_dialog_ask(unsigned gdm_id, unsigned button_set, const char *text)
 int sh_engine_dialog_poll(int ticket) { (void)ticket; return 0; }
 void sh_engine_dialog_release(int ticket) { (void)ticket; }
 void sh_commands_main_frame(void) {}
+void crash_report_frame_returned(void) {}
 void sh_player_cheats_frame(void) {}
 
 static void check_image(const char *path)

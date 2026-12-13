@@ -18,6 +18,63 @@ type earlierRowResolver func(earlierObject) (earlierObject, error)
 
 var earlierJSONString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
+// SnapMap strings can contain single-byte text alongside UTF-8. Decode only
+// JSON escapes, including paired surrogates, and copy all other bytes as-is.
+var documentEscapes = regexp.MustCompile(`(?:\\(?:u[\da-fA-F]{4}|.))+`)
+
+func documentString(raw []byte) string {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return ""
+	}
+	text := raw[1 : len(raw)-1]
+	if !bytes.ContainsRune(text, '\\') {
+		return string(text)
+	}
+	return string(documentEscapes.ReplaceAllFunc(text, func(esc []byte) []byte {
+		var decoded string
+		_ = json.Unmarshal([]byte(`"`+string(esc)+`"`), &decoded)
+		return []byte(decoded)
+	}))
+}
+
+func quoteDocumentString(s string) json.RawMessage {
+	out := make([]byte, 1, len(s)+2)
+	out[0] = '"'
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < ' ' || c == '"' || c == '\\' {
+			quoted := pinJSON(s[i : i+1])
+			out = append(out, quoted[1:len(quoted)-1]...)
+		} else {
+			out = append(out, c)
+		}
+	}
+	return append(out, '"')
+}
+
+func documentStrings(raw json.RawMessage) ([]string, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	values := make([]string, len(items))
+	for i, item := range items {
+		if item[0] != '"' && string(item) != "null" {
+			return nil, fmt.Errorf("expected a string")
+		}
+		values[i] = documentString(item)
+	}
+	return values, nil
+}
+
+func quoteDocumentStrings(values []string) json.RawMessage {
+	items := make([]json.RawMessage, len(values))
+	for i, s := range values {
+		items[i] = quoteDocumentString(s)
+	}
+	return pinJSON(items)
+}
+
 func isEarlierModelExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".lwo", ".ase", ".obj", ".bmodel":
@@ -129,10 +186,7 @@ func earlierMapNamespaces(src []byte, ids map[string]string) []byte {
 		if !bytes.Contains(bytes.ToLower(raw), []byte("mods")) {
 			continue
 		}
-		var name string
-		if json.Unmarshal(raw, &name) != nil {
-			continue
-		}
+		name := documentString(raw)
 		before := name
 		for _, id := range slices.Sorted(maps.Keys(ids)) {
 			name = replaceEarlierNamespace(name, id, ids[id])
@@ -141,8 +195,7 @@ func earlierMapNamespaces(src []byte, ids map[string]string) []byte {
 			continue
 		}
 		out.Write(src[last:span[0]])
-		replacement, _ := json.Marshal(name)
-		out.Write(replacement)
+		out.Write(quoteDocumentString(name))
 		last = span[1]
 	}
 	if last == 0 {
@@ -370,48 +423,31 @@ func mergePrefabBlock(block, expected earlierObject) (bool, error) {
 	return added, nil
 }
 
-// A neighboring JSON file belongs to Snapmap+ when it carries recognizable prefab metadata.
-func knownPrefabSide(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
+// pm_earlier_file checks the matching filename, even for an empty file.
+// nil means absent. A present but unreadable JSON value contributes no
+// metadata. The migration journal backs up the original before retirement.
+func prefabSideMetadata(raw []byte) earlierObject {
 	var side earlierObject
-	if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &side) != nil || side == nil {
-		return false
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &side) != nil {
+		return nil
 	}
-	if historicalRows(side["mods"]) {
-		return true
-	}
-	for key, val := range side {
-		switch key {
-		case "desc", "description":
-			var s string
-			if json.Unmarshal(val, &s) == nil {
-				return true
-			}
-		case "tags":
-			var list []string
-			if json.Unmarshal(val, &list) == nil && list != nil {
-				return true
-			}
-		case "summary":
-			var obj earlierObject
-			if json.Unmarshal(val, &obj) == nil && obj != nil {
-				return true
-			}
-		case "mods":
-			var rows []earlierObject
-			if json.Unmarshal(val, &rows) == nil && rows != nil {
-				return true
-			}
-		case "format":
-			var n int
-			if json.Unmarshal(val, &n) == nil && n > 0 {
-				return true
-			}
+	for _, key := range []string{"desc", "description"} {
+		if v := side[key]; len(v) > 0 && v[0] != '"' {
+			delete(side, key)
 		}
 	}
-	return false
+	var tags []json.RawMessage
+	if json.Unmarshal(side["tags"], &tags) != nil || tags == nil {
+		delete(side, "tags")
+	} else {
+		// As in sh_prefab_mods_block, keep the strings in a mixed list.
+		tags = slices.DeleteFunc(tags, func(tag json.RawMessage) bool { return tag[0] != '"' })
+		side["tags"] = pinJSON(tags)
+	}
+	if v := side["mods"]; len(v) > 0 && v[0] != '[' {
+		delete(side, "mods")
+	}
+	return side
 }
 
 func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
@@ -449,10 +485,6 @@ func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
 		block["summary"] = raw
 	}
 	return block, nil
-}
-
-func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierRowCheck) (bool, error) {
-	return earlierRowsMode(block, resolve, check, false)
 }
 
 func earlierRowsMode(block earlierObject, resolve earlierRowResolver, check earlierRowCheck, recoverable bool) (bool, error) {
@@ -630,12 +662,12 @@ func earlierMapBlockMode(raw json.RawMessage, resolve earlierRowResolver, check 
 				if !ok {
 					continue
 				}
-				var old string
-				if err := json.Unmarshal(entry, &old); err != nil {
+				if len(entry) == 0 || entry[0] != '"' {
 					delete(values, key)
 					settingsChanged = true
 					continue
 				}
+				old := documentString(entry)
 				next, err := earlierSetting(key, old)
 				if err != nil {
 					delete(values, key)
@@ -648,7 +680,7 @@ func earlierMapBlockMode(raw json.RawMessage, resolve earlierRowResolver, check 
 				if next == "" {
 					delete(values, key)
 				} else {
-					values[key], _ = json.Marshal(next)
+					values[key] = quoteDocumentString(next)
 				}
 				settingsChanged = true
 			}

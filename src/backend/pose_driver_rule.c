@@ -31,12 +31,15 @@ int sh_pose_driver_extract_leaves(const uint8_t *commands, int count,
 }
 
 float sh_pose_driver_match_phase(const sh_pose_leaf_phase *owner, int owner_count,
-                                 int leaf_idx, uint16_t frames)
+                                 int leaf_idx, uint16_t frames, unsigned native_sync_group)
 {
     float chosen = -1.0f;
     if (!owner || owner_count <= 0 || frames <= 1) return -1.0f;
     if (leaf_idx >= 0 && leaf_idx < owner_count && owner[leaf_idx].frames == frames) {
         chosen = owner[leaf_idx].frame;
+    } else if (!native_sync_group) {
+        /* Independently clocked leaves must match their projected slot. */
+        return -1.0f;
     } else if (owner[0].frames == frames) {
         /* All leaves in a syncGroup share one normalized phase; fall back to
          * the owner's primary synced leaf when a sibling was weight-culled. */

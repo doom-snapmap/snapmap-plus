@@ -96,9 +96,10 @@ func cmdSeed(args []string) error {
 			add(doom, rel, []byte("simulated original SnapHak file "+rel))
 		}
 		add(doom, "dinput8.dll.doomforge.rollback", []byte("simulated file another tool left"))
-		add(profile, `snaphak\prefabs\arena.snapmap.json`, []byte(`{"prefab":"arena"}`))
+		add(profile, `snaphak\prefabs\arena.snapmap.json`, []byte(`{"~type":"idSnapEntityPrefab","entities":[]}`))
 		add(profile, `snaphak\strings\en.json`, []byte(`{"hello":"world"}`))
-		add(profile, `snaphak\rawmap.json`, []byte(`{"rawmap":1}`))
+		add(profile, `snaphak\rawmap.json`, []byte(`{"~type":"idSnapMap","entities":[]}`))
+		add(profile, `snaphak\config.json`, []byte(`{"schema_version":1,"settings":{"theme":"dark","mods.upload_confirmed":true}}`))
 	case "beta19":
 		// v0.2.1-beta.19's pair in an April 2024 folder, its install record and installer copy, and a
 		// data folder (tests/fixtures/store-retired) with an overrides\ package.

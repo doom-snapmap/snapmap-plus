@@ -127,6 +127,13 @@ const global_entry BACKEND_ENGINE_GLOBALS[] = {
       .disp_slot = 3, .disp_tail = 0, .delta = 0, .rva_vk = 0x1FF4CA0u, .rva_gl = 0x200EA70u,
       .site_vk = 0x2A28DBu, .site_gl = 0x2A2AABu },
 
+    { .name = "render_system_slot",
+      /* idRenderSystemLocal pointer read in Frame immediately before SyncWithRender with all three flags clear.
+       * Build 13954591: Vulkan 0x35EA2B8, OpenGL 0x3632158. */
+      .anchor = "48 8B D8 48 8B 0D ?? ?? ?? ?? 4C 8B 11 45 33 C9 45 33 C0 33 D2 41 FF 92 80 00 00 00",
+      .disp_slot = 6, .disp_tail = 0, .delta = 0, .rva_vk = 0x35EA2B8u, .rva_gl = 0x3632158u,
+      .site_vk = 0x159EF30u, .site_gl = 0x159FFA0u },
+
     { .name = "render_world_slot",
       /* idRenderWorld singleton pointer.
        * Build 13954591: Vulkan 0x5C43B30, OpenGL 0x45491B0. */

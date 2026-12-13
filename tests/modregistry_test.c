@@ -1224,6 +1224,18 @@ static void test_weapon_inspectors_and_families(void)
 {
     /* 1. Stock vs custom snapWeaponFamily_t detection. */
     CHECK(sh_modregistry_weapon_family_stock("WEAPON_FAMILY_CHAINGUN", 22) == 1);
+    {
+        const char root[] = "{ edit = { weaponSelectionGroup = \"WEAPONSELECTIONGROUP_8\"; } }";
+        const char child[] = "{ inherit = \"stock/base\"; edit = { } }";
+        const char explicit_mask[] = "{ edit = { snapWeaponFamily = \"65535\"; } }";
+        char *parent = sh_mr_weapon_family_parent(root, sizeof root - 1);
+        CHECK(parent && !*parent);
+        free(parent);
+        parent = sh_mr_weapon_family_parent(child, sizeof child - 1);
+        CHECK(parent && !strcmp(parent, "stock/base"));
+        free(parent);
+        CHECK(!sh_mr_weapon_family_parent(explicit_mask, sizeof explicit_mask - 1));
+    }
     CHECK(sh_modregistry_weapon_family_stock("WEAPON_FAMILY_NONE", 18) == 1);
     CHECK(sh_modregistry_weapon_family_stock("-1", 2) == 1);
     CHECK(sh_modregistry_weapon_family_stock("32768", 5) == 1);
@@ -1232,6 +1244,48 @@ static void test_weapon_inspectors_and_families(void)
     CHECK(sh_modregistry_weapon_family_stock("1073807360", 10) == 0);
     CHECK(sh_modregistry_weapon_family_stock("2147418112", 10) == 0);
     CHECK(sh_modregistry_weapon_family_stock("custom_rifle", 12) == 0);
+
+    /* A family introduced by a map rule alone is assigned to that source. With the rule off,
+     * its editor inspector still uses the same ID, while the stock weapon keeps its bytes. */
+    {
+        const char *weapon = "generated/decls/weapon/player/stock.decl";
+        const char *picker = "generated/decls/snappropertyinspector_weaponcomponentfromentity/all.decl";
+        char edits[1024];
+        snprintf(edits, sizeof edits, "[{\"file\":\"%s\",\"rule\":\"map\",\"ops\":[{\"op\":\"set\","
+                 "\"rule\":1,\"path\":[\"edit\",\"snapWeaponFamily\"],\"entry\":\"snapWeaponFamily = \\\"custom_test\\\";\"}]},"
+                 "{\"file\":\"%s\",\"ops\":[{\"op\":\"set\",\"path\":[\"edit\",\"weaponFamily\"],"
+                 "\"entry\":\"weaponFamily = \\\"WEAPON_FAMILY_PISTOL custom_test custom_other\\\";\"}]}]", weapon, picker);
+        const char *stock = "{ edit = { } }";
+        sh_mr_target targets[] = {{weapon, stock, strlen(stock)}, {picker, stock, strlen(stock)}};
+        sh_mr_source source = {0};
+        source.key = source.who = "modaaaaa";
+        source.edits = edits;
+        source.edits_len = strlen(edits);
+        source.rule_filter = 1;
+        for (int on = 0; on < 2; on++) {
+            sh_mr_result result;
+            source.rules = on ? "map" : "";
+            CHECK(sh_modregistry_generate(&source, 1, targets, 2, NULL, 0, NULL, 0, &result));
+            CHECK(result.nweapon_families == 2);
+            CHECK(result.nweapon_filters == 1 && result.text[1] && strstr(result.text[1], "536870912"));
+            if (result.nweapon_filters) {
+                CHECK(sh_mr_weapon_filter_contains(result.weapon_filters, 8192));
+                CHECK(sh_mr_weapon_filter_contains(result.weapon_filters, SH_MR_WPN_EXT_VALUE(1)));
+                CHECK(sh_mr_weapon_filter_contains(result.weapon_filters, SH_MR_WPN_EXT_VALUE(2)));
+                CHECK(!sh_mr_weapon_filter_contains(result.weapon_filters, SH_MR_WPN_EXT_VALUE(3)));
+                CHECK(!sh_mr_weapon_filter_contains(result.weapon_filters, 16384));
+            }
+            CHECK(on ? result.text[0] && strstr(result.text[0], "1073872896") : result.text[0] == NULL);
+            sh_modregistry_result_free(&result);
+        }
+        snprintf(edits, sizeof edits, "[{\"file\":\"%s\",\"ops\":[{\"op\":\"set\",\"path\":[\"edit\",\"weaponFamily\"],"
+                 "\"entry\":\"weaponFamily = \\\"WEAPON_FAMILY_NONE custom_test\\\";\"}]}]", picker);
+        source.edits_len = strlen(edits);
+        sh_mr_result wildcard;
+        CHECK(sh_modregistry_generate(&source, 1, targets, 2, NULL, 0, NULL, 0, &wildcard));
+        CHECK(!wildcard.nweapon_filters && wildcard.text[1] && strstr(wildcard.text[1], "\"-1\""));
+        sh_modregistry_result_free(&wildcard);
+    }
 
     /* 2. Pure weapon_inspector.decl and weapon_spawner_inspector.decl growth + dedup + pinata fallback. */
     {

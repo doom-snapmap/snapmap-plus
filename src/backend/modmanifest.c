@@ -631,6 +631,14 @@ static int mm_places_nothing(const sh_modmanifest_row *row)
     return row->unit_count + row->missing_count > 0;
 }
 
+/* A support-only pin from an earlier save implies map-wide use. Its support unit already
+ * represents the whole selection unless the author added another rule. */
+int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row)
+{
+    return row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
+           (!mm_places_nothing(row) || row->rule_count > 0);
+}
+
 int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_row *out,
                                char *err, size_t err_cap)
 {
@@ -828,8 +836,7 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
          * (none was made) is listed in "roots". */
         {
             size_t nr = 0;
-            int need_map = row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
-                           (!mm_places_nothing(row) || row->rule_count > 0);
+            int need_map = sh_modmanifest_row_needs_map_unit(row);
             for (i = 0; i < row->rule_count; i++) if (!mm_has_root(row, row->rules[i])) nr++;
             if (need_map || nr) {
                 size_t out = 0;
@@ -935,6 +942,30 @@ static int mm_stock_row_make(char **roots, char **units, size_t n, sh_modmanifes
     for (i = 0; i < n; i++)
         if (!sh_modmanifest_row_add_name(out, roots[i])) { sh_modmanifest_row_free(out); return 0; }
     return 1;
+}
+
+int sh_modmanifest_stock_union(const sh_modmanifest_row *map, const sh_modmanifest_row *incoming, sh_modmanifest_row *out)
+{
+    size_t cap = map->unit_count + incoming->unit_count, n = 0;
+    char **roots = calloc(cap, sizeof *roots), **units = calloc(cap, sizeof *units);
+    int ok = 0;
+    if (roots && units) {
+        const sh_modmanifest_row *rows[] = {map, incoming};
+        for (size_t i = 0; i < 2; i++) {
+            const sh_modmanifest_row *r = rows[i];
+            for (size_t k = 0; k < r->unit_count; k++) {
+                size_t j = 0;
+                while (j < n && _stricmp(roots[j], r->roots[k])) j++;
+                if (j < n) continue;
+                roots[n] = r->roots[k];
+                units[n++] = r->units[k];
+            }
+        }
+        ok = mm_stock_row_make(roots, units, n, out);
+    }
+    free(roots);
+    free(units);
+    return ok;
 }
 
 /* The product entry's "units" object: its stock row in *out (1), none (0), or a member that does not read (-1). */
@@ -1105,6 +1136,15 @@ static int mm_format_rows_json(const sh_modmanifest_list *rows, mm_text *value,
     return 1;
 }
 
+char *sh_modmanifest_format_rows(const sh_modmanifest_list *rows, size_t *len)
+{
+    mm_text value;
+    if (len) *len = 0;
+    if (!mm_format_rows_json(rows, &value, NULL, 0)) return NULL;
+    if (len) *len = value.n ? value.n : 2;
+    return value.p ? value.p : sh_text("[]");
+}
+
 char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest_list *rows,
                            size_t *out_length, char *err, size_t err_cap)
 {
@@ -1138,11 +1178,20 @@ done:
 
 enum { MM_KEY_OTHER = 0, MM_KEY_INHERIT, MM_KEY_MODULE, MM_KEY_EDIT };
 
-typedef struct mm_frame { char kind; char expect_key; char in_edit; char key; } mm_frame;
+typedef struct mm_frame {
+    char kind, expect_key, in_edit, key;
+    const char *field, *parent_field;
+    size_t field_len, parent_len;
+} mm_frame;
+
+static sh_modmanifest_stock_field_fn g_stock_field;
+void sh_modmanifest_set_stock_field(sh_modmanifest_stock_field_fn qualify) { g_stock_field = qualify; }
 
 typedef struct mm_names { char **v; size_t n, cap; int failed; } mm_names;
 
-static void mm_names_add(mm_names *s, const char *lit, size_t lit_len)
+static void mm_names_take(void *context, char *name);
+
+static void mm_names_add(mm_names *s, const char *lit, size_t lit_len, const mm_frame *frame)
 {
     char *name;
     size_t body = lit_len - 2;
@@ -1159,6 +1208,19 @@ static void mm_names_add(mm_names *s, const char *lit, size_t lit_len)
         if (!name) return;
         if (!*name) { free(name); return; }
     }
+    mm_names_take(s, name);
+    if (!s->failed && frame->in_edit && g_stock_field) {
+        int list = frame->kind == '[' || (frame->field_len > 5 && !_strnicmp(frame->field, "item[", 5));
+        const char *field = list ? frame->parent_field : frame->field;
+        size_t len = list ? frame->parent_len : frame->field_len;
+        if (field) g_stock_field(field, len, list, name, mm_names_take, s);
+    }
+}
+
+static void mm_names_take(void *context, char *name)
+{
+    mm_names *s = context;
+    if (s->failed) { free(name); return; }
     if (s->n == s->cap) {
         size_t next = s->cap ? s->cap * 2 : 256;
         char **grown = (char **)realloc(s->v, next * sizeof *grown);
@@ -1223,6 +1285,10 @@ size_t sh_modmanifest_placed_names(const char *json, size_t length, char ***out_
                 mm_frame *top = &stack[depth - 1];
                 edit = top->in_edit || (top->kind == '{' && top->key == MM_KEY_EDIT);
             }
+            stack[depth].field = NULL;
+            stack[depth].field_len = 0;
+            stack[depth].parent_field = depth ? stack[depth-1].field : NULL;
+            stack[depth].parent_len = depth ? stack[depth-1].field_len : 0;
             stack[depth].kind = c;
             stack[depth].expect_key = (char)(c == '{');
             stack[depth].in_edit = (char)edit;
@@ -1247,12 +1313,14 @@ size_t sh_modmanifest_placed_names(const char *json, size_t length, char ***out_
             mm_frame *top = depth ? &stack[depth - 1] : NULL;
             if (!close) goto bad;
             if (top && top->kind == '{' && top->expect_key) {
+                top->field = p + 1;
+                top->field_len = (size_t)(close - p - 2);
                 top->key = (char)mm_key_class(p, (size_t)(close - p));
                 top->expect_key = 0;
             } else if (top) {
                 int take = top->in_edit ||
                            (top->kind == '{' && (top->key == MM_KEY_INHERIT || top->key == MM_KEY_MODULE));
-                if (take) mm_names_add(&s, p, (size_t)(close - p));
+                if (take) mm_names_add(&s, p, (size_t)(close - p), top);
             }
             p = close;
             continue;
@@ -1885,10 +1953,22 @@ typedef struct mm_subst { char from[SH_MODMANIFEST_HASH_CAP], to[SH_MODMANIFEST_
 static mm_subst *g_subst;   /* malloc'd; g_nsubst used of g_subst_cap */
 static int g_nsubst, g_subst_cap;
 static sh_modmanifest_substitute_fn volatile g_substitute;
-static volatile LONG g_editor_load;
+static __declspec(thread) int g_editor_load;
+static int (*g_restore_pin)(sh_modmanifest_row *row);
 
 void sh_modmanifest_set_substitute(sh_modmanifest_substitute_fn substitute) { g_substitute = substitute; }
-void sh_modmanifest_set_editor_load(int editor) { InterlockedExchange(&g_editor_load, editor ? 1 : 0); }
+void sh_modmanifest_set_editor_load(int editor) { g_editor_load = editor; }
+void sh_modmanifest_set_restore_pin(int (*fn)(sh_modmanifest_row *)) { g_restore_pin = fn; }
+
+void sh_modmanifest_restore_editor_pins(sh_modmanifest_list *rows)
+{
+    if (!rows || !g_restore_pin) return;
+    for (size_t i = 0; i < rows->count; ++i) {
+        sh_modmanifest_row *row = &rows->rows[i];
+        /* A composition can still be marked complete after a unit or blob disappeared. */
+        if (row->pinned) (void)g_restore_pin(row);
+    }
+}
 
 int sh_modmanifest_substituted(const char *declared, char *out, size_t cap)
 {
@@ -2003,7 +2083,7 @@ static int mm_row_placed(const sh_modmanifest_row *r, char **names, size_t count
 static void mm_subst_load(const sh_modmanifest_list *list, const char *json, size_t length)
 {
     sh_modmanifest_substitute_fn sub = g_substitute;
-    int editor = InterlockedCompareExchange(&g_editor_load, 0, 0) != 0;
+    int editor = g_editor_load;
     char **names = NULL;
     size_t i, count = 0;
     int named = 0;
@@ -2285,16 +2365,21 @@ int sh_modmanifest_freeze_local_rows(sh_modmanifest_list *rows, const char *json
     return failed ? -1 : changed;
 }
 
-void sh_modmanifest_prepare_load(const char *json, size_t length)
+void sh_modmanifest_prepare_load_from(const char *json, size_t length, int local)
 {
     sh_carrier_view view;
     sh_modmanifest_list rows = {0};
     unsigned rejected = 0;
     sh_carrier_view_read(json, length, &view);
     sh_modmanifest_read_member(json, &view.mods, &rows, &rejected);
-    if (!sh_modmanifest_load_rows(json, length, view.mods.present ? &rows : NULL, rejected))
+    if (!sh_modmanifest_load_rows(json, length, view.mods.present ? &rows : NULL, rejected, local))
         sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
     sh_modmanifest_list_free(&rows);
+}
+
+void sh_modmanifest_prepare_load(const char *json, size_t length)
+{
+    sh_modmanifest_prepare_load_from(json, length, 1);
 }
 
 void sh_modmanifest_load_refuse(const char *sentence)
@@ -2536,28 +2621,33 @@ static int mm_stock_refresh(sh_modmanifest_list *l, const char *const *names, si
     return ok ? 1 : -1;
 }
 
+size_t sh_modmanifest_content_count(const sh_modmanifest_list *list)
+{
+    return list->count + ((list->uses & SH_MODMANIFEST_USES_STOCK_CONTENT) && mm_stock_at(list) < 0);
+}
+
+int sh_modmanifest_derive_stock(const char *json, size_t length, sh_modmanifest_list *list)
+{
+    char **names = NULL;
+    size_t count;
+    int failed = 0, result;
+    if (!json || !g_stock_unit || mm_stock_at(list) >= 0) return 0;
+    count = sh_modmanifest_placed_names(json, length, &names, &failed);
+    result = failed ? -1 : mm_stock_refresh(list, (const char *const *)names, count, 0);
+    sh_modmanifest_names_free(names, count);
+    return result;
+}
+
 static int mm_load_rows(const char *json, size_t length, sh_modmanifest_list *list, unsigned rejected);
 
-/* A map's load: a map that names no stock unit (a local save) gets its stock row from the names it places, so the
- * editor, its Play and a published play serve its stock content by one path. */
-int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *list, unsigned rejected)
+/* Published snapshots supply their stock units. Local saves derive them from the placed names. */
+int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *list, unsigned rejected, int local)
 {
-    sh_modmanifest_list own;
-    char **names = NULL;
-    size_t count = 0;
-    int failed = 0, result;
-    if (!g_stock_unit || !json || mm_stock_at(list) >= 0) return mm_load_rows(json, length, list, rejected);
-    count = sh_modmanifest_placed_names(json, length, &names, &failed);
-    memset(&own, 0, sizeof own);
-    if (failed) result = mm_load_rows(json, length, list, rejected);
-    else if (list) {
-        if (mm_stock_refresh(list, (const char *const *)names, count, 0) < 0)
-            backend_log("MODS: map: its stock content could not be read from the installed game; it plays without it");
-        result = mm_load_rows(json, length, list, rejected);
-    } else if (mm_stock_refresh(&own, (const char *const *)names, count, 0) > 0) {
-        result = mm_load_rows(json, length, &own, rejected);
-    } else result = mm_load_rows(json, length, NULL, rejected);
-    sh_modmanifest_names_free(names, count);
+    sh_modmanifest_list own = {0};
+    int result;
+    if (local && sh_modmanifest_derive_stock(json, length, list ? list : &own) < 0)
+        backend_log("MODS: map: its stock content could not be read from the installed game; it plays without it");
+    result = mm_load_rows(json, length, list ? list : (own.count ? &own : NULL), rejected);
     sh_modmanifest_list_free(&own);
     return result;
 }
@@ -3240,7 +3330,9 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
     mm_save_order(&ctx.list);
     /* The map's stock content as its names give it now (the map's own units while they are the same names); a new
      * one is composed at once, so the editor serves what the author just placed. */
-    if (mm_stock_refresh(&ctx.list, names, count, 1) > 0) {
+    int stock = mm_stock_refresh(&ctx.list, names, count, 1);
+    if (stock < 0) { sh_modmanifest_list_free(&ctx.list); return -1; }
+    if (stock > 0) {
         sh_modmanifest_stock_ready_fn ready = g_stock_ready;
         sh_modmanifest_list cur;
         int at = mm_stock_at(&ctx.list), was;

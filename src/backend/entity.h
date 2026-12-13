@@ -12,6 +12,9 @@
  * first pass, including partial binding, or 0 if already installed or base is NULL. */
 int sh_entity_install(const sig_result *results, size_t n, const uint8_t *module_base, void *cmdsys);
 
+/* Whether the engine's scoped game pointer was resolved at installation. */
+int sh_entity_game_bound(void);
+
 /* The live game manager object and FindEntity(name) through it, both NULL
  * before sh_entity_install or when the game has no map. SEH-guarded. */
 void *sh_entity_gamemgr(void);

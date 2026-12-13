@@ -83,7 +83,7 @@ func (g earlierGlobalNames) placedReferences(src []byte) ([]byte, error) {
 			if at < 0 {
 				return fmt.Errorf("unreadable saved string")
 			}
-			item := value{start + before + at, start + end, v}
+			item := value{start + before + at, start + end, documentString(view[before+at : end])}
 			if direct != nil {
 				*direct = item
 			}
@@ -129,7 +129,7 @@ func (g earlierGlobalNames) placedReferences(src []byte) ([]byte, error) {
 	for _, at := range starts {
 		v := changes[at]
 		out.Write(src[last:v.start])
-		out.Write(pinJSON(v.text))
+		out.Write(quoteDocumentString(v.text))
 		last = v.end
 	}
 	out.Write(src[last:])

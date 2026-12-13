@@ -258,6 +258,12 @@ func TestStoreBase(t *testing.T) {
 	for base, ok := range map[string]bool{
 		"http://127.0.0.1:8787":       true,
 		"http://localhost:8787/":      true,
+		"http://[::1]:8787/":          true,
+		"http://[::1]":                true,
+		"http://::1":                  true,
+		"http://[::2]":                false,
+		"http://[::1]@remote.test":    false,
+		"http://localhost.test":       false,
 		"https://api.snapmapplus.com": true,
 		"http://store.example":        false,
 		"http://127.0.0.2":            false,
@@ -272,6 +278,10 @@ func TestStoreBase(t *testing.T) {
 		if _, err := storeBase(); (err == nil) != ok {
 			t.Errorf("storeBase(%q) err = %v", base, err)
 		}
+	}
+	t.Setenv(storeEnv, "http://::1/local/")
+	if got, err := storeBase(); err != nil || got != "http://[::1]/local" {
+		t.Fatalf("unbracketed loopback: %q, %v", got, err)
 	}
 }
 

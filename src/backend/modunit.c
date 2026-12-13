@@ -108,6 +108,7 @@ typedef struct ur_file {
     char *own;                         /* the record's text when it was made here; NULL inside the cache file's */
     unsigned long long size, mtime;    /* the file as it stood when its bytes hashed to the build's; 0 unknown */
     int found;                         /* a binary: it spells the namespace it was scanned for */
+    int conductor;                     /* entityDef with an edit/aiTypeList catalog */
     int dynamic;                       /* a script: it binds a name only while it runs */
     char *board;                       /* a material: the key of the board family it draws from, and the squares */
     unsigned board_mask;
@@ -172,7 +173,7 @@ typedef struct uw {
     size_t nevents;
     long *from;            /* per file: the file whose visit reached it, -1 for a seed */
     long current;          /* the file being visited, -1 while seeding */
-    int registry;          /* tracing a DOOM file the mod changes: it names every object, and reaches none */
+    int registry;          /* tracing an object catalog, whose entries are selected by placement */
     int spelled;           /* a kept binary spells the build's "spelled" */
     unsigned char *verified; /* batch walk: 1 when file i already passed uw_verify */
     const mpj *mod_root;   /* batch walk: parsed mod.json root object */
@@ -188,6 +189,7 @@ typedef struct ug {
     char hash[SH_MB_HASH_HEX + 1];
     unsigned long long print;      /* the build's files in order: two bundles of one print index alike */
     size_t files;
+    int has_closure;               /* the build holds derived campaign pointers */
     CRITICAL_SECTION lock;         /* the tracer, the refs and the edges being made */
     long users;
     int listed, dirty, unsaved;
@@ -236,8 +238,7 @@ static int uw_is(const sh_mb_file *f, const char *type) { return f->ptype && !_s
 static void uw_reach(uw *w, size_t i)
 {
     if (i >= w->b->file_count || w->keep[i] || w->b->files[i].cls == SH_MB_CLASS_EDITOR) return;
-    /* A DOOM file the mod changes (the conductor's list, a registry) names every object of the mod; what it names
-     * is reached from that object's own root, never from the registry. */
+    /* Catalog entries are reached from the placed object's own root. */
     if (w->registry && !w->b->files[i].stock && uw_is(&w->b->files[i], "entityDef")) return;
     w->keep[i] = 1;
     w->from[i] = w->current;
@@ -429,6 +430,29 @@ static void uw_need_outside(uw *w, const sh_mb_need *need, char **req, int n)
     }
 }
 
+/* An MD6 can inherit a SnapMap-resident parent. The builder walks through it to
+ * campaign assets but omits the parent itself. Recover that edge for existing
+ * builds from the same typed stock walk. Only reach derived pointers already
+ * in this build, never another object's files or a same-named replacement. */
+static void uw_inherited_model(uw *w, const char *request)
+{
+    sh_mb_stock_ptr *ptrs = NULL;
+    size_t count = 0;
+    if (!sh_mb_stock_closure(request, &ptrs, &count, NULL)) {
+        uw_fail(w, "the game's files cannot be read for the inherited model %s", request);
+        return;
+    }
+    for (size_t k = 0; k < count; k++) {
+        const char *key = ptrs[k].path;
+        size_t at = uw_lower_bound(w->reqs, w->nreqs, key);
+        for (; at < w->nreqs && !strcmp(w->reqs[at].key, key); at++) {
+            size_t i = w->reqs[at].file;
+            if (w->b->files[i].closure) uw_reach(w, i);
+        }
+    }
+    sh_mb_stock_ptrs_free(ptrs, count);
+}
+
 /* Tracing: what a file's needs reach inside the build; a need the build does not hold is noted for the walk that
  * makes a unit (uw_need_outside). */
 static void uw_needs(uw *w, const sh_mb_file *f)
@@ -448,6 +472,8 @@ static void uw_needs(uw *w, const sh_mb_file *f)
         if (!w->registry || _stricmp(f->needs[k].type, "entityDef"))
             uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
         if (!inside) {
+            if (w->g->has_closure && n == 1 && uw_is(f, "md6Def") && !_stricmp(f->needs[k].type, "md6Def"))
+                uw_inherited_model(w, req[0]);
             if (w->noutside == w->coutside) {
                 size_t cap = w->coutside ? w->coutside * 2 : 64;
                 size_t *g = (size_t *)realloc(w->outside, cap * sizeof *g);
@@ -649,8 +675,8 @@ static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
 /* A file's refs are what a closure takes from its bytes: a function of the bytes, the mod's salt and the namespace
  * its binaries spell, so they are made once per content and kept in <folder>\.build\refs.cache. One record per
  * file, a line per fact, fields separated by tabs ('\', tab, line ends and NUL escaped):
- *   snapmap-plus refs 1 <SH_MB_RULES> <salt> <spelled namespace>
- *   F <path> <sha256> <size> <write time> <flags>     flags: 1 a binary spells the namespace, 2 a script binds while it runs
+ *   snapmap-plus refs 4 <SH_MB_RULES> <salt> <spelled namespace>
+ *   F <path> <sha256> <size> <write time> <flags>     flags: 1 spells namespace, 2 dynamic script, 4 conductor list
  *   S <#str_ key>       K <name key>      R <name key every spelling of which is a registry's entityDef field>
  *   B <board family key> <squares, hex>
  *   Q <require name>    L <string literal>    N <on.<event> name>    O <owns("<name>") name>
@@ -660,7 +686,7 @@ static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
  * The size and write time are the file's when its bytes hashed to the build's: a unit is made without reading a
  * file that still has them. A file of pixels (sh_mb_pixel_kind) has no facts and is never read for them. */
 #define UR_FILE "refs.cache"
-#define UR_HEAD "snapmap-plus refs 3"
+#define UR_HEAD "snapmap-plus refs 4"
 
 static void ur_esc(ub *o, const char *s, size_t n)
 {
@@ -824,7 +850,8 @@ static void ur_put(ub *o, const char *path, const char *sha, const ur_file *r)
     ur_esc(o, path, strlen(path));
     ub_puts(o, "\t");
     ub_puts(o, sha);
-    _snprintf_s(num, sizeof num, _TRUNCATE, "\t%llu\t%llu\t%d\n", r->size, r->mtime, (r->found ? 1 : 0) | (r->dynamic ? 2 : 0));
+    _snprintf_s(num, sizeof num, _TRUNCATE, "\t%llu\t%llu\t%d\n", r->size, r->mtime,
+                (r->found ? 1 : 0) | (r->dynamic ? 2 : 0) | (r->conductor ? 4 : 0));
     ub_puts(o, num);
     ur_put_list(o, 'S', r->strings, r->nstrings);
     for (i = 0; i < r->nkeys; i++) ur_line(o, r->key_reg[i] ? 'R' : 'K', r->keys[i].s, r->keys[i].n);
@@ -1146,7 +1173,7 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
     ub o = {0};
     ur_file *r;
     char stem[SH_MB_BANK_STEM_MAX + 1];
-    int found = 0, dynamic = 0;
+    int found = 0, dynamic = 0, conductor = 0;
     ub_put(&o, "", 0);
     if (f->is_decl || f->is_module) {
         size_t elen = 0;
@@ -1158,6 +1185,11 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
         if (uw_is(f, "material") || uw_is(f, "material2")) ur_board(&o, engine, salt);
         if (sh_unit_enumerated_type(f->ptype)) ur_types(&o, engine);
         ur_pairs(&o, engine);
+        if (uw_is(f, "entityDef") && strstr(engine, "aiTypeList")) {
+            sh_dt *tree = sh_dt_parse(engine, elen, NULL, 0);
+            conductor = tree && sh_dt_at(sh_dt_root(tree), "edit/aiTypeList") != NULL;
+            sh_dt_free(tree);
+        }
         free(engine);
     } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
         ur_scan c;
@@ -1183,6 +1215,7 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
     if (!ur_parse(o.p, o.p + o.n, r)) { ur_free(r); free(r); return NULL; }
     r->found = found;
     r->dynamic = dynamic;
+    r->conductor = conductor;
     return r;
 }
 
@@ -1514,6 +1547,21 @@ static void uw_trace_bytes(uw *w, size_t i)
     }
 }
 
+/* Replacing a stock file says nothing about its dependencies. Only a catalog lists
+ * independently placeable objects. The conductor is itself an entityDef. */
+static int uw_catalog(uw *w, size_t i)
+{
+    const sh_mb_file *f = &w->b->files[i];
+    const ur_file *refs;
+    if (f->cls != SH_MB_CLASS_REPLACE || !f->is_decl || f->stock || f->absent) return 0;
+    if (uw_is(f, "entityDef")) {
+        refs = ug_refs(w, i);
+        return refs && refs->conductor;
+    }
+    return sh_mb_editor_time(f->request) ||
+           (f->ptype && !_strnicmp(f->ptype, "snapAIConductor", sizeof "snapAIConductor" - 1));
+}
+
 /* Find the edges of file `i` with the graph's tracer `t` (its kept set empty, the graph locked): what a visit of
  * the file reaches, whatever else a walk holds. 0 with t->fail or t->oom. */
 static int uw_trace(uw *t, size_t i)
@@ -1525,7 +1573,7 @@ static int uw_trace(uw *t, size_t i)
     t->qhead = t->qtail = 0;
     t->noutside = 0;
     t->current = (long)i;
-    t->registry = f->cls == SH_MB_CLASS_REPLACE;
+    t->registry = uw_catalog(t, i);
     uw_needs(t, f);
     if (f->is_decl && f->pname && uw_is(f, "renderProg")) uw_program(t, f);
     if (!f->stock && !f->absent) uw_trace_bytes(t, i);   /* the game's own bytes: their names are the game's */
@@ -2299,7 +2347,7 @@ static void uw_manifest(uw *w, sh_unit *u)
 
 /* ------------------------------------------------------------ stock content ---- */
 
-int sh_unit_stock(const char *name, sh_unit *out, char **why)
+static int unit_stock_make(const char *name, sh_unit *out, char **why, int historical)
 {
     sh_mb_stock_ptr *p = NULL;
     size_t n = 0, i;
@@ -2307,7 +2355,8 @@ int sh_unit_stock(const char *name, sh_unit *out, char **why)
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
     if (!name || !name[0] || !out) { if (why) *why = sh_text("no name was given"); return 0; }
-    if (!sh_mb_stock_closure(name, &p, &n, why)) return 0;
+    if (!(historical ? sh_mb_stock_closure_legacy(name, &p, &n, why) : sh_mb_stock_closure(name, &p, &n, why)))
+        return 0;
     out->kind = SH_UNIT_STOCK;
     if (!(out->root = sh_text(name))) { sh_mb_stock_ptrs_free(p, n); goto oom; }
     /* No file is carried: each DOOM file is the player's own, checked by its hash, at its own path below native/ so
@@ -2349,13 +2398,36 @@ oom:
     return 0;
 }
 
+int sh_unit_stock(const char *name, sh_unit *out, char **why)
+{
+    return unit_stock_make(name, out, why, 0);
+}
+
+/* Recreate only the exact published bytes. An old manifest from a ZIP or store may still match when neither
+ * locally reproducible recipe does. */
+int sh_unit_stock_for_pin(const char *name, const char *pin, sh_unit *out, char **why)
+{
+    for (int historical = 0; historical <= 1; historical++) {
+        if (!unit_stock_make(name, out, why, historical)) return 0;
+        if (!out->empty && !strcmp(out->hash, pin)) return 1;
+        if (historical && why) {
+            *why = out->empty ? sh_textf("the installed archives supply no campaign unit for %s", name) :
+                sh_textf("the installed archives give %s unit %s, expected %s", name, out->hash, pin);
+        }
+        sh_unit_free(out);
+    }
+    return 0;
+}
+
 /* Every need a kept file resolves inside the build resolves inside the unit. */
 static void uw_prove(uw *w)
 {
     size_t i, k;
     for (i = 0; i < w->b->file_count && !w->fail; i++) {
         const sh_mb_file *f = &w->b->files[i];
+        int registry;
         if (!w->keep[i]) continue;
+        registry = uw_catalog(w, i);
         for (k = 0; k < f->need_count && !w->fail; k++) {
             char *req[SH_MB_NEED_REQUESTS];
             int n = sh_mb_need_requests(f->needs[k].type, f->needs[k].name, req, SH_MB_NEED_REQUESTS), r, in_build = 0, in_unit = 0;
@@ -2364,7 +2436,7 @@ static void uw_prove(uw *w)
                 for (; at < w->nreqs && !strcmp(w->reqs[at].key, req[r]); at++) {
                     const sh_mb_file *g = &w->b->files[w->reqs[at].file];
                     /* a registry's entries name every object: only the placed ones' come along (uw_reach) */
-                    if (f->cls == SH_MB_CLASS_REPLACE && !g->stock && uw_is(g, "entityDef")) continue;
+                    if (registry && !g->stock && uw_is(g, "entityDef")) continue;
                     in_build = 1;
                     if (w->keep[w->reqs[at].file]) in_unit = 1;
                 }
@@ -2546,6 +2618,7 @@ static void ug_load(ug *g)
                     r->mtime = _strtoui64(mtime.s, NULL, 10);
                     r->found = bits & 1;
                     r->dynamic = (bits & 2) != 0;
+                    r->conductor = (bits & 4) != 0;
                     g->refs[file] = r;
                     g->nloaded++;
                 } else ur_free(r);
@@ -2657,6 +2730,7 @@ static ug *ug_new(const sh_mb_bundle *b, const char *folder, unsigned long long 
     ok = g->folder && g->requests && g->paths && g->pnames && g->refs && g->edges && t->keep && t->queue && t->from;
     for (i = 0; ok && i < b->file_count; i++) {
         char *p;
+        if (b->files[i].closure) g->has_closure = 1;
         g->requests[i] = sh_text(b->files[i].request ? b->files[i].request : "");
         g->paths[i] = sh_text(b->files[i].path ? b->files[i].path : "");
         for (p = g->paths[i]; p && *p; p++) {

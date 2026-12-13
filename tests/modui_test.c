@@ -45,6 +45,28 @@ static void log_clear(void) { g_logat = 0; g_logbuf[0] = 0; }
 
 /* Link stubs for the map-content cache (modcache.c is not in this test's sources). */
 #include "modcache.h"
+static char *g_raw_fixture;
+size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx)
+{
+    if (g_raw_fixture) {
+        visit(ctx, "rawmaps\\Zoo.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Arena.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Zoo.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Other.json", "{}", 2);
+    }
+    return 0;
+}
+int sh_cache_each_prefab(sh_cache_prefab_fn visit, void *ctx)
+{
+    sh_modmanifest_list rows = {0};
+    if (g_raw_fixture) {
+        sh_modmanifest_read(g_raw_fixture, strlen(g_raw_fixture), &rows, NULL);
+        visit(ctx, "Kit\\Door.json", &rows);
+        sh_modmanifest_list_free(&rows);
+    }
+    return 1;
+}
+
 static sh_cache_sweep_stats g_sweep_stats;
 static int g_sweeps_sync, g_last_drop_played;
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
@@ -60,6 +82,12 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
 static const char *g_cache_line[4];
 static const char *g_cache_row[4];
 static int g_cache_lines_n;
+void sh_cache_preview_clear(sh_cache_sweep_stats *out)
+{
+    memset(out, 0, sizeof *out);
+    out->bytes_removed = 4294967300ull;
+    out->bytes_kept = 123456;
+}
 int sh_cache_report(sh_cache_line_fn fn, void *context)
 {
     int i;
@@ -1436,6 +1464,7 @@ int main(int argc, char **argv)
                        "\"Map content: 1.6 MB for 2 maps.\",\"Part of another mod is here.\"]"));
         CHECK(has(doc, "\"rows\":[\"00aa11bb22cc33dd44ee55ff66778899\",\"99887766ff55ee44dd33cc22bb11aa00\",\"\",null]"));
         CHECK(has(doc, "\"storage\":\"Map content: 1.6 MB for 2 maps.\""));
+        CHECK(has(doc, "\"evictableBytes\":4294967300,\"retainedBytes\":123456,\"unreadable\":0"));
         free(doc);
 
         memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
@@ -1448,6 +1477,9 @@ int main(int argc, char **argv)
         free(doc);
 
         memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
+        doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
+        CHECK(has(doc, "The cache changed.") && !has(doc, "No cached map content to clear"));
+        free(doc);
         g_sweep_stats.unreadable = 2;
         doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
         CHECK(has(doc, "\"ok\":false,\"message\":\"Could not clear cached map content because 2 saved maps or prefabs could not be read.\""));
@@ -1638,7 +1670,30 @@ int main(int argc, char **argv)
         CHECK(sh_modmanifest_list_add(&rows, &row));
         text = sh_modmanifest_write(MAP, sizeof MAP - 1, &rows, &tl, err, sizeof err);
         CHECK(text != NULL);
-        if (text) { put_saved_decl(path, text, tl); HeapFree(GetProcessHeap(), 0, text); }
+        if (text) {
+            char slot[MAX_PATH * 2];
+            put_saved_decl(path, text, tl);
+            g_raw_fixture = _strdup(text);
+            _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSCROSSING", saves);
+            mt_write(slot, "game.details", "metadata={\"name\":\" ^1Crossing^7 \"}\n");
+            put_saved_decl(slot, text, tl);
+            _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSZZZ", saves);
+            mt_write(slot, "game.details", "metadata={}\n");
+            put_saved_decl(slot, text, tl);
+            {
+                const char *start = strchr(text, '{');
+                char *named = malloc(tl + 64);
+                CHECK(start && named);
+                if (start && named) {
+                    sprintf_s(named, tl + 64, "{\"name\":\"Depot\",%s", start + 1);
+                    _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSDEPOT", saves);
+                    mt_write(slot, "game.details", "metadata={}\n");
+                    put_saved_decl(slot, named, strlen(named));
+                }
+                free(named);
+            }
+            HeapFree(GetProcessHeap(), 0, text);
+        }
         sh_modmanifest_list_free(&rows);
     }
     open_test_map();
@@ -1769,7 +1824,19 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"entityCount\":2,") && has(doc, "\"tagRemoved\":true,\"vanillaAfter\":true"));
     free(doc);
     doc = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp");
-    CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":1,\"undoCleared\":true}"));
+    CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":4,"));
+    CHECK(has(doc, "\"savedMapNames\":[\"Crossing\",\"Depot\",\"Imp Arena\",\"ZZZ\"]"));
+    CHECK(has(doc, "\"rawmaps\":[\"rawmaps\\\\Arena.json\",\"rawmaps\\\\Zoo.json\"]"));
+    CHECK(has(doc, "\"prefabs\":[\"Kit\\\\Door.json\"],\"undoCleared\":true"));
+    {
+        const char *args[] = {"uninstall", "alex.r2-imp"};
+        g_doctor[0] = 0;
+        CHECK(sh_modui_command(2, args, doctor_line, NULL) == 1);
+        CHECK(has(g_doctor, "saved map: Imp Arena") && has(g_doctor, "rawmap: rawmaps\\Zoo.json") &&
+              has(g_doctor, "prefab: Kit\\Door.json"));
+    }
+    free(g_raw_fixture);
+    g_raw_fixture = NULL;
     CHECK(has(doc, "\"editorRows\":[") && doc_prose_ok(doc));
     free(doc);
     g_undo_available = 0;
@@ -1927,6 +1994,10 @@ int main(int argc, char **argv)
         CreateDirectoryA(nn, NULL);
         mt_write(nn, "mod.json", "{\"name\":\"\"}");
         mt_write(nn, "entities\\nn.decl", "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n}\r\n");
+        mt_write(nn, "meshes\\props\\crate.bmodel", "mesh");
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        CHECK(has(doc, "\"path\":\"meshes/props/crate.bmodel\"") && !has(doc, "\"modelName\":"));
+        free(doc);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
         doc = list_doc();
         row_salt(doc, "noname", s, sizeof s);
@@ -1935,6 +2006,18 @@ int main(int argc, char **argv)
         dr = doctor(0);
         CHECK(has(dr, "MODS: doctor: mod mods\\noname (noname)"));
         CHECK(lines_prose_ok(dr));
+        mt_write(nn, "mod.json", "{\"name\":\"Crate models\"}");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = list_doc();
+        row_salt(doc, "noname", s, sizeof s);
+        note_salt(s);
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        char model_row[192];
+        snprintf(model_row, sizeof model_row, "\"path\":\"meshes/props/crate.bmodel\","
+                 "\"modelName\":\"cooked/model/mods/%s/props/crate.bmodel\"", s);
+        CHECK(has(doc, model_row));
+        free(doc);
         mt_remove_tree(nn);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }

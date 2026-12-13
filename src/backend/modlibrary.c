@@ -475,14 +475,17 @@ int sh_ms_remove_folder(const char *folder)
     char *why = NULL;
     int r = 0;
     modlibrary_lock();
-    root = ms_wroot();
-    w = folder ? sh_mb_wpath(folder) : NULL;
-    if (root && w) r = ms_retire(w, root, &why);
-    ms_log_discard(folder, r, why);
-    free(root);
-    free(w);
-    free(why);
-    modlibrary_unlock();
+    __try {
+        root = ms_wroot();
+        w = folder ? sh_mb_wpath(folder) : NULL;
+        if (root && w) r = ms_retire(w, root, &why);
+        ms_log_discard(folder, r, why);
+        free(root);
+        free(w);
+        free(why);
+    } __finally {
+        modlibrary_unlock();
+    }
     return r;
 }
 
@@ -493,19 +496,22 @@ int sh_ms_delete_mod_folder(const char *folder, char **cause)
     int r = 0;
     if (!folder || !folder[0]) { ms_cause(cause, "no folder named"); return 0; }
     modlibrary_lock();
-    root = ms_wroot();
-    w = sh_mb_wpath(folder);
-    if (!root || !w) ms_cause(cause, "the store folder cannot be resolved");
-    else if (!ms_is_dir(w)) ms_cause(cause, "%s is no longer in the store", ms_rel(folder));
-    else if (!ms_store_listed_folder(w, root)) ms_cause(cause, "%s is not a mod folder of the store", ms_rel(folder));
-    else if ((r = ms_retire(w, root, &why)) == 0)
-        ms_cause(cause, "%s could not be deleted completely: %s", ms_rel(folder), ms_why(GetLastError(), ms_rel(folder), 1, 0));
-    else if (r == SH_MS_DELETED) ms_cause(cause, "%s", why ? why : "");
-    ms_log_discard(folder, r, why);
-    free(root);
-    free(w);
-    free(why);
-    modlibrary_unlock();
+    __try {
+        root = ms_wroot();
+        w = sh_mb_wpath(folder);
+        if (!root || !w) ms_cause(cause, "the store folder cannot be resolved");
+        else if (!ms_is_dir(w)) ms_cause(cause, "%s is no longer in the store", ms_rel(folder));
+        else if (!ms_store_listed_folder(w, root)) ms_cause(cause, "%s is not a mod folder of the store", ms_rel(folder));
+        else if ((r = ms_retire(w, root, &why)) == 0)
+            ms_cause(cause, "%s could not be deleted completely: %s", ms_rel(folder), ms_why(GetLastError(), ms_rel(folder), 1, 0));
+        else if (r == SH_MS_DELETED) ms_cause(cause, "%s", why ? why : "");
+        ms_log_discard(folder, r, why);
+        free(root);
+        free(w);
+        free(why);
+    } __finally {
+        modlibrary_unlock();
+    }
     return r;
 }
 /* -------------------------------------------------------- file utils ---- */
@@ -597,6 +603,8 @@ static int ms_write_text(const wchar_t *path, const char *text, size_t len)
 
 /* The cause of the last refused build per folder, for this process. */
 typedef struct ms_bcause { char *folder; char *cause; } ms_bcause;
+/* Index diagnostics may read these records while a different thread owns the store. */
+static SRWLOCK g_cause_lock = SRWLOCK_INIT;
 static ms_bcause *g_bcause;
 static size_t g_bcause_count, g_bcause_cap;
 
@@ -611,38 +619,40 @@ static void ms_note_cause(const char *folder, const char *cause)
     size_t i;
     folder = ms_plain(folder);
     if (!folder) return;
-    modlibrary_lock();
-    for (i = 0; i < g_bcause_count; i++)
-        if (!_stricmp(g_bcause[i].folder, folder)) {
-            char *copy = cause && cause[0] ? _strdup(cause) : NULL;
-            if (copy) {
-                free(g_bcause[i].cause);
-                g_bcause[i].cause = copy;
-            } else if (!cause || !cause[0]) {
-                free(g_bcause[i].folder);
-                free(g_bcause[i].cause);
-                g_bcause[i] = g_bcause[--g_bcause_count];
+    AcquireSRWLockExclusive(&g_cause_lock);
+    __try {
+        for (i = 0; i < g_bcause_count; i++)
+            if (!_stricmp(g_bcause[i].folder, folder)) {
+                char *copy = cause && cause[0] ? _strdup(cause) : NULL;
+                if (copy) {
+                    free(g_bcause[i].cause);
+                    g_bcause[i].cause = copy;
+                } else if (!cause || !cause[0]) {
+                    free(g_bcause[i].folder);
+                    free(g_bcause[i].cause);
+                    g_bcause[i] = g_bcause[--g_bcause_count];
+                }
+                return;
             }
-            modlibrary_unlock();
-            return;
+        if (cause && cause[0]) {
+            if (g_bcause_count == g_bcause_cap) {
+                size_t cap = g_bcause_cap ? g_bcause_cap * 2 : 16;
+                ms_bcause *grown = (ms_bcause *)realloc(g_bcause, sizeof *grown * cap);
+                if (!grown) return;
+                g_bcause = grown;
+                g_bcause_cap = cap;
+            }
+            g_bcause[g_bcause_count].folder = _strdup(folder);
+            g_bcause[g_bcause_count].cause = _strdup(cause);
+            if (g_bcause[g_bcause_count].folder && g_bcause[g_bcause_count].cause) g_bcause_count++;
+            else {
+                free(g_bcause[g_bcause_count].folder);
+                free(g_bcause[g_bcause_count].cause);
+            }
         }
-    if (cause && cause[0]) {
-        if (g_bcause_count == g_bcause_cap) {
-            size_t cap = g_bcause_cap ? g_bcause_cap * 2 : 16;
-            ms_bcause *grown = (ms_bcause *)realloc(g_bcause, sizeof *grown * cap);
-            if (!grown) { modlibrary_unlock(); return; }
-            g_bcause = grown;
-            g_bcause_cap = cap;
-        }
-        g_bcause[g_bcause_count].folder = _strdup(folder);
-        g_bcause[g_bcause_count].cause = _strdup(cause);
-        if (g_bcause[g_bcause_count].folder && g_bcause[g_bcause_count].cause) g_bcause_count++;
-        else {
-            free(g_bcause[g_bcause_count].folder);
-            free(g_bcause[g_bcause_count].cause);
-        }
+    } __finally {
+        ReleaseSRWLockExclusive(&g_cause_lock);
     }
-    modlibrary_unlock();
 }
 
 void sh_ms_note_build_failure(const char *folder, const char *cause)
@@ -656,10 +666,13 @@ char *sh_ms_build_cause(const char *folder)
     char *out = NULL;
     if (!folder) return NULL;
     folder = ms_plain(folder);
-    modlibrary_lock();
-    for (i = 0; i < g_bcause_count; i++)
-        if (!_stricmp(g_bcause[i].folder, folder)) { out = _strdup(g_bcause[i].cause); break; }
-    modlibrary_unlock();
+    AcquireSRWLockShared(&g_cause_lock);
+    __try {
+        for (i = 0; i < g_bcause_count; i++)
+            if (!_stricmp(g_bcause[i].folder, folder)) { out = _strdup(g_bcause[i].cause); break; }
+    } __finally {
+        ReleaseSRWLockShared(&g_cause_lock);
+    }
     return out;
 }
 
@@ -3095,8 +3108,11 @@ int sh_ms_install_from_folder(const char *folder, const sh_mb_resolver *resolver
     sh_ms_install_stats local;
     int ok;
     modlibrary_lock();
-    ok = ms_install_locked(folder, 0, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
-    modlibrary_unlock();
+    __try {
+        ok = ms_install_locked(folder, 0, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    } __finally {
+        modlibrary_unlock();
+    }
     return ok;
 }
 
@@ -3106,8 +3122,11 @@ int sh_ms_install_to_root(const char *folder, const sh_mb_resolver *resolver, ch
     sh_ms_install_stats local;
     int ok;
     modlibrary_lock();
-    ok = ms_install_locked(folder, 1, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
-    modlibrary_unlock();
+    __try {
+        ok = ms_install_locked(folder, 1, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    } __finally {
+        modlibrary_unlock();
+    }
     return ok;
 }
 
@@ -3117,8 +3136,11 @@ int sh_ms_install_to_root_as(const char *folder, const char *title, const sh_mb_
     sh_ms_install_stats local;
     int ok;
     modlibrary_lock();
-    ok = ms_install_locked(folder, 1, title, resolver, name_out, stats ? stats : &local, bundle_out, cause);
-    modlibrary_unlock();
+    __try {
+        ok = ms_install_locked(folder, 1, title, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    } __finally {
+        modlibrary_unlock();
+    }
     return ok;
 }
 
@@ -3212,19 +3234,10 @@ static size_t ms_sf_keeper(const mpj *rec, const ms_sf *v, size_t n, size_t i)
 /* The scan. With `yield` (the boot build) the store is handed to any thread
  * waiting for it between two folders, so the build never holds up a store
  * operation for longer than one folder's build. */
-static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yield)
+static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yield)
 {
-    sh_ms_sync_stats local;
-    wchar_t *root;
     ms_sf *v = NULL;
     size_t n, i;
-    ULONGLONG t0 = GetTickCount64();
-    if (!st) st = &local;
-    memset(st, 0, sizeof *st);
-    root = ms_wroot();
-    if (!root) return 0;
-    if (!ms_exists(root)) { free(root); return 1; }
-    modlibrary_lock();
     n = ms_sync_scan(root, &v);
     st->folders = (unsigned)n;
     /* 1. A new mod gets its salt; its folder keeps its name. */
@@ -3340,8 +3353,24 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
         sh_mb_free(&b);
     }
     ms_sf_free(v, n);
-    modlibrary_unlock();
-    free(root);
+}
+
+static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yield)
+{
+    sh_ms_sync_stats local;
+    wchar_t *root;
+    ULONGLONG t0 = GetTickCount64();
+    if (!st) st = &local;
+    memset(st, 0, sizeof *st);
+    root = ms_wroot();
+    if (!root) return 0;
+    if (!ms_exists(root)) { free(root); return 1; }
+    modlibrary_lock();
+    __try { ms_sync_locked(root, resolver, st, yield); }
+    __finally {
+        modlibrary_unlock();
+        free(root);
+    }
     st->ms = GetTickCount64() - t0;
     return 1;
 }
@@ -3384,30 +3413,50 @@ int sh_ms_sync_pending(void)
 static sh_mb_resolver g_boot_resolver;
 static sh_ms_boot_finish_fn g_boot_finish;
 
-/* The startup install's release of the store (sh_ms_boot_release): a manual
- * reset event the boot build waits on before it touches the store. */
-static INIT_ONCE g_boot_release_once = INIT_ONCE_STATIC_INIT;
-static HANDLE    g_boot_release;
 static volatile LONG g_boot_released;
+/* File reads at the local editor boundary must see both the installed services
+ * and the published result of the folder scan. Neither publisher waits on the
+ * game thread. This condition never owns the store or the serving index. */
+static SRWLOCK g_boot_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE g_boot_settled = CONDITION_VARIABLE_INIT;
+static int g_boot_installing, g_boot_scanning;
 
-static BOOL CALLBACK ms_boot_release_init(PINIT_ONCE once, PVOID p, PVOID *ctx)
+void sh_ms_boot_begin(void)
 {
-    (void)once; (void)p; (void)ctx;
-    g_boot_release = CreateEventW(NULL, TRUE, FALSE, NULL);
-    return TRUE;
+    AcquireSRWLockExclusive(&g_boot_lock);
+    InterlockedExchange(&g_boot_released, 0);
+    g_boot_installing = 1;
+    ReleaseSRWLockExclusive(&g_boot_lock);
 }
 
-static HANDLE ms_boot_release_event(void)
+void sh_ms_boot_wait_for_map(void)
 {
-    InitOnceExecuteOnce(&g_boot_release_once, ms_boot_release_init, NULL, NULL);
-    return g_boot_release;
+    AcquireSRWLockExclusive(&g_boot_lock);
+    if (g_boot_installing || g_boot_scanning) {
+        ReleaseSRWLockExclusive(&g_boot_lock);
+        ms_log("MODS: map open is waiting for the startup mod index");
+        AcquireSRWLockExclusive(&g_boot_lock);
+        while (g_boot_installing || g_boot_scanning)
+            SleepConditionVariableSRW(&g_boot_settled, &g_boot_lock, INFINITE, 0);
+    }
+    ReleaseSRWLockExclusive(&g_boot_lock);
+}
+
+static void ms_boot_scan_state(int scanning)
+{
+    AcquireSRWLockExclusive(&g_boot_lock);
+    g_boot_scanning = scanning;
+    WakeAllConditionVariable(&g_boot_settled);
+    ReleaseSRWLockExclusive(&g_boot_lock);
 }
 
 void sh_ms_boot_release(void)
 {
-    HANDLE h = ms_boot_release_event();
+    AcquireSRWLockExclusive(&g_boot_lock);
     InterlockedExchange(&g_boot_released, 1);
-    if (h) SetEvent(h);
+    g_boot_installing = 0;
+    WakeAllConditionVariable(&g_boot_settled);
+    ReleaseSRWLockExclusive(&g_boot_lock);
 }
 
 int sh_ms_boot_released(void) { return InterlockedCompareExchange(&g_boot_released, 0, 0) != 0; }
@@ -3415,9 +3464,7 @@ int sh_ms_boot_released(void) { return InterlockedCompareExchange(&g_boot_releas
 #ifdef SH_MODLIBRARY_TESTING
 void sh_ms_test_boot_rearm(void)
 {
-    HANDLE h = ms_boot_release_event();
-    InterlockedExchange(&g_boot_released, 0);
-    if (h) ResetEvent(h);
+    sh_ms_boot_begin();
 }
 #endif
 
@@ -3444,24 +3491,19 @@ static void ms_boot_run(int pending, int yield)
            !st.rebuilt ? "" : n >= 0 ? "; the serving index was rebuilt with them" : "; the serving index could not be rebuilt");
 }
 
-/* How long the boot build waits for the startup install to release the
- * store before it builds anyway (a startup that never reaches its end). */
-#define MS_BOOT_RELEASE_WAIT_MS 120000
-
 static DWORD WINAPI ms_boot_thread(LPVOID unused)
 {
-    HANDLE h = ms_boot_release_event();
     ULONGLONG t0 = GetTickCount64();
     (void)unused;
     /* The startup install takes the store (the publish launch, the gates);
      * the build waits until it is done, so the startup never waits on it. */
-    if (h && WaitForSingleObject(h, MS_BOOT_RELEASE_WAIT_MS) != WAIT_OBJECT_0)
-        ms_log("MODS: store: boot: the startup install did not release the store within %u s; checking the folders now",
-               MS_BOOT_RELEASE_WAIT_MS / 1000);
-    else
-        ms_log("MODS: store: boot: the startup install released the store after %llu ms; checking the folders",
-               (unsigned long long)(GetTickCount64() - t0));
-    ms_boot_run(-1, 1);
+    AcquireSRWLockExclusive(&g_boot_lock);
+    while (!g_boot_released) SleepConditionVariableSRW(&g_boot_settled, &g_boot_lock, INFINITE, 0);
+    ReleaseSRWLockExclusive(&g_boot_lock);
+    ms_log("MODS: store: boot: the startup install released the store after %llu ms; checking the folders",
+           (unsigned long long)(GetTickCount64() - t0));
+    __try { ms_boot_run(-1, 1); }
+    __finally { ms_boot_scan_state(0); }
     return 0;
 }
 
@@ -3475,11 +3517,13 @@ int sh_ms_boot_sync(const sh_mb_resolver *resolver, sh_ms_boot_finish_fn finish,
     if (background) {
         /* The check reads every folder's tree, so it runs on the thread too, once the startup install has
          * released the store (sh_ms_boot_release). */
-        (void)ms_boot_release_event();
+        ms_boot_scan_state(1);
         h = CreateThread(NULL, 0, ms_boot_thread, NULL, 0, NULL);
-        if (!h) { ms_log("MODS: store: boot: the build thread could not start; the Mods tab's rescan builds them"); return -1; }
-        CloseHandle(h);
-        return 1;
+        if (h) { CloseHandle(h); return 1; }
+        ms_log("MODS: store: boot: the build thread could not start; checking folders during startup");
+        __try { ms_boot_run(-1, 0); }
+        __finally { ms_boot_scan_state(0); }
+        return 0;
     }
     pending = sh_ms_sync_pending();
     ms_boot_run(pending, 0);

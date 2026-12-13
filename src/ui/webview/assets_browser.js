@@ -54,6 +54,11 @@
     var m = /^[ \t]*/.exec(s.slice(ls, at));
     return m ? m[0] : '\t';
   }
+  // Insert before the brace itself if its line already contains a sibling.
+  function dpInsertAt(s, open, close) {
+    var line = s.lastIndexOf('\n', close) + 1;
+    return line <= open || /\S/.test(s.slice(line, close)) ? close : line;
+  }
   /* The indent one level inside a block: copy a sibling's, else add to the block's own. */
   function dpInnerIndent(s, open, close) {
     var inner = null;
@@ -74,7 +79,7 @@
       return s.slice(0, h.at) + key + ' = ' + literal + ';' + s.slice(end + 1);
     }
     var ind = dpInnerIndent(s, open, close);
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     return s.slice(0, lineStart) + ind + key + ' = ' + literal + ';\n' + s.slice(lineStart);
   }
   /* Find `key = { }` among direct children, creating an empty one if absent. Returns the new text
@@ -83,7 +88,7 @@
     var b = dpFindBlock(s, open, close, key);
     if (b) return {text: s, open: b.open, close: b.close};
     var ind = dpInnerIndent(s, open, close);
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     var ins = ind + key + ' = {\n' + ind + '}\n';
     var text = s.slice(0, lineStart) + ins + s.slice(lineStart);
     var o = text.indexOf('{', lineStart + ind.length + key.length);
@@ -121,7 +126,7 @@
     var next = Math.max(num, items.length);
     var ind  = dpInnerIndent(s, open, close);
     var deep = ind + (ind.indexOf('\t') >= 0 ? '\t' : '    ');
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     var block = ind + 'item[' + next + '] = {\n'
               + deep + 'parm = "' + parm + '";\n'
               + deep + 'value = "' + value + '";\n'
@@ -201,9 +206,34 @@
    * inherits entitybase, which cannot display it. */
   var VM_BLOCK_MATERIAL = 'material/snapmap/dynamic_block_textured';
 
+  // All stock hotSpot atlases share this directory. Some unrelated icons
+  // and effects also have "hotspot" in their filenames.
+  var HOTSPOT_MODEL = 'industrial/metal_panels_darkgrey.hotspot';
+  var BLOCK_MODEL = 'models/mapobjects/snapmaps/box_trigger.lwo';
+  function abHotspot(name, extra) {
+    return /(^|[\\/])hotspots[\\/]/i.test(name) || !!(extra && extra.hotspot);
+  }
+
   function dpApply(decl, type, carrier, name, rect, extra) {
     var e = dpEditBlock(decl || '');
     var s = e.text, open = e.open, close = e.close;
+
+    if (carrier === 'stamp') return dpSetScalar(s, open, close, 'material', neStr(name));
+
+    if (extra && extra.blocking && (carrier === 'cm' || carrier === 'vm')) {
+      if (carrier === 'cm' && abHotspot(name, extra))
+        return dpSetInBlock(s, 'renderModelInfo', [['model', neStr(HOTSPOT_MODEL)], ['customMaterial', neStr(name)]]);
+      var block = dpFindBlock(s, open, close, 'renderModelInfo');
+      var model = block && dpFindChild(s, block.open, block.close, 'model');
+      if (model && /^"[^"]+\.hotspot"/i.test(s.slice(model.after, block.close))) {
+        // The old atlas cannot host virtualmapping. Restore the stock box
+        // and its texture carrier together without changing scale or collision.
+        var reset = [['model', neStr(BLOCK_MODEL)]];
+        if (carrier === 'vm') reset.push(['customMaterial', neStr(VM_BLOCK_MATERIAL)]);
+        s = dpSetInBlock(s, 'renderModelInfo', reset);
+        close = dpMatchBrace(s, open);
+      }
+    }
 
     /* customMaterial and model both live in renderModelInfo, which is created when missing --
      * absence does NOT mean the entity cannot render (a trigger legitimately can), and the engine
@@ -826,19 +856,23 @@
     delete abPendingDims[key];
     var w = d.data && typeof d.data.width === 'number' ? d.data.width : (typeof d.w === 'number' ? d.w : 0);
     var h = d.data && typeof d.data.height === 'number' ? d.data.height : (typeof d.h === 'number' ? d.h : 0);
-    if (d.ok && w > 0 && h > 0) {
-      abDimsCache[key] = {w: w, h: h};
-      for (var i = 0; i < abMounts.length; i++)
-        if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
-    }
+    abDimsCache[key] = {w: w, h: h, projectable: d.ok && d.data ? d.data.projectable : undefined};
+    for (var i = 0; i < abMounts.length; i++)
+      if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
+  }
+  function abStampReason(name) {
+    if (abIsVtOnly(name)) return 'A decal names its material. SnapMap cannot load this texture by name.';
+    var info = abDimsCache[String(name || '').toLowerCase()];
+    if (!info) return 'Checking whether this material can be projected.';
+    if (typeof info.projectable !== 'boolean') return 'Could not read the material. Select it again to retry.';
+    return info.projectable ? null : 'This material has no decal atlas map to project.';
   }
   function onModelPlacementInfo(d) {
     if (!d || !d.name) return;
     var key = String(d.name).toLowerCase();
     delete abPendingPlacement[key];
-    if (!d.ok || !d.data) return;
-    var info = d.data;
-    abModelInfoCache[key] = {
+    var info = d.ok && d.data;
+    if (info) abModelInfoCache[key] = {
       hasClip: !!info.hasClip,
       clipModel: info.clipModel || '',
       sameNameClip: !!info.sameNameClip,
@@ -1083,13 +1117,17 @@
   /* Map asset types to the engine fields each carrier writes. */
   function abCarriers(type, path) {
     if (type === 'material') {
+      if (abHasTarget() && abIsStamp(abTargetClass()))
+        return [{id:'stamp', label:'Decal material', ok:true, why:'Change the material projected by the selected decal.'}];
       /* Conservatively omit by-name application for base-game-only material decls.
        * Their absence from SnapMap lookup is inferred from resource mounting, not
        * live-tested here for every material. Virtual mapping remains available. */
       var xp = abXplatOf(path);
       /* A by-name carrier needs a decl accessible to SnapMap; atlas rows alone are insufficient. */
       var noDecl = !abHasDecl(path);
-      var byName = !noDecl && (!xp || xp.d);
+      // A cross-platform rectangle can predate its stock atlas declaration.
+      // The mounted catalog takes precedence over that historical flag.
+      var byName = !noDecl && (!xp || xp.d || abHotspot(path));
       return [
         {id:'cm', label:'Custom Material', ok:byName,
          why: byName ? 'Use the material by name on the selected surface.'
@@ -1144,6 +1182,11 @@
     return '<div class="panel right-pane ab-workbench" data-ab="wb">'
       + '<div class="panel-head"><span class="panel-title" data-ab="wbTitle">Asset Workbench</span>'
       + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
+      + '<div class="ab-export-progress" data-ab="exportProgress" hidden>'
+      + '<div class="mods-ws-prog-head"><span class="mods-ws-prog-stage" data-ab="exportLabel"></span>'
+      + '<span class="mods-ws-prog-meta" data-ab="exportCount"></span></div>'
+      + '<div class="mods-ws-prog-track" data-ab="exportTrack" role="progressbar" aria-label="Asset export">'
+      + '<div class="mods-ws-prog-fill" data-ab="exportFill"></div></div></div>'
       + '<div class="panel-body placeholder" data-ab="wbEmpty">'
       + emptyStateHtml('folder-open', 'Select an asset', EMPTY_ASSETS) + '</div>'
       + '<div class="panel-body ab-wb-body" data-ab="wbBody" hidden>'
@@ -1270,7 +1313,7 @@
 
   /* ---- Asset export: the footer's Export menu and the explorer's folder action. The host opens the
    * Windows Save dialog (one file) or folder picker (labels ending in "...") and answers with
-   * exportAssetStarted, exportAssetProgress (folders) and exportAssetResult. */
+   * exportAssetStarted, exportAssetProgress and exportAssetResult. */
   var AB_EXPORT_MESH = ['model', 'module', 'bmodel', 'clipmodel', 'skeleton'];
   var AB_EXPORT_PICTURE = ['image', 'light', 'icon', 'font', 'swf'];
   var AB_EXPORT_DECL = ['animation', 'skin', 'env', 'fx', 'particle', 'ribbon', 'flare', 'ebolt'];
@@ -1467,34 +1510,57 @@
     }, {label:'Export folder', focus:focus, fallback:function(){ return m.el('tree'); }});
   }
   /* Host replies. Text from the host goes to the page only as text (toast, status). */
-  var abExportStatusText = '', abExportToastAt = 0, AB_EXPORT_TOAST_GAP = 4000;
-  function abExportStatus(text) {
-    var m = typeof abTabMount !== 'undefined' ? abTabMount : null;
-    var el = m && m.el ? m.el('pvstatus') : null;
-    if (!el) return false;
-    if (text) el.textContent = text;
-    else if (abExportStatusText && el.textContent === abExportStatusText) el.textContent = '';
-    abExportStatusText = text || '';
-    return true;
+  var abExportActivity = null;
+  function abRenderExportProgress(m) {
+    var wrap = m && m.el('exportProgress');
+    if (!wrap) return;
+    var state = abExportActivity;
+    wrap.hidden = !state;
+    if (!state) return;
+    var d = state.progress, folder = state.op === 'folder';
+    var total = folder && d.assetsTotal != null ? d.assetsTotal : d.total;
+    var done = folder && d.assetsDone != null ? d.assetsDone : d.done;
+    total = Math.max(0, Math.floor(Number(total) || 0));
+    done = Math.max(0, Math.min(total, Math.floor(Number(done) || 0)));
+    var count = total ? (folder ? 'Assets ' : 'Materials ') + done + ' / ' + total : '';
+    if (folder && d.stage === 'materials') count += ' (materials ' + d.done + ' / ' + d.total + ')';
+    if (d.stage === 'writing') count += (count ? ' - ' : '') + 'Writing files...';
+    m.el('exportLabel').textContent = state.label;
+    m.el('exportCount').textContent = count;
+    var track = m.el('exportTrack'), fill = m.el('exportFill');
+    fill.classList.toggle('indeterminate', !total);
+    fill.style.width = total ? (100 * done / total) + '%' : '';
+    if (total) {
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', String(total));
+      track.setAttribute('aria-valuenow', String(done));
+    } else {
+      track.removeAttribute('aria-valuemin');
+      track.removeAttribute('aria-valuemax');
+      track.removeAttribute('aria-valuenow');
+    }
+    track.setAttribute('aria-valuetext', count || state.label);
   }
   function abExportHostMessage(d) {
     var message = typeof d.message === 'string' ? d.message : '';
     if (d.kind === 'exportAssetStarted') {
-      if (message) toast(message);
-      if (d.op === 'folder') abExportStatus('Exporting...');
+      abExportActivity = {op:d.op, label:message || 'Exporting...', progress:{}};
+      abRenderExportProgress(abTabMount);
+      if (!abTabMount && message) toast(message);
       return;
     }
     if (d.kind === 'exportAssetProgress') {
-      var done = Math.max(0, Math.floor(Number(d.done) || 0)), total = Math.max(0, Math.floor(Number(d.total) || 0));
-      var text = total ? 'Exporting ' + done + ' of ' + total + '...' : 'Exporting...';
-      if (abExportStatus(text)) return;
-      var now = Date.now();
-      if (now - abExportToastAt >= AB_EXPORT_TOAST_GAP) { abExportToastAt = now; toast(text); }
+      if (abExportActivity && abExportActivity.op === d.op) {
+        abExportActivity.progress = d;
+        abRenderExportProgress(abTabMount);
+      }
       return;
     }
     if (d.kind !== 'exportAssetResult') return;
-    abExportStatus('');
-    abExportToastAt = 0;
+    if (!d.busy && abExportActivity && abExportActivity.op === d.op) {
+      abExportActivity = null;
+      abRenderExportProgress(abTabMount);
+    }
     if (d.cancelled) return;
     var failed = Number(d.failed) || 0;
     if (!d.ok) toast(message || 'The export did not finish.', 'err');
@@ -1995,6 +2061,8 @@
       if (e.target && e.target.getAttribute) {
         var w = e.target.getAttribute('data-ab');
         /* The ramp select carries numbers plus the two string modes, so only digits are coerced. */
+        if (w === 'centerModel') { m.originalOrigin = !e.target.checked; return; }
+        if (w === 'hotspot') { m.hotspot = e.target.checked; return; }
         if (w === 'newvariant') { m.variant = e.target.value; return; }
         if (w === 'ramp')  { var rv = e.target.value; m.ramp = /^\d+$/.test(rv) ? +rv : rv; abStageMappingChanged(m); return; }
         /* Blank means "do not write it". Anything unparseable is treated the same rather than
@@ -2008,6 +2076,7 @@
       }
     });
     abMounts.push(m);
+    if (mode === 'tab') abRenderExportProgress(m);
     abSyncToolbar(m);
     abRenderTree(m); abRenderInsp(m);
     return m;
@@ -2055,12 +2124,13 @@
   function abIsSpeaker(cls)  { return /^idSnapMapGameEntity_Speaker/i.test(cls) || /^idSpeaker/i.test(cls); }
   function abIsLight(cls)    { return /^idSnapMapGameEntity_Light/i.test(cls) || /^idLight/i.test(cls); }
   function abIsEmitter(cls)  { return /^idSnapMapParticleEmitter/i.test(cls) || /^idParticleEmitter/i.test(cls); }
+  function abIsStamp(cls)    { return /^idDynamicStampEntity(?:_|$)/i.test(cls); }
   /* FX carriers match selectable SnapMap FX classes, not every story-mode class
    * whose declarations happen to contain fxDecl. */
   function abIsFxEntity(cls) {
     return /^idVolume_ToggleableDamageOverTime/i.test(cls)
         || /^idLaserHazard/i.test(cls)
-        || /^idDynamicStampEntity/i.test(cls);
+        || abIsStamp(cls);
   }
 
   /* The one place that decides whether `carrier` may be written to `cls`. Returns null when it may,
@@ -2068,6 +2138,7 @@
   function abApplyDenied(carrier, cls) {
     cls = cls || '';
     if (abNoApplyEver(cls)) return 'Nothing can be applied to this entity';
+    if (carrier === 'stamp') return abIsStamp(cls) ? null : 'Select a Decal object to change its projected material.';
     /* Geometry and collision follow the model rule -- anything that can wear a model can wear brush
      * geometry, and the clip model is the same surface seen by physics rather than the renderer.
      * Variables and the player spawn are excluded by abRenderTargetOk matching neither. */
@@ -2099,6 +2170,8 @@
       if (em.known && !em.blueprint) return 'Switch to Blueprint mode (Tab in the editor) to place as a room module.';
       return null;
     }
+    if ((m.type === 'model' || m.type === 'bmodel') && abPendingPlacement[m.sel.toLowerCase()])
+      return 'Reading model bounds...';
     if (m.type === 'entityDef') {
       var ep = abEntityPlacementOf(m.sel);
       if (ep && !ep.placeable) return 'This definition has no placeable entity class.';
@@ -2114,6 +2187,7 @@
     if (!abHasTarget()) return 'Select an entity on the Entities tab to apply this asset.';
     if (isDirty()) return 'Save or revert your changes in Entity State first, then apply.';
     var denied = abApplyDenied(m.carrier, abTargetClass());
+    if (!denied && m.carrier === 'stamp') denied = abStampReason(m.sel);
     if (!denied && m.carrier === 'inh' && (!m.sel.trim() || (inheritItems && inheritItems.indexOf(m.sel) < 0)))
       return 'This definition is unavailable in the Inherit list.';
     return denied;
@@ -2194,7 +2268,12 @@
   }
   function abApplyNow(m, name, carrier, rect) {
     var box = document.getElementById('declText');
-    var next = dpApply(box.value, m.type, carrier, name, rect, abVmExtra(m, name));
+    var extra = abVmExtra(m, name) || {};
+    if (m.type === 'material') {
+      extra.blocking = /^idVolume_Blocking$/i.test(abTargetClass());
+      extra.hotspot = m.hotspot;
+    }
+    var next = dpApply(box.value, m.type, carrier, name, rect, extra);
     if (next === null) { toast('This asset cannot be applied that way to this entity.', 'err'); return; }
     next = abApplyLook(next, abModelLook(m, name));
     if (next === box.value) { toast('This entity already uses that asset.'); return; }
@@ -2777,6 +2856,11 @@
         + opt.why + '</span></span></label>';
     });
     if (m.carrier === 'vm') h += abMappingFields(m);
+    if (m.carrier === 'cm') {
+      if (abHotspot(m.sel)) h += '<p class="ab-description">Panels tile as you resize a blocking volume.</p>';
+      else h += '<label class="ab-opt"><input type="checkbox" data-ab="hotspot"' + (m.hotspot ? ' checked' : '')
+        + '><span>Use hotspot tiling<span class="why">For panel atlases on blocking volumes.</span></span></label>';
+    }
     if (reason && inline) h += '<p class="ab-description">' + abEsc(reason) + '</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '') + '>'
@@ -2815,6 +2899,9 @@
       /* The closed field shows a title only, so the chosen option's line stays readable under it. */
       if (active && active.why && (inline || !placeReason)) h += '<p class="ab-description">' + abEsc(active.why) + '</p>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
+    if ((m.type === 'model' || m.type === 'bmodel') && abModelCenter(abModelPlacementOf(m.sel)))
+      h += '<label class="ab-opt"><input type="checkbox" data-ab="centerModel"' + (m.originalOrigin ? '' : ' checked')
+        + '><span>Center on cursor<span class="why">Turn off for pieces that share an origin. The pivot must stay inside a room.</span></span></label>';
     if (placeReason && !inline) h += '<p class="ab-description ab-mode-warn">' + abEsc(placeReason) + '</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (primary && !placeReason ? ' primary' : '') + '" data-ab-new="1"'
@@ -2952,11 +3039,16 @@
     m.rows.forEach(function(r) {
       if (r.kind !== 'file' || r.path !== m.sel || r.type !== m.type) return;
       var el = tree.querySelector('[data-row="' + r.index + '"]');
+      if (!el) return; /* The virtual tree paints the selection when the row enters view. */
       el.classList.add('selected'); el.setAttribute('aria-selected','true');
     });
   }
   function abSelect(m, path, type) {
     abForgetPreview(m);
+    if (type !== m.type || path !== m.sel) {
+      m.hotspot = false;
+      if (type === 'material' && abHotspot(path)) m.carrier = 'cm';
+    }
     if (type !== m.type) m.variant = null;
     m.editorIds = null;
     m.type = type;
@@ -2992,9 +3084,9 @@
     /* Fetch missing atlas dimensions for aspect-correct tiling; baked and cached
      * rectangles need no request. Unknown dimensions retain the square fallback. */
     if (m.type === 'material' && !abRectOf(path)) post({cmd:'materialRect', name: path});
-    if (m.type === 'material' && !abDimsOf(path)) {
+    if (m.type === 'material') {
       var dkey = String(path).toLowerCase();
-      if (!abPendingDims[dkey]) {
+      if ((!abDimsCache[dkey] || typeof abDimsCache[dkey].projectable !== 'boolean') && !abPendingDims[dkey]) {
         var dst = abStageSelection(m);
         abPendingDims[dkey] = 1;
         post({cmd:'materialDims', name: path, assetKind: dst ? dst.assetKind : 0});
@@ -3175,11 +3267,10 @@
     if (path && ((type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path))
               || (type === 'model' && abQualified(AB_KIND_PARTMESH, path)))) return null;
     if (type === 'material') {
-      var vtOnly = !!(path && abIsVtOnly(path));
-      /* A decal names its material, and only a material with a decl can be named. */
+      var reason = abStampReason(path);
       return AB_NEW.material.map(function(o){
-        return o.id === 'decal' && vtOnly
-          ? Object.assign({}, o, {disabled: true, why: 'A decal names its material. SnapMap cannot load this texture by name.'})
+        return o.id === 'decal' && reason
+          ? Object.assign({}, o, {disabled: true, why: reason})
           : o;
       });
     }
@@ -3192,9 +3283,22 @@
     return s.indexOf('.') >= 0 || s.indexOf('e') >= 0 ? s : s + '.0';
   }
   function neStr(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
-  /* Placement adds camera + forward*grabDistance and a yaw-rotated spawnPosition.
-   * Keep spawnPosition zero for one entity; using it as another distance doubles
-   * displacement and ignores camera pitch. grabDistance must retain a decimal point. */
+  // Native paste rotates both the mesh and its local translation by the
+  // same yaw. Cancel the mesh center locally, leaving camera distance alone.
+  // Keep ordinary floor and edge pivots within the bounds' enclosing sphere.
+  function abModelCenter(info) {
+    var b = info && info.hasBounds && info.bounds;
+    if (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite)) return null;
+    var center = [], distance2 = 0, radius2 = 0;
+    for (var i = 0; i < 3; i++) {
+      var half = (b[i + 3] - b[i]) / 2;
+      if (half < 0) return null;
+      center[i] = b[i] + half;
+      distance2 += center[i] * center[i];
+      radius2 += half * half;
+    }
+    return radius2 > 0 && distance2 > radius2 ? center : null;
+  }
   var NE_GRAB_DISTANCE = 200;   /* the editor's own minimum cursor distance */
   function neCam() { return {x: 0, y: 0, z: 0}; }
 
@@ -3232,6 +3336,10 @@
    * spelling (nested objects, "item[N]" keys). */
   function neEditBody(type, carrier, name, rect, cam, extra) {
     var I = '               ';
+    if ((type === 'model' || type === 'bmodel') && extra && !extra.originalOrigin) {
+      var center = abModelCenter(extra.placement);
+      if (center) cam = {x: -center[0], y: -center[1], z: -center[2]};
+    }
     var pos = I + '"spawnPosition" : { "x" : ' + neNum(cam.x) + ', "y" : ' + neNum(cam.y)
                 + ', "z" : ' + neNum(cam.z) + ' }';
     var variant = (extra && extra.variant) || '';
@@ -3239,7 +3347,7 @@
       var dims = (extra && extra.dims) || rect || abDimsOf(name);
       var spanY = abMaterialAspectY(dims);
       if (variant === 'decal' || carrier === 'decal') {
-        return I + '"decalMaterial" : ' + neStr(name) + ',\n'
+        return I + '"material" : ' + neStr(name) + ',\n'
              + I + '"depth" : 16.0,\n'
              + I + '"size" : { "x" : ' + neNum(spanY) + ', "y" : 128.0 },\n' + pos;
       }
@@ -3266,8 +3374,9 @@
               + neParms(nePar, I + '   ');
       } else {
         /* By-name carrier. ramp1/bloommaskscale are inert here (only Virtual Mapping carries the triplanar
-         * program that reads them), so this stays customMaterial + aspect-matched scale. */
-        inner = I + '   "customMaterial" : ' + neStr(name) + ',\n'
+         * program that reads them). The procedural model tiles when the box changes size. */
+        inner = (abHotspot(name, extra) ? I + '   "model" : ' + neStr(HOTSPOT_MODEL) + ',\n' : '')
+              + I + '   "customMaterial" : ' + neStr(name) + ',\n'
               + I + '   "scale" : ' + boxVec;
       }
       return I + '"renderModelInfo" : {\n' + inner + '\n' + I + '},\n'
@@ -3487,6 +3596,8 @@
     var dims = rect || abDimsOf(name);
     if (dims) extra.dims = dims;
     var placement = abModelPlacementOf(name);
+    extra.hotspot = m.hotspot;
+    extra.originalOrigin = m.originalOrigin;
     if (placement) extra.placement = placement;
     var body = neEditBody(m.type, m.carrier, name, rect, neCam(), extra);
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than

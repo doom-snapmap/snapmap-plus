@@ -71,6 +71,38 @@ func visitEarlierResourceFile(file string, visit func(kind, name, provider []byt
 	return walkEarlierResourceIndex(data, visit)
 }
 
+// Prefab rows give only names. Maps also know the requested type, and the same
+// name can have different types in the two catalogs. Cache only a complete read.
+func (p *earlierPins) doomOwnNames() (map[string][]string, error) {
+	if p.doomNames != nil {
+		return p.doomNames, nil
+	}
+	doom := p.doom
+	if doom == "" {
+		var err error
+		if doom, err = resolveDoom(""); err != nil {
+			return nil, err
+		}
+	}
+	names := map[string][]string{}
+	for _, index := range []string{"snap_gameresources.pindex", "gameresources.pindex"} {
+		err := visitEarlierResourceFile(filepath.Join(doom, "base", index), func(k, n, _ []byte, row earlierResourceSlice) error {
+			if row.size != 0 && row.stored != 0 {
+				name, kind := strings.ToLower(string(n)), strings.ToLower(string(k))
+				if !slices.Contains(names[name], kind) {
+					names[name] = append(names[name], kind)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	p.doomNames = names
+	return names, nil
+}
+
 func walkEarlierResourceIndex(index []byte, visit func(kind, name, provider []byte, row earlierResourceSlice) error) error {
 	bad := errors.New("unreadable installed-game resource index")
 	if len(index) < 36 || !bytes.Equal(index[:4], []byte{5, 'S', 'E', 'R'}) || int64(binary.BigEndian.Uint32(index[4:])) != int64(len(index)-32) {

@@ -269,6 +269,20 @@ type missingEarlierPins struct {
 	cause   error
 }
 
+func (e *missingEarlierPins) displayReason() string {
+	var names []string
+	for _, pin := range e.items {
+		if pin.mod != "" {
+			names = append(names, pin.mod)
+		}
+	}
+	if len(names) == 0 {
+		return "Original mod files unavailable"
+	}
+	slices.Sort(names)
+	return "Original mod files unavailable: " + strings.Join(slices.Compact(names), ", ")
+}
+
 func (e *missingEarlierPins) Error() string {
 	items := make([]string, 0, len(e.items))
 	for _, pin := range e.items {
@@ -413,7 +427,7 @@ func (s *contentStage) promote() error {
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
-const modBuildRules = 30
+const modBuildRules = 36
 
 func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {
@@ -434,7 +448,7 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 		}
 	}
 	work, salt := b.staged, b.salt
-	display := pinString(row, "name")
+	display := documentString(row["name"])
 	if display == "" {
 		var doc earlierObject
 		_ = json.Unmarshal(b.descriptor, &doc)
@@ -734,10 +748,7 @@ func collectMapCustomNames(src []byte) []string {
 		if !bytes.Contains(bytes.ToLower(raw), []byte("mods/")) {
 			continue
 		}
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			continue
-		}
+		s := documentString(raw)
 		low := strings.ToLower(strings.TrimSpace(s))
 		if low != "" && strings.Contains(low, "mods/") && !seen[low] {
 			seen[low] = true
@@ -1468,7 +1479,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 	if !support.empty || (len(selected) == 0 && len(unavailable) == 0) {
 		selected = append(selected, support)
 	}
-	row := earlierObject{"mod": pinJSON(salt), "name": pinJSON(display)}
+	row := earlierObject{"mod": pinJSON(salt), "name": quoteDocumentString(display)}
 	units := map[string]string{}
 	covered := map[string]bool{}
 	var size int64
@@ -1513,7 +1524,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			return nil, err
 		}
 	}
-	row["units"], row["size"] = pinJSON(units), pinJSON(size)
+	row["units"], row["size"] = quoteDocumentUnits(units), pinJSON(size)
 	if len(unavailable) > 0 {
 		covered := p.unitManifestCovers(units)
 		filtered := make([]string, 0, len(unavailable))
@@ -1523,7 +1534,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			}
 		}
 		if len(filtered) > 0 {
-			row["unavailable"] = pinJSON(filtered)
+			row["unavailable"] = quoteDocumentStrings(filtered)
 		}
 	}
 	// Under Support vs. Map Rules, "map" in "units" itself turns the default map rule on (modmanifest.c:169).

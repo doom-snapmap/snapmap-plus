@@ -20,10 +20,10 @@ static inline int sh_editor_id_valid(const char *id)
 
 static inline int sh_editor_string_tag(const char *salt, const char *id, char *out, size_t cap)
 {
-    const char *key = id && !strncmp(id, "#str_", 5) ? id + 5 : id;
+    const char *key = id && !_strnicmp(id, "#str_", 5) ? id + 5 : id;
     if (!sh_editor_id_valid(key) || !salt) return 0;
     int known = sh_strkey_is_edit(key, strlen(key)) ||
-                (!strncmp(key, salt, strlen(salt)) && key[strlen(salt)] == '_');
+                (!_strnicmp(key, salt, strlen(salt)) && key[strlen(salt)] == '_');
     int n = known ? snprintf(out, cap, "#str_%s", key) : snprintf(out, cap, "#str_%s_%s", salt, key);
     return n >= 0 && (size_t)n < cap;
 }
@@ -33,7 +33,7 @@ static inline int sh_editor_tab_tag(const char *salt, const char *id, char *out,
 {
     if (!id || !salt) return 0;
     const char *tag = !strcmp(id, "snapmap-plus/custom") ? "#str_sh_category_1" : id;
-    if (!strncmp(tag, "#str_", 5)) {
+    if (!_strnicmp(tag, "#str_", 5)) {
         if (!sh_editor_id_valid(tag + 5) || strlen(tag) >= cap) return 0;
         memcpy(out, tag, strlen(tag) + 1);
         return 1;

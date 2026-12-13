@@ -271,7 +271,7 @@
     background: var(--field); overflow: auto; }
   .ab-decl pre { margin: 0; padding: 6px 8px; font-family: Consolas, "Courier New", monospace; font-size: 11.5px; line-height: 1.5;
     white-space: pre; tab-size: 4; -moz-tab-size: 4; user-select: text; -webkit-user-select: text; }
-  .ab-decl-gutter { position: sticky; left: 0; flex: none; min-width: 30px; text-align: right; color: var(--muted);
+  .ab-decl .ab-decl-gutter { position: sticky; left: 0; flex: none; min-width: 30px; text-align: right; color: var(--muted);
     background: var(--panel2); border-right: 1px solid var(--border2); user-select: none; -webkit-user-select: none; }
   .ab-decl-text { flex: 1 0 auto; color: var(--text); outline: none; }
   .ab-decl-text:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -317,7 +317,12 @@
   .ab-transport .ab-model-play, .ab-transport .ab-model-loop { width: 24px; height: 24px; padding: 0; flex: none; }
   .ab-transport .ab-model-play .ui-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
   .ab-transport .ab-model-loop .ui-icon { width: 13px; height: 13px; }
-  .ab-transport .ab-model-clip { width: 180px; max-width: 240px; min-width: 100px; flex: 0 1 auto; }
+  .ab-transport:has(.ab-model-choice), .ab-model-controls { flex-wrap: wrap; }
+  .ab-model-choice, .ab-model-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ab-model-choice { flex: 1 1 260px; }
+  .ab-model-controls { flex: 2 1 390px; }
+  .ab-model-choice .btn, .ab-model-controls .btn { white-space: nowrap; flex: none; }
+  .ab-model-choice .ab-model-clip { flex: 1; min-width: 0; }
   .ab-transport .ab-model-speed { width: 66px; flex: none; }
   .ab-transport .combo.ab-combo.ab-model-clip .ab-combo-input,
   .ab-transport .combo.ab-combo.ab-model-speed .ab-combo-input { height: 24px; line-height: 22px; padding: 0 7px; font-size: 10.5px; }
@@ -687,6 +692,9 @@
   .btn:active:not(:disabled) { border-color: var(--accent); }
   .btn:disabled { opacity: 0.5; cursor: default; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accentText); }
+  .btn.primary:disabled {
+    background: var(--panel2); border-color: var(--border); color: var(--muted); opacity: 1;
+  }
   .btn.primary:hover:not(:disabled) { filter: brightness(1.16); }
   .btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
   .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
@@ -1064,6 +1072,10 @@
   .pc-legend-dot.helper { background: rgba(56,184,194,.18); border: 1px solid #38b8c2; box-shadow: none; }
   /* Typography deliberately comes from the same global input/textarea rule as Entity State. */
   .pc-name { width: 100%; }
+  .pc-readonly { color: var(--muted); }
+  .prefab-card #pcDesc:read-only, .prefab-card #pcTags:read-only {
+    background: var(--panel2); color: var(--muted); border-color: var(--border);
+  }
   .pc-desc { min-height: 60px; resize: vertical; }
   /* A module prefab that names modules this editor cannot build (the backend's module check). */
   .pc-needs { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; padding: 4px 6px;
@@ -2011,6 +2023,13 @@
   .mods-ws-prog-stage { font-size: 11.5px; font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
   .mods-ws-prog-meta { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
   .mods-ws-prog-track { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+  .ab-export-progress { display: grid; flex: none; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  .ab-export-progress[hidden] { display: none; }
+  .ab-export-progress .mods-ws-prog-meta { flex: 0 1 auto; }
+  @media (prefers-reduced-motion: reduce) {
+    .ab-export-progress .mods-ws-prog-fill { transition: none; }
+    .ab-export-progress .mods-ws-prog-fill.indeterminate { animation: none; }
+  }
   .mods-ws-prog-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease-out; }
   .mods-ws-prog-fill.indeterminate { position: absolute; left: 0; top: 0; width: 36%; transition: none;
     animation: mods-ws-indet 1.25s ease-in-out infinite; }

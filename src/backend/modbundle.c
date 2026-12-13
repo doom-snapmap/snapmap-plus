@@ -1787,6 +1787,17 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
                 }
             }
             /* read as the engine will: DOOM's own text as written, or the mod's names as the engine names them */
+            if (!stock_text && f->ptype && !strcmp(f->ptype, "entityDef") && mb_starts(f->pname, ns_decl)) {
+                mb_component_lookup lookup = { &own, r };
+                char *bound = NULL;
+                int has_bare = 0;
+                if (!sh_mb_bind_use_components(b->id, (const char *)text, len, mb_bind_local_component, &lookup,
+                                               &bound, &len, &has_bare)) {
+                    mb_error(b, "out of memory"); free(text); free(full); continue;
+                }
+                if (has_bare) cacheable = 0;  /* a sibling component can be added or removed between builds */
+                if (bound) { free(text); text = (unsigned char *)bound; }
+            }
             if (!stock_text && !(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
             if (!sh_decl_text_well_formed(text, len)) {
                 mb_error(b, "%s is not a well-formed decl (unbalanced braces, quotes or comments, or a NUL byte)", f->path);

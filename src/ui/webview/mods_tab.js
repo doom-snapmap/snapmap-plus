@@ -456,7 +456,7 @@ var modsTab = (function () {
     var reason = parts.length ? 'It uses ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + '. ' : '';
     return {head: 'Needs Snapmap+',
             line: reason + 'Publishing gives it the mods search tag, and its description begins with this line' +
-                  (m.noticeRoom > 0 ? ', followed by the first ' + m.noticeRoom + ' characters of yours:' : ':')};
+                  (m.noticeRoom > 0 ? ', followed by up to ' + m.noticeRoom + ' bytes of your description:' : ':')};
   }
   function normMap(m) {
     m = obj(m);
@@ -484,6 +484,8 @@ var modsTab = (function () {
             /* Uninstall moves the folder to the Recycle Bin; savedMaps is -1 when the saves could not be read. */
             install: ins ? {folder: str(ins.folder), disposition: 'recycle',
                             savedMaps: ins.savedMaps === undefined || ins.savedMaps === null ? -1 : num(ins.savedMaps),
+                            savedMapNames: normNames(ins.savedMapNames), rawmaps: normNames(ins.rawmaps),
+                            prefabs: normNames(ins.prefabs), incomplete: bool(ins.incomplete),
                             undoCleared: bool(ins.undoCleared),
                             /* another folder of the mod that stays installed: maps open with it */
                             keptBuild: str(ins.keptBuild)} : null,
@@ -577,6 +579,13 @@ var modsTab = (function () {
   function normContent(d) {
     d = obj(d) || {};
     var lines = arr(d.lines).map(str), rows = arr(d.rows), out = {storage: str(d.storage), rows: [], known: true}, i;
+    if (typeof d.evictableBytes === 'number' && typeof d.retainedBytes === 'number') {
+      out.evictableBytes = d.unreadable ? 0 : d.evictableBytes;
+      out.retainedBytes = d.retainedBytes;
+      out.storage = d.unreadable ? 'Could not check all saved maps and prefabs. Try again after they are available.'
+        : formatSize(out.evictableBytes, true) + ' can be cleared.'
+          + (out.retainedBytes > 0 ? ' ' + formatSize(out.retainedBytes, true) + ' kept for maps, prefabs or mods.' : '');
+    }
     for (i = 0; i < lines.length; i++) {
       if (!lines[i]) continue;
       if (rows[i] === null || str(rows[i])) out.rows.push({text: lines[i], token: str(rows[i])});
@@ -604,16 +613,25 @@ var modsTab = (function () {
       out.push({text: 'Moves its folder, ' + pv.install.folder + ', to the Windows Recycle Bin.'});
       if (pv.install.keptBuild)
         out.push({text: 'Another folder of this mod, ' + pv.install.keptBuild + ', stays installed; maps that use the mod open with it.'});
-      else if (pv.install.savedMaps > 0) out.push({text: savedMapsText(pv.install.savedMaps)});
+      else {
+        var ins = pv.install;
+        if (ins.savedMaps > 0 || ins.savedMapNames.length)
+          out.push({text: savedMapsText(Math.max(ins.savedMaps, ins.savedMapNames.length)), list: ins.savedMapNames});
+        if (ins.rawmaps.length) out.push({text: plural(ins.rawmaps.length, 'rawmap') + ' ' +
+          (ins.rawmaps.length === 1 ? 'uses' : 'use') + ' this mod.', list: ins.rawmaps});
+        if (ins.prefabs.length) out.push({text: plural(ins.prefabs.length, 'prefab') + ' ' +
+          (ins.prefabs.length === 1 ? 'uses' : 'use') + ' this mod.', list: ins.prefabs});
+        if (ins.incomplete) out.push({text: 'Some maps or prefabs could not be checked.'});
+      }
     }
     return out;
   }
 
-  function formatSize(bytes) {
+  function formatSize(bytes, precise) {
     var n = num(bytes);
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
-    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(precise || n < 10485760 ? 1 : 0) + ' MB';
     return (n / 1073741824).toFixed(1) + ' GB';
   }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
@@ -776,6 +794,7 @@ var modsTab = (function () {
     var where = str(f.container), why = obj(f.why);
     return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls, game: bool(f.game),
             container: has(FILE_SOURCES, where) ? where : '', inFolder: f.inFolder !== false, cause: str(f.cause),
+            modelName: typeof f.modelName === 'string' ? f.modelName : '',
             /* what a map must place for the file to travel with it, and the files that lead to it */
             why: why ? {root: str(why.root), roots: num(why.roots),
                         via: arr(why.via).map(function (p) { return str(p).replace(/\\/g, '/'); }).filter(function (p) { return p.length > 0; })} : null};
@@ -1191,11 +1210,12 @@ var modsTab = (function () {
     function storageInfo() {
       return {loaded: loaded, root: model.root, busy: busy, sweeping: busy === 'content',
               content: {known: content.known, loading: contentLoading, storage: content.storage, error: contentError,
+                        evictableBytes: content.evictableBytes, retainedBytes: content.retainedBytes,
                         maps: content.rows.length, played: playedCount()}};
     }
     /* Clear cached map content not pinned by My Maps, Downloaded Maps or Prefabs. */
     function sweepContent() {
-      if (contentLoading) return false;
+      if (contentLoading || contentError || busy || !(content.evictableBytes > 0)) return false;
       contentSweep = true;
       if (!act('content', 'removePlayed')) { contentSweep = false; return false; }
       return true;
@@ -2288,6 +2308,18 @@ var modsTab = (function () {
         meta.appendChild(s);
       });
       head.appendChild(meta);
+      if (f.modelName) {
+        var model = el('label', 'ident-sub mf-hint');
+        model.appendChild(el('span', '', 'Model name'));
+        var field = el('input', '');
+        field.type = 'text';
+        field.readOnly = true;
+        field.value = f.modelName;
+        field.title = 'Use this name in renderModelInfo.model';
+        field.addEventListener('focus', function () { field.select(); });
+        model.appendChild(field);
+        head.appendChild(model);
+      }
       /* The view is read-only: Open in editor hands a safe text or asset file of the folder to the system's editor. */
       if (f.inFolder && canOpenInEditor(f.path)) {
         var ed = el('button', 'btn mf-open', 'Open in editor');
@@ -2459,7 +2491,7 @@ var modsTab = (function () {
       syncScriptPoll();
       if (contentDue && windowVisible && sl.visible) askContent();
       /* The page's other parts that read the mods (the Entities tab's script labels, the Settings modal's Mods page). */
-      if (env.changed) env.changed();
+      if (env.changed) env.changed(model.gen);
       storageChanged();
     }
     function onResult(d) {

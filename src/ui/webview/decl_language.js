@@ -301,8 +301,9 @@ var SnapmapDecl = (function () {
               continue;
             }
             diag(key, 'err', "Expected '=' after '" + key.text + "'.");
-            // recover to the end of this statement so one typo doesn't cascade into noise
-            while (peek() && peek().text !== ';' && peek().text !== '}') next();
+            // A partial key typed above another property must not swallow
+            // the next block and turn its children into top-level fields.
+            while (peek() && !peek().isKey && peek().text !== ';' && peek().text !== '}') next();
             if (peek() && peek().text === ';') next();
             continue;
           }
@@ -382,6 +383,24 @@ var SnapmapDecl = (function () {
       sh_props: 'o:logic node properties'
     };
 
+    // The editor supplies the class separately. A standalone snippet may have
+    // only an inherit or existing node fields. Never infer a node from a prefix.
+    function logicNode(entries, cls, inherit) {
+      if (cls) return /^idSnapMapLogic_Relay$/i.test(cls);
+      var marker = false;
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i], key = unq(e.key.text);
+        if (key === 'class' && e.val) cls = unq(e.val.text);
+        if (key === 'inherit' && e.val) inherit = unq(e.val.text);
+        if (key === 'edit' && e.entries)
+          marker = e.entries.some(function(f){ return /^(sh_node_type|sh_props)$/.test(unq(f.key.text)); });
+        if ((key === 'entity' || key === 'entityDef') && e.entries)
+          return logicNode(e.entries, cls, inherit);
+      }
+      if (cls) return /^idSnapMapLogic_Relay$/i.test(cls);
+      return marker || /^(?:snapmaps\/)?logic\/relay/i.test(inherit || '');
+    }
+
     function schemaFieldsFromExtra(extraSchema) {
       if (!extraSchema) return null;
       var list = Array.isArray(extraSchema) ? extraSchema : (Array.isArray(extraSchema.properties) ? extraSchema.properties : null);
@@ -431,7 +450,7 @@ var SnapmapDecl = (function () {
     }
     // Returns 'exact' (class in the schema), 'base' (unknown class -> checked against the idEntity
     // base fields, unknown-key warnings suppressed since we can't know its own fields), or false.
-    function schemaCheck(rootEntries, className, diags) {
+    function schemaCheck(rootEntries, className, diags, inherit) {
       var mode = 'exact';
       var clsFields = fieldsFor(className);
       if (!clsFields) { clsFields = fieldsFor('idEntity'); mode = clsFields ? 'base' : false; }
@@ -441,7 +460,7 @@ var SnapmapDecl = (function () {
           if ((key === 'entity' || key === 'entityDef') && e.kind === 'block') { walk(e.entries); continue; }
           if (key === 'edit') {
             if (e.kind !== 'block') diags.push({tok: e.key, sev: 'err', cat: 'structural', msg: "'edit' expects a { ... } block."});
-            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', true);
+            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', logicNode(entries, className, inherit));
             continue;
           }
           if (DECL_META_KEYS[key]) continue;
@@ -528,12 +547,13 @@ var SnapmapDecl = (function () {
       }
       return table;
     }
-    function complete(declTokens, cursor, className, forced, extraSchema) {
+    function complete(declTokens, cursor, className, forced, extraSchema, inherit) {
       var ctx = acContext(declTokens, cursor);
       var out = [];
       var s = normalizedEditStack(ctx.stack);
-      var wantsCustomSh = !!extraSchema || (ctx.prefix && ctx.prefix.toLowerCase().indexOf('sh') === 0);
-      if (s.length === 2 && s[0] === 'edit' && unq(s[1]) === 'sh_props') {
+      var wantsCustomSh = s[0] === 'edit' && (s.length === 1 || (s.length === 2 && unq(s[1]) === 'sh_props')) &&
+        logicNode(className ? [] : parseDecl(declTokens).rootEntries, className, inherit);
+      if (wantsCustomSh && s.length === 2) {
         var propMap = schemaFieldsFromExtra(extraSchema);
         if (propMap) {
           if (ctx.state === 'key') {

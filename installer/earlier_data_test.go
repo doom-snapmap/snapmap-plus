@@ -382,6 +382,40 @@ func TestEarlierPrefabBlockMovesToCarrier(t *testing.T) {
 	}
 }
 
+func TestEarlierDocumentsPreserveRawStringBytes(t *testing.T) {
+	const high = "\x97\xff"
+	const utf = "\xc3\xa9"
+	resolve := func(row earlierObject) (earlierObject, error) {
+		return earlierObject{"mod": pinJSON("a1234567"), "local": pinJSON(true), "names": row["names"], "name": row["name"]}, nil
+	}
+	for _, kind := range []string{"idSnapMap", "idSnapEntityPrefab"} {
+		t.Run(kind, func(t *testing.T) {
+			key := carrierKey
+			if kind == "idSnapEntityPrefab" {
+				key = carrierKeyEarlier
+			}
+			src := []byte(`{"~type":"` + kind + `","note":"` + high + ` untouched",/* mods/old/keep */` +
+				`"caption":"` + high + ` mods/old/first <&> \"mods\/old\/second\" ` + utf + high + `",` +
+				`"` + key + `":{"format":1,"description":"` + high + `","mods":[{"id":"old","bundle":"retained",` +
+				`"name":"label ` + high + `","names":["mods/old/item` + high + `"]}]}}`)
+			out, changed, err := convertEarlierJSONWithRows(src, nil, resolve)
+			if err != nil || !changed || !json.Valid(earlierJSONText(out)) {
+				t.Fatalf("conversion: %s (%v)", out, err)
+			}
+			for _, want := range []string{`"note":"` + high + ` untouched"`, `/* mods/old/keep */`,
+				`"caption":"` + high + ` mods/a1234567/first <&> \"mods/a1234567/second\" ` + utf + high + `"`,
+				`"description":"` + high + `"`, `"name":"label ` + high + `"`, `"roots":["mods/a1234567/item` + high + `"]`} {
+				if !bytes.Contains(out, []byte(want)) {
+					t.Errorf("missing %q in %q", want, out)
+				}
+			}
+			if again, changed, err := convertEarlierJSONWithRows(out, nil, resolve); err != nil || changed || !bytes.Equal(out, again) {
+				t.Fatalf("second pass: %q (%v)", again, err)
+			}
+		})
+	}
+}
+
 func TestEarlierResolvedMapNamespaces(t *testing.T) {
 	src := []byte(`{"note":"myothermods/alex.old/leave","entities":[{"inherit":"mods/alex.old/npc","moduleName":"maps/modules/mods/alex.old/room"}],"snapmap-plus":{"format":1,"mods":[{"id":"alex.old","bundle":"retained"}]}}`)
 	resolve := func(row earlierObject) (earlierObject, error) {
@@ -461,15 +495,17 @@ func TestTolerantSettingsAllocCountAndRowUnits(t *testing.T) {
 	}
 }
 
-func TestKeepMissingPinsAccumulatesSkippedMods(t *testing.T) {
+func TestKeepMissingPinsNamesTheMissingModsForEachItem(t *testing.T) {
 	plan := &migrationPlan{needed: map[string]bool{}}
 	first := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.b", build: strings.Repeat("1", 64)}}}
 	second := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.a", build: strings.Repeat("2", 64)}, {mod: "mod.b", build: strings.Repeat("1", 64)}}}
 	if !plan.keepMissingPins("a.json", first) || !plan.keepMissingPins("b.json", second) {
 		t.Fatal("keepMissingPins declined missingEarlierPins")
 	}
-	if len(plan.skippedMods) != 2 || plan.skippedMods[0] != "mod.a" || plan.skippedMods[1] != "mod.b" {
-		t.Fatalf("expected deduplicated accumulated skippedMods [mod.a mod.b], got %v", plan.skippedMods)
+	notes := plan.itemNotices()
+	if len(notes) != 2 || notes[0].Reason != "Original mod files unavailable: mod.b" ||
+		notes[1].Reason != "Original mod files unavailable: mod.a, mod.b" {
+		t.Fatalf("missing mod reasons: %+v", notes)
 	}
 }
 

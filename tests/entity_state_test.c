@@ -11,7 +11,7 @@ typedef struct fake {
     char log[1024];
     const void *bound;
     int rebuilds, refreshes, commits, activations, toasts;
-    int refuse_pair, rebuild_faults, write_fault_on;
+    int refuse_pair, refuse_activation, refuse_rebuild, rebuild_faults, write_fault_on;
     int writes;
     const char *rowless;          /* an inherit no row serves */
     const char *body_sets_inherit; /* the reparse takes this inherit from the rebuilt text */
@@ -50,13 +50,14 @@ static int write_pair(void *ctx, int id, const char *cls, const char *inh)
     note(f, "pair");
     return SH_EDIT_PAIR_APPLIED;
 }
-static void activate(void *ctx, int id)
+static int activate(void *ctx, int id, const char *cls, const char *inh)
 {
     fake *f = (fake *)ctx;
-    (void)id;
+    (void)id; (void)cls;
     /* Activation reads the map, so the pair must already be the one the map will hold. */
     f->activations++;
     note(f, "activate");
+    return !inh || !f->refuse_activation;
 }
 static const void *row_for(void *ctx, int id, const char *cls, const char *inh)
 {
@@ -98,11 +99,12 @@ static int rebuild(void *ctx, int id, const char *own)
     fake *f = (fake *)ctx;
     (void)id;
     /* The body parses under the pair the edit chose, with its content already active. */
+    if (f->refuse_rebuild) return SH_EDIT_PAIR_REFUSED;
     strcpy_s(f->body, sizeof f->body, own);
     f->rebuilds++;
     note(f, "rebuild");
     if (f->body_sets_inherit) strcpy_s(f->inh, sizeof f->inh, f->body_sets_inherit);
-    return !f->rebuild_faults;
+    return f->rebuild_faults ? SH_EDIT_PAIR_PARTIAL : SH_EDIT_PAIR_APPLIED;
 }
 static void bind_row(void *ctx, int id, const void *row)
 {
@@ -221,6 +223,19 @@ int main(void)
     assert(!strcmp(f.cls, "idEntity") && !strcmp(f.inh, "plain") && !strcmp(f.body, "old") &&
            !strcmp(f.name, "old name") && f.toasts == 1 && !f.rebuilds && !f.refreshes && !f.commits && !f.bound);
 
+    start(&f, "idEntity", "plain", "old");
+    f.refuse_activation = 1;
+    assert(sh_entity_state_apply(&OPS, &f, 7, "idAI2", "mods/testpack/actor", "typed", "n") == SH_EDIT_PAIR_REFUSED);
+    expect_log(&f, "check;pair;activate;pair;activate;");
+    assert(!strcmp(f.cls, "idEntity") && !strcmp(f.inh, "plain") && !strcmp(f.body, "old") && !f.commits);
+
+    /* A mod may have been removed while its entity was selected. */
+    start(&f, "idAI2", "mods/testpack/actor", "old");
+    f.refuse_activation = 1;
+    assert(sh_entity_state_apply(&OPS, &f, 7, NULL, NULL, "typed", NULL) == SH_EDIT_PAIR_REFUSED);
+    expect_log(&f, "activate;");
+    assert(!strcmp(f.body, "old") && !f.rebuilds && !f.refreshes);
+
     /* A row is only required for the inherit an edit moves to: a class change on a rowless inherit stands. */
     start(&f, "idEntity", "demon/none", "old");
     f.rowless = "demon/none";
@@ -235,12 +250,16 @@ int main(void)
     expect_log(&f, "check;pair;activate;row;own;rebuild;pair;bind;commit;refresh;");
     assert(!strcmp(f.inh, "demon/a") && f.bound == &ROW_A);
 
-    /* A fault in the rebuild is reported as incomplete; the entity is still bound, committed and drawn once
-     * from the pair it now holds. */
+    /* A refused rebuild restores the pair. A partial rebuild cannot safely bind or draw the entity. */
+    start(&f, "idEntity", "plain", "old");
+    f.refuse_rebuild = 1;
+    assert(sh_entity_state_apply(&OPS, &f, 7, "idAI2", "demon/a", "typed", NULL) == SH_EDIT_PAIR_REFUSED);
+    assert(!strcmp(f.cls, "idEntity") && !strcmp(f.inh, "plain") && !strcmp(f.body, "old"));
+    assert(!f.refreshes && !f.commits && !f.bound);
     start(&f, "idEntity", "plain", "old");
     f.rebuild_faults = 1;
     assert(sh_entity_state_apply(&OPS, &f, 7, "idAI2", "demon/a", "typed", NULL) == SH_EDIT_PAIR_PARTIAL);
-    assert(f.bound == &ROW_A && f.refreshes == 1 && f.commits == 1);
+    assert(!f.bound && !f.refreshes && !f.commits);
 
     /* A fault while writing the pair stops the edit before anything is rebuilt or drawn. */
     start(&f, "idEntity", "plain", "old");

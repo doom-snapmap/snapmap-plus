@@ -3642,6 +3642,51 @@
       "checks": [
         { "call_at": "0x10", "callee_loads": "map:branch" }
       ]
+    },
+    {
+      "name": "FxSetAnimatorModel",
+      "pattern": "40 57 48 83 EC 30 48 8B F9 48 89 51 28 48 8B 49 18",
+      "rva_vk": "0x16EBFC0",
+      "rva_gl": "0x16EC940",
+      "detours": [
+        { "in": "backend/actor_cleanup.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "WaveblastSelectActor",
+      "pattern": "40 53 41 56 48 83 EC 28 4C 8B F2 48 8B D9 48 39 91 50 60 00 00",
+      "rva_vk": "0x5B1090",
+      "rva_gl": "0x5B01B0",
+      "detours": [
+        { "in": "backend/actor_cleanup.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "WaveblastShutdown",
+      "pattern": "48 89 5C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 8B 79 20",
+      "rva_vk": "0x5B15F0",
+      "rva_gl": "0x5B0710",
+      "detours": [
+        { "in": "backend/actor_cleanup.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "SnapBrowserActionError",
+      "pattern": "48 89 5C 24 10 48 89 7C 24 20 55 48 8D 6C 24 A9 48 81 EC E0 00 00 00",
+      "rva_vk": "0xFD0C30",
+      "rva_gl": "0xFD0120",
+      "detours": [
+        { "in": "backend/modpublished.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "CloudSaveChanged",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 8B 81 B0 08 00 00",
+      "rva_vk": "0x11F43B0",
+      "rva_gl": "0x11F35D0",
+      "detours": [
+        { "in": "backend/modpublish.c", "steal": 16 }
+      ]
     }
   ]
 }

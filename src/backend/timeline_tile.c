@@ -638,6 +638,7 @@ static unsigned char tl_picker_offers(void *entry)
         __try {
             const unsigned char *decl = *(const unsigned char *const *)entry;
             const char *row = *(const char *const *)(decl + SEDEF_NAME_OFF);
+            if (!sh_modserve_palette_admit(row, 1)) return 0;
             return (unsigned char)sh_tl_picker_offers(placeable, row);
         } __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
@@ -649,6 +650,7 @@ static unsigned char tl_actor_admit(void *declaration)
     if (g_building_palette && declaration) {
         const char *row = NULL;
         __try { row = *(const char *const *)((unsigned char *)declaration + SEDEF_NAME_OFF);
+            if (!sh_modserve_palette_admit(row, 0)) return 0;
             if (row && !_strnicmp(row, SH_DIRECT_ACTOR_ID, sizeof(SH_DIRECT_ACTOR_ID)-1) &&
                 !sh_modserve_actor_enabled(row)) return 0;
         } __except (EXCEPTION_EXECUTE_HANDLER) { }

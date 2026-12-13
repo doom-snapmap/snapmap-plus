@@ -249,7 +249,7 @@
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.messages", "net.system.remote_call", "net.system.authority"],
-      "probe": { "fixture": "empty", "lua": "local a, b; net.on('probe_t', function(s, x, y) a = x + y end, { args = { 'integer', 'number' } }); net.on('probe_c', function() b = true end, { from = 'client' }); net.send('local', 'probe_t', 2, 3.5); net.send('local', 'probe_t', 'x', 1); net.send('local', 'probe_c', 1); r = a; r2 = b", "expect": "r == 5.5 and r2 == nil" },
+      "probe": { "fixture": "empty", "lua": "local a, b; net.on('probe_t', function(s, x, y) a = x + y end, { args = { 'integer', 'number' } }); net.on('probe_c', function() b = true end, { from = 'client' }); net.send('local', 'probe_t', 2, 3.5); net.send('local', 'probe_t', 'x', 1); net.send('local', 'probe_c', 1); r = a; r2 = b", "expect": "r == 5.5 and ((net.is_client() and r2 == true) or (not net.is_client() and r2 == nil))" },
       "doc": "Registers a handler for a mod-scoped channel; with args and from it is a typed, directed channel, a remote call checked before the handler runs."
     },
     {
@@ -276,7 +276,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.replicated_map_var", "net.system.late_join_state"],
-      "probe": { "fixture": "empty", "lua": "r0 = net.set_var('probe_v', { n = 3 }); r = net.var('probe_v').n; net.set_var('probe_v', nil); r2 = net.var('probe_v')", "expect": "r0 == true and r == 3 and r2 == nil" },
+      "probe": { "fixture": "empty", "lua": "if net.is_client() then r0 = not pcall(net.set_var, 'probe_v', 3); r2 = net.var('probe_v') else r0 = net.set_var('probe_v', { n = 3 }); r = net.var('probe_v').n; net.set_var('probe_v', nil); r2 = net.var('probe_v') end", "expect": "r0 == true and r2 == nil and (net.is_client() or r == 3)" },
       "doc": "Reads the latest value of a replicated map variable owned by this mod."
     },
     {
@@ -290,7 +290,7 @@
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.replicated_map_var"],
-      "probe": { "fixture": "empty", "lua": "net.on_var('watch', function(v) r = v end); net.set_var('watch', 42)", "expect": "r == 42" },
+      "probe": { "fixture": "empty", "lua": "net.on_var('watch', function(v) r = v end); if net.is_client() then denied = not pcall(net.set_var, 'watch', 42) else net.set_var('watch', 42) end", "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 42)" },
       "doc": "Registers a handler invoked whenever a mod-scoped replicated network variable is updated."
     },
     {
@@ -362,7 +362,7 @@
       },
       "compose": "notify", "realm": "shared", "teardown": "net",
       "covers": ["net.system.replicated_entity_var"],
-      "probe": { "fixture": "empty", "lua": "local p = first('player'); local got; on.net_var(p, 'probe_w', function(e, v, k) got = v end); p:set_net_var('probe_w', 7); r = got", "expect": "r == 7" },
+      "probe": { "fixture": "empty", "lua": "local p = first('player'); local got; on.net_var(p, 'probe_w', function(e, v, k) got = v end); if net.is_client() then denied = not pcall(function() p:set_net_var('probe_w', 7) end) else p:set_net_var('probe_w', 7) end; r = got", "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 7)" },
       "doc": "Calls the handler whenever one of this mod's variables on the entity changes, on the host and on every client."
     }
   ]

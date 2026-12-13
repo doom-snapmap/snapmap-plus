@@ -495,7 +495,10 @@ static int32_t fake_lb(const char *name, sh_modsound_bank_cb_fn cb, void *cookie
     if (lb_mode == 2) return 2;
     *id = strstr(name, "_vo_") ? 836159848u : 835849565u;
     if (lb_mode == 0) cb(*id, NULL, lb_result_cb, -1, cookie);
-    else if (lb_mode == 1) lb_thread = CreateThread(NULL, 0, late_cb, NULL, 0, NULL);
+    else if (lb_mode == 1) {
+        lb_thread = CreateThread(NULL, 0, late_cb, NULL, 0, NULL);
+        if (!lb_thread) return 2;
+    }
     return 1;
 }
 

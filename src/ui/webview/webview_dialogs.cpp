@@ -815,6 +815,7 @@ bool ui_pick_key_file(bool save, std::wstring &out)
 /* ---- Asset export worker and picker ------------------------------------------------------------ */
 
 struct UiExportJob {
+    bool reports_progress = false;
     bool folder = false;          /* a folder export (exportAssetFolder) */
     int kind = 0, variant = 0;
     std::string name, format;     /* exportAsset: the asset and its format; exportAssetFolder: the prefix and mode */
@@ -822,6 +823,7 @@ struct UiExportJob {
     std::wstring start_dir;       /* where the dialog opens */
 };
 struct UiExportMsg {
+    bool progress;
     std::wstring json;
     std::wstring keep_dir;        /* nonempty: keep this folder for the dialog's next open */
 };
@@ -833,13 +835,17 @@ static volatile LONG g_export_ready = 0;
 #define SH_EXPORT_FOLDER_SLICE_HOST 64            /* asset_export.h SH_EXPORT_FOLDER_SLICE */
 #define SH_EXPORT_ERRORS_HOST 64                  /* asset_export.h SH_EXPORT_ERRORS_MAX */
 
-static void ui_export_queue(const std::wstring &json, const std::wstring &keep_dir = std::wstring())
+static void ui_export_queue(const std::wstring &json, const std::wstring &keep_dir = std::wstring(), bool progress = false)
 {
     UiExportMsg m;
+    m.progress = progress;
     m.json = json;
     m.keep_dir = keep_dir;
     AcquireSRWLockExclusive(&g_export_lock);
-    g_export_msgs.push_back(std::move(m));
+    if (progress && !g_export_msgs.empty() && g_export_msgs.back().progress)
+        g_export_msgs.back() = std::move(m);
+    else
+        g_export_msgs.push_back(std::move(m));
     ReleaseSRWLockExclusive(&g_export_lock);
     InterlockedExchange(&g_export_ready, 1);
 }
@@ -910,11 +916,44 @@ static bool ui_export_pick(bool folder, const std::wstring &title, const std::ws
     return !out_path.empty();
 }
 
+struct UiExportProgress {
+    bool folder;
+    unsigned assets_done, assets_total;
+    ULONGLONG last;
+    sh_export_phase last_phase;
+};
+
+static void ui_export_progress(void *user, sh_export_phase phase, unsigned done, unsigned total)
+{
+    UiExportProgress &state = *static_cast<UiExportProgress *>(user);
+    if (phase == SH_EXPORT_ASSETS) {
+        state.assets_done = done;
+        state.assets_total = total;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (state.last && now - state.last < 100 && (state.folder || state.last_phase == phase)) return;
+    state.last = now;
+    state.last_phase = phase;
+    const wchar_t *stage = phase == SH_EXPORT_MATERIALS ? L"materials" : phase == SH_EXPORT_WRITING ? L"writing" : L"assets";
+    std::wstring json = std::wstring(L"{\"kind\":\"exportAssetProgress\",\"op\":\"") + (state.folder ? L"folder" : L"asset")
+        + L"\",\"stage\":\"" + stage + L"\",\"done\":" + std::to_wstring(done) + L",\"total\":" + std::to_wstring(total);
+    if (state.folder)
+        json += L",\"assetsDone\":" + std::to_wstring(state.assets_done) + L",\"assetsTotal\":" + std::to_wstring(state.assets_total);
+    ui_export_queue(json + L"}", std::wstring(), true);
+}
+
 static bool ui_export_call(int op, const UiExportJob &job, const std::string &args, std::string &out)
 {
     if (!SH_IFACE_HAS_SLOT(g_iface, assets)) return false;
-    sh_assets_call call = {};
+    sh_assets_progress_call tracked = {};
+    sh_assets_call &call = tracked.base;
     call.op = op;
+    UiExportProgress progress = {job.folder};
+    if (job.reports_progress && (op == SH_ASSETS_EXPORT || op == SH_ASSETS_EXPORT_FOLDER)) {
+        call.op = job.folder ? SH_ASSETS_EXPORT_FOLDER_TRACKED : SH_ASSETS_EXPORT_TRACKED;
+        tracked.notify = ui_export_progress;
+        tracked.user = &progress;
+    }
     call.kind = job.kind;
     call.name = job.name.c_str();
     call.stage = "";
@@ -984,6 +1023,8 @@ static void ui_export_one(const UiExportJob &job, UiFileDialogGuard &dialog_guar
     } else {
         size_t cut = picked.find_last_of(L"\\/");
         msg = L"Exported " + (cut == std::wstring::npos ? picked : picked.substr(cut + 1)) + L".";
+        if (!ui_export_str(out, L"textureFolder").empty())
+            msg += L" Keep the accompanying textures folder beside the GLB.";
     }
     ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"asset\",\"ok\":true,\"message\":" + ui_export_qw(msg)
                     + L",\"path\":" + ui_export_qw(picked) + L",\"exported\":" + std::to_wstring(count < 0 ? 0 : count) + L"}");
@@ -1043,8 +1084,10 @@ static void ui_export_folder(const UiExportJob &job, UiFileDialogGuard &dialog_g
         }
         start = next;
         if (start >= total) break;
-        ui_export_queue(L"{\"kind\":\"exportAssetProgress\",\"op\":\"folder\",\"done\":" + std::to_wstring(start)
-                        + L",\"total\":" + std::to_wstring(total) + L"}");
+        if (!job.reports_progress) {
+            ui_export_queue(L"{\"kind\":\"exportAssetProgress\",\"op\":\"folder\",\"done\":" + std::to_wstring(start)
+                            + L",\"total\":" + std::to_wstring(total) + L"}");
+        }
     }
     if (total < 0) total = 0;
     std::wstring msg;
@@ -1067,6 +1110,9 @@ static DWORD WINAPI export_thread(LPVOID param)
     UiFileDialogGuard dialog_guard;
     dialog_guard.adopt();
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    std::string capabilities;
+    job->reports_progress = ui_export_call(SH_ASSETS_STAGES, *job, "{}", capabilities)
+                         && capabilities.find("\"exportProgress\":true") != std::string::npos;
     if (job->folder) ui_export_folder(*job, dialog_guard);
     else ui_export_one(*job, dialog_guard);
     dialog_guard.release();
@@ -1082,7 +1128,7 @@ void ui_begin_export(const std::wstring &json, bool folder)
     if (!SH_IFACE_HAS_SLOT(g_iface, assets)) { ui_export_fail(op, "This build of Snapmap+ cannot export assets."); return; }
     if (InterlockedCompareExchange(&g_export_busy, 1, 0) != 0) {
         ui_post_json((std::wstring(L"{\"kind\":\"exportAssetResult\",\"op\":\"") + op
-                      + L"\",\"ok\":false,\"message\":\"An export or file dialog is already open.\"}").c_str());
+                      + L"\",\"ok\":false,\"busy\":true,\"message\":\"An export or file dialog is already open.\"}").c_str());
         return;
     }
     if (InterlockedCompareExchange(&g_file_dialog_busy, 1, 0) != 0) {

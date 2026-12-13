@@ -71,6 +71,67 @@ void sh_direct_iter_reset(void) {}
 void sh_modhud_scene_play_begin(void) {}
 void sh_modscene_place_play_begin(void) {}
 int sh_modstock_exists(const char *request) { (void)request; return 0; }
+static const char *stock_weapon_text;
+static const char stock_weapon_request[] = "generated/decls/weapon/fixture.decl";
+static int fe_stock_inspectors_on;
+static const char fe_stock_wpn_insp[] =
+    "{\n\tedit = {\n"
+    "\t\tdescriptionList = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol_desc\";\n\t\t}\n"
+    "\t\tvalidInventoryItems = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"weapon/player/coop/loadout/pistol_mp_base\";\n\t\t}\n"
+    "\t\tdisplayNames = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol\";\n\t\t}\n"
+    "\t}\n}\n";
+static const char fe_stock_wpn_spawn[] =
+    "{\n\tedit = {\n"
+    "\t\tvalidSpawnables = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tdisplayName = \"#str_pistol\";\n"
+    "\t\t\t\tentityStatic = \"coop/pickup/pistol_mp_base_one_use\";\n"
+    "\t\t\t\tentityPinata = \"coop/pickup/pistol_mp_base_drop\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char fe_stock_univ_ammo[] =
+    "{\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n\t\t}\n\t}\n}\n";
+static const char *fe_stock_text_for(const char *request)
+{
+    if (!request) return NULL;
+    if (stock_weapon_text && !strcmp(request, stock_weapon_request)) return stock_weapon_text;
+    if (fe_stock_inspectors_on && !_stricmp(request, SH_MR_WEAPON_INSPECTOR)) return fe_stock_wpn_insp;
+    if (fe_stock_inspectors_on && !_stricmp(request, SH_MR_WEAPON_SPAWNER_INSPECTOR)) return fe_stock_wpn_spawn;
+    if (fe_stock_inspectors_on && !_strnicmp(request, "generated/decls/propuniversalammo/", 34)) return fe_stock_univ_ammo;
+    return NULL;
+}
+int sh_modstock_identify(const char *request, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    const char *txt = fe_stock_text_for(request);
+    if (!txt) return SH_MB_STOCK_ABSENT;
+    memset(sha, '1', SH_MB_HASH_HEX);
+    sha[SH_MB_HASH_HEX] = 0;
+    *size = strlen(txt);
+    return SH_MB_STOCK_OK;
+}
+int sh_modstock_read(const char *request, const char *sha, unsigned char **bytes, size_t *len)
+{
+    const char *txt = fe_stock_text_for(request);
+    if (!txt || !sha) return SH_MB_STOCK_ABSENT;
+    *len = strlen(txt);
+    *bytes = HeapAlloc(GetProcessHeap(), 0, *len + 1);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, txt, *len + 1);
+    return SH_MB_STOCK_OK;
+}
+
+static void test_reloaded_weapon_family(void)
+{
+    uint32_t storage[SH_WF_DECL_FAMILY_OFF / sizeof(uint32_t) + 1] = {0};
+    uint32_t *family = &storage[SH_WF_DECL_FAMILY_OFF / sizeof(uint32_t)];
+    stock_weapon_text = "{ edit = { } }";
+    *family = UINT16_MAX;
+    me_weapon_family_after_reload((unsigned char *)storage, stock_weapon_request);
+    CHECK(*family == UINT32_MAX);
+    stock_weapon_text = "{ edit = { snapWeaponFamily = \"65535\"; } }";
+    *family = UINT16_MAX;
+    me_weapon_family_after_reload((unsigned char *)storage, stock_weapon_request);
+    CHECK(*family == UINT16_MAX);
+    stock_weapon_text = NULL;
+}
 unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_len) { (void)name; if (out_len) *out_len = 0; return NULL; }
 static const char *fe_pending_default, *fe_pending_enemy_route;
 static int fe_repair_pending(const char **request, int (*visit)(void *, const char *), void *context, int *reads)
@@ -171,6 +232,8 @@ void sh_phase_sync_play_begin(void) {}
 void sh_phase_sync_map_end(void) {}
 void sh_pose_driver_play_begin(void) {}
 void sh_pose_driver_map_end(void) {}
+void sh_ai_gore_play_begin(void) {}
+void sh_ai_gore_map_end(void) {}
 
 /* ------------------------------------------------------------------ the faked engine */
 
@@ -189,6 +252,14 @@ typedef struct fe_res {
     unsigned char pad3[0x1c8];
 } fe_res;
 
+struct fe_list {
+    void *unused;
+    const char *type, *cls;
+    struct fe_list *next;
+    fe_res **entries;
+    int count;
+};
+
 #define FE_MAX 16
 static fe_res g_res[FE_MAX];
 static fe_res *fe_entries[FE_MAX];
@@ -199,6 +270,16 @@ static void *g_vtable[16];
 static void *g_registry_obj[1];
 static unsigned char g_anchor_bytes[0x40];
 static uint32_t g_main_id;
+static sh_render_sync_fn fe_render_table[17];
+static sh_render_system fe_renderer = { fe_render_table };
+static sh_render_system *fe_render_slot = &fe_renderer;
+static int fe_render_joins;
+
+static void fe_render_sync(sh_render_system *self, unsigned char a, unsigned char b, unsigned char c)
+{
+    CHECK(self == &fe_renderer && !a && !b && !c);
+    fe_render_joins++;
+}
 static unsigned char g_memlocal[0x100];    /* idMemLocal: heap ids at +0x44, depth at +0xc4 */
 
 static void *fe_type(void *registry, const char *type) { (void)registry; (void)type; return g_manager; }
@@ -297,11 +378,16 @@ static void fe_reset(void)
     g_load_orig = (generic_load_fn)fe_load_body;
     g_main_id = GetCurrentThreadId();
     g_main_thread_at = (const uint8_t *)&g_main_id;
+    fe_render_table[16] = fe_render_sync;
+    g_render_system = &fe_render_slot;
+    fe_render_joins = 0;
     g_heap.get = fe_heap_get;
     g_heap.push = fe_heap_push;
     g_heap.pop = fe_heap_pop;
     g_last_error = NULL;
     g_bound = 1;
+    InterlockedExchange(&g_editor_pass_done, 0);
+    InterlockedExchange(&g_palette_wanted, 0);
     log_clear();
 }
 
@@ -334,6 +420,81 @@ static void test_op_load_levels(void)
     CHECK(row->lifetime == 4 && lifetime == 4 && sh_modserve_kept_has(row));
     CHECK(rowmodel->lifetime == 4 && sh_modserve_kept_has(rowmodel));
     fe_heap_pop(g_memlocal);
+}
+
+static void fe_note_heap(fe_res *resource, int heap)
+{
+    int kept;
+    int depth = sh_modserve_attrib_enter(resource, heap, &kept);
+    sh_modserve_attrib_leave(depth);
+}
+
+static void test_editor_closure_load(void)
+{
+    struct fe_list md6 = { NULL, "md6Def", "idDeclMD6" };
+    unsigned state, lifetime;
+    fe_reset();
+    fe_res *row = fe_add("row", 1, 2);
+    fe_res *dependency = fe_add("dependency", 1, 2);
+    fe_res *ready = fe_add("ready", 1, 0);
+    fe_res *parent = fe_add("parent", 1, 0);
+    fe_res *child = fe_add("child", 1, 2);
+    child->list = parent->list = &md6;
+    *(fe_res **)((unsigned char *)child + 0x98) = parent;
+    fe_note_heap(row, 2);
+    fe_note_heap(dependency, 2);
+    fe_note_heap(ready, 2);
+    fe_note_heap(parent, 2);
+
+    fe_heap_push(g_memlocal, 0);
+    CHECK(op_load(NULL, "snapEditorEntityDef", row->name, 1, &state, &lifetime) == 0);
+    CHECK(row->loads == 0 && row->lifetime == 1);
+    CHECK(op_load(NULL, "material", dependency->name, 2, &state, &lifetime) == 1);
+    CHECK(dependency->loads == 1 && state == 0 && lifetime == 4 && dependency->lifetime == 4);
+    CHECK(op_load(NULL, "entityDef", ready->name, 2, &state, &lifetime) == 1);
+    CHECK(ready->loads == 0 && state == 0 && lifetime == 1 && !sh_modserve_kept_has(ready));
+    /* The MD6 load succeeded. The map-loaded parent prevents a session hold, and both remain at 1. */
+    CHECK(op_load(NULL, "md6Def", child->name, 2, &state, &lifetime) == 1);
+    CHECK(child->loads == 1 && state == 0 && lifetime == 1 && child->lifetime == 1 && parent->lifetime == 1);
+    fe_heap_pop(g_memlocal);
+}
+
+static void test_keep_parsed_targets(void)
+{
+    struct fe_list md6 = { NULL, "md6Def", "idDeclMD6" };
+    struct fe_list entity = { NULL, "entityDef", "idDeclEntityDef" };
+    fe_reset();
+    fe_res *child = fe_add("child", 1, 0);
+    fe_res *parent = fe_add("parent", 1, 0);
+    fe_res *model = fe_add("model", 1, 0);
+    child->list = parent->list = &md6;
+    *(fe_res **)((unsigned char *)child + 0x98) = parent;
+    *(fe_res **)((unsigned char *)parent + 0x60) = model;
+    fe_note_heap(model, 2);
+    CHECK(!sh_modserve_keepable(child) && !sh_modserve_keep(child));
+    CHECK(child->lifetime == 1 && parent->lifetime == 1 && model->lifetime == 1);
+    fe_note_heap(model, 0);
+    fe_note_heap(parent, 2);
+    CHECK(!sh_modserve_keepable(child) && !sh_modserve_keep(child) && child->lifetime == 1);
+    fe_note_heap(parent, 0);
+    CHECK(sh_modserve_keepable(child) && child->lifetime == 1 && parent->lifetime == 1 && model->lifetime == 1);
+    CHECK(sh_modserve_keep(child) && child->lifetime == 4 && parent->lifetime == 4 && model->lifetime == 4);
+
+    fe_res *derived = fe_add("derived", 1, 0);
+    fe_res *base = fe_add("base", 2, 0);
+    derived->list = base->list = &entity;
+    *(fe_res **)((unsigned char *)derived + 0x160) = base;
+    CHECK(!sh_modserve_keepable(derived) && !sh_modserve_keep(derived) && derived->lifetime == 1);
+    ((unsigned char *)derived)[0x128] = 1;
+    CHECK(sh_modserve_keepable(derived));  /* Expanded text needs no parent object. */
+    ((unsigned char *)derived)[0x128] = 0;
+    base->lifetime = 1;
+    *(fe_res **)((unsigned char *)base + 0x160) = derived;
+    CHECK(!sh_modserve_keepable(derived) && !sh_modserve_keep(derived));
+    CHECK(derived->lifetime == 1 && base->lifetime == 1);
+    *(fe_res **)((unsigned char *)base + 0x160) = NULL;
+    CHECK(sh_modserve_keepable(derived) && sh_modserve_keep(derived));
+    CHECK(derived->lifetime == 4 && base->lifetime == 4);
 }
 
 /* An editor row's animWeb parsed by the in-editor reload after a Play exit
@@ -379,9 +540,11 @@ static void test_held_model_kept(void)
     memset(&r, 0, sizeof r);
     fe_heap_push(g_memlocal, 0);
     CHECK(me_held_one(&r, "missing", NULL) == 1 && r.skipped == 1 && !fe_marks);
+    CHECK(fe_render_joins == 0);
     CHECK(me_held_one(&r, m->name, m) == 1);
     CHECK(m->loads == 1 && m->lifetime == 4 && sh_modserve_kept_has(m) && r.reloaded == 1 && !r.failed);
     CHECK(me_held_one(&r, second->name, second) == 1 && second->loads == 1 && second->lifetime == 4);
+    CHECK(fe_render_joins == 1);
     CHECK(fe_marks == 1 && r.keeper.counted && g_mark_depth == 1);
     me_close_watermark(&r.keeper, "test", "held models");
     memset(&r, 0, sizeof r);
@@ -395,13 +558,6 @@ static void test_held_model_kept(void)
 
 static void test_placement_lifetimes(void)
 {
-    struct fe_list {
-        void *unused;
-        const char *type, *cls;
-        struct fe_list *next;
-        fe_res **entries;
-        int count;
-    };
     char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
     sh_mb_bundle bundle;
     const char *hash;
@@ -468,10 +624,17 @@ static void test_reparse_drops_type_info(void)
     memset(&r, 0, sizeof r);
     g_typeinfo_dropped = 0;
     fe_heap_push(g_memlocal, 0);
+    g_render_system = NULL;
+    CHECK(me_reparse_one(&r, "entityDef", def->name, "generated/decls/entitydef/mods/abcdefgh/imp_blue.decl",
+                         "abcdefgh") == 0);
+    CHECK(!g_typeinfo_dropped && !def->loads && !fe_render_joins);
+    memset(&r, 0, sizeof r);
+    g_render_system = &fe_render_slot;
     CHECK(me_reparse_one(&r, "entityDef", def->name, "generated/decls/entitydef/mods/abcdefgh/imp_blue.decl",
                          "abcdefgh") == 1);
     fe_heap_pop(g_memlocal);
     CHECK(r.reparsed == 1 && def->loads == 1 && g_typeinfo_dropped == 1);
+    CHECK(fe_render_joins == 1);
 }
 
 static void test_loaded_skeleton_generation(void)
@@ -604,6 +767,35 @@ static void test_static_model_kind(void)
     (void)me_raw_collect(&r, "model", "cooked/model/models/x.bmodel", "cooked/model/models/x.bmodel", "b");
     me_raw_smodel_begin(&r);
     CHECK(g_smodel_begins == 1 && r.names[1].kind == ME_RAW_SMODEL);
+}
+
+static void test_raw_refresh_waits_for_renderer(void)
+{
+    sh_modserve_refresh_item change = { 0 };
+    me_refresh c = { 0 };
+    fe_res *model;
+    fe_reset();
+    model = fe_add("md6/x.md6mesh", 1, 4);
+    change.kind = SH_MODSERVE_RF_MODEL;
+    change.gates_live = 1;
+    c.stage = 1;
+    (void)me_raw_collect(&c.raw, "baseModel", model->name, "generated/basemodel/x.bmd6model", "b");
+    g_render_system = NULL;
+    me_raw_one(&c.raw, "idMD6Model", model, model->name);
+    CHECK(model->state == 4 && !model->loads && !fe_render_joins);
+    CHECK(!me_refresh_visit(&c, &change));
+    free(c.raw.names);
+
+    memset(&c, 0, sizeof c);
+    c.stage = 1;
+    (void)me_raw_collect(&c.raw, "baseModel", model->name, "generated/basemodel/x.bmd6model", "b");
+    g_render_system = &fe_render_slot;
+    fe_heap_push(g_memlocal, 0);
+    me_raw_one(&c.raw, "idMD6Model", model, model->name);
+    fe_heap_pop(g_memlocal);
+    CHECK(model->loads == 1 && c.raw.models == 1 && fe_render_joins == 1);
+    CHECK(me_refresh_visit(&c, &change));
+    free(c.raw.names);
 }
 
 /* The list of models, images and anims a pass reloads has no fixed cap. */
@@ -768,6 +960,110 @@ static int fe_post_main(struct sh_iface *self, sh_main_call_fn fn, void *ctx, in
     return 1;
 }
 
+static int fe_mb_identify(void *ctx, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    (void)ctx;
+    return sh_modstock_identify(source, sha, size);
+}
+static int fe_mb_read(void *ctx, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    (void)ctx;
+    return sh_modstock_read(source, sha, bytes, len);
+}
+
+static int fe_gun_registered;
+static int fe_inspector_saw_unregistered_gun;
+static void fe_track_str_ctor(void *s, const char *text) { *(const char **)s = text; }
+static void fe_track_str_dtor(void *s) { *(const char **)s = NULL; }
+static void *fe_track_source(void *manager, const char *name)
+{
+    if (name && !strcmp(name, "mods/wawtest0/weapon/player/gun"))
+        return fe_gun_registered ? manager : NULL;
+    return manager;
+}
+static unsigned char fe_track_register(void *registry, const void *path, void *x)
+{
+    const char *s = path ? *(const char *const *)path : NULL;
+    (void)registry; (void)x;
+    if (s && strstr(s, "weapon/mods/wawtest0/weapon/player/gun.decl"))
+        fe_gun_registered = 1;
+    return 1;
+}
+static void fe_track_load_body(void *res)
+{
+    fe_res *r = (fe_res *)res;
+    if (r && r->name && !strcmp(r->name, "weapon_inspector") && !fe_gun_registered)
+        fe_inspector_saw_unregistered_gun = 1;
+    fe_load_body(res);
+}
+
+static void test_cold_boot_defers_weapon_inspector_until_editor_rows(void)
+{
+    char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
+    sh_mb_bundle bundle;
+    sh_mb_stock_ops stock_ops = {0};
+    fe_res *insp;
+    fe_reset();
+    fe_stock_inspectors_on = 1;
+    stock_ops.identify = fe_mb_identify;
+    stock_ops.read = fe_mb_read;
+    sh_mb_set_stock_ops(&stock_ops);
+    sh_modserve_scope_enable(1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    fe_gun_registered = 0;
+    fe_inspector_saw_unregistered_gun = 0;
+    g_source = fe_track_source;
+    g_ctor = fe_track_str_ctor;
+    g_dtor = fe_track_str_dtor;
+    g_register = (register_fn)fe_track_register;
+    g_vtable[7] = (void *)fe_track_register;
+    g_load_orig = (generic_load_fn)fe_track_load_body;
+    insp = fe_add("weapon_inspector", 4, 0);
+    CHECK(mt_temp_dir("coldbootwep", root, sizeof root));
+    CHECK(sh_modserve_index_build(root) == 0);
+
+    /* Simulate cold-store boot finishing before any editor entry or map load:
+     * weapon_inspector.decl must NOT re-parse while mods/wawtest0/weapon/player/gun is unregistered. */
+    snprintf(mod, sizeof mod, "%s\\wawpack", root);
+    mt_write(mod, "mod.json", "{\"name\":\"WaW\",\"snapmap-plus\":{\"format\":2,\"salt\":\"wawtest0\"}}");
+    mt_write(mod, "decls\\weapon\\weapon\\player\\gun.decl", "{ edit = { } }");
+    mt_write(mod, "decls\\propitem\\weapon\\coop\\gun.decl",
+             "{ edit = { inventoryDecl = \"decls/weapon/weapon/player/gun\"; } }");
+    mt_write(mod, "entities\\coop\\pickup\\gun_one_use.decl",
+             "{ edit = { useableComponentDecl = \"decls/propitem/weapon/coop/gun\"; } }");
+    mt_write(mod, "entities\\snapmaps\\pickups\\weapons\\gun.decl",
+             "{ class = \"idSnapMapGameEntity_Spawner\"; edit = { spawnerEntityPair = { entityStatic = \"entities/coop/pickup/gun_one_use\"; entityPinata = \"entities/coop/pickup/gun_one_use\"; } useableComponentDecl = \"decls/propitem/weapon/coop/gun\"; } }");
+    mt_write(mod, "decls\\snapeditorentitydef\\weapons\\gun.decl",
+             "{ edit = { entityDef = \"entities/snapmaps/pickups/weapons/gun\"; } }");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle) && sh_mb_write(&bundle, mod, &why));
+
+    fe_posted_call = NULL;
+    fe_posted = CreateEventW(NULL, FALSE, FALSE, NULL);
+    fe_dispatch = fe_post_main;
+    CHECK(sh_modserve_boot_finished(1) == 1);
+    CHECK(fe_posted_call == NULL && insp->loads == 0 && !fe_gun_registered);
+    CHECK(me_refresh_main(NULL) == 1 && insp->loads == 0 && !fe_gun_registered);
+
+    /* First editor entry: registers gun.decl BEFORE weapon_inspector re-parses. */
+    fe_heap_push(g_memlocal, 0);
+    sh_modserve_palette_before_build();
+    fe_heap_pop(g_memlocal);
+    CHECK(fe_gun_registered == 1);
+    CHECK(insp->loads == 1);
+    CHECK(fe_inspector_saw_unregistered_gun == 0);
+    sh_mb_set_stock_ops(NULL);
+    sh_modserve_scope_enable(0);
+    fe_stock_inspectors_on = 0;
+    g_ctor = NULL;
+    g_dtor = NULL;
+
+    fe_dispatch = NULL;
+    CloseHandle(fe_posted);
+    sh_mb_free(&bundle);
+    free(why);
+    mt_remove_tree(root);
+}
+
 static void test_boot_refreshes_an_existing_palette(void)
 {
     char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
@@ -842,6 +1138,7 @@ static void test_model_scope(void)
 
 int main(void)
 {
+    test_reloaded_weapon_family();
     test_model_scope();
     fe_reset();
     vt_sync_requests = 0;
@@ -862,7 +1159,10 @@ int main(void)
                                    "generated/model/art/props/box.bmodel") == &items[0]);
     }
     test_raw_names_grow();
+    test_raw_refresh_waits_for_renderer();
     test_op_load_levels();
+    test_editor_closure_load();
+    test_keep_parsed_targets();
     test_reparse_drops_type_info();
     test_refresh_looks_up_only_held_decls();
     test_loaded_skeleton_generation();
@@ -873,6 +1173,7 @@ int main(void)
     test_static_model_kind();
     test_prefab_adds_a_row_to_the_open_palette();
     test_play_entry_activates_an_unactivated_listing();
+    test_cold_boot_defers_weapon_inspector_until_editor_rows();
     test_boot_refreshes_an_existing_palette();
     if (g_failed) {
         fprintf(stderr, "modserve_engine_test: %d check(s) failed\n--- log ---\n%s", g_failed, g_log);

@@ -155,7 +155,8 @@ function standIn(initial, folders, kept) {
   }
   /* Uninstall moves the folder to the Recycle Bin; the saved maps are not the preview's to count. */
   function installPart(b, open) {
-    return {folder: b.key, disposition: 'recycle', savedMaps: num(b.savedMaps), undoCleared: !!open};
+    return {folder: b.key, disposition: 'recycle', savedMaps: num(b.savedMaps), savedMapNames: b.savedMapNames,
+            rawmaps: b.rawmaps, prefabs: b.prefabs, incomplete: b.incomplete, undoCleared: !!open};
   }
   function removeFromMap(r) {
     docu.map.mods = mapMods().filter(function (x) { return x !== r; });
@@ -169,10 +170,12 @@ function standIn(initial, folders, kept) {
       /* The kept maps' content: the result alone, as the host answers it (no fresh document): the storage line and
          one line per map's mod. */
       if (key === 'removePlayed') {
-        held = {storage: 'Map content: 205.8 MB for 1 map.', lines: [], rows: []};
+        held = {evictableBytes: 0, retainedBytes: 215796941, storage: 'Map content: 205.8 MB for 1 map.', lines: [], rows: []};
         msg = 'Cleared 1.1 GB of cached map content.';
       } else msg = held.storage;
       data.ok = true; data.message = msg; data.storage = held.storage;
+      data.evictableBytes = held.evictableBytes;
+      data.retainedBytes = held.retainedBytes;
       data.lines = held.lines.slice();
       data.rows = held.rows.slice();
       return [{kind: 'modsActionResult', action: a, ok: true, message: msg, data: data}];
@@ -1353,6 +1356,21 @@ test('Use in this map and back, from the block; the backend answers a mod that i
   h.ui.act('mapAddMod', 'bare-hands');
   assert.equal(h.toasts.pop().text, 'Bare Hands is already used by the whole of Hell Guard Arena.');
 });
+test('Uninstall shows five names inline and six behind a disclosure', () => {
+  const data = JSON.parse(JSON.stringify(v4));
+  const names = ['April', 'Basin', 'City', 'Docks', 'East'];
+  Object.assign(data.mods[0], {savedMaps: 5, savedMapNames: names, rawmaps: ['rawmaps\\Plan.json'],
+    prefabs: [...names, 'Final'], incomplete: true});
+  const h = live(data);
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsUninstallBtn.click();
+  const host = h.nodes.modsMapHost;
+  assert(host.all('mods-consequence-names').some(el => el.textContent.includes('April') && el.textContent.includes('East')));
+  assert(host.textContent.includes('rawmaps\\Plan.json'));
+  assert(host.tags('summary').some(el => el.textContent === 'Show all 6'));
+  assert(host.tags('details').some(el => el.textContent.includes('Final') && !el.open));
+  assert(host.textContent.includes('could not be checked'));
+});
 test('Uninstall: the confirmation lists what it does; the folder goes to the Recycle Bin', () => {
   const h = live();
   h.ui.select('alex.r2-imp');
@@ -1431,6 +1449,28 @@ test('the Files modal: the folder tree with the salt in its paths, one glyph per
   h.nodes.modsFilesModal.dispatch('keydown', {key: 'Escape'});
   assert.equal(h.nodes.modsFilesModal.style.display, 'none');
   assert.equal(activeElement, h.nodes.modsFilesBtn);
+});
+test('a built mesh shows the model name supplied by the backend for copying', () => {
+  const folders = clone(FOLDERS);
+  const mesh = 'meshes/models/cabinet.bmodel';
+  const modelName = 'cooked/model/mods/other123/models/cabinet.bmodel';
+  folders['alex.r2-imp'].files.push({path: mesh, kind: 'binary', class: 'add', modelName});
+  const h = harness({store: standIn(v4, folders)});
+  h.ui.show();
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsFilesBtn.click();
+  h.ui.selectFile(mesh);
+  const pane = h.nodes.modsFilesHost.all('mf-file')[0];
+  const label = pane.tags('label')[0], field = label.tags('input')[0];
+  assert.equal(label.textContent, 'Model name');
+  assert.equal(field.readOnly, true);
+  assert.equal(field.value, modelName);
+  let selected = false;
+  field.select = () => { selected = true; };
+  field.dispatch('focus');
+  assert.equal(selected, true);
+  h.ui.selectFile(IMP);
+  assert.equal(h.nodes.modsFilesHost.all('mf-file')[0].tags('input').length, 0);
 });
 test('the Files view: Open in editor hands a file of the folder to the system', () => {
   const h = harness({store: standIn(v4, FOLDERS)});
@@ -1819,7 +1859,7 @@ test('page contract', () => {
     assert.ok(docs.indexOf(k) >= 0, 'docs/webview-ui.md documents ' + k);
 });
 /* ---- Map content cache state for Settings -> Mods (no Maps on this computer entry in the Mods sidebar) ---------- */
-const KEPT = {storage: 'Map content: 1.3 GB for 14 maps.',
+const KEPT = {evictableBytes: 1181116006, retainedBytes: 215796941, storage: 'Map content: 1.3 GB for 14 maps.',
               lines: ['A map you kept: Hell Guards, 3 objects, 205.8 MB (40.1 MB of it shared with other maps).',
                       'A map you played: Door Pack, 2 objects, 12.0 MB.'],
               rows: ['maps\\Eternal Demons\\Hell Guards', 'maps\\Eternal Demons\\Door Pack']};
@@ -1849,7 +1889,11 @@ test('Mods sidebar lists only Your mods (never Maps on this computer) while expo
   /* storage() feeds Settings -> Mods */
   const s = h.ui.storage();
   assert.equal(s.content.known, true);
-  assert.equal(s.content.storage, 'Map content: 1.3 GB for 14 maps.');
+  assert.equal(s.content.storage, '1.1 GB can be cleared. 205.8 MB kept for maps, prefabs or mods.');
+  assert.equal(s.content.evictableBytes, KEPT.evictableBytes);
+  assert.equal(s.content.retainedBytes, KEPT.retainedBytes);
+  assert.equal(modsTab.normContent({evictableBytes: 1, retainedBytes: 0}).storage, '1 B can be cleared.');
+  assert.equal(modsTab.normContent({evictableBytes: 1, retainedBytes: 0, unreadable: 1}).evictableBytes, 0);
   assert.equal(s.content.maps, 2);
   assert.equal(s.content.played, 1);
   assert.equal(s.root, v4.root);
@@ -1861,7 +1905,8 @@ test('Mods sidebar lists only Your mods (never Maps on this computer) while expo
                    [{cmd: 'modsAction', action: 'content'}, {cmd: 'modsAction', action: 'content', arg: 'removePlayed'}]);
   assert.equal(h.nodes.modsStatus.textContent, 'Cleared 1.1 GB of cached map content.');
   assert.equal(h.nodes.modsStatus.className, 'mods-status ok');
-  assert.equal(h.ui.storage().content.storage, 'Map content: 205.8 MB for 1 map.');
+  assert.equal(h.ui.storage().content.storage, '0 B can be cleared. 205.8 MB kept for maps, prefabs or mods.');
+  assert.equal(h.ui.sweepContent(), false);
   assert.equal(h.ui.state().busy, '');
 
   /* Refresh reads storage again silently */
@@ -2021,7 +2066,7 @@ test('Who can play it: SnapMap without a mod or a Snapmap+ feature, else Snapmap
   const t = modsTab.audienceText(stock);
   assert.equal(t.head, 'Needs Snapmap+');
   assert.ok(t.line.startsWith('It uses DOOM campaign content SnapMap does not offer and 7. '));
-  assert.ok(t.line.endsWith('its description begins with this line, followed by the first 96 characters of yours:'));
+  assert.ok(t.line.endsWith('its description begins with this line, followed by up to 96 bytes of your description:'));
   assert.equal(stock.notice, 'Needs Snapmap+: snapmapplus.com');
   const modded = modsTab.normMap({entities: 3, mods: [{salt: 'alexrimp'}, {salt: 'eterndem'}], vanilla: false,
                                   audience: 'snapmapplus', uses: ['navigation'], notice: 'Needs Snapmap+: snapmapplus.com'});

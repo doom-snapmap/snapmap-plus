@@ -165,6 +165,38 @@ static void test_keys(void)
     CHECK(!sh_unit_enumerated_type("entityDef"));
 }
 
+/* The native reader needs inherit before edit to import isSWFObject
+ * and the base monitor's bounds. Exercise a generated and a templated row. */
+static void test_monitor_inheritance(const char *top)
+{
+    char folder[MAX_PATH * 2];
+    const char *keys[] = {"marquee", "templated"};
+    sh_mb_bundle b;
+    size_t i;
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\marquee", top);
+    mt_write(folder, "mod.json", "{\"name\":\"Screens\"}");
+    mt_write(folder, "entities\\screen.decl",
+             "{ class = \"idSnapGuiEntity\"; edit = { guiFile = \"swf/props/marquee_bfg.swf\"; } }");
+    mt_write(folder, "editor\\templates\\monitor.decl", "{ edit = { sortPriority = 9; } }");
+    mt_write(folder, "editor\\tiles.json", "{\"tiles\":{"
+             "\"marquee\":{\"entity\":\"entities/screen\",\"base\":\"prop/gui/bfg_monitor1\"},"
+             "\"templated\":{\"entity\":\"entities/screen\",\"base\":\"prop/gui/bfg_monitor1\","
+             "\"template\":\"editor/templates/monitor.decl\"}}}");
+    if (!build(folder, &b)) { sh_mb_free(&b); return; }
+    for (i = 0; i < 2; ++i) {
+        char logical[128], *physical, *source;
+        size_t len;
+        snprintf(logical, sizeof logical, "decls/snapeditorentitydef/%s.decl", keys[i]);
+        physical = sh_mb_payload_path(folder, logical);
+        source = physical ? (char *)sh_mb_read_file(physical, (size_t)-1, &len) : NULL;
+        CHECK(source && strstr(source, "inherit = \"prop/gui/bfg_monitor1\"") && strstr(source, "edit =") &&
+              strstr(source, "inherit =") < strstr(source, "edit ="));
+        CHECK(!i || (source && strstr(source, "sortPriority = 9;")));
+        free(source); free(physical);
+    }
+    sh_mb_free(&b);
+}
+
 static void test_editor_source(const char *top)
 {
     char folder[MAX_PATH * 2], old_hash[65] = "", *source, *cause = NULL, *physical;
@@ -272,6 +304,28 @@ static void test_closure(const char *top)
         CHECK(!strcmp(u.spelled, SALT));
         CHECK(sh_unit_root_is_object(u.root) && !u.empty);
         sh_unit_free(&u);
+    }
+
+    /* A model placed directly in Object Mode publishes and plays with its baked material and image. */
+    {
+        const char *placements[] = { "mods/" SALT "/models/crate.bmodel", "mods/" SALT "/models/crate.lwo",
+                                     "cooked/model/mods/" SALT "/models/crate.bmodel" };
+        for (size_t i = 0; i < _countof(placements); ++i) {
+            unsigned char *view = NULL;
+            char *why = NULL;
+            int made = unit(&b, folder, placements[i], &u);
+            CHECK(made);
+            if (made) {
+                CHECK(u.kind == SH_UNIT_ASSET && !strcmp(u.root, "asset/meshes/models/crate"));
+                CHECK(kept(&b, &u, "meshes/models/crate.bmodel") == 1 && kept(&b, &u, "materials/crate_skin.decl") == 1 &&
+                      kept(&b, &u, "images/crate_d.bimage") == 1 && kept(&b, &u, "meshes/models/barrel.bmodel") == 0);
+                CHECK(sh_unit_view(&b, folder, &placements[i], 1, &view, &why) && view &&
+                      !memcmp(view, u.keep, b.file_count));
+            }
+            free(view);
+            free(why);
+            sh_unit_free(&u);
+        }
     }
 
     /* the Toybox row is a root of its own: the same files, kind toybox */
@@ -1929,6 +1983,7 @@ int main(void)
     sh_mb_set_script_check(script_ok);
     test_keys();
     test_editor_source(top);
+    test_monitor_inheritance(top);
     test_closure(top);
     test_movie_pair(top);
     test_identity(top);

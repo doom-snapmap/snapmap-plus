@@ -66,6 +66,46 @@ func TestEarlierUnitCallsIsolateInstallAndWorkspace(t *testing.T) {
 	}
 }
 
+func TestEarlierPinRebuildsDecalAtlasDependency(t *testing.T) {
+	requireWindowsSlicer(t)
+	const salt = "decals01"
+	const material = "materials/stamp.decl"
+	const atlas = "generated/decalatlas/decals/sign.bimage"
+	const body = "{\ndecaldiffusemap \"decals/sign.tga\"\n}\n"
+	const oldBuild = "f2f6c0ce534375cad0f13434008fd1eed83173cbfb21a8e894a6e572bb3d2b94"
+	doom, folder := t.TempDir(), t.TempDir()
+	writeSyntheticRetailCatalog(t, doom, "snap_gameresources",
+		syntheticRetailEntry{"decalatlas", "decals/sign.tga", atlas, "atlas pixels"},
+		syntheticRetailEntry{"image", "decals/sign.tga", "generated/image/decals/sign.bimage", "image pixels"})
+	writeF(t, filepath.Join(folder, material), body)
+	// Rule 33 recorded a decal channel as a regular image.
+	b := &earlierBundle{
+		id: salt, folder: folder, inline: true, rules: 33, hash: oldBuild,
+		descriptor: []byte(`{"name":"Sign","snapmap-plus":{"format":2,"salt":"decals01"}}`),
+		files:      []earlierBlob{{Path: material, SHA256: sha256Hex([]byte(body)), Size: int64(len(body))}},
+	}
+	b.block = pinJSON(earlierObject{"format": pinJSON(2), "salt": pinJSON(salt), "rules": pinJSON(b.rules),
+		"build": pinJSON(b.hash), "registries": pinJSON(earlierObject{}), "files": pinJSON([]earlierObject{{"path": pinJSON(material),
+			"sha256": pinJSON(b.files[0].SHA256), "size": pinJSON(len(body)),
+			"provides": pinJSON(map[string]string{"type": "material", "name": "mods/" + salt + "/stamp"}),
+			"needs":    pinJSON([]map[string]string{{"type": "image", "name": "decals/sign.tga"}})}})})
+	p := newEarlierPins(t.TempDir(), doom, nil)
+	t.Cleanup(p.close)
+	row, _, _, err := p.resolveBundleRow(nil, salt, b, []string{material}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units map[string]string
+	if err := json.Unmarshal(row["units"], &units); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := p.readUnitManifestFile(units["asset/materials/stamp"], true)
+	var unit struct{ Game []struct{ Path string } }
+	if !ok || json.Unmarshal(raw, &unit) != nil || len(unit.Game) != 1 || unit.Game[0].Path != atlas {
+		t.Fatalf("pinned decal material has the wrong dependency: %s", raw)
+	}
+}
+
 func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	data := t.TempDir()
 	src := tinyFixture(t, data)
@@ -375,5 +415,34 @@ func TestEarlierPreSaltAuthorBuild(t *testing.T) {
 	}
 	if string(next["size"]) != "17" || !strings.Contains(string(next["units"]), "/b") {
 		t.Fatalf("incorrect row %s", pinJSON(next))
+	}
+}
+
+func TestPreSaltInlineStockModelAlias(t *testing.T) {
+	data := t.TempDir()
+	pins := tinyResolver(t, data, nil)
+	pins.doom = filepath.Join(data, "retail")
+	const stock = "cooked/model/models/retail/star.bmodel"
+	const moved = "cooked/model/models/custom/star.bmodel"
+	oneStockRequest(t, pins.doom, stock)
+	legacy := map[string]any{"source": "overrides"}
+	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("stock mesh")))
+	row := map[string]any{"path": "assets/" + moved, "needs": []any{}, "provides": map[string]string{"type": "model", "name": moved}}
+	row["request"] = moved
+	row["stock"] = map[string]string{"source": stock, "sha256": sha}
+	record := pinJSON(map[string]any{"format": 1, "version": "1", "id": "test.props", "build": 1,
+		"extra": map[string]any{"legacy": legacy}, "files": []any{row}})
+	hash := fmt.Sprintf("%x", sha256.Sum256(record))
+	delete(row, "request")
+	delete(row, "stock")
+	row["source"], row["sha256"], row["inAssets"] = stock, sha, false
+	block := map[string]any{"format": 1, "build": 1, "bundle": hash, "legacy": legacy, "stock": []any{row}}
+	doc := map[string]any{"id": "test.props", "version": "1", "snapmap-plus": block}
+	src := filepath.Join(data, "mod")
+	writeF(t, filepath.Join(src, "mod.json"), string(pinJSON(doc)))
+	p := migrationPlan{pins: pins}
+	b, err := p.originalBuild(src, data, map[string]bool{}, prunedStock{hash, map[string]bool{"assets/" + moved: true}})
+	if err != nil || b == nil || !b.added.dropped[moved] || b.added.files[moved].reference != "models/retail/star" {
+		t.Fatalf("expected the verified inline record to resolve the relocated stock mesh, got %v (%v)", b, err)
 	}
 }

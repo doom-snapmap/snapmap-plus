@@ -500,6 +500,125 @@ static int prefab_rows_of(void *ctx, const char *prefab, size_t len, sh_modmanif
     return earlier ? -2 : n;
 }
 
+/* An author's installed update and an earlier, pinned snapshot of the same roots. */
+static int export_fixture_build(const char *folder, int revision, sh_mb_bundle *build)
+{
+    mt_write(folder, "mod.json", revision == 1
+             ? "{\"name\":\"Props\",\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"0\"}}}"
+             : "{\"name\":\"Props\",\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"1\"}}}");
+    mt_write(folder, "editor\\strings\\en.json", revision == 1
+             ? "{\"#str_subtitle_line\":\"Earlier line\"}" : "{\"#str_subtitle_line\":\"Revised line\"}");
+    mt_write(folder, "entities\\crate.decl", revision == 1
+             ? "{\n inherit = \"snapmaps/props/crate\";\n}\n"
+             : "{\n inherit = \"snapmaps/props/barrel\";\n}\n");
+    if (revision == 1) mt_write(folder, "entities\\old_crate.decl", "{ inherit = \"snapmaps/props/crate\"; }");
+    return build_mod(folder, SA) && sh_mb_load_folder(folder, build) && build->validated;
+}
+
+static int recorded_complete(const char *build) { (void)build; return 1; }
+
+static void pinned_export_cases(const char *tmp)
+{
+    const char *roots[] = { SH_UNIT_ROOT_SUPPORT, SH_UNIT_ROOT_MAP, "entities/crate", "entities/old_crate" };
+    const char empty[] = "{\"~type\":\"idSnapMap\",\"entities\":[]}";
+    const sh_unit_env env = { fixture_game, NULL };
+    char old_dir[MAX_PATH], root[MAX_PATH], folder[MAX_PATH], player[MAX_PATH], zip[MAX_PATH], cause[HO_TEXT];
+    sh_mb_bundle old = {0}, current = {0};
+    size_t i;
+    _snprintf_s(old_dir, sizeof old_dir, _TRUNCATE, "%s\\earlier-props", tmp);
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\updated-mods", tmp);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\props", root);
+    _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\repair.zip", tmp);
+    CHECK(export_fixture_build(old_dir, 1, &old) && export_fixture_build(folder, 2, &current));
+    if (!old.validated || !current.validated) goto done;
+    g_serve[0].salt = SA;
+    strcpy_s(g_serve[0].folder, sizeof g_serve[0].folder, folder);
+    for (i = 0; i < sizeof roots / sizeof roots[0]; i++) {
+        sh_unit prior = {0}, replacement = {0};
+        sh_modmanifest_row row = {0};
+        sh_modmanifest_list input = {0}, imported = {0};
+        const char *selected[] = { roots[i] };
+        const char *hashes[] = { prior.hash };
+        int prefab = !strcmp(roots[i], "entities/crate");
+        int retired = !strcmp(roots[i], "entities/old_crate");
+        modexport_stats st;
+        char *map = NULL, *read = NULL, *name = NULL;
+        size_t len = 0, k;
+
+        use_root(root);
+        g_nserve = 1;
+        CHECK(sh_unit_of(&old, old_dir, roots[i], &env, &prior, NULL));
+        CHECK(!prior.empty);
+        if (!prior.manifest) goto next;
+        local_row(&row, SA, "Props", NULL, 0);
+        CHECK(sh_modmanifest_row_pin(&row, selected, hashes, 1) && sh_modmanifest_list_add(&input, &row));
+        map = map_with(&row, 1, empty);
+        CHECK(map != NULL);
+        if (!map) goto next;
+        if (retired) {
+            /* A different object with the same salt cannot stand in for the retired one. */
+            mt_put_file(zip, "keep", 4);
+            CHECK(!HO(cause, modexport_write(map, strlen(map), zip, &st, HO_P(0))) && cause[0]);
+            read = (char *)slurp(zip, &len);
+            CHECK(read && len == 4 && !memcmp(read, "keep", 4));
+            goto next;
+        }
+        CHECK(sh_unit_of(&current, folder, roots[i], &env, &replacement, NULL));
+        CHECK(replacement.manifest && strcmp(prior.hash, replacement.hash));
+        if (!replacement.manifest) goto next;
+        if (prefab) {
+            /* The old manifest is here, but its crate decl exists only in the previous revision. */
+            CHECK(sh_cache_put_manifest(prior.hash, prior.manifest, prior.manifest_len));
+            CHECK(sh_cache_unit_state(prior.hash, NULL, NULL, NULL) == 0);
+            CHECK(HO(cause, modexport_write_prefab("Repair", PREFAB, sizeof PREFAB - 1, &input,
+                                                  prefab_text_for, NULL, zip, &st, HO_P(0))));
+        } else {
+            /* Neither support nor the whole-map rule needs a placed entity. */
+            CHECK(sh_cache_unit_state(prior.hash, NULL, NULL, NULL) == -1);
+            CHECK(HO(cause, modexport_write(map, strlen(map), zip, &st, HO_P(0))));
+        }
+        if (st.zip_bytes == 0) goto next;
+        /* A previous composition's complete flag can outlive the original unit files. */
+        sh_modmanifest_set_whole(recorded_complete);
+        sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
+        sh_modmanifest_restore_editor_pins(&input);
+        CHECK(input.count == 1 && !strcmp(input.rows[0].units[0], replacement.hash));
+        sh_modmanifest_set_restore_pin(NULL);
+        sh_modmanifest_set_whole(NULL);
+        _snprintf_s(player, sizeof player, _TRUNCATE, "%s\\repair-player-%zu", tmp, i);
+        use_root(player);
+        g_nserve = 0;
+        if (prefab) {
+            CHECK(HO(cause, modexport_read_prefab(zip, prefab_rows_of, NULL, &read, &len, &name, &st, HO_P(0))));
+            CHECK(read && prefab_rows_of(NULL, read, len, &imported) == 1);
+        } else {
+            read = HOT(char *, cause, modexport_read(zip, &len, &st, HO_P(0)));
+            CHECK(read && rows_of_text(read, len, &imported) == 1);
+        }
+        CHECK(imported.count == 1 && units_present(&imported) && !st.bundles_absent);
+        if (imported.count == 1) {
+            const sh_modmanifest_row *result = &imported.rows[0];
+            CHECK(result->pinned && !strcmp(result->salt, SA) && !result->unavailable);
+            CHECK(result->uses_map == !prefab);
+            for (k = 0; k < result->unit_count && strcmp(result->roots[k], roots[i]); k++) {}
+            CHECK(k < result->unit_count && !strcmp(result->units[k], replacement.hash));
+            CHECK(strcmp(result->build, row.build));
+        }
+next:
+        free(map);
+        free(read);
+        free(name);
+        sh_modmanifest_list_free(&imported);
+        sh_modmanifest_list_free(&input);
+        sh_modmanifest_row_free(&row);
+        sh_unit_free(&replacement);
+        sh_unit_free(&prior);
+    }
+done:
+    sh_mb_free(&old);
+    sh_mb_free(&current);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], a_root[MAX_PATH], p_root[MAX_PATH], e_root[MAX_PATH], m_root[MAX_PATH], zip[MAX_PATH],
@@ -762,7 +881,10 @@ int main(int argc, char **argv)
         CHECK(st.bundles == 2 && st.bundles_installed == 3 && st.files == 6);
         {
             zset again;
+            zent *entry;
             CHECK(zset_load(&again, zip2) && again.n == 10);
+            entry = zset_find(&again, "again.json");
+            CHECK(entry && entry->len == len && !memcmp(entry->data, back2, len));
             zset_free(&again);
         }
         /* a computer with none of it: the unit's manifest is not here */
@@ -789,6 +911,14 @@ int main(int argc, char **argv)
                     "once online, or install the mod, then export again", sh_modmanifest_row_name(&pinned.rows[0]));
         CHECK(!strcmp(cause, want));
         CHECK(!mt_exists(path));
+        mt_put_file(path, "keep", 4);
+        CHECK(back2 && !HO(cause, modexport_write(back2, len, path, &st, HO_P(0))));
+        {
+            size_t saved_len = 0;
+            unsigned char *saved = slurp(path, &saved_len);
+            CHECK(saved && saved_len == 4 && !memcmp(saved, "keep", 4));
+            free(saved);
+        }
         free(back2);
         sh_modmanifest_list_free(&pinned);
         zset_free(&zs);
@@ -1072,9 +1202,12 @@ int main(int argc, char **argv)
               strstr((const char *)pj->data, "\"units\":{\"entities/crate\":\"") && !strstr((const char *)pj->data, "snapmapPlus"));
         /* the prefab text is the caller's with the pinned rows; the same bytes on a second write */
         {
+            char repeat[MAX_PATH];
             zset again;
-            CHECK(HO(cause, modexport_write_prefab("Door Kit", PREFAB, sizeof PREFAB - 1, &pr, prefab_text_for, NULL, zip2, &st, HO_P(0))));
-            CHECK(zset_load(&again, zip2) && again.n == zs.n && zset_find(&again, "Door Kit.json") &&
+            _snprintf_s(repeat, sizeof repeat, _TRUNCATE, "%s\\door kit repeat.zip", tmp);
+            CHECK(HO(cause, modexport_write_prefab("Door Kit", PREFAB, sizeof PREFAB - 1, &pr, prefab_text_for, NULL, repeat, &st, HO_P(0))));
+            if (cause[0]) fprintf(stderr, "  second prefab export: %s\n", cause);
+            CHECK(zset_load(&again, repeat) && again.n == zs.n && zset_find(&again, "Door Kit.json") &&
                   zset_find(&again, "Door Kit.json")->len == pj->len &&
                   !memcmp(zset_find(&again, "Door Kit.json")->data, pj->data, pj->len));
             zset_free(&again);
@@ -1246,6 +1379,8 @@ int main(int argc, char **argv)
         sh_modmanifest_row_free(&pr);
     }
 
+    printf("-- a pinned export recovers its roots from the compatible installed version\n");
+    pinned_export_cases(tmp);
     free(z1);
     free(map);
     sh_cache_set_mods_root(NULL);

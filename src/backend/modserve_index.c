@@ -1373,17 +1373,17 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     int is_mod, mark_files = x->nfiles, mark_needs = x->nneeds;
     ms_bundle *b;
     sh_composition_view view;
+    mpj *side = NULL;
     int virtual_row = 0;
     memset(&view, 0, sizeof view);
     if (at->place) {
         /* A composition (composition_path.h) has no folder of files: its sidecar names its view. One written under
          * other builder rules waits for the cache to compose it again. */
-        mpj *side = sh_composition_side(at->dir);
+        side = sh_composition_side(at->dir);
         char *vp = sh_composition_current(side) ? sh_composition_view_path(at->dir, side) : NULL;
         virtual_row = vp && sh_composition_view_read(vp, &view) && view.mod && view.build;
         free(vp);
-        mpj_free(side);
-        if (!virtual_row) { sh_composition_view_free(&view); return; }   /* nothing of the row is here */
+        if (!virtual_row) { mpj_free(side); sh_composition_view_free(&view); return; }   /* nothing of the row is here */
         goto bundle;
     }
     /* The top-level mods\maps\ folder is never read. */
@@ -1404,6 +1404,7 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     }
 bundle:
     if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
+        mpj_free(side);
         sh_composition_view_free(&view);
         return;
     }
@@ -1418,6 +1419,22 @@ bundle:
     if (!b->dir || !b->folder) { ms_fail(b, "out of memory"); }
     else ms_parse_bundle(x, b);
     b->view = NULL;
+    const mpj *roots = mpj_get(side, "stockRoots");
+    if (roots && roots->type == MPJ_OBJ && roots->n) {
+        b->stock_roots = ms_alloc(x, roots->n * sizeof *b->stock_roots);
+        if (!b->stock_roots) ms_fail(b, "out of memory");
+        else for (int i = 0; i < roots->n; i++) {
+            const mpj *name = mpj_get(roots->items[i], "name"), *standin = mpj_get(roots->items[i], "standin");
+            if (!name || name->type != MPJ_STR) continue;
+            struct ms_stock_root *r = &b->stock_roots[b->nstock_roots];
+            r->unit = ms_strdup(x, roots->keys[i]);
+            r->name = ms_strdup(x, name->text);
+            r->standin = standin && standin->type == MPJ_BOOL && standin->b;
+            if (!r->unit || !r->name) { ms_fail(b, "out of memory"); break; }
+            b->nstock_roots++;
+        }
+    }
+    mpj_free(side);
     sh_composition_view_free(&view);
     if (!b->cause && b->place && !strcmp(b->place, SH_MODSERVE_CONTENT)) {
         /* A composition (modcache.h) is named by its composition hash, its folder's name: the hash a pinned map row
@@ -2475,6 +2492,7 @@ int ms_build_tables(ms_index *x)
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = &x->files[i];
         char *alias;
+        const char *mesh;
         if (!f->served && !f->registry_keyed) continue;
         if (f->served) x->served_files++;
         if (f->is_shadow && f->served) x->shadows++;
@@ -2487,6 +2505,8 @@ int ms_build_tables(ms_index *x)
                 memcpy(alias + 9, f->reg, rl + 1);
                 keys[n].key = alias; keys[n].file = i; keys[n].alias = 1; n++;
             }
+        } else if ((mesh = sh_ma_static_model_alias(f->request)) != NULL) {
+            keys[n].key = mesh; keys[n].file = i; keys[n].alias = 1; n++;
         }
         if ((alias = (char *)ms_alloc(x, strlen(f->request) + 1)) != NULL && ms_sanitize(f->request, alias)) {
             keys[n].key = alias; keys[n].file = i; keys[n].alias = 1; n++;
@@ -2640,26 +2660,31 @@ void ms_mark_editor_closure(ms_index *x)
     if (!x->nfiles) return;
     queue = (int *)malloc(sizeof(int) * (size_t)x->nfiles);
     if (!queue) return;
-    for (i = 0; i < x->nfiles; ++i) {
-        const ms_file *f = &x->files[i];
-        int w = f->served ? i : f->alt_of;
-        if (w >= 0 && w != i && strcmp(x->bundles[x->files[w].bundle].id, x->bundles[f->bundle].id)) w = -1;
-        if (w < 0 || x->files[w].editor_closure || !x->bundles[f->bundle].admitted ||
-            !(f->is_sedef || x->bundles[f->bundle].has_rows))
-            continue;
-        x->files[w].editor_closure = 1;
-        queue[nq++] = w;
-    }
-    while (qh < nq) {
-        const ms_file *w = &x->files[queue[qh++]];
-        for (a = -1; a < w->alt_count; ++a) {
-            const ms_file *f = a < 0 ? w : &x->files[x->alts[w->alt_first + a]];
-            if (f != w && strcmp(x->bundles[f->bundle].id, x->bundles[w->bundle].id)) continue;
-            for (k = 0; k < f->need_count; ++k) {
-                int p = x->needs[f->need_first + k].file;
-                if (p < 0 || x->files[p].editor_closure || !x->files[p].served) continue;
-                x->files[p].editor_closure = 1;
-                queue[nq++] = p;
+    /* Walk the rows first. Only their actual graph can supply stock files beside a pinned slice.
+     * Then keep the remaining files in row-bearing bundles for the existing lifetime contract. */
+    for (int rows_only = 1; rows_only >= 0; --rows_only) {
+        for (i = 0; i < x->nfiles; ++i) {
+            const ms_file *f = &x->files[i];
+            int w = f->served ? i : f->alt_of;
+            if (w < 0 || x->files[w].editor_closure || !x->bundles[f->bundle].admitted ||
+                !(f->is_sedef || (!rows_only && x->bundles[f->bundle].has_rows))) continue;
+            if (w != i && strcmp(x->bundles[x->files[w].bundle].id, x->bundles[f->bundle].id)) continue;
+            x->files[w].editor_closure = 1;
+            queue[nq++] = w;
+        }
+        while (qh < nq) {
+            const ms_file *w = &x->files[queue[qh++]];
+            for (a = -1; a < w->alt_count; ++a) {
+                const ms_file *f = a < 0 ? w : &x->files[x->alts[w->alt_first + a]];
+                if (f != w && strcmp(x->bundles[f->bundle].id, x->bundles[w->bundle].id)) continue;
+                for (k = 0; k < f->need_count; ++k) {
+                    int p = x->needs[f->need_first + k].file;
+                    if (p < 0 || !x->files[p].served) continue;
+                    if (rows_only) x->files[p].editor_dependency = 1;
+                    if (x->files[p].editor_closure) continue;
+                    x->files[p].editor_closure = 1;
+                    queue[nq++] = p;
+                }
             }
         }
     }

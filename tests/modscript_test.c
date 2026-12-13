@@ -568,6 +568,26 @@ static void test_store(void)
         carried = disk ? zip_entry_bytes(zip, fentry, &el) : NULL;
         CHECK(disk && carried && el == dl && !memcmp(disk, carried, dl));
         CHECK(manifest && disk && strstr((const char *)manifest, hex) != NULL);
+        /* The author's execution preference is local. Export the original,
+         * unpinned map again and compare the carried unit and file bytes. */
+        {
+            char off_zip[MAX_PATH];
+            unsigned char *off_map, *off_manifest, *off_script;
+            size_t off_ml = 0, off_size = 0;
+            _snprintf_s(off_zip, sizeof off_zip, _TRUNCATE, "%s\\Door Off.zip", g_tmp);
+            g_scripts_on = 0;
+            CHECK(HO(cause, modexport_write(map, strlen(map), off_zip, &es, HO_P(0))));
+            g_scripts_on = 1;
+            off_map = zip_entry_bytes(off_zip, "Door Off.json", &off_ml);
+            CHECK(off_map && mapb && off_ml == ml && !memcmp(off_map, mapb, ml));
+            off_manifest = manifest ? zip_entry_bytes(off_zip, entry, &off_size) : NULL;
+            CHECK(off_manifest && off_size == mlen && !memcmp(manifest, off_manifest, mlen));
+            off_script = zip_entry_bytes(off_zip, fentry, &off_size);
+            CHECK(off_script && disk && off_size == dl && !memcmp(disk, off_script, dl));
+            free(off_map);
+            free(off_manifest);
+            free(off_script);
+        }
         free(carried);
         free(disk);
         free(manifest);
@@ -800,9 +820,12 @@ static void test_scripts_setting_at_open(void)
     hashes[0] = COMP;                         /* a pinned row: content from elsewhere */
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 0);
+    CHECK(sh_script_source_warning(1) && strstr(sh_script_source_warning(1), "host's mod scripts"));
+    CHECK(!sh_script_source_warning(0) && !sh_script_source_warning(-1));
     hashes[0] = b.hash;                       /* the player's own folder */
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 1 && !strcmp(mods[0].salt, SALT));
+    CHECK(!sh_script_source_warning(1));
     CHECK(sh_script_source_setting_default(SALT, "ownDefault") && !sh_script_source_setting_default(SALT, "privatePref"));
     CHECK(!sh_script_source_setting_default(SALT, "pinnedDefault"));
     g_foreign_on = 1;
@@ -810,6 +833,7 @@ static void test_scripts_setting_at_open(void)
     CHECK(sh_modserve_scope_set(hashes, 1, 1) >= 0);
     CHECK(sh_script_source_map_mods(mods, 4) == 1);
 
+    CHECK(!sh_script_source_warning(1));
     CHECK(sh_script_source_setting_default(SALT, "pinnedDefault") && !sh_script_source_setting_default(SALT, "ownDefault"));
     sh_script_source_set_policy(NULL);
     (void)sh_modserve_scope_set(NULL, 0, 0);

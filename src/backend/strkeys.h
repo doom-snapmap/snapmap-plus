@@ -27,4 +27,8 @@ int sh_strkey_author(const char *key, size_t n, const char **name, size_t *name_
  * "#<name>" for a whole key, "<salt>_<name>" for the mod's own) is a string edit, else 0. */
 int sh_strkey_is_edit(const char *key, size_t n);
 
+/* Look up a language-table member under the engine's case-insensitive name. */
+struct sh_json_object;
+const char *sh_strkey_value(const struct sh_json_object *table, const char *key);
+
 #endif

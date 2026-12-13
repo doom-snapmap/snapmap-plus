@@ -73,17 +73,20 @@ static void check_image(const char *path)
 
 /* Source census: every file that prepares a detour and its call count, so a detour added or removed fails until
  * this table agrees (declare the detour on its signature in src/sdk/sigs as well). */
+static const char *const dirs[] = { "backend", "fault_shield", "backend\\script\\api\\weapon" };
 static const struct { const char *file; int calls; } CENSUS[] = {
+    { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 20 },
     { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 2 },
+    { "backend\\actor_cleanup.c", 3 },
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
     { "backend\\grid_room_editor.c", 5 }, { "backend\\grid_room_native.c", 4 },
-    { "backend\\grid_room_snap.c", 4 }, { "backend\\hook.c", 5 },
+    { "backend\\grid_room_snap.c", 4 }, { "backend\\hook.c", 6 },
     { "backend\\nav_menu.c", 4 }, { "backend\\saved_views.c", 1 }, { "backend\\cursor_pick.c", 1 },
     { "backend\\nav_play.c", 2 }, { "backend\\nav_preview.c", 2 },
     { "backend\\patch.c", 2 }, { "backend\\rawmap.c", 3 },
     { "backend\\smoke.c", 1 }, { "backend\\strids.c", 1 }, { "backend\\swf_textedit.c", 1 },
-    { "backend\\timeline_tile.c", 5 }, { "backend\\modserve_engine.c", 3 },
-    { "backend\\modpublished.c", 8 }, { "backend\\modlobby.c", 6 }, { "backend\\modpublish.c", 1 },
+    { "backend\\timeline_tile.c", 5 }, { "backend\\modserve_engine.c", 5 },
+    { "backend\\modpublished.c", 9 }, { "backend\\modlobby.c", 6 }, { "backend\\modpublish.c", 1 },
     { "backend\\companion_engine.c", 1 }, { "backend\\modhud_scene.c", 1 }, { "backend\\modscene_place.c", 1 },
     { "backend\\modtypeinfo.c", 2 }, { "backend\\modvt.c", 4 }, { "backend\\modvt_resident.c", 1 },
     { "backend\\vanilla_fixes.c", 2 },
@@ -102,7 +105,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
 static int count_calls(const char *text)
 {
     static const char *const tokens[] = { "hook_prepare(", "hook_prepare_rip_lea(", "hook_prepare_rip_load(",
-                                          "hook_prepare_relative_call(", "hook_prepare_relative_jcc(",
+                                          "hook_prepare_relative_call(", "hook_prepare_relative_jcc(", "hook_prepare_rip_cmp32(",
                                           "sh_prepare_detour_sig(" };
     int n = 0;
     for (size_t t = 0; t < sizeof tokens / sizeof tokens[0]; t++)
@@ -125,15 +128,19 @@ static char *read_text(const char *path)
 }
 
 /* The census entry for a signature's "in" (relative to src/, forward slashes), or -1 when the census does not scan
- * its directory (only src/backend and src/fault_shield themselves are scanned). */
+ * its directory. */
 static int census_calls_for(const char *in)
 {
     char rel[MAX_PATH];
     size_t i;
-    if (strncmp(in, "backend/", 8) && strncmp(in, "fault_shield/", 13)) return -1;
-    if (strchr(strchr(in, '/') + 1, '/')) return -1;
+    int scanned = 0;
     for (i = 0; in[i] && i + 1 < sizeof rel; i++) rel[i] = in[i] == '/' ? '\\' : in[i];
     rel[i] = '\0';
+    for (i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+        size_t n = strlen(dirs[i]);
+        if (!_strnicmp(rel, dirs[i], n) && rel[n] == '\\' && !strchr(rel + n + 1, '\\')) scanned = 1;
+    }
+    if (!scanned) return -1;
     for (i = 0; i < sizeof CENSUS / sizeof CENSUS[0]; i++)
         if (!_stricmp(CENSUS[i].file, rel)) return CENSUS[i].calls;
     return 0;
@@ -141,9 +148,8 @@ static int census_calls_for(const char *in)
 
 static void census(const char *repo)
 {
-    static const char *const dirs[] = { "backend", "fault_shield" };
     int files = 0;
-    for (size_t d = 0; d < 2; d++) {
+    for (size_t d = 0; d < sizeof dirs / sizeof dirs[0]; d++) {
         char pattern[MAX_PATH];
         WIN32_FIND_DATAA fd;
         HANDLE h;

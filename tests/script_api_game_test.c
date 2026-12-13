@@ -607,6 +607,9 @@ static void test_services(void)
     run("api = 1\nassert(create_decl('snapAIEncounter', 'enc/new', '{}'))\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && creates == 1);
     refused("api = 1\ncreate_decl('weird', 'test', '{}')\n", "cannot create weird");
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    refused("api = 1\nconsole.run('killMonsters')\n", "cannot run an engine command on a client");
+    sh_script_set_realm(SH_API_REALM_SERVER);
     typed.find_def = typed_def;
     sh_script_event_bus_set_ops(&typed);
     run("api = 1\nlocal v = events.info('activate'); assert(v.args[1].class == 'idPlayer' and v.call == 'both')\n");

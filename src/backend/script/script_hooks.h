@@ -148,8 +148,8 @@ void sh_script_hooks_after_spawn(void *entity, const char *const *names, int cou
 /* 1 while this map has states, so the spawn chain must be watched. */
 int  sh_script_hooks_spawn_wanted(void);
 
-/* The CancelMapChange subscriber (main thread); during_load: the loading screen was still drawing. */
-void sh_script_hooks_map_cancel(int during_load);
+/* A cancellation during a load or a fault closes Lua without running mod end handlers. */
+void sh_script_hooks_map_cancel(int aborting);
 
 /* For hooks on any thread: the mod and handle a spawned entity was recorded under, or 0 when scripts do not
  * run here. Reads the entity's spawn id; never resolves. */

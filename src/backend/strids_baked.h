@@ -11,8 +11,8 @@ static const strid_baked_t g_strids_baked[] = {
     /* "Unlock View Distance" on/off row in the Snapmap+ settings tab; the help stays within the 161 characters
      * native help texts use. */
     { "smp_render_unlock", "Unlock View Distance" },
-    { "smp_render_unlock_help", "Saved into this map. On: no far clip in editor or Play; Environment FX fog "
-                                "stays as it is. Off removes it; the map saves as the unmodified game writes it." },
+    { "smp_render_unlock_help", "See farther in the editor and Play. Clears Default room fog in Object mode. "
+                                "Authored fog stays visible. Saved with this map." },
     { "smp_grid_room_size", "Grid Room Size" },
     { "smp_grid_room_modern_help", "Minimum X: 864, Y: 272, Z: 432. Maximum follows the map bounds, connected rooms and native collision and navigation limits. Resized rooms require Snapmap+." },
     { "smp_grid_room_classic_help", "Minimum X: 416, Y: 416, Z: 304. Maximum follows the map bounds, connected rooms and native collision and navigation limits. Resized rooms require Snapmap+." },

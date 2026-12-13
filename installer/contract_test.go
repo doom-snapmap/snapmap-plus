@@ -104,12 +104,21 @@ func TestContractFromSnapHak(t *testing.T) {
 	ogFootprint(t, r.doom)
 	writeF(t, filepath.Join(r.doom, "DOOMx64vk.exe"), fakeExe)
 	writeF(t, filepath.Join(r.doom, "dinput8.dll.doomforge.rollback"), "another tool's file")
-	profile := filepath.Join(r.tmp, "profile")
-	writeF(t, filepath.Join(profile, "snaphak", "prefabs", "arena.json"), `{"prefab":1}`)
-	writeF(t, filepath.Join(profile, "snaphak", "strings", "en.json"), `{}`)
-	writeF(t, filepath.Join(profile, "snaphak", "rawmap.json"), `{"rawmap":1}`)
+	home := filepath.Join(r.tmp, "profile", "snaphak")
+	const config = `{"schema_version":1,"settings":{"theme":"dark","mods.upload_confirmed":true}}`
+	const locale = `{"hello":"world"}`
+	docs := map[string]string{
+		`prefabs\arena.json`: `{"~type":"idSnapEntityPrefab","entities":[]}`,
+		"rawmap.json":        `{"~type":"idSnapMap","entities":[]}`,
+	}
+	for rel, body := range docs {
+		writeF(t, filepath.Join(home, rel), body)
+	}
+	writeF(t, filepath.Join(home, "prefabs", "other.json"), `{"prefab":1}`)
+	writeF(t, filepath.Join(home, "strings", "en.json"), locale)
+	writeF(t, filepath.Join(home, "config.json"), config)
 	m := newMockGitHub(t)
-	m.publish(goodRelease(t, "v1.0.0-beta.2", true))
+	m.publish(migratingRelease(t, "v1.0.0-beta.2", true))
 	out := allOutput(t, func() {
 		if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
 			t.Fatalf("install: %v", err)
@@ -122,18 +131,36 @@ func TestContractFromSnapHak(t *testing.T) {
 	}
 	wantDoom(t, "SnapHak install", r.doom, "XINPUT1_4.dll", currentUIDll, "bink2w64.dll", "superscriptx64.dll", "dinput8.dll.doomforge.rollback")
 	wantData(t, "SnapHak install", r.data)
-	for _, rel := range []string{`prefabs\arena.json`, `strings\en.json`, "rawmap.json"} {
-		if !exists(filepath.Join(profile, "snaphak", rel)) || exists(filepath.Join(r.data, rel)) {
-			t.Errorf("%s was moved from the original profile", rel)
+	checkContent := func() {
+		t.Helper()
+		for rel, body := range docs {
+			if readF(t, filepath.Join(home, rel)) != body || readF(t, filepath.Join(r.data, rel)) != body {
+				t.Errorf("%s was not copied intact", rel)
+			}
+		}
+		if exists(filepath.Join(r.data, "prefabs", "other.json")) || readF(t, filepath.Join(home, "prefabs", "other.json")) != `{"prefab":1}` {
+			t.Error("changed unrelated JSON")
+		}
+		if readF(t, filepath.Join(home, "config.json")) != config || readF(t, filepath.Join(r.data, "config.json")) != `{"schema_version":1,"settings":{"theme":"dark"}}` {
+			t.Error("config adoption")
+		}
+		if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings", "en.json")); !strings.Contains(got, `"world"`) {
+			t.Errorf("missing English text in %s", got)
+		}
+		backups, err := filepath.Glob(filepath.Join(pre10BackupsDir(r.data), "*", "legacy", "snaphak", "strings", "en.json"))
+		if err != nil || len(backups) != 1 || readF(t, backups[0]) != locale || exists(filepath.Join(home, "strings", "en.json")) {
+			t.Errorf("locale retirement: %v, %v", backups, err)
 		}
 	}
+	checkContent()
 	if err := cmdUninstall(flags{yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	wantDoom(t, "uninstall", r.doom, "bink2w64.dll", "superscriptx64.dll", "dinput8.dll.doomforge.rollback")
 	wantData(t, "uninstall", r.data)
-	if exists(statePath(r.data)) || !exists(filepath.Join(profile, "snaphak", "prefabs", "arena.json")) {
-		t.Error("uninstall kept install.json or removed the player's prefabs")
+	checkContent()
+	if exists(statePath(r.data)) {
+		t.Error("uninstall kept install.json")
 	}
 }
 
