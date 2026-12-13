@@ -150,7 +150,7 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 			break
 		}
 	}
-	if err != nil || (!result.changed && !knownPrefabSide(metadata) && !carries) {
+	if err != nil || (!result.changed && side == nil && !carries) {
 		return migratedDocument{}, err
 	}
 	out := zip.NewWriter(dest)
@@ -159,7 +159,7 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 	}
 	existing := map[string]bool{}
 	for _, f := range z.File {
-		if (f == side && knownPrefabSide(metadata)) || f == index || earlierBundleEntry(f.Name) {
+		if f == side || f == index || earlierBundleEntry(f.Name) {
 			continue
 		}
 		name := strings.ToLower(f.Name)

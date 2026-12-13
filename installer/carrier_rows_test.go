@@ -17,6 +17,19 @@ func rowOf(t *testing.T, text string) earlierObject {
 	return row
 }
 
+func TestPinnedRowPreservesDistinctRawRoots(t *testing.T) {
+	row := rowOf(t, "{\"objects\":{\"a\x97\":\"first\",\"a\x98\":\"second\"},\"unavailable\":[\"*\",\"b\x97\"]}")
+	current, err := currentRowShape(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units, err := rowUnits(current)
+	if err != nil || units["a\x97"] != "first" || units["a\x98"] != "second" ||
+		!bytes.Contains(current["unavailable"], []byte("b\x97")) {
+		t.Fatalf("changed raw roots: %q, %v", current, err)
+	}
+}
+
 // Format 2 and format 3 rows read the same.
 func TestRowRootsAndUnitsReadBothShapes(t *testing.T) {
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)

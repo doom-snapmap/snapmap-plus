@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -173,6 +174,8 @@ func (p *migrationPlan) convertMod(src, dst string, pruned prunedStock) error {
 	if _, err = p.translateLocalAuthor(src, target, dst, bundle, consumed, recovered); err != nil {
 		return err
 	}
+	// A generated build belongs to the old descriptor and file layout.
+	consumed[filepath.Join(src, ".build", "manifest.json")] = true
 	if err = earlierExtraFiles(src, target, consumed); err != nil {
 		return err
 	}
@@ -306,16 +309,17 @@ func (p *migrationPlan) recoverUnusedMaterials(dir, salt string) (bool, error) {
 
 func (p *migrationPlan) authored(dir string, doc map[string]any) error {
 	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
-	if err := editorTiles(dir, func(path string, data []byte) error {
+	invalidated, err := p.cleanAuthorDescriptor(dir, doc)
+	if err != nil {
+		return err
+	}
+	salt, _ := descriptorFields(doc)
+	if err := editorTiles(dir, salt, func(path string, data []byte) error {
 		return p.putBytes(path, data, "Mods", samePath(path, importedTiles))
 	}, func(path string) error {
 		p.empty(filepath.Dir(path))
 		return p.remove(path, "Mods")
 	}); err != nil {
-		return err
-	}
-	invalidated, err := p.cleanAuthorDescriptor(dir)
-	if err != nil {
 		return err
 	}
 	materialRoot := filepath.Join(dir, "materials")
@@ -346,9 +350,7 @@ func (p *migrationPlan) authored(dir string, doc map[string]any) error {
 	}); err != nil {
 		return err
 	}
-	block, _ := doc["snapmap-plus"].(map[string]any)
-	if block["format"] == json.Number("2") {
-		salt, _ := block["salt"].(string)
+	if salt != "" {
 		recovered, err := p.recoverUnusedMaterials(dir, salt)
 		if err != nil {
 			return err
@@ -396,79 +398,20 @@ func (p *migrationPlan) removeSidecarBuild(dir string) error {
 	return p.remove(side, "Mods")
 }
 
-func (p *migrationPlan) cleanAuthorDescriptor(dir string) (bool, error) {
+func (p *migrationPlan) cleanAuthorDescriptor(dir string, doc map[string]any) (bool, error) {
+	if !earlierAuthorSettings(doc) {
+		return false, nil
+	}
 	path := filepath.Join(dir, "mod.json")
-	if !plainPath(path) {
-		return false, fmt.Errorf("linked author manifest %s", path)
-	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
+	_, salt, err := authorModIdentity(doc)
 	if err != nil {
-		return false, err
-	}
-	var doc map[string]any
-	r := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
-	r.UseNumber()
-	if err = r.Decode(&doc); err != nil || doc == nil {
-		return false, nil
-	}
-	dirty := false
-	for _, k := range earlierRetiredModKeys {
-		if _, ok := doc[k]; ok {
-			dirty = true
-			break
+		// No id or namespace survived. Give this mod a new identity once,
+		// even when another folder has the same name.
+		for salt == "" || salt == "zzstock0" { // SH_SALT_STOCK belongs to DOOM.
+			salt = earlierSalt(rand.Text())
 		}
 	}
-	if !dirty {
-		if hud, ok := doc["hud"].(map[string]any); ok {
-			if _, has := hud["schema"]; has {
-				dirty = true
-			}
-		}
-	}
-	if !dirty {
-		if _, has := doc["clip_events"]; has {
-			dirty = true
-		}
-	}
-	if !dirty {
-		return false, nil
-	}
-	id, _ := doc["id"].(string)
-	var salt string
-	var campaignCVars any
-	if block, ok := doc["snapmap-plus"].(map[string]any); ok {
-		if s, ok := block["salt"].(string); ok && modSalt.MatchString(s) {
-			salt = s
-		}
-		campaignCVars = block["campaign_cvars"]
-	}
-	if salt == "" && earlierID.MatchString(id) {
-		salt = earlierSalt(id)
-	}
-	for _, k := range earlierRetiredModKeys {
-		delete(doc, k)
-	}
-	if hud, ok := doc["hud"].(map[string]any); ok {
-		delete(hud, "schema")
-	}
-	if events, ok := doc["clip_events"]; ok {
-		if _, conflict := doc["animation_events"]; conflict {
-			ui.Warn("Mod %s defines both clip_events and animation_events; keeping animation_events and dropping clip_events.", dir)
-		} else {
-			doc["animation_events"] = events
-		}
-		delete(doc, "clip_events")
-	}
-	if salt != "" {
-		identity := map[string]any{"format": 2, "salt": salt}
-		if campaignCVars != nil {
-			identity["campaign_cvars"] = campaignCVars
-		}
-		doc["snapmap-plus"] = identity
-	}
+	setAuthorIdentity(dir, doc, salt)
 	if err = p.removeSidecarBuild(dir); err != nil {
 		return false, err
 	}
@@ -596,12 +539,15 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		if doc == nil {
 			return nil
 		}
+		if descriptor == "mod.json" && newerAuthorDescriptor(doc) {
+			return filepath.SkipDir
+		}
 		p.progress.detail(e.Name())
 		_, hasID := doc["id"].(string)
 		_, build := doc["snapmap-plus"].(map[string]any)
 		assets := earlierDirExists(filepath.Join(dir, "assets"))
 		pruned := prunedAuthorPaths(doc)
-		previous := (assets || len(pruned.paths) != 0) && (hasID || build)
+		previous := (assets || len(pruned.paths) != 0) && (hasID || build || earlierAuthorSettings(doc))
 		if descriptor == "package.json" {
 			previous = hasEarlierPackageSubdir(dir)
 		}

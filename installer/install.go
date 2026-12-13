@@ -73,7 +73,7 @@ func cmdInstall(f flags) error {
 		b.version, build.label, doom)
 	if len(legacy) > 0 {
 		ui.Warn("Found the original SnapHak in this DOOM folder. Snapmap+ replaces it, so its\n"+
-			"files (%d) will be removed. Your recognized modded content is checked before installation.", len(legacy))
+			"files (%d) will be removed. The installer checks your player data for migration first.", len(legacy))
 		confirmMsg = fmt.Sprintf("About to remove the original SnapHak and install Snapmap+ %s for the %s DOOM build into\n  %s\nContinue?",
 			b.version, build.label, doom)
 	}
@@ -252,8 +252,8 @@ func describeEarlier(doom, build string, prior *installRecord, legacy []string, 
 	retired := len(startupTidy) > 0
 	if len(legacy) > 0 {
 		return earlierInstall{"the original SnapHak",
-			"Its files are removed from the DOOM folder, your prefabs, strings and rawmaps under\n" +
-				"%USERPROFILE%\\snaphak are checked for earlier modded content, and Snapmap+'s two files are installed."}
+			"The installer checks your prefabs, strings, rawmaps and settings under %USERPROFILE%\\snaphak,\n" +
+				"removes the original SnapHak from DOOM and installs Snapmap+'s two files."}
 	}
 	if prior == nil && !other && !baks && !retired {
 		if present {

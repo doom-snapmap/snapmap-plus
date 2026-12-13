@@ -638,15 +638,18 @@ char *sh_prefab_mods_block_view(const char *block, size_t len, size_t *out_len)
     return out;
 }
 
-/* Older releases stored a prefab's unsaved details beside it. Only the installer reads them. */
+/* Match the installer's regular sidecar check. Even an empty file is backed
+ * up and retired on migration. Only the installer interprets its contents. */
 static int pm_earlier_file(const char *path)
 {
     const char *ext = path ? strrchr(path, '.') : NULL;
     if (!ext || _stricmp(ext, ".json")) return 0;
     char *name = sh_textf("%.*s.meta.json", (int)(ext - path), path);
-    int earlier = !name || pm_exists(name);
+    wchar_t *wide = name ? sh_mb_wpath(name) : NULL;
+    DWORD attr = wide ? GetFileAttributesW(wide) : INVALID_FILE_ATTRIBUTES;
+    free(wide);
     free(name);
-    return earlier;
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
 }
 
 char *sh_prefab_mods_view_of(const char *text, size_t len, int tail, const char *path, int *source, size_t *out_len)

@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -16,13 +15,61 @@ import (
 
 func vanillaTestPins(t *testing.T, providers ...testResource) *earlierPins {
 	t.Helper()
-	doom := t.TempDir()
-	writeResourceIndex(t, doom, providers...)
-	if err := os.Rename(filepath.Join(doom, "base", "gameresources.pindex"), filepath.Join(doom, "base", "snap_gameresources.pindex")); err != nil {
+	return newEarlierPins("", prefabTestDoom(t, providers, nil), nil)
+}
+
+func TestMapRecoveryKeepsTypedCampaignPlacements(t *testing.T) {
+	doom := prefabTestDoom(t,
+		[]testResource{{"material", "campaign/door", "a", 1, 1, 1, 0}},
+		[]testResource{
+			{"entityDef", "CAMPAIGN/door", "b", 2, 1, 1, 0},
+			{"animWeb", "campaign/web", "c", 3, 1, 1, 0},
+			{"material", "campaign/wrong", "d", 4, 1, 1, 0},
+			{"model", "campaign/empty", "e", 5, 0, 0, 0},
+		})
+	pins := newEarlierPins(t.TempDir(), doom, nil)
+	defer pins.close()
+	row := vanillaTestRow("lost", "campaign/door", "campaign/web", "campaign/wrong", "campaign/empty")
+	doc := pinJSON(map[string]any{"~type": "idSnapMap",
+		"entities": []any{
+			vanillaTestEntity(1, "campaign/door", map[string]any{"animWeb": "campaign/web", "renderModel": "campaign/empty"}),
+			vanillaTestEntity(2, "campaign/wrong", nil),
+		},
+		carrierKey: map[string]any{"format": 1, "mods": []any{row}},
+	})
+	check := func(out []byte, err error) {
+		t.Helper()
+		if err != nil || !bytes.Contains(out, []byte(`"inherit":"campaign/door"`)) ||
+			!bytes.Contains(out, []byte(`"animWeb":"campaign/web"`)) ||
+			bytes.Contains(out, []byte(`"inherit":"campaign/wrong"`)) || bytes.Contains(out, []byte(`"renderModel"`)) {
+			t.Fatalf("wrong stock projection: %s (%v)", out, err)
+		}
+	}
+	result, err := pins.migrateDocument(doc, nil, "Maps")
+	check(result.body, err)
+	if !result.changed || bytes.Contains(result.body, []byte(carrierKey)) {
+		t.Fatalf("lost mod row survived: %s", result.body)
+	}
+	var lost earlierObject
+	if err = json.Unmarshal(pinJSON(row), &lost); err != nil {
 		t.Fatal(err)
 	}
-	return newEarlierPins("", doom, nil)
+	check(stripUnavailableFromMap(doc, []earlierObject{lost}, nil, nil, nil, pins))
+
+	// All three library entry points use the same projection.
+	data := t.TempDir()
+	files := []string{"rawmap.json", "maps/room.json", "rawmaps/room.json"}
+	for _, name := range files {
+		writeF(t, filepath.Join(data, name), string(doc))
+	}
+	if err = convertEarlierData(doom, data); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		check([]byte(readF(t, filepath.Join(data, name))), nil)
+	}
 }
+
 func vanillaTestEntity(id int, parent string, edit any) any {
 	return map[string]any{"~type": "idSnapEntity", "uniqueId": id, "entityDef": map[string]any{"~type": "idDeclEntityDef", "inherit": parent, "state": map[string]any{"edit": edit}}}
 }

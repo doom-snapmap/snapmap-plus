@@ -141,7 +141,7 @@ func documentEvidence(body, metadata []byte) bool {
 	if root[carrierKey] == nil && json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && prefab != nil {
 		return true
 	}
-	if kind := pinString(root, "~type"); (kind == "idSnapMap" || kind == "idSnapEntityPrefab") && knownPrefabSide(metadata) {
+	if kind := pinString(root, "~type"); metadata != nil && (kind == "idSnapMap" || kind == "idSnapEntityPrefab") {
 		return true
 	}
 	return earlierPrototypeDependency(body, root) != nil
@@ -150,7 +150,7 @@ func documentEvidence(body, metadata []byte) bool {
 func exportStage(body, side []byte) string {
 	var root earlierObject
 	json.Unmarshal(earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})), &root)
-	if knownPrefabSide(side) || isPrefabRoot(root) {
+	if side != nil || isPrefabRoot(root) {
 		return "Prefabs"
 	}
 	return "Maps"
@@ -338,7 +338,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		}
 		sideFile := strings.TrimSuffix(src, filepath.Ext(src)) + ".meta.json"
 		var side []byte
-		if (stage == "Prefabs" || stage == "") && plainPath(sideFile) {
+		if (stage == "Prefabs" || stage == "") && plainPath(sideFile) && isRegular(sideFile) {
 			side, err = os.ReadFile(sideFile)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -355,7 +355,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			}
 			recognized = isSnapMapDocument(raw, stage)
 			if legacy && recognized {
-				if !earlierPathExists(dst) {
+				if _, staged := p.hasActiveStaged(dst); !staged && !earlierPathExists(dst) {
 					return p.putBytes(dst, raw, stage, false)
 				}
 				unchangedReason = "A copy already exists in the current library."
@@ -371,7 +371,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		if err != nil {
 			return fmt.Errorf("%s: %w", src, err)
 		}
-		retire := knownPrefabSide(side)
+		retire := side != nil
 		if !result.changed && !retire {
 			return nil
 		}

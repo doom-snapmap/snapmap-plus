@@ -20,11 +20,11 @@ func TestMigratePlayerConfig(t *testing.T) {
 	} {
 		input := []byte("\xef\xbb\xbf" + `{ "schema_version" : 1, "settings":{` + tc.before + `}, "future" : true }` + "\r\n")
 		want := bytes.Replace(input, []byte("{"+tc.before+"}"), []byte("{"+tc.after+"}"), 1)
-		got, keep, err := migratePlayerConfig(input, false)
+		got, keep, _, err := migratePlayerConfig(input, false)
 		if err != nil || keep || !bytes.Equal(got, want) {
 			t.Fatalf("%s -> %s, kept loose %v, error %v, want %s", input, got, keep, err, want)
 		}
-		again, keep, err := migratePlayerConfig(got, false)
+		again, keep, _, err := migratePlayerConfig(got, false)
 		if err != nil || keep || !bytes.Equal(again, got) {
 			t.Fatalf("second run rewrote %s", got)
 		}
@@ -48,9 +48,30 @@ func TestConfigMigrationPreservesUnsupportedDocuments(t *testing.T) {
 		{`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extra":` + strings.Repeat("[", 64) + "0" + strings.Repeat("]", 64) + "}}", false, false},
 	} {
 		data := []byte(tc.source)
-		got, keep, err := migratePlayerConfig(data, true)
+		got, keep, _, err := migratePlayerConfig(data, true)
 		if !bytes.Equal(data, got) || keep != tc.keep || (err != nil) != tc.invalid {
 			t.Fatalf("%s: kept loose %v (want %v), err %v (want invalid=%v)", data, keep, tc.keep, err, tc.invalid)
+		}
+	}
+}
+
+func TestConfigLooseOverrideReason(t *testing.T) {
+	old := ui
+	t.Cleanup(func() { ui = old })
+	for _, tc := range []struct{ body, want string }{
+		{`{"schema_version":2,"settings":{"theme":"light"}}`, "unsupported"},
+		{`{"schema_version":1}`, "unsupported"},
+		{`{"schema_version":1,"settings":{"overrides.user_enabled":false}}`, "overrides.user_enabled is off"},
+	} {
+		c, output := testConsole(false)
+		ui = c
+		data := t.TempDir()
+		writeF(t, filepath.Join(data, "config.json"), tc.body)
+		writeF(t, filepath.Join(data, "strings", "en.json"), `{"name":"text"}`)
+		p := &migrationPlan{data: data}
+		if err := p.preferences(); err != nil || !p.keepOverrides || !strings.Contains(output.String(), tc.want) ||
+			tc.want == "unsupported" && strings.Contains(output.String(), "overrides.user_enabled") {
+			t.Errorf("config %s: %v, output %s", tc.body, err, output.String())
 		}
 	}
 }
@@ -60,7 +81,7 @@ func TestConfigMigrationKeepsDisabledLooseOverrides(t *testing.T) {
 		in := []byte(`{"schema_version":1,"settings":{"packages.embed_in_saved_maps":true,"overrides.user_enabled":` + disabled + `,"mods.upload_confirmed":true,"theme":"dark"}}`)
 		want := `{"schema_version":1,"settings":{"overrides.user_enabled":` + disabled + `,"theme":"dark"}}`
 		for attempt := 0; attempt < 2; attempt++ {
-			got, keep, err := migratePlayerConfig(in, true)
+			got, keep, _, err := migratePlayerConfig(in, true)
 			if err != nil || !keep || string(got) != want {
 				t.Fatalf("got %s, kept loose %v, error %v", got, keep, err)
 			}
@@ -75,19 +96,19 @@ func TestConfigMigrationMatchesNativeUnicodeStrings(t *testing.T) {
 		`"ext":"\uD800\uD801"`, `"ext":"\uD800\\udc00"`,
 	} {
 		input := []byte(`{"schema_version":1,"settings":{"mods.upload_confirmed":true,` + tail + `}}`)
-		got, keep, err := migratePlayerConfig(input, true)
+		got, keep, _, err := migratePlayerConfig(input, true)
 		if err != nil || keep || !bytes.Equal(got, input) {
 			t.Errorf("did not preserve invalid surrogate config with lenient fallback %s: keep=%v err=%v", input, keep, err)
 		}
 		disabled := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":false,` + tail + `}}`)
-		got, keep, err = migratePlayerConfig(disabled, true)
+		got, keep, _, err = migratePlayerConfig(disabled, true)
 		if err != nil || !keep || !bytes.Equal(got, disabled) {
 			t.Errorf("did not respect disabled overrides.user_enabled in lenient fallback %s: keep=%v err=%v", disabled, keep, err)
 		}
 	}
 	for _, tail := range []string{`"ext":"\uD83D\uDE80"`, `"ext":"\\uD800"`, `"\u0000":"\ufffd"`} {
 		input := []byte(`{"schema_version":1,"settings":{"mods.upload_confirmed":true,` + tail + `}}`)
-		got, keep, err := migratePlayerConfig(input, true)
+		got, keep, _, err := migratePlayerConfig(input, true)
 		want := bytes.Replace(input, []byte(`"mods.upload_confirmed":true,`), nil, 1)
 		if err != nil || keep || !bytes.Equal(got, want) {
 			t.Errorf("changed supported extension text %s: got %s, error %v", input, got, err)
@@ -124,7 +145,7 @@ func TestConfigMigrationLargeFileAndQuotedBooleans(t *testing.T) {
 	// Configs larger than 64 KiB (up to 1 MiB) are supported.
 	padding := strings.Repeat("a", 80*1024)
 	large := []byte(`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"pad":"` + padding + `"}}`)
-	got, keep, err := migratePlayerConfig(large, true)
+	got, keep, _, err := migratePlayerConfig(large, true)
 	if err != nil || keep || bytes.Contains(got, []byte("mods.upload_confirmed")) {
 		t.Fatalf("large config failed: keep=%v err=%v", keep, err)
 	}
@@ -132,14 +153,14 @@ func TestConfigMigrationLargeFileAndQuotedBooleans(t *testing.T) {
 	// Quoted "true" and "1" for overrides.user_enabled are recognized as enabled.
 	for _, enabled := range []string{`"true"`, `"1"`} {
 		in := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":` + enabled + `,"theme":"dark"}}`)
-		got, keep, err := migratePlayerConfig(in, true)
+		got, keep, _, err := migratePlayerConfig(in, true)
 		if err != nil || keep || bytes.Contains(got, []byte("overrides.user_enabled")) {
 			t.Fatalf("quoted %s was not treated as enabled: got=%s keep=%v err=%v", enabled, got, keep, err)
 		}
 	}
 	for _, disabled := range []string{`"false"`, `"0"`} {
 		in := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":` + disabled + `,"theme":"dark"}}`)
-		got, keep, err := migratePlayerConfig(in, true)
+		got, keep, _, err := migratePlayerConfig(in, true)
 		if err != nil || !keep || !bytes.Equal(got, in) {
 			t.Fatalf("quoted %s was not treated as disabled: got=%s keep=%v err=%v", disabled, got, keep, err)
 		}

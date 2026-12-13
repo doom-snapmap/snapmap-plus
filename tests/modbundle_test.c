@@ -854,6 +854,9 @@ static void test_identity(const char *fixture, const char *tmp)
     CHECK(HO(cause, sh_mb_descriptor_state_why(folder, HO_P(0))) == SH_MB_DESC_RETIRED_KEY && !strcmp(cause, SH_MB_EARLIER));
     mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"format\":2}}");
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_UNREADABLE);
+    /* The installer's canonical output after retiring a saltless identity. */
+    mt_write(folder, "mod.json", "{\"name\":\"Example\",\"snapmap-plus\":{\"format\":2,\"salt\":\"a1234567\",\"campaign_cvars\":{\"g_test\":\"1\"}}}");
+    CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_BUILT);
     mt_write(folder, "mod.json", "[1]");
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_UNREADABLE);
     mt_delete(folder, "mod.json");
@@ -1603,14 +1606,14 @@ static void test_refusals(const char *fixture, const char *tmp)
         CHECK(!c && strstr(cause, "must be an object"));
     }
 
-    /* A symbolic link inside assets/ (needs symlink rights; skipped without them). */
+    /* Put the link inside the author tree in the current fixture. */
     {
         char folder[MAX_PATH], target[MAX_PATH], link[MAX_PATH];
         wchar_t wl[MAX_PATH], wt[MAX_PATH];
         _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\case%d", tmp, ++g_case);
         CHECK(mt_copy_tree(fixture, folder));
         _snprintf_s(target, sizeof target, _TRUNCATE, "%s\\mod.json", folder);
-        _snprintf_s(link, sizeof link, _TRUNCATE, "%s\\assets\\generated\\decls\\entitydef\\mods\\alexrimp\\link.decl", folder);
+        _snprintf_s(link, sizeof link, _TRUNCATE, "%s\\entities\\link.decl", folder);
         MultiByteToWideChar(CP_UTF8, 0, link, -1, wl, MAX_PATH);
         MultiByteToWideChar(CP_UTF8, 0, target, -1, wt, MAX_PATH);
         if (CreateSymbolicLinkW(wl, wt, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
@@ -1618,7 +1621,13 @@ static void test_refusals(const char *fixture, const char *tmp)
             CHECK_CAUSE(b, "symbolic link");
             sh_mb_free(&b);
         } else {
-            printf("modbundle_test: symbolic link case skipped (no symlink rights, error %lu)\n", GetLastError());
+            DWORD error = GetLastError();
+            if (error == ERROR_PRIVILEGE_NOT_HELD || error == ERROR_ACCESS_DENIED)
+                printf("modbundle_test: symbolic link case skipped (no symlink rights, error %lu)\n", error);
+            else {
+                fprintf(stderr, "could not create test link %s (error %lu)\n", link, error);
+                CHECK(0);
+            }
         }
     }
 }

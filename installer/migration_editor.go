@@ -87,6 +87,10 @@ func editorJSON(raw []byte) ([]byte, error) {
 }
 
 func editorWords(raw []byte) (map[string]string, error) {
+	return readEditorWords(raw, true)
+}
+
+func readEditorWords(raw []byte, report bool) (map[string]string, error) {
 	body, err := editorJSON(raw)
 	if err != nil {
 		return nil, err
@@ -100,7 +104,9 @@ func editorWords(raw []byte) (map[string]string, error) {
 		value := bytes.TrimSpace(words[key])
 		var text string
 		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &text) != nil {
-			ui.Warn("Skipped non-string catalog entry %q.", key)
+			if report {
+				ui.Warn("Skipped non-string catalog entry %q.", key)
+			}
 			continue
 		}
 		result[key] = text

@@ -147,8 +147,9 @@ non-zero exit, before any network request or dialog. A valid link then:
 
 1. Reads the store address: `SNAPMAP_PLUS_STORE` when set (tests and a local
    Worker), else the `mods.store` setting in `config.json`, else
-   `https://api.snapmapplus.com`. Only https, or http to `127.0.0.1` or
-   `localhost`, is used.
+   `https://api.snapmapplus.com`. HTTP is allowed only for `127.0.0.1`,
+   `localhost` and IPv6 loopback (`[::1]` or bare `::1`). For a port, use
+   brackets, as in `http://[::1]:8787`. Other addresses require HTTPS.
 2. Asks `GET <store>/workshop/mods/<id>` (10-second limit, no redirects). A 404,
    or a state other than `listed` or `unlisted`, is "This mod is not on the
    Workshop."; a 451 or the `removed` state is "This mod was removed from the
@@ -306,7 +307,14 @@ step that has something to report.
    other files `legacy.go` recognises in DOOM; player data under
    `%USERPROFILE%\snaphak`). Detection needs one of its own marker files, so an
    unrelated proxy DLL alone never triggers it. "Removing the original SnapHak"
-   lists the removed files. Player files stay in the original profile.
+   lists the removed files. Migration checks `%LOCALAPPDATA%\open-snaphak`
+   first, then `%USERPROFILE%\snaphak`. It copies recognized vanilla prefab
+   JSON and `rawmap.json` into missing destinations and leaves the originals
+   intact. When the current profile has no `config.json`, it adopts a cleaned
+   copy of the first supported legacy config. The originals stay in place.
+   Translated strings from `strings\<locale>.json` move to
+   `mods\my-overrides\editor\strings\` after backup. English entries in
+   `en.json` take precedence over the same keys in `strids.json`.
 2. **From v0.2.1-beta.19** (its 2018 pair in an April 2024 folder, recorded or not,
    and packages under `overrides`). "Cleaning the DOOM folder" removes the 2018
    pair. The installer places the April 2024 pair and updates recognized override packages. On the
@@ -363,7 +371,12 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    folder with their preference. In a recognized `config.json`, the installer
    retires `packages.embed_in_saved_maps` and `mods.upload_confirmed`. It keeps
    the active `navmesh.embed_in_saved_maps` setting and preserves unrelated
-   preferences. It splits inline build data into
+   preferences. An unsupported config stays in place. The installer reports
+   disabled loose overrides only when that preference is present.
+   Earlier author descriptors get a format-2 `snapmap-plus` block. The
+   installer reuses the mod's namespace, derives one from the earlier ID,
+   or creates one when neither exists. It retires stale build data when
+   repairing an identity. For current identities it splits inline build data into
    `.build/manifest.json` and moves generated serving and content caches
    outside `mods/`. If an earlier build removed a stock file that the author
    included, the installer restores it from DOOM when its recorded hash matches.
@@ -387,17 +400,24 @@ the listed folders before accepting. In automation, `--yes` accepts the plan.
    The installer uses earlier build records to recover the exact units needed
    by maps and prefabs, then retires verified historical builds.
 2. **Maps.** Earlier modded rawmaps and ZIP exports receive current mod units.
-   When an earlier map's required mod files are missing, the same migration
-   makes the map vanilla. It removes all of the map's mods, their placements,
-   overrides and dependent links. Stock placements, their surviving logic,
-   and built-in Grid Rooms remain. For a native save converted this way,
+   When mods are missing, the installer keeps recoverable rows and removes
+   unavailable placements, overrides and dependent links. A map with no
+   recoverable mods can become vanilla. Both paths check SnapMap and campaign
+   resources by type, keeping stock placements, surviving logic and built-in
+   Grid Rooms. Resource renames in maps and prefabs preserve single-byte text
+   alongside UTF-8. For a native save converted this way,
    open the same entry in **My Maps** to edit or play. Snapmap+ reads the
    verified conversion from `rawmaps/Updated saves/` after DOOM reads the original slot.
    A fully recovered modded native save also has a portable copy in that folder.
    Open its ZIP with **File > Load Rawmap** and choose **Save As** in DOOM.
 3. **Prefabs.** The installer converts recognized mod pins in prefab JSON
    and ZIPs. Keep an earlier modded prefab's metadata beside its JSON so the
-   conversion can carry its description, tags and scripts. Every earlier
+   conversion can carry its description, tags and scripts. A matching
+   `<name>.meta.json` file marks an earlier prefab even when empty or
+   malformed. Migration backs up the pair or original ZIP, folds usable
+   metadata into the prefab, and retires the sidecar. Existing inline
+   fields take priority. An unreadable JSON value contributes no metadata.
+   Every earlier
    prefab is brought to the current format, with or without its original mod
    files. A row whose build is missing takes another build of the same mod
    when one is here. Otherwise the installer checks the names the row listed

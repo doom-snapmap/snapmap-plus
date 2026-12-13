@@ -204,11 +204,11 @@ try {
     # a) Chrispy's original SnapHak -> install, then uninstall.
     $s = New-Scenario "a-snaphak" $binB
     Seed $s "snaphak"
-    $keepA = @()
+    $keepA = @("prefabs\arena.snapmap.json", "rawmap.json", "config.json", "mods\my-overrides\editor\strings\en.json")
     Step $s "install" @("install", "--doom", $s.Doom, "--yes", "--plain") "installed" ($pair + $rollback) $keepA @("the original SnapHak", "Other programs' files (left in place)")
     Step $s "uninstall" @("uninstall", "--yes", "--plain") "uninstalled" @($rollback) $keepA @()
 
-    foreach ($rel in @("prefabs\arena.snapmap.json", "strings\en.json", "rawmap.json")) {
+    foreach ($rel in @("prefabs\arena.snapmap.json", "config.json", "rawmap.json")) {
         if (!(Test-Path -LiteralPath (Join-Path $s.Profile ("snaphak\" + $rel)))) { throw "Original player file missing: $rel" }
     }
 

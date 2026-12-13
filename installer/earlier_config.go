@@ -131,18 +131,18 @@ func lenientKeepLoose(data []byte, hasLoose bool) (bool, bool) {
 	}
 }
 
-// The flag tells the installer to leave loose overrides in place.
-func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose bool, err error) {
+// Only strictly supported configurations may be adopted from another home.
+// A lenient reading can still protect loose files beside an existing config.
+func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose, supported bool, err error) {
 	data := bytes.TrimPrefix(input, []byte{0xef, 0xbb, 0xbf})
-	fallback := func(strictErr error) ([]byte, bool, error) {
+	fallback := func(strictErr error) ([]byte, bool, bool, error) {
 		if kl, ok := lenientKeepLoose(data, hasLoose); ok {
-			ui.Warn("Kept config.json untouched (%v); read overrides.user_enabled leniently.", strictErr)
-			return input, kl, nil
+			return input, kl, false, nil
 		}
-		return input, hasLoose, strictErr
+		return input, hasLoose, false, strictErr
 	}
 	if len(input) > maxConfigBytes {
-		return input, hasLoose, fmt.Errorf("config.json could not be read as a supported preferences file")
+		return input, hasLoose, false, fmt.Errorf("config.json could not be read as a supported preferences file")
 	}
 	if !utf8.Valid(data) || !json.Valid(data) || !configSurrogatesValid(data) {
 		return fallback(fmt.Errorf("config.json could not be read as a supported preferences file"))
@@ -156,7 +156,6 @@ func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose 
 	if err != nil {
 		return fallback(err)
 	}
-	supported := false
 	var prefs configMember
 	for _, f := range root {
 		switch f.name {
@@ -167,7 +166,7 @@ func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose 
 		}
 	}
 	if !supported || prefs.end == 0 {
-		return input, hasLoose, nil
+		return input, hasLoose, false, nil
 	}
 	settings := data[prefs.value:prefs.end]
 	fields, err := configMembers(settings)
@@ -198,12 +197,12 @@ func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose 
 		kept++
 	}
 	if kept == len(fields) {
-		return input, keepLoose, nil
+		return input, keepLoose, true, nil
 	}
 	clean.Write(settings[last:])
 	var out bytes.Buffer
 	out.Write(input[:len(input)-len(data)+prefs.value])
 	out.Write(clean.Bytes())
 	out.Write(data[prefs.end:])
-	return out.Bytes(), keepLoose, nil
+	return out.Bytes(), keepLoose, true, nil
 }

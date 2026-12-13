@@ -68,19 +68,8 @@ func extractDocumentRows(original, side []byte) []earlierObject {
 		addFrom(root[carrierKey])
 		addFrom(root[carrierKeyEarlier])
 	}
-	if knownPrefabSide(side) {
-		var meta earlierObject
-		if json.Unmarshal(bytes.TrimPrefix(side, []byte{0xef, 0xbb, 0xbf}), &meta) == nil && meta != nil && meta["mods"] != nil {
-			var list []json.RawMessage
-			if json.Unmarshal(meta["mods"], &list) == nil {
-				for _, item := range list {
-					var row earlierObject
-					if json.Unmarshal(item, &row) == nil && row != nil {
-						rows = append(rows, row)
-					}
-				}
-			}
-		}
+	if side != nil {
+		addFrom(bytes.TrimPrefix(side, []byte{0xef, 0xbb, 0xbf}))
 	}
 	return rows
 }
@@ -592,7 +581,7 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 	// A prefab carries the map's member. One saved before format 3 has its block under "snapmapPlus", which is
 	// always moved into the current "snapmap-plus" format 3 member.
 	earlierKey := root[carrierKeyEarlier] != nil && root[carrierKey] == nil
-	if knownPrefabSide(side) || earlierKey {
+	if side != nil || earlierKey {
 		member := carrierKey
 		if earlierKey {
 			member = carrierKeyEarlier
@@ -607,22 +596,18 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 			}
 		}
 		rewrite := false
-		if knownPrefabSide(side) {
+		if side != nil {
 			var kind string
 			_ = json.Unmarshal(root["~type"], &kind)
 			if kind != "idSnapEntityPrefab" && kind != "idSnapMap" {
 				return nil, false, prefabMetadataConflict("metadata belongs to an unrecognized prefab; retained both files")
 			}
-			var metadata earlierObject
-			if err := json.Unmarshal(bytes.TrimPrefix(side, []byte{0xef, 0xbb, 0xbf}), &metadata); err != nil || metadata == nil {
-				return nil, false, fmt.Errorf("unreadable prefab metadata")
-			}
-			expected, err := earlierPrefabBlock(metadata)
+			expected, err := earlierPrefabBlock(prefabSideMetadata(side))
 			if err != nil {
 				return nil, false, err
 			}
 			if block == nil {
-				if _, err = earlierRows(expected, resolve, check); err != nil {
+				if _, err = earlierRowsMode(expected, resolve, check, recoverable); err != nil {
 					return nil, false, err
 				}
 				block, rewrite = expected, true
@@ -632,14 +617,14 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 					return nil, false, err
 				}
 				if !hadMods && block["mods"] != nil && !earlierKey {
-					if _, err = earlierRows(block, resolve, check); err != nil {
+					if _, err = earlierRowsMode(block, resolve, check, recoverable); err != nil {
 						return nil, false, err
 					}
 				}
 			}
 		}
 		if earlierKey {
-			if _, err := earlierRows(block, resolve, check); err != nil {
+			if _, err := earlierRowsMode(block, resolve, check, recoverable); err != nil {
 				return nil, false, err
 			}
 			rewrite = true
@@ -647,7 +632,7 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 		if rewrite {
 			block["format"] = pinJSON(carrierFormat)
 			prefabParts(block)
-			if err := currentBlockRows(block); err != nil {
+			if err := currentBlockRowsMode(block, recoverable); err != nil {
 				return nil, false, err
 			}
 			var err error

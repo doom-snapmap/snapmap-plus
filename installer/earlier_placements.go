@@ -567,7 +567,7 @@ func mergePlacementRow(prior, row earlierObject) earlierObject {
 			roots = append(roots, mapRoot)
 		}
 		roots = append(roots, names...)
-		prior["roots"] = pinJSON(roots)
+		prior["roots"] = quoteDocumentStrings(roots)
 		return prior
 	}
 	priorUnits, err := rowUnits(prior)
@@ -590,10 +590,9 @@ func mergePlacementRow(prior, row earlierObject) earlierObject {
 			added = true
 		}
 	}
-	prior["units"] = pinJSON(priorUnits)
+	prior["units"] = quoteDocumentUnits(priorUnits)
 	if raw := prior["unavailable"]; raw != nil {
-		var unavail []string
-		if json.Unmarshal(raw, &unavail) == nil {
+		if unavail, err := documentStrings(raw); err == nil {
 			kept := make([]string, 0, len(unavail))
 			for _, u := range unavail {
 				if priorUnits[u] == "" {
@@ -603,7 +602,7 @@ func mergePlacementRow(prior, row earlierObject) earlierObject {
 			if len(kept) == 0 {
 				delete(prior, "unavailable")
 			} else {
-				prior["unavailable"] = pinJSON(kept)
+				prior["unavailable"] = quoteDocumentStrings(kept)
 			}
 		}
 	}

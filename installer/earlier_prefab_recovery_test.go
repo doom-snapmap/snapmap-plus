@@ -387,6 +387,67 @@ func TestPrefabLibraryMigrationConvertsEveryEarlierPrefabAndSaysWhatEachNeeds(t 
 	}
 }
 
+func TestPrefabSidecarPresenceAndBackup(t *testing.T) {
+	for _, tc := range []struct{ name, side, desc string }{
+		{"empty", "", ""}, {"object", "{}", ""}, {"null", "null", ""}, {"array", "[]", ""},
+		{"malformed", `{"desc":"unfinished"`, ""}, {"unknown", `{"note":"unrelated third-party file"}`, ""},
+		{"mixed", `{"tags":42,"description":{},"desc":"usable","mods":false}`, "usable"},
+		{"valid", `{"desc":"old","tags":["tag"],"mods":[]}`, "old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := t.TempDir()
+			dir := filepath.Join(data, "prefabs")
+			const body = `{"~type":"idSnapEntityPrefab","entities":[]}`
+			file, side := filepath.Join(dir, "room.json"), filepath.Join(dir, "room.meta.json")
+			writeF(t, file, body)
+			writeF(t, side, tc.side)
+			archive := filepath.Join(dir, "module.zip")
+			original := zipFiles(t, map[string]string{"module.json": `{"~type":"idSnapMap","entities":[]}`, "module.meta.json": tc.side, "other.meta.json": "keep"})
+			writeF(t, archive, string(original))
+			plan, done, err := preparePlayerMigration("", data, "")
+			defer done()
+			if err != nil || plan.Prefabs != 2 || plan.BackupDir == "" {
+				t.Fatalf("preflight: %+v, %v", plan, err)
+			}
+			if err = plan.commit(); err != nil {
+				t.Fatal(err)
+			}
+			backup := filepath.Join(plan.BackupDir, "prefabs")
+			if exists(side) || readF(t, filepath.Join(backup, "room.meta.json")) != tc.side ||
+				readF(t, filepath.Join(backup, "room.json")) != body || readF(t, filepath.Join(backup, "module.zip")) != string(original) {
+				t.Fatal("did not retire the sidecar with intact backups")
+			}
+			got, root := prefabTestRead(t, []byte(readF(t, file)))
+			if *got.Description != tc.desc || len(got.Mods) != 0 || tc.name == "unknown" && !bytes.Contains(root[carrierKey], []byte(`"summary":`+tc.side)) {
+				t.Fatalf("wrong metadata: %s", root[carrierKey])
+			}
+			if names := archiveNames(t, archive); !names["module.json"] || !names["other.meta.json"] || names["module.meta.json"] {
+				t.Fatalf("wrong archive entries: %v", names)
+			}
+			again, cleanup, err := preparePlayerMigration("", data, "")
+			defer cleanup()
+			if err != nil || again.ready() || len(again.Skipped)+len(again.Deferred) != 0 {
+				t.Fatalf("second migration: %+v, %v", again, err)
+			}
+		})
+	}
+}
+
+func TestPrefabSidecarWithMixedEarlierFields(t *testing.T) {
+	data := t.TempDir()
+	file := filepath.Join(data, "prefabs", "mixed.json")
+	side := filepath.Join(data, "prefabs", "mixed.meta.json")
+	writeF(t, file, `{"~type":"idSnapEntityPrefab","entities":[]}`)
+	writeF(t, side, `{"tags":["usable",false,null],"mods":[null,{"mod":"a1234567","name":"Door","size":0,"local":true,"names":["door"],"objects":{"door":"obsolete"},"whole":"obsolete"}]}`)
+	if err := convertEarlierData("", data); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := prefabTestRead(t, []byte(readF(t, file)))
+	if len(got.Mods) != 1 || string(got.Mods[0]["roots"]) != `["door"]` || len(got.Tags) != 1 || got.Tags[0] != "usable" || exists(side) {
+		t.Fatalf("lost usable metadata or kept sidecar: %+v", got)
+	}
+}
+
 func TestPrefabExportArchiveRecoversWithoutItsModFiles(t *testing.T) {
 	data := t.TempDir()
 	doom := prefabTestStockDoom(t)

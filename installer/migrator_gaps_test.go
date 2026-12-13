@@ -106,6 +106,70 @@ func TestG1RetiredModKeysStrippedFromAssetsAndAssetlessMods(t *testing.T) {
 	}
 }
 
+func TestMigrateModsRepairsEarlierIdentity(t *testing.T) {
+	r := newUpdateRig(t, "dev")
+	if err := saveRecord(&installRecord{Version: "v1.0.0", DoomPath: r.doom, DoomBuild: build2024}); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ dir, fields, wantSalt string }{
+		{"retired", `"legacy":false`, ""},
+		{"hud", `"hud":{"schema":1,"widgets":[]}`, ""},
+		{"empty", `"snapmap-plus":{}`, ""},
+		{"old", `"snapmap-plus":{"format":1,"campaign_cvars":{"g_test":"1"}}`, ""},
+		{"old-build", `"snapmap-plus":{"format":1,"salt":"abcdefgh","rules":3}`, "abcdefgh"},
+		{"saltless", `"snapmap-plus":{"format":3}`, ""},
+		{"noninteger", `"snapmap-plus":{"format":2.5}`, ""},
+		{"bad-salt", `"legacy":true,"snapmap-plus":{"format":2,"salt":"bad"}`, ""},
+		{"alias", `"snapmapplus":{"format":1}`, ""},
+		{"underscore", `"snapmap_plus":{"format":1,"salt":"a1234567"}`, "a1234567"},
+		{"invalid", `"snapmap-plus":false`, ""},
+		{"missing", `"schema":1,"snapmap-plus":{"format":2}`, ""},
+		{"mixed", `"snapmap-plus":{"format":"2"},"snapmapplus":{"salt":"c1234567"}`, "c1234567"},
+		{"old-id", `"id":"demo.old","snapmap-plus":{"format":1}`, earlierSalt("demo.old")},
+		{"original", `"id":"demo.old","snapmap-plus":{"format":1,"salt":"b1234567"}`, "b1234567"},
+		{"assets", `"snapmapplus":{"format":1}`, ""},
+	}
+	mods := filepath.Join(r.data, "mods")
+	for _, tc := range tests {
+		writeF(t, filepath.Join(mods, tc.dir, "mod.json"), `{"name":"Example",`+tc.fields+`}`)
+		writeF(t, filepath.Join(mods, tc.dir, ".build", "manifest.json"), `{"stale":true}`)
+	}
+	writeF(t, filepath.Join(mods, "assets", "assets", "generated", "decls", "entitydef", "mods", "assets", "door.decl"), "{}")
+	const fresh = `{"name": "Unbuilt"}`
+	writeF(t, filepath.Join(mods, "fresh", "mod.json"), fresh)
+	if err := runCommand("migrate", []string{"--mods", "--yes"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := readF(t, filepath.Join(mods, "fresh", "mod.json")); got != fresh {
+		t.Fatalf("changed fresh descriptor: %s", got)
+	}
+	for _, tc := range tests {
+		dir := filepath.Join(mods, tc.dir)
+		doc, _, err := earlierDescriptor(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, _ := doc["snapmap-plus"].(map[string]any)
+		salt, _ := block["salt"].(string)
+		if block["format"] != json.Number("2") || !modSalt.MatchString(salt) || tc.wantSalt != "" && tc.wantSalt != salt ||
+			doc["name"] != "Example" || doc["snapmapplus"] != nil || doc["snapmap_plus"] != nil ||
+			exists(filepath.Join(dir, ".build", "manifest.json")) || tc.dir == "old" && block["campaign_cvars"] == nil {
+			t.Errorf("%s: invalid migrated identity or stale build: %v", tc.dir, doc)
+		}
+		if hud, _ := doc["hud"].(map[string]any); hud["schema"] != nil || doc["legacy"] != nil || doc["id"] != nil || doc["schema"] != nil {
+			t.Errorf("%s: retired settings: %v", tc.dir, doc)
+		}
+	}
+	if !exists(filepath.Join(mods, "assets", "entities", "door.decl")) {
+		t.Error("asset conversion was skipped")
+	}
+	again, done, err := preparePlayerMigrationWithScope(r.doom, r.data, "", migrationScope{Mods: true})
+	defer done()
+	if err != nil || again.ready() || len(again.Skipped) != 0 {
+		t.Fatalf("second pass: %+v (%v)", again, err)
+	}
+}
+
 func TestG2G3VanillaPrefabMetaAndSnapmapPlusMigration(t *testing.T) {
 	data := t.TempDir()
 
@@ -352,6 +416,125 @@ func TestG6OGSnapHakAndOpenSnapHakNonModdedData(t *testing.T) {
 	}
 	if readF(t, openCfg) != openCfgBody {
 		t.Errorf("open-snaphak config.json should remain untouched")
+	}
+}
+
+func TestG6OpenLibraryCopyAndPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		rel, body     string
+		maps, prefabs int
+	}{
+		{"rawmap.json", `{"instances":[],"entities":[]}`, 1, 0},
+		{`prefabs\rooms\arena.json`, `{"~type":"idSnapEntityPrefab","entities":[]}`, 0, 1},
+	} {
+		t.Run(tc.rel, func(t *testing.T) {
+			r := newUpdateRig(t, "dev")
+			src := filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak", tc.rel)
+			dst := filepath.Join(r.data, tc.rel)
+			og := filepath.Join(os.Getenv("USERPROFILE"), "snaphak", tc.rel)
+			writeF(t, src, tc.body)
+			writeF(t, og, tc.body+"\n")
+			if !hasPendingOrPre10Content(r.doom, r.data) {
+				t.Error("did not offer legacy library migration")
+			}
+			plan, done, err := preparePlayerMigration(r.doom, r.data, "")
+			defer done()
+			if err != nil || plan.Maps != tc.maps || plan.Prefabs != tc.prefabs || len(plan.Skipped) > 0 {
+				t.Fatalf("wrong preview: %+v, %v", plan, err)
+			}
+			if err = plan.commit(); err != nil {
+				t.Fatal(err)
+			}
+			if readF(t, dst) != tc.body || hasPendingOrPre10Content(r.doom, r.data) {
+				t.Error("did not copy once in priority order")
+			}
+			writeF(t, dst, tc.body+"  ")
+			if err := convertEarlierData(r.doom, r.data); err != nil {
+				t.Fatal(err)
+			}
+			if readF(t, dst) != tc.body+"  " || readF(t, src) != tc.body || readF(t, og) != tc.body+"\n" {
+				t.Error("overwrote player data")
+			}
+		})
+	}
+}
+
+func TestG6LegacyLocaleFiles(t *testing.T) {
+	r := newUpdateRig(t, "dev")
+	src := filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak", "strings")
+	writeF(t, filepath.Join(src, "pt_br.json"), `{"welcome":"Ola"}`)
+	writeF(t, filepath.Join(src, "en.json"), `{"welcome":"Hello"}`)
+	writeF(t, filepath.Join(src, "strids.json"), `{"welcome":"Earlier","extra":"Extra"}`)
+	writeF(t, filepath.Join(src, "notes.json"), `{"welcome":"unrelated"}`)
+	writeF(t, filepath.Join(src, "it.json"), `[]`)
+	if err := convertEarlierData(r.doom, r.data); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(r.data, "mods", "my-overrides", "editor", "strings")
+	english := readF(t, filepath.Join(dst, "en.json"))
+	if !strings.Contains(english, `"Hello"`) || !strings.Contains(english, `"Extra"`) || strings.Contains(english, "Earlier") ||
+		!strings.Contains(readF(t, filepath.Join(dst, "pt-BR.json")), `"Ola"`) {
+		t.Errorf("wrong locale or priority: %s", english)
+	}
+	for _, name := range []string{"it.json", "notes.json"} {
+		if !exists(filepath.Join(src, name)) || exists(filepath.Join(dst, name)) {
+			t.Errorf("moved unrelated %s", name)
+		}
+	}
+	if hasPendingOrPre10Content(r.doom, r.data) {
+		t.Error("unusable catalogs prompted for migration again")
+	}
+}
+
+func TestG6ConfigAdoptionOrder(t *testing.T) {
+	const current = `{"schema_version":1,"settings":{"name":"current"}}`
+	const open = `{"schema_version":1,"settings":{"name":"open"}}`
+	const og = `{"schema_version":1,"settings":{"name":"og","mods.upload_confirmed":true}}`
+	const clean = `{"schema_version":1,"settings":{"name":"og"}}`
+	const future = `{"schema_version":9,"settings":{}}`
+	for _, tc := range []struct{ name, installed, prior, original, want string }{
+		{"original alone", "", "", og, clean},
+		{"prefer open", "", open, og, open},
+		{"unsupported open", "", future, og, clean},
+		{"broken open", "", "{", og, clean},
+		{"ambiguous open", "", `{"schema_version":1,"settings":{},"settings":{}}`, og, clean},
+		{"none supported", "", future, "{", ""},
+		{"keep current", current, open, og, current},
+		{"keep unknown current", future, open, og, future},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newUpdateRig(t, "dev")
+			dst := filepath.Join(r.data, "config.json")
+			older := map[string]string{
+				filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak", "config.json"): tc.prior,
+				filepath.Join(os.Getenv("USERPROFILE"), "snaphak", "config.json"):       tc.original,
+			}
+			for path, body := range older {
+				if body != "" {
+					writeF(t, path, body)
+				}
+			}
+			if tc.installed != "" {
+				writeF(t, dst, tc.installed)
+			}
+			if pending := hasPendingOrPre10Content(r.doom, r.data); pending != (tc.installed != tc.want) {
+				t.Errorf("pending config migration = %v", pending)
+			}
+			if err := convertEarlierData(r.doom, r.data); err != nil {
+				t.Fatal(err)
+			}
+			if (tc.want == "" && exists(dst)) || (tc.want != "" && readF(t, dst) != tc.want) {
+				t.Errorf("unexpected config, want %q", tc.want)
+			}
+			for path, body := range older {
+				if body != "" && readF(t, path) != body {
+					t.Errorf("changed %s", path)
+				}
+			}
+			if hasPendingOrPre10Content(r.doom, r.data) {
+				t.Error("offered config migration again")
+			}
+		})
 	}
 }
 

@@ -113,14 +113,97 @@ func isOSJunkFile(name string) bool {
 	return false
 }
 
-func earlierModIdentity(doc map[string]any) (string, string, error) {
-	id, _ := doc["id"].(string)
+// Released descriptors use "snapmap-plus". Keep a usable namespace even
+// when only an older spelling has it. The canonical spelling takes priority.
+var earlierIdentityKeys = []string{"snapmap_plus", "snapmapplus", "snapmapPlus"}
+
+// Like sh_mb_format_refusal, only a whole number can announce a later
+// release. Do not strip an identified newer mod's build or author data.
+var newerModFormat = regexp.MustCompile(`^([3-9]|[1-9][0-9]+)$`)
+
+func newerAuthorDescriptor(doc map[string]any) bool {
 	block, _ := doc["snapmap-plus"].(map[string]any)
+	format, _ := block["format"].(json.Number)
 	salt, _ := block["salt"].(string)
-	if salt != "" {
-		if !modSalt.MatchString(salt) {
-			return "", "", fmt.Errorf("invalid namespace %q", salt)
+	return modSalt.MatchString(salt) && newerModFormat.MatchString(string(format))
+}
+
+func descriptorFields(doc map[string]any) (salt string, campaign any) {
+	read := func(key string) {
+		block, _ := doc[key].(map[string]any)
+		if candidate, _ := block["salt"].(string); salt == "" && modSalt.MatchString(candidate) {
+			salt = candidate
 		}
+		if campaign == nil {
+			campaign = block["campaign_cvars"]
+		}
+	}
+	read("snapmap-plus")
+	for _, key := range earlierIdentityKeys {
+		read(key)
+	}
+	return
+}
+
+func earlierAuthorSettings(doc map[string]any) bool {
+	if newerAuthorDescriptor(doc) {
+		return false
+	}
+	for _, fields := range [][]string{earlierRetiredModKeys, earlierIdentityKeys} {
+		for _, key := range fields {
+			if _, ok := doc[key]; ok {
+				return true
+			}
+		}
+	}
+	hud, _ := doc["hud"].(map[string]any)
+	_, schema := hud["schema"]
+	_, events := doc["clip_events"]
+	block, present := doc["snapmap-plus"]
+	identity, _ := block.(map[string]any)
+	salt, _ := identity["salt"].(string)
+	// A damaged, nonempty format-2 salt alone is not an earlier identity.
+	return schema || events || present && (identity["format"] != json.Number("2") || salt == "")
+}
+
+func setAuthorIdentity(dir string, doc map[string]any, salt string) {
+	_, campaign := descriptorFields(doc)
+	for _, keys := range [][]string{earlierRetiredModKeys, earlierIdentityKeys} {
+		for _, key := range keys {
+			delete(doc, key)
+		}
+	}
+	if hud, ok := doc["hud"].(map[string]any); ok {
+		delete(hud, "schema")
+	}
+	if events, ok := doc["clip_events"]; ok {
+		if _, conflict := doc["animation_events"]; conflict {
+			ui.Warn("Mod %s defines both clip_events and animation_events. Keeping animation_events.", dir)
+		} else {
+			doc["animation_events"] = events
+		}
+		delete(doc, "clip_events")
+	}
+	identity := map[string]any{"format": json.Number("2"), "salt": salt}
+	if campaign != nil {
+		identity["campaign_cvars"] = campaign
+	}
+	doc["snapmap-plus"] = identity
+}
+
+func earlierModIdentity(doc map[string]any) (string, string, error) {
+	// Never infer the identity of an embedded package over a damaged salt.
+	block, _ := doc["snapmap-plus"].(map[string]any)
+	if s, _ := block["salt"].(string); s != "" && !modSalt.MatchString(s) {
+		return "", "", fmt.Errorf("invalid namespace %q", s)
+	}
+	return authorModIdentity(doc)
+}
+
+func authorModIdentity(doc map[string]any) (string, string, error) {
+	id, _ := doc["id"].(string)
+	salt, _ := descriptorFields(doc)
+	if salt != "" {
 		if strings.TrimSpace(id) != "" {
 			if !earlierID.MatchString(id) {
 				id = sanitizeEarlierModID(id)
@@ -432,12 +515,13 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	if consumed != nil {
 		consumed[filepath.Join(src, descriptor)] = true
 	}
-	if descriptor == "package.json" {
-		if idStr, _ := doc["id"].(string); strings.TrimSpace(idStr) == "" {
+	// ID-less asset folders follow the same naming rule as early packages.
+	if old, _ := doc["id"].(string); strings.TrimSpace(old) == "" {
+		if salt, _ := descriptorFields(doc); descriptor == "package.json" || descriptor == "mod.json" && salt == "" {
 			doc["id"] = sanitizeEarlierModID(filepath.Base(src))
 		}
 	}
-	id, salt, err := earlierModIdentity(doc)
+	id, salt, err := authorModIdentity(doc)
 	if err != nil {
 		return "", err
 	}
@@ -595,10 +679,6 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 			return "", err
 		}
 	}
-	var campaignCVars any
-	if block, ok := doc["snapmap-plus"].(map[string]any); ok {
-		campaignCVars = block["campaign_cvars"]
-	}
 	if descriptor == "package.json" {
 		delete(doc, "schema")
 		delete(doc, "contents")
@@ -612,36 +692,16 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 			delete(doc, k)
 		}
 	}
-	for _, k := range earlierRetiredModKeys {
-		delete(doc, k)
-	}
-	for _, k := range []string{"format", "snapmap-plus"} {
-		delete(doc, k)
-	}
-	if hud, ok := doc["hud"].(map[string]any); ok {
-		delete(hud, "schema")
-	}
+	delete(doc, "format")
+	setAuthorIdentity(src, doc, salt)
 	for k, v := range doc {
-		if k != "strings" {
+		if k != "strings" && k != "snapmap-plus" {
 			doc[k], err = earlierModJSONValue(v, n)
 			if err != nil {
 				return "", err
 			}
 		}
 	}
-	if events, ok := doc["clip_events"]; ok {
-		if _, conflict := doc["animation_events"]; conflict {
-			ui.Warn("Mod %s defines both clip_events and animation_events; keeping animation_events and dropping clip_events.", src)
-		} else {
-			doc["animation_events"] = events
-		}
-		delete(doc, "clip_events")
-	}
-	identity := map[string]any{"format": 2, "salt": salt}
-	if campaignCVars != nil {
-		identity["campaign_cvars"] = campaignCVars
-	}
-	doc["snapmap-plus"] = identity
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", err

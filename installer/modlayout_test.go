@@ -135,7 +135,7 @@ func TestUpgradeModLayoutLeavesUnbuiltAndUnreadableDescriptors(t *testing.T) {
 		`{"name":"new"}`,
 		`{"snapmap-plus":{"format":2,"salt":"abcdefgh"}}`,
 		`{"snapmap-plus":{"format":2,"salt":"abcdefgh","campaign_cvars":{"g_useResourceBlackList":null,"g_useImageBlackList":false}}}`,
-		`{"snapmap-plus":{"format":1,"salt":"abcdefgh","rules":3}}`,
+		`{"snapmap-plus":{"format":3,"salt":"abcdefgh","rules":3}}`,
 		`{"snapmap-plus":{"format":2,"salt":"bad","rules":3}}`,
 		`{"snapmap-plus":{"format":2,"salt":"abcdefgh","rules":3}`,
 	} {

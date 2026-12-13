@@ -141,6 +141,8 @@ func TestHasPendingOrPre10Content(t *testing.T) {
 		} {
 			data := t.TempDir()
 			switch rel {
+			case "strings/en.json":
+				writeF(t, filepath.Join(data, rel), `{"welcome":"Hello"}`)
 			case "mods/inline/mod.json":
 				writeF(t, filepath.Join(data, rel), `{"snapmap-plus":`+testModBlock+`}`)
 			case "mods/assetsmod/assets/a.decl":

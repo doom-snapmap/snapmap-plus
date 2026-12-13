@@ -299,44 +299,14 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 	return p, cleanup, nil
 }
 
-func (p *migrationPlan) preferences() error {
-	file := filepath.Join(p.data, "config.json")
-	if !plainPath(file) {
-		p.keepOverrides = true
-		ui.Warn("Skipped linked config.json and its loose overrides.")
-		return nil
-	}
-	src := file
-	adopted := false
-	f, err := os.Open(src)
-	if errors.Is(err, fs.ErrNotExist) {
-		for _, home := range p.legacyHomes() {
-			if samePath(home, p.data) {
-				continue
-			}
-			cand := filepath.Join(home, "config.json")
-			if !plainPath(cand) || !isRegular(cand) {
-				continue
-			}
-			if lf, lerr := os.Open(cand); lerr == nil {
-				f, err, src, adopted = lf, nil, cand, true
-				break
-			}
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-	}
-	var body []byte
-	if err == nil {
-		defer f.Close()
-		body, err = io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
-	}
-	if err != nil {
-		p.keepOverrides = true
-		ui.Warn("Could not read %s. Kept it and its loose overrides: %v.", src, err)
-		return nil
-	}
+type configUpdate struct {
+	next             []byte
+	adopt, keepLoose bool
+}
+
+// The current file always wins. In its absence, look for the first supported
+// legacy file, in the same order for the interactive prompt and the plan.
+func (p *migrationPlan) configUpdate(preview bool) configUpdate {
 	hasLoose := false
 	for _, home := range p.legacyHomes() {
 		if earlierPathExists(filepath.Join(home, "overrides")) || earlierPathExists(filepath.Join(home, "strings")) {
@@ -347,22 +317,63 @@ func (p *migrationPlan) preferences() error {
 	if !hasLoose && p.Doom != "" && earlierPathExists(filepath.Join(p.Doom, "base", "overrides")) {
 		hasLoose = true
 	}
-	next, keepLoose, err := migratePlayerConfig(body, hasLoose)
-	p.keepOverrides = keepLoose
-	if err != nil {
-		p.keepOverrides = true
-		ui.Warn("Kept config.json and its loose overrides: %v.", err)
-		return nil
+	var result configUpdate
+	for _, home := range p.legacyHomes() {
+		src := filepath.Join(home, "config.json")
+		adopt := !samePath(home, p.data)
+		var body []byte
+		var err error
+		if !plainPath(src) {
+			err = fmt.Errorf("linked or inaccessible path")
+		} else {
+			var f *os.File
+			f, err = os.Open(src)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				body, err = io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+				f.Close()
+			}
+		}
+		keep, supported := hasLoose, false
+		var next []byte
+		if err == nil {
+			next, keep, supported, err = migratePlayerConfig(body, hasLoose)
+		}
+		if !supported {
+			if !preview {
+				if err == nil {
+					err = fmt.Errorf("unsupported or ambiguous preferences")
+				}
+				ui.Warn("Left %s unchanged (%v).", src, err)
+			}
+			if adopt {
+				result.keepLoose = hasLoose
+				continue
+			}
+			return configUpdate{keepLoose: keep}
+		}
+		if !preview && keep {
+			ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json. Enable it or move them into mods/ to use them.")
+		}
+		if !adopt && bytes.Equal(body, next) {
+			next = nil
+		}
+		return configUpdate{next: next, adopt: adopt, keepLoose: keep}
 	}
-	if keepLoose {
-		ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json; enable it or move them into mods/ to use them.")
-	}
-	if adopted || !bytes.Equal(body, next) {
-		if err := p.putBytes(file, next, "Mods", !adopted); err != nil {
+	return result
+}
+
+func (p *migrationPlan) preferences() error {
+	cfg := p.configUpdate(false)
+	p.keepOverrides = cfg.keepLoose
+	if cfg.next != nil {
+		file := filepath.Join(p.data, "config.json")
+		if err := p.putBytes(file, cfg.next, "Mods", !cfg.adopt); err != nil {
 			p.keepOverrides = true
-			ui.Warn("Could not stage updated config.json; kept it and its loose overrides: %v.", err)
+			ui.Warn("Could not stage updated config.json. Kept it and its loose overrides: %v.", err)
 			p.skipItem("config.json", file, err)
-			return nil
 		}
 	}
 	return nil

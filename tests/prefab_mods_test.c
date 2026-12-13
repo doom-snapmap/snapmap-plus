@@ -671,7 +671,25 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         _snprintf_s(p3, sizeof p3, _TRUNCATE, "%s\\Old hall.json", lib);
         _snprintf_s(m3, sizeof m3, _TRUNCATE, "%s\\Old hall.meta.json", lib);
         _snprintf_s(side, sizeof side, _TRUNCATE, SIDE, door->build);
-        CHECK(put_file(p3, OBJECT_PREFAB) && put_file(m3, side));
+        CHECK(put_file(p3, OBJECT_PREFAB));
+        {
+            static const char converted[] = "{\"~type\":\"idSnapEntityPrefab\",\"entities\":[],"
+                "\"snapmap-plus\":{\"description\":\"\",\"format\":3,\"mods\":[],\"tags\":[]}}";
+            const char *cases[] = {"", "{}", "null", "[]", "{", "{\"note\":true}", side};
+            size_t i;
+            CHECK(CreateDirectoryA(m3, NULL));
+            CHECK(sh_prefab_mods_rows_of(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, p3, &rows) == 0);
+            CHECK(RemoveDirectoryA(m3));
+            for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+                CHECK(put_file(m3, cases[i]));
+                CHECK(sh_prefab_mods_rows_of(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, p3, &rows) == SH_PREFAB_ROWS_EARLIER);
+                /* A resumed install may have written the block before retiring the sidecar. */
+                CHECK(sh_prefab_mods_rows_of(converted, sizeof converted - 1, p3, &rows) == 0);
+                CHECK(DeleteFileA(m3));
+                CHECK(sh_prefab_mods_rows_of(converted, sizeof converted - 1, p3, &rows) == 0);
+            }
+        }
+        CHECK(put_file(m3, side));
         text = slurp(p3, &len);
         view = sh_prefab_mods_view_of(text, len, 0, p3, &source, NULL);
         CHECK(!view && source == SH_PREFAB_META_EARLIER);

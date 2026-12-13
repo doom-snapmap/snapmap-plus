@@ -75,9 +75,8 @@ func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
 	if !hasHistoricalEvidence(raw, nil, pins) {
 		return nil, fmt.Errorf("no recognized earlier map content")
 	}
-	owners := vanillaOwners{names: map[string]bool{}, ids: map[string]bool{}}
+	owners := vanillaOwners{names: map[string]bool{}, ids: map[string]bool{}, pins: pins}
 	if pins != nil {
-		owners.doom = pins.doom
 		if pins.placements != nil {
 			for name := range pins.placements.byName {
 				owners.names[name] = true
@@ -181,9 +180,7 @@ func stripUnavailableFromMap(doc []byte, unavailableRows []earlierObject, missin
 		ids:          map[string]bool{},
 		protected:    protectedNames,
 		protectedIDs: protectedIDs,
-	}
-	if pins != nil {
-		owners.doom = pins.doom
+		pins:         pins,
 	}
 	for _, r := range unavailableRows {
 		_ = owners.row(r)
