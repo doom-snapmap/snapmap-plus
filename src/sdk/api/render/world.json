@@ -1,0 +1,400 @@
+{
+  "doc": "Light controls, shader parameters, visibility, presentation and objective markers.",
+  "namespaces": [
+    {
+      "name": "render", "global": true, "call": ".", "lua": "Render",
+      "doc": "World drawing, lighting, effects and presentation on the current map."
+    }
+  ],
+  "api": [
+    {
+      "name": "opacity", "form": "method", "on": "entity", "c": "l_opacity",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idEntity.SetOpacity"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:opacity()", "expect": "type(r)=='number' and prop:opacity()==r", "frames": 3 },
+      "doc": "Reads the current model opacity or nil when the model is gone."
+    },
+    {
+      "name": "render_parm", "form": "method", "on": "entity", "c": "l_render_parm",
+      "args": [
+        { "name": "name_or_index", "type": "string|integer", "doc": "Numeric renderParm name or zero-based store index." }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idRenderModel.SetParmVec4"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_render_parm('color',{.75,1,1,1})", "expect": "r and prop:render_parm('color')[1]==.75", "frames": 3 },
+      "doc": "Reads the four components of a numeric model override or nil if none is set."
+    },
+    {
+      "name": "render.environment", "form": "field", "c": "l_environment",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["render.idPlayerViewCallbacks.PushEnvironmentOverride"],
+      "probe": { "fixture": "empty", "lua": "r=render.environment()", "expect": "r==nil and render.environment()==nil", "frames": 3 },
+      "doc": "Returns this mod's active environment name or nil when its emitter is gone."
+    },
+    {
+      "name": "is_on", "form": "method", "on": "light", "c": "l_is_on",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.system.snapmap_light"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:is_on()", "expect": "r~=nil and lt:is_on()~=nil", "frames": 3 },
+      "doc": "Reads whether the light is on or nil for a removed light."
+    },
+    {
+      "name": "set_on", "form": "method", "on": "light", "c": "l_set_on",
+      "args": [
+        { "name": "value", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["EntityBecomeActive", "RenderLightOn", "RenderLightEnable", "RenderLightDisable"],
+      "covers": ["render.system.snapmap_light", "render.snapmap.idSnapMapAction_Light_SetOn.turn_on", "render.snapmap.idSnapMapAction_Light_SetOn.turn_off"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_on(true)", "expect": "r and lt:is_on()==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "on" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Changes whether the light is on and schedules a visual update on the host."
+    },
+    {
+      "name": "intensity", "form": "method", "on": "light", "c": "l_intensity",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.system.snapmap_light"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:intensity()", "expect": "r~=nil and lt:intensity()~=nil", "frames": 3 },
+      "doc": "Reads the non-negative light intensity or nil for a removed light."
+    },
+    {
+      "name": "set_intensity", "form": "method", "on": "light", "c": "l_set_intensity",
+      "args": [
+        { "name": "value", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["EntityBecomeActive", "RenderLightIntensity", "RenderLightPower"],
+      "covers": ["render.system.snapmap_light", "render.snapmap.idSnapMapAction_Light_SetIntensity"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_intensity(2.5)", "expect": "r and lt:intensity()==2.5", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "intensity" }, "field": "value", "op": "eq", "value": 2.5 } },
+      "doc": "Changes the non-negative light intensity and schedules a visual update on the host."
+    },
+    {
+      "name": "color", "form": "method", "on": "light", "c": "l_color",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.system.snapmap_light"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:color()", "expect": "r~=nil and lt:color()~=nil", "frames": 3 },
+      "doc": "Reads the red, green, blue and alpha channels or nil for a removed light."
+    },
+    {
+      "name": "set_color", "form": "method", "on": "light", "c": "l_set_color",
+      "args": [
+        { "name": "value", "type": "color" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["EntityBecomeActive"],
+      "covers": ["render.system.snapmap_light", "render.idLight.color_accessors"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_color({.25,.5,.75,1})", "expect": "r and lt:color()[2]==.5", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "color.y" }, "field": "value", "op": "eq", "value": 0.5 } },
+      "doc": "Changes the red, green, blue and alpha channels and schedules a visual update on the host."
+    },
+    {
+      "name": "radius", "form": "method", "on": "light", "c": "l_radius",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.system.snapmap_light"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:radius()", "expect": "r~=nil and lt:radius()~=nil", "frames": 3 },
+      "doc": "Reads the light radii in world units or nil for a removed light."
+    },
+    {
+      "name": "set_radius", "form": "method", "on": "light", "c": "l_set_radius",
+      "args": [
+        { "name": "value", "type": "number|vec3", "doc": "One radius for every axis or three axis radii." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["EntityBecomeActive"],
+      "covers": ["render.system.snapmap_light", "render.system.dynamic_light"],
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_radius({200,220,240})", "expect": "r and lt:radius().y==220", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "lightRadius.y" }, "field": "value", "op": "eq", "value": 220 } },
+      "doc": "Changes the light radii in world units and schedules a visual update on the host."
+    },
+    {
+      "name": "refresh_visuals", "form": "method", "on": "entity", "c": "l_refresh_visuals",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["EntityBecomeActive"],
+      "covers": ["render.system.field_refresh"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:refresh_visuals()", "expect": "r and prop:exists()", "frames": 3 },
+      "doc": "Requests presentation after a reflected edit with entity:set on fields the class reads at presentation."
+    },
+    {
+      "name": "render.parm", "form": "field", "c": "l_parm",
+      "args": [
+        { "name": "name_or_index", "type": "string|integer", "doc": "Numeric renderParm name or zero-based store index." }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["render.system.global_render_parm"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.parm('color')", "expect": "r and #r==4 and #render.parm('color')==4", "frames": 3 },
+      "doc": "Reads four numbers from the local render store before any view-specific environment blend."
+    },
+    {
+      "name": "render.set_parm", "form": "field", "c": "l_set_parm",
+      "args": [
+        { "name": "name_or_index", "type": "string|integer", "doc": "Numeric renderParm name or zero-based store index." },
+        { "name": "value", "type": "number|table", "doc": "A scalar or array of up to four numbers." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "client", "teardown": "environment",
+      "needs": ["RenderGlobalSet"],
+      "covers": ["render.system.global_render_parm"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.set_parm('color',{.875,.75,.625,1})", "expect": "r and render.parm('color')[1]==.875", "frames": 3 },
+      "doc": "Sets a numeric parameter on this peer until map end, repeating a scalar across RGB and keeping unspecified components."
+    },
+    {
+      "name": "render.cvar", "form": "field", "c": "l_cvar",
+      "args": [
+        { "name": "name", "type": "string" }
+      ],
+      "returns": [
+        { "type": "string|number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["render.system.client_cvar"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.cvar('r_showDebugTools')", "expect": "r~=nil and r==console.get('r_showDebugTools')", "frames": 3 },
+      "doc": "Reads a map-scoped presentation variable on this machine."
+    },
+    {
+      "name": "render.set_cvar", "form": "field", "c": "l_set_cvar",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "value", "type": "string|number|boolean" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "client", "teardown": "cvar",
+      "covers": ["render.system.client_cvar"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.set_cvar('r_showDebugTools',1)", "expect": "r and render.cvar('r_showDebugTools')==1", "frames": 3, "observe": { "read": "cvar_read", "params": { "names": ["r_showDebugTools"] }, "where": { "name": "r_showDebugTools" }, "field": "value", "op": "eq", "value": "1" } },
+      "doc": "Sets a client presentation variable through the console policy and restores it at map end."
+    },
+    {
+      "name": "render.area_at", "form": "field", "c": "l_area_at",
+      "args": [
+        { "name": "position", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idRenderWorldLocal.PointInArea"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.area_at(light:position())", "expect": "r and r>=0", "frames": 3 },
+      "doc": "Returns the local render area containing a point or nil outside the area tree."
+    },
+    {
+      "name": "render.find_portal", "form": "field", "c": "l_find_portal",
+      "args": [
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idRenderWorldLocal.FindPortal"],
+      "probe": { "fixture": "room_entities", "lua": "p=render.find_portal({-100000,-100000,-100000},{100000,100000,100000})", "expect": "p==nil or p>=0 and render.portal_state(p)~=nil", "frames": 3 },
+      "doc": "Finds the first portal whose winding bounds overlap the box or nil if none do."
+    },
+    {
+      "name": "render.portal_state", "form": "field", "c": "l_portal_state",
+      "args": [
+        { "name": "index", "type": "integer", "doc": "A zero-based portal index." }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idRenderWorldLocal.SetPortalState"],
+      "probe": { "fixture": "room_entities", "lua": "p=render.find_portal({-100000,-100000,-100000},{100000,100000,100000}); r=render.portal_state(p or -1)", "expect": "p and r==render.portal_state(p) or p==nil and r==nil", "frames": 3 },
+      "doc": "Reads the three local portal blocking bits or nil for an invalid index."
+    },
+    {
+      "name": "render.portal_data", "form": "field", "c": "l_portal_data",
+      "args": [
+        { "name": "index", "type": "integer", "doc": "A zero-based portal index." },
+        { "name": "side", "type": "integer", "optional": true, "doc": "Opening 0 or 1, default 0." }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["render.typeinfo.portal_data"],
+      "probe": { "fixture": "room_entities", "lua": "p=render.find_portal({-100000,-100000,-100000},{100000,100000,100000}); r=render.portal_data(p or -1)", "expect": "p and r and r.area==r.into_area or not p and not r", "frames": 3 },
+      "doc": "Reads blocking_bits, into_area and area through the three reflected portal records."
+    },
+    {
+      "name": "render.set_portal_state", "form": "field", "c": "l_set_portal_state",
+      "args": [
+        { "name": "index", "type": "integer", "doc": "A zero-based portal index." },
+        { "name": "state", "type": "integer", "doc": "Three blocking bits, 0 to 7. Bit 0 blocks sight." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "shared", "teardown": "environment",
+      "covers": ["render.idRenderWorldLocal.SetPortalState"],
+      "probe": { "fixture": "room_entities", "lua": "p=render.find_portal({-100000,-100000,-100000},{100000,100000,100000}); r=not render.set_portal_state(2147483648,0); if p then bits=render.portal_state(p) ~ 1; r=r and render.set_portal_state(p,bits) end", "expect": "r and (not p or render.portal_state(p)==bits)", "frames": 3 },
+      "doc": "Updates the local portal channels until map end or a door changes them."
+    },
+    {
+      "name": "render.trace_visible", "form": "field", "c": "l_trace_visible",
+      "args": [
+        { "name": "start", "type": "vec3" },
+        { "name": "finish", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "opts": [
+        { "name": "include_miss", "type": "boolean", "doc": "Return the end point at fraction 1 on a miss instead of nil." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["render.idRenderWorldLocal.Trace"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.trace_visible({-248,-1944,160},{-248,-1944,-100},{include_miss=true})", "expect": "r and r.fraction>=0 and r.fraction<=1", "frames": 3 },
+      "doc": "Traces drawn models and returns hit, fraction, position and the surface normal on impact."
+    },
+    {
+      "name": "poi", "form": "method", "on": "entity", "c": "l_poi",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["render.system.poi_marker"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_poi({element=1})", "expect": "r and prop:poi()==1", "frames": 3 },
+      "doc": "Returns the first SnapMap element marking this entity or nil when unmarked."
+    },
+    {
+      "name": "set_poi", "form": "method", "on": "entity", "c": "l_set_poi",
+      "args": [
+        { "name": "marker", "type": "table|boolean", "doc": "Pass {element=0} through {element=4} to move one marker or false to clear your markers here." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["RenderPoiSet"],
+      "covers": ["render.system.poi_marker", "render.snapmap.idSnapMapAction_SetPOI", "render.snapmap.idSnapMapAction_RemovePOI", "render.message.idClientGameMsg_Poi"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_poi({element=1}) and light:set_poi({element=1})", "expect": "r and light:poi()==1 and prop:poi()~=1", "frames": 3 },
+      "doc": "Moves one native SnapMap objective marker to this entity or clears markers placed by this mod."
+    },
+    {
+      "name": "render.clear_pois", "form": "field", "c": "l_clear_pois",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["render.system.poi_marker", "render.snapmap.idSnapMapAction_RemovePOI"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_poi({element=2}) and render.clear_pois()", "expect": "r and prop:poi()==nil", "frames": 3 },
+      "doc": "Removes this mod's live POI markers without clearing other targets."
+    },
+    {
+      "name": "render.draw_box", "form": "field", "c": "l_draw_box",
+      "args": [
+        { "name": "mins", "type": "vec3" },
+        { "name": "maxs", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "RGB or RGBA in 0 to 1, default white." },
+        { "name": "duration", "type": "number", "doc": "Seconds, default zero for this frame." },
+        { "name": "depth_test", "type": "boolean", "doc": "Hide behind solid surfaces by default." },
+        { "name": "origin", "type": "vec3", "doc": "Local bounds origin, default zero." }
+      ],
+      "realm": "client", "teardown": ["hud", "cvar"],
+      "covers": ["render.idRenderDebugLocal.DebugBoxList"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.draw_box({-248,-1944,160},{-230,-1920,180})", "expect": "r", "frames": 3, "observe": { "read": "cvar_read", "params": { "names": ["r_showDebugTools"] }, "where": { "name": "r_showDebugTools" }, "field": "value", "op": "eq", "value": "1" } },
+      "doc": "Queues a world box in the local debug pass and enables that pass for this map."
+    },
+    {
+      "name": "render.draw_polygon", "form": "field", "c": "l_draw_polygon",
+      "args": [
+        { "name": "points", "type": "vec3[]", "doc": "At least three vertices in winding order." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "RGB or RGBA in 0 to 1, default white." },
+        { "name": "duration", "type": "number", "doc": "Seconds, default zero for this frame." },
+        { "name": "depth_test", "type": "boolean", "doc": "Hide behind solid surfaces by default." }
+      ],
+      "realm": "client", "teardown": ["hud", "cvar"],
+      "covers": ["render.idRenderDebugLocal.DebugPolygon"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.draw_polygon({{-248,-1944,160},{-248,-1944,260},{-208,-1944,160}})", "expect": "r", "frames": 3, "observe": { "read": "cvar_read", "params": { "names": ["r_showDebugTools"] }, "where": { "name": "r_showDebugTools" }, "field": "value", "op": "eq", "value": "1" } },
+      "doc": "Queues a filled world polygon in the local debug pass and enables it for this map."
+    },
+    {
+      "name": "render.draw_text", "form": "field", "c": "l_draw_text",
+      "args": [
+        { "name": "text", "type": "string", "doc": "Up to 127 bytes." },
+        { "name": "position", "type": "vec3" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "RGB or RGBA in 0 to 1, default white." },
+        { "name": "duration", "type": "number", "doc": "Seconds, default zero for this frame." },
+        { "name": "depth_test", "type": "boolean", "doc": "Hide behind solid surfaces by default." },
+        { "name": "scale", "type": "number", "doc": "Text scale, default 1." },
+        { "name": "angle", "type": "number", "doc": "Billboard rotation, default 0." },
+        { "name": "center", "type": "boolean", "doc": "Center text, default false." },
+        { "name": "bold", "type": "boolean", "doc": "Use the heavier style, default false." },
+        { "name": "axis", "type": "vec3[]", "doc": "Three basis vectors for oriented text instead of a billboard." }
+      ],
+      "realm": "client", "teardown": ["hud", "cvar"],
+      "covers": ["render.idRenderDebugLocal.DebugText", "render.idRenderDebugLocal.DebugTextOverload", "render.idRenderDebugLocal.DebugTextVariant"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.draw_text('Probe',{-248,-1944,160},{scale=.5})", "expect": "r", "frames": 3, "observe": { "read": "cvar_read", "params": { "names": ["r_showDebugTools"] }, "where": { "name": "r_showDebugTools" }, "field": "value", "op": "eq", "value": "1" } },
+      "doc": "Queues world text in the local debug pass and enables it for this map."
+    }
+  ]
+}

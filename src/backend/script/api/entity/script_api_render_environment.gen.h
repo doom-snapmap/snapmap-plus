@@ -2,9 +2,9 @@
  * The rows of script_api_entity.c, which includes this above its register function. */
 static const sh_script_api_row k_api_render_environment[] = {
     { "recolour", l_recolour, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
-    { "set_environment", l_set_environment, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
-    { "environment_area", l_environment_area, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
-    { "clear_environment", l_clear_environment, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
+    { "set_environment", l_set_environment, SH_SCRIPT_API_FIELD, SH_API_NS_RENDER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
+    { "environment_area", l_environment_area, SH_SCRIPT_API_FIELD, SH_API_NS_RENDER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
+    { "clear_environment", l_clear_environment, SH_SCRIPT_API_FIELD, SH_API_NS_RENDER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
     { "remove", env_area_remove, SH_SCRIPT_API_FIELD, SH_API_NS_ENV_AREA, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENVIRONMENT, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_RENDER_ENVIRONMENT_COUNT (sizeof k_api_render_environment / sizeof k_api_render_environment[0])

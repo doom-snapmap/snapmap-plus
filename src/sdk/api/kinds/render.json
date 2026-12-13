@@ -1,0 +1,22 @@
+{
+  "kinds": [
+    {
+      "name": "light",
+      "parent": "entity",
+      "class": "idLight",
+      "label": "light",
+      "lua": "Light",
+      "var": "lt",
+      "doc": "A map light, including a SnapMap dynamic point or spot light."
+    },
+    {
+      "name": "effect",
+      "parent": "entity",
+      "class": "idEntityFx",
+      "label": "effect",
+      "lua": "Effect",
+      "var": "fx",
+      "doc": "A native effect entity identified by its spawn ID."
+    }
+  ]
+}

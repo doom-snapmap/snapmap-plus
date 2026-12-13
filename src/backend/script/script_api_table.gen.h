@@ -16,6 +16,8 @@ enum sh_api_kind {
     SH_API_KIND_AI,
     SH_API_KIND_PLAYER,
     SH_API_KIND_PROJECTILE,
+    SH_API_KIND_EFFECT,
+    SH_API_KIND_LIGHT,
     SH_API_KIND_TIMELINE,
     SH_API_KIND_PEER,
     SH_API_KIND_VIEW,
@@ -40,6 +42,7 @@ enum sh_api_namespace {
     SH_API_NS_NET_HOOK,
     SH_API_NS_CMD,
     SH_API_NS_ENV_AREA,
+    SH_API_NS_RENDER,
     SH_API_NS_VARS,
     SH_API_NS_NODE,
     SH_API_NS_HUD,
@@ -165,6 +168,7 @@ enum sh_api_part {
     SH_API_PART_RENDER_BIND,
     SH_API_PART_RENDER_COMBAT,
     SH_API_PART_RENDER_ENVIRONMENT,
+    SH_API_PART_RENDER_WORLD,
     SH_API_PART_SNAPMAP_NODE,
     SH_API_PART_SNAPMAP,
     SH_API_PART_UI_HUD,
@@ -346,8 +350,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   412
-#define SH_API_PLACE_COUNT 27
+#define SH_API_ROW_COUNT   441
+#define SH_API_PLACE_COUNT 30
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

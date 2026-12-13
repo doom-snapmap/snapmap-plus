@@ -13,8 +13,8 @@
 #include "../ai/script_api_ai.h"   /* ai:fire parks the demon it fires from */
 
 #define PI               3.14159265358979323846
-#define HITSCAN_RANGE    8192.0
-#define SIGHT_RAISE      40.0f     /* can_see_from aims this far above the other entity's origin */
+#include "render_options.h"
+#include "render_world.h"
 #define REG_EFFECTS      "snapmap-plus.effects"
 
 static sh_script_combat_engine g_ce;
@@ -952,35 +952,76 @@ static int l_damage_hit(lua_State *L)
     return bool1(L, sh_script_api_health(victim, &after, &max) && after < before);
 }
 
-/* hitscan(from, dir, damage, [range], [attacker]) */
+static int l_draw_beam(lua_State *L);
+static int l_project_decal(lua_State *L);
+static const char *render_string(lua_State *L, int opts, const char *key, const char *fallback);
+
+static void hit_visual(lua_State *L, lua_CFunction fn, const char *name, const float a[3], const float b[3])
+{
+    lua_pushcfunction(L, fn);
+    if (fn == l_project_decal) lua_pushstring(L, name);
+    sh_script_api_push_vec(L, a);
+    sh_script_api_push_vec(L, b);
+    if (fn == l_draw_beam) lua_pushstring(L, name);
+    lua_call(L, 3, 0);
+}
+
 static int l_hitscan(lua_State *L)
 {
     const sh_script_engine *e = eng();
-    float from[3], dir[3], to[3];
-    double range = HITSCAN_RANGE;
-    void *decl, *attacker, *hit = NULL;
-    uint32_t ignore = SH_SCRIPT_SPAWN_ID_NONE;
-    sh_script_trace t;
-    int have = sh_script_api_check_point(L, 1, "hitscan", "where the shot starts", from);
-    sh_script_api_check_vec(L, 2, "hitscan", "the direction", dir);
-    if (!normalize(dir)) sh_script_refuse(L, "\"hitscan\" needs a direction that is not zero");
-    decl = check_decl(L, 3, "hitscan", "damage", "the damage");
-    if (sh_script_api_opt_number(L, 4, "hitscan", "the range", &range) && !(range >= 1))
-        sh_script_refuse(L, "\"hitscan\" needs a range of at least 1, got %g", range);
-    attacker = opt_attacker(L, 5, "hitscan");
+    float from[3], dir[3], axes[9];
+    int have = sh_script_api_check_point(L, 2, "hitscan", "where the shot starts", from);
+    sh_script_api_check_vec(L, 3, "hitscan", "the direction", dir);
+    if (!normalize(dir)) return sh_script_refuse(L, "\"hitscan\" needs a direction that is not zero");
+    void *decl = check_decl(L, 4, "hitscan", "damage", "the damage");
+    int opts = render_opts(L, 5);
+    float range = render_float(L, opts, "range", 8192);
+    float spread = render_float(L, opts, "spread", 0);
+    lua_Integer count = 1;
+    if (opts && lua_getfield(L, opts, "count") != LUA_TNIL) count = luaL_checkinteger(L, -1);
+    if (opts) lua_pop(L, 1);
+    if (range < 1) return sh_script_refuse(L, "\"hitscan\" needs a range of at least 1, got %g", range);
+    if (spread < 0 || spread > 180 || count < 1 || count > 4096)
+        return sh_script_refuse(L, "hitscan needs spread from 0 to 180 degrees and count from 1 to 4096");
+    const char *decal = render_string(L, opts, "decal", NULL);
+    const char *tracer = render_string(L, opts, "tracer_decl", NULL);
+    int named = !lua_isnoneornil(L, 1);
+    void *attacker = opt_attacker(L, 1, "hitscan");
     if (!have || !decl || !attacker || !e || !e->trace) return nil1(L);
-    if (!lua_isnoneornil(L, 5) && e->spawn_id) ignore = e->spawn_id(attacker);
-    to[0] = from[0] + dir[0] * (float)range;
-    to[1] = from[1] + dir[1] * (float)range;
-    to[2] = from[2] + dir[2] * (float)range;
-    if (!e->trace(from, to, ignore, &t) || !(t.fraction < 1.0f)) return nil1(L);
-    if (t.hit_spawn_id != SH_SCRIPT_SPAWN_ID_NONE && t.hit_spawn_id != SH_SCRIPT_SPAWN_ID_WORLD && e->resolve)
-        hit = e->resolve(t.hit_spawn_id);
-    if (hit) damage_event(hit, decl, dir, attacker, !lua_isnoneornil(L, 5));
-    lua_createtable(L, 0, 3);
-    sh_script_api_push_vec(L, t.end); lua_setfield(L, -2, "position");
-    sh_script_api_push_vec(L, t.normal); lua_setfield(L, -2, "normal");
-    if (hit) { sh_script_api_push_engine_entity(L, hit); lua_setfield(L, -2, "entity"); }
+    uint32_t ignore = named && e->spawn_id ? e->spawn_id(attacker) : SH_SCRIPT_SPAWN_ID_NONE;
+    dir_axis(dir, axes);
+    /* Equal solid-angle samples in a cone, deterministic on every peer. */
+    if (count > 1) lua_createtable(L, (int)count, 0);
+    for (int i = 0; i < count; ++i) {
+        float ray[3], to[3];
+        double phase = i * PI * (3 - sqrt(5.0));
+        double z = 1 - ((double)i + .5) / count * (1 - cos(spread * PI / 180));
+        double radius = sqrt(fmax(0, 1 - z*z));
+        for (int j = 0; j < 3; ++j) {
+            ray[j] = (float)(dir[j]*z + radius*(cos(phase)*axes[j+3] + sin(phase)*axes[j+6]));
+            to[j] = from[j] + ray[j] * range;
+        }
+        sh_script_trace t;
+        int impact = e->trace(from, to, ignore, &t) && t.fraction < 1;
+        if (tracer) hit_visual(L, l_draw_beam, tracer, from, impact ? t.end : to);
+        if (!impact) {
+            if (count == 1) return nil1(L);
+            lua_pushboolean(L, 0);
+        } else {
+            if (decal && vlen(t.normal) > 1e-6f) hit_visual(L, l_project_decal, decal, t.end, t.normal);
+            void *hit = t.hit_spawn_id != SH_SCRIPT_SPAWN_ID_NONE && t.hit_spawn_id != SH_SCRIPT_SPAWN_ID_WORLD &&
+                        e->resolve ? e->resolve(t.hit_spawn_id) : NULL;
+            lua_createtable(L, 0, 3);
+            sh_script_api_push_vec(L, t.end); lua_setfield(L, -2, "position");
+            sh_script_api_push_vec(L, t.normal); lua_setfield(L, -2, "normal");
+            if (hit) {
+                sh_script_api_push_engine_entity(L, hit); lua_setfield(L, -2, "entity");
+                if (i && named) attacker = opt_attacker(L, 1, "hitscan");
+                if (attacker) damage_event(hit, decl, ray, attacker, named);
+            }
+        }
+        if (count > 1) lua_rawseti(L, -2, i+1);
+    }
     return 1;
 }
 
@@ -1094,13 +1135,14 @@ static int play_sdk_effect(lua_State *L, const char *emitter)
     } else {
         sh_script_api_check_vec(L, 2, "play_effect", "where to show the effect", pos);
         /* a third table is the options when it names one, else the direction */
-        if (lua_istable(L, 3) && lua_getfield(L, 3, "colour") != LUA_TNIL) { lua_pop(L, 1); opt = 3; }
+        if (lua_istable(L, 3) && !lua_rawlen(L, 3) && lua_getfield(L, 3, "x") == LUA_TNIL) { lua_pop(L, 1); opt = 3; }
         else {
-            if (lua_istable(L, 3)) lua_pop(L, 1);
+            if (lua_istable(L, 3) && !lua_rawlen(L, 3)) lua_pop(L, 1);
             have_dir = sh_script_api_opt_vec(L, 3, "play_effect", "the direction the effect faces", dir);
             opt = 4;
         }
     }
+    if (opt > lua_gettop(L)) opt = 0;
     if (!sh_script_api_has_room()) {
         if (!g_effect_skipped_logged) {
             if (sh_script_sdk_runtime_get()->log) sh_script_sdk_runtime_get()->log("Mod scripts: an effect was not played because the game holds nearly all the entities it can; "
@@ -1131,6 +1173,11 @@ static int play_sdk_effect(lua_State *L, const char *emitter)
             }
         }
         if (fx && opt && lua_istable(L, opt)) {
+            if (lua_getfield(L, opt, "owner") != LUA_TNIL) {
+                void *owner = sh_script_api_entity(L, lua_gettop(L), "play_effect", NULL);
+                if (owner && CE(set_effect_owner)) g_ce.set_effect_owner(fx, owner);
+            }
+            lua_pop(L, 1);
             if (lua_getfield(L, opt, "colour") == LUA_TTABLE) {
                 float c[3];
                 int k;
@@ -1287,6 +1334,11 @@ static int l_fx(lua_State *L)
     }
 }
 
+static int l_effect_owned(lua_State *L)
+{
+    return bool1(L, sh_script_api_entity(L, 1, "is_spawned_effect", NULL) && effects_has(L, 1));
+}
+
 /* move_effect(e, pos, [dir]) */
 static int l_fx_move(lua_State *L)
 {
@@ -1431,124 +1483,200 @@ static int l_tag_frame(lua_State *L)
     return 4;
 }
 
-/* The entity must belong to this mod. Its ribbon declaration supplies width and material. */
-static int l_draw_ribbon(lua_State *L)
+static void *render_decl(lua_State *L, const char *type, const char *name)
 {
-    const sh_script_engine *engine = eng();
-    void *emitter = sh_script_api_entity(L, 1, "draw_ribbon", NULL);
-    float points[128][3], rgba[4] = {1, 1, 1, 1};
-    size_t i, n;
-    int now;
-    luaL_checktype(L, 2, LUA_TTABLE);
-    n = lua_rawlen(L, 2);
-    if (n < 2 || n > 128) return sh_script_refuse(L, "draw_ribbon needs between 2 and 128 points");
-    for (i = 0; i < n; i++) {
-        lua_rawgeti(L, 2, (lua_Integer)(i + 1));
-        sh_script_api_check_vec(L, -1, "draw_ribbon", "a point on the ribbon", points[i]);
-        lua_pop(L, 1);
-        if (!isfinite(points[i][0]) || !isfinite(points[i][1]) || !isfinite(points[i][2]))
-            return sh_script_refuse(L, "draw_ribbon needs finite point coordinates");
+    if (!CE(decl)) return NULL;
+    void *d = g_ce.decl(type, name);
+    if (!d && strncmp(name, "mods/", 5)) {
+        char *local = sh_textf("mods/%s/%s", sh_script_salt(L), name);
+        if (local) { d = g_ce.decl(type, local); free(local); }
     }
-    if (!lua_isnoneornil(L, 3)) {
+    return d;
+}
+
+/* Keep option strings rooted while resolving decls, even with a table __index. */
+static const char *render_string(lua_State *L, int opts, const char *key, const char *fallback)
+{
+    if (!opts || lua_getfield(L, opts, key) == LUA_TNIL) return fallback;
+    return sh_script_api_check_text(L, -1, "render", key, SH_SCRIPT_TEXT_ANY);
+}
+
+static void ribbon_edges(sh_ribbon_knot *k, const float p[3], const float side[3])
+{
+    for (int j = 0; j < 3; ++j) {
+        k->left[j] = p[j] - side[j] * k->width * .5f;
+        k->right[j] = p[j] + side[j] * k->width * .5f;
+    }
+}
+
+static int ribbon_call(lua_State *L, int beam, int strip)
+{
+    const char *call = beam ? "draw_beam" : strip ? "draw_ribbon_strip" : "draw_ribbon";
+    const sh_script_engine *e = eng();
+    void *emitter = beam ? NULL : sh_script_api_entity(L, 1, call, NULL);
+    float points[128][3], rgba[4] = {1,1,1,1}, shift[3] = {0};
+    sh_ribbon_knot knots[128] = {0};
+    sh_render_path path = {0};
+    int now, opts = 4, custom = 0;
+    size_t count = 2;
+    const char *name = beam ? "bfg_beam_arc" : NULL;
+    if (!beam) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        count = lua_rawlen(L, 2);
+        if (count < 2 || count > 128) return sh_script_refuse(L, "%s needs between 2 and 128 points", call);
+    }
+    path.v[1] = 1;
+    if (strip) {
         luaL_checktype(L, 3, LUA_TTABLE);
-        for (i = 0; i < 4; i++) {
-            lua_rawgeti(L, 3, (lua_Integer)(i + 1));
-            rgba[i] = (float)luaL_checknumber(L, -1);
-            lua_pop(L, 1);
-            if (!isfinite(rgba[i]) || rgba[i] < 0 || rgba[i] > 1)
-                return sh_script_refuse(L, "draw_ribbon needs four colour channels between zero and one");
-        }
-    }
-    lua_pushboolean(L, emitter && CE(draw_ribbon) && engine && engine->game_time_ms && engine->game_time_ms(&now)
-                    && g_ce.draw_ribbon(emitter, now, points, n, rgba));
-    return 1;
-}
-
-static float strip_number(lua_State *L, int table, int index)
-{
-    lua_rawgeti(L, table, index);
-    float v = (float)luaL_checknumber(L, -1);
-    lua_pop(L, 1);
-    if (!isfinite(v)) luaL_error(L, "draw_ribbon_strip needs finite coordinates");
-    return v;
-}
-
-static int l_draw_ribbon_strip(lua_State *L)
-{
-    const sh_script_engine *engine = eng();
-    void *emitter = sh_script_api_entity(L, 1, "draw_ribbon_strip", NULL);
-    sh_ribbon_knot knots[128];
-    int now;
-    luaL_checktype(L, 2, LUA_TTABLE);
-    size_t count = lua_rawlen(L, 2);
-    if (count < 2 || count > 128) return sh_script_refuse(L, "draw_ribbon_strip needs between 2 and 128 knots");
-    luaL_checktype(L, 3, LUA_TTABLE);
-    float v[2] = {strip_number(L, 3, 1), strip_number(L, 3, 2)};
-    float shift[3] = {0};
+        path.v[0] = render_at(L, 3, 1);
+        path.v[1] = render_at(L, 3, 2);
+    } else if (beam && lua_type(L, 3) == LUA_TSTRING) {
+        name = sh_script_api_check_text(L, 3, call, "ribbon decl", SH_SCRIPT_TEXT_ANY);
+    } else if (!beam && lua_istable(L, 3) && lua_rawlen(L, 3)) {
+        render_color(L, 3, rgba);
+    } else if (!lua_isnoneornil(L, 3)) opts = 3;
+    opts = render_opts(L, opts);
+    render_opt_color(L, opts, rgba);
+    float width = render_float(L, opts, "width", -1);
+    float start = render_float(L, opts, "start_width", width);
+    float end = render_float(L, opts, "end_width", width);
+    if (start < 0) start = end;
+    if (end < 0) end = start;
+    float scale = render_float(L, opts, "uv_scale", 1);
     uint32_t frame = 0;
-    if (!lua_isnoneornil(L, 4)) {
-        luaL_checktype(L, 4, LUA_TTABLE);
-        float cell = strip_number(L, 4, 1), weight = strip_number(L, 4, 2);
-        if (cell < 0 || cell > 255 || cell != floorf(cell) || weight < 0 || weight > 1)
-            return sh_script_refuse(L, "draw_ribbon_strip needs a flipbook cell from 0 to 255 and blend from 0 to 1");
-        frame = sh_ribbon_frame((unsigned)cell, weight);
-    }
-    if (!lua_isnoneornil(L, 5)) {
-        float pivot[3], eye[3];
-        luaL_checktype(L, 5, LUA_TTABLE);
-        lua_getfield(L, 5, "origin");
-        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a particle origin", pivot);
-        lua_pop(L, 1);
-        lua_getfield(L, 5, "distance");
-        float distance=(float)luaL_checknumber(L, -1);
-        lua_pop(L, 1);
-        if (!isfinite(distance) || !isfinite(pivot[0]) || !isfinite(pivot[1]) || !isfinite(pivot[2]))
-            return sh_script_refuse(L, "draw_ribbon_strip needs a finite view offset");
-        if (distance && CE(view_position) && g_ce.view_position(pivot,eye))
-            sh_ribbon_view_shift(pivot,eye,distance,shift);
-    }
-    for (size_t i = 0; i < count; ++i) {
-        knots[i].flipbook = frame;
-        lua_rawgeti(L, 2, (lua_Integer)i + 1);
-        luaL_checktype(L, -1, LUA_TTABLE);
-        int row = lua_gettop(L);
-        lua_rawgeti(L, row, 1);
-        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a left edge", knots[i].left);
-        lua_pop(L, 1);
-        lua_rawgeti(L, row, 2);
-        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a right edge", knots[i].right);
-        lua_pop(L, 1);
-        for (int n = 0; n < 3; ++n) {
-            knots[i].left[n]+=shift[n];
-            knots[i].right[n]+=shift[n];
-            if (!isfinite(knots[i].left[n]) || !isfinite(knots[i].right[n]))
-                return sh_script_refuse(L, "draw_ribbon_strip needs finite coordinates");
+    if (opts) {
+        if (lua_getfield(L, opts, "v_range") != LUA_TNIL) {
+            luaL_checktype(L, -1, LUA_TTABLE);
+            path.v[0] = render_at(L, -1, 1);
+            path.v[1] = render_at(L, -1, 2);
+            path.uv = 1;
         }
-        if (frame) {
-            lua_getfield(L, row, "width");
-            if (lua_isnil(L, -1)) {
-                const float *a=knots[i].left, *b=knots[i].right;
-                knots[i].width=hypotf(hypotf(a[0]-b[0],a[1]-b[1]),a[2]-b[2]);
-            } else {
-                knots[i].width=(float)luaL_checknumber(L, -1);
-            }
+        lua_pop(L, 1);
+        if (lua_getfield(L, opts, "flipbook") != LUA_TNIL) {
+            luaL_checktype(L, -1, LUA_TTABLE);
+            int pair = lua_gettop(L);
+            float cell = lua_rawlen(L, pair) ? render_at(L, pair, 1) : render_float(L, pair, "cell", -1);
+            float blend = lua_rawlen(L, pair) ? render_at(L, pair, 2) : render_float(L, pair, "blend", 0);
+            if (cell < 0 || cell > 255 || cell != floorf(cell) || blend < 0 || blend > 1)
+                return sh_script_refuse(L, "%s needs a cell from 0 to 255 and blend from 0 to 1", call);
+            frame = sh_ribbon_frame((unsigned)cell, blend);
+        }
+        lua_pop(L, 1);
+        if (lua_getfield(L, opts, "view_offset") != LUA_TNIL) {
+            float pivot[3], eye[3];
+            luaL_checktype(L, -1, LUA_TTABLE);
+            float distance = render_float(L, -1, "distance", 0);
+            lua_getfield(L, -1, "origin");
+            sh_script_api_check_vec(L, -1, call, "view origin", pivot);
             lua_pop(L, 1);
-            if (!isfinite(knots[i].width)) return sh_script_refuse(L, "draw_ribbon_strip needs a finite width");
+            if (distance) {
+                if (!CE(view_position) || !g_ce.view_position(pivot, eye)) return bool1(L, 0);
+                sh_ribbon_view_shift(pivot, eye, distance, shift);
+            }
         }
-        knots[i].u = strip_number(L, row, 3);
-        lua_rawgeti(L, row, 4);
-        if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TTABLE);
-        for (int n = 0; n < 4; ++n) {
-            float value = lua_isnil(L, -1) ? 1.f : strip_number(L, lua_gettop(L), n + 1);
-            if (value < 0 || value > 1) return sh_script_refuse(L, "draw_ribbon_strip colour must be between zero and one");
-            knots[i].rgba[n] = value;
-        }
-        lua_pop(L, 2);
+        lua_pop(L, 1);
     }
-    lua_pushboolean(L, emitter && CE(draw_ribbon_strip) && engine && engine->game_time_ms && engine->game_time_ms(&now)
-                    && g_ce.draw_ribbon_strip(emitter, now, knots, count, v));
-    return 1;
+    name = render_string(L, opts, "decl", render_string(L, opts, "ribbon_decl", name));
+    const char *mat = render_string(L, opts, "material", NULL);
+    path.uv |= strip || frame || scale != 1;
+    for (size_t i = 0; i < count; ++i) {
+        sh_ribbon_knot *k = knots + i;
+        float t = (float)i / (float)(count - 1);
+        k->width = start + (end - start) * t;
+        k->u = t;
+        k->flipbook = frame;
+        memcpy(k->rgba, rgba, sizeof rgba);
+        if (beam) lua_pushvalue(L, (int)i + 1);
+        else lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        int row = lua_gettop(L);
+        luaL_checktype(L, row, LUA_TTABLE);
+        if (strip) {
+            float side[3];
+            lua_rawgeti(L, row, 1);
+            sh_script_api_check_vec(L, -1, call, "a left edge", k->left);
+            lua_rawgeti(L, row, 2);
+            sh_script_api_check_vec(L, -1, call, "a right edge", k->right);
+            lua_pop(L, 2);
+            for (int j = 0; j < 3; ++j) {
+                side[j] = k->right[j] - k->left[j];
+                points[i][j] = (k->left[j] + k->right[j]) * .5f;
+            }
+            k->u = render_at(L, row, 3);
+            lua_rawgeti(L, row, 4);
+            if (!lua_isnil(L, -1)) render_color(L, -1, k->rgba);
+            lua_pop(L, 1);
+            float original = vlen(side);
+            k->width = render_float(L, row, "width", k->width < 0 ? original : k->width);
+            if (k->width < 0) return sh_script_refuse(L, "%s needs a non-negative width", call);
+            if (original != k->width && normalize(side)) ribbon_edges(k, points[i], side);
+        } else {
+            int pos = lua_getfield(L, row, "pos") != LUA_TNIL;
+            sh_script_api_check_vec(L, pos ? -1 : row, call, "a point", points[i]);
+            lua_pop(L, 1);
+            if (pos) {
+                k->width = render_float(L, row, "width", k->width);
+                if (lua_getfield(L, row, "u") != LUA_TNIL) { k->u = render_number(L, -1); path.uv = 1; }
+                lua_pop(L, 1);
+            }
+            custom |= k->width >= 0;
+        }
+        render_opt_color(L, row, k->rgba);
+        k->u *= scale;
+        if (!isfinite(k->u)) return sh_script_refuse(L, "%s needs finite texture coordinates", call);
+        for (int j = 0; j < 3; ++j) {
+            points[i][j] += shift[j];
+            k->left[j] += shift[j];
+            k->right[j] += shift[j];
+        }
+        lua_pop(L, 1);
+    }
+    if ((!beam && !emitter) || !e || !e->game_time_ms || !e->game_time_ms(&now)) return bool1(L, 0);
+    if (name && !(path.decl = render_decl(L, "ribbon", name))) return bool1(L, 0);
+    if (mat && !(path.material = render_decl(L, "material", mat))) return bool1(L, 0);
+    if (custom) {
+        /* A native centre-line segment has only one width. Use edge pairs to keep
+         * both endpoint widths and a continuous join at each interior knot. */
+        float eye[3], side[3], prev[3] = {0};
+        if (!CE(view_position) || !g_ce.view_position(points[0], eye)) return bool1(L, 0);
+        for (size_t i = 0; i < count; ++i) {
+            float d[3], v[3];
+            for (int j = 0; j < 3; ++j) {
+                d[j] = points[i+1 < count ? i+1 : i][j] - points[i ? i-1 : i][j];
+                v[j] = eye[j] - points[i][j];
+            }
+            side[0] = d[1]*v[2] - d[2]*v[1];
+            side[1] = d[2]*v[0] - d[0]*v[2];
+            side[2] = d[0]*v[1] - d[1]*v[0];
+            if (!normalize(side)) {
+                float ax[9];
+                if (!normalize(d)) return bool1(L, 0);
+                dir_axis(d, ax);
+                memcpy(side, ax+3, sizeof side);
+            }
+            if (prev[0]*side[0]+prev[1]*side[1]+prev[2]*side[2] < 0)
+                for (int j = 0; j < 3; ++j) side[j] = -side[j];
+            memcpy(prev, side, sizeof prev);
+            if (knots[i].width < 0) knots[i].width = i ? knots[i-1].width : 1;
+            ribbon_edges(&knots[i], points[i], side);
+        }
+    }
+    if (!path.decl && !path.material && !beam && !custom) {
+        if (strip && CE(draw_ribbon_strip)) return bool1(L, g_ce.draw_ribbon_strip(emitter, now, knots, count, path.v));
+        if (!strip && !path.uv && CE(draw_ribbon)) {
+            int uniform = 1;
+            for (size_t i = 0; i < count; ++i) if (memcmp(knots[i].rgba, rgba, sizeof rgba)) uniform = 0;
+            if (uniform) return bool1(L, g_ce.draw_ribbon(emitter, now, points, count, rgba));
+        }
+    }
+    path.strip = strip || custom;
+    path.count = count;
+    path.points = points;
+    path.knots = knots;
+    return bool1(L, CE(draw_beam) && g_ce.draw_beam(emitter, now, &path));
 }
+
+static int l_draw_ribbon(lua_State *L) { return ribbon_call(L, 0, 0); }
+static int l_draw_ribbon_strip(lua_State *L) { return ribbon_call(L, 0, 1); }
 
 /* Install an owned demon's damage bands and named overrides once at spawn. */
 static int l_twitch_response(lua_State *L)
@@ -1659,48 +1787,7 @@ static int l_stop_fx(lua_State *L)
     return bool1(L, ent && cond >= 0 && CE(stop_fx) && g_ce.stop_fx(ent, cond));
 }
 
-/* draw_beam(ribbon_decl, points, [rgba]) -> boolean
- * Zero-entity standalone 3D beam rendered via idRibbon2 using any loaded ribbon decl. */
-static int l_draw_beam(lua_State *L)
-{
-    const sh_script_engine *engine = eng();
-    const char *name = sh_script_api_check_text(L, 1, "draw_beam", "the ribbon decl name", SH_SCRIPT_TEXT_ANY);
-    void *decl = NULL;
-    float points[128][3], rgba[4] = {1, 1, 1, 1};
-    size_t i, n;
-    int now;
-    luaL_checktype(L, 2, LUA_TTABLE);
-    n = lua_rawlen(L, 2);
-    if (n < 2 || n > 128) return sh_script_refuse(L, "draw_beam needs between 2 and 128 points");
-    for (i = 0; i < n; i++) {
-        lua_rawgeti(L, 2, (lua_Integer)(i + 1));
-        sh_script_api_check_vec(L, -1, "draw_beam", "a point on the beam", points[i]);
-        lua_pop(L, 1);
-        if (!isfinite(points[i][0]) || !isfinite(points[i][1]) || !isfinite(points[i][2]))
-            return sh_script_refuse(L, "draw_beam needs finite point coordinates");
-    }
-    if (!lua_isnoneornil(L, 3)) {
-        luaL_checktype(L, 3, LUA_TTABLE);
-        for (i = 0; i < 4; i++) {
-            lua_rawgeti(L, 3, (lua_Integer)(i + 1));
-            rgba[i] = (float)luaL_checknumber(L, -1);
-            lua_pop(L, 1);
-            if (!isfinite(rgba[i]) || rgba[i] < 0 || rgba[i] > 1)
-                return sh_script_refuse(L, "draw_beam needs four colour channels between zero and one");
-        }
-    }
-    if (!CE(decl) || !CE(draw_beam) || !engine || !engine->game_time_ms || !engine->game_time_ms(&now))
-        return bool1(L, 0);
-    decl = g_ce.decl("ribbon", name);
-    if (!decl && strncmp(name, "mods/", 5) != 0) {
-        char *salted = sh_textf("mods/%s/%s", sh_script_salt(L), name);
-        if (salted) {
-            decl = g_ce.decl("ribbon", salted);
-            free(salted);
-        }
-    }
-    return bool1(L, decl && g_ce.draw_beam(decl, now, points, n, rgba));
-}
+static int l_draw_beam(lua_State *L) { return ribbon_call(L, 1, 0); }
 
 /* emp_stun(target, [enable [, options]]) / target:emp_stun([enable [, options]]) -> boolean */
 static int l_emp_stun(lua_State *L)
@@ -1829,7 +1916,7 @@ static void parse_decal_tint(lua_State *L, int tbl, const char *field, float out
     }
 }
 
-/* project_decal(material, pos, normal, [options]) -> handle (integer) | true (cull) | nil */
+/* project_decal(material, pos, normal, [options]) -> success, optional removal token */
 static int l_project_decal(lua_State *L)
 {
     const char *name = sh_script_api_check_text(L, 1, "project_decal", "the decal material name", SH_SCRIPT_TEXT_ANY);
@@ -1974,15 +2061,20 @@ static int l_project_decal(lua_State *L)
         }
         lua_pop(L, 1);
 
-        lua_getfield(L, 4, "flip_h");
-        if (!lua_isnil(L, -1)) p.flip_h = (uint8_t)(lua_toboolean(L, -1) != 0);
-        lua_pop(L, 1);
-
-        lua_getfield(L, 4, "flip_v");
-        if (!lua_isnil(L, -1)) p.flip_v = (uint8_t)(lua_toboolean(L, -1) != 0);
-        lua_pop(L, 1);
+        p.flip_h = (uint8_t)render_flag(L, 4, "flip_h", 0);
+        p.flip_v = (uint8_t)render_flag(L, 4, "flip_v", 0);
     }
 
+    if (lua_istable(L, 4)) {
+        p.normal_blend = render_float(L, 4, "normal_blend", -1);
+        p.threshold_blend = render_float(L, 4, "threshold_blend", 0);
+        p.bake_into_lightmap = (uint8_t)render_flag(L, 4, "bake_into_lightmap", 1);
+        p.stamped = (uint8_t)render_flag(L, 4, "stamped", p.stamped);
+        if (lua_getfield(L, 4, "spec_color") != LUA_TNIL) render_color(L, -1, p.spec_color);
+        lua_pop(L, 1);
+        if (lua_getfield(L, 4, "opacity_parms") != LUA_TNIL) render_color(L, -1, p.opacity_parms);
+        lua_pop(L, 1);
+    }
     if (p.fade_out_ms > p.lifetime_ms) p.fade_out_ms = p.lifetime_ms;
     if (!CE(decl) || !CE(project_decal)) return nil1(L);
     mat = g_ce.decl("material", name);
@@ -1996,9 +2088,16 @@ static int l_project_decal(lua_State *L)
     if (!mat) return nil1(L);
     p.decal_mat = mat;
     if (!g_ce.project_decal(mat, pos, normal, &p, cull, &handle)) return nil1(L);
-    if (cull) return bool1(L, 1);
-    lua_pushinteger(L, (lua_Integer)handle);
-    return 1;
+    lua_pushboolean(L, 1);
+    if (cull || handle < 0) lua_pushnil(L);
+    else {
+        luaL_getsubtable(L, LUA_REGISTRYINDEX, "sh.render.decals");
+        lua_pushboolean(L, 1);
+        lua_rawseti(L, -2, handle);
+        lua_pop(L, 1);
+        lua_pushinteger(L, handle);
+    }
+    return 2;
 }
 
 /* remove_decal(handle) -> boolean */
@@ -2006,7 +2105,12 @@ static int l_remove_decal(lua_State *L)
 {
     lua_Integer h = luaL_checkinteger(L, 1);
     if (h < 0 || h > 0x7FFFFFFF) return bool1(L, 0);
-    return bool1(L, CE(remove_decal) && g_ce.remove_decal((int)h));
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, "sh.render.decals");
+    if (lua_rawgeti(L, -1, h) != LUA_TBOOLEAN || !CE(remove_decal) || !g_ce.remove_decal((int)h)) return bool1(L, 0);
+    lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_rawseti(L, -2, h);
+    return bool1(L, 1);
 }
 
 /* ai:can_see_from(other, tag or joint) */
@@ -2019,11 +2123,37 @@ static int l_can_see_from(lua_State *L)
     void *self = sh_script_api_entity(L, 1, "can_see_from", NULL);
     void *other = sh_script_api_entity(L, 2, "can_see_from", &h);
     const char *joint = sh_script_api_check_text(L, 3, "can_see_from", "the tag or joint to look from", SH_SCRIPT_TEXT_ANY);
-    if (!self || !other || !e || !e->trace || !e->spawn_id) return nil1(L);
-    if (!point_of(self, joint, from, NULL)) return nil1(L);
-    origin_of(other, to);
-    to[2] += SIGHT_RAISE;
-    if (!e->trace(from, to, e->spawn_id(self), &t)) return nil1(L);
+    int opts = render_opts(L, 4);
+    const char *target = render_string(L, opts, "target_tag", NULL);
+    float delta[3] = {0,0,target ? 0.f : 40.f};
+    uint32_t mask = 0x103085u;
+    if (opts) {
+        if (lua_getfield(L, opts, "target_offset") != LUA_TNIL) {
+            if (lua_istable(L, -1)) sh_script_api_check_vec(L, -1, "can_see_from", "the offset", delta);
+            else delta[2] = render_number(L, -1);
+        }
+        lua_pop(L, 1);
+        if (lua_getfield(L, opts, "mask") == LUA_TSTRING) {
+            const char *s = lua_tostring(L, -1);
+            if (!strcmp(s, "demon")) mask |= 0x20010u;
+            else if (!strcmp(s, "all")) mask = UINT32_MAX;
+            else if (strcmp(s, "default")) return sh_script_refuse(L, "mask must be default, demon, all or a contents mask");
+        } else if (!lua_isnil(L, -1)) {
+            lua_Integer m = luaL_checkinteger(L, -1);
+            if (m < 0 || m > UINT32_MAX) return sh_script_refuse(L, "mask needs a 32-bit unsigned integer");
+            mask = (uint32_t)m;
+        }
+        lua_pop(L, 1);
+    }
+    if (!self || !other || !e || !e->trace || !e->spawn_id || !point_of(self, joint, from, NULL)) return nil1(L);
+    if (target ? !point_of(other, target, to, NULL) : !e->origin || !e->origin(other, to)) return nil1(L);
+    for (int i = 0; i < 3; ++i) to[i] += delta[i];
+    uint32_t ignore = e->spawn_id(self);
+    if (mask == 0x103085u) {
+        if (!e->trace(from, to, ignore, &t)) return nil1(L);
+    } else if (mask == (0x103085u | 0x20010u) && e->trace_as_demon) {
+        if (!e->trace_as_demon(from, to, ignore, &t)) return nil1(L);
+    } else if (!CE(trace_mask) || !g_ce.trace_mask(from, to, ignore, mask, &t)) return nil1(L);
     return bool1(L, !(t.fraction < 1.0f) || t.hit_spawn_id == e->spawn_id(other));
 }
 
@@ -2686,53 +2816,60 @@ static int c_is_projectile(void *ent)
     return cls && sh_script_reflect_is_a(cls, "idProjectile");
 }
 
-static int draw_ribbon(void *ent, int time_ms, const float (*points)[3], const sh_ribbon_knot *strip,
-                       size_t count, const float rgba[4], const float v[2])
+static void *g_mask_query;
+static int emit_path(unsigned char *manager, int ms, const sh_render_path *path)
 {
     typedef void (*release_fn)(void *);
     typedef void (*begin_fn)(void *, int, const float *);
     typedef void (*edges_fn)(void *, int, const float *, const float *, const float *, const float *, const float *);
-    typedef void (*build_fn)(void *, int, const float *);
-    static const float identity[9] = {1,0,0, 0,1,0, 0,0,1}, zero[3] = {0,0,0};
-    const char *cls = sh_script_reflect_class_of(ent);
-    uint32_t release = SH_RVA(0x1717c30, 0x1718690);
-    uint32_t begin = SH_RVA(0x1717bd0, 0x1718630);
-    uint32_t add = SH_RVA(0x1717c70, 0x17186d0);
-    uint32_t edges = SH_RVA(0x1816e00, 0x1817bd0);
-    uint32_t build = SH_RVA(0x1717c40, 0x17186a0);
-    unsigned char *manager;
-    size_t i;
-    if (!g_base || !release || !begin || !add || !build || !cls || strcmp(cls, "idRibbonEmitter")) return 0;
-    manager = (unsigned char *)ent + 0x1140;
+    static const float identity[9] = {1,0,0,0,1,0,0,0,1}, zero[3] = {0};
+    uint32_t release = SH_RVA(0x1717c30,0x1718690), begin = SH_RVA(0x1717bd0,0x1718630);
+    uint32_t add = SH_RVA(0x1717c70,0x17186d0), edges = SH_RVA(0x1816e00,0x1817bd0);
+    uint32_t build = SH_RVA(0x1717c40,0x17186a0);
     void *model = read_ptr(manager, 16);
-    if (!read_ptr(manager, 8) || !model || !read_ptr(manager, 24) || (strip && !edges)) return 0;
-    /* The stock laser rebuilds its current centre line this way on both supported renderers. */
-    ((release_fn)(g_base + release))(manager);
-    ((begin_fn)(g_base + begin))(manager, time_ms, strip ? strip[count-1].left : points[0]);
-    void *instance = read_ptr(manager, 0);
-    if (!instance) return 0;
+    if (!release || !begin || !add || !edges || !build || !model || !read_ptr(manager, 8) || !read_ptr(manager, 24))
+        return 0;
     int before = sh_ribbon_beam_count(model);
     if (before < 0 || before >= 64) return 0;
-    if (strip) {
-        /* The draw walks the newest knot first. */
-        for (i = count; i-- > 0;)
-            ((edges_fn)(g_base + edges))(instance, time_ms, strip[i].left, strip[i].right, identity, zero, strip[i].rgba);
-    } else {
-        sh_ribbon_submit_points(manager, instance, time_ms, points, count, identity, zero, rgba,
-                                (sh_ribbon_add_point_fn)(g_base + add));
+    ((release_fn)(g_base + release))(manager);
+    ((begin_fn)(g_base + begin))(manager, ms, path->strip ? path->knots[path->count-1].left : path->points[path->count-1]);
+    void *instance = read_ptr(manager, 0);
+    if (!instance) return 0;
+    /* The native mesh builder walks the newest knot first. */
+    for (size_t i = path->count; i-- > 0;) {
+        const sh_ribbon_knot *k = path->knots + i;
+        if (path->strip) ((edges_fn)(g_base + edges))(instance, ms, k->left, k->right, identity, zero, k->rgba);
+        else sh_ribbon_submit_points(manager, instance, ms, path->points+i, 1, identity, zero, k->rgba,
+                                     (sh_ribbon_add_point_fn)(g_base + add));
     }
-    ((build_fn)(g_base + build))(manager, time_ms, identity);
-    return strip ? sh_ribbon_strip_uv(model, before, strip, count, v) : sh_ribbon_segment_count(model, before) > 0;
+    ((begin_fn)(g_base + build))(manager, ms, identity);
+    if (sh_ribbon_segment_count(model, before) <= 0) return 0;
+    /* Both builders store the material on the new beam, after its inline
+     * segment array. Never change the shared ribbon declaration. */
+    if (path->material) {
+        unsigned char *list = read_ptr(model, 0xe90);
+        *(void **)(list + (size_t)before * 0x3a28 + 0x3a18) = path->material;
+    }
+    return !path->uv || sh_ribbon_strip_uv(model, before, path->knots, path->count, path->v);
 }
 
-static int c_draw_ribbon(void *ent, int ms, const float (*points)[3], size_t count, const float rgba[4])
+static int c_trace_mask(const float *a, const float *b, uint32_t ignore, uint32_t mask, sh_script_trace *t)
 {
-    return draw_ribbon(ent, ms, points, NULL, count, rgba, NULL);
-}
-
-static int c_draw_ribbon_strip(void *ent, int ms, const sh_ribbon_knot *knots, size_t count, const float v[2])
-{
-    return draw_ribbon(ent, ms, NULL, knots, count, NULL, v);
+    typedef void *(*query_fn)(void *, uint64_t *, void *, const float *, const float *, void *, const float *,
+                              uint32_t, uint32_t, unsigned char, const char *, uint32_t);
+    static const float axes[9] = {1,0,0,0,1,0,0,0,1};
+    uint64_t handle = 0, result[16] = {0};
+    unsigned char *gm = sh_entity_gamemgr();
+    if (!gm || !g_mask_query) return 0;
+    __try {
+        ((query_fn)g_mask_query)(gm + 0xe0878, &handle, result, a, b, NULL, axes, mask, ignore, 0,
+                                 "script sight", SH_SCRIPT_SPAWN_ID_NONE);
+    } __except (av_only(GetExceptionCode())) { return 0; }
+    memcpy(&t->fraction, result, 4);
+    memcpy(t->end, (char *)result + 4, 12);
+    memcpy(t->normal, (char *)result + 0x44, 12);
+    memcpy(&t->hit_spawn_id, (char *)result + 0x6c, 4);
+    return 1;
 }
 
 static int c_pain_reaction(void *ai)
@@ -2829,26 +2966,24 @@ static void c_beam_reset(void)
     g_beam_pool_n = 0;
 }
 
-static int c_draw_beam(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4])
+static int c_draw_beam(void *emitter, int time_ms, const sh_render_path *path)
 {
+    void *decl = path->decl;
     typedef void (*init_fn)(void *, void *, void *, void *);
     typedef void (*shutdown_fn)(void *);
-    typedef void (*release_fn)(void *);
-    typedef void (*begin_fn)(void *, int, const float *);
-    typedef void (*build_fn)(void *, int, const float *);
-    static const float identity[9] = {1,0,0, 0,1,0, 0,0,1}, zero[3] = {0,0,0};
     uint32_t init_rva    = SH_RVA(0x1717900u, 0x1718360u);
     uint32_t shut_rva    = SH_RVA(0x17172E0u, 0x1717D40u);
-    uint32_t release_rva = SH_RVA(0x1717C30u, 0x1718690u);
-    uint32_t begin_rva   = SH_RVA(0x1717BD0u, 0x1718630u);
-    uint32_t add_rva     = SH_RVA(0x1717C70u, 0x17186D0u);
-    uint32_t build_rva   = SH_RVA(0x1717C40u, 0x17186A0u);
     void *gm = sh_entity_gamemgr();
     void *render_model = NULL, *model_mgr = NULL;
     sh_beam_slot *slot = NULL;
     int i, ok = 0;
-    if (!g_base || !decl || !gm || !init_rva || !release_rva || !begin_rva || !add_rva || !build_rva)
-        return 0;
+    if (!g_base || !gm || !init_rva || !shut_rva) return 0;
+    if (!decl) {
+        const char *cls = emitter ? sh_script_reflect_class_of(emitter) : NULL;
+        if (!cls || strcmp(cls, "idRibbonEmitter")) return 0;
+        __try { return emit_path((unsigned char *)emitter + 0x1140, time_ms, path); }
+        __except (av_only(GetExceptionCode())) { return 0; }
+    }
     /* If the game manager pointer changed across a map transition, discard stale idRibbon2 handles. */
     if (g_beam_pool_n > 0 && g_beam_pool[0].gm != gm) {
         memset(g_beam_pool, 0, sizeof g_beam_pool);
@@ -2890,17 +3025,8 @@ static int c_draw_beam(void *decl, int time_ms, const float (*points)[3], size_t
             }
         }
         if (!read_ptr(slot->rib, 8) || !read_ptr(slot->rib, 16)) return 0;
-        int before = sh_ribbon_beam_count(render_model);
-        if (before < 0 || before >= 64) return 0;
-        ((release_fn)(g_base + release_rva))(slot->rib);
-        ((begin_fn)(g_base + begin_rva))(slot->rib, time_ms, points[0]);
-        void *instance = read_ptr(slot->rib, 0);
-        if (!instance) return 0;
-        sh_ribbon_submit_points(slot->rib, instance, time_ms, points, count, identity, zero, rgba,
-                                (sh_ribbon_add_point_fn)(g_base + add_rva));
-        ((build_fn)(g_base + build_rva))(slot->rib, time_ms, identity);
         slot->last_ms = time_ms;
-        ok = sh_ribbon_segment_count(render_model, before) > 0;
+        ok = emit_path(slot->rib, time_ms, path);
     } __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
 }
@@ -3270,9 +3396,9 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
 {
     static const sh_script_combat_engine engine = {
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
-        c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight,
-        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset,
-        c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner
+        c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, NULL, c_twitch_weight,
+        NULL, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset,
+        c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner, c_trace_mask
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -3281,6 +3407,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     int i;
     if (!module_base) return 0;
     g_base = module_base;
+    sh_render_install(module_base);
+    if (sh_sig_resolve_id(module_base, SH_SIG_ScriptTraceQuery, &r) == SIG_OK) g_mask_query = (void *)r.addr;
     nt = (const IMAGE_NT_HEADERS64 *)(module_base + ((const IMAGE_DOS_HEADER *)module_base)->e_lfanew);
     sec = IMAGE_FIRST_SECTION(nt);
     g_text_lo = (size_t)-1;

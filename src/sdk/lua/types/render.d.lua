@@ -14,13 +14,10 @@ function Entity:set_opacity(opacity) end
 
 ---Sets a shader parameter on the entity's render model.
 ---Realm: server. Leaves behind: entity.
----@param name string The render parm's name.
----@param x number|table A { x, y, z, w } table, or the first number.
----@param y? number Second number; defaults to x.
----@param z? number Third number; defaults to x.
----@param w? number Fourth number; 1 by default.
+---@param name string Numeric renderParm name.
+---@param value number|table A scalar or array of up to four numbers.
 ---@return boolean # true when applied
-function Entity:set_render_parm(name, x, y, z, w) end
+function Entity:set_render_parm(name, value) end
 
 ---Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights.
 ---Realm: server. Leaves behind: entity.
@@ -28,21 +25,21 @@ function Entity:set_render_parm(name, x, y, z, w) end
 ---@return boolean # true when the mirroring was set or cleared
 function Entity:mirror_parent_looks(enable) end
 
----Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment.
+---Draws a ribbon this frame using the emitter or an explicit ribbon declaration.
 ---Realm: client. Leaves behind: hud.
----@param points Vec3[] 2 to 128 world-space points along the ribbon
----@param color? Color default white; four channels each 0 to 1
+---@param points table 2 to 128 world positions or knots {pos=vec3,width=number,color=color,u=number}.
+---@param color_or_opts? table RGBA color or ribbon options.
+---@param opts? { width?: number, start_width?: number, end_width?: number, color?: Color, decl?: string, ribbon_decl?: string, material?: string, uv_scale?: number, v_range?: table, flipbook?: table, view_offset?: table }
 ---@return boolean drawn
-function Entity:draw_ribbon(points, color) end
+function Entity:draw_ribbon(points, color_or_opts, opts) end
 
----Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl.
+---Draws a strip from pairs of world-space edge points with explicit texture coordinates.
 ---Realm: client. Leaves behind: hud.
 ---@param knots table 2 to 128 knots, each { left_vec3, right_vec3, u, [color] } with u the texture coordinate along the strip
 ---@param v table { v_start, v_end }, the texture coordinate across the strip
----@param flipbook? table { cell, blend }: a flipbook cell 0 to 255 and a blend 0 to 1; a knot may then give width as a named field
----@param view_offset? table { origin = vec3, distance = number }: shifts the strip toward the viewer by distance game units
+---@param opts? { width?: number, start_width?: number, end_width?: number, color?: Color, decl?: string, ribbon_decl?: string, material?: string, uv_scale?: number, v_range?: table, flipbook?: table, view_offset?: table }
 ---@return boolean drawn
-function Entity:draw_ribbon_strip(knots, v, flipbook, view_offset) end
+function Entity:draw_ribbon_strip(knots, v, opts) end
 
 ---Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX.
 ---Realm: server. Leaves behind: none.
@@ -58,16 +55,101 @@ function Entity:stop_fx(condition) end
 
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
 ---Realm: server. Leaves behind: none.
----@param other Entity the entity to look at; the sight line aims about 40 game units above its origin
+---@param other Entity Entity to look at.
 ---@param tag string a model tag or joint of this entity to look from
+---@param opts? { target_offset?: number|Vec3, target_tag?: string, mask?: integer|string }
 ---@return boolean|nil visible # nil when either entity is gone or the tag is not found
-function Entity:can_see_from(other, tag) end
+function Entity:can_see_from(other, tag, opts) end
 
 ---Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds.
 ---Realm: server. Leaves behind: entity.
 ---@param colours table Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time.
 ---@return boolean|nil # true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached
 function Entity:recolour(colours) end
+
+---Reads the current model opacity or nil when the model is gone.
+---Realm: shared. Leaves behind: none.
+---@return number|nil
+function Entity:opacity() end
+
+---Reads the four components of a numeric model override or nil if none is set.
+---Realm: shared. Leaves behind: none.
+---@param name_or_index string|integer Numeric renderParm name or zero-based store index.
+---@return table|nil
+function Entity:render_parm(name_or_index) end
+
+---Requests presentation after a reflected edit with entity:set on fields the class reads at presentation.
+---Realm: server. Leaves behind: entity.
+---@return boolean # True on success.
+function Entity:refresh_visuals() end
+
+---Returns the first SnapMap element marking this entity or nil when unmarked.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function Entity:poi() end
+
+---Moves one native SnapMap objective marker to this entity or clears markers placed by this mod.
+---Realm: server. Leaves behind: entity.
+---@param marker table|boolean Pass {element=0} through {element=4} to move one marker or false to clear your markers here.
+---@return boolean # True on success.
+function Entity:set_poi(marker) end
+
+---A native effect entity identified by its spawn ID.
+---@class Effect : Entity
+local Effect = {}
+
+---Tests whether this mod spawned this effect at a position and still owns it.
+---Realm: server. Leaves behind: none.
+---@return boolean # True on success.
+function Effect:is_spawned_effect() end
+
+---A map light, including a SnapMap dynamic point or spot light.
+---@class Light : Entity
+local Light = {}
+
+---Reads whether the light is on or nil for a removed light.
+---Realm: shared. Leaves behind: none.
+---@return boolean|nil
+function Light:is_on() end
+
+---Changes whether the light is on and schedules a visual update on the host.
+---Realm: server. Leaves behind: entity.
+---@param value boolean
+---@return boolean # True on success.
+function Light:set_on(value) end
+
+---Reads the non-negative light intensity or nil for a removed light.
+---Realm: shared. Leaves behind: none.
+---@return number|nil
+function Light:intensity() end
+
+---Changes the non-negative light intensity and schedules a visual update on the host.
+---Realm: server. Leaves behind: entity.
+---@param value number
+---@return boolean # True on success.
+function Light:set_intensity(value) end
+
+---Reads the red, green, blue and alpha channels or nil for a removed light.
+---Realm: shared. Leaves behind: none.
+---@return table|nil
+function Light:color() end
+
+---Changes the red, green, blue and alpha channels and schedules a visual update on the host.
+---Realm: server. Leaves behind: entity.
+---@param value Color
+---@return boolean # True on success.
+function Light:set_color(value) end
+
+---Reads the light radii in world units or nil for a removed light.
+---Realm: shared. Leaves behind: none.
+---@return Vec3|nil
+function Light:radius() end
+
+---Changes the light radii in world units and schedules a visual update on the host.
+---Realm: server. Leaves behind: entity.
+---@param value number|Vec3 One radius for every axis or three axis radii.
+---@return boolean # True on success.
+function Light:set_radius(value) end
 
 ---A box of the world lit by one of this mod's environments, as environment_area returns it.
 ---@class EnvironmentArea
@@ -78,24 +160,28 @@ local EnvironmentArea = {}
 ---@return boolean
 function EnvironmentArea:remove() end
 
----Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended.
+---World drawing, lighting, effects and presentation on the current map.
+---@class Render
+render = {}
+
+---Traces one ray or a deterministic cone of rays and applies the named damage at each hit.
 ---Realm: server. Leaves behind: none.
+---@param attacker Entity|nil One of this mod's entities or nil for world damage.
 ---@param from Vec3|Entity where the shot starts
 ---@param direction Vec3 need not be unit length, must not be zero
 ---@param damage string name of a damage decl
----@param range? number game units, at least 1; default 8192
----@param attacker? Entity one of the mod's entities; default the world
----@return table|nil hit # nil when nothing is hit; else { position = vec3, normal = vec3, entity = entity (only when an entity was hit) }
-function hitscan(from, direction, damage, range, attacker) end
+---@param opts? { range?: number, spread?: number, count?: integer, decal?: string, tracer_decl?: string }
+---@return table|nil hit # A hit with position, normal and optional entity, nil for a miss, or an array with false for misses when count exceeds one.
+function render.hitscan(attacker, from, direction, damage, opts) end
 
 ---Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity.
 ---Realm: server. Leaves behind: entity.
 ---@param target Entity|string an entity (start one of its own effects) or the name of one of this mod's effect entities (spawn it)
 ---@param where string|Vec3|Entity with an entity target: the FX_ condition name; with an effect name: the position, or an entity to attach the effect to
 ---@param direction_or_joint? Vec3|string|table with an effect name: the direction the effect faces, a joint name when attached to an entity, or the options table
----@param options? table { colour = { red, green, blue }, owner = entity } tints an SDK effect or binds parent-entity ownership on a spawned func/fx entity (for native FX_HURT_TRIGGER attribution)
+---@param opts? { colour?: Color, owner?: Entity }
 ---@return boolean|Entity|nil result # boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name
-function play_effect(target, where, direction_or_joint, options) end
+function render.play_effect(target, where, direction_or_joint, opts) end
 
 ---Moves, and optionally turns, an effect entity that play_effect spawned at a position.
 ---Realm: server. Leaves behind: entity.
@@ -103,49 +189,51 @@ function play_effect(target, where, direction_or_joint, options) end
 ---@param position Vec3
 ---@param direction? Vec3 the direction the effect faces
 ---@return boolean ok
-function move_effect(effect, position, direction) end
+function render.move_effect(effect, position, direction) end
 
 ---Stops an effect condition on an entity, or removes an effect entity spawned at a position.
 ---Realm: server. Leaves behind: entity.
 ---@param target Entity
 ---@param condition? string the FX_ condition it was started with; omit to remove an effect spawned at a position
 ---@return boolean ok
-function stop_effect(target, condition) end
+function render.stop_effect(target, condition) end
 
----Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead.
+---Draws a beam between two world positions this frame using a loaded ribbon declaration.
 ---Realm: client. Leaves behind: hud.
----@param ribbon string name of any loaded ribbon decl (e.g. bfg_beam_arc, arccannon, or a mod ribbon decl)
----@param points Vec3[] 2 to 128 world-space points along the beam
----@param color? Color default white; four channels each 0 to 1
+---@param start Vec3
+---@param finish Vec3
+---@param decl_or_opts? string|table Ribbon name or options table.
+---@param opts? { width?: number, start_width?: number, end_width?: number, color?: Color, decl?: string, ribbon_decl?: string, material?: string, uv_scale?: number, v_range?: table, flipbook?: table, view_offset?: table }
 ---@return boolean drawn
-function draw_beam(ribbon, points, color) end
+function render.draw_beam(start, finish, decl_or_opts, opts) end
 
 ---Makes stopped effects of this mod end at once instead of fading out.
 ---Realm: server. Leaves behind: entity.
 ---@param effect? string name of one of this mod's fx decls; default all of the mod's fx decls
 ---@return boolean ok # true when the rule is in place
-function end_effects_at_once(effect) end
+function render.end_effects_at_once(effect) end
 
 ---Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end.
 ---Realm: client. Leaves behind: entity.
 ---@param material string name of a loaded atlas decal material decl (e.g. textures/effects/decals/impacts/mp_mancubus_overheat)
 ---@param position Vec3 world-space impact point
 ---@param normal Vec3 surface normal vector (need not be unit length, must not be zero)
----@param options? table { size = number|{w,h}, depth = number, angle = deg, opacity = number, lifetime = seconds, fade_out = seconds, fade_in = seconds, emissive_lifetime = seconds, emissive_tint = {r,g,b[,hdr]}, diffuse_tint = {r,g,b[,hdr]}, priority = int, cull = boolean, flip_h = boolean, flip_v = boolean }
----@return integer|boolean|nil handle # decal handle >= 0 (or true when cull=true), or nil if the decal could not be projected
-function project_decal(material, position, normal, options) end
+---@param opts? { size?: number|table, depth?: number, angle?: number, opacity?: number, lifetime?: number, fade_out?: number, fade_in?: number, emissive_lifetime?: number, emissive_tint?: table, diffuse_tint?: table, priority?: integer, normal_blend?: number, threshold_blend?: number, spec_color?: table, opacity_parms?: table, cull?: boolean, flip_h?: boolean, flip_v?: boolean, stamped?: boolean, bake_into_lightmap?: boolean }
+---@return boolean|nil ok # True on submission or nil if the material or projection was unavailable.
+---@return integer|nil handle # Use this token for removal when culling is disabled.
+function render.project_decal(material, position, normal, opts) end
 
 ---Removes a projected world decal by handle.
 ---Realm: client. Leaves behind: none.
 ---@param handle integer decal handle returned by project_decal
 ---@return boolean ok
-function remove_decal(handle) end
+function render.remove_decal(handle) end
 
 ---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
 ---Realm: server. Leaves behind: environment.
 ---@param name string The name of one of this mod's environments (environments/<name>.decl).
 ---@return boolean|nil # true when the environment is set, nil when it could not be (no room for another entity)
-function set_environment(name) end
+function render.set_environment(name) end
 
 ---Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it.
 ---Realm: server. Leaves behind: environment.
@@ -153,9 +241,109 @@ function set_environment(name) end
 ---@param corner_a Vec3 One corner of the box.
 ---@param corner_b Vec3 The opposite corner of the box.
 ---@return EnvironmentArea|nil # The area, or nil when the environment could not be applied.
-function environment_area(name, corner_a, corner_b) end
+function render.environment_area(name, corner_a, corner_b) end
 
 ---Removes the environment set with set_environment, blending the level's own lighting back.
 ---Realm: server. Leaves behind: environment.
 ---@return boolean # always true
-function clear_environment() end
+function render.clear_environment() end
+
+---Returns this mod's active environment name or nil when its emitter is gone.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function render.environment() end
+
+---Reads four numbers from the local render store before any view-specific environment blend.
+---Realm: client. Leaves behind: none.
+---@param name_or_index string|integer Numeric renderParm name or zero-based store index.
+---@return table|nil
+function render.parm(name_or_index) end
+
+---Sets a numeric parameter on this peer until map end, repeating a scalar across RGB and keeping unspecified components.
+---Realm: client. Leaves behind: environment.
+---@param name_or_index string|integer Numeric renderParm name or zero-based store index.
+---@param value number|table A scalar or array of up to four numbers.
+---@return boolean # True on success.
+function render.set_parm(name_or_index, value) end
+
+---Reads a map-scoped presentation variable on this machine.
+---Realm: client. Leaves behind: none.
+---@param name string
+---@return string|number|nil
+function render.cvar(name) end
+
+---Sets a client presentation variable through the console policy and restores it at map end.
+---Realm: client. Leaves behind: cvar.
+---@param name string
+---@param value string|number|boolean
+---@return boolean # True on success.
+function render.set_cvar(name, value) end
+
+---Returns the local render area containing a point or nil outside the area tree.
+---Realm: shared. Leaves behind: none.
+---@param position Vec3
+---@return integer|nil
+function render.area_at(position) end
+
+---Finds the first portal whose winding bounds overlap the box or nil if none do.
+---Realm: shared. Leaves behind: none.
+---@param mins Vec3
+---@param maxs Vec3
+---@return integer|nil
+function render.find_portal(mins, maxs) end
+
+---Reads the three local portal blocking bits or nil for an invalid index.
+---Realm: shared. Leaves behind: none.
+---@param index integer A zero-based portal index.
+---@return integer|nil
+function render.portal_state(index) end
+
+---Reads blocking_bits, into_area and area through the three reflected portal records.
+---Realm: client. Leaves behind: none.
+---@param index integer A zero-based portal index.
+---@param side? integer Opening 0 or 1, default 0.
+---@return table|nil
+function render.portal_data(index, side) end
+
+---Updates the local portal channels until map end or a door changes them.
+---Realm: shared. Leaves behind: environment.
+---@param index integer A zero-based portal index.
+---@param state integer Three blocking bits, 0 to 7. Bit 0 blocks sight.
+---@return boolean # True on success.
+function render.set_portal_state(index, state) end
+
+---Traces drawn models and returns hit, fraction, position and the surface normal on impact.
+---Realm: shared. Leaves behind: none.
+---@param start Vec3
+---@param finish Vec3
+---@param opts? { include_miss?: boolean }
+---@return table|nil
+function render.trace_visible(start, finish, opts) end
+
+---Removes this mod's live POI markers without clearing other targets.
+---Realm: server. Leaves behind: entity.
+---@return boolean # True on success.
+function render.clear_pois() end
+
+---Queues a world box in the local debug pass and enables that pass for this map.
+---Realm: client. Leaves behind: hud, cvar.
+---@param mins Vec3
+---@param maxs Vec3
+---@param opts? { color?: Color, duration?: number, depth_test?: boolean, origin?: Vec3 }
+---@return boolean # True on success.
+function render.draw_box(mins, maxs, opts) end
+
+---Queues a filled world polygon in the local debug pass and enables it for this map.
+---Realm: client. Leaves behind: hud, cvar.
+---@param points Vec3[] At least three vertices in winding order.
+---@param opts? { color?: Color, duration?: number, depth_test?: boolean }
+---@return boolean # True on success.
+function render.draw_polygon(points, opts) end
+
+---Queues world text in the local debug pass and enables it for this map.
+---Realm: client. Leaves behind: hud, cvar.
+---@param text string Up to 127 bytes.
+---@param position Vec3
+---@param opts? { color?: Color, duration?: number, depth_test?: boolean, scale?: number, angle?: number, center?: boolean, bold?: boolean, axis?: Vec3[] }
+---@return boolean # True on success.
+function render.draw_text(text, position, opts) end

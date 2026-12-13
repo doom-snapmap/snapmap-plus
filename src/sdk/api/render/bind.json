@@ -1,6 +1,6 @@
 {
   "source": "api/physics/script_api_physics_bind.c",
-  "doc": "Attaching one entity to another, reading the attachments, and the render look of an entity.",
+  "doc": "Per-model visibility and shader parameters.",
   "api": [
     {
       "name": "set_opacity", "form": "method", "on": "entity", "c": "l_set_opacity",
@@ -12,22 +12,21 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["render.idEntity.SetOpacity"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_opacity(.625)", "expect": "r and math.abs(prop:opacity()-.625)<.001", "frames": 3 },
       "doc": "Sets how see-through the entity is."
     },
     {
       "name": "set_render_parm", "form": "method", "on": "entity", "c": "l_set_render_parm",
       "args": [
-        { "name": "name", "type": "string", "doc": "The render parm's name." },
-        { "name": "x", "type": "number|table", "doc": "A { x, y, z, w } table, or the first number." },
-        { "name": "y", "type": "number", "optional": true, "doc": "Second number; defaults to x." },
-        { "name": "z", "type": "number", "optional": true, "doc": "Third number; defaults to x." },
-        { "name": "w", "type": "number", "optional": true, "doc": "Fourth number; 1 by default." }
+        { "name": "name", "type": "string", "doc": "Numeric renderParm name." },
+        { "name": "value", "type": "number|table", "doc": "A scalar or array of up to four numbers." }
       ],
       "returns": [
         { "type": "boolean", "doc": "true when applied" }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
       "covers": ["render.idRenderModel.SetParmVec4", "entity.event.setRenderParm"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:set_render_parm('color',{.5,.25,1,1})", "expect": "r and prop:render_parm('color')[2]==.25", "frames": 3 },
       "doc": "Sets a shader parameter on the entity's render model."
     },
     {
@@ -39,7 +38,8 @@
         { "type": "boolean", "doc": "true when the mirroring was set or cleared" }
       ],
       "realm": "server", "client_callable": true, "teardown": "entity",
-      "covers": ["anim.idAttachmentCollection.attachments", "entity.idEntity.slot108_SetRenderModelAxis"],
+      "covers": ["render.idRenderModel.SetParmVec4", "anim.idAttachmentCollection.attachments", "entity.idEntity.slot108_SetRenderModelAxis"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:mirror_parent_looks(false)", "expect": "r==true", "frames": 3 },
       "doc": "Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights."
     }
   ]

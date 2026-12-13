@@ -1,26 +1,4 @@
 {
   "lane": "render",
-  "open": [
-    "render.idRenderDebugLocal.DebugBoxList",
-    "render.idRenderDebugLocal.DebugPolygon",
-    "render.idRenderDebugLocal.DebugText",
-    "render.idRenderDebugLocal.DebugTextOverload",
-    "render.idRenderDebugLocal.DebugTextVariant",
-    "render.idRenderWorldLocal.FindPortal",
-    "render.idRenderWorldLocal.PointInArea",
-    "render.idRenderWorldLocal.SetPortalState",
-    "render.idRenderWorldLocal.Trace",
-    "render.message.idClientGameMsg_Poi",
-    "render.snapmap.idSnapMapAction_Light_SetIntensity",
-    "render.snapmap.idSnapMapAction_Light_SetOn.turn_off",
-    "render.snapmap.idSnapMapAction_Light_SetOn.turn_on",
-    "render.snapmap.idSnapMapAction_RemovePOI",
-    "render.snapmap.idSnapMapAction_SetPOI",
-    "render.system.client_cvar",
-    "render.system.field_refresh",
-    "render.system.global_render_parm",
-    "render.system.poi_marker",
-    "render.system.snapmap_light",
-    "render.typeinfo.portal_data"
-  ]
+  "open": []
 }

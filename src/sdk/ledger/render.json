@@ -6774,14 +6774,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "(each member class)",
     "policy": {
      "access": "read",
      "realm": "client"
     },
-    "example": "local p = world.find_portal(mins, maxs)  -- walks doublePortal_t and portalOpening_t\nworld.portal_state(p, 1)  -- writes doublePortal_t.blockingBits"
+    "example": "local i = render.find_portal(mins, maxs)\nlocal data = i and render.portal_data(i)"
    },
    "set": {
     "selector": "core lane partition, lane render, rule evidence: the render world's area-portal records",
