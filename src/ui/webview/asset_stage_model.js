@@ -1355,10 +1355,20 @@
       }), 'Swaps the model\'s materials to one of its skins. Apply and Place write it as the entity\'s skin.'));
     }
     if (m && m.surfaces.length) {
-      var list = h('ul', {cls: 'ab-model-surfaces'});
+      var list = h('ul', {cls: 'ab-model-surfaces'}), mapTexture = false, missing = false;
+      m.surfaces.forEach(function (s) {
+        if (s.hidden) return;
+        var t = S.textures[lower(effMaterial(S, s))];
+        if (t && t.pages) mapTexture = true;
+        if (t && t.state === 'none') missing = true;
+      });
+      if (missing) kids.push(h('p', {cls: 'ab-model-foot-note', text:
+        'Some textures could not be previewed. Check the material names and files before placing this model.'}));
+      if (mapTexture) kids.push(h('p', {cls: 'ab-model-foot-note', text:
+        'This texture covers a whole map. For a separate prop, keep the original map UVs and surface patches or use the prop\'s own material and UVs.'}));
       m.surfaces.slice(0, 24).forEach(function (s) {
         var mat = S.override ? S.override.name : effMaterial(S, s), t = S.textures[lower(mat)];
-        list.appendChild(h('li', {title: mat}, [h('span', {text: s.name}), h('span', {cls: 'ab-model-mat',
+        list.appendChild(h('li', {title: t && t.why ? mat + ' - ' + t.why : mat}, [h('span', {text: s.name}), h('span', {cls: 'ab-model-mat',
           text: (s.hidden ? '(hidden) ' : '') + (mat || 'no material') + (t && t.state === 'none' ? ' - no texture' : '')})]));
       });
       if (m.surfaces.length > 24) list.appendChild(h('li', {cls: 'ab-model-surf-more', text: (m.surfaces.length - 24) + ' more surfaces'}));

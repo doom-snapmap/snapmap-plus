@@ -84,7 +84,12 @@ int    sh_entity_props_bag_set_string(sh_node_prop_bag *bag, const char *key, co
  * Returns a malloc'd string (caller frees), or NULL on malformed structure or OOM. Pure. */
 char  *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *bag);
 
+/* Material to keep for a native Decal Type picker miss, or NULL. */
+void *sh_entity_props_decal_original(void *property_editor, const void *decal_vtable,
+                                    const void *confirmed_widget);
+
 #ifndef SH_ENTITY_PROPS_PURE
+void sh_entity_props_before_tree(void *entity, void *tree);
 int    sh_entity_props_install(const sig_result *results, size_t count, const uint8_t *module_base);
 #endif
 

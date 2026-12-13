@@ -12,6 +12,9 @@
 #include "snapmap_plus_iface.h"
 #include "../common/text.h"
 #include "apply_engine.h"
+#ifndef SH_APPLY_ENGINE_TESTING
+#include "entity_properties.h"
+#endif
 #include "modpublished.h"
 #include "modlobby.h"
 #include "modpublish.h"
@@ -2600,6 +2603,7 @@ static void ae_preserve_unlisted_blocking_vol_material(void *entity)
 static void ae_apply_tree_detour(void *entity, void *tree)
 {
 #ifndef SH_APPLY_ENGINE_TESTING
+    sh_entity_props_before_tree(entity, tree);
     ae_preserve_unlisted_blocking_vol_material(entity);
 #endif
     if (ae_block_is_volume((const uint8_t *)entity)) {

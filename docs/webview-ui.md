@@ -114,6 +114,11 @@ crash submission use a short-lived HTTPS worker in the host and the
 
 ## Asset explorer
 
+The model inspector's Surface & Material section uses the texture reply's
+`pages` metadata to explain map UVs and surface patches. A failed preview
+also shows a short check for the author. Hover the affected material for
+the individual reason, when available.
+
 The Assets tab and the entity's Apply asset dialog each own a workspace.
 Their open folders, filters, keyboard cursor and selected asset are independent.
 The shared splitter saves a width fraction to `assets.tab_split` or

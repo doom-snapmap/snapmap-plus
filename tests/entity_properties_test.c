@@ -245,8 +245,40 @@ static void test_field_overrides_and_value_resolution(void)
     sh_entity_prop_catalog_free(&cat);
 }
 
+/* Layout of both native inspectors on build 13954591. The list can include
+ * new mod rows and the fallback is whatever currently occupies row zero. */
+static void test_decal_properties(void)
+{
+    void *pe[3] = {0}, *inspector[0x618 / 8] = {0}, *widget[0xe0 / 8] = {0};
+    void *picker[4] = {0}, *list[12] = {0}, *material[2] = {0}, *all[] = {inspector};
+    const char *authored = "decals/signs/uac02_01";
+    pe[1] = all;
+    *(int *)&pe[2] = 1;
+    inspector[0] = pe;
+    inspector[1 + 0x568 / 8] = widget;
+    inspector[1 + 0x608 / 8] = material;
+    widget[0xd8 / 8] = picker;
+    picker[2] = list;
+    *(int *)&picker[3] = 2;
+    list[2] = "stock/first";
+    list[8] = "stock/second";
+    material[1] = (void *)authored;
+    CHECK(!sh_entity_props_decal_original(pe, widget, NULL));
+    CHECK(sh_entity_props_decal_original(pe, pe, NULL) == material);
+    CHECK(sh_entity_props_decal_original(pe, pe, list) == material);
+    CHECK(!sh_entity_props_decal_original(pe, pe, widget)); /* confirmed first row */
+    *(int *)&picker[1] = 1;
+    CHECK(!sh_entity_props_decal_original(pe, pe, NULL)); /* a new selection */
+    *(int *)&picker[1] = 0;
+    material[1] = "STOCK/second";
+    CHECK(!sh_entity_props_decal_original(pe, pe, NULL));
+    material[1] = list[2];
+    CHECK(!sh_entity_props_decal_original(pe, pe, NULL));
+}
+
 int main(void)
 {
+    test_decal_properties();
     test_schema_validation();
     test_target_resolution_and_strict_scoping();
     test_decl_patching_and_roundtrip();

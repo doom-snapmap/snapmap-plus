@@ -575,6 +575,16 @@ answer(ptexReq, {
   pages: {grid: 4, level: 1, cols: 1, rows: 1, tile: 128, border: 4, core: 120, cells: [1, 2]}
 });
 assert.equal(ctx.mdl.textures['maps/modules/palettes/mega_blessed/mega.decl'].pages.grid, 4);
+assert.match(insp.textContent, /whole map.*map UVs and surface patches/);
+
+drain();
+wb.show({type: 'model', path: 'models/props/panel.lwo', kind: 4, source: 'snapmap'});
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
+  joints: undefined, weights: undefined, related: [],
+  surfaces: [{name: 'panel', material: 'models/mapobjects/trim', first: 0, count: 3, hidden: false}]}));
+answer(requests('material_tex')[0], null, 'This material is not in the game files.');
+assert.doesNotMatch(insp.textContent, /whole map/);
+assert.match(insp.textContent, /Check the material names/);
 
 /* Collision polygon faces: wire.triangles renders faces and displays Faces in details. */
 drain();

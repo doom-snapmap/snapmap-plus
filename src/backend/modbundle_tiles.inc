@@ -264,6 +264,19 @@ static int mb_tile_build(mb_walk *w, const char *id, const mpj *tile, char **cau
         mb_cause(cause, "%s: invalid native editor template (%s)", id, *parse ? parse : "expected unique edit fields");
         goto done;
     }
+    /* DOOM reads a row's inherited fields when it reaches edit. Appending
+     * inherit afterwards loses the base flags, bounds and property sheets. */
+    if (mpj_get(tile, "base")) {
+        sh_dt_node *root = sh_dt_root(tree), *base = sh_dt_child(root, "inherit");
+        int i;
+        for (i = 1; i < root->nkids; ++i) {
+            if (root->kids[i] != base) continue;
+            memmove(root->kids + 1, root->kids, (size_t)i * sizeof *root->kids);
+            root->kids[0] = base;
+            changed = 1;
+            break;
+        }
+    }
     if (!mb_tile_inspectors(w, tree, edit, id, &changed, cause)) goto done;
     if (!mb_tile_prop_model(w, tree, edit, mb_tile_string(tile, "entity"), id, &changed, cause)) goto done;
     if (native && !changed) { output = native; native = NULL; out_len = size; }

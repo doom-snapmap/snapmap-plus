@@ -923,7 +923,15 @@ creates a one-entity prefab and requests the editor's paste action. It becomes t
 button when Apply is unavailable. Materials offer an aspect-sized blocking volume. Materials
 with a decal atlas also offer a projected decal that aligns to a floor, wall, or ceiling.
 Select an existing stamp and use Apply to replace its material while keeping its size and
-orientation. Models and brush models offer no-collision or solid prop placement, sounds offer three
+orientation. If the Decal list has no matching entry, editing depth, size or another
+property in Object Properties keeps the assigned material. Confirming a choice in
+the Decal list replaces it, including when you choose the first entry.
+
+**Surface & Material** identifies previews that use a whole map's texture. For a
+standalone prop, use its own material with the corresponding UVs. Keep the original
+surface patches and map UVs when using the whole map texture.
+
+Models and brush models offer no-collision or solid prop placement, sounds offer three
 speaker choices, lights offer point or spot, and entity definitions place their resolved class directly with an editor preview of their inherited model or effect; a placed model is selected by its mesh's
 box and a volume by its own size (Selection boxes for placed assets, above). A refused paste can leave the entity staged for Ctrl+V. **Copy & reference**
 is available for every asset, including those used only in mods.

@@ -643,9 +643,9 @@ static int grid_open_validated(const char *name,unsigned char **out,size_t *leng
     char *canonical = NULL, *normalized = ov_engine_path(name);
     int identity = normalized ? sh_grid_asset_canonical(normalized, &canonical) : 0;
     int claimed = identity < 0 ? -1 : 0;
+    if (identity > 0) claimed=sh_grid_asset_open(normalized,grid_read_effective,grid_release_effective,NULL,out,length);
     free(normalized);
     free(canonical);
-    if (!claimed) claimed=sh_grid_asset_open(name,grid_read_effective,grid_release_effective,NULL,out,length);
     if(claimed>0&&grid_aas_name(name)){
         char error[192];
         if(!sh_navmesh_validate_aas(*out,*length,error,sizeof error)){

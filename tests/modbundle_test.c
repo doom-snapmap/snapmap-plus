@@ -2969,6 +2969,37 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     sh_mb_stock_ptrs_free(ptrs, pcount);
     free(why);
 
+    /* A map page material and a VMTR patch use different native request names.
+     * Both must survive the stock world and the author's model-only bundle. */
+    {
+        static const char mega[] = "maps/game/mp/mp_graphite/mp_graphite/mega.decl";
+        static const char patch[] = "models/mapobjects/ca/ca_mp_graphite_big_door/ca_mp_graphite_big_door";
+        static const char source[] = "generated/decls/material/models/mapobjects/ca/"
+                                     "ca_mp_graphite_big_door/ca_mp_graphite_big_door.decl";
+        static const char pages[] = "{\nlandPageFile \"maps/game/mp/mp_graphite/mp_graphite\"\n}";
+        static const char world[] = "maps/game/mp/mp_graphite/mp_graphite/_combo/_world.bmodel";
+        const char *surfaces[] = {mega}, *patches[] = {patch};
+        size_t saved = g_wm_count;
+        local_len = build_inline_bmodel_bytes(local_bmodel, sizeof local_bmodel, 0x1b4c4d42u,
+                                              surfaces, 1, patches, 1, NULL, 0);
+        wm_add_entry(world, local_bmodel, local_len, "gameresources");
+        wm_add_entry(mega, pages, sizeof pages - 1, "gameresources");
+        wm_add_entry(source, mega_decl, sizeof mega_decl - 1, "gameresources");
+        ptrs = NULL; pcount = 0; why = NULL;
+        CHECK(sh_mb_stock_closure(world, &ptrs, &pcount, &why));
+        CHECK(stock_ptrs_have(ptrs, pcount, mega) && stock_ptrs_have(ptrs, pcount, source));
+        sh_mb_stock_ptrs_free(ptrs, pcount); free(why); why = NULL;
+        _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\graphite", tmp);
+        mt_write(folder, "mod.json", "{\"name\":\"Graphite\"}");
+        rp_put(folder, "meshes\\panel.bmodel", local_bmodel, local_len);
+        CHECK(sh_mb_build(folder, "wldslt01", &wm_resolver, &b));
+        f = find_file(&b, "cooked/model/mods/wldslt01/panel.bmodel");
+        CHECK(f && has_need(f, "material", mega) && has_need(f, "material", patch));
+        CHECK(find_file(&b, mega) && find_file(&b, source));
+        sh_mb_free(&b);
+        g_wm_count = saved;
+    }
+
     /* 2) Local deduplication + 0x1a4c4d42 inline surface & patch respelling + f->is_decl == 0 invariant:
      *    32 surfaces repeating 3 distinct material strings (plus 1 patch material) must invoke container
      *    lookup only once per unique material during model scanning, never 32+ times. */

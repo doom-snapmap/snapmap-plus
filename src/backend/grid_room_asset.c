@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define GRID_ASSET_LIMIT (64u*1024u*1024u)
-enum { ASSET_MODULE=1,ASSET_INFO,ASSET_GEOMETRY,ASSET_COPY,ASSET_NAV };
+enum { ASSET_MODULE=1,ASSET_INFO,ASSET_GEOMETRY,ASSET_COPY,ASSET_NAV,ASSET_LWO_CLIP };
 
 static int starts(const char *s,const char *prefix)
 {return !strncmp(s,prefix,strlen(prefix));}
@@ -39,6 +39,27 @@ static const char *dimensions(const char *p,sh_grid_size *size)
 static int request(const char *name,sh_grid_size *size,char source[768],int *type)
 {
     const char *p,*end,*stock;char check[768];
+    /* Binary-name generation wraps the private alias and replaces the source
+     * extension. Undo both before checking ownership, including room kind. */
+    p=name;
+    if(starts(p,"cooked/"))p+=7;
+    else if(starts(p,"generated/"))p+=10;
+    if(p!=name&&(starts(p,"model/smpgrid/")||starts(p,"cm/smpgrid/"))){
+        int clip=starts(p,"cm/");
+        p+=clip?3:6;
+        const char *ext=strrchr(p,'.');
+        if(!safe_path(name)||!ext||strcmp(ext,clip?".bcm":".bmodel")||
+           !(end=dimensions(p+8,size))||*end!='/'||ext<=end+1)return -1;
+        stock=end+1;
+        if(starts(stock,"models/maps/")){
+            snprintf(source,768,"%.*s.lwo",(int)(ext-stock),stock);
+            *type=clip?ASSET_LWO_CLIP:ASSET_GEOMETRY;
+        }else{
+            memcpy(source,stock,strlen(stock)+1);
+            *type=ASSET_GEOMETRY;
+        }
+        return sh_grid_resource_name(size,source,check,sizeof check)?1:-1;
+    }
     if(starts(name,"smpgrid/")){
         if(!safe_path(name)||(end=dimensions(name+8,size))==NULL||*end!='/')return -1;
         stock=end+1;
@@ -179,6 +200,10 @@ int sh_grid_asset_canonical(const char *name, char **path)
     case ASSET_MODULE: n = snprintf(canonical, sizeof(canonical), "%s.decl", module); break;
     case ASSET_INFO:
         n = snprintf(canonical, sizeof(canonical), "generated/decls/snapmoduleinfo/%s.decl", module + 13); break;
+    case ASSET_LWO_CLIP:
+        if (!sh_grid_resource_name(&size, source, standin, sizeof(standin))) return -1;
+        n = snprintf(canonical, sizeof(canonical), "generated/cm/%.*s.bcm", (int)strlen(standin)-4, standin);
+        break;
     case ASSET_GEOMETRY:
         if (!sh_grid_resource_name(&size, source, canonical, sizeof(canonical))) return -1;
         n = (int)strlen(canonical); break;
@@ -205,7 +230,19 @@ int sh_grid_asset_open(const char *name,sh_grid_asset_read_fn read,
     if(sh_grid_asset_standin_name(name,standin,sizeof standin))name=standin;
     claimed=request(name,&size,source,&type);if(claimed<=0)return claimed;
     if(!read||!release)return -1;
-    input=read(context,source,&bytes);
+    if(type==ASSET_LWO_CLIP||(type==ASSET_GEOMETRY&&starts(source,"models/maps/"))){
+        char path[800];
+        int stem=(int)strlen(source)-4;
+        if(type==ASSET_LWO_CLIP)
+            snprintf(path,sizeof path,"generated/cm/%.*s.bcm",stem,source);
+        else
+            snprintf(path,sizeof path,"cooked/model/%.*s.bmodel",stem,source);
+        input=read(context,path,&bytes);
+        if(!input){
+            snprintf(path,sizeof path,type==ASSET_LWO_CLIP?"cooked/cm/%.*s.bcm":"generated/model/%.*s.bmodel",stem,source);
+            input=read(context,path,&bytes);
+        }
+    }else input=read(context,source,&bytes);
     if(!input||!bytes||bytes>GRID_ASSET_LIMIT)goto done;
     if(type==ASSET_MODULE||type==ASSET_INFO){
         clip_source clips={read,release,context};

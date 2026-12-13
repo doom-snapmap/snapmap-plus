@@ -256,12 +256,25 @@ Place admission) into unconditional passes for that clause only; the surface
 classification, snapping, alignment and the overlap and module refusals stay
 native.
 
+Native Decal Apply reads its picker unconditionally. On 13954591 the decal
+inspector wrapper's vtable is at RVA 0x235bc60 on Vulkan and 0x23759b0 on
+OpenGL. `entity_properties.c` checks the saved material against the current
+picker rows and distinguishes a confirmed first choice from an unlisted
+material. For the latter, the matching synchronous `GridApplyEntityTree`
+restores the saved pointer just before native serialization. Preview, cancel
+and other trees keep their normal behavior.
+
 Grid Room resizing is implemented in the existing backend. The native DOOM
 Module Properties panel owns its XYZ control. In Blueprint mode, the normal
 module selection handler adds the native Module Properties prompt and checks
 the engine's X action for the highlighted Grid Room. It selects that placement
 and enters the native panel state while retaining the Blueprint camera. Tutorial
 restrictions, other module types and selection transitions remain guarded.
+The provider resolves cooked and generated model names for private `smpgrid`
+aliases through the same room and resource checks as the logical name.
+The model and collision streams have separate identities. Each is transformed
+from the matching stock payload when available.
+
 The WebView has no resizing control or new interface slot. Dimension-bearing
 module names resolve through private native palettes and the existing resource
 provider. Newly materialized empty catalogs take the native generic source load
@@ -642,6 +655,10 @@ served only to maps that use the mod), and one identical to DOOM's own warns tha
 `path` of a file (the block's `files` and `stock` entries, the bundle's `sh_mb_file.path`, sync and export archive
 entries) is its path in the folder; the request is derived from it and the salt. A closure pointer's path is
 `native/<request>`.
+
+When building an editor tile with a base row, `modbundle_tiles.inc` emits
+`inherit` before `edit`. DOOM needs that order to read the inherited screen
+flag and selection bounds of a monitor, even with a fully served SWF and atlas.
 
 Names (`sh_ma_text`, `sh_ma_engine_name`): in a decl text and in `mod.json`'s author part, a run of name characters
 (`[A-Za-z0-9_./$+@~-]`, starting after a character that is not one) that begins with a folder prefix is the mod's

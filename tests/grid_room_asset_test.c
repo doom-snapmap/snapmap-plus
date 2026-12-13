@@ -25,6 +25,45 @@ static unsigned char *read_source(void *context,const char *name,size_t *length)
     assert(fread(data,1,(size_t)n,f)==(size_t)n);fclose(f);*length=(size_t)n;return data;
 }
 static void release(void *context,void *p){++((reader*)context)->releases;free(p);}
+/* A legal empty BML, under just the installed binary name. */
+static unsigned char *read_model(void *context,const char *name,size_t *length)
+{
+    unsigned char *p;
+    if(strcmp(name,(const char*)context))return NULL;
+    p=(unsigned char*)calloc(16,1);assert(p);memcpy(p,"\x1bLMB",4);*length=16;return p;
+}
+static void free_model(void *context,void *p){(void)context;free(p);}
+static void binary_aliases(void)
+{
+    const char *models[]={
+        "v1/m/15360_15360_10176/models/maps/game/snapmaps/industrial_dlc/ind_big_blank_room_4x/ind_big_blank_room_4x_blueprint_floor_00",
+        "v1/c/6000_5000_4500/models/maps/game/snapmaps/classic/connections/classic_blank_room_blueprint_floor_00",
+        "v1/c/6000_5000_4500/models/maps/game/snapmaps/classic/connections/classic_blank_room_clipping",
+        "v1/c/6000_5000_4500/models/maps/game/snapmaps/classic/connections/classic_blank_room_aas",
+        "v1/c/6000_5000_4500/models/maps/game/snapmaps/classic/connections/classic_blank_room_geo"
+    };
+    unsigned i,j;
+    for(i=0;i<sizeof models/sizeof models[0];++i){
+        char path[768],want[768],source[768],*key=NULL;
+        reader r={0};size_t n;unsigned char *bytes;
+        for(j=0;j<4;++j){
+            int clip=j>=2;
+            const char *prefix=j%2?"generated":"cooked";
+            snprintf(path,sizeof path,"%s/%s/smpgrid/%s.%s",prefix,clip?"cm":"model",models[i],clip?"bcm":"bmodel");
+            snprintf(want,sizeof want,clip?"generated/cm/smpgrid/%s.bcm":"smpgrid/%s.lwo",models[i]);
+            assert(sh_grid_asset_canonical(path,&key)==1&&!strcmp(key,want));free(key);
+            assert(sh_grid_asset_open(path,read_source,release,&r,&bytes,&n)==-1);
+            snprintf(source,sizeof source,clip?"cooked/cm/%s.bcm":"generated/model/%s.bmodel",strstr(models[i],"models/"));
+            assert(!strcmp(r.requested,source)&&!bytes&&!n);
+            if(!clip){
+                snprintf(source,sizeof source,"cooked/model/%s.bmodel",strstr(models[i],"models/"));
+                assert(sh_grid_asset_open(path,read_model,free_model,source,&bytes,&n)==1);
+                assert(n==16&&!memcmp(bytes,"\x1bLMB",4));free(bytes);
+            }
+        }
+    }
+}
+
 static void requests(void)
 {
     const char *names[]={
@@ -76,7 +115,11 @@ static void requests(void)
         unsigned calls=r.calls;assert(sh_grid_asset_open(names[i],read_source,release,&r,&out,&bytes)==-1);
         assert(!out&&!bytes&&r.calls==calls+1);assert(!strcmp(r.requested,sources[i]));
     }
+    binary_aliases();
     {const char *bad[]={"smpgrid/v1/m/1536_1024_512/../../door.bcm",
+        "cooked/model/smpgrid/v1/m/1536_1024_512/models/maps/game/snapmaps/classic/connections/classic_blank_room_geo.bmodel",
+        "generated/cm/smpgrid/v1/m/1536_1024_512/../floor.bcm",
+        "generated/model/smpgrid/v1/c/512_768_384/models/maps/game/snapmaps/classic/connections/classic_blank_room_geo.bcm",
         "smpgrid/v1/m/1536_1024_512/models/snapmaps/door_frames/frame_01.lwo",
         "maps/modules/smpgrid/v1/m/1_1_1.decl","maps/modules/smpgrid/v1/m/1536_1024_512evil.decl",
         "smpgrid/v1/c/512_768_384/maps/modules/other/classic_blank_room_wall_0.bmodel",
@@ -92,17 +135,17 @@ static void requests(void)
             assert(sh_grid_asset_canonical(bad[i], &key) == -1 && !key);
             assert(sh_grid_asset_open(bad[i],read_source,release,&r,&out,&bytes)==-1&&calls==r.calls);}}
     assert(!sh_grid_asset_open("maps/modules/classic/classic_blank_room.decl",read_source,release,&r,&out,&bytes));
-    /* A flight volume's collision is named under maps/ so the engine asks for <name>.bcm, the form claimed above.
-     * A name outside maps/ is asked for under generated/cm/, which is the engine's own cache and is never claimed:
-     * the engine then builds its default 16-unit box and every flyer spawns at the volume's origin. */
+    /* A flight volume is normally under maps/. A binary-derived spelling of
+     * the old alias must still resolve to the same clip, never the default cube. */
     {sh_grid_size size={SH_GRID_MODERN,{1536,1024,512}};char alias[768],request[800];char *key=NULL;
         assert(sh_grid_resource_name(&size,"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2",alias,sizeof alias));
         assert(!strncmp(alias,"maps/",5)&&!strchr(alias,'.'));
         snprintf(request,sizeof request,"%s.bcm",alias);
         assert(!strcmp(request,"maps/modules/smpgrid/v1/m/1536_1024_512/volume_flight_2.bcm"));
         assert(sh_grid_asset_canonical(request,&key)==1);free(key);
-        assert(!sh_grid_asset_open("generated/cm/smpgrid/v1/m/1536_1024_512/maps/modules/ind_dlc/"
-            "ind_totally_blank_room_4x/volume_flight_2.bcm",read_source,release,&r,&out,&bytes));}
+        assert(sh_grid_asset_open("generated/cm/smpgrid/v1/m/1536_1024_512/maps/modules/ind_dlc/"
+            "ind_totally_blank_room_4x/volume_flight_2.bcm",read_source,release,&r,&out,&bytes)==-1);
+        assert(!strcmp(r.requested,"maps/modules/ind_dlc/ind_totally_blank_room_4x/volume_flight_2.bcm"));}
 }
 /* A mod module whose unit is absent opens through a stand-in: every file the loader derives from its name is
  * the grid room's of its recorded size; its decl and catalog are not translated, and nothing else is. */
@@ -157,6 +200,20 @@ static int installed(const char *root,const char *classic,const char *modern)
     const char *sizes[]={classic?classic:"512_768_384",modern?modern:"1536_1024_512"};r.root=root;
     for(k=0;k<2;++k){
         char requests[5][768];
+        const char *floor_model=k ? "industrial_dlc/ind_big_blank_room_4x/ind_big_blank_room_4x_blueprint_floor_00"
+                                  : "classic/connections/classic_blank_room_blueprint_floor_00";
+        unsigned char *model=NULL;size_t model_n=0;
+        for(i=0;i<2;i++){
+            unsigned char *data;size_t bytes;char name[768];
+            snprintf(name,sizeof name,"%s/model/smpgrid/v1/%c/%s/models/maps/game/snapmaps/%s.bmodel",
+                     i?"generated":"cooked",kinds[k],sizes[k],floor_model);
+            if(sh_grid_asset_open(name,read_source,release,&r,&data,&bytes)!=1){
+                printf("REFUSED %s (source %s)\n",name,r.requested);return 1;
+            }
+            if(!i){model=data;model_n=bytes;}
+            else{assert(model_n==bytes&&!memcmp(model,data,bytes));free(data);free(model);}
+            ++passed;
+        }
         snprintf(requests[0],768,"maps/modules/smpgrid/v1/%c/%s.decl",kinds[k],sizes[k]);
         snprintf(requests[1],768,"decltree/snapModuleInfo/smpgrid/v1/%c/%s.decl",kinds[k],sizes[k]);
         snprintf(requests[2],768,"maps/modules/palettes/mega_blessed/smpgrid/v1/%c/%s.bmodel",kinds[k],sizes[k]);
