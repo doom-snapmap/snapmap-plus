@@ -795,6 +795,7 @@ void *sh_script_decl_find(const char *type, const char *name)
 #include "../modserve.h"
 #include "../modbundle.h"
 #include "script_source.h"
+#include "script_hook_sites.h"
 
 /* Resolve a request only in this Play's selected build. An index refresh or
  * an edit under a local build must not supply bytes from another package. */
@@ -2025,7 +2026,12 @@ static void *e_singleton(const sh_script_singleton *s, const char **class_name)
             vt = *(const uintptr_t *)obj;
             if (vt != c->root_vt) {                      /* a root not yet checked: its class, by reflection */
                 const char *cls = sh_script_reflect_class_of(obj);
-                if (!cls || !sh_script_reflect_is_a(cls, s->root_class)) ok = 0;
+                if (!cls) {
+                    if (!sh_rtti_classes() && g_base) sh_rtti_build(g_base, (uintptr_t)g_base);
+                    cls = sh_rtti_class_of(*(const void *const **)obj);
+                }
+                if (!cls || (strcmp(cls, s->root_class) && !sh_script_reflect_is_a(cls, s->root_class) &&
+                             !sh_rtti_is_a(cls, s->root_class))) ok = 0;
                 else c->root_vt = vt;
             }
             for (i = 0; ok && obj && i < c->nsteps; i++)

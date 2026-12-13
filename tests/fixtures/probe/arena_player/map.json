@@ -169,11 +169,7 @@
       },
       "spawnOnStart": true,
       "spawnerEntityPair": {
-       "entityStatic": {
-        "targetType": "idDeclEntityDef",
-        "value": "coop/pickup/combat_shotgun_mp_base",
-        "~type": "|pointer"
-       }
+       "entityStatic": "coop/pickup/combat_shotgun_mp_base"
       }
      }
     },
@@ -218,11 +214,7 @@
       },
       "spawnOnStart": true,
       "spawnerEntityPair": {
-       "entityStatic": {
-        "targetType": "idDeclEntityDef",
-        "value": "coop/pickup/plasma_rifle_mp_base",
-        "~type": "|pointer"
-       }
+       "entityStatic": "coop/pickup/plasma_rifle_mp_base"
       }
      }
     },

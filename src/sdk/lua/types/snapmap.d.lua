@@ -119,9 +119,3 @@ function on.snapmap_action(key, handler, opts) end
 ---@param name string The name given to a Script node in the editor; case does not matter.
 ---@return Node
 function node(name) end
-
----Reads one of this mod's true-or-false map settings.
----Realm: server. Leaves behind: none.
----@param id string The setting's ID.
----@return boolean # the setting's value for this map; false when unknown
-function map_setting(id) end

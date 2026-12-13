@@ -214,8 +214,11 @@ static const char *place_lifecycle(int kind)
 
 static void register_lifecycle(void)
 {
-    for (size_t i = 0; i < sizeof lifecycle / sizeof *lifecycle; i++)
+    for (size_t i = 0; i < sizeof lifecycle / sizeof *lifecycle; i++) {
+        sh_hook_site_use(lifecycle[i].site, lifecycle[i].kind);
         sh_script_set_hook_place(lifecycle[i].kind, place_lifecycle);
+        sh_script_set_hook_idle(lifecycle[i].kind, sh_hook_sites_idle);
+    }
     sh_script_api_add_ticker(initial_players);
 }
 

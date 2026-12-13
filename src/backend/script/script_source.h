@@ -39,6 +39,7 @@ typedef int (*sh_script_data_fn)(const char *salt, const char *hash, const char 
 void sh_script_source_set_data(sh_script_data_fn read_data);
 
 /* The default from the exact build that supplies the open map's scripts. */
+const char *sh_script_source_setting_json(const char *salt, const char *key);
 int sh_script_source_setting_default(const char *salt, const char *key);
 #endif
 

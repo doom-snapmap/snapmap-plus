@@ -412,11 +412,11 @@ local function cancel_slowmo_timer()
     slowmo_timer = nil
 end
 
--- Reads or immediately sets gameplay time scale via native time_scale().
+-- Reads or immediately sets gameplay time scale via native game.time_scale().
 function M.time_scale(scale)
-    if scale == nil then return time_scale() end
+    if scale == nil then return game.time_scale() end
     cancel_slowmo_timer()
-    return time_scale(scale)
+    return game.set_time_scale(scale)
 end
 
 -- Starts native slow-motion at `scale` (0.01..10). When `duration_s` is given
@@ -436,7 +436,7 @@ function M.slow_mo(scale, duration_s, opts)
 
     cancel_slowmo_timer()
 
-    local ok = start_slow_motion(scale, {
+    local ok = game.start_slow_motion(scale, {
         ease_in  = cfg.ease_in or 0,
         duration = dur,
         ease_out = cfg.ease_out or 0,
@@ -449,7 +449,7 @@ function M.slow_mo(scale, duration_s, opts)
         t = after(dur, function()
             if slowmo_timer == t then
                 slowmo_timer = nil
-                stop_slow_motion(false)
+                game.stop_slow_motion(false)
             end
         end)
         slowmo_timer = t
@@ -461,7 +461,7 @@ function M.slow_mo(scale, duration_s, opts)
             if active_token ~= nil then
                 active_token = nil
                 cancel_slowmo_timer()
-                return stop_slow_motion(immediate == true)
+                return game.stop_slow_motion(immediate == true)
             end
             return false
         end,
@@ -471,7 +471,7 @@ end
 -- Immediately restores gameplay time scale to 1.0 and cancels any active slow-motion.
 function M.reset_time()
     cancel_slowmo_timer()
-    return stop_slow_motion(true)
+    return game.stop_slow_motion(true)
 end
 
 -- ---- FX & Environment Convenience ----

@@ -229,7 +229,7 @@
 "script_api_entity_actors.gen.h health_fraction l_health_fraction SH_SCRIPT_API_METHOD SH_API_KIND_ACTOR SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* game rules */
-"script_api_game_rules.gen.h difficulty l_difficulty SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_game_rules.gen.h difficulty l_difficulty SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* net */
 "script_api_net.gen.h realm l_net_realm SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
@@ -335,7 +335,12 @@
 
 /* snapmap */
 "script_api_snapmap.gen.h timeline_elapsed l_tl_elapsed SH_SCRIPT_API_METHOD SH_API_KIND_TIMELINE SH_API_REALM_SERVER SH_API_NO_UPVALUE",
-"script_api_snapmap.gen.h map_setting l_map_setting SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_game_rules.gen.h map_setting l_map_setting SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_game_time.gen.h frame l_frame SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_game_time.gen.h frame_time l_frame_time SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_game_time.gen.h tick_rate l_tick_rate SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_game_time.gen.h real_time l_real_time SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_game_time.gen.h is_paused l_is_paused SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 
 /* snapmap node */
 "script_api_snapmap_node.gen.h node sh_script_node_lua_node SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
@@ -467,9 +472,13 @@
 "script_api_ai_perception.gen.h eye_position l_eye_position SH_SCRIPT_API_METHOD SH_API_KIND_AI SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_ai_perception.gen.h state l_state SH_SCRIPT_API_METHOD SH_API_KIND_AI SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_reflect.gen.h get l_get SH_SCRIPT_API_METHOD SH_API_KIND_AI_MANAGER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_core_reflect.gen.h get l_get SH_SCRIPT_API_METHOD SH_API_KIND_GAME_LOCAL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_reflect.gen.h fields l_fields SH_SCRIPT_API_METHOD SH_API_KIND_AI_MANAGER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_core_reflect.gen.h fields l_fields SH_SCRIPT_API_METHOD SH_API_KIND_GAME_LOCAL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_reflect.gen.h class l_class SH_SCRIPT_API_METHOD SH_API_KIND_AI_MANAGER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_core_reflect.gen.h class l_class SH_SCRIPT_API_METHOD SH_API_KIND_GAME_LOCAL SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_core_runtime.gen.h exists sh_script_handle_exists SH_SCRIPT_API_METHOD SH_API_KIND_AI_MANAGER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_core_runtime.gen.h exists sh_script_handle_exists SH_SCRIPT_API_METHOD SH_API_KIND_GAME_LOCAL SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_weapon.gen.h location l_damage_location SH_SCRIPT_API_METHOD SH_API_KIND_DAMAGE_VIEW SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 /* render hud */
 "script_api_render_hud.gen.h line l_draw3d_line SH_SCRIPT_API_FIELD SH_API_NS_DRAW3D SH_API_REALM_CLIENT SH_API_NO_UPVALUE",

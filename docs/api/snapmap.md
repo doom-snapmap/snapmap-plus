@@ -39,7 +39,6 @@ SnapMap's own logic: intercepting action nodes, controlling Timelines and linkin
 | `tl:timeline_seek(ms)` | `boolean` | server | entity | Moves a Timeline to a point in time so playback continues from there. |
 | `tl:timeline_elapsed()` | `integer` | server | none | Returns how many milliseconds a Timeline has been playing. |
 | `e:signal(event [, activator])` | `boolean\|nil` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
-| `map_setting(id)` | `boolean` | server | none | Reads one of this mod's true-or-false map settings. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

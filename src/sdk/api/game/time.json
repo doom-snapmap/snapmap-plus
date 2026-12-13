@@ -1,0 +1,131 @@
+{
+  "doc": "Simulation clocks, pause and speed.",
+  "api": [
+    {
+      "name": "game.frame", "form": "field", "c": "l_frame",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.GetGameFrame"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.frame()", "expect": "game.frame()>v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the current simulation frame number."
+    },
+    {
+      "name": "game.frame_time", "form": "field", "c": "l_frame_time",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.GetFrameTimeSeconds"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.frame_time()", "expect": "v>=0 and game.frame_time()>=0", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the duration of the game frame in seconds."
+    },
+    {
+      "name": "game.tick_rate", "form": "field", "c": "l_tick_rate",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.GetTickRate"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.tick_rate()", "expect": "v>0 and game.tick_rate()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the frame clock frequency in ticks per second."
+    },
+    {
+      "name": "game.real_time", "form": "field", "c": "l_real_time",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.GetRealTimeSeconds"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.real_time()", "expect": "game.real_time()>v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Returns unscaled real time in seconds from the game clock."
+    },
+    {
+      "name": "game.is_paused", "form": "field", "c": "l_is_paused",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.IsPaused"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.is_paused()", "expect": "type(v)=='boolean' and game.is_paused()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.paused" }, "field": "value", "op": "exists" } },
+      "doc": "Reports whether the game time manager is paused."
+    },
+    {
+      "name": "game.set_paused", "form": "field", "c": "l_set_paused",
+      "args": [
+        { "name": "paused", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "time",
+      "covers": ["game.idGameTimeManagerLocal.SetPaused", "game.idGameTimeManagerLocal.Unpause"],
+      "probe": { "fixture": "arena_player", "lua": "ok=game.set_paused(true); was=game.is_paused(); resumed=game.set_paused(false)", "expect": "ok and was and resumed and not game.is_paused()", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.paused" }, "field": "value", "op": "eq", "value": false } },
+      "doc": "Pauses or resumes solo simulation, releasing a script pause at map end."
+    },
+    {
+      "name": "game.time_scale", "form": "field", "c": "l_time_scale",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameTimeManagerLocal.GetTimeScale"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.time_scale()", "expect": "type(v)=='number' and v>0 and game.time_scale()>0", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the current simulation speed."
+    },
+    {
+      "name": "game.set_time_scale", "form": "field", "c": "l_set_time_scale",
+      "args": [
+        { "name": "scale", "type": "number", "doc": "Simulation speed from 0.01 to 10, where 1 is normal." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "time",
+      "covers": ["game.idGameTimeManagerLocal.SetTimeScale", "anim.idAnimCamera.ae_cameraTimeScale"],
+      "probe": { "fixture": "arena_player", "lua": "ok=game.set_time_scale(0.75)", "expect": "ok and math.abs(game.time_scale()-0.75)<0.001", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.timeInfo[1].scale" }, "field": "value", "op": "eq", "value": 0.75 } },
+      "doc": "Changes simulation speed until reset or map end."
+    },
+    {
+      "name": "game.start_slow_motion", "form": "field", "c": "l_start_slow_motion",
+      "args": [
+        { "name": "scale", "type": "number", "doc": "Simulation speed from 0.01 to 10, where 1 is normal." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "ease_in", "type": "number", "doc": "Seconds to reach the target speed, default 0." },
+        { "name": "duration", "type": "number", "doc": "Seconds at the target speed, default 0 to hold." },
+        { "name": "ease_out", "type": "number", "doc": "Seconds to return to normal, default 0." },
+        { "name": "curve", "type": "string", "doc": "Optional table declaration for the speed curve." }
+      ],
+      "realm": "server", "teardown": "time",
+      "needs": ["ScriptTimeStartSlowMotion"],
+      "covers": ["game.idGameTimeManagerLocal.StartSlowMotion", "anim.idAlignedEntity.ae_startSlowMotion"],
+      "probe": { "fixture": "arena_player", "lua": "ok=game.start_slow_motion(0.5,{ease_in=0,duration=3,ease_out=0.2})", "expect": "ok and math.abs(game.time_scale()-0.5)<0.001", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.inSlowMotion" }, "field": "value", "op": "eq", "value": true } },
+      "doc": "Starts slow motion with optional ramps in seconds."
+    },
+    {
+      "name": "game.stop_slow_motion", "form": "field", "c": "l_stop_slow_motion",
+      "args": [
+        { "name": "immediate", "type": "boolean", "doc": "Skip the exit ramp and restore normal speed.", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "time",
+      "covers": ["game.idGameTimeManagerLocal.ExitSlowMotion", "anim.idAlignedEntity.ae_stopSlowMotion"],
+      "probe": { "fixture": "arena_player", "lua": "assert(game.start_slow_motion(0.5)); ok=game.stop_slow_motion(true)", "expect": "ok and math.abs(game.time_scale()-1)<0.001", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.inSlowMotion" }, "field": "value", "op": "eq", "value": false } },
+      "doc": "Ends slow motion using its exit ramp or immediately restores normal speed."
+    }
+  ]
+}

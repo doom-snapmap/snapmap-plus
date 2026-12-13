@@ -669,7 +669,7 @@ static void test_ground_and_difficulty(void)
         "  print('ground', g.x, g.y, g.z)\n"
         "  print('steep', physics.ground_below({x = 1500, y = 0, z = 100}))\n"
         "  print('under self', physics.ground_below(self).z)\n"
-        "  print('difficulty', difficulty())\n"
+        "  print('difficulty', game.difficulty())\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "ground\t5.0\t6.0\t0.0"));
@@ -681,11 +681,11 @@ static void test_ground_and_difficulty(void)
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "noting\tfalse"));
     g_difficulty = -1;
-    run("api = 1\non.spawn('ai/brute', function(self) print('unread', difficulty()) end)\n");
+    run("api = 1\non.spawn('ai/brute', function(self) print('unread', game.difficulty()) end)\n");
     CHECK(has(log_now(), "unread\tnil"));
     g_difficulty = 2;
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  difficulty(1)\nend)\n",
-            "3", "\"difficulty\" takes no values; call it as difficulty()");
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  game.difficulty(1)\nend)\n",
+            "3", "\"game.difficulty\" takes no values; call it as game.difficulty()");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  physics.ground_below(5)\nend)\n",
             "3", "\"ground_below\" needs the position to look under");
 }

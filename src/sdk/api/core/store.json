@@ -27,7 +27,7 @@
         { "type": "any", "doc": "A fresh copy of the saved value, or default (nil when left out) when the key holds nothing." }
       ],
       "realm": "shared", "teardown": "none",
-      "covers": ["core.store.mod", "core.store.map", "core.store.player"],
+      "covers": ["core.store.mod", "core.store.map", "core.store.player", "game.Snapmap+.Store"],
       "probe": { "fixture": "empty", "lua": "store.mod:set(\"probe_get\", { a = 1, b = \"x\" }); local t = store.mod:get(\"probe_get\"); r = t.a; r2 = t.b; r3 = store.mod:get(\"probe_absent\", 7)", "expect": "r == 1 and r2 == \"x\" and r3 == 7" },
       "doc": "Reads a saved value; a table comes back as a new table each call, so changing it saves nothing until set."
     },

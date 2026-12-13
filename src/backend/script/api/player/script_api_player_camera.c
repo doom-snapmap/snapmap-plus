@@ -336,6 +336,7 @@ typedef void  (*rel_ctrl_fn)(void *player, void *cam);
 typedef void  (*rst_ctrl_fn)(void *player);
 typedef void  (*fade_to_fn)(void *pv, float dur, const float from_rgba[4], const float to_rgba[4], int prio, float hold);
 typedef void  (*fade_lb_fn)(void *pv, float dur, float from_r, float to_r);
+typedef void *(*get_pv_fn)(void *player);
 
 static calc_rv_fn        g_fn_calc_rv;
 static set_fov_fn        g_fn_set_fov;
@@ -348,6 +349,7 @@ static rel_ctrl_fn       g_fn_rel_ctrl;
 static rst_ctrl_fn       g_fn_rst_ctrl;
 static fade_to_fn        g_fn_fade_to;
 static fade_lb_fn        g_fn_fade_lb;
+static get_pv_fn         g_fn_get_pv;
 
 static void *g_tramp_calc_rv;
 static void *g_tramp_present_3p;
@@ -373,6 +375,22 @@ static void resolve_cam_layout(void)
     if (h && sh_rf_find_field(h, "idPlayer", "thirdPersonBody", &f)) g_body_off = f.offset + 8u;
     else g_body_off = 0xD180u; /* verified build 13954591 fallback */
     if (h && sh_rf_find_field(h, "idPlayer", "playerView", &f)) g_pv_off = f.offset;
+    if (!g_pv_off && g_fn_calc_rv) {
+        const uint8_t *p = (const uint8_t *)g_fn_calc_rv;
+        if (p[0x20] == 0x48 && p[0x21] == 0x8B && p[0x22] == 0xD9 && p[0x23] == 0xE8) {
+            int32_t disp;
+            memcpy(&disp, p + 0x24, sizeof disp);
+            g_fn_get_pv = (get_pv_fn)(p + 0x28 + (intptr_t)disp);
+        }
+    }
+}
+
+static void *ce_player_view(void *player)
+{
+    resolve_cam_layout();
+    if (!player) return NULL;
+    if (g_fn_get_pv) return g_fn_get_pv(player);
+    return g_pv_off ? (uint8_t *)player + g_pv_off : NULL;
 }
 
 static void *ce_third_person_body(void *player)
@@ -429,18 +447,26 @@ static int ce_reset_camera(void *player)
 
 static int ce_fade_screen(void *player, float dur, const float from_rgba[4], const float to_rgba[4], float hold, int priority)
 {
-    resolve_cam_layout();
-    if (!player || !g_pv_off || !g_fn_fade_to) return 0;
-    __try { g_fn_fade_to((uint8_t *)player + g_pv_off, dur, from_rgba, to_rgba, priority, hold); return 1; }
-    __except (av_only(GetExceptionCode())) { return 0; }
+    void *pv;
+    if (!player || !g_fn_fade_to) return 0;
+    __try {
+        pv = ce_player_view(player);
+        if (!pv) return 0;
+        g_fn_fade_to(pv, dur, from_rgba, to_rgba, priority, hold);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
 }
 
 static int ce_fade_letterbox(void *player, float dur, float from_r, float to_r)
 {
-    resolve_cam_layout();
-    if (!player || !g_pv_off || !g_fn_fade_lb) return 0;
-    __try { g_fn_fade_lb((uint8_t *)player + g_pv_off, dur, from_r, to_r); return 1; }
-    __except (av_only(GetExceptionCode())) { return 0; }
+    void *pv;
+    if (!player || !g_fn_fade_lb) return 0;
+    __try {
+        pv = ce_player_view(player);
+        if (!pv) return 0;
+        g_fn_fade_lb(pv, dur, from_r, to_r);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
 }
 
 /* ---- angles <-> 3x3 idMat3 (rows: forward, left, up) ---- */

@@ -367,10 +367,15 @@ done:
     sh_json_object_free(&settings);
 }
 
-int sh_script_source_setting_default(const char *salt, const char *key)
+const char *sh_script_source_setting_json(const char *salt, const char *key)
 {
     const src_mod *m = find_src(salt);
-    const char *value = m ? sh_json_object_get(&m->defaults, key) : NULL;
+    return m ? sh_json_object_get(&m->defaults, key) : NULL;
+}
+
+int sh_script_source_setting_default(const char *salt, const char *key)
+{
+    const char *value = sh_script_source_setting_json(salt, key);
     return value && !strcmp(value, "true");
 }
 

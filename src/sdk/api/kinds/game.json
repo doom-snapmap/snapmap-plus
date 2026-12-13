@@ -1,0 +1,42 @@
+{
+  "kinds": [
+    {
+      "name": "game_local",
+      "entity": false,
+      "class": "idGameLocal",
+      "label": "game world",
+      "lua": "GameLocal",
+      "var": "world",
+      "doc": "The active map and its embedded managers.",
+      "realm": "server",
+      "accessor": "world",
+      "singleton": {
+        "global": "game_manager_slot",
+        "deref": true,
+        "root_class": "idGameLocal",
+        "path": ""
+      },
+      "covers": [
+        "game.Snapmap+.GameReflection",
+        "game.idGameLocal.fields",
+        "game.idGameLocal.activeAIList",
+        "game.managers.fields"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "w=assert(game.world()); f=w:fields(); active=w:get('activeAIList.list'); v=w:get('gameTimeManager.framenum')",
+        "expect": "w:exists() and type(active)=='table' and #active<=24 and type(f)=='table' and next(f)~=nil and type(v)=='number' and w:get('gameTimeManager.framenum')>v",
+        "frames": 4,
+        "observe": {
+          "read": "reflect_read",
+          "params": {
+            "target": "singleton:idGameLocal",
+            "path": "gameTimeManager.framenum"
+          },
+          "field": "value",
+          "op": "exists"
+        }
+      }
+    }
+  ]
+}

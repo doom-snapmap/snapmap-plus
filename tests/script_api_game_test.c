@@ -419,7 +419,7 @@ static void require_value(const char *name, const char *value)
 
 static void test_cvars(void)
 {
-    run("api = 1\nprint('map values', map_setting('night'), map_setting('other'), map_setting('unset'))\n");
+    run("api = 1\nprint('map values', game.map_setting('night'), game.map_setting('other'), game.map_setting('unset'))\n");
     CHECK(has(log_now(), "map values\tfalse\ttrue\tfalse"));
     run("api = 1\n"
         "print('read', console.get('g_gravity'), console.get('ai_name'), console.get('g_scale'), math.type(console.get('g_gravity')))\n"

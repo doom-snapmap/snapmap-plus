@@ -313,6 +313,32 @@ static int has_base(const rtti_class *c, uint32_t td)
     return 0;
 }
 
+static uint32_t find_base_td(const char *cls)
+{
+    unsigned i;
+    char name[512];
+    if (!g_rtti.built || !cls || !*cls) return 0;
+    __try {
+        for (i = 0; i < g_rtti.count; i++) {
+            const rtti_class *c = &g_rtti.by_vt[i];
+            uint32_t count, bases, k;
+            if (!in_image(c->chd, 16)) continue;
+            count = rd32(c->chd + CHD_COUNT);
+            bases = rd32(c->chd + CHD_BASES);
+            if (count > 4096 || !in_image(bases, count * 4u)) continue;
+            for (k = 0; k < count; k++) {
+                uint32_t bcd = rd32(bases + k * 4u), td;
+                if (!in_image(bcd, 4)) continue;
+                td = rd32(bcd + BCD_TD);
+                if (demangle(td, name, sizeof name) && !strcmp(name, cls)) return td;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return 0;
+}
+
 unsigned sh_rtti_vtables(const char *cls, int subtree, const void *const **out, unsigned cap)
 {
     return sh_rtti_vtables_except(cls, subtree, NULL, out, cap, NULL);
@@ -324,15 +350,16 @@ unsigned sh_rtti_vtables_except(const char *cls, int subtree, const char *const 
                                 unsigned cap, const char **bad)
 {
     const rtti_class *root = find_class(cls);
+    uint32_t root_td = root ? root->td : (subtree ? find_base_td(cls) : 0);
     uint32_t skip[EXCEPT_MAX];
     unsigned n = 0, i, nskip = 0;
     if (bad) *bad = NULL;
-    if (!root) return 0;
+    if (!root_td) return 0;
     for (; subtree && except && except[nskip]; nskip++) {
         const rtti_class *e = nskip < EXCEPT_MAX ? find_class(except[nskip]) : NULL;
         int below = 0;
-        if (e && e != root) {
-            __try { below = has_base(e, root->td); } __except (EXCEPTION_EXECUTE_HANDLER) { below = 0; }
+        if (e && e->td != root_td) {
+            __try { below = has_base(e, root_td); } __except (EXCEPTION_EXECUTE_HANDLER) { below = 0; }
         }
         if (!below) {
             if (bad) *bad = except[nskip];
@@ -341,6 +368,7 @@ unsigned sh_rtti_vtables_except(const char *cls, int subtree, const char *const 
         skip[nskip] = e->td;
     }
     if (!subtree) {
+        if (!root) return 0;
         if (out && cap) out[0] = (const void *const *)(g_rtti.image + root->vt);
         return 1;
     }
@@ -349,7 +377,7 @@ unsigned sh_rtti_vtables_except(const char *cls, int subtree, const char *const 
             const rtti_class *c = &g_rtti.by_vt[i];
             unsigned k;
             int skipped = 0;
-            if (!has_base(c, root->td)) continue;
+            if (!has_base(c, root_td)) continue;
             for (k = 0; k < nskip && !skipped; k++) skipped = has_base(c, skip[k]);
             if (skipped) continue;
             if (out && n < cap) out[n] = (const void *const *)(g_rtti.image + c->vt);
@@ -370,10 +398,11 @@ const char *sh_rtti_class_of(const void *const *vtable)
 int sh_rtti_is_a(const char *cls, const char *base)
 {
     const rtti_class *c = find_class(cls), *b = find_class(base);
+    uint32_t btd = b ? b->td : find_base_td(base);
     int yes = 0;
-    if (!c || !b) return 0;
+    if (!c || !btd) return 0;
     __try {
-        yes = has_base(c, b->td);
+        yes = has_base(c, btd);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         yes = 0;
     }

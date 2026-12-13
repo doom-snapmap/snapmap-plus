@@ -343,6 +343,38 @@
       "covers": ["entity.idEntity.slot272_Think"],
       "probe": { "fixture": "empty", "lua": "local p=first('player'); if net.is_client() then p:next_think(-1) else r = not pcall(function() p:next_think(-1) end) end", "expect": "r == true" },
       "doc": "Delays the next on.think call of an entity this mod's on.think drives, after which it thinks every frame again and its dt is the game time since its previous think."
+    },
+    {
+      "name": "tick", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "dt", "type": "number", "doc": "Frame duration in game seconds." },
+          { "name": "time", "type": "number", "doc": "Elapsed game seconds." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
+      "covers": ["game.idGameLocal.RunFrame"],
+      "probe": { "fixture": "arena_player", "lua": "count=0; on.tick('g_frame',function(dt,t) if dt>=0 and t>=0 then count=count+1 end end)", "expect": "(function() on.tick('g_frame',nil); return count>=2 end)()", "frames": 6, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Runs after entity updates while the current map is still active."
+    },
+    {
+      "name": "pre_tick", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "dt", "type": "number", "doc": "Frame duration in game seconds." },
+          { "name": "time", "type": "number", "doc": "Elapsed game seconds." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
+      "covers": ["game.idGameLocal.RunFrame"],
+      "probe": { "fixture": "arena_player", "lua": "count=0; on.pre_tick('g_frame',function(dt,t) if dt>=0 and t>=0 then count=count+1 end end)", "expect": "(function() on.pre_tick('g_frame',nil); return count>=2 end)()", "frames": 6, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "doc": "Runs at frame entry before entity updates, when the game may still be publishing its world."
     }
   ]
 }
