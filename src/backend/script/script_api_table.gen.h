@@ -121,6 +121,11 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_PLAYER_STATE,
     SH_SCRIPT_HOOK_BEFORE_SCORE,
     SH_SCRIPT_HOOK_SCORE,
+    SH_SCRIPT_HOOK_PEER_JOIN,
+    SH_SCRIPT_HOOK_PLAYER_JOIN,
+    SH_SCRIPT_HOOK_PEER_LEAVE,
+    SH_SCRIPT_HOOK_CHAT,
+    SH_SCRIPT_HOOK_BEFORE_CHAT,
     SH_SCRIPT_HOOK_PHYSICS_UPDATE,
     SH_SCRIPT_HOOK_COLLIDE,
     SH_SCRIPT_HOOK_CAMERA,
@@ -359,6 +364,11 @@ enum sh_api_site {
     SH_API_SITE_GAME_RUN_FRAME,
     SH_API_SITE_GAME_SCORE,
     SH_API_SITE_GAME_STATE,
+    SH_API_SITE_NET_ADD_USERS,
+    SH_API_SITE_NET_BEFORE_CHAT,
+    SH_API_SITE_NET_CHAT,
+    SH_API_SITE_NET_PLAYER_JOIN,
+    SH_API_SITE_NET_REMOVE_USERS,
     SH_API_SITE_PHYSICS_COLLIDE,
     SH_API_SITE_PHYSICS_PHYSICS_UPDATE,
     SH_API_SITE_PLAYER_ADDED,
@@ -558,7 +568,7 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   749
+#define SH_API_ROW_COUNT   756
 #define SH_API_PLACE_COUNT 53
 
 /* Sorted by form, place and name in byte order. */

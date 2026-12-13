@@ -28,6 +28,9 @@ static const sh_script_api_row k_api_net[] = {
     { "set_net_var", l_set_net_var, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NET, SH_API_NO_UPVALUE, 0 },
     { "net_var", l_net_var, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "net_var", l_on_net_var, SH_SCRIPT_API_FIELD, SH_API_NS_ON, SH_API_REALM_SHARED, SH_API_TEARDOWN_NET, SH_API_NO_UPVALUE, 1 },
+    { "is_admin", l_net_is_admin, SH_SCRIPT_API_FIELD, SH_API_NS_NET, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
+    { "say", l_net_say, SH_SCRIPT_API_FIELD, SH_API_NS_NET, SH_API_REALM_SHARED, SH_API_TEARDOWN_NET, SH_API_NO_UPVALUE, 1 },
+    { "print_chat", l_net_print_chat, SH_SCRIPT_API_FIELD, SH_API_NS_NET, SH_API_REALM_CLIENT, SH_API_TEARDOWN_HUD, SH_API_NO_UPVALUE, 1 },
 };
 #define K_API_NET_COUNT (sizeof k_api_net / sizeof k_api_net[0])
 #define K_API_NET_PART  SH_API_PART_NET

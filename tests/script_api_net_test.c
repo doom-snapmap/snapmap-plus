@@ -239,7 +239,7 @@ static const sh_script_net_engine g_fake_net_eng = {
     f_net_host_peer,
     f_net_peer_unacked,
     f_net_users,
-    f_net_slot_user
+    f_net_slot_user, NULL, NULL, NULL, NULL, NULL
 };
 
 /* Test-only Lua helper to push a fake entity handle by index. */
@@ -562,6 +562,7 @@ static void setup_fake_env(void)
     sh_script_api_register();
     sh_script_net_set_engine(&g_fake_net_eng);
     sh_script_net_register();
+    sh_script_net_peer_register();
     sh_script_api_add_rows(k_test_rows, sizeof k_test_rows / sizeof k_test_rows[0]);
 }
 
@@ -1865,6 +1866,7 @@ static void test_late_join(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
     g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
     g_fake_now_ms = 500000;
+    g_trace_buf[0] = 0;
     g_fake_connected = 0x0007u;
     g_fake_track = 0;
     memset(g_fake_unacked, 0, sizeof g_fake_unacked);
@@ -1873,16 +1875,18 @@ static void test_late_join(void)
     CHECK(run_lua(
         "api = 1\n"
         "local cam = test_ent(2)\n"
+        "on.player_join('ordered', function(p) assert(p == test_ent(1)); test_trace('joined') end)\n"
         "for i = 1, 42 do assert(net.set_var('v' .. i, string.rep('x', 396) .. string.format('%04d', i)) == true) end\n"
         "for i = 1, 22 do assert(cam:set_net_var('e' .. i, string.rep('y', 296) .. string.format('%04d', i)) == true) end\n"
     ));
 
-    /* Peer 1 asks: what fits now goes (straight out up to the reliable queue's limit, then held locally up to half
+    /* Peer 1 joins without sending a request. What fits now goes (straight out up to the reliable queue's limit, then held locally up to half
      * of the local queue), the rest waits for acknowledgements. */
     clear_sends();
     sync_watch((uint16_t)(1u << 1));
     g_fake_track = 1;
-    deliver(1, k_sync_req, sizeof k_sync_req);
+    sh_script_net_player_join(&g_ents[1]);
+    CHECK(!g_trace_buf[0]);
     CHECK(sh_script_net_sync_pending(1) == 1);
     CHECK(g_sync_var_pairs > 0 && g_sync_var_pairs < 42 && g_sync_ent_pairs == 0);
     CHECK(g_fake_unacked[1] <= (int)SH_NET_UNACKED_LIMIT);
@@ -1897,6 +1901,7 @@ static void test_late_join(void)
     CHECK(!sh_script_net_sync_pending(1) && sh_script_net_queued_bytes(1) == 0);
     CHECK(g_sync_var_pairs == 42 && g_sync_ent_pairs == 22 && !g_sync_order_bad);
     CHECK(g_sync_frames == 21 + 8);
+    CHECK(!strcmp(g_trace_buf, "joined|"));
     nfirst = g_nsync_log;
     memcpy(first, g_sync_log, sizeof first);
     for (i = 0; i < nfirst; i++) CHECK(first[i].peer_mask == (1u << 1));
@@ -2019,6 +2024,174 @@ static void test_magazine_frames(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
+static void test_join_all_mods(void)
+{
+    sh_script_mod_desc mods[] = { { "moda1111", "Mod A" }, { "modb2222", "Mod B" } };
+    setup_fake_env();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_local_peer = -1; g_fake_peer_count = 3;
+    g_fake_connected = 7;
+    g_fake_track = 0;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    sh_script_net_reset();
+    g_src_mod_a = "api=1\nassert(net.set_var('score',12))\n";
+    g_src_mod_b = "api=1\nassert(test_ent(2):set_net_var('hp',99))\n";
+    CHECK(sh_script_map_start(mods, 2, &g_src, 1, 0.0) == 2);
+    clear_sends();
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_JOIN));
+    sh_script_net_player_join(&g_ents[1]);
+    CHECK(g_ncustoms == 2);
+    CHECK(g_customs[0].pkt[3] == SH_NET_SUBOP_VAR_SYNC && !memcmp(g_customs[0].pkt + 5, "moda1111", 8));
+    CHECK(g_customs[1].pkt[3] == SH_NET_SUBOP_ENT_SYNC && !memcmp(g_customs[1].pkt + 5, "modb2222", 8));
+    CHECK(g_customs[0].peer_mask == 2 && g_customs[1].peer_mask == 2);
+    /* A new connection reusing the peer index must get its own snapshot
+     * even inside the previous connection's request cooldown. */
+    sh_script_net_left(2);
+    sh_script_net_player_join(&g_ents[1]);
+    CHECK(g_ncustoms == 4);
+    sh_script_map_end();
+    g_src_mod_a = "api=1\nassert(net.set_var('score',12))\n"
+                  "on.player_join('ready',function(p) assert(net.send(1,'start',1)) end)\n";
+    CHECK(sh_script_map_start(mods, 2, &g_src, 1, 0.0) == 2);
+    clear_sends();
+    sh_script_net_player_join(&g_ents[1]);
+    CHECK(g_ncustoms == 3 && g_customs[0].pkt[3] == SH_NET_SUBOP_VAR_SYNC &&
+          g_customs[1].pkt[3] == SH_NET_SUBOP_ENT_SYNC && g_customs[2].pkt[3] == SH_NET_SUBOP_MSG);
+    sh_script_map_end();
+    g_src_mod_a = g_src_mod_b = NULL;
+    g_fake_connected = 0xFFFFu;
+}
+
+static unsigned g_says, g_prints, g_groups;
+static char g_chat_text[SH_NET_CHAT_MAX + 1], g_chat_name[SH_NET_CHAT_MAX + 1];
+
+static int chat_users(sh_net_user *out, int cap)
+{
+    if (cap < 2) return 0;
+    memset(out, 0, 2 * sizeof *out);
+    out[0].key = 0x100000001ull; out[0].peer = -1;
+    out[1].key = 0x100000002ull; out[1].peer = 1;
+    return 2;
+}
+
+static int chat_slot(int slot, uint64_t *key)
+{
+    if (slot < 0 || slot > 1) return 0;
+    *key = slot == 0 ? 0x100000001ull : 0x100000002ull;
+    return 1;
+}
+
+static int chat_admin(void) { return !g_fake_is_host; } /* admin and host can differ */
+static unsigned chat_groups(int team) { return team ? 0x11u : 0xFFu; }
+static int say_line(const char *text, unsigned groups)
+{
+    strcpy_s(g_chat_text, sizeof g_chat_text, text);
+    g_says++;
+    g_groups = groups;
+    sh_script_net_chat(g_fake_is_host ? 0x100000001ull : 0x100000002ull, text, groups);
+    return 1;
+}
+
+static int print_line(const char *text, const char *speaker)
+{
+    g_prints++;
+    strcpy_s(g_chat_name, sizeof g_chat_name, speaker);
+    strcpy_s(g_chat_text, sizeof g_chat_text, text);
+    return 1;
+}
+
+static void test_chat(void)
+{
+    uint8_t data[] = { 0x44, 2, 0, 0, 0, 1, 0x11, 'h', 'i', 0 };
+    uint8_t edited[SH_NET_CHAT_MAX + 7];
+    sh_net_bitmsg bits = {0};
+    sh_script_net_engine engine = g_fake_net_eng;
+    engine.users = chat_users;
+    engine.slot_user = chat_slot;
+    engine.is_admin = chat_admin;
+    engine.say = say_line;
+    engine.print_chat = print_line;
+    engine.chat_groups = chat_groups;
+    bits.read_data = data;
+    bits.cur_size = sizeof data;
+    bits.read_count = 1;
+    setup_fake_env();
+    sh_script_net_set_engine(&engine);
+    g_fake_is_host = 1;
+    g_fake_local_peer = -1;
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_trace_buf[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n"
+        "assert(not net.is_admin() and net.is_host())\n"
+        "assert(not pcall(net.say,'') and not pcall(net.say,string.rep('x',257)))\n"
+        "assert(not pcall(net.say,'x',1) and not pcall(net.say,'a\\0b'))\n"
+        "assert(not pcall(net.print_chat,'x','bad') and not pcall(net.print_chat,'x',{speaker=99}))\n"
+        "on.before_chat('edit',function(p,t,team) assert(not net.say('recursive')); if t=='no' then return false end;"
+        " assert(p and team); return p:index()..t end,{priority=8})\n"
+        "on.before_chat('suffix',function(p,t) return t..'!' end)\n"
+        "on.chat('observe',function(p,t,team) test_trace((p and p:index() or 'gone')..':'..t..':'..tostring(team)) end)\n"
+    ));
+    CHECK(sh_script_net_filter_chat(0x10, 1, &bits, edited) == 0);
+    CHECK(sh_script_net_filter_chat(0x11, 1, NULL, edited) == 0);
+    CHECK(sh_script_net_filter_chat(0x11, 1, &bits, edited) == 11);
+    CHECK(!memcmp(edited, data + 1, 6) && !strcmp((char *)edited + 6, "1hi!"));
+    CHECK(bits.read_count == 1 && bits.read_bit == 0 && data[7] == 'h');
+    CHECK(sh_script_net_filter_chat(0x11, 0, &bits, edited) == -1);
+    data[7] = 'n'; data[8] = 'o';
+    CHECK(sh_script_net_filter_chat(0x11, 1, &bits, edited) == -1);
+    bits.cur_size--;
+    CHECK(sh_script_net_filter_chat(0x11, 1, &bits, edited) == 0);
+    bits.cur_size++;
+    sh_script_net_chat(0x100000002ull, "1hi!", 0x11);
+    sh_script_net_chat(0x100000003ull, "after", 0xff);
+    CHECK(!strcmp(g_trace_buf, "1:1hi!:true|gone:after:false|"));
+    CHECK(mod_running());
+    CHECK(run_lua(
+        "api = 1\n" STEP_LUA
+        "on.before_chat('filter',function(p,t) if t=='no' then return false end; return p:index()..t end)\n"
+        "on.chat('loop',function(p,t) test_trace(t) end)\n"
+        "STEPS={function() assert(not net.say('no')); assert(net.say('yes',true)) end}\n"
+    ));
+    g_trace_buf[0] = 0;
+    step(1);
+    CHECK(mod_running() && g_says == 1 && g_groups == 0x11 && !strcmp(g_trace_buf, "-1yes|"));
+    sh_script_map_end();
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_CHAT) && !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_CHAT));
+    g_fake_is_host = 0;
+    g_fake_local_peer = 1;
+    g_fake_local_player_ent = &g_ents[1];
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(run_lua(
+        "api = 1\n"
+        "assert(net.is_admin() and net.is_client())\n"
+        "assert(net.say('client') and net.print_chat('local',{speaker='Test'}))\n"
+    ));
+    CHECK(g_says == 2 && g_groups == 0xFF && g_prints == 1);
+    CHECK(!strcmp(g_chat_text, "local") && !strcmp(g_chat_name, "Test"));
+    CHECK(sh_script_net_filter_chat(0x11, 1, &bits, edited) == 0);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1;
+    g_fake_is_mp = 0;
+    g_fake_peer_count = 1;
+    g_fake_local_peer = -1;
+    g_fake_local_player_ent = &g_ents[0];
+    engine.users = NULL;
+    engine.slot_user = NULL;
+    g_trace_buf[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n" STEP_LUA
+        "on.before_chat('edit',function(p,t) assert(p==net.peer(-1)); return t..'!' end)\n"
+        "on.chat('solo',function(p,t,team) assert(p==net.peer(-1) and not team); test_trace(t) end)\n"
+        "STEPS={function() assert(net.say('solo') and not net.say('solo',true)) end}\n"
+    ));
+    step(1);
+    CHECK(mod_running() && g_says == 2 && g_prints == 2 && !strcmp(g_trace_buf, "solo!|"));
+    sh_script_map_end();
+    sh_script_net_set_engine(&g_fake_net_eng);
+}
+
 int main(void)
 {
     test_bitmsg_layout();
@@ -2039,7 +2212,9 @@ int main(void)
     test_entity_net_vars();
     test_entity_net_var_cap();
     test_late_join();
+    test_join_all_mods();
     test_magazine_frames();
+    test_chat();
     if (g_fail) return 1;
     printf("script_api_net_test: ok\n");
     return 0;

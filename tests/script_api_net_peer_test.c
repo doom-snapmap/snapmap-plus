@@ -159,10 +159,13 @@ static int f_net_slot_user(int slot, uint64_t *key)
     return 1;
 }
 
+static int g_voice;
+static int f_voice(uint64_t key) { return key == KEY_ALICE ? g_voice : 7; }
+
 static const sh_script_net_engine g_fake_net = {
     f_net_is_host, f_net_is_mp, f_net_peer_count, f_net_local_peer, f_net_player_target, f_net_send_reliable,
     f_net_now_ms, f_net_send_custom, f_net_ensure_recv_hook, f_net_host_peer, f_net_peer_unacked, f_net_users,
-    f_net_slot_user
+    f_net_slot_user, NULL, f_voice, NULL, NULL, NULL
 };
 static sh_script_engine g_fake_eng;
 
@@ -427,6 +430,7 @@ static void test_solo(void)
         "local me = test_ent(0)\n"
         "local ps = net.peers()\n"
         "assert(#ps == 1 and ps[1]:exists() and ps[1]:is_host() and ps[1]:index() == -1 and ps[1]:name() == nil)\n"
+        "assert(ps[1]:slot()==0 and ps[1]:team()==nil and ps[1]:ping()==nil and ps[1]:voice_state()==nil)\n"
         "assert(ps[1]:player() == player.local_player() and ps[1]:player() == me)\n"
         "assert(net.peer(-1) == ps[1] and net.peer(0) == nil)\n"
         "assert(me:slot() == 0 and net.slot_player(0) == me)\n"
@@ -489,8 +493,65 @@ static void test_client_numbering(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
+static void test_presence(void)
+{
+    static const char *const reasons[] = {
+        "LOBBY_DISCONNECTED_ACCESS_DENIED", "LOBBY_DISCONNECTED_BANNED", "LOBBY_DISCONNECTED_FULL",
+        "LOBBY_DISCONNECTED_KICKED", "LOBBY_DISCONNECTED_NOTFOUND", "LOBBY_DISCONNECTED_QUIT_NORMALLY",
+        "LOBBY_DISCONNECTED_STEAM_CLIENT_CRASHED", "LOBBY_DISCONNECTED_STEAM_UNAVAILABLE",
+        "LOBBY_DISCONNECTED_TIMEOUT", "LOBBY_DISCONNECTED_TOO_MANY_LOBBIES",
+        "LOBBY_DISCONNECTED_UNKNOWN", "LOBBY_NEVER_CONNECTED", "LOBBY_NOT_DISCONNECTED"
+    };
+    setup();
+    as_host();
+    g_voice = 0;
+    g_users[1].team = 3;
+    g_users[1].ping = 91;
+    g_trace[0] = 0;
+    CHECK(run_lua(
+        "api = 1\n"
+        EXPECT_ERR_LUA
+        STEP_LUA
+        "local a=net.peer(0); local b=net.peer(1)\n"
+        "assert(a:slot()==1 and a:player():slot()==1 and a:team()==3 and a:ping()==91)\n"
+        "assert(a:voice_state()=='VOICECHAT_STATE_NO_MIC' and b:voice_state()==nil)\n"
+        "expect_err(function() a.team(1) end, 'needs a peer')\n"
+        "expect_err(function() a.ping({}) end, 'needs a peer')\n"
+        "expect_err(function() a.slot(1) end, 'needs a peer')\n"
+        "expect_err(function() a.voice_state(1) end, 'needs a peer')\n"
+        "on.peer_leave('leaving',function(p,why) assert(p:exists() and p:name()=='Alice'); test_trace(why) end)\n"
+        "on.peer_join('new',function(p) assert(p~=a and p:name()=='Alice' and not a:exists()); test_trace('joined') end)\n"
+        "STEPS={function() assert(a:voice_state()=='VOICECHAT_STATE_MUTED_LOCAL') end,\n"
+        " function() assert(a:voice_state()=='VOICECHAT_STATE_NOT_TALKING') end,\n"
+        " function() assert(a:voice_state()=='VOICECHAT_STATE_TALKING') end,\n"
+        " function() assert(a:voice_state()==nil) end,\n"
+        " function() assert(not a:exists() and not a:team() and not a:ping() and not a:slot() and not a:voice_state());\n"
+        " assert(net.peers()[2]==b and b:slot()==2 and b:player()==test_ent(2)); test_trace('compacted') end}\n"
+    ));
+    g_voice = 1; step(0);
+    g_voice = 4; step(0);
+    g_voice = 5; step(0);
+    g_voice = 7; step(0);
+    CHECK(mod_running());
+    for (size_t i = 0; i < sizeof reasons / sizeof *reasons; i++) {
+        g_trace[0] = 0;
+        sh_script_net_peer_leave(KEY_ALICE, i == 10 ? NULL : reasons[i]);
+        CHECK(strstr(g_trace, reasons[i]) == g_trace);
+        set_people(WHO_HOST | WHO_BOB);
+        sh_script_net_left(1u << 0);
+        if (i == 0) { step(1); CHECK(strstr(g_trace, "compacted|") != NULL); }
+        set_people(WHO_HOST | WHO_ALICE | WHO_BOB);
+        sh_script_net_peer_join(KEY_ALICE);
+        CHECK(strstr(g_trace, "joined|") != NULL);
+    }
+    CHECK(mod_running());
+    sh_script_map_end();
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_PEER_JOIN) && !sh_script_hook_active(SH_SCRIPT_HOOK_PEER_LEAVE));
+}
+
 int main(void)
 {
+    test_presence();
     test_host_people();
     test_solo();
     test_client_numbering();

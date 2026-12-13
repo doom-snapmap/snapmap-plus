@@ -40,10 +40,18 @@ Co-op realm and session inspection, host-driven stock SnapMap presentation messa
 | `net.limits()` | `table` | shared | none | Returns the networking limits: what one message may carry and how much may be in flight, held and received. |
 | `e:set_net_var(key [, value])` | `boolean, string\|nil` | server | net | Sets a mod-scoped variable on a networked entity on the host and replicates it to every peer, late joiners included; it is cleared when the entity leaves the map, and an entity that exists on this machine only refuses. |
 | `e:net_var(key)` | `any` | shared | none | Reads a mod-scoped variable the host set on a networked entity. |
+| `net.is_admin()` | `boolean` | shared | none | Reports whether the acting lobby considers this machine its administrator. |
+| `net.say(text [, team_only])` | `boolean` | shared | net | Sends a line as the local player (HUD only in solo without a lobby user), returning false when blocked or unavailable. |
+| `net.print_chat(text [, opts])` | `boolean` | client | hud | Adds a line to this machine's HUD chat feed without sending it to other players. Options: `speaker` (string) Local display label, empty by default. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.net_var(entity, key, fn(entity, value, key))` |  | notify | shared | Calls the handler whenever one of this mod's variables on the entity changes, on the host and on every client. |
+| `on.peer_join(key, fn(peer) [, opts])` |  | notify | shared | Reports each accepted user in the acting lobby. |
+| `on.player_join(key, fn(player) [, opts])` |  | notify | server | Reports a player entering the map after the host submits the initial replicated variables. |
+| `on.peer_leave(key, fn(peer, reason) [, opts])` |  | notify | shared | Reports a departing peer while the handle still resolves, with the local lobby's reason (possibly LOBBY_NOT_DISCONNECTED when a guest leaves). |
+| `on.chat(key, fn(peer, text, team_only) [, opts])` |  | notify | shared | Reports a line addressed to the local player when the game processes it. |
+| `on.before_chat(key, fn(peer, text, team_only) [, opts])` | `boolean\|string\|nil` false blocks the line, a string replaces the text, and nil or true leaves it unchanged | filter | server | Lets the host change or block incoming chat before relay and its own scripted lines before sending. |
 
 ## net/peer
 
@@ -59,3 +67,7 @@ The session's people as peer handles, their players, and the player slots every 
 | `peer:name()` | `string\|nil` | shared | none | Returns the person's name as the lobby shows it. |
 | `peer:is_host()` | `boolean` | shared | none | Reports whether the person plays on the host's machine. |
 | `peer:index()` | `integer\|nil` | shared | none | Returns the person's peer index, the number net.send and net.on use for their machine. |
+| `peer:slot()` | `integer\|nil` | shared | none | Returns the player slot assigned to this lobby user, or nil before assignment. |
+| `peer:team()` | `integer\|nil` | shared | none | Returns the team assigned by the lobby, or nil without a lobby user. |
+| `peer:ping()` | `integer\|nil` | shared | none | Returns the round trip to the host in milliseconds, or nil without a lobby user. |
+| `peer:voice_state()` | `enum:voiceState_t\|nil` | shared | none | Returns the local voice manager state for this talker, or nil for an unknown talker. |

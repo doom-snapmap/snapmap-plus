@@ -131,6 +131,23 @@ test('every row records a realm and a teardown class, and every hook how it comp
   }
 });
 
+test('net probes retain their session observations and both camera actions keep cross-module coverage', () => {
+  const rows = gen.load(root).rows.filter((r) => r.module === 'net');
+  for (const r of rows) {
+    assert.match(r.covers[0], /^net\./, r.name);
+    if (typeof r.probe === 'string') continue; // The generator resolves and checks "via" targets.
+    assert.ok(r.probe.frames >= 2, r.name);
+    assert.strictEqual(r.probe.observe.read, 'net_session', r.name);
+  }
+  for (const op of ['activate', 'deactivate']) {
+    const r = rows.find((x) => x.name === 'net.' + op + '_camera');
+    assert.ok(r.covers.includes('game.Snapmap+.CameraControl'));
+    assert.ok(r.covers.includes('render.message.idClientGameMsg_' + (op === 'activate' ? 'Activate' : 'Deactivate') + 'SnapCamera'));
+  }
+  assert.strictEqual(rows.find((r) => r.name === 'before_chat').compose, 'filter');
+  assert.ok(rows.find((r) => r.name === 'player_join').covers.includes('net.system.late_join_state'));
+});
+
 test('gravity is a player call and a projectile call, each with its own function', () => {
   const t = gen.load(root);
   const rows = t.rows.filter((r) => r.form === 'method' && r.name === 'gravity');

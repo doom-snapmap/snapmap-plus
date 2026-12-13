@@ -88,25 +88,64 @@ static int l_peer_index(lua_State *L)
     return 1;
 }
 
+/* Slot keys move independently of lobby order. A solo session can have no lobby row. */
+static int peer_slot(const sh_net_user *u)
+{
+    int s;
+    if (!u->key) return sh_script_net_slot_of(sh_script_api_local_player());
+    for (s = 0; s < SH_NET_MAX_PLAYERS; s++) {
+        uint64_t key;
+        if (sh_script_net_slot_key(s, &key) && key == u->key) return s;
+    }
+    return -1;
+}
+
+static int l_peer_slot(lua_State *L)
+{
+    sh_net_user u;
+    int slot = sh_script_net_check_peer(L, 1, "slot", &u) ? peer_slot(&u) : -1;
+    if (slot < 0) lua_pushnil(L);
+    else lua_pushinteger(L, slot);
+    return 1;
+}
+
 static int l_peer_player(lua_State *L)
 {
     sh_net_user u;
     void *ent = NULL;
-    int s;
-    if (!sh_script_net_check_peer(L, 1, "player", &u)) {
-        lua_pushnil(L);
-        return 1;
-    }
-    if (u.key == 0) {
-        /* The one person of a session without lobby users: this machine's player. */
-        ent = sh_script_api_local_player();
-    } else {
-        for (s = 0; s < SH_NET_MAX_PLAYERS && !ent; s++) {
-            uint64_t key = 0;
-            if (sh_script_net_slot_key(s, &key) && key == u.key) ent = sh_script_net_slot_player(s);
-        }
-    }
+    if (sh_script_net_check_peer(L, 1, "player", &u))
+        ent = u.key ? sh_script_net_slot_player(peer_slot(&u)) : sh_script_api_local_player();
     sh_script_api_push_engine_entity(L, ent);
+    return 1;
+}
+
+static int l_peer_team(lua_State *L)
+{
+    sh_net_user u;
+    if (sh_script_net_check_peer(L, 1, "team", &u) && u.key) lua_pushinteger(L, u.team);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_peer_ping(lua_State *L)
+{
+    sh_net_user u;
+    if (sh_script_net_check_peer(L, 1, "ping", &u) && u.key) lua_pushinteger(L, u.ping);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_peer_voice_state(lua_State *L)
+{
+    sh_net_user u;
+    int state = sh_script_net_check_peer(L, 1, "voice_state", &u) ? sh_script_net_voice(u.key) : -1;
+    switch (state) {
+    case 0: lua_pushliteral(L, "VOICECHAT_STATE_NO_MIC"); break;
+    case 1: lua_pushliteral(L, "VOICECHAT_STATE_MUTED_LOCAL"); break;
+    case 4: lua_pushliteral(L, "VOICECHAT_STATE_NOT_TALKING"); break;
+    case 5: lua_pushliteral(L, "VOICECHAT_STATE_TALKING"); break;
+    default: lua_pushnil(L); break; /* INVALID (7), absent manager or unknown talker */
+    }
     return 1;
 }
 

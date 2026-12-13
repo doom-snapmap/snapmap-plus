@@ -5,77 +5,113 @@
       "name": "net.peers", "form": "field", "c": "l_net_peers",
       "args": [],
       "returns": [
-        { "type": "peer[]", "doc": "One handle per person in the session, the local one included, in the lobby's order; solo play has one." }
+        {"type": "peer[]", "doc": "One handle per person in the session, the local one included, in the lobby's order; solo play has one."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peers"],
-      "probe": { "fixture": "empty", "lua": "local ps = net.peers(); r = #ps; r2 = ps[1]:exists(); r3 = ps[1]:is_host()", "expect": "r >= 1 and r2 == true and r3 == true" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "local ps = net.peers(); r = #ps; r2 = ps[1]:exists(); r3 = ps[1]:is_host()",
+        "expect": "r >= 1 and r2 == true and r3 == true",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the people in the session as peer handles."
     },
     {
       "name": "net.peer", "form": "field", "c": "l_net_peer",
       "args": [
-        { "name": "index", "type": "integer", "doc": "A peer index as every machine numbers it: -1 the host, 0 to 15 a client (the sender a net.on handler gets)." }
+        {"name": "index", "type": "integer", "doc": "A peer index as every machine numbers it: -1 the host, 0 to 15 a client (the sender a net.on handler gets)."}
       ],
       "returns": [
-        { "type": "peer|nil", "doc": "The first person with that index, or nil when none is in the session." }
+        {"type": "peer|nil", "doc": "The first person with that index, or nil when none is in the session."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peer_index", "net.identity.peers"],
-      "probe": { "fixture": "empty", "lua": "local p = net.peer(-1); r = p ~= nil and p:index(); r2 = net.peer(15)", "expect": "r == -1 and r2 == nil" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "local p = net.peer(-1); r = p ~= nil and p:index(); r2 = net.peer(15)",
+        "expect": "r == -1 and r2 == nil",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the person behind a peer index, such as the sender of a message."
     },
     {
       "name": "net.slot_player", "form": "field", "c": "l_net_slot_player",
       "args": [
-        { "name": "slot", "type": "integer", "doc": "A player slot, 0 to 11." }
+        {"name": "slot", "type": "integer", "doc": "A player slot, 0 to 11."}
       ],
       "returns": [
-        { "type": "player|nil", "doc": "The player in that slot, or nil when the slot is free." }
+        {"type": "player|nil", "doc": "The player in that slot, or nil when the slot is free."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.slot"],
-      "probe": { "fixture": "empty", "lua": "local p = first('player'); r = net.slot_player(p:slot()) == p; r2 = net.slot_player(11)", "expect": "r == true and r2 == nil" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "local p = first('player'); r = net.slot_player(p:slot()) == p; r2 = net.slot_player(11)",
+        "expect": "r == true and r2 == nil",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the player in a slot; a slot names the same player on every machine."
     },
     {
       "name": "slot", "form": "method", "on": "player", "c": "l_player_slot",
       "args": [],
       "returns": [
-        { "type": "integer|nil", "doc": "The player's slot, 0 to 11, or nil when the player is gone." }
+        {"type": "integer|nil", "doc": "The player's slot, 0 to 11, or nil when the player is gone."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.slot"],
-      "probe": { "fixture": "empty", "lua": "r = first('player'):slot()", "expect": "r == 0" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "r = first('player'):slot()",
+        "expect": "r == 0",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the player's slot, the number every machine gives this player."
     },
     {
       "name": "player", "form": "method", "on": "peer", "c": "l_peer_player",
       "args": [],
       "returns": [
-        { "type": "player|nil", "doc": "The person's player, or nil until it is in the map or once the person left." }
+        {"type": "player|nil", "doc": "The person's player, or nil until it is in the map or once the person left."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peers", "net.identity.slot"],
-      "probe": { "fixture": "empty", "lua": "r = net.peers()[1]:player() == first('player')", "expect": "r == true" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "r = net.peers()[1]:player() == first('player')",
+        "expect": "r == true",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the player of a person in the session."
     },
     {
       "name": "name", "form": "method", "on": "peer", "c": "l_peer_name",
       "args": [],
       "returns": [
-        { "type": "string|nil", "doc": "The name the lobby shows for the person, or nil when it has none or the person left." }
+        {"type": "string|nil", "doc": "The name the lobby shows for the person, or nil when it has none or the person left."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.name"],
-      "probe": { "fixture": "empty", "lua": "local n = net.peers()[1]:name(); r = n == nil or (type(n) == 'string' and #n > 0)", "expect": "r == true" },
+      "probe": {
+        "fixture": "coop",
+        "lua": "local n = net.peers()[1]:name(); r = n == nil or (type(n) == 'string' and #n > 0)",
+        "expect": "r == true",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
       "doc": "Returns the person's name as the lobby shows it."
     },
     {
       "name": "is_host", "form": "method", "on": "peer", "c": "l_peer_is_host",
       "args": [],
       "returns": [
-        { "type": "boolean", "doc": "True for the host's people (solo play included); false for a client's, and once the person left." }
+        {"type": "boolean", "doc": "True for the host's people (solo play included); false for a client's, and once the person left."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peers"],
@@ -86,12 +122,80 @@
       "name": "index", "form": "method", "on": "peer", "c": "l_peer_index",
       "args": [],
       "returns": [
-        { "type": "integer|nil", "doc": "-1 for the host's people, the client's peer index otherwise, or nil once the person left." }
+        {"type": "integer|nil", "doc": "-1 for the host's people, the client's peer index otherwise, or nil once the person left."}
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peer_index"],
       "probe": "via net:net.peer",
       "doc": "Returns the person's peer index, the number net.send and net.on use for their machine."
+    },
+    {
+      "name": "slot", "form": "method", "on": "peer", "c": "l_peer_slot",
+      "args": [],
+      "returns": [
+        {"type": "integer|nil"}
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["net.identity.slot"],
+      "probe": {
+        "fixture": "coop",
+        "lua": "v=net.peer(-1):slot()",
+        "expect": "v == first('player'):slot() and net.slot_player(v) == net.peer(-1):player()",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
+      "doc": "Returns the player slot assigned to this lobby user, or nil before assignment."
+    },
+    {
+      "name": "team", "form": "method", "on": "peer", "c": "l_peer_team",
+      "args": [],
+      "returns": [
+        {"type": "integer|nil"}
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["net.identity.team"],
+      "probe": {
+        "fixture": "coop",
+        "lua": "v=net.peer(-1):team()",
+        "expect": "v == net.peer(-1):team() and (v == nil or math.type(v)=='integer')",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
+      "doc": "Returns the team assigned by the lobby, or nil without a lobby user."
+    },
+    {
+      "name": "ping", "form": "method", "on": "peer", "c": "l_peer_ping",
+      "args": [],
+      "returns": [
+        {"type": "integer|nil"}
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["net.identity.ping"],
+      "probe": {
+        "fixture": "coop",
+        "lua": "v=net.peer(-1):ping()",
+        "expect": "v == nil or (math.type(v)=='integer' and v == 0)",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
+      "doc": "Returns the round trip to the host in milliseconds, or nil without a lobby user."
+    },
+    {
+      "name": "voice_state", "form": "method", "on": "peer", "c": "l_peer_voice_state",
+      "args": [],
+      "returns": [
+        {"type": "enum:voiceState_t|nil"}
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["net.voice.talk_state"],
+      "probe": {
+        "fixture": "coop",
+        "lua": "v=net.peer(-1):voice_state()",
+        "expect": "v == nil or v=='VOICECHAT_STATE_NO_MIC' or v=='VOICECHAT_STATE_MUTED_LOCAL' or v=='VOICECHAT_STATE_NOT_TALKING' or v=='VOICECHAT_STATE_TALKING'",
+        "frames": 3,
+        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
+      },
+      "doc": "Returns the local voice manager state for this talker, or nil for an unknown talker."
     }
   ]
 }

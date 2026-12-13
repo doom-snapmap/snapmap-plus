@@ -4,7 +4,7 @@
  * Lane M3), held back while a peer's reliable queue is full and capped on
  * receipt; scope 0 of 0x32 carries the product's own lobby control frames.
  * Typed, directed channels (net.on opts), entity net vars, the late joiner's
- * state (pulled by the client with SYNC_REQ) and the session's people.
+ * state (pushed on join and requested when client scripts start) and the session's people.
  *
  * Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
@@ -134,7 +134,8 @@ typedef struct net_person {
 
 /* The late joiner's state owed to one peer for one mod: map variables (phase 0), then entity net vars (phase 1);
  * done (phase 2) is kept for NET_SYNC_REPEAT_MS so a repeated request is not answered again. */
-#define NET_SYNC_JOBS       32
+#define NET_SYNC_WANTS      32
+#define NET_SYNC_JOBS       (NET_SYNC_WANTS * SH_NET_MAX_PEERS)
 #define NET_SYNC_REPEAT_MS  10000u
 typedef struct net_sync_job {
     int      used;
@@ -145,8 +146,7 @@ typedef struct net_sync_job {
     uint64_t done_ms;
 } net_sync_job;
 
-/* A client's request for a mod's state, sent once that mod's scripts run. */
-#define NET_SYNC_WANTS 32
+/* Active mod salts for host join snapshots and client readiness requests. */
 typedef struct net_sync_want {
     char salt[SH_NET_MAX_SALT_LEN + 1];
     int  sent;
@@ -193,6 +193,8 @@ static int             g_npeople = 0;
 static uint32_t        g_person_gen = 1;
 static uint64_t        g_people_ms = 0;
 
+/* A congested peer can take several ticks to accept its initial snapshot. */
+static struct { uint32_t spawn; int peer; } g_join[SH_NET_MAX_PLAYERS];
 static net_sync_job    g_sync_jobs[NET_SYNC_JOBS];
 static net_sync_want   g_sync_wants[NET_SYNC_WANTS];
 static int             g_nsync_wants = 0;
@@ -212,6 +214,17 @@ void sh_script_net_set_engine(const sh_script_net_engine *engine)
     sh_script_set_remote_peers(engine ? net_remote_peers : NULL);
 }
 
+static void tx_clear_locked(int target)
+{
+    net_tx_node *node = g_tx[target].head;
+    while (node) {
+        net_tx_node *next = node->next;
+        free(node);
+        node = next;
+    }
+    memset(&g_tx[target], 0, sizeof g_tx[target]);
+}
+
 void sh_script_net_reset(void)
 {
     AcquireSRWLockExclusive(&g_net_lock);
@@ -223,14 +236,11 @@ void sh_script_net_reset(void)
     memset(g_people, 0, sizeof g_people);
     g_npeople = 0;
     g_people_ms = 0;
+    memset(g_join, 0, sizeof g_join);
     memset(g_sync_jobs, 0, sizeof g_sync_jobs);
     memset(g_sync_wants, 0, sizeof g_sync_wants);
     g_nsync_wants = 0;
-    for (int t = 0; t < NET_TX_TARGETS; t++) {
-        net_tx_node *n = g_tx[t].head;
-        while (n) { net_tx_node *next = n->next; free(n); n = next; }
-    }
-    memset(g_tx, 0, sizeof g_tx);
+    for (int t = 0; t < NET_TX_TARGETS; t++) tx_clear_locked(t);
     memset(g_rx_rate, 0, sizeof g_rx_rate);
     memset(g_peer_input_mods, 0, sizeof g_peer_input_mods);
 
@@ -2309,9 +2319,15 @@ static void net_sync_advance(int i)
 
 static void net_sync_advance_all(void)
 {
-    int i;
+    int jobs[NET_SYNC_JOBS], count = 0;
     if (net_is_client_now()) return;
-    for (i = 0; i < NET_SYNC_JOBS; i++) net_sync_advance(i);
+    /* Take the lock once for the idle case. A finished job also expires
+     * when its connection drops, even if no removal arrived. */
+    AcquireSRWLockShared(&g_net_lock);
+    for (int i = 0; i < NET_SYNC_JOBS; i++)
+        if (g_sync_jobs[i].used) jobs[count++] = i;
+    ReleaseSRWLockShared(&g_net_lock);
+    for (int i = 0; i < count; i++) net_sync_advance(jobs[i]);
 }
 
 /* A job for `peer` and `salt`, unless one runs or finished less than NET_SYNC_REPEAT_MS ago. 1 when one runs. */
@@ -2394,6 +2410,8 @@ static void net_sync_send_wants(void)
     }
 }
 
+static void finish_joins(void);
+
 /* ---- the pump -------------------------------------------------------------------------------------------------- */
 
 void sh_script_net_pump(void)
@@ -2414,6 +2432,7 @@ void sh_script_net_pump(void)
             (void)net_people_read(users, gens);
         }
     }
+    finish_joins();
     net_sync_send_wants();
     evar_check_removed();
 
@@ -2692,6 +2711,297 @@ static int net_is_client_now(void)
     if (sh_script_realm() == SH_API_REALM_CLIENT) return 1;
     if (g_ne && g_ne->is_host && !g_ne->is_host()) return 1;
     return 0;
+}
+
+/* ---- lobby and map transitions ---- */
+
+static uint32_t net_generation(uint64_t key, int *peer)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t gens[SH_NET_MAX_USERS];
+    int n = net_people_read(users, gens);
+    for (int i = 0; i < n; i++) {
+        if (users[i].key != key) continue;
+        if (peer) *peer = users[i].peer;
+        return gens[i];
+    }
+    return 0;
+}
+
+typedef struct net_presence_event {
+    uint32_t gen;
+    const char *reason;
+} net_presence_event;
+
+static int push_presence(lua_State *L, void *ctx)
+{
+    net_presence_event *ev = ctx;
+    sh_script_push_handle(L, SH_API_KIND_PEER, ev->gen);
+    if (!ev->reason) return 1;
+    lua_pushstring(L, ev->reason);
+    return 2;
+}
+
+void sh_script_net_peer_join(uint64_t key)
+{
+    net_presence_event ev;
+    if (!key || !sh_script_hook_active(SH_SCRIPT_HOOK_PEER_JOIN) || !sh_script_on_owner_thread()) return;
+    ev.gen = net_generation(key, NULL);
+    ev.reason = NULL;
+    if (ev.gen) sh_script_hook_dispatch(SH_SCRIPT_HOOK_PEER_JOIN, push_presence, NULL, &ev);
+}
+
+void sh_script_net_peer_leave(uint64_t key, const char *reason)
+{
+    net_presence_event ev;
+    if (!key || !sh_script_on_owner_thread()) return;
+    ev.gen = net_generation(key, NULL);
+    ev.reason = reason ? reason : "LOBBY_DISCONNECTED_UNKNOWN";
+    if (ev.gen) sh_script_hook_dispatch(SH_SCRIPT_HOOK_PEER_LEAVE, push_presence, NULL, &ev);
+}
+
+/* Retire a departed connection's work, including the sync cooldown. A second
+ * user on the same connection still owns that queue. */
+void sh_script_net_left(uint16_t mask)
+{
+    sh_net_user users[SH_NET_MAX_USERS];
+    uint32_t gens[SH_NET_MAX_USERS];
+    int n = net_people_read(users, gens);
+    if (net_is_client_now()) return;
+    for (int i = 0; i < n; i++)
+        if ((unsigned)users[i].peer < SH_NET_MAX_PEERS) mask &= ~(1u << users[i].peer);
+    if (!mask) return;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (int i = 0; i < NET_SYNC_JOBS; i++)
+        if (g_sync_jobs[i].used && (mask & (1u << g_sync_jobs[i].peer))) g_sync_jobs[i].used = 0;
+    for (int i = 0; i < SH_NET_MAX_PLAYERS; i++)
+        if (g_join[i].spawn && (mask & (1u << g_join[i].peer))) g_join[i].spawn = 0;
+    for (int peer = 0; peer < SH_NET_MAX_PEERS; peer++) {
+        if (!(mask & (1u << peer))) continue;
+        tx_clear_locked(peer);
+        g_peer_input_mods[peer] = 0;
+        memset(&g_rx_rate[peer], 0, sizeof g_rx_rate[peer]);
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+static int join_peer(void *player)
+{
+    int peer;
+    return net_player_index(player, &peer) ? peer : sh_script_net_player_peer(player);
+}
+
+static int push_join_player(lua_State *L, void *player)
+{
+    sh_script_api_push_engine_entity(L, player);
+    return 1;
+}
+
+static void notify_player(void *player)
+{
+    sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_PLAYER_JOIN, player, push_join_player, NULL, player);
+}
+
+static void finish_joins(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    for (int i = 0; i < SH_NET_MAX_PLAYERS; i++) {
+        uint32_t spawn = g_join[i].spawn;
+        int peer = g_join[i].peer;
+        void *player;
+        if (!spawn || sh_script_net_sync_pending(peer) || sh_script_net_queued_bytes(peer)) continue;
+        g_join[i].spawn = 0;
+        if (net_is_client_now() || !e || !e->spawn_id) continue;
+        player = sh_script_net_slot_player(i);
+        if (g_ne && g_ne->peer_unacked && tx_unacked(peer) < 0) continue;
+        if (player && e->spawn_id(player) == spawn && join_peer(player) == peer)
+            notify_player(player);
+    }
+}
+
+void sh_script_net_player_join(void *player)
+{
+    int peer, slot;
+    const sh_script_engine *e;
+    if (!player || !sh_script_started() || !sh_script_on_owner_thread() || net_is_client_now()) return;
+    peer = join_peer(player);
+    slot = sh_script_net_slot_of(player);
+    if (slot >= 0) g_join[slot].spawn = 0;
+    if (peer >= 0 && peer < SH_NET_MAX_PEERS) {
+        uint16_t mask = (uint16_t)(1u << (unsigned)peer);
+        /* open_net runs for every mod, even those with no on.player_join. The
+         * snapshot precedes any delta the join callback may itself write. */
+        for (int i = 0; i < g_nsync_wants; i++)
+            (void)sh_script_net_sync_vars(g_sync_wants[i].salt, mask);
+        e = sh_script_api_engine();
+        if (slot >= 0 && e && e->spawn_id &&
+            (sh_script_net_sync_pending(peer) || sh_script_net_queued_bytes(peer))) {
+            g_join[slot].peer = peer;
+            g_join[slot].spawn = e->spawn_id(player);
+            return;
+        }
+    }
+    notify_player(player);
+}
+
+int sh_script_net_voice(uint64_t key)
+{
+    return key && g_ne && g_ne->voice_state ? g_ne->voice_state(key) : -1;
+}
+
+static int l_net_is_admin(lua_State *L)
+{
+    lua_pushboolean(L, g_ne && g_ne->is_admin && g_ne->is_admin());
+    return 1;
+}
+
+/* ---- text chat ---- */
+
+typedef struct net_line {
+    uint32_t gen;
+    unsigned groups;
+    const char *text;
+    char edited[SH_NET_CHAT_MAX + 1];
+} net_line;
+
+static __declspec(thread) int t_chat_dispatch;
+
+static int push_chat(lua_State *L, void *ctx)
+{
+    net_line *line = ctx;
+    if (line->gen) sh_script_push_handle(L, SH_API_KIND_PEER, line->gen);
+    else lua_pushnil(L);
+    lua_pushstring(L, line->text);
+    /* Each team has one live bit and one dead bit. */
+    unsigned teams = (line->groups | (line->groups >> 4)) & 15u;
+    lua_pushboolean(L, teams && !(teams & (teams - 1)));
+    return 3;
+}
+
+static int edit_chat(lua_State *L, int first, int count, void *ctx)
+{
+    net_line *line = ctx;
+    if (!count) return 0;
+    if (lua_isboolean(L, first)) return !lua_toboolean(L, first);
+    if (lua_type(L, first) == LUA_TSTRING) {
+        size_t n;
+        const char *text = lua_tolstring(L, first, &n);
+        if (!n || n > SH_NET_CHAT_MAX || memchr(text, 0, n)) return 1;
+        memcpy(line->edited, text, n + 1);
+        line->text = line->edited;
+    }
+    return 0;
+}
+
+static int filter_line(net_line *line)
+{
+    int blocked;
+    if (net_is_client_now() || !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_CHAT)) return 0;
+    t_chat_dispatch++;
+    blocked = sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_CHAT, push_chat, edit_chat, line);
+    t_chat_dispatch--;
+    return blocked;
+}
+
+void sh_script_net_chat(uint64_t key, const char *text, unsigned groups)
+{
+    net_line line;
+    if (!text || !sh_script_hook_active(SH_SCRIPT_HOOK_CHAT) || !sh_script_on_owner_thread()) return;
+    line.gen = net_generation(key, NULL);
+    line.groups = groups;
+    line.text = text;
+    t_chat_dispatch++;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_CHAT, push_chat, NULL, &line);
+    t_chat_dispatch--;
+}
+
+/* QueueReliableClientGameMsg has not deserialized the object yet. Read the
+ * same u32 + byte lobby ID, byte-aligned group byte and NUL string without
+ * changing the caller's reader. The original owns decoding and relay. */
+int sh_script_net_filter_chat(int type, int sender, const sh_net_bitmsg *wire,
+                              uint8_t replacement[SH_NET_CHAT_MAX + 7])
+{
+    sh_net_bitreader br;
+    net_line line;
+    uint32_t lo, hi;
+    int peer = -1;
+    size_t len;
+    if (type != SH_NET_MSG_CHAT || !wire || !wire->read_data || wire->overflowed ||
+        wire->read_count < 0 || wire->read_count >= wire->cur_size || wire->read_bit < 0 ||
+        wire->read_bit > 7 || wire->cur_size > SH_NET_ENGINE_MAX_MSG ||
+        !sh_script_on_owner_thread() || !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_CHAT) ||
+        net_is_client_now()) return 0;
+    sh_net_br_init(&br, wire->read_data, (size_t)wire->cur_size);
+    br.byte_pos = (size_t)wire->read_count;
+    br.bit_pos = wire->read_bit;
+    if (!sh_net_br_read_bits(&br, 32, &lo) || !sh_net_br_read_bits(&br, 8, &hi)) return 0;
+    if (br.bit_pos) br.byte_pos++;
+    if (br.byte_pos >= br.size) return 0;
+    line.groups = br.buf[br.byte_pos++];
+    line.text = (const char *)br.buf + br.byte_pos;
+    if (!memchr(line.text, 0, br.size - br.byte_pos)) return 0;
+    line.gen = net_generation(lo | ((uint64_t)hi << 32), &peer);
+    if (!line.gen || sender < 0 || peer != sender || filter_line(&line)) return -1;
+    if (line.text != line.edited) return 0;
+    memcpy(replacement, &lo, sizeof lo);
+    replacement[4] = (uint8_t)hi;
+    replacement[5] = (uint8_t)line.groups;
+    len = strlen(line.text) + 1;
+    memcpy(replacement + 6, line.text, len);
+    return (int)len + 6;
+}
+
+static const char *chat_string(lua_State *L, int index, const char *call, int empty_ok)
+{
+    size_t len = 0;
+    const char *s = lua_type(L, index) == LUA_TSTRING ? lua_tolstring(L, index, &len) : NULL;
+    if (!s || (!empty_ok && !len) || len > SH_NET_CHAT_MAX || memchr(s, 0, len))
+        sh_script_refuse(L, "\"%s\" needs %sstring of at most %d bytes without a zero byte",
+                         call, empty_ok ? "a " : "a nonempty ", SH_NET_CHAT_MAX);
+    return s;
+}
+
+static int l_net_say(lua_State *L)
+{
+    net_line line;
+    uint64_t key = 0;
+    int slot;
+    line.text = chat_string(L, 1, "net.say", 0);
+    if (!lua_isnoneornil(L, 2) && !lua_isboolean(L, 2))
+        sh_script_refuse(L, "\"net.say\" team_only must be a boolean");
+    if (t_chat_dispatch || !g_ne || !g_ne->say || !g_ne->chat_groups) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    slot = sh_script_net_slot_of(sh_script_api_local_player());
+    (void)sh_script_net_slot_key(slot, &key);
+    line.gen = net_generation(key, NULL);
+    /* Without a lobby user, SendChatText has no speaker ID. Keep an
+     * isolated solo line on this HUD and deliver the same local event. */
+    if (!key && line.gen && !net_remote_peers()) {
+        line.groups = 0xFFu;
+        int sent = !lua_toboolean(L, 2) && g_ne->print_chat && !filter_line(&line) &&
+                   g_ne->print_chat(line.text, "");
+        if (sent) sh_script_net_chat(0, line.text, line.groups);
+        lua_pushboolean(L, sent);
+    } else {
+        line.groups = g_ne->chat_groups(lua_toboolean(L, 2));
+        lua_pushboolean(L, line.groups && !filter_line(&line) && g_ne->say(line.text, line.groups));
+    }
+    return 1;
+}
+
+static int l_net_print_chat(lua_State *L)
+{
+    const char *text = chat_string(L, 1, "net.print_chat", 0);
+    const char *speaker = "";
+    if (!lua_isnoneornil(L, 2)) {
+        if (!lua_istable(L, 2)) sh_script_refuse(L, "\"net.print_chat\" opts must be a table");
+        lua_getfield(L, 2, "speaker");
+        if (!lua_isnil(L, -1)) speaker = chat_string(L, -1, "net.print_chat speaker", 1);
+    }
+    lua_pushboolean(L, g_ne && g_ne->print_chat && g_ne->print_chat(text, speaker));
+    return 1;
 }
 
 /* ============================================================ Lua bindings */
@@ -3372,8 +3682,11 @@ static void open_net(lua_State *L)
     luaL_setmetatable(L, SHS_MT_NET_GC);
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_GC);
 
-    /* A client asks the host for this mod's replicated state once its scripts run (the pump sends it). */
+    /* The host pushes this mod on join. A client also requests it when its scripts are ready. */
     net_sync_want_add(sh_script_salt(L));
+#ifndef SH_SCRIPT_PURE
+    sh_net_hooks_open();
+#endif
 }
 
 #include "script_api_net.gen.h"
@@ -3436,7 +3749,7 @@ static int av_only(unsigned long code)
     return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
 }
 
-static void *eng_acting_lobby(void)
+void *sh_net_acting_lobby(void)
 {
     void *lobby = NULL;
     if (!g_session_slot) return NULL;
@@ -3488,7 +3801,7 @@ static int eng_is_host(void)
 
 static int eng_is_multiplayer(void)
 {
-    void *lobby = eng_acting_lobby();
+    void *lobby = sh_net_acting_lobby();
     int mp = 0;
     if (!lobby) return 0;
     if (eng_connected_remote_peers(lobby) > 0) return 1;
@@ -3507,7 +3820,7 @@ static int eng_is_multiplayer(void)
 
 static int eng_peer_count(void)
 {
-    void *lobby = eng_acting_lobby();
+    void *lobby = sh_net_acting_lobby();
     int remote = eng_connected_remote_peers(lobby);
     return 1 + remote;
 }
@@ -3516,7 +3829,7 @@ static int eng_peer_count(void)
  * idLobby +0x1E94, written from the host's hello ack (idLobby::HandleHelloAck, VK 0x1418010D0 / GL 0x141801CD0). */
 static int eng_local_peer(void)
 {
-    void *lobby = eng_acting_lobby();
+    void *lobby = sh_net_acting_lobby();
     int peer = -1;
     if (!lobby) return -1;
     __try {
@@ -3533,7 +3846,7 @@ static int eng_local_peer(void)
  * idLobby::RemoveUsersWithDisconnectedPeers VK 0x141985920 / GL 0x141979FF0), those with a lobbyUserID. */
 static int eng_users(sh_net_user *out, int cap)
 {
-    void *lobby = eng_acting_lobby();
+    void *lobby = sh_net_acting_lobby();
     int n = 0;
     if (!lobby || !out || cap <= 0) return 0;
     __try {
@@ -3550,6 +3863,9 @@ static int eng_users(sh_net_user *out, int cap)
             lo = *(const uint32_t *)(u + SH_NET_USER_ID_OFF);
             hi = *(const uint8_t *)(u + SH_NET_USER_ID_HI_OFF);
             if (lo == 0 || hi == 0xFFu) continue;
+            if (hi == 1 && u[0x21]) continue; /* pending dedicated-lobby removal */
+            out[n].team = *(const int *)(u + SH_NET_USER_TEAM_OFF);
+            out[n].ping = *(const int *)(u + SH_NET_USER_PING_OFF);
             out[n].key = (uint64_t)lo | ((uint64_t)hi << 32);
             out[n].peer = *(const int *)(u + SH_NET_USER_PEER_OFF);
             for (k = 0; k < SH_NET_NAME_MAX; k++) {
@@ -3626,7 +3942,7 @@ static int eng_send_reliable(int msg_id, const uint8_t *payload, size_t len, int
     bmsg.max_size = SH_NET_ENGINE_MAX_MSG;
     bmsg.cur_size = (int32_t)len;
 
-    lobby = eng_acting_lobby();
+    lobby = sh_net_acting_lobby();
     if (lobby && g_fn_send_to_peers) {
         __try {
             g_fn_send_to_peers(lobby, msg_id, &bmsg, (uint8_t)(also_local ? 1 : 0), peer_mask);
@@ -3799,14 +4115,14 @@ int sh_script_net_lobby_peer_unacked(void *lobby, int peer)
 
 static int eng_peer_unacked(int peer)
 {
-    return sh_script_net_lobby_peer_unacked(eng_acting_lobby(), peer);
+    return sh_script_net_lobby_peer_unacked(sh_net_acting_lobby(), peer);
 }
 
 /* The acting lobby's host peer index; -1 on the host itself (idLobby vtable +0x8, IsHost: HandleConnectionRequest
  * refuses "since not a host" on it). */
 static int eng_host_peer(void)
 {
-    void *lobby = eng_acting_lobby();
+    void *lobby = sh_net_acting_lobby();
     int host = -1;
     if (!lobby) return -1;
     __try {
@@ -3838,7 +4154,7 @@ static int eng_send_custom(const uint8_t *pkt, size_t len, int to_host, uint16_t
     void *lobby;
     int sent = 0;
     if (!pkt || len == 0 || len > SH_NET_CUSTOM_MAX_PACKET || !g_fn_queue_reliable) return 0;
-    lobby = eng_acting_lobby();
+    lobby = sh_net_acting_lobby();
     if (!lobby) return 0;
 
     __try {
@@ -3889,7 +4205,12 @@ static const sh_script_net_engine k_net_engine = {
     eng_host_peer,
     eng_peer_unacked,
     eng_users,
-    eng_slot_user
+    eng_slot_user,
+    sh_net_native_admin,
+    sh_net_native_voice,
+    sh_net_native_groups,
+    sh_net_native_say,
+    sh_net_native_print
 };
 
 static void **decode_rip_slot(const uint8_t *site)
@@ -3980,6 +4301,7 @@ int sh_script_net_install(const uint8_t *module_base)
         g_common_slot = (void **)glb_resolve(module_base, "validator_manager", NULL);
     }
 
+    sh_net_hooks_install(module_base, g_session_slot);
     sh_script_net_set_engine(&k_net_engine);
     sh_script_net_register();
     sh_script_net_peer_register();

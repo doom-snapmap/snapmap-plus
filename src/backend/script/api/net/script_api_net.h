@@ -95,6 +95,8 @@ enum sh_net_val_tag {
 typedef struct sh_net_user {
     uint64_t key;
     int      peer;
+    int      team;
+    int      ping;
     char     name[SH_NET_NAME_MAX + 1];
 } sh_net_user;
 
@@ -104,6 +106,8 @@ typedef struct sh_net_user {
 
 /* Stock SnapMap reliable game message IDs (wire type = game_id + SH_NET_WIRE_BASE). */
 #define SH_NET_WIRE_BASE             0x33u
+#define SH_NET_MSG_CHAT              0x11  /* idClientGameMsg_BroadcastTextChat */
+#define SH_NET_CHAT_MAX              256   /* SendChatText caps the idStr at 0x100 bytes */
 #define SH_NET_MSG_HIDE_SHOW         0x18  /* idClientGameMsg_UpdateSnapClientHideShow */
 #define SH_NET_MSG_SNAP_MESSAGE      0x7D  /* idClientGameMsg_SendSnapMessage */
 #define SH_NET_MSG_TRANSMISSION      0x7E  /* idClientGameMsg_SendSnapTransmissionMessage */
@@ -240,6 +244,11 @@ typedef struct sh_script_net_engine {
     /* The lobbyUserID a player slot (0..11) belongs to: idGameLocal +0x49D494 + slot * 8 (u32, then u8; 0 / 0xFF is
      * none), written by SetupPlayer and the snapshot reader on every machine. 1 with *key, 0 when the slot is free. */
     int       (*slot_user)(int slot, uint64_t *key);
+    int       (*is_admin)(void);
+    int       (*voice_state)(uint64_t key);
+    unsigned  (*chat_groups)(int team_only);
+    int       (*say)(const char *text, unsigned groups);
+    int       (*print_chat)(const char *text, const char *speaker);
 } sh_script_net_engine;
 
 /* Sets the engine seam, and tells the runtime how many other machines the session has (sh_script_set_remote_peers:
@@ -249,6 +258,29 @@ void sh_script_net_register(void);
 void sh_script_net_reset(void);
 /* The peer part (script_api_net_peer.c): net.peers, net.peer, net.slot_player, player:slot and the peer methods. */
 void sh_script_net_peer_register(void);
+
+/* One owner-thread notification per user, even when the lobby changes a whole batch. */
+void sh_script_net_peer_join(uint64_t key);
+void sh_script_net_left(uint16_t mask);
+void sh_script_net_peer_leave(uint64_t key, const char *reason);
+void sh_script_net_player_join(void *player);
+int  sh_script_net_voice(uint64_t key);
+void sh_script_net_chat(uint64_t key, const char *text, unsigned groups);
+/* Queue reads the wire only after entry. Negative cancels, zero passes through,
+ * positive is the replacement byte count including the original identity and group. */
+int sh_script_net_filter_chat(int type, int sender, const sh_net_bitmsg *wire,
+                              uint8_t replacement[SH_NET_CHAT_MAX + 7]);
+
+#ifndef SH_SCRIPT_PURE
+void sh_net_hooks_install(const uint8_t *module_base, void **session);
+void sh_net_hooks_open(void);
+int sh_net_native_admin(void);
+int sh_net_native_voice(uint64_t key);
+unsigned sh_net_native_groups(int team_only);
+int sh_net_native_say(const char *text, unsigned groups);
+int sh_net_native_print(const char *text, const char *speaker);
+void *sh_net_acting_lobby(void);
+#endif
 
 /* ---- people (the peer part, script_api_net_peer.c, builds its rows on these) ---- */
 
@@ -352,6 +384,8 @@ int sh_script_net_lobby_peer_unacked(void *lobby, int peer);
 #define SH_NET_USER_PEER_OFF           0x10u   /* lobbyUser_t::peerIndexOnHost (int) */
 #define SH_NET_USER_ID_OFF             0x14u   /* lobbyUserID: u32, then u8 at +0x18; 0 / 0xFF is none */
 #define SH_NET_USER_ID_HI_OFF          0x18u
+#define SH_NET_USER_PING_OFF           0x1Cu   /* signed ms, lobby message 0x25 */
+#define SH_NET_USER_TEAM_OFF           0x65Cu  /* lobby slot +0x168 reads this int */
 #define SH_NET_USER_NAME_OFF           0x681u  /* char[], the name the lobby prints for the user */
 #define SH_NET_GAME_SLOT_USERS_OFF     0x49D494u /* idGameLocal: 12 x 8-byte lobbyUserID per player slot (VK & GL) */
 
