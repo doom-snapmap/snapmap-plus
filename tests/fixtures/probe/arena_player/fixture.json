@@ -1,0 +1,73 @@
+{
+ "name": "arena_player",
+ "needs": [],
+ "notes": "Stock combat shotgun, plasma rifle, ammo, armor, health and haste spawners.",
+ "entities": {
+  "combat_shotgun": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/spawners/spawn_weapon",
+   "uid": 62,
+   "at": [
+    -1400,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  },
+  "plasma_rifle": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/spawners/spawn_weapon",
+   "uid": 63,
+   "at": [
+    -1080,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  },
+  "ammo_box": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/pickups/coop_pickup_spawner_ammo_box",
+   "uid": 64,
+   "at": [
+    -760,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  },
+  "armor_suit": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/pickups/coop_pickup_spawner_armor_suit",
+   "uid": 65,
+   "at": [
+    -440,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  },
+  "health_50": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/pickups/coop_pickup_spawner_health_50",
+   "uid": 66,
+   "at": [
+    -120,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  },
+  "powerup_haste": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/pickups/coop_pickup_spawner_powerup_haste",
+   "uid": 67,
+   "at": [
+    200,
+    1200,
+    0.25
+   ],
+   "doc": ""
+  }
+ }
+}

@@ -1,0 +1,40 @@
+{
+ "name": "coop",
+ "needs": [],
+ "notes": "Two starts and shared pickups for solo host and local client presentation tests.",
+ "entities": {
+  "second_start": {
+   "class": "idSnapMapGameEntity_ComboStart",
+   "inherit": "player/coop/player_start",
+   "uid": 62,
+   "at": [
+    -1800,
+    1280,
+    0.3
+   ],
+   "doc": ""
+  },
+  "shared_key": {
+   "class": "idSnapDroppable",
+   "inherit": "snapmaps/droppables/skullkey/blue_skullkey",
+   "uid": 63,
+   "at": [
+    -1200,
+    1000,
+    0.25
+   ],
+   "doc": ""
+  },
+  "shared_health": {
+   "class": "idSnapMapGameEntity_Spawner",
+   "inherit": "snapmaps/pickups/coop_pickup_spawner_health_50",
+   "uid": 64,
+   "at": [
+    -1200,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  }
+ }
+}

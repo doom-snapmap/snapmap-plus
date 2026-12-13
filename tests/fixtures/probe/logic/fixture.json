@@ -1,0 +1,206 @@
+{
+ "name": "logic",
+ "needs": [],
+ "notes": "Level start fires a relay, delay and counter. The runner binds the Script relay to its mod.",
+ "entities": {
+  "level": {
+   "class": "idSnapMapGameEntity_Level",
+   "inherit": "snapmaps/world/level",
+   "uid": 62,
+   "at": [
+    -1300,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "started": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/world/level_started",
+   "uid": 63,
+   "at": [
+    -1260,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "fire_relay": {
+   "class": "idSnapMapAction_Logic_Fire",
+   "inherit": "snapmaps/action/logic/fire",
+   "uid": 64,
+   "at": [
+    -1220,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "relay": {
+   "class": "idSnapMapLogic_Relay",
+   "inherit": "snapmaps/logic/relay",
+   "uid": 65,
+   "at": [
+    -1180,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "on_relay": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/logic/logic_fired",
+   "uid": 66,
+   "at": [
+    -1140,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "fire_timer": {
+   "class": "idSnapMapAction_Logic_Fire",
+   "inherit": "snapmaps/action/logic/fire",
+   "uid": 67,
+   "at": [
+    -1100,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "timer": {
+   "class": "idSnapMapLogic_Delay",
+   "inherit": "snapmaps/logic/delay",
+   "uid": 68,
+   "at": [
+    -1060,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "on_timer": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/logic/logic_fired",
+   "uid": 69,
+   "at": [
+    -1020,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "fire_counter": {
+   "class": "idSnapMapAction_Logic_Fire",
+   "inherit": "snapmaps/action/logic/fire",
+   "uid": 70,
+   "at": [
+    -980,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "counter": {
+   "class": "idSnapMapLogic_Count",
+   "inherit": "snapmaps/logic/count",
+   "uid": 71,
+   "at": [
+    -940,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "on_counter": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/logic/logic_fired",
+   "uid": 72,
+   "at": [
+    -900,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "fire_script": {
+   "class": "idSnapMapAction_Logic_Fire",
+   "inherit": "snapmaps/action/logic/fire",
+   "uid": 73,
+   "at": [
+    -860,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "script": {
+   "class": "idSnapMapLogic_Relay",
+   "inherit": "snapmaps/logic/relay",
+   "uid": 74,
+   "at": [
+    -820,
+    400,
+    64
+   ],
+   "doc": "",
+   "runtime_inherit": "mods/{salt}/script"
+  },
+  "on_script": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/logic/logic_fired",
+   "uid": 75,
+   "at": [
+    -780,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "encounter": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/imp",
+   "uid": 76,
+   "at": [
+    -600,
+    1300,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 77,
+   "at": [
+    -700,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_integer": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/integer",
+   "uid": 78,
+   "at": [
+    -660,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_boolean": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/boolean",
+   "uid": 79,
+   "at": [
+    -620,
+    400,
+    64
+   ],
+   "doc": ""
+  }
+ }
+}

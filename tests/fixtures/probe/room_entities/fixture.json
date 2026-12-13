@@ -1,0 +1,106 @@
+{
+ "name": "room_entities",
+ "needs": [],
+ "notes": "Door, lift, light, speaker, screen, trigger, gravity volume and two props.",
+ "entities": {
+  "door": {
+   "class": "idInteractable_Obstacle_SnapDoor",
+   "inherit": "snapmaps/doors/industrial_door_horizontal_split",
+   "uid": 62,
+   "at": [
+    -500,
+    600,
+    0.25
+   ],
+   "doc": "Freestanding horizontal split door, separate from the caps."
+  },
+  "mover": {
+   "class": "idMover",
+   "inherit": "snapmaps/func/snap_lift",
+   "uid": 63,
+   "at": [
+    -500,
+    1300,
+    0.25
+   ],
+   "doc": "Signal-operated lift."
+  },
+  "gravity_volume": {
+   "class": "idVolume_Gravity",
+   "inherit": "snapmaps/unknown",
+   "uid": 64,
+   "at": [
+    -1400.0,
+    1600.0,
+    192.0
+   ],
+   "doc": "An idVolume_Gravity of scale 0.25: a 256 x 256 x 256 box in the air, its bottom 192 units above the floor, centred on x -1400, y 1600."
+  },
+  "drop_prop": {
+   "class": "idSnapDroppable",
+   "inherit": "snapmaps/droppables/skullkey/blue_skullkey",
+   "uid": 65,
+   "at": [
+    -1400.0,
+    1300.0,
+    0.25
+   ],
+   "doc": "A droppable skull key (rigid-body physics, and a touch component, so it touches triggers), resting on the floor 300 units from the volume's footprint. Put it above the volume (z 700 at the volume's centre) and it falls into the volume, through it and out below."
+  },
+  "prop": {
+   "class": "idProp",
+   "inherit": "snapmaps/moveable_props/box01",
+   "uid": 66,
+   "at": [
+    -1700.0,
+    1300.0,
+    0.25
+   ],
+   "doc": "A SnapMap physics prop (a metal box, idProp). idProp has no touch component, so it never touches a volume."
+  },
+  "trigger": {
+   "class": "idVolume_Trigger_Editable",
+   "inherit": "snapmaps/triggers/box/box",
+   "uid": 67,
+   "at": [
+    -1000.0,
+    600.0,
+    0.25
+   ],
+   "doc": "A SnapMap Box Trigger, 128 units a side, away from the player start."
+  },
+  "speaker": {
+   "class": "idSnapMapGameEntity_Speaker",
+   "inherit": "snapmaps/audio/2d_speaker",
+   "uid": 68,
+   "at": [
+    -1700.0,
+    700.0,
+    64.0
+   ],
+   "doc": "A SnapMap 2D speaker (play_pianoc4)."
+  },
+  "light": {
+   "class": "idSnapMapGameEntity_Light",
+   "inherit": "snapmaps/light/user_dynamic_point",
+   "uid": 69,
+   "at": [
+    -1400.0,
+    1000.0,
+    200.0
+   ],
+   "doc": "A SnapMap dynamic point light."
+  },
+  "screen": {
+   "class": "idInteractable",
+   "inherit": "snapmaps/interactibles/gui/screen_5",
+   "uid": 70,
+   "at": [
+    -1100.0,
+    1300.0,
+    1.75
+   ],
+   "doc": "A SnapMap GUI screen (screen_5)."
+  }
+ }
+}
