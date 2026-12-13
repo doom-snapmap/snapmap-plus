@@ -2290,7 +2290,6 @@ static net_handle_reliable_fn  g_orig_handle_reliable;
 static int                     g_handle_reliable_hooked;
 static int                     g_handle_reliable_failed;
 static void                  **g_session_slot;
-static void                  **g_game_slot;
 static void                  **g_common_slot;
 
 static int av_only(unsigned long code)
@@ -2338,9 +2337,9 @@ static int eng_connected_remote_peers(void *lobby)
 static int eng_is_host(void)
 {
     int host = 1;
-    if (!g_game_slot || !g_fn_game_is_server) return 1;
+    if (!g_fn_game_is_server) return 1;
     __try {
-        void *game = *g_game_slot;
+        void *game = sh_entity_gamemgr();
         if (game) host = g_fn_game_is_server(game) != 0 ? 1 : 0;
     } __except (av_only(GetExceptionCode())) {
         host = 1;
@@ -2762,7 +2761,6 @@ int sh_script_net_install(const uint8_t *module_base)
     if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_PLAYER_PEER_MASK], &r) == SIG_OK) {
         g_fn_player_peer_mask = (net_player_peer_mask_fn)r.addr;
         g_session_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_SESSION_OFF);
-        g_game_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_PEERMASK_GAME_OFF);
         ok++;
     }
     if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_GAME_IS_SERVER], &r) == SIG_OK) {
@@ -2773,13 +2771,10 @@ int sh_script_net_install(const uint8_t *module_base)
     if (!g_common_slot) {
         g_common_slot = (void **)glb_resolve(module_base, "validator_manager", NULL);
     }
-    if (!g_game_slot) {
-        g_game_slot = (void **)glb_resolve(module_base, "game_manager_slot", NULL);
-    }
 
     sh_script_net_set_engine(&k_net_engine);
     sh_script_net_register();
-    if (ok >= 3 && g_session_slot && g_game_slot && g_common_slot) {
+    if (ok >= 3 && g_session_slot && sh_entity_game_bound() && g_common_slot) {
         backend_log(custom_ok >= 2
             ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 recv)"
             : "SCRIPTS: host co-op reliable presentation transport (0x18, 0x7D-0x85) resolved");

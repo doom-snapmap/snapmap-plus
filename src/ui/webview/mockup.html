@@ -380,6 +380,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         </section>
         <label for="pcName">Name</label>
         <input type="text" class="pc-name" id="pcName" value="" readonly>
+        <div id="pcReadOnly" class="pc-readonly" hidden>Read-only. Run the Snapmap+ installer to update this prefab.</div>
         <label for="pcDesc">Description</label>
         <textarea class="pc-desc" id="pcDesc" placeholder="What is this prefab for? Saved automatically when you leave the field."></textarea>
         <label for="pcTags">Tags</label>
@@ -619,11 +620,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
               <div class="settings-row" id="settingsContentRow" data-keywords="disk space cache storage remove delete clean clear free gigabytes maps played kept downloaded">
                 <div class="settings-row-copy">
                   <div class="settings-row-title">Map content cache</div>
-                  <div class="settings-row-desc">Cached mod content from published maps you played. Maps saved in My Maps, Downloaded Maps, or Prefabs keep their content until deleted.</div>
+                  <div class="settings-row-desc">Clears unused content from published maps you played. Saved maps and prefabs keep their files.</div>
                   <div class="settings-row-meta plain" id="settingsContentNote">Reading the map content...</div>
                 </div>
                 <div class="settings-row-actions">
-                  <button type="button" class="btn" id="settingsContentSweep">Clear cache</button>
+                  <button type="button" class="btn" id="settingsContentSweep" disabled>Clear cache</button>
                 </div>
               </div>
             </div>

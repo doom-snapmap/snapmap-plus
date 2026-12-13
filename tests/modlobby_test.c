@@ -77,6 +77,9 @@ static void gate(void)
     CHECK(sh_modlobby_waiting_line(m, 3, out, sizeof out) == 1);
     CHECK(!strcmp(out, "Waiting for this map's mod content: Sam 40%, Robin."));
     CHECK(sh_modlobby_waiting_line(&m[1], 1, out, sizeof out) == 0 && !out[0]);
+    sh_modlobby_test_reset();
+    sh_modlobby_note(1, SH_MODLOBBY_CODE_PROGRESS);
+    CHECK(sh_modlobby_waiting_line(m, 1, out, sizeof out) && !strstr(out, "0%"));
 
     printf("-- long names give way to \"and N more\" within the dialog's 255 bytes\n");
     {

@@ -680,6 +680,30 @@ int main(void)
     CHECK(g_naudio_stopped == 1 && g_audio_stopped_ids[0] == 101);
     CHECK(g_naudio_unreg == 2 && g_audio_unreg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_unreg_objs[1] == 9001);
 
+    /* Every successful hide must survive the other owners closing, including owner 33. */
+    {
+        sh_script_mod_desc owners[33];
+        char salts[33][16];
+        uint32_t hide, show, sp_hide, sp_show;
+        for (int i = 0; i < 33; i++) {
+            snprintf(salts[i], sizeof salts[i], "hud%02d", i);
+            owners[i] = (sh_script_mod_desc){ salts[i], "HUD test" };
+        }
+        g_src = "api = 1\non.map_start(function() assert(ui.hide_widget('reticle', true)) end)\n";
+        int nowners = sh_script_map_start(owners, 33, &src, 43, 0.0);
+        CHECK(nowners == 33);
+        if (nowners != 33) {
+            char *why = sh_script_stop_line_dup(salts[0]);
+            printf("owners running: %d, first: %s\n", nowners, why ? why : "none");
+            free(why);
+        }
+        for (int i = 0; i < 32; i++) sh_script_hud_clear_owner(salts[i]);
+        sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+        CHECK(hide == 8u);
+        sh_script_map_end();
+        sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+        CHECK(hide == 0);
+    }
     if (g_fail) return 1;
     printf("script_platform_api_test: ok\n");
     return 0;

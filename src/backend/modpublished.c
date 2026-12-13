@@ -1210,31 +1210,34 @@ static int pub_job_rows(pub_job *job, const pub_hold *h)
     return 1;
 }
 
-/* The download's progress as the player sees it: "Getting this map's mod content: Eternal Demons (2 of 3), 84 of 212
- * MB." */
-static char *pub_progress_text(const char *thing, const char *name, long current, size_t count, long long done,
-                               long long total)
+/* Keep small transfers legible. Only share the unit when both quantities use it. */
+static const char *pub_quantity(char *out, size_t cap, unsigned long long bytes)
 {
-    if (total > 0)
-        return sh_textf("Getting this %s's mod content: %s (%ld of %u), %.0f of %.0f MB.", thing, name, current + 1,
-                        (unsigned)count, done / 1048576.0, total / 1048576.0);
-    if (done > 0)
-        return sh_textf("Getting this %s's mod content: %s (%ld of %u), %.0f MB.", thing, name, current + 1, (unsigned)count,
-                        done / 1048576.0);
-    return sh_textf("Preparing this %s's mod content: %s (%ld of %u).", thing, name, current + 1, (unsigned)count);
+    static const char *units[] = { "B", "KB", "MB", "GB", "TB", "PB", "EB" };
+    size_t i = 0;
+    double value = (double)bytes;
+    while (value >= 1024.0 && i + 1 < sizeof units / sizeof units[0]) { value /= 1024.0; i++; }
+    _snprintf_s(out, cap, _TRUNCATE, value < 10 && value != (int)value ? "%.1f" : "%.0f", value);
+    return units[i];
 }
 
-/* The same progress for the game's progress widget, one short line: "Eternal Demons: 84 of 212 MB." for one mod, "Mod
- * content: 84 of 212 MB." for several, a long mod name cut with "..." so the line never wraps. */
-#define PUB_PROGRESS_LINE_CAP 38   /* characters the widget shows on one line at its font (39 measured, one spare) */
+static void pub_progress_amount(char *out, size_t cap, long long done, long long total)
+{
+    char a[24], b[24];
+    const char *from = pub_quantity(a, sizeof a, done);
+    const char *to = pub_quantity(b, sizeof b, total);
+    if (!strcmp(from, to)) _snprintf_s(out, cap, _TRUNCATE, "%s of %s %s", a, b, to);
+    else _snprintf_s(out, cap, _TRUNCATE, "%s %s of %s %s", a, from, b, to);
+}
+
+/* Leave enough room for the entire amount on the game's single line. */
+#define PUB_PROGRESS_LINE_CAP 38
 #define PUB_PROGRESS_GRACE_MS 400ull
-static char *pub_progress_short(const char *name, size_t count, long long done, long long total)
+static char *pub_progress_short(const char *name, size_t count, const char *bytes)
 {
     char amount[48], label[PUB_PROGRESS_LINE_CAP + 1];
     size_t room;
-    if (total > 0) _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %.0f of %.0f MB.", done / 1048576.0, total / 1048576.0);
-    else if (done > 0) _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %.0f MB.", done / 1048576.0);
-    else _snprintf_s(amount, sizeof amount, _TRUNCATE, ": preparing...");
+    _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %s.", bytes);
     if (count != 1 || !name || !name[0]) name = "Mod content";
     room = strlen(amount) < PUB_PROGRESS_LINE_CAP - 4 ? PUB_PROGRESS_LINE_CAP - strlen(amount) : 4;
     if (strlen(name) <= room) strcpy_s(label, sizeof label, name);
@@ -1267,8 +1270,17 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
             line = sh_text("Preparing campaign content from your DOOM files.");
             shown = sh_text("Preparing DOOM campaign content...");
         } else {
-            line = pub_progress_text(pub_thing(h->hook), job->names[current], current, job->count, done, total);
-            shown = pub_progress_short(job->names[current], job->count, done, total);
+            if (done <= 0 || total <= 0) {
+                const char *phase = !done && !total ? "Checking map content..." : "Preparing download...";
+                line = sh_text(phase);
+                shown = sh_text(phase);
+            } else {
+                char bytes[48];
+                pub_progress_amount(bytes, sizeof bytes, done, total);
+                line = sh_textf("Getting this %s's mod content: %s (%ld of %zu), %s.", pub_thing(h->hook),
+                                job->names[current], current + 1, job->count, bytes);
+                shown = pub_progress_short(job->names[current], job->count, bytes);
+            }
         }
         if (line && shown) {
             if (h->progress_shown && (total > 0 || done > 0)) pub_print(line);
@@ -1880,9 +1892,13 @@ static int pub_lobby_check(pub_hold *h)
             pub_job_progress_read(h->job, NULL, &done, &total, NULL);
             if (total > 0) rem = total > done ? (unsigned long long)(total - done) : 0;
         }
+        char amount[24], suffix[40] = "";
+        if (rem) {
+            const char *unit = pub_quantity(amount, sizeof amount, rem);
+            _snprintf_s(suffix, sizeof suffix, _TRUNCATE, " (%s %s)", amount, unit);
+        }
         char *said = sh_textf("The host started the match before this map's mod content was here, so you left the lobby. "
-                              "It keeps downloading (%.0f MB); join the lobby again when it is done.",
-                              (double)rem / (1024.0 * 1024.0));
+                              "It keeps downloading%s; join the lobby again when it is done.", suffix);
         h->in_lobby = 0;
         h->start_held = 0;
         pub_leave_lobby(h, h->hook, h->owner);

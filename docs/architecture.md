@@ -406,6 +406,8 @@ bound to the new row, and only then is the edit committed as one undo step and t
 The window's Save, SnapStack's `bsin`/`bscls`/`bsincls`, the one-field slots and the entity-JSON commit in
 `apply_engine.c` all go through it. The editor draws an entity from its row and its definition together,
 which is why no step before the last one may redraw it.
+SnapStack checks the placement guard before taking any IDs. Once Play is requested, its copy
+of the map has already been made, even while the editor still looks active.
 
 Entity State takes private Inherit names from the serving index. A mod can supply a choice
 before its first placement. Saving the new Inherit requires the map scope to have activated
@@ -5531,12 +5533,12 @@ read outside the editor (the hub after a play) says nothing and asks nothing".
 The editor object's edit and session byte are no such sign: both outlive the
 editor, so they read the hub as an editor with a map.
 
-The progress line. While the job runs the player sees where it is in the
-game's own progress line, the one the game shows while it downloads a published
-map: "Getting this map's mod content: Eternal Demons (2 of 3), 84 of 212 MB."
-(`pub_progress_text`; "this prefab's" for a prefab, no total when the size is
-not known yet), its text replaced in place every two seconds, never taken down
-and raised again, and the console prints the same line from the second one on.
+The progress line. A quick cache hit finishes silently. A longer check displays
+"Checking map content..." and a transfer awaiting its first bytes or total says
+"Preparing download...". Once both counts are positive, the short widget and the
+console use the same amount, such as "84 of 212 MB" or "1 KB of 212 MB".
+The console also names the mod and its position in the job. The host receives
+progress in five percent steps and omits the percentage until it is positive.
 The line is not shown for the open editor map's fetch
 (`SH_MODPUB_EDITOR_OPEN`), which has no completion behind it. Nothing is
 asked, so the player cannot cancel it; leaving a lobby, another map load or a
@@ -6530,6 +6532,11 @@ the refresh after a rescan, and the open's one notice is what the store could
 not supply, or, when the editor shows the new objects only at the next open,
 that they are here.
 
+Settings previews Clear cache through the same mark and file walk as a real sweep.
+Each cached payload file counts once, including files shared between played and
+saved maps. Any surviving reference keeps the entire file. The per-map report
+remains available separately. An unreadable saved reference disables clearing.
+
 The sweep (`sh_cache_sweep`, at start on a thread of its own, and from Settings
 -> Mods -> Clear cache) keeps every unit a kept map names (the local saves of
 My Maps, read through `saved_maps.c`, the one reader of the game's save slots,
@@ -6804,6 +6811,12 @@ A missing `EditorObjectPick` signature logs `PICK: origin handle SKIPPED` and le
 pick alone.
 
 ## Editor entities across Play
+
+For live entities, `entity.c` resolves the game on each call. The engine scopes
+`game_manager_slot` to game callbacks and restores its previous value afterward.
+During editor Play an empty slot falls back to the running game owned by
+`idCommonLocal`. The network role check uses the same resolver. No caller can
+keep that pointer across a map change.
 
 A placed entity's block (`idSnapEntityEdit` at +8 of a refcounted holder, 0x6f0 bytes) reads its
 definition once, when it is built or edited (`GridRefreshEntityFromDef`), and keeps raw pointers to

@@ -124,6 +124,7 @@ int sh_typeinfo_check_due(int cache_count, int max_types, int game_ready)
 #ifndef SH_MODTYPEINFO_PURE
 #include "signatures.h"
 #include "engine_globals.h"
+#include "common_game.h"
 #include "backend_log.h"
 #include "patch.h"
 #include "process_heap_scope.h"
@@ -142,9 +143,7 @@ int sh_typeinfo_check_due(int cache_count, int max_types, int game_ready)
 #define RESOURCE_NAME_OFF   0x08
 /* idSnapEntityEdit: the pooled entityDef name Get looks up. */
 #define ENTITY_KEY_OFF      0x58
-/* The reflection validator's game accessor (vtable +0x240, what Build calls)
- * and the game's temporary-entity API (idGameLocal vtable). */
-#define VSLOT_GAME          0x240
+/* The game's temporary-entity API (idGameLocal vtable). */
 #define GSLOT_CREATE        0x448   /* entity *(game, decl, const state[0x14]) */
 #define GSLOT_WRITE_STATE   0x378   /* void(game, entity, text, 1) */
 #define GSLOT_DESTROY       0x470   /* void(game, entity) */
@@ -182,7 +181,6 @@ typedef void (*ti_tt_dtor_fn)(void *obj);
 typedef void (*ti_tree_text_fn)(void *tree, void *obj);
 typedef void (*ti_tree_destroy_fn)(void *tree);
 typedef void *(*ti_decl_find_fn)(void *ctx, const void *name, unsigned char flag);
-typedef void *(*ti_game_fn)(void *validator);
 typedef void *(*ti_create_fn)(void *game, void *decl, void *state);
 typedef void (*ti_write_fn)(void *game, void *entity, void *obj, int flag);
 typedef void (*ti_destroy_fn)(void *game, void *entity);
@@ -272,15 +270,6 @@ static void ti_tree_free(void *context, void *tree)
     free(tree);
 }
 
-static void *ti_game(void)
-{
-    void *validator = NULL, *vtbl = NULL, *fn = NULL;
-    if (!g_validator_at || !ti_rd_ptr(g_validator_at, &validator) || !validator) return NULL;
-    if (!ti_rd_ptr(validator, &vtbl) || !vtbl) return NULL;
-    if (!ti_rd_ptr((unsigned char *)vtbl + VSLOT_GAME, &fn) || !fn) return NULL;
-    return ((ti_game_fn)fn)(validator);
-}
-
 static void *ti_game_slot(void *game, size_t slot)
 {
     void *vtbl = NULL, *fn = NULL;
@@ -295,7 +284,7 @@ static int ti_game_ready(void)
     void *game = NULL;
     int ready = 0;
     __try {
-        game = ti_game();
+        game = sh_common_game(g_validator_at);
         ready = game && ti_game_slot(game, GSLOT_CREATE) && ti_game_slot(game, GSLOT_WRITE_STATE) &&
                 ti_game_slot(game, GSLOT_DESTROY);
     } __except (EXCEPTION_EXECUTE_HANDLER) { ready = 0; }
@@ -321,7 +310,7 @@ static void *ti_build(const void *key, char *why, size_t cap)
     g_depth++;
     __try {
         decl = g_decl_find(g_res_ctx, key, 0);
-        game = decl ? ti_game() : NULL;
+        game = decl ? sh_common_game(g_validator_at) : NULL;
         create = (ti_create_fn)ti_game_slot(game, GSLOT_CREATE);
         write = (ti_write_fn)ti_game_slot(game, GSLOT_WRITE_STATE);
         destroy = (ti_destroy_fn)ti_game_slot(game, GSLOT_DESTROY);

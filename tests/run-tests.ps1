@@ -113,6 +113,7 @@ $tests = @(
     @{ name = "modscene_place_test"; src = 'modscene_place_test.c ..\src\backend\modscene_place.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING /DSH_MODSCENE_PLACE_PURE'; arg = "" }
     @{ name = "apply_dispatch_test"; serial = $true; src = 'apply_dispatch_test.c ..\src\fault_shield\shield_module.c ..\src\backend\prefab_grab.c ..\src\backend\entity_bounds.c ..\src\backend\mp_json.c ..\src\backend\perf.c ..\src\backend\nav_snapshot.c ..\src\backend\nav_entitydef.c ..\src\backend\nav_regions.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\sha256.c ..\src\common\snapmap_plus_iface.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_placed_names_test"; src = 'editor_placed_names_test.c ..\src\backend\editor_placed_names.c ..\src\backend\editor_undo.c'; defs = '/DSH_EDITOR_UNDO_TESTING'; arg = "" }
+    @{ name = "entity_game_test"; src = 'entity_game_test.c'; arg = "" }
     @{ name = "snapstack_pair_test"; src = 'snapstack_pair_test.c ..\src\backend\editor_toast.c'; defs = '/Gy'; arg = "" }
     @{ name = "editor_toast_test"; src = 'editor_toast_test.c ..\src\backend\editor_toast.c'; arg = "" }
     @{ name = "crash_report_test"; src = 'crash_report_test.c ..\src\fault_shield\shield_module.c ..\src\fault_shield\crash_record_format.c ..\src\backend\config_json.c'; arg = "" }

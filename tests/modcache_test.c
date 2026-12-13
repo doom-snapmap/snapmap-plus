@@ -1177,7 +1177,15 @@ static void test_cache(const char *top)
             DeleteFileA(kept_part);
             DeleteFileA(path);
         }
+        /* Shared bytes count once, on the kept side. Preview must leave both units intact. */
+        sh_cache_sweep_stats plan;
+        sh_cache_preview_clear(&plan);
+        CHECK(!plan.unreadable && plan.bytes_removed > 0 && plan.bytes_kept > 0);
+        CHECK(sh_cache_unit_state(barrel.hash, NULL, NULL, NULL) == 1);
         CHECK(sh_cache_sweep(1, NULL, 0, &st));      /* Remove content of maps you only played */
+        CHECK(st.bytes_removed == plan.bytes_removed && st.bytes_kept == plan.bytes_kept);
+        sh_cache_preview_clear(&plan);
+        CHECK(!plan.bytes_removed && plan.bytes_kept == st.bytes_kept);
         CHECK(st.units_removed == 1 && st.served_removed == 1 && sh_cache_unit_state(barrel.hash, NULL, NULL, NULL) == -1);
         CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\content\\files", mt_cache_dir(mods));
@@ -1206,6 +1214,8 @@ static void test_cache(const char *top)
             mt_mkdirs_for(saves);
             if (map) write_slot(saves, "0123456789ABCDEF0123", "aaaa", map, len);
             bind_save_session(NULL, 0);
+            sh_cache_preview_clear(&plan);
+            CHECK(plan.unreadable && !plan.bytes_removed);
             CHECK(sh_cache_sweep(1, NULL, 0, &st) && st.unreadable && !st.units_removed);
             sh_cache_set_map_folders(NULL, NULL);
             bind_game_paths(native, NULL, 0);

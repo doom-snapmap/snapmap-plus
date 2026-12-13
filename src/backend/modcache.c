@@ -5298,7 +5298,7 @@ static void mc_kept_read(mc_kept *k, int drop_played)
 static sh_cache_held_fn g_held, g_held_releases;
 
 static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int include_providers,
-                        sh_cache_sweep_stats *out)
+                        int preview, sh_cache_sweep_stats *out)
 {
     mc_kept kept;
     mc_set blobs = { 0 };
@@ -5342,7 +5342,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
     st.maps = kept.maps;
     if (kept.unreadable) {
         /* A kept map that does not read may use any unit here: nothing is removed until it reads. */
-        mc_logf("MODS: content: the sweep removed nothing because it could not read every kept map or prefab (%zu unreadable)",
+        if (!preview) mc_logf("MODS: content: the sweep removed nothing because it could not read every kept map or prefab (%zu unreadable)",
                 kept.unreadable);
         st.unreadable = kept.unreadable;
         goto done;
@@ -5419,7 +5419,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
                 if (!strcmp(g_inflight_units[j].hash, hash)) { held_now = 1; break; }
             ReleaseSRWLockShared(&g_lock);
             if (!held_now) {
-                if (mc_delete(path)) st.units_removed++;
+                if (!preview && mc_delete(path)) st.units_removed++;
                 free(path);
                 continue;
             }
@@ -5448,7 +5448,8 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
             unsigned long long size = 0;
             if (path && mc_hex64(leaves[j]) && !mc_set_has(&blobs, leaves[j])) {
                 (void)mc_exists(path, &size);
-                if (mc_delete(path)) { st.blobs_removed++; st.bytes_removed += size; }
+                if (preview || mc_delete(path)) { st.blobs_removed++; st.bytes_removed += size; }
+                else st.bytes_kept += size;
             } else if (path && mc_exists(path, &size)) st.bytes_kept += size;
             free(path);
         }
@@ -5456,6 +5457,10 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         free(sub);
     }
     mc_list_free(names, names ? n : 0);
+    if (preview) {
+        ReleaseSRWLockExclusive(&g_disk);
+        goto done;
+    }
     /* Compositions no kept map's row uses, and what a crash left of a composition being made or replaced. */
     names = sdir ? mc_list(sdir, "*", 1, &n) : NULL;
     for (i = 0; names && i < n; i++) {
@@ -5885,12 +5890,17 @@ void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
 
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, held, held_count, 0, out);
+    return mc_sweep_run(drop_played, held, held_count, 0, 0, out);
 }
 
 int sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, NULL, 0, 1, out);
+    return mc_sweep_run(drop_played, NULL, 0, 1, 0, out);
+}
+
+void sh_cache_preview_clear(sh_cache_sweep_stats *out)
+{
+    (void)mc_sweep_run(1, NULL, 0, 1, 1, out);
 }
 
 /* The sweep at start and after a map is deleted or a mod uninstalled, off the calling thread. */

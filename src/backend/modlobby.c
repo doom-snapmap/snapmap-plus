@@ -290,7 +290,7 @@ static void lb_member_text(const sh_modlobby_member *m, int with_parens, char *o
 {
     int percent, state = sh_modlobby_state_of(m->user, &percent);
     const char *name = m->name && m->name[0] ? m->name : "a player";
-    if (state == SH_MODLOBBY_DOWNLOADING)
+    if (state == SH_MODLOBBY_DOWNLOADING && percent > 0)
         _snprintf_s(out, cap, _TRUNCATE, with_parens ? "%s (%d%%)" : "%s %d%%", name, percent);
     else if (state == SH_MODLOBBY_FAILED)
         _snprintf_s(out, cap, _TRUNCATE, with_parens ? "%s (could not get it)" : "%s could not get it", name);

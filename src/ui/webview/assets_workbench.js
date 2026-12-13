@@ -13,6 +13,32 @@ var assetsWorkbench = (function () {
   var DECL_HIGHLIGHT_MAX = 262144;   // characters; longer text is shown plain so the page stays responsive
   var HEX_BYTES = 256;
 
+  /* A selection can outlive focus, for example after dragging through highlighted tokens.
+     Give text controls and the editable declaration editor their own native shortcuts. */
+  function selectDeclaration(ev, doc) {
+    if (ev.defaultPrevented || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey ||
+        (ev.key !== 'a' && ev.key !== 'A')) return;
+    var target = ev.target;
+    if (target && (target.isContentEditable || (target.closest && target.closest('input, textarea, select')))) return;
+    var sel = doc.getSelection();
+    if (!sel) return;
+    var pane = target && target.closest && target.closest('pre.ab-decl-text');
+    if (!pane && sel.rangeCount && !sel.isCollapsed) {
+      var node = sel.getRangeAt(0).commonAncestorContainer;
+      if (node.nodeType !== 1) node = node.parentElement;
+      pane = node && node.closest('pre.ab-decl-text');
+    }
+    if (!pane || !pane.getClientRects().length) return;
+    ev.preventDefault();
+    var range = doc.createRange();
+    range.selectNodeContents(pane);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener)
+    document.addEventListener('keydown', function (ev) { selectDeclaration(ev, document); }, true);
+
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -505,7 +531,7 @@ var assetsWorkbench = (function () {
     return wrap;
   }
 
-  return {registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
+  return {selectDeclaration: selectDeclaration, registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
     listStages: listStages, pickStage: pickStage, createWorkbench: createWorkbench,
     buildCombo: buildCombo, hexDump: hexDump, formatBytes: formatBytes, esc: esc};
 })();

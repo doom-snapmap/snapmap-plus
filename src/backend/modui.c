@@ -4915,6 +4915,7 @@ static int mu_content(const char *arg)
     char *message = NULL;
     mu_buf b;
     mu_lines lines = {0};
+    sh_cache_sweep_stats plan;
     int ok = 1, swept = arg && !strcmp(arg, "removePlayed");
     if (swept) {
         sh_cache_sweep_stats st;
@@ -4935,13 +4936,17 @@ static int mu_content(const char *arg)
         } else if (st.units_removed || st.served_removed || st.partials_removed) {
             message = sh_text("Cleared cached map content.");
         } else {
-            message = sh_text("No cached map content to clear.");
+            message = sh_text("The cache changed. Check the current size in Settings.");
         }
     }
     (void)sh_cache_report(mu_content_line, &lines);
+    sh_cache_preview_clear(&plan);
     memset(&b, 0, sizeof b);
     mu_result_head(&b, action, ok, message ? message : lines.storage ? lines.storage : "");
     mu_kstr(&b, "storage", lines.storage ? lines.storage : "", 0);
+    mu_knum(&b, "evictableBytes", plan.bytes_removed, 0);
+    mu_knum(&b, "retainedBytes", plan.bytes_kept, 0);
+    mu_knum(&b, "unreadable", plan.unreadable, 0);
     mu_key(&b, "lines", 0);
     mu_putn(&b, "[", 1);
     if (lines.text.len) mu_putn(&b, lines.text.p, lines.text.len);

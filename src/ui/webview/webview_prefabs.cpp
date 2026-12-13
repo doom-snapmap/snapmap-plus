@@ -977,7 +977,7 @@ static std::string ui_prefab_mods_status(const std::string &meta)
 void ui_send_prefab_detail(const std::string &name, const std::string &folder)
 {
     if (!g_webview) return;
-    int entityCount = 0;
+    int entityCount = 0, source = 0;
     bool ok = false, modules = false;
     std::string metaBody, sceneBody, fileBody;
     std::wstring sig;
@@ -986,7 +986,7 @@ void ui_send_prefab_detail(const std::string &name, const std::string &folder)
         const char *path = pathText.c_str();
         bool whole = ui_read_prefab_scene(path, fileBody);
         std::string fileType;
-        metaBody = ui_prefab_view(path, whole ? &fileBody : nullptr, nullptr, whole ? nullptr : &fileType);
+        metaBody = ui_prefab_view(path, whole ? &fileBody : nullptr, &source, whole ? nullptr : &fileType);
         if (whole) {
             sceneBody = fileBody;
             sceneBody.resize(sh_prefab_block_strip(&sceneBody[0], sceneBody.size()));
@@ -1005,6 +1005,7 @@ void ui_send_prefab_detail(const std::string &name, const std::string &folder)
     json += L"\",\"sig\":\""; json += sig;
     json += L"\",\"ok\":"; json += ok ? L"true" : L"false";
     json += modules ? L",\"prefabKind\":\"modules\"" : L",\"prefabKind\":\"objects\"";
+    if (source == 2) json += L",\"earlier\":true";
     json += L",\"meta\":\""; json += sh_webview_json::escape_wide(metaBody.c_str());
     json += L"\",\"scene\":\""; json += sh_webview_json::escape_wide(sceneBody.c_str());
     json += L"\",\"count\":"; json += std::to_wstring(entityCount);

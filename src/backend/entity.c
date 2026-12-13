@@ -11,6 +11,8 @@
 #include "commands.h"
 #include "clipboard.h"
 #include "engine_globals.h"
+#include "common_game.h"
+#include "modserve.h"
 #include "host_image.h"
 #include "backend_log.h"
 #include "dumpmap_path.h"
@@ -46,6 +48,7 @@ typedef int   (*map_writer_fn)(void *map, const char *path);
 /* The singleton slot is cached, not its value: the game manager is NULL at startup and read lazily after a map
  * loads. */
 static const uint8_t   *g_gamemgr_slot = NULL;
+static const void *g_common_slot;
 static void            *g_cmdsys       = NULL;
 static spawn_by_def_fn  g_spawn_by_def = NULL;
 static map_getter_fn    g_map_getter   = NULL;
@@ -109,14 +112,12 @@ static const uint8_t *sh_resolve_gamemgr_slot(const sig_result *results, size_t 
     return NULL;
 }
 
-/* Reads the manager at invocation; a bare shell may have no live game. */
 static void *get_gamemgr(void)
 {
-    if (!g_gamemgr_slot) return NULL;
-    void *obj = NULL;
-    if (sh_safe_read(g_gamemgr_slot, (uint8_t *)&obj, sizeof obj)) return obj;
-    return NULL;
+    return sh_current_game(g_gamemgr_slot, g_common_slot, sh_modserve_engine_in_play);
 }
+
+int sh_entity_game_bound(void) { return g_gamemgr_slot != NULL; }
 
 static void *read_vfn(void *self, size_t slot)
 {
@@ -602,6 +603,7 @@ int sh_entity_install(const sig_result *results, size_t n, const uint8_t *module
     }
 
     g_gamemgr_slot = sh_resolve_gamemgr_slot(results, n, module_base);
+    g_common_slot = (const void *)glb_resolve(module_base, "validator_manager", NULL);
     g_cmdsys       = cmdsys;
     (void)sh_load_screen_stop_add_map_end(cheat_keep_map_end);
     g_spawn_by_def = (spawn_by_def_fn)sig_addr_by_name(results, n, "SpawnByEntityDef");

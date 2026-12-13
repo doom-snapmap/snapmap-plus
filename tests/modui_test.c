@@ -60,6 +60,12 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
 static const char *g_cache_line[4];
 static const char *g_cache_row[4];
 static int g_cache_lines_n;
+void sh_cache_preview_clear(sh_cache_sweep_stats *out)
+{
+    memset(out, 0, sizeof *out);
+    out->bytes_removed = 4294967300ull;
+    out->bytes_kept = 123456;
+}
 int sh_cache_report(sh_cache_line_fn fn, void *context)
 {
     int i;
@@ -1436,6 +1442,7 @@ int main(int argc, char **argv)
                        "\"Map content: 1.6 MB for 2 maps.\",\"Part of another mod is here.\"]"));
         CHECK(has(doc, "\"rows\":[\"00aa11bb22cc33dd44ee55ff66778899\",\"99887766ff55ee44dd33cc22bb11aa00\",\"\",null]"));
         CHECK(has(doc, "\"storage\":\"Map content: 1.6 MB for 2 maps.\""));
+        CHECK(has(doc, "\"evictableBytes\":4294967300,\"retainedBytes\":123456,\"unreadable\":0"));
         free(doc);
 
         memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
@@ -1448,6 +1455,9 @@ int main(int argc, char **argv)
         free(doc);
 
         memset(&g_sweep_stats, 0, sizeof g_sweep_stats);
+        doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
+        CHECK(has(doc, "The cache changed.") && !has(doc, "No cached map content to clear"));
+        free(doc);
         g_sweep_stats.unreadable = 2;
         doc = run_doc(SH_MODS_ACT_CONTENT, "removePlayed");
         CHECK(has(doc, "\"ok\":false,\"message\":\"Could not clear cached map content because 2 saved maps or prefabs could not be read.\""));

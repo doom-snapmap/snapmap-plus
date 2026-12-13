@@ -9,6 +9,42 @@
 
 namespace sh_mods_message {
 
+inline bool queueable_read(int action, const std::string &arg)
+{
+    if (action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
+        action == SH_MODS_ACT_EDITOR_IDS || action == SH_MODS_ACT_WORKSHOP_READ)
+        return true;
+    if (action == SH_MODS_ACT_CONTENT) return arg.empty();
+    if (action == SH_MODS_ACT_KEY) return arg == "status" || arg == "later";
+    return false;
+}
+
+/* A Settings refresh also starts independent status reads. Remember an explicit Clear
+ * behind such a read, without waiting behind or repeating any other write. UI thread
+ * only: classify at dispatch, before the worker can change its private arguments. */
+struct PendingClear {
+    bool reading = false, pending = false;
+
+    void started(int action, const std::string &arg)
+    {
+        reading = action == 0 || queueable_read(action, arg);
+    }
+
+    bool defer(int action, const std::string &arg)
+    {
+        if (!reading || action != SH_MODS_ACT_CONTENT || arg != "removePlayed") return false;
+        pending = true;
+        return true;
+    }
+
+    bool take()
+    {
+        bool requested = pending;
+        pending = false;
+        return requested;
+    }
+};
+
 inline const wchar_t *action_name(int action)
 {
     switch (action) {

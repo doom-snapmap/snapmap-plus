@@ -1426,17 +1426,28 @@ static void download_progress(void)
     finish_gated_fetch();
     CHECK(F.resumes == 1 && F.progress_hides == 1 && !F.progress_up && F.asks == 0 && F.releases == 0);
 
-    printf("-- the progress line without a total says the megabytes alone; with two rows it counts them\n");
-    progress_line_for(PINNED_MAP);
-    F.prog_set = 1;
-    F.prog_done = 5ull << 20;
-    F.prog_total = 0;
-    tick(1);
-    wait_progress_sent();
-    tick(1);
-    CHECK(!strcmp(F.last_progress, "Eternal Demons: 5 MB."));
-    finish_gated_fetch();
-    CHECK(F.resumes == 1);
+    printf("-- only a started transfer with a known length displays a byte pair\n");
+    {
+        const struct { unsigned long long done, total; const char *text; } cases[] = {
+            { 5ull << 20, 0, "Preparing download..." },
+            { 0, 250ull << 20, "Preparing download..." },
+            { 1, 333, "Eternal Demons: 1 of 333 B." },
+            { 1, 250ull << 20, "Eternal Demons: 1 B of 250 MB." },
+            { 1024, 4096, "Eternal Demons: 1 of 4 KB." }
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            progress_line_for(PINNED_MAP);
+            F.prog_set = 1;
+            F.prog_done = cases[i].done;
+            F.prog_total = cases[i].total;
+            tick(1);
+            wait_progress_sent();
+            tick(1);
+            CHECK(!strcmp(F.last_progress, cases[i].text));
+            finish_gated_fetch();
+            CHECK(F.resumes == 1);
+        }
+    }
 
     /* a long mod name is cut with "..." so the line never wraps */
     /* Stock-only and mixed rows use local preparation copy while the stock unit is current. */
@@ -2471,7 +2482,7 @@ static void progress_monotonic_and_remaining_bytes(void)
     CHECK(F.fetch_calls == 1 && F.resumes == 1 && F.progress_shows == 0);
     CHECK(g_lobby.count == 1 && g_lobby.codes[0] == SH_MODLOBBY_CODE_HOLDS);
 
-    /* 4. Slow manifest check (> 400 ms with 0 bytes so far): shows ": preparing..." instead of ": 0 MB.". */
+    /* 4. Slow manifest check (> 400 ms with 0 bytes so far): shows a check without an amount. */
     reset();
     use_lobby();
     F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -2486,7 +2497,7 @@ static void progress_monotonic_and_remaining_bytes(void)
     CHECK(F.progress_shows == 0 && g_lobby.count == 0);   /* suppressed inside 400 ms grace window */
     Sleep(450);
     tick(1);
-    CHECK(F.progress_shows == 1 && !strcmp(F.last_progress, "Eternal Demons: preparing..."));
+    CHECK(F.progress_shows == 1 && !strcmp(F.last_progress, "Checking map content..."));
     CHECK(sent_code(SH_MODLOBBY_CODE_PROGRESS));
     SetEvent(F.fetch_gate);
     tick_until_idle();

@@ -373,6 +373,18 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
   // Prefab Details combines the selected file's scene/count with its details view: the file's snapmap-plus
   // block (description, tags, summary, mods), or the read-only sidecar of a prefab saved before the block.
   // The aggregate count is intentionally the only metadata summary and lives inside the preview overlay.
+  function pfDetailsReadOnly(earlier) {
+    document.getElementById('pcReadOnly').hidden = !earlier;
+    ['pcDesc', 'pcTags'].forEach(function (id) {
+      var field = document.getElementById(id);
+      field.readOnly = earlier;
+      if (earlier) {
+        if (field.placeholder) field.dataset.hint = field.placeholder;
+        field.placeholder = '';
+      } else if (field.dataset.hint) field.placeholder = field.dataset.hint;
+    });
+  }
+
   function renderPrefabDetail(d) {
     var card = document.getElementById('prefabCard'), empty = document.getElementById('pcEmpty');
     /* 'flex', not 'block' -- #pcEmpty's .placeholder class centers via flex, and an inline 'block'
@@ -388,7 +400,8 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     var mTags = Array.isArray(meta.tags) ? meta.tags : [];
     document.getElementById('pcDesc').value = mDesc;
     document.getElementById('pcTags').value = mTags.join(', ');
-    metaBaseline = mDesc.trim() + '\u0000' + parseTagsInput(mTags.join(',')).join(',');
+    pfDetailsReadOnly(!!d.earlier);
+    metaBaseline = d.earlier ? null : mDesc.trim() + '\u0000' + parseTagsInput(mTags.join(',')).join(',');
     metaExtra = {}; for (var mk in meta) if (meta.hasOwnProperty(mk) && mk !== 'desc' && mk !== 'tags') metaExtra[mk] = meta[mk];
     selectedPrefabKind = pfKindOfDetail(d, meta);
     // The selected scene is parsed exactly once and shared by the preview and the Limits section.

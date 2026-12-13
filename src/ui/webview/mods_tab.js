@@ -577,6 +577,13 @@ var modsTab = (function () {
   function normContent(d) {
     d = obj(d) || {};
     var lines = arr(d.lines).map(str), rows = arr(d.rows), out = {storage: str(d.storage), rows: [], known: true}, i;
+    if (typeof d.evictableBytes === 'number' && typeof d.retainedBytes === 'number') {
+      out.evictableBytes = d.unreadable ? 0 : d.evictableBytes;
+      out.retainedBytes = d.retainedBytes;
+      out.storage = d.unreadable ? 'Could not check all saved maps and prefabs. Try again after they are available.'
+        : formatSize(out.evictableBytes, true) + ' can be cleared.'
+          + (out.retainedBytes > 0 ? ' ' + formatSize(out.retainedBytes, true) + ' kept for maps, prefabs or mods.' : '');
+    }
     for (i = 0; i < lines.length; i++) {
       if (!lines[i]) continue;
       if (rows[i] === null || str(rows[i])) out.rows.push({text: lines[i], token: str(rows[i])});
@@ -609,11 +616,11 @@ var modsTab = (function () {
     return out;
   }
 
-  function formatSize(bytes) {
+  function formatSize(bytes, precise) {
     var n = num(bytes);
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
-    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(precise || n < 10485760 ? 1 : 0) + ' MB';
     return (n / 1073741824).toFixed(1) + ' GB';
   }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
@@ -1192,11 +1199,12 @@ var modsTab = (function () {
     function storageInfo() {
       return {loaded: loaded, root: model.root, busy: busy, sweeping: busy === 'content',
               content: {known: content.known, loading: contentLoading, storage: content.storage, error: contentError,
+                        evictableBytes: content.evictableBytes, retainedBytes: content.retainedBytes,
                         maps: content.rows.length, played: playedCount()}};
     }
     /* Clear cached map content not pinned by My Maps, Downloaded Maps or Prefabs. */
     function sweepContent() {
-      if (contentLoading) return false;
+      if (contentLoading || contentError || busy || !(content.evictableBytes > 0)) return false;
       contentSweep = true;
       if (!act('content', 'removePlayed')) { contentSweep = false; return false; }
       return true;

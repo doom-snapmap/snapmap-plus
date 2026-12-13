@@ -404,7 +404,9 @@ The page reads a prefab's details as the view, the flat object
 `{desc, tags, ...summary..., mods}` that `META_READ` returns from the block.
 A prefab whose file has no block but a `<name>.meta.json` beside it, or a block
 in an earlier shape, is refused for placement and export with "This prefab was
-saved by an earlier Snapmap+; run the Snapmap+ installer to update it."; its details show nothing and an edit writes nothing. The list
+saved by an earlier Snapmap+; run the Snapmap+ installer to update it."; the host sets `earlier: true` on `prefabDetail`.
+The preview remains available. Description and Tags are read-only, the card points to the installer,
+and leaving either field sends no edit. The list
 reads from the last 1 MB, extending the window if necessary to find the block
 with its tags, module kind and mods. A list message carries no scene,
 and a `.meta.json` is never listed as a prefab. Such a prefab still moves
@@ -530,8 +532,10 @@ anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`), read thr
 
 **Settings > Mods > Storage.** Two rows the Mods tab keeps in step (`settings_modal.js`
 `settingsSyncExternalRows`, refreshed each time the dialog opens): **Mods folder**, its path in Consolas with
-Open folder (`openFolder` with no argument); and **Map content cache**, its storage line and **Clear cache**
-(`sweepContent`; "Clearing..." while it runs).
+Open folder (`openFolder` with no argument); and **Map content cache**, the amount **Clear cache**
+can remove plus any bytes kept for maps, prefabs or mods. The button is disabled during a cache read or Mods action,
+when a saved reference is unreadable, and when there are no clearable bytes. It says "Clearing..." during the sweep.
+If a background status read still holds the worker, the sweep runs when that read finishes.
 
 **Settings > Workshop & Publishing.** **This PC**: a status pill (Checking..., Linked, Linking..., Not linked, from
 `wsUi.linkState()`) and Link this PC... (or Open Workshop once linked), which open the Workshop window's This PC page.
@@ -853,7 +857,7 @@ offer answered.
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
 | `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
-| `content` | `arg` empty: the map content cache report, `{storage, lines, rows}` for Settings -> Mods; `removePlayed`: Clear cache (evicts cached content not pinned by My Maps, Downloaded Maps, rawmaps or Prefabs), then the same answer. |
+| `content` | `arg` empty: the map content cache report, `{storage, lines, rows, evictableBytes, retainedBytes, unreadable}` for Settings -> Mods; `removePlayed`: Clear cache (evicts cached content not pinned by My Maps, Downloaded Maps, rawmaps or Prefabs), then the same answer. |
 | `mapUpdate` | `arg` is a salt: the Update of the This map card and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
 | `publishingKey` | Settings modal's Workshop & Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
@@ -977,6 +981,10 @@ Both paths end in the tree's one move function (`pfMoveSelection`,
 and a long one scrolls.
 
 ## Keyboard, dialogs and messages
+
+In the Asset Workbench, Ctrl+A selects just the declaration text when its source pane has focus
+or contains the selection. The line numbers stay outside the selection. Search inputs and editable
+declaration fields keep their own shortcuts.
 
 Keys belong to the control they are typed in (`page_keys.js`): arrow keys, Delete and
 Escape act on a list only from its filter box or when no text field, list box, dialog or

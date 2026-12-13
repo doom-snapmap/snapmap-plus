@@ -169,10 +169,12 @@ function standIn(initial, folders, kept) {
       /* The kept maps' content: the result alone, as the host answers it (no fresh document): the storage line and
          one line per map's mod. */
       if (key === 'removePlayed') {
-        held = {storage: 'Map content: 205.8 MB for 1 map.', lines: [], rows: []};
+        held = {evictableBytes: 0, retainedBytes: 215796941, storage: 'Map content: 205.8 MB for 1 map.', lines: [], rows: []};
         msg = 'Cleared 1.1 GB of cached map content.';
       } else msg = held.storage;
       data.ok = true; data.message = msg; data.storage = held.storage;
+      data.evictableBytes = held.evictableBytes;
+      data.retainedBytes = held.retainedBytes;
       data.lines = held.lines.slice();
       data.rows = held.rows.slice();
       return [{kind: 'modsActionResult', action: a, ok: true, message: msg, data: data}];
@@ -1841,7 +1843,7 @@ test('page contract', () => {
     assert.ok(docs.indexOf(k) >= 0, 'docs/webview-ui.md documents ' + k);
 });
 /* ---- Map content cache state for Settings -> Mods (no Maps on this computer entry in the Mods sidebar) ---------- */
-const KEPT = {storage: 'Map content: 1.3 GB for 14 maps.',
+const KEPT = {evictableBytes: 1181116006, retainedBytes: 215796941, storage: 'Map content: 1.3 GB for 14 maps.',
               lines: ['A map you kept: Hell Guards, 3 objects, 205.8 MB (40.1 MB of it shared with other maps).',
                       'A map you played: Door Pack, 2 objects, 12.0 MB.'],
               rows: ['maps\\Eternal Demons\\Hell Guards', 'maps\\Eternal Demons\\Door Pack']};
@@ -1871,7 +1873,11 @@ test('Mods sidebar lists only Your mods (never Maps on this computer) while expo
   /* storage() feeds Settings -> Mods */
   const s = h.ui.storage();
   assert.equal(s.content.known, true);
-  assert.equal(s.content.storage, 'Map content: 1.3 GB for 14 maps.');
+  assert.equal(s.content.storage, '1.1 GB can be cleared. 205.8 MB kept for maps, prefabs or mods.');
+  assert.equal(s.content.evictableBytes, KEPT.evictableBytes);
+  assert.equal(s.content.retainedBytes, KEPT.retainedBytes);
+  assert.equal(modsTab.normContent({evictableBytes: 1, retainedBytes: 0}).storage, '1 B can be cleared.');
+  assert.equal(modsTab.normContent({evictableBytes: 1, retainedBytes: 0, unreadable: 1}).evictableBytes, 0);
   assert.equal(s.content.maps, 2);
   assert.equal(s.content.played, 1);
   assert.equal(s.root, v4.root);
@@ -1883,7 +1889,8 @@ test('Mods sidebar lists only Your mods (never Maps on this computer) while expo
                    [{cmd: 'modsAction', action: 'content'}, {cmd: 'modsAction', action: 'content', arg: 'removePlayed'}]);
   assert.equal(h.nodes.modsStatus.textContent, 'Cleared 1.1 GB of cached map content.');
   assert.equal(h.nodes.modsStatus.className, 'mods-status ok');
-  assert.equal(h.ui.storage().content.storage, 'Map content: 205.8 MB for 1 map.');
+  assert.equal(h.ui.storage().content.storage, '0 B can be cleared. 205.8 MB kept for maps, prefabs or mods.');
+  assert.equal(h.ui.sweepContent(), false);
   assert.equal(h.ui.state().busy, '');
 
   /* Refresh reads storage again silently */

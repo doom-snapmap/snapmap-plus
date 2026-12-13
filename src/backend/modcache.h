@@ -237,6 +237,9 @@ void  sh_cache_set_held(sh_cache_held_fn fn);
 void  sh_cache_set_held_releases(sh_cache_held_fn fn);
 /* sh_cache_sweep with what this computer's published maps claim kept (sh_cache_set_held). */
 int   sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out);
+/* Read-only Clear cache plan. bytes_removed and bytes_kept count each payload blob once.
+ * If unreadable is nonzero the split is unknown and clearing is unavailable. */
+void  sh_cache_preview_clear(sh_cache_sweep_stats *out);
 
 typedef struct sh_cache_upload_stats {
     int held;                    /* the store holds the unit now */

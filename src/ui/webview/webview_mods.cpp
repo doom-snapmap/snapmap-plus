@@ -191,20 +191,12 @@ void ui_mods_set_watched(bool active)
 }
 
 /* Start a job unless one is running. Read-only queries queue in FIFO order so concurrent Settings/Workshop
- * refreshes never turn each other away; mutating actions return false (and say so) when busy. */
+ * refreshes never turn each other away. Clear cache can wait for a read. Other writes refuse when busy. */
 struct UiModsPendingRead { int action; std::string arg; };
 static bool g_mods_list_pending = false;
 static std::deque<UiModsPendingRead> g_mods_read_queue;
 
-static bool ui_mods_queueable_read(int action, const std::string &arg)
-{
-    if (action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
-        action == SH_MODS_ACT_EDITOR_IDS || action == SH_MODS_ACT_WORKSHOP_READ)
-        return true;
-    if (action == SH_MODS_ACT_CONTENT) return arg.empty();
-    if (action == SH_MODS_ACT_KEY) return arg == "status" || arg == "later";
-    return false;
-}
+static sh_mods_message::PendingClear g_mods_clear;
 
 bool ui_mods_begin(int action, bool pick, const std::string &arg)
 {
@@ -216,7 +208,8 @@ bool ui_mods_begin(int action, bool pick, const std::string &arg)
             g_mods_list_pending = true;
             return false;
         }
-        if (!pick && ui_mods_queueable_read(action, arg)) {
+        if (!pick && g_mods_clear.defer(action, arg)) return true;
+        if (!pick && sh_mods_message::queueable_read(action, arg)) {
             for (const auto &q : g_mods_read_queue) {
                 if (q.action == action && q.arg == arg) return true;
             }
@@ -229,6 +222,7 @@ bool ui_mods_begin(int action, bool pick, const std::string &arg)
         ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
         return false;
     }
+    g_mods_clear.started(action, arg);
     g_mods_job.action = action;
     g_mods_job.pick = pick;
     g_mods_job.arg = arg;
@@ -293,9 +287,11 @@ static void ui_mods_finish()
     g_mods_pub_prog_next = 0;
     InterlockedExchange(&g_mods_done, 0);
     InterlockedExchange(&g_mods_busy, 0);
+    if (had_list) g_mods_list_pending = false;
+    if (g_mods_clear.take() && ui_mods_begin(SH_MODS_ACT_CONTENT, false, "removePlayed")) return;
     if (g_mods_list_pending) {
         g_mods_list_pending = false;
-        if (!had_list && ui_mods_begin(0, false, std::string())) return;
+        if (ui_mods_begin(0, false, std::string())) return;
     }
     while (!g_mods_read_queue.empty()) {
         UiModsPendingRead next = std::move(g_mods_read_queue.front());
