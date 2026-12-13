@@ -1438,9 +1438,33 @@ static int validate_and_apply_var_sync(const char *salt, const uint8_t *pkt, siz
     return !r.err && r.pos == r.len;
 }
 
+static int net_is_client_now(void);
+static int net_from_host(int sender_peer);
+
+/* The two supported Windows renderers use the same little-endian 32-bit
+ * fields. No engine pointers, Lua values or struct padding go on the wire. */
+typedef char mag_wire_size[sizeof(sh_mag_message) == 36 ? 1 : -1];
+
+static int mag_frame(const uint8_t *data, size_t len)
+{
+    return len == 5 + sizeof(sh_mag_message) && data[0] == SH_NET_CUSTOM_MAGIC_0 &&
+           data[1] == SH_NET_CUSTOM_MAGIC_1 && data[2] == SH_NET_CUSTOM_VERSION &&
+           data[3] == SH_NET_SUBOP_MAGAZINE && data[4] == 0;
+}
+
 static void dispatch_rx_packet(const net_rx_pkt *pkt)
 {
     sh_net_custom_hdr hdr;
+    if (mag_frame(pkt->data, pkt->len)) {
+        sh_mag_message m;
+        memcpy(&m, pkt->data + 5, sizeof m);
+        if (sh_mag_valid(&m, net_is_client_now(), net_from_host(pkt->sender_peer))) {
+#ifndef SH_SCRIPT_PURE
+            sh_weapon_receive_magazine(pkt->sender_peer, &m);
+#endif
+        }
+        return;
+    }
     if (!sh_net_custom_parse_header(pkt->data, pkt->len, &hdr)) return;
     if (hdr.subop == SH_NET_SUBOP_MSG) {
         dispatch_listeners(0, pkt->sender_peer, hdr.salt, hdr.channel,
@@ -1503,9 +1527,14 @@ static int net_from_host(int sender_peer)
 int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
 {
     sh_net_custom_hdr hdr;
-    if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
-
-    if (hdr.subop == SH_NET_SUBOP_MSG || hdr.subop == SH_NET_SUBOP_VAR_SET) {
+    if (!pkt) return 0;
+    if (mag_frame(pkt, len)) {
+        sh_mag_message m;
+        if (sender_peer < 0 || sender_peer >= SH_NET_MAX_PEERS) return 0;
+        memcpy(&m, pkt + 5, sizeof m);
+        if (!sh_mag_valid(&m, net_is_client_now(), net_from_host(sender_peer))) return 0;
+    } else if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
+    else if (hdr.subop == SH_NET_SUBOP_MSG || hdr.subop == SH_NET_SUBOP_VAR_SET) {
         net_buf_r r;
         r.buf = pkt;
         r.len = len;
@@ -1543,8 +1572,6 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     }
     return 1;
 }
-
-static int net_is_client_now(void);
 
 int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
 {
@@ -1611,6 +1638,20 @@ void sh_script_net_set_product_receiver(sh_net_product_fn fn) { g_product_fn = f
 
 static void net_ensure_recv_hook(void);
 static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
+
+int sh_script_net_magazine(int peer, const sh_mag_message *message)
+{
+    uint8_t pkt[5 + sizeof *message] = {
+        SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_MAGAZINE, 0
+    };
+    int client = net_is_client_now();
+    if (!message || !g_ne || !g_ne->is_multiplayer || !g_ne->is_multiplayer()) return 0;
+    if (!client && (peer < 0 || peer >= SH_NET_MAX_PEERS)) return 0;
+    if (!sh_mag_valid(message, !client, !client)) return 0;
+    net_ensure_recv_hook();
+    memcpy(pkt + 5, message, sizeof *message);
+    return net_send_custom_wire(pkt, sizeof pkt, client, client ? 0 : (uint16_t)(1u << peer));
+}
 
 int sh_script_net_send_input_mods(uint8_t mod_mask)
 {

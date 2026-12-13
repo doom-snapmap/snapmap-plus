@@ -487,6 +487,9 @@ foreach ($test in $tests) {
     if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c' }
 }
 
+$tests += @{ name = "script_authority_test"; src = 'script_authority_test.c ..\src\backend\script\script_api_table.gen.c'; arg = (Join-Path $here '..\src\backend\script') }
+$tests += @{ name = "weapon_sync_test"; src = 'weapon_sync_test.c'; arg = "" }
+
 if ($Skip.Count) {
     $unknown = @($Skip | Where-Object { $_ -notin $tests.name })
     if ($unknown.Count) { throw "Unknown skipped test(s): $($unknown -join ', ')." }

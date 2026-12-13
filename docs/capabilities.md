@@ -1007,6 +1007,16 @@ backed up and replaced with defaults; a file from a newer schema is left untouch
 ordinary settings for the current session while warning that they were not saved. The installer treats
 this file as player data and preserves it across update, uninstall, and reinstall.
 
+## Co-op weapon magazines
+
+Custom weapons can keep a private clip and a separate reserve. For a
+weapon and ammo supplied by the same mod, a completed reload event tells
+the host to check the transfer against its inventory and send the count
+back to the player. This also works one shell at a time. The joining
+player can run the hands animation and draw the ammunition display.
+Inventory changes made by Lua run on the host. Both players need a
+version that understands the reload request.
+
 ## Network use
 
 The clone makes network requests only on an explicit user action. Clicking

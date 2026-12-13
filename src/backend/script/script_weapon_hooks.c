@@ -11,11 +11,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_weapon_internal.h"
+#include "weapon_sync.h"
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../entity.h"
 #include "script_api_camera.h"
+#include "script_api_net.h"
 #include "script_api_player.h"
 #include "../hook.h"
 #include <intrin.h>
@@ -590,11 +592,32 @@ void *sh_weapon_empty_magazine_reserve(void *weapon, void *inventory, sh_weapon_
     return NULL;
 }
 
+static void transfer_rounds(const reload_snapshot *after, int rounds)
+{
+    typedef void (*add_fn)(void *, int, unsigned char);
+    add_fn credit = (add_fn)(*(void ***)after->mag.clip)[0xA0u / sizeof(void *)];
+    add_fn debit = (add_fn)(*(void ***)after->mag.reserve)[0xA0u / sizeof(void *)];
+    int actual, accepted, remaining;
+    if (!credit || !debit) return;
+    /* Use the actual change. Either native item can accept less than requested. */
+    credit(after->mag.clip, rounds, 1);
+    if (!ammo_item_read(after->mag.clip, &actual, NULL) || actual <= after->loaded ||
+        actual > after->loaded + rounds) return;
+    accepted = actual - after->loaded;
+    debit(after->mag.reserve, -accepted, 1);
+    if (ammo_item_read(after->mag.reserve, &remaining, NULL) &&
+        remaining > after->reserve - accepted && remaining <= after->reserve)
+        credit(after->mag.clip, (after->reserve - remaining) - accepted, 1);
+}
+
+#ifndef SH_SCRIPT_PURE
+static void predict_reload(void *weapon, int mode, void *inventory, const reload_snapshot *before);
+#endif
+
 void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapon_reload_fn original,
                               sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
                               sh_weapon_reload_amount_fn reload_amount, sh_weapon_authored_pair_fn authored_pair)
 {
-    typedef void (*add_fn)(void *, int, unsigned char);
     reload_snapshot before, after;
     int rounds = 0;
     const int *states = NULL;
@@ -605,10 +628,7 @@ void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapo
             if (states[mode] == 3 && reload_counts(weapon, mode, inventory, find_item, clip_size, &before) &&
                 before.reserve > 0 && before.loaded >= 0 && before.loaded < before.mag.capacity &&
                 authored_pair(*(void *const *)((const uint8_t *)weapon + 0x30u), before.mag.ammo)) {
-                int limit = reload_amount(weapon);
-                rounds = before.mag.capacity - before.loaded;
-                if (before.reserve < rounds) rounds = before.reserve;
-                if (limit >= 0 && limit < rounds) rounds = limit;
+                rounds = sh_mag_rounds(before.loaded, before.reserve, before.mag.capacity, reload_amount(weapon));
             }
         }
     } __except (av_only(GetExceptionCode())) { rounds = 0; }
@@ -616,27 +636,21 @@ void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapo
     original(weapon, mode, inventory);
     if (!rounds) return;
     __try {
-        add_fn credit, debit;
-        int actual, accepted, remaining;
         if (states[mode] != 0 || !reload_counts(weapon, mode, inventory, find_item, clip_size, &after) ||
             after.mag.clip != before.mag.clip || after.mag.reserve != before.mag.reserve ||
             after.mag.ammo != before.mag.ammo || after.mag.capacity != before.mag.capacity ||
             after.loaded != before.loaded || after.reserve != before.reserve) return;
 
-        credit = (add_fn)(*(void ***)after.mag.clip)[0xA0u / sizeof(void *)];
-        debit = (add_fn)(*(void ***)after.mag.reserve)[0xA0u / sizeof(void *)];
-        if (!credit || !debit) return;
-        /* Same AddCount operation as LoadAmmoForFireMode. A clip's own clamp
-         * can accept fewer rounds than its effective capacity would permit. */
-        credit(after.mag.clip, rounds, 1);
-        if (!ammo_item_read(after.mag.clip, &actual, NULL) || actual <= after.loaded || actual > after.loaded + rounds)
+#ifndef SH_SCRIPT_PURE
+        if (sh_script_realm() == SH_API_REALM_CLIENT) {
+            predict_reload(weapon, mode, inventory, &before);
             return;
-        accepted = actual - after.loaded;
-        debit(after.mag.reserve, -accepted, 1);
-        if (ammo_item_read(after.mag.reserve, &remaining, NULL) &&
-            remaining > after.reserve - accepted && remaining <= after.reserve) {
-            credit(after.mag.clip, (after.reserve - remaining) - accepted, 1);
         }
+        /* The remote owner's event is the sole request for a supplemental
+         * transfer. A later third-person event must not credit a second shell. */
+        if (sh_script_net_player_peer((uint8_t *)inventory - SH_PLAYER_INVENTORY_OFF) >= 0) return;
+#endif
+        transfer_rounds(&after, rounds);
     } __except (av_only(GetExceptionCode())) { /* A native item became unavailable. */ }
 }
 
@@ -1642,9 +1656,20 @@ static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name,
     return ok;
 }
 
+static void send_magazine(void *player, void *weapon, int peer, const sh_mag_message *request);
+
+static int set_and_sync_ammo(void *player, void *weapon, const char *ammo_name, int amount)
+{
+    int peer;
+    if (!we_set_ammo_on_weapon(player, weapon, ammo_name, amount)) return 0;
+    peer = sh_script_net_player_peer(player);
+    if (peer >= 0) send_magazine(player, weapon, peer, NULL);
+    return 1;
+}
+
 static int we_set_weapon_ammo(void *player, const char *ammo_name, int amount)
 {
-    return we_set_ammo_on_weapon(player, player_equipped_weapon(player), ammo_name, amount);
+    return set_and_sync_ammo(player, player_equipped_weapon(player), ammo_name, amount);
 }
 
 static int we_set_weapon_ammo_for(void *player, const char *weapon_decl, const char *ammo_name, int amount)
@@ -1656,7 +1681,7 @@ static int we_set_weapon_ammo_for(void *player, const char *weapon_decl, const c
     } else {
         wep = player_equipped_weapon(player);
     }
-    return we_set_ammo_on_weapon(player, wep, ammo_name, amount);
+    return set_and_sync_ammo(player, wep, ammo_name, amount);
 }
 
 static int we_has_weapon(void *player, const char *decl_name)
@@ -2703,6 +2728,123 @@ static int authored_reload_pair(const void *weapon_decl, const void *ammo_decl)
     sh_modserve_hit weapon, ammo;
     return authored_reload_decl("weapon", weapon_decl, &weapon) && authored_reload_decl("ammo", ammo_decl, &ammo) &&
            !strcmp(weapon.bundle_id, ammo.bundle_id);
+}
+
+/* IDs identify a proposed event only. Never look up an inventory item by
+ * a client-provided decl or apply an amount supplied by a client. */
+static uint32_t magazine_id(const void *decl)
+{
+    const unsigned char *name = (const unsigned char *)sh_script_reflect_name_of(decl);
+    uint32_t hash = 2166136261u;
+    if (!name || !*name) return 0;
+    while (*name) hash = (hash ^ (uint32_t)tolower(*name++)) * 16777619u;
+    return hash;
+}
+
+static int mag_identity(void *player, void *weapon, const weapon_magazine_items *items, sh_mag_state *state)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    const void *base = *(void **)((uint8_t *)weapon + 0x30);
+    if (!e || !e->spawn_id || !authored_reload_pair(base, items->ammo)) return 0;
+    state->player = e->spawn_id(player);
+    state->weapon = magazine_id(base);
+    state->ammo = magazine_id(items->ammo);
+    state->mode = *(int *)((uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF);
+    return state->player != SH_SCRIPT_SPAWN_ID_NONE && state->weapon && state->ammo;
+}
+
+static void predict_reload(void *weapon, int mode, void *inventory, const reload_snapshot *before)
+{
+    void *player;
+    sh_mag_message m = { SH_MAG_RELOAD };
+    if (!sh_script_on_owner_thread()) return;
+    player = sh_entity_local_player();
+    if (!player || player_inventory(player) != inventory || player_equipped_weapon(player) != weapon ||
+        !mag_identity(player, weapon, &before->mag, &m.before) || mode != m.before.mode) return;
+    m.before.clip = before->loaded;
+    m.before.reserve = before->reserve;
+    if (sh_script_net_magazine(-1, &m))
+        transfer_rounds(before, sh_mag_rounds(before->loaded, before->reserve,
+                                             before->mag.capacity, g_fn_reload_amount(weapon)));
+}
+
+static int mag_read(void *player, void *weapon, weapon_magazine_items *items, sh_mag_state *state)
+{
+    state->reserve = 0;
+    return magazine_items(weapon, player_inventory(player), -1, g_fn_inv_find_by_decl, g_fn_clip_size, items) &&
+           mag_identity(player, weapon, items, state) && ammo_item_read(items->clip, &state->clip, NULL) &&
+           (!items->reserve || ammo_item_read(items->reserve, &state->reserve, NULL));
+}
+
+static void send_magazine(void *player, void *weapon, int peer, const sh_mag_message *request)
+{
+    weapon_magazine_items items;
+    sh_mag_state state;
+    sh_mag_message m;
+    __try {
+        if (!mag_read(player, weapon, &items, &state)) return;
+        m.kind = request ? SH_MAG_RESULT : SH_MAG_SET;
+        m.before = request ? request->before : state;
+        if (!sh_mag_same_item(&state, &m.before)) return;
+        m.clip = state.clip;
+        m.reserve = state.reserve;
+        (void)sh_script_net_magazine(peer, &m);
+    } __except (av_only(GetExceptionCode())) { /* Inventory changed during the event. */ }
+}
+
+static int item_is_weapon(void *item);
+
+/* A host setter can address a holstered item. Match the existing inventory
+ * item only, and decline an ambiguous match. Never select it or grant it. */
+static void *magazine_target(void *player, const sh_mag_message *m)
+{
+    void *inv, *match = NULL;
+    int count;
+    if (m->kind == SH_MAG_RELOAD) return player_equipped_weapon(player);
+    inv = player_inventory(player);
+    if (!inv || !g_fn_inv_get_item) return player_equipped_weapon(player);
+    count = *(const int *)((const uint8_t *)inv + 8u);
+    for (int i = 0; i < count; ++i) {
+        void *item = g_fn_inv_get_item(inv, i);
+        if (!item || magazine_id(*(void **)((uint8_t *)item + 0x30)) != m->before.weapon ||
+            !item_is_weapon(item)) continue;
+        if (match && match != item) return NULL;
+        match = item;
+    }
+    return match;
+}
+
+void sh_weapon_receive_magazine(int sender, const sh_mag_message *m)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *player, *weapon;
+    weapon_magazine_items items;
+    sh_mag_state state;
+    int limit, clip, reserve;
+    float health, maximum;
+    if (!sh_script_on_owner_thread() || !e || !e->resolve || !g_fn_reload_amount) return;
+    __try {
+        player = e->resolve(m->before.player);
+        if (!player || sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER ||
+            (sh_script_api_health(player, &health, &maximum) && health <= 0)) return;
+        if (m->kind == SH_MAG_RELOAD) {
+            if (sh_script_net_player_peer(player) != sender) return;
+        } else if (player != sh_entity_local_player()) return;
+        weapon = magazine_target(player, m);
+        if (!weapon || !mag_read(player, weapon, &items, &state) || !sh_mag_same_item(&state, &m->before)) return;
+        limit = g_fn_reload_amount(weapon);
+        if (m->kind == SH_MAG_RELOAD) {
+            int n = sh_mag_propose(&state, m, items.capacity, limit);
+            if (n) {
+                reload_snapshot snapshot = { items, state.clip, state.reserve };
+                transfer_rounds(&snapshot, n);
+            }
+            send_magazine(player, weapon, sender, m);
+        } else if (sh_mag_reconcile(&state, m, items.capacity, limit, &clip, &reserve)) {
+            if (reserve != state.reserve) (void)we_set_ammo_on_weapon(player, weapon, "reserve", reserve);
+            if (clip != state.clip) (void)we_set_ammo_on_weapon(player, weapon, "clip", clip);
+        }
+    } __except (av_only(GetExceptionCode())) { /* A map transition invalidated the live item. */ }
 }
 
 enum { PICKUP_AVAILABLE = 14, PICKUP_PROMPT = 15, PICKUP_USE = 17, PICKUP_ACTIVATE = 19 };

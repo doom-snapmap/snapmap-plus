@@ -3867,6 +3867,33 @@ damage comes from the world entity, as a trigger's does.
   event against a fake engine; `script_e2e_test` runs the brute example
   through the AI and combat calls.
 
+### Co-op magazine reloads
+
+For a private clip and a separate reserve owned by the same served mod,
+`script_weapon_hooks.c` observes the game's reload event. It leaves any
+native transfer intact. A completed event with unchanged counts can move
+rounds up to the room in the clip, the available reserve and the weapon's
+own per-reload amount. An interrupted animation with no event moves none.
+
+On a joining machine the local hands can predict that transfer after
+queuing a reliable request. The request carries the player's spawn ID,
+weapon and ammo name hashes, mode and two expected counts. The host
+resolves the sender's player and reads the equipped weapon, its ammo,
+capacity and reload amount from its own inventory. Expected counts guard
+against a stale request or a transfer already made by native hands.
+The host sends its resulting counts back to the owner. Reconciliation
+accounts for subsequent shots and skips a superseded shell prediction.
+Explicit server ammo setters send a separate state update for this pair.
+Both ends need the magazine protocol, custom suboperation 0x12.
+
+The wire checks run again at dispatch on the script owner thread. The
+Lua API grants inventory, movement and damage writes to server scripts.
+The authority test walks every generated binding table and requires a
+reviewed contract in `tests/script_client_bindings.inc` for any client
+access. Review the implementation and add a behavior test before adding
+an entry. Run `script_authority_test` and `weapon_sync_test` through
+`tests/run-tests.ps1` or configure CMake from `tests/` and run CTest.
+
 ### Mod scripts: the Script node and map variables
 
 `src/backend/script/script_node.c` is where a mod's scripts meet SnapMap logic.

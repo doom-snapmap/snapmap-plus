@@ -1,0 +1,93 @@
+/* Client permissions require review of the binding, including its receiver.
+ * New server-only operations need no entry. A change of implementation or
+ * exposure must be reviewed even if the method name stays unchanged. */
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/backend/script/script_api_table.gen.h"
+
+static const char *const reviewed[] = {
+#include "script_client_bindings.inc"
+};
+
+static int checked, exposed, errors;
+
+static int approved(const char *key)
+{
+    for (size_t i = 0; i < sizeof reviewed / sizeof reviewed[0]; i++)
+        if (strcmp(key, reviewed[i]) == 0) return 1;
+    return 0;
+}
+
+static void inspect(const char *path, const char *file)
+{
+    char line[2048], key[2048];
+    int rows = 0, inside = 0;
+    FILE *fp;
+    if (fopen_s(&fp, path, "r") != 0) { errors++; return; }
+    while (fgets(line, sizeof line, fp)) {
+        char name[256], fn[256], form[80], owner[128], realm[64], cleanup[64], arg[128];
+        int version, client;
+        if (strstr(line, "static const sh_script_api_row ")) { inside = 1; continue; }
+        if (!inside) continue;
+        if (!strncmp(line, "};", 2)) { inside = 0; continue; }
+        if (sscanf_s(line, " { \"%255[^\"]\", %255[^,], %79[^,], %127[^,], %63[^,], %63[^,], %d, %127[^,], %d",
+                     name, (unsigned)sizeof name, fn, (unsigned)sizeof fn, form, (unsigned)sizeof form,
+                     owner, (unsigned)sizeof owner, realm, (unsigned)sizeof realm, cleanup, (unsigned)sizeof cleanup,
+                     &version, arg, (unsigned)sizeof arg, &client) != 9) {
+            fprintf(stderr, "Unparsed binding in %s: %s", file, line);
+            errors++;
+            continue;
+        }
+        rows++;
+        checked++;
+        if (!strcmp(realm, "SH_API_REALM_SERVER") && !client) continue;
+        exposed++;
+        snprintf(key, sizeof key, "%s %s %s %s %s %s %s", file, name, fn, form, owner, realm, arg);
+        if (client != 1 || !approved(key)) {
+            fprintf(stderr, "Client contract needs review: %s\n", key);
+            errors++;
+        }
+    }
+    if (inside || ferror(fp) || !rows) { fprintf(stderr, "Incomplete API table in %s\n", path); errors++; }
+    fclose(fp);
+}
+
+static void walk(const char *dir)
+{
+    WIN32_FIND_DATAA entry;
+    char path[2048];
+    HANDLE h;
+    snprintf(path, sizeof path, "%s\\*", dir);
+    h = FindFirstFileA(path, &entry);
+    if (h == INVALID_HANDLE_VALUE) { errors++; return; }
+    do {
+        const char *file = entry.cFileName;
+        size_t n = strlen(file);
+        if (file[0] == '.' || (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        snprintf(path, sizeof path, "%s\\%s", dir, file);
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) walk(path);
+        else if (!strncmp(file, "script_api_", 11) && n > 17 && !strcmp(file + n - 6, ".gen.h") &&
+                 strcmp(file, "script_api_table.gen.h")) inspect(path, file);
+    } while (FindNextFileA(h, &entry));
+    if (GetLastError() != ERROR_NO_MORE_FILES) errors++;
+    FindClose(h);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) return 2;
+    walk(argv[1]);
+    for (int i = 0; i < SH_API_EHOOK_COUNT; ++i)
+        if (SH_API_ENTITY_HOOKS[i].realm != SH_API_REALM_SERVER) errors++;
+    for (int i = 0; i < SH_SCRIPT_HOOK_COUNT; ++i) {
+        const sh_api_hook_info *h = &SH_SCRIPT_HOOKS[i];
+        int realm = !strcmp(h->name, "player_input") ? SH_API_REALM_SHARED :
+                    !strcmp(h->name, "hud_paint") || !strcmp(h->name, "camera") ||
+                    !strcmp(h->name, "player_anim") ? SH_API_REALM_CLIENT : SH_API_REALM_SERVER;
+        if (h->realm != realm) { fprintf(stderr, "Unexpected hook realm for %s\n", h->name); errors++; }
+    }
+    printf("%d bindings, %d client contracts, %d hooks, %d errors\n", checked, exposed,
+           SH_API_EHOOK_COUNT + SH_SCRIPT_HOOK_COUNT, errors);
+    return !checked || !exposed || errors;
+}

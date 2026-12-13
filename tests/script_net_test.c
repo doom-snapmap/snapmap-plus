@@ -1372,6 +1372,15 @@ static void test_coop_local_player_and_input_mods(void)
           g_customs[0].pkt[4] == 0 &&
           g_customs[0].pkt[5] == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
 
+    {
+        sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 0, 6 }, 0, 0 };
+        CHECK(sh_script_net_magazine(-1, &m));
+        CHECK(g_ncustoms == 2 && g_customs[1].to_host && g_customs[1].len == sizeof m + 5);
+        CHECK(!sh_script_net_receive_raw(0, g_customs[1].pkt, g_customs[1].len));
+        m.kind = SH_MAG_SET;
+        CHECK(!sh_script_net_magazine(1, &m));
+    }
+
     /* Switch to Host realm and receive peer 1's modifier frame via HandleReliableMsg(0x32). */
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);
@@ -1392,6 +1401,20 @@ static void test_coop_local_player_and_input_mods(void)
     CHECK(sh_script_api_net_remote_input_mods(&g_ents[1], &rmask) == 1 &&
           rmask == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
     CHECK(sh_script_api_net_remote_input_mods(&g_ents[0], &rmask) == 0);
+
+    {
+        sh_mag_message m = { SH_MAG_RESULT, { 1, 2, 3, 0, 0, 6 }, 6, 0 };
+        CHECK(sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len));
+        CHECK(!sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len - 1));
+        CHECK(sh_script_net_magazine(1, &m));
+        CHECK(g_ncustoms == 3 && !g_customs[2].to_host && g_customs[2].peer_mask == 2);
+        CHECK(!sh_script_net_receive_raw(1, g_customs[2].pkt, g_customs[2].len));
+        g_fake_is_host = 0;
+        g_fake_host_peer = 0;
+        CHECK(!sh_script_net_receive_raw(1, g_customs[2].pkt, g_customs[2].len));
+        CHECK(sh_script_net_receive_raw(0, g_customs[2].pkt, g_customs[2].len));
+        g_fake_is_host = 1;
+    }
 
     sh_script_net_set_product_receiver(NULL);
     sh_script_net_reset();
