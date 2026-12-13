@@ -1,0 +1,123 @@
+#include "script_api_player_test.h"
+
+static int enabled, expiry, mode, had_point;
+static float water, gravity = 1, pitch, kick;
+static int read_timer(void *e, int *a, int *b) { (void)e; *a = enabled; *b = expiry; return 1; }
+static int set_timer(void *e, float seconds, int a, int b)
+{
+    (void)e; enabled = a; expiry = seconds > 0 ? 100 + (int)(seconds * 1000) : b;
+    return 1;
+}
+static int impulse(void *e, const float v[3], int body, const float *point)
+{
+    (void)e; had_point = point && point[2] == 9 && v[0] == 3 && body == 2; return 1;
+}
+static int get_gravity(void *e, float v[3], float *s) { (void)e; v[2] = -800; *s = gravity; return 1; }
+static int set_gravity(void *e, float s) { (void)e; gravity = s; return 1; }
+static int get_water(void *e, float *v) { (void)e; *v = water; return 1; }
+static int set_water(void *e, float v) { (void)e; water = v; return 1; }
+static int move(void *e, int *v) { (void)e; *v = mode; return 1; }
+static int noclip(void *e, int v) { (void)e; mode = v ? SH_MOVE_TYPE_NOCLIP : SH_MOVE_TYPE_NORMAL; return 1; }
+static int yes(void *e, int *v) { (void)e; *v = 1; return 1; }
+static int angles(void *e, float out[3]) { (void)e; out[0] = pitch; return 1; }
+static int event(void *e, const char *name, const sh_script_earg *a, int n, sh_script_earg *out, int post)
+{
+    (void)e; (void)post;
+    if (!strcmp(name, "setViewAngles") && n == 1) { pitch = a->v[0]; return 1; }
+    if (!strcmp(name, "getPlayerHealth") || !strcmp(name, "getPlayerMaxHealth")) {
+        *out = sh_script_earg_int(100);
+        return 1;
+    }
+    return 0;
+}
+static int set_kick(void *e, int on, float p, float y, float r, float f)
+{
+    (void)e; (void)on; (void)y; (void)r; (void)f; kick = p; return 1;
+}
+static int get_kick(void *e, float v[4]) { (void)e; v[0] = kick; return 1; }
+static int yaw(void *e, float y) { (void)e; return y == 45; }
+static int clear_yaw(void *e) { (void)e; return 1; }
+static int play(void *e, const sh_player_3p_anim_opts *o) { (void)e; return o->loop && o->rate == 2; }
+static int stop(void *e, float b) { (void)e; return b == 0; }
+
+int main(void)
+{
+    sh_script_engine e = { 0 };
+    sh_script_player_engine pe = { 0 };
+    sh_player_event ev = { objects, objects+1, "grenade", "use", 2, 1 };
+    int f = 1, r = 2, u = 3, inhibited = 0;
+    uint32_t buttons = 0;
+    pe.invulnerability = read_timer; pe.set_invulnerability = set_timer;
+    pe.get_gravity = get_gravity; pe.set_gravity_scale = set_gravity; pe.add_impulse = impulse;
+    pe.get_water_level = get_water; pe.set_water_level = set_water; pe.get_move_type = move; pe.set_noclip = noclip;
+    pe.is_on_ground = yes; pe.is_crouching = yes; pe.get_view_angles = angles;
+    pe.set_view_kick = set_kick; pe.get_view_kick = get_kick;
+    pe.set_body_yaw = yaw; pe.clear_body_yaw = clear_yaw;
+    pe.play_3p_anim = play; pe.stop_3p_anim = stop;
+    e.event = event;
+    sh_script_player_set_engine(&pe);
+    enabled = 1; expiry = 4100;
+    start("api=1\nlocal p=assert(player.local_player())\n"
+          "assert(players==nil and local_player==nil and player.all()[1]==p)\n"
+          "assert(#player.all({alive=false})==0 and player.all({local_only=true,alive=true})[1]==p)\n"
+          "assert(not pcall(player.all,42) and not pcall(player.all,{alive=1}) and not pcall(player.all,{local_only=0}))\n"
+          "assert(not pcall(function() p:set_invulnerable(-1) end) and not pcall(function() p:set_invulnerable(.00001) end))\n"
+          "assert(not pcall(function() p:set_invulnerable(1e9) end) and not pcall(function() p:set_invulnerable('no') end))\n"
+          "assert(not pcall(function() p:set_view_angles({pitch=0,yaw='bad'}) end) and p:set_view_angles({pitch=3,yaw=4}))\n"
+          "assert(not pcall(function() p:set_view_kick(1,2,3) end) and not pcall(function() p:gravity(2) end))\n"
+          "assert(not pcall(function() p:add_impulse({1,2,3},{body=-1}) end))\n"
+          "assert(not pcall(function() p:play_third_person_anim(1,{rate=0}) end))\n"
+          "assert(p:is_invulnerable() and p:set_invulnerable(false) and not p:is_invulnerable())\n"
+          "assert(p:set_invulnerable(true) and p:is_invulnerable() and p:set_invulnerable(1.25))\n"
+          "assert(p:add_impulse({3,2,1},{body=2,point={7,8,9}}))\n"
+          "assert(p:set_water_level(2) and p:water_level()==1 and p:is_on_ground() and p:is_crouching())\n"
+          "assert(p:set_move_type('noclip') and p:move_type()=='noclip' and not p:set_move_type('dead'))\n"
+          "assert(p:set_gravity(2)); local g,s=p:gravity(); assert(g.z==-800 and s==2)\n"
+          "assert(p:set_view_angles(10,20) and p:view_angles().pitch==10)\n"
+          "assert(p:set_view_kick({pitch=-4,yaw=2}) and p:view_kick().pitch==-4)\n"
+          "assert(p:set_body_yaw(45) and p:body_yaw()==45 and p:clear_body_yaw() and p:body_yaw()==nil)\n"
+          "assert(p:play_third_person_anim(3,{rate=2,loop=true}) and p:third_person_anim_state().playing)\n"
+          "assert(p:stop_third_person_anim())\n"
+          "on.before_player_input('input',function(v,c) assert(v==p); c:set_button('USE'); assert(c:held('USE') and c:button('USE')~=0)\n"
+          " assert(type(c:pressed('USE'))=='boolean' and not c:released('USE') and not c:key_held('SPACE'))\n"
+          " c:clear_button('USE'); c:clear_move() end)\n"
+          "on.before_player_use('a',function(v,target) assert(v==p and target~=nil); return false end)\n"
+          "on.before_player_equipment('a',function(v,item,action) assert(item=='grenade' and action=='use'); return false end)\n"
+          "on.player_inventory('a',function(v,item,action,n,a,b) assert(v==p and action=='added' and n==2 and a and not b) end)\n"
+          "on.player_spawn('a',function(v,info) assert(v==p and info.first and info.count==2) end)\n"
+          "on.sync_start('a',function(v,other,sync) assert(other~=nil and sync==p) end)\n"
+          "on.sync_end('a',function(v,other,a,b,sync) assert(other~=nil and a and not b and sync==p) end)\n"
+          "on.player_jump('a',function(v) assert(v==p) end)\n"
+          "on.player_equipment('a',function(v,item,action) assert(action=='use') end)\n"
+          "on.player_use('a',function(v,t) assert(v==p and t~=nil) end)\n", &e);
+    CHECK(had_point && enabled && expiry == 1350);
+    sh_script_player_dispatch_ucmd(sh_script_api_handle_of(objects), &f, &r, &u, &buttons, &inhibited);
+    CHECK(!f && !r && !u && !buttons);
+    CHECK(sh_script_player_event(SH_SCRIPT_HOOK_BEFORE_PLAYER_USE, &ev));
+    CHECK(sh_script_player_event(SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT, &ev));
+    sh_script_player_event(SH_SCRIPT_HOOK_PLAYER_USE, &ev);
+    sh_script_player_event(SH_SCRIPT_HOOK_PLAYER_EQUIPMENT, &ev);
+    sh_script_player_event(SH_SCRIPT_HOOK_PLAYER_SPAWN, &ev);
+    sh_script_player_event(SH_SCRIPT_HOOK_PLAYER_JUMP, &ev);
+    ev.sync = objects;
+    sh_script_player_event(SH_SCRIPT_HOOK_SYNC_START, &ev);
+    ev.flag_a = 1;
+    sh_script_player_event(SH_SCRIPT_HOOK_SYNC_END, &ev);
+    ev.action = "added";
+    sh_script_player_event(SH_SCRIPT_HOOK_PLAYER_INVENTORY, &ev);
+    running();
+    sh_script_map_end();
+    CHECK(enabled && expiry == 4100);
+    start("api=1\nlocal p=assert(player.local_player()); assert(p:set_invulnerable(true))\n"
+          "after(.5,function() assert(player.local_player()==nil and #player.all()==0)\n"
+          " assert(p:is_invulnerable()==false and not p:set_invulnerable(1) and p:gravity()==nil)\n"
+          " assert(p:body_yaw()==nil and p:third_person_anim_state()==nil and not p:clear_body_yaw())\n"
+          " assert(not p:set_gravity(1) and not p:set_water_level(0) and not p:add_impulse({0,0,1})) end)\n", &e);
+    present = 0;
+    sh_script_tick(2.6, 0.016);
+    running();
+    sh_script_map_end();
+    CHECK(enabled && !expiry); /* Never restore a timer through a removed player. */
+    CHECK(!sh_script_bytes_in_use());
+    return failures != 0;
+}

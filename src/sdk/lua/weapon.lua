@@ -77,12 +77,12 @@ local function is_client_realm()
 end
 
 local function resolve_hud_player()
-    if type(local_player) == "function" then
-        local lp = local_player()
+    if type(player) == "table" and type(player.local_player) == "function" then
+        local lp = player.local_player()
         if lp then return lp end
         if is_client_realm() then return nil end
     end
-    local ps = (type(players) == "function") and players() or nil
+    local ps = (type(player) == "table" and type(player.all) == "function") and player.all() or nil
     if not ps or #ps == 0 then return nil end
     if type(net) == "table" and type(net.local_peer) == "function" and type(net.player_peer) == "function" then
         local lp_idx = net.local_peer()
@@ -638,7 +638,7 @@ function M.register(def_name, spec)
         end
     end
     if has_secondary then
-        on.player_input(key .. ":alt", function(ply, cmd)
+        on.before_player_input(key .. ":alt", function(ply, cmd)
             local s = state_of(ply)
             local active = ply:active_weapon()
             if not matches_weapon(active) then
@@ -733,7 +733,7 @@ function M.register(def_name, spec)
             on.unhook("weapon_deploy", key)
             on.unhook("weapon_holster", key)
             on.unhook("weapon_fire", key)
-            on.unhook("player_input", key .. ":alt")
+            on.unhook("before_player_input", key .. ":alt")
         end
         on.unhook("hud_paint", key .. ":hud")
     end

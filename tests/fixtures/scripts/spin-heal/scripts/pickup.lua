@@ -5,7 +5,7 @@ api = 1
 
 on.think("pickups/spin_heal", function(self, dt)
   self:set_yaw(self:yaw() + 90 * dt)
-  for _, p in ipairs(players()) do
+  for _, p in ipairs(player.all()) do
     if p:distance(self) < 40 and p:health() < 100 then
       p:set_health(math.min(100, p:health() + 25))
       self:remove()

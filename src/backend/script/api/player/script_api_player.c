@@ -3,6 +3,7 @@
  * API. Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@
 #include "../../../hook.h"
 #include "../../script_api_reflect.h"
 #include "../../script_hooks.h"
+#include "../../script_hook_sites.h"
 #endif
 
 static const sh_script_player_engine *g_pe;
@@ -251,12 +253,141 @@ static void *check_player(lua_State *L, int arg, const char *call)
     return ent;
 }
 
+#define PLAYER_SLOTS 64 /* Players occupy the first entity slots. */
+
+static int l_players(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int num, n = 0;
+    int alive = -1, local_only = 0;
+    if (!lua_isnoneornil(L, 1)) {
+        if (!lua_istable(L, 1)) return sh_script_refuse(L, "player.all needs an options table");
+        lua_getfield(L, 1, "alive");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1)) return sh_script_refuse(L, "player.all needs a boolean alive");
+            alive = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "local_only");
+        if (!lua_isnil(L, -1) && !lua_isboolean(L, -1))
+            return sh_script_refuse(L, "player.all needs a boolean local_only");
+        local_only = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_newtable(L);
+    if (!e || !e->slot_spawn_id || !e->resolve) return 1;
+    for (num = 0; num < PLAYER_SLOTS && num < (e->slots ? e->slots() : PLAYER_SLOTS); num++) {
+        uint32_t id = e->slot_spawn_id(num);
+        void *ent;
+        sh_script_handle h;
+        if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
+        ent = e->resolve(id);
+        if (sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER) continue;
+        if (local_only && ent != sh_script_api_local_player()) continue;
+        if (alive >= 0) {
+            float cur, maximum;
+            if (!sh_script_api_health(ent, &cur, &maximum) || (cur > 0) != alive) continue;
+        }
+        h = sh_script_api_handle_of(ent);
+        if (!h) continue;
+        sh_script_push_entity(L, h);
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
+static int l_local_player(lua_State *L)
+{
+    void *lp = sh_script_api_local_player();
+    if (!lp || sh_script_api_kind(lp) != SH_SCRIPT_KIND_PLAYER) { lua_pushnil(L); return 1; }
+    sh_script_api_push_engine_entity(L, lp);
+    return 1;
+}
+
+/* The timer and its flag form a pair. Keep the engine's original deadline,
+ * so stopping a script never extends a pickup the player already had. */
+typedef struct player_timer {
+    uint32_t id;
+    int used, enabled, end_ms;
+} player_timer;
+static player_timer g_timers[PLAYER_SLOTS];
+
+static void restore_timers(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int i;
+    for (i = 0; i < PLAYER_SLOTS; ++i) {
+        player_timer *t = &g_timers[i];
+        if (t->used && e && e->resolve && g_pe && g_pe->set_invulnerability) {
+            void *ply = e->resolve(t->id);
+            int now;
+            if (t->end_ms && sh_script_api_now_ms(&now) && t->end_ms < now)
+                t->end_ms = t->enabled = 0;
+            if (ply && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER)
+                g_pe->set_invulnerability(ply, 0, t->enabled, t->end_ms);
+        }
+    }
+    memset(g_timers, 0, sizeof g_timers);
+}
+
+static int l_is_invulnerable(lua_State *L)
+{
+    void *ply = check_player(L, 1, "is_invulnerable");
+    int enabled, end_ms;
+    if (ply && g_pe && g_pe->invulnerability && g_pe->invulnerability(ply, &enabled, &end_ms))
+        lua_pushboolean(L, enabled);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_set_invulnerable(lua_State *L)
+{
+    void *ply = check_player(L, 1, "set_invulnerable");
+    uint32_t id = spawn_id_of_player(ply);
+    int enabled, now = 0, ok = 0;
+    double seconds = 0;
+    if (lua_isboolean(L, 2)) enabled = lua_toboolean(L, 2);
+    else {
+        seconds = sh_script_api_check_number(L, 2, "set_invulnerable", "seconds");
+        if (!isfinite(seconds) || seconds < 0 || (seconds > 0 && seconds < 0.001))
+            return sh_script_refuse(L, "set_invulnerable needs zero or at least one millisecond");
+        enabled = seconds > 0;
+        if (enabled && (!sh_script_api_now_ms(&now) || (float)seconds * 1000.0f >= INT_MAX - (double)now))
+            return sh_script_refuse(L, "set_invulnerable needs a duration within the game clock");
+    }
+    if (ply && id != SH_SCRIPT_SPAWN_ID_NONE && g_pe && g_pe->invulnerability && g_pe->set_invulnerability) {
+        player_timer *t = &g_timers[id % PLAYER_SLOTS];
+        if (t->used && t->id != id) t->used = 0;
+        if (t->used || g_pe->invulnerability(ply, &t->enabled, &t->end_ms)) {
+            ok = g_pe->set_invulnerability(ply, (float)seconds, enabled, 0);
+            if (ok) { t->used = 1; t->id = id; }
+        }
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 static int l_add_impulse(lua_State *L)
 {
     void *ply = check_player(L, 1, "add_impulse");
     float v[3];
     sh_script_api_check_vec(L, 2, "add_impulse", "impulse", v);
-    lua_pushboolean(L, (ply && g_pe && g_pe->add_impulse) ? g_pe->add_impulse(ply, v) : 0);
+    int body = 0, has_point = 0;
+    float point[3];
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_istable(L, 3)) return sh_script_refuse(L, "add_impulse needs an options table");
+        lua_getfield(L, 3, "point");
+        has_point = sh_script_api_opt_vec(L, -1, "add_impulse", "point", point);
+        lua_pop(L, 1);
+        lua_getfield(L, 3, "body");
+        if (!lua_isnil(L, -1)) {
+            double n = sh_script_api_check_number(L, -1, "add_impulse", "body");
+            if (n < 0 || n > INT_MAX || n != floor(n)) return sh_script_refuse(L, "add_impulse needs a body index");
+            body = (int)n;
+        }
+        lua_pop(L, 1);
+    }
+    lua_pushboolean(L, ply && g_pe && g_pe->add_impulse && g_pe->add_impulse(ply, v, body, has_point ? point : NULL));
     return 1;
 }
 
@@ -280,7 +411,7 @@ static int l_gravity(lua_State *L)
 {
     void *ply;
     float v[3] = { 0, 0, -1066.0f }, scale = 1.0f;
-    if (!lua_isnoneornil(L, 2)) return l_set_gravity(L);
+    if (!lua_isnoneornil(L, 2)) return sh_script_refuse(L, "Use set_gravity to change gravity");
     ply = check_player(L, 1, "gravity");
     if (!ply || !g_pe || !g_pe->get_gravity || !g_pe->get_gravity(ply, v, &scale)) {
         lua_pushnil(L);
@@ -376,9 +507,13 @@ static int l_set_view_angles(lua_State *L)
     void *ply = check_player(L, 1, "set_view_angles");
     float a[3] = { 0, 0, 0 };
     if (lua_type(L, 2) == LUA_TTABLE) {
-        lua_getfield(L, 2, "pitch"); a[0] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
-        lua_getfield(L, 2, "yaw");   a[1] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
-        lua_getfield(L, 2, "roll");  a[2] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        static const char *const keys[] = { "pitch", "yaw", "roll" };
+        for (int i = 0; i < 3; i++) {
+            lua_getfield(L, 2, keys[i]);
+            if (i != 2 || !lua_isnil(L, -1))
+                a[i] = (float)sh_script_api_check_number(L, -1, "set_view_angles", keys[i]);
+            lua_pop(L, 1);
+        }
     } else {
         a[0] = (float)sh_script_api_check_number(L, 2, "set_view_angles", "pitch");
         a[1] = (float)sh_script_api_check_number(L, 3, "set_view_angles", "yaw");
@@ -473,11 +608,7 @@ static int l_set_view_kick(lua_State *L)
         lua_pop(L, 1);
         active = (p != 0.0 || y != 0.0 || r != 0.0 || fov != 0.0);
     } else {
-        p = sh_script_api_check_number(L, 2, "set_view_kick", "pitch");
-        y = lua_isnoneornil(L, 3) ? 0.0 : sh_script_api_check_number(L, 3, "set_view_kick", "yaw");
-        r = lua_isnoneornil(L, 4) ? 0.0 : sh_script_api_check_number(L, 4, "set_view_kick", "roll");
-        fov = lua_isnoneornil(L, 5) ? 0.0 : sh_script_api_check_number(L, 5, "set_view_kick", "fov");
-        active = (p != 0.0 || y != 0.0 || r != 0.0 || fov != 0.0);
+        return sh_script_refuse(L, "set_view_kick needs an options table or nil");
     }
     if (!ply || !g_pe || !g_pe->set_view_kick) {
         lua_pushboolean(L, 0);
@@ -727,6 +858,15 @@ static int l_third_person_anim_state(lua_State *L)
     return 1;
 }
 
+static int l_body_yaw(lua_State *L)
+{
+    void *ply = check_player(L, 1, "body_yaw");
+    player_3p_slot *slot = ply ? find_3p_slot(ply, 0) : NULL;
+    if (slot && slot->has_yaw) lua_pushnumber(L, slot->yaw_deg);
+    else lua_pushnil(L);
+    return 1;
+}
+
 static int l_set_body_yaw(lua_State *L)
 {
     void *ply = check_player(L, 1, "set_body_yaw");
@@ -781,7 +921,7 @@ static int l_clear_body_yaw(lua_State *L)
     return 1;
 }
 
-/* ---- cmd helper methods for on.player_input(ply, cmd) ---- */
+/* ---- cmd helper methods for on.before_player_input(ply, cmd) ---- */
 
 static uint32_t check_btn_arg(lua_State *L, int idx, const char *call)
 {
@@ -793,6 +933,14 @@ static uint32_t check_btn_arg(lua_State *L, int idx, const char *call)
     }
     sh_script_refuse(L, "\"%s\" needs a button name or bitmask", call);
     return 0;
+}
+
+static int cmd_button(lua_State *L)
+{
+    uint32_t mask = check_btn_arg(L, 2, "cmd:button");
+    lua_getfield(L, 1, "buttons");
+    lua_pushinteger(L, (uint32_t)lua_tointeger(L, -1) & mask);
+    return 1;
 }
 
 static int cmd_held(lua_State *L)
@@ -1039,7 +1187,7 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
     ucmd_hook_ctx ctx;
     uint32_t raw_buttons, prev = 0u;
     player_input_slot *islot;
-    if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT) || !sh_script_on_owner_thread()) return;
+    if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT) || !sh_script_on_owner_thread()) return;
     if (sh_script_realm() != SH_API_REALM_CLIENT)
         sh_script_api_net_ensure_recv();
     raw_buttons = buttons ? *buttons : 0u;
@@ -1056,7 +1204,7 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
     ctx.pressed_buttons  = raw_buttons & ~prev;
     ctx.released_buttons = prev & ~raw_buttons;
     ctx.inhibited        = inhibited ? *inhibited : 0;
-    sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_INPUT, push_ucmd, consume_ucmd, &ctx);
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT, push_ucmd, consume_ucmd, &ctx);
     if (forward)   *forward   = ctx.forward;
     if (right)     *right     = ctx.right;
     if (up)        *up        = ctx.up;
@@ -1095,10 +1243,89 @@ void sh_script_player_kick_reset(void)
         g_pe->reset_view_kick();
 }
 
+typedef struct player_dispatch {
+    int kind, cancel;
+    const sh_player_event *event;
+} player_dispatch;
+
+static int push_player_event(lua_State *L, void *raw)
+{
+    const player_dispatch *d = raw;
+    const sh_player_event *ev = d->event;
+    const sh_script_engine *e = sh_script_api_engine();
+    float position[3];
+    sh_script_api_push_engine_entity(L, ev->player);
+    switch (d->kind) {
+    case SH_SCRIPT_HOOK_PLAYER_JUMP:
+        return 1;
+    case SH_SCRIPT_HOOK_PLAYER_SPAWN:
+        lua_createtable(L, 0, 3);
+        if (ev->flag_a >= 0) {
+            lua_pushboolean(L, ev->flag_a);
+            lua_setfield(L, -2, "flag");
+        }
+        lua_pushboolean(L, ev->first); lua_setfield(L, -2, "first");
+        lua_pushinteger(L, ev->count); lua_setfield(L, -2, "count");
+        if (e && e->origin && e->origin(ev->player, position)) {
+            sh_script_api_push_vec(L, position);
+            lua_setfield(L, -2, "position");
+        }
+        return 2;
+    case SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT:
+    case SH_SCRIPT_HOOK_PLAYER_EQUIPMENT:
+    case SH_SCRIPT_HOOK_PLAYER_INVENTORY:
+        lua_pushstring(L, ev->item);
+        lua_pushstring(L, ev->action);
+        if (d->kind != SH_SCRIPT_HOOK_PLAYER_INVENTORY) return 3;
+        if (ev->flag_a < 0) return 3;
+        lua_pushinteger(L, ev->count);
+        lua_pushboolean(L, ev->flag_a);
+        lua_pushboolean(L, ev->flag_b);
+        return 6;
+    default:
+        sh_script_api_push_engine_entity(L, ev->other);
+        if (d->kind == SH_SCRIPT_HOOK_SYNC_END) {
+            lua_pushboolean(L, ev->flag_a);
+            lua_pushboolean(L, ev->flag_b);
+            sh_script_api_push_engine_entity(L, ev->sync);
+            return 5;
+        }
+        if (d->kind == SH_SCRIPT_HOOK_SYNC_START) {
+            sh_script_api_push_engine_entity(L, ev->sync);
+            return 3;
+        }
+        return 2;
+    }
+}
+
+static int consume_player_event(lua_State *L, int first, int count, void *raw)
+{
+    player_dispatch *d = raw;
+    d->cancel = count > 0 && lua_isboolean(L, first) && !lua_toboolean(L, first);
+    return d->cancel;
+}
+
+int sh_script_player_event(int kind, const sh_player_event *event)
+{
+    player_dispatch d = { kind, 0, event };
+    if (!event || !event->player || !sh_script_on_owner_thread() ||
+        sh_script_realm() == SH_API_REALM_CLIENT || !sh_script_hook_active(kind)) return 0;
+    sh_script_hook_dispatch_on(kind, event->player, push_player_event, consume_player_event, &d);
+    return d.cancel;
+}
+
+#ifndef SH_SCRIPT_PURE
+#include "script_player_lifecycle.h"
+#endif
+
 void sh_script_player_reset(void)
 {
     /* Clear all scripted 3P clip, root-motion, decoupled body-yaw, weapon-kick overrides,
      * and per-player button-edge state unconditionally on map end / script stop. */
+    restore_timers();
+#ifndef SH_SCRIPT_PURE
+    memset(spawn_seen, 0, sizeof spawn_seen);
+#endif
     memset(g_input_slots, 0, sizeof g_input_slots);
     g_mod_sync_init = 0;
     g_last_sent_mod_mask = 0;
@@ -1115,6 +1342,9 @@ void sh_script_player_register(void)
     sh_script_api_add_rows(k_api_player, K_API_PLAYER_COUNT);
     sh_script_api_add_closer(sh_script_player_reset);
     sh_script_api_add_ticker(sh_script_player_sync_client_mods);
+#ifndef SH_SCRIPT_PURE
+    register_lifecycle();
+#endif
 }
 
 /* ============================================================ engine side */
@@ -1328,14 +1558,14 @@ static sh_script_handle handle_for_player(void *player)
     return h ? h : sh_script_handles_ref(sid);
 }
 
-static int pe_add_impulse(void *player, const float impulse[3])
+static int pe_add_impulse(void *player, const float impulse[3], int body, const float *point)
 {
     uint8_t *phys = phys_of(player);
     float origin[3] = { 0, 0, 0 };
     if (!phys || !g_fn_impulse) return 0;
     __try {
         memcpy(origin, phys + SH_PHYS_ORIGIN_OFF, sizeof origin);
-        g_fn_impulse(phys, 0, origin, impulse);
+        g_fn_impulse(phys, body, point ? point : origin, impulse);
         return 1;
     } __except (av_only(GetExceptionCode())) { return 0; }
 }
@@ -1822,7 +2052,7 @@ static void want_3p_hooks(void)
     }
 }
 
-/* ---- FilterUserCmd detour -> on.player_input(player, cmd) ---- */
+/* ---- FilterUserCmd detour -> on.before_player_input(player, cmd) ---- */
 
 static void (*g_move_command_observer)(void *, int);
 
@@ -1840,7 +2070,7 @@ static void detour_filter_ucmd(void *player, uint8_t *cmd)
         if (!lp || player != lp) return;
         sh_script_player_sync_client_mods();
     }
-    if (!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT)) return;
     {
         sh_script_handle ply_h = handle_for_player(player);
         int forward = 0, right = 0, up = 0, inhibited = 0;
@@ -1955,6 +2185,33 @@ static int pe_key_down(int vk)
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
+/* Slot 374 starts timed protection. A zero end time disables expiry, while
+ * calling the slot with zero would leave protection on until the next tick. */
+#define PLAYER_INVULN_END  0x46e68u
+#define PLAYER_INVULN_FLAG 0x46e6cu
+
+static int pe_invulnerability(void *player, int *enabled, int *end_ms)
+{
+    __try {
+        *enabled = *((uint8_t *)player + PLAYER_INVULN_FLAG) != 0;
+        memcpy(end_ms, (uint8_t *)player + PLAYER_INVULN_END, sizeof *end_ms);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int pe_set_invulnerability(void *player, float seconds, int enabled, int end_ms)
+{
+    typedef void (*start_fn)(void *, float);
+    __try {
+        if (seconds > 0) ((start_fn)(*(void ***)player)[374])(player, seconds);
+        else {
+            memcpy((uint8_t *)player + PLAYER_INVULN_END, &end_ms, sizeof end_ms);
+            *((uint8_t *)player + PLAYER_INVULN_FLAG) = enabled != 0;
+        }
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
 static const sh_script_player_engine k_player_engine = {
     pe_add_impulse, pe_set_velocity, pe_get_velocity,
     pe_set_gravity_vec, pe_set_gravity_scale, pe_get_gravity,
@@ -1965,7 +2222,7 @@ static const sh_script_player_engine k_player_engine = {
     pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
     pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p,
     pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick,
-    pe_key_down
+    pe_key_down, pe_invulnerability, pe_set_invulnerability
 };
 
 int sh_script_player_install(const uint8_t *module_base)
@@ -2000,7 +2257,7 @@ int sh_script_player_install(const uint8_t *module_base)
         g_fn_update_kick = (update_kick_fn)r.addr;
     sh_script_player_set_engine(&k_player_engine);
     sh_script_player_register();
-    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_INPUT, want_input_hook);
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT, want_input_hook);
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_MOVE, want_move_hook);
     return (g_fn_filter && g_fn_eval) ? 1 : 0;
 }

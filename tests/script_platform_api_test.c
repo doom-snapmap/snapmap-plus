@@ -107,7 +107,8 @@ static int f_event(void *e, const char *name, const sh_script_earg *args, int n,
 /* Player fake ops */
 static int p_get_vel(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->vel, 12); return 1; }
 static int p_set_vel(void *e, const float v[3]) { memcpy(((fake_ent *)e)->vel, v, 12); return 1; }
-static int p_add_imp(void *e, const float v[3]) {
+static int p_add_imp(void *e, const float v[3], int body, const float *point) {
+    (void)body; (void)point;
     fake_ent *f = (fake_ent *)e;
     f->vel[0] += v[0]; f->vel[1] += v[1]; f->vel[2] += v[2];
     return 1;
@@ -125,11 +126,13 @@ static int p_on_ground(void *e, int *out) { *out = ((fake_ent *)e)->on_ground; r
 
 /* Camera fake ops */
 static void *c_3p_body(void *e) { (void)e; return &g_ents[2]; }
-static int c_set_fp(void *e, int on) { ((fake_ent *)e)->fp_hands = on; return 1; }
+static int c_fp_reasons(void *e, uint32_t *mask) { *mask = ((fake_ent *)e)->fp_hands ? 0 : 4; return 1; }
+static int c_set_fp(void *e, int on, int transition, uint32_t reason) { (void)transition; (void)reason; ((fake_ent *)e)->fp_hands = on; return 1; }
 static int c_set_cam(void *e, void *cam) { ((fake_ent *)e)->cam_ent = cam; return 1; }
 static int c_rel_cam(void *e, void *cam) { if (((fake_ent *)e)->cam_ent == cam) ((fake_ent *)e)->cam_ent = NULL; return 1; }
 static int c_rst_cam(void *e) { ((fake_ent *)e)->cam_ent = NULL; return 1; }
-static int c_fade(void *e, float dur, const float from_rgba[4], const float to_rgba[4], float hold) {
+static int c_fade(void *e, float dur, const float from_rgba[4], const float to_rgba[4], float hold, int priority) {
+    (void)priority;
     (void)from_rgba; (void)hold;
     memcpy(((fake_ent *)e)->fade_rgba, to_rgba, 16);
     ((fake_ent *)e)->fade_dur = dur;
@@ -187,12 +190,12 @@ static float fake_glyph_adv(uint32_t ch)
 static const char *k_script =
     "api = 1\n"
     "local weapon = require('weapon')\n"
-    "local player = require('player')\n"
+    "local kit = require('player')\n"
     "local enemy = require('enemy')\n"
     "local hud_kit = require('hud')\n"
     "assert(type(weapon.register) == 'function')\n"
-    "assert(type(player.third_person_camera) == 'function')\n"
-    "assert(type(player.water_volume) == 'function')\n"
+    "assert(type(kit.third_person_camera) == 'function')\n"
+    "assert(type(kit.water_volume) == 'function')\n"
     "assert(type(enemy.bind) == 'function')\n"
     "assert(type(hud_kit.panel) == 'function' and type(hud_kit.bar) == 'function')\n"
     "assert(type(hud_kit.reticle) == 'function' and hud_kit.crosshair == hud_kit.reticle)\n"
@@ -226,7 +229,7 @@ static const char *k_script =
     "        audio.set_rtpc('alt_fired', alt_fired)\n"
     "    end,\n"
     "})\n"
-    "on.player_input('test_cmd_aliases', function(ply, cmd)\n"
+    "on.before_player_input('test_cmd_aliases', function(ply, cmd)\n"
     "    if cmd:held('PRIMARY') then\n"
     "        cmd:clear_button('PRIMARY')\n"
     "        cmd:set_button('ZOOM')\n"
@@ -292,7 +295,7 @@ static const char *k_script =
     "    assert(not ok and why:find('\"gravity\" is a player and projectile call; this is an idAI2', 1, true), why)\n"
     "    ok, why = pcall(function() return ai:timeline_play() end)\n"
     "    assert(not ok and why:find('\"timeline_play\" is a Timeline call; this is an idAI2', 1, true), why)\n"
-    "    assert(type(ai.gravity(players()[1])) == 'table')\n"     /* read from a demon, called on a player: the player's runs */
+    "    assert(type(ai.gravity(player.all()[1])) == 'table')\n"     /* read from a demon, called on a player: the player's runs */
     "    ok, why = pcall(ai.gravity, 5)\n"
     "    assert(not ok and why:find('\"gravity\" needs an entity here, got number', 1, true), why)\n"
     "end)\n"
@@ -303,7 +306,7 @@ static const char *k_script =
     "    assert(not ok and why:find('\"fire\" is a demon call; this is an idTarget_Timeline', 1, true), why)\n"
     "end)\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply ~= nil)\n"
     "    assert(ply:is_on_ground() == true)\n"
     "    local ok, why = pcall(function() return ply:timeline_play() end)\n"
@@ -316,7 +319,7 @@ static const char *k_script =
     "    ply:set_gravity({0, 0, -400})\n"
     "    local gv, gs = ply:gravity()\n"
     "    assert(gv.z == -400 and gs == 1)\n"
-    "    assert(ply:gravity({0, 0, -600}) == true)\n"
+    "    assert(ply:set_gravity({0, 0, -600}) == true)\n"
     "    local gv2 = ply:gravity()\n"
     "    assert(gv2.z == -600)\n"
     "    ply:set_gravity({0, 0, -400})\n"
@@ -327,7 +330,7 @@ static const char *k_script =
     "    assert(ply:set_move_type('noclip') == true)\n"
     "    assert(ply:set_view_angles(15, 90, 0) == true)\n"
     "    ply:set_fp_hands(false)\n"
-    "    ply:fade_screen(0.5, {0, 0, 0, 0}, {0, 0, 0, 1}, 0)\n"
+    "    ply:fade_screen(0.5, {from={0, 0, 0, 0}, to={0, 0, 0, 1}, hold=0})\n"
     "    ply:give_weapon(native('weapon/player/test_blade'))\n"
     "    ply:select_weapon(native('weapon/player/test_blade'))\n"
     "    assert(ply:active_weapon() == 'weapon/player/test_blade')\n"
@@ -387,7 +390,7 @@ int main(void)
     peng.is_crouching = p_crouch; peng.is_on_ground = p_on_ground;
 
     memset(&ceng, 0, sizeof ceng);
-    ceng.third_person_body = c_3p_body; ceng.set_fp_hands = c_set_fp;
+    ceng.third_person_body = c_3p_body; ceng.set_fp_hands = c_set_fp; ceng.fp_reasons = c_fp_reasons;
     ceng.set_camera = c_set_cam; ceng.release_camera = c_rel_cam;
     ceng.reset_camera = c_rst_cam; ceng.fade_screen = c_fade; ceng.fade_letterbox = c_letterbox;
 

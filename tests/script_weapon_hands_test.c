@@ -145,7 +145,8 @@ static int p_key_down(int vk)
 }
 static int p_set_water_w(void *e, float w) { ((fake_ent *)e)->water_level = w; return 1; }
 static int p_get_water_w(void *e, float *w) { *w = ((fake_ent *)e)->water_level; return 1; }
-static int p_add_imp_w(void *e, const float v[3]) {
+static int p_add_imp_w(void *e, const float v[3], int body, const float *point) {
+    (void)body; (void)point;
     fake_ent *f = (fake_ent *)e;
     f->vel[0] += v[0]; f->vel[1] += v[1]; f->vel[2] += v[2];
     return 1;
@@ -618,7 +619,7 @@ static const char *k_c_api_script =
     "    assert_wrong_kind(function() e:perk_active(native('perk/player/weapons/heavy_cannon/scope')) end, 'perk_active')\n"
     "end)\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply ~= nil)\n"
     "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
     "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
@@ -871,7 +872,7 @@ static void run_held_state_test(const sh_script_source *src)
     sh_script_mod_desc mod = {"hand_hold", "Hands State Test"};
     init_fake_world();
     g_src = "api=1\non.map_start(function()\n"
-            " local p=players()[1]; assert(p)\n"
+            " local p=player.all()[1]; assert(p)\n"
             "  assert(not pcall(function() p:hands_play_action('web/loop',{interrupt_path=3}) end))\n"
             "  assert(not pcall(function() p:hands_play_action('web/loop',{return_to_idle=1}) end))\n"
             "  assert(p:hands_play_action('web/loop'))\n"
@@ -1002,7 +1003,7 @@ static const char *k_seams_script =
     "    if info.mode == 'secondary' then return false end\n"
     "end)\n"
     "\n"
-    "on.player_input('test_edges', function(ply, cmd)\n"
+    "on.before_player_input('test_edges', function(ply, cmd)\n"
     "    local p_rel = cmd:pressed('RELOAD') and 1 or 0\n"
     "    local r_rel = cmd:released('RELOAD') and 1 or 0\n"
     "    local h_rel = cmd:held('RELOAD') and 1 or 0\n"
@@ -1123,10 +1124,28 @@ static void run_seams_tests(const sh_script_source *src)
     sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
 
     /* G4: on.kill fires once for modded demon AND once for vanilla demon; duplicate suppressed */
-    CHECK(sh_script_combat_post_kill(h_mod_ai, h_ply, h_proj, "mods/weap_seams/dmg/blast", 4096, pos1) == 1);
-    CHECK(sh_script_combat_post_kill(h_mod_ai, h_ply, h_proj, "mods/weap_seams/dmg/blast", 4096, pos1) == 0); /* dedup */
-    CHECK(sh_script_combat_post_kill(h_vanilla_ai, h_ply, 0, "damage/player/base", 16, pos2) == 1);
-    CHECK(sh_script_combat_post_kill(h_vanilla_ai, h_ply, 0, "damage/player/base", 16, pos2) == 0); /* dedup */
+    {
+        sh_script_event ev = { 0 };
+        ev.kind = SH_SCRIPT_EV_KILL;
+        ev.self = h_mod_ai;
+        ev.other = h_ply;
+        ev.third = h_proj;
+        ev.text = "mods/weap_seams/dmg/blast";
+        ev.extra[0] = 4096;
+        ev.flags = SH_SCRIPT_EVF_VEC;
+        memcpy(ev.vec, pos1, sizeof pos1);
+        CHECK(sh_script_combat_first_death(ev.self));
+        CHECK(sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev));
+        CHECK(!sh_script_combat_first_death(ev.self));
+        ev.self = h_vanilla_ai;
+        ev.third = 0;
+        ev.text = "damage/player/base";
+        ev.extra[0] = 16;
+        memcpy(ev.vec, pos2, sizeof pos2);
+        CHECK(sh_script_combat_first_death(ev.self));
+        CHECK(sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev));
+        CHECK(!sh_script_combat_first_death(ev.self));
+    }
 
     /* G5: parse raw trace_t, verify sky/noimpact bit 1 skip, then entity hit and world hit */
     memset(raw_trace, 0, sizeof raw_trace);
@@ -1218,7 +1237,7 @@ static void run_seams_tests(const sh_script_source *src)
 static const char *k_inv_perk_swap_script =
     "api = 1\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply ~= nil)\n"
     "    -- Inventory queries & take_weapon\n"
     "    assert(ply:has_weapon(native('weapon/player/heavy_cannon')) == true)\n"
@@ -1377,7 +1396,7 @@ static int f_event(void *e, const char *name, const sh_script_earg *args, int na
 static const char *k_zero_ammo_swap_script =
     "api = 1\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply ~= nil)\n"
     "    assert(ply:set_weapon_ammo(0) == true)\n"
     "    assert(ply:set_weapon_ammo(0, 'reserve') == true)\n"
@@ -1396,7 +1415,7 @@ static const char *k_zero_ammo_swap_script =
 static const char *k_dead_swap_script =
     "api = 1\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply ~= nil)\n"
     "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_pb'), {\n"
     "        preserve_ammo = true, instant = true\n"
@@ -1442,7 +1461,7 @@ static void run_zero_ammo_and_dead_swap_tests(const sh_script_source *src)
 static const char *k_give_opts_script =
     "api = 1\n"
     "on.map_start(function()\n"
-    "    local ply = players()[1]\n"
+    "    local ply = player.all()[1]\n"
     "    assert(ply:give_weapon(native('weapon/player/shotgun'), { play_intro = true, ammo = 14 }) == true)\n"
     "    assert(ply:active_weapon() == 'weapon/player/shotgun')\n"
     "    assert(not pcall(function() ply:give_weapon(native('weapon/player/shotgun'), 'bad') end))\n"
@@ -1540,7 +1559,7 @@ static void run_weapon_props_and_spin_tests(const sh_script_source *src)
         "local step = 0\n"
         "on.map_start(function()\n"
         "    every(0.01, function()\n"
-        "        local p = players()[1]\n"
+        "        local p = player.all()[1]\n"
         "        assert(p ~= nil, 'no player')\n"
         "        step = step + 1\n"
         "        if step == 1 then\n"
@@ -2123,7 +2142,7 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
         g_src =
             "api = 1\n"
             "on.spawn('ai/imp', function(imp)\n"
-            "    local p = players()[1]\n"
+            "    local p = player.all()[1]\n"
             "    assert(p and imp)\n"
             "    assert(p:emp_stun(true) == false)\n"
             "    assert(imp:emp_stun() == true)\n"
@@ -2245,8 +2264,8 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
         "api = 1\n"
         "p1_shift, p1_space = nil, nil\n"
         "p2_shift, p2_lshift, p2_rshift, p2_space = nil, nil, nil, nil\n"
-        "on.player_input('kh_test', function(ply, cmd)\n"
-        "    if ply == local_player() then\n"
+        "on.before_player_input('kh_test', function(ply, cmd)\n"
+        "    if ply == player.local_player() then\n"
         "        p1_shift = cmd:key_held('SHIFT')\n"
         "        p1_space = cmd:key_held('SPACE')\n"
         "    else\n"
@@ -2285,9 +2304,9 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
     CHECK(find_hud_text("p1=false,false p2=true,true,false,false"));
     sh_script_map_end();
 
-    /* 9c. Client realm: set_view_kick & weapon_spin_impulse succeed ONLY on local_player() (p2)
+    /* 9c. Client realm: set_view_kick & weapon_spin_impulse succeed ONLY on player.local_player() (p2)
      * and refuse/return false on remote Host player (p1)! */
-    g_fake_local_ply = &g_ents[2]; /* Client machine: p2 is local_player()! */
+    g_fake_local_ply = &g_ents[2]; /* Client machine: p2 is player.local_player()! */
     g_ents[0].spin_calls = 0; g_ents[2].spin_calls = 0;
     g_ents[0].kick_active = 0; g_ents[2].kick_active = 0;
     sh_script_set_realm(SH_API_REALM_CLIENT);
@@ -2296,13 +2315,13 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
         "on.spawn('ai/imp', function() end)\n"
         "on.weapon_holster('wh', function() end)\n"
         "on.map_start(function()\n"
-        "    local ps = players()\n"
+        "    local ps = player.all()\n"
         "    local p1, p2 = ps[1], ps[2]\n"
-        "    assert(local_player() == p2 and local_player() ~= p1)\n"
+        "    assert(player.local_player() == p2 and player.local_player() ~= p1)\n"
         "    assert(p2:is_on_ground() == true and p2:is_crouching() == false)\n"
         "    assert(p2:view_angles() ~= nil)\n"
-        "    assert(p1:set_view_kick(-2.5, 1.0) == false)\n"
-        "    assert(p2:set_view_kick(-2.5, 1.0) == true)\n"
+        "    assert(p1:set_view_kick({pitch=-2.5, yaw=1.0}) == false)\n"
+        "    assert(p2:set_view_kick({pitch=-2.5, yaw=1.0}) == true)\n"
         "    local vk = p2:view_kick()\n"
         "    assert(vk and math.abs(vk.pitch + 2.5) < 0.01)\n"
         "    assert(p1:weapon_spin_impulse(360, 360) == false)\n"
@@ -2347,7 +2366,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
     g_src =
         "api = 1\n"
         "local weapon = require('weapon')\n"
-        "local player = require('player')\n"
+        "local kit = require('player')\n"
         "p1_shots, p2_shots = 0, 0\n"
         "hc = weapon.register('weapon/player/heavy_cannon', {\n"
         "    cooldown = 0.5,\n"
@@ -2364,7 +2383,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
         "            decl = native('weapon/player/heavy_cannon'),\n"
         "            submeshes = { mod_missiles = true, mod_scope = false },\n"
         "            primary_fire = function(ply)\n"
-        "                if ply == local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
+        "                if ply == player.local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
         "                return false\n"
         "            end,\n"
         "            reticle = { gap = 8, length = 10 },\n"
@@ -2374,17 +2393,17 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
         "            decl = native('weapon/player/heavy_cannon_pb'),\n"
         "            submeshes = { mod_missiles = false, mod_scope = true },\n"
         "            primary_fire = function(ply)\n"
-        "                if ply == local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
+        "                if ply == player.local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
         "                return false\n"
         "            end,\n"
         "            reticle = { gap = 4, length = 14 },\n"
         "        },\n"
         "    },\n"
         "})\n"
-        "wv = player.water_volume({ mins = { -50, -50, -50 }, maxs = { 50, 50, 50 }, key = 'coop_wv' })\n"
-        "dg = player.dodge({ impulse = 10, lift = 2, iframes = 0.4, cooldown = 1.0, key = 'coop_dg' })\n"
+        "wv = kit.water_volume({ mins = { -50, -50, -50 }, maxs = { 50, 50, 50 }, key = 'coop_wv' })\n"
+        "dg = kit.dodge({ impulse = 10, lift = 2, iframes = 0.4, cooldown = 1.0, key = 'coop_dg' })\n"
         "on.input('trigger_p1_dodge', function()\n"
-        "    local ps = players()\n"
+        "    local ps = player.all()\n"
         "    assert(dg.trigger(ps[1], { 1, 0 }) == true)\n"
         "    assert(dg.in_iframes(ps[1]) == true and dg.in_iframes(ps[2]) == false)\n"
         "    assert(dg.trigger(ps[1], { 1, 0 }) == false)\n" /* P1 on cooldown */
@@ -2392,7 +2411,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
         "    assert(dg.in_iframes(ps[2]) == true)\n"
         "end)\n"
         "on.hud_paint('coop_diag', function(h)\n"
-        "    local ps = players()\n"
+        "    local ps = player.all()\n"
         "    h.text(0, 0, string.format('s1=%d s2=%d oh1=%s oh2=%s m1=%s m2=%s w1=%s w2=%s',\n"
         "        p1_shots, p2_shots,\n"
         "        tostring(hc:is_overheated(ps[1])), tostring(hc:is_overheated(ps[2])),\n"

@@ -1,6 +1,22 @@
 {
   "kinds": [
-    { "name": "player", "parent": "actor", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
-      "doc": "A player." }
+    {
+      "name": "player",
+      "parent": "actor",
+      "class": "idPlayer",
+      "label": "player",
+      "lua": "Player",
+      "var": "ply",
+      "doc": "A player."
+    },
+    {
+      "name": "camera",
+      "parent": "entity",
+      "class": "idCamera",
+      "label": "camera",
+      "lua": "Camera",
+      "var": "cam",
+      "doc": "A map camera that can take control of the local view."
+    }
   ]
 }

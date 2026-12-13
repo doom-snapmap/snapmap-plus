@@ -2954,7 +2954,7 @@ the map, as any error does).
   The minimum angle defaults to zero. The call returns true when it applies an orientation.
 
 - **Calls.** `spawn(def, pos, [yaw])` (own entityDefs only; no count or rate
-  of its own, only the engine's entity table, Bounds above), `players()`; `entity:position()`, `entity:set_position(v)`, `entity:yaw()`,
+  of its own, only the engine's entity table, Bounds above), `player.all()`; `entity:position()`, `entity:set_position(v)`, `entity:yaw()`,
   `entity:set_yaw(deg)`, `entity:axis()` (forward, left, up), `entity:velocity()`,
   `entity:set_velocity(v)`, `entity:health()`, `entity:set_health(n)`, `entity:alive()`,
   `entity:definition()` (the mod's own names as the script writes them), `entity:distance(other)`,

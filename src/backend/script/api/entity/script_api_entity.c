@@ -13,7 +13,6 @@
 #include "script_api_tint.h"
 #include "script_api_entity_ops.h"
 
-#define PLAYER_SLOTS       64      /* players take the first entity numbers */
 #define PI                 3.14159265358979323846
 
 /* A call that cannot answer answers nil. */
@@ -579,35 +578,6 @@ static int l_spawn(lua_State *L)
     }
     sh_script_api_check_room(L, "spawn");
     return spawn_recorded(L, def, lua_tostring(L, 1), pos, yaw, is_game, &edit);
-}
-
-static int l_players(lua_State *L)
-{
-    const sh_script_engine *e = eng();
-    int num, n = 0;
-    lua_newtable(L);
-    if (!e || !e->slot_spawn_id || !e->resolve) return 1;
-    for (num = 0; num < PLAYER_SLOTS && num < (e->slots ? e->slots() : PLAYER_SLOTS); num++) {
-        uint32_t id = e->slot_spawn_id(num);
-        void *ent;
-        sh_script_handle h;
-        if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
-        ent = e->resolve(id);
-        if (sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER) continue;
-        h = sh_script_api_handle_of(ent);
-        if (!h) continue;
-        sh_script_push_entity(L, h);
-        lua_rawseti(L, -2, ++n);
-    }
-    return 1;
-}
-
-static int l_local_player(lua_State *L)
-{
-    void *lp = sh_script_api_local_player();
-    if (!lp || sh_script_api_kind(lp) != SH_SCRIPT_KIND_PLAYER) return nil1(L);
-    sh_script_api_push_engine_entity(L, lp);
-    return 1;
 }
 
 static sh_tint_table g_tint;

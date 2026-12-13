@@ -77,7 +77,7 @@ static const sh_script_api_row k_api_ai[] = {
     { "anim_variable", l_anim_variable, SH_SCRIPT_API_METHOD, SH_API_KIND_AI, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
     { "relations", l_relations, SH_SCRIPT_API_METHOD, SH_API_KIND_AI, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "off_limits", l_off_limits, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
-    { "manager", sh_script_singleton_get, SH_SCRIPT_API_FIELD, SH_API_NS_AI, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 11, 0 },
+    { "manager", sh_script_singleton_get, SH_SCRIPT_API_FIELD, SH_API_NS_AI, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 12, 0 },
 };
 #define K_API_AI_COUNT (sizeof k_api_ai / sizeof k_api_ai[0])
 #define K_API_AI_PART  SH_API_PART_AI

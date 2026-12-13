@@ -1,6 +1,7 @@
 /* script_api_test.c -- the entity, animation, world and time calls of mod scripts (src/backend/script/script_api_*.c)
  * against a fake engine: an in-memory world of entities, the runtime and the hooks' handle table. It covers reads and
  * writes, refusals, spawn, traces, animation requests, view angles, now(), and tint and glow. */
+#include "../src/backend/script/api/player/script_api_player.h"
 #include "heap_out.h"
 #include <windows.h>
 #include <math.h>
@@ -425,7 +426,7 @@ static void test_reads(void)
         "  print('def', self:definition(), ent(1):definition(), ent(3):definition())\n"
         "  print('dist', self:distance(ent(2)), self:distance({x = 3, y = 4, z = 0}), self:distance({3, 4, 0}))\n"
         "  print('player', self:is_player(), ent(2):is_player())\n"
-        "  print('players', #players(), players()[1] == ent(2))\n"
+        "  print('players', #player.all(), player.all()[1] == ent(2))\n"
         "  print('same', ent(1) == ent(1))\n"
         "  print('now', now())\n"
         "end)\n");
@@ -1354,6 +1355,7 @@ int main(void)
     sh_script_api_set_engine(&k_engine);
     sh_script_ai_set_engine(&k_ai_engine);
     sh_script_api_install(NULL, 0, NULL);
+    sh_script_player_register();
     sh_script_api_register();   /* idempotent */
     sh_script_handles_set_resolver(h_resolve);
 

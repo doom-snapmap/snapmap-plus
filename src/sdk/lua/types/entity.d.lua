@@ -335,13 +335,3 @@ function on.entity_removed(key, handler, opts) end
 ---@param seconds? number How long to show the text, 0 to 1000000000; 0 or absent keeps it until replaced or removed.
 ---@return boolean # true when the text was shown or removed, false when the player is gone or the game refused it
 function show_text(player, place, text, colour, seconds) end
-
----Returns a list of the players currently in the map.
----Realm: server. Leaves behind: none.
----@return Player[] # every player in the map
-function players() end
-
----Returns this machine's local player, or nil when none is in the map.
----Realm: shared. Leaves behind: none.
----@return Player|nil # this machine's player, or nil when none is in the map
-function local_player() end

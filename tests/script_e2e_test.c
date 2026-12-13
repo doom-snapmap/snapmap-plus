@@ -15,6 +15,7 @@
 #include "script/script_console.h"
 #include "script/api/snapmap/script_node.h"
 #include "script/script_api_common.h"
+#include "script/api/player/script_api_player.h"
 #include "script/api/ai/script_api_ai.h"
 #include "script/api/render/script_api_combat.h"
 
@@ -721,6 +722,7 @@ int main(int argc, char **argv)
     sh_script_set_map_provider(provider, NULL);
     sh_script_node_set_ops(&k_node_ops);
     CHECK(sh_script_node_api_register());
+    sh_script_player_register();
     sh_script_api_install(NULL, 0, NULL);   /* the entity, animation, world and time calls */
     (void)sh_script_ai_register();
     sh_script_combat_register();

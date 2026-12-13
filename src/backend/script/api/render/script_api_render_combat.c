@@ -495,26 +495,6 @@ int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision
     return 1;
 }
 
-int sh_script_combat_post_kill(sh_script_handle victim, sh_script_handle attacker, sh_script_handle inflictor,
-                               const char *damage_decl, int32_t damage_types, const float *pos)
-{
-    sh_script_event ev;
-    if (!victim || !sh_script_hook_active(SH_SCRIPT_HOOK_KILL)) return 0;
-    if (!sh_script_combat_first_death(victim)) return 0;
-    memset(&ev, 0, sizeof ev);
-    ev.kind = SH_SCRIPT_EV_KILL;
-    ev.self = victim;
-    ev.other = attacker;
-    ev.third = inflictor;
-    ev.text = damage_decl;
-    ev.extra[0] = damage_types;
-    if (pos) {
-        memcpy(ev.vec, pos, 3 * sizeof(float));
-        ev.flags |= SH_SCRIPT_EVF_VEC;
-    }
-    return sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev);
-}
-
 int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,
                                       sh_script_handle victim, const sh_proj_collision_info *col)
 {

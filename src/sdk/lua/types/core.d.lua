@@ -240,7 +240,7 @@ function on.enemy(entitydef) end
 
 ---Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first.
 ---Realm: server. Leaves behind: hooks.
----@param hook string The hook's name, such as player_input or camera.
+---@param hook string The hook's name, such as before_player_input or camera.
 ---@param key string|Entity A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first.
 ---@param handler? function The handler; nil removes the handler registered under this key.
 ---@param opts? table An optional priority, class and entityDef filter.

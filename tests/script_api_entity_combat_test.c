@@ -20,7 +20,7 @@ static int deny_hit(lua_State *L, int base, int count, void *victim)
 static void combat_hooks(void)
 {
     float pos[3] = { 1, 2, 3 };
-    sh_script_handle victim;
+    sh_script_event ev = { 0 };
     run("api=1\n"
         "on.before_damage('deny',function(v,h) assert(v==ent(1) and h.scale==.75); print('filter hit'); return false end)\n"
         "on.after_damage('after',function(v,h) assert(v==ent(1) and h.scale==.75); print('after hit') end)\n"
@@ -29,9 +29,15 @@ static void combat_hooks(void)
     CHECK(has(log_now(), "filter hit"));
     CHECK(sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_AFTER_DAMAGE, g_ents + 1, push_hit, NULL, g_ents + 1) == 0);
     CHECK(has(log_now(), "after hit"));
-    victim = sh_script_api_handle_of(g_ents + 1);
-    CHECK(sh_script_combat_post_kill(victim, 0, 0, "damage/rock", 16, pos) == 1);
-    CHECK(sh_script_combat_post_kill(victim, 0, 0, "damage/rock", 16, pos) == 0);
+    ev.kind = SH_SCRIPT_EV_KILL;
+    ev.self = sh_script_api_handle_of(g_ents + 1);
+    ev.text = "damage/rock";
+    ev.extra[0] = 16;
+    ev.flags = SH_SCRIPT_EVF_VEC;
+    memcpy(ev.vec, pos, sizeof pos);
+    CHECK(sh_script_combat_first_death(ev.self));
+    CHECK(sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev));
+    CHECK(!sh_script_combat_first_death(ev.self));
     frame();
     CHECK(has(log_now(), "kill hit"));
 }

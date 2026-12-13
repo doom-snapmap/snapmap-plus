@@ -1,10 +1,10 @@
-/* script_api_player.h -- Player Input (on.player_input / FilterUserCmd),
+/* script_api_player.h -- Player Input (on.before_player_input / FilterUserCmd),
  * Player Physics & Movement (on.player_move / Evaluate + MovePlayer),
  * native 3D WaterMove swimming, impulses, gravity, and movement modes
  * for the DOOM 2016 Engine API (build 13954591, Vulkan and OpenGL).
  *
  * Lua hooks:
- *   on.player_input(key, fn(player, cmd))
+ *   on.before_player_input(key, fn(player, cmd))
  *   on.player_move(key, fn(player, move)) -> true skips default stock MovePlayer
  *
  * Lua player methods:
@@ -20,7 +20,7 @@
  *   ply:view_angles()                          -> {pitch, yaw, roll}
  *   ply:set_view_angles(pitch, yaw, [roll])    -> bool
  *   ply:view_kick()                            -> {pitch, yaw, roll, fov}
- *   ply:set_view_kick(pitch, yaw, [roll, fov]) -> bool
+ *   ply:set_view_kick({pitch, yaw, roll, fov}) -> bool
  *   ply:play_third_person_anim(anim [, opts])  -> bool
  *   ply:stop_third_person_anim([blend_out])    -> bool
  *   ply:third_person_anim_state()              -> table|nil
@@ -63,7 +63,7 @@ typedef struct sh_player_3p_anim_state {
 } sh_player_3p_anim_state;
 
 typedef struct sh_script_player_engine {
-    int (*add_impulse)(void *player, const float impulse[3]);
+    int (*add_impulse)(void *player, const float impulse[3], int body, const float *point);
     int (*set_velocity)(void *player, const float vel[3]);
     int (*get_velocity)(void *player, float out[3]);
     int (*set_gravity_vec)(void *player, const float g[3]);
@@ -91,12 +91,22 @@ typedef struct sh_script_player_engine {
     void (*reset_view_kick)(void);
     /* Physical local keyboard query (1 when virtual key `vk` is held on the active foreground game window). */
     int (*key_down)(int vk);
+    int (*invulnerability)(void *player, int *enabled, int *end_ms);
+    int (*set_invulnerability)(void *player, float seconds, int enabled, int end_ms);
 } sh_script_player_engine;
 
 int sh_script_player_observe_move_command(void (*observer)(void *, int));
 int sh_script_player_ground_speed(void *player, int *ground, float *speed);
 int sh_script_player_crouch_state(void *player, int *value);
 void sh_script_player_set_engine(const sh_script_player_engine *engine);
+typedef struct sh_player_event {
+    void *player, *other;
+    const char *item, *action;
+    int count, first, flag_a, flag_b;
+    void *sync;
+} sh_player_event;
+int sh_script_player_event(int kind, const sh_player_event *event);
+
 void sh_script_player_register(void);
 void sh_script_player_reset(void);
 void sh_script_player_3p_reset(void);
@@ -112,7 +122,7 @@ uint32_t sh_script_player_button_bit(const char *name);
 int      sh_script_player_key_vk(const char *name);
 int      sh_script_player_move_type_id(const char *name);
 const char *sh_script_player_move_type_name(int id);
-/* Pure dispatch helper for on.player_input(player, cmd) (also used by FilterUserCmd detour). */
+/* Pure dispatch helper for on.before_player_input(player, cmd) (also used by FilterUserCmd detour). */
 void     sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, int *up,
                                         uint32_t *buttons, int *inhibited);
 /* Samples local physical modifier keys on a co-op client and sends an edge update to the host when changed. */

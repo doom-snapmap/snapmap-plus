@@ -7,6 +7,7 @@
  *     (l_net_get_var) and net.limits (l_net_limits), entity net vars (e:set_net_var, e:net_var, on.net_var:
  *     l_set_net_var, l_net_var, l_on_net_var) on the host and on a client, their cap, and the late joiner's state
  *     (SYNC_REQ, VAR_SYNC then ENT_SYNC, paced by the peer's queue). */
+#include "../src/backend/script/api/player/script_api_player.h"
 #include <windows.h>
 #include <math.h>
 #include <stddef.h>
@@ -557,6 +558,7 @@ static void setup_fake_env(void)
 
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_set_engine(&g_fake_script_eng);
+    sh_script_player_register();
     sh_script_api_register();
     sh_script_net_set_engine(&g_fake_net_eng);
     sh_script_net_register();
@@ -1113,7 +1115,7 @@ static void test_m2_client_realm_enforcement(void)
         "on.camera('c', function() end)\n"
         "on.hud_paint('h', function() end)\n"
         "on.player_anim('a', function() end)\n"
-        "on.player_input('i', function() end)\n"
+        "on.before_player_input('i', function() end)\n"
         "on.add('hud_paint', 'h2', function() end)\n"
         "on.unhook('hud_paint', 'h2')\n"
         "local h = net.on('hud_sync', function() end)\n"
@@ -1121,7 +1123,7 @@ static void test_m2_client_realm_enforcement(void)
         "assert(net.send(nil, 'client_ready', { ok = true }) == true)\n"
         "assert(net.send('host', 'client_ping', 123) == true)\n"
         "assert(net.var('missing') == nil)\n"
-        "local ps = players()\n"
+        "local ps = player.all()\n"
         "assert(#ps == 2)\n"
         "local pos = ps[1]:position()\n"
         "assert(pos.x == 10 and pos.y == 20 and pos.z == 30)\n"
@@ -1374,7 +1376,7 @@ static void test_product_frames(void)
     CHECK(g_product_calls == 1);
 }
 
-/* ---- 13. Co-op local_player() + net.player_peer client host-entity isolation + scope-0 modifier sync ---- */
+/* ---- 13. Co-op player.local_player() + net.player_peer client host-entity isolation + scope-0 modifier sync ---- */
 
 static void test_coop_local_player_and_input_mods(void)
 {
@@ -1394,10 +1396,10 @@ static void test_coop_local_player_and_input_mods(void)
 
     CHECK(run_lua(
         "api = 1\n"
-        "local ps = players()\n"
+        "local ps = player.all()\n"
         "assert(#ps == 2)\n"
-        "assert(local_player() == ps[1])\n"
-        "assert(local_player() ~= ps[2])\n"
+        "assert(player.local_player() == ps[1])\n"
+        "assert(player.local_player() ~= ps[2])\n"
         "assert(net.player_peer(ps[1]) == -1 and net.player_peer(ps[1]) == net.local_peer())\n"
         "assert(net.player_peer(ps[2]) == 1 and net.player_peer(ps[2]) ~= net.local_peer())\n"
     ));
@@ -1422,15 +1424,15 @@ static void test_coop_local_player_and_input_mods(void)
         "on.weapon_holster('wh', function() return false end)\n"
         "on.enemy('ai/imp').think('ai/imp', function() end)\n"
         "fsm.state('S', { enter = function() end })\n"
-        "local ps = players()\n"
+        "local ps = player.all()\n"
         "assert(#ps == 2)\n"
-        "assert(local_player() == ps[2])\n"
-        "assert(local_player() ~= ps[1])\n"
+        "assert(player.local_player() == ps[2])\n"
+        "assert(player.local_player() ~= ps[1])\n"
         "assert(net.player_peer(ps[1]) == nil)\n"
         "assert(net.player_peer(ps[1]) ~= net.local_peer())\n"
         "assert(net.player_peer(ps[2]) == net.local_peer())\n"
         "net.on('hud_evt', function(peer, payload)\n"
-        "    test_trace('CLI_RX:' .. tostring(local_player() == ps[2]) .. ':' .. tostring(payload))\n"
+        "    test_trace('CLI_RX:' .. tostring(player.local_player() == ps[2]) .. ':' .. tostring(payload))\n"
         "end)\n"
     ));
     CHECK(sh_script_status("nettest") == SH_SCRIPT_RUNNING);
@@ -1452,9 +1454,9 @@ static void test_coop_local_player_and_input_mods(void)
         CHECK(!strcmp(g_trace_buf, "CLI_RX:true:alive|"));
     }
 
-    /* When local_player has not spawned yet (NULL), local_player() returns nil cleanly. */
+    /* When local_player has not spawned yet (NULL), player.local_player() returns nil cleanly. */
     g_fake_local_player_ent = NULL;
-    CHECK(run_lua("api = 1\nassert(local_player() == nil)\n"));
+    CHECK(run_lua("api = 1\nassert(player.local_player() == nil)\n"));
 
     /* 13c. Scope-0 SH_NET_SUBOP_INPUT_MODS client->host physical modifier wire sync. */
     clear_sends();

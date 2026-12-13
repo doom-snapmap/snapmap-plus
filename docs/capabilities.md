@@ -1121,7 +1121,7 @@ keeps game time
 (`now`, `after`, `every`, `run`, `wait`) and writes the mod's script log (`print`, `warn`). With
 entities and the world it can `spawn` its own entities and the game's (`native("...")` names the
 game's own content wherever a name is taken), read any entity's position, facing, velocity, health
-and animation, move, turn, push, heal, animate and remove any entity of the map, find `players()`,
+and animation, move, turn, push, heal, animate and remove any entity of the map, find `player.all()`,
 `entities()` and `entities_near`, and `trace` lines through the world. Beyond the purpose-built
 calls it reaches the whole game by name: `e:get`, `e:set` and `e:fields` read and write permitted fields
 the game describes on any entity (a placed demon's team, spawn behaviour and health modifier among

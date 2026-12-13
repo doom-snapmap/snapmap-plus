@@ -15,903 +15,105 @@
    "kind": "event",
    "owner": "idPlayer",
    "name": "Damage",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "after_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "As before_damage's hit, plus health = number (what remains) and killed = boolean."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler after an actor has taken damage, with what was applied.",
-    "site": {
-     "site": "player_damage_after",
-     "kind": "inline",
-     "function": "idPlayer::Damage",
-     "shared_with": "combat:before_damage (same detour, posted after the trampoline returns)",
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_PlayerDamage.json"
-     },
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "after_damage",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler after an actor has taken damage, with what was applied."
-     }
-    },
-    "needs": [
-     "SH_COMBAT_SIG_PLAYER_DAMAGE"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.Killed",
    "kind": "method",
    "owner": "idPlayer",
    "name": "Killed",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "kill",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "info",
-       "type": "table",
-       "doc": "As today; for a player, victim is the player handle."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler once whenever any actor dies in the map, players and demon players included.",
-    "site": {
-     "site": "player_killed",
-     "kind": "vslot",
-     "class": "idPlayer",
-     "slot": 257,
-     "subtree": false,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_slot257.json"
-     },
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "info",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "kill",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler once whenever any actor dies in the map, players and demon players included."
-     }
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idDemonPlayer.Damage",
    "kind": "method",
    "owner": "idDemonPlayer",
    "name": "Damage",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil",
-       "name": "verdict"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs before an actor takes damage; extended to demon players.",
-    "site": {
-     "site": "demon_player_damage",
-     "kind": "inline",
-     "function": "idDemonPlayer::Damage",
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_DemonDamage.json"
-     },
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs before an actor takes damage; extended to demon players."
-     }
-    },
-    "needs": [
-     "player_demon_damage"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idDemonPlayer.Killed",
    "kind": "method",
    "owner": "idDemonPlayer",
    "name": "Killed",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "kill",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "info",
-       "type": "table"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler once whenever any actor dies; extended to demon players.",
-    "site": {
-     "site": "demon_player_killed",
-     "kind": "inline",
-     "function": "idDemonPlayer::Killed",
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_DemonKilled.json"
-     },
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "info",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "kill",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler once whenever any actor dies; extended to demon players."
-     }
-    },
-    "needs": [
-     "player_demon_killed"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.RespawnFinalize",
    "kind": "method",
    "owner": "idPlayer",
    "name": "RespawnFinalize",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_spawn",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "info",
-       "type": "table",
-       "doc": "{ first = boolean (the map's first spawn), position = vec3 }"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player spawns or respawns, after the engine has placed them.",
-    "site": {
-     "site": "player_respawn_finalize",
-     "kind": "inline",
-     "function": "idPlayer respawn finalize",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "info",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "player_spawn",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player spawns or respawns, after the engine has placed them."
-     }
-    },
-    "needs": [
-     "player_respawn_finalize"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.UseFocusEntity",
    "kind": "method",
    "owner": "idPlayer",
    "name": "UseFocusEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_use",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "target",
-       "type": "entity|nil",
-       "doc": "The focused entity the use would go to."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false cancels the use; anything else lets it happen."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs when a player uses what they look at; returning false cancels it.",
-    "site": {
-     "site": "player_use",
-     "kind": "inline",
-     "function": "idPlayer::UseFocusEntity",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "target",
-       "type": "entity|nil"
-      }
-     ],
-     "hook": {
-      "name": "player_use",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs when a player uses what they look at; returning false cancels it."
-     }
-    },
-    "needs": [
-     "player_use_focus"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.PhysicsHandler_Jump",
    "kind": "method",
    "owner": "idPlayer",
    "name": "PhysicsHandler_Jump",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_jump",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player jumps.",
-    "site": {
-     "site": "player_jump",
-     "kind": "inline",
-     "function": "idPlayer::PhysicsHandler_Jump",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      }
-     ],
-     "hook": {
-      "name": "player_jump",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player jumps."
-     }
-    },
-    "needs": [
-     "player_jump"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.TestForAndRespondToLanding",
    "kind": "method",
    "owner": "idPlayer",
    "name": "TestForAndRespondToLanding",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_land",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "fall",
-       "type": "table",
-       "doc": "{ height = number (from highestFallPosition), velocity = vec3 }"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player lands after falling.",
-    "site": {
-     "site": "player_land",
-     "kind": "inline",
-     "function": "idPlayer::TestForAndRespondToLanding",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "fall",
-       "type": "table"
-      }
-     ],
-     "hook": {
-      "name": "player_land",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player lands after falling."
-     }
-    },
-    "needs": [
-     "player_land"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.UseEquipmentItem",
    "kind": "method",
    "owner": "idPlayer",
    "name": "UseEquipmentItem",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_equipment",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string",
-       "doc": "The inventory decl name."
-      },
-      {
-       "name": "action",
-       "type": "string",
-       "doc": "\"use\" or \"pickup\"."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false cancels a use; ignored for pickup."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs when a player uses or picks up equipment; returning false cancels a use.",
-    "site": {
-     "site": "player_equipment_use",
-     "kind": "inline",
-     "function": "idPlayer::UseEquipmentItem",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string"
-      },
-      {
-       "name": "action",
-       "type": "string"
-      }
-     ],
-     "hook": {
-      "name": "player_equipment",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs when a player uses or picks up equipment; returning false cancels a use."
-     }
-    },
-    "needs": [
-     "player_equipment_use"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.PickupEquipmentItem",
    "kind": "method",
    "owner": "idPlayer",
    "name": "PickupEquipmentItem",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_equipment",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string"
-      },
-      {
-       "name": "action",
-       "type": "string"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "As player.idPlayer.UseEquipmentItem, action \"pickup\".",
-    "site": {
-     "site": "player_equipment_pickup",
-     "kind": "inline",
-     "function": "idPlayer::PickupEquipmentItem",
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string"
-      },
-      {
-       "name": "action",
-       "type": "string"
-      }
-     ],
-     "hook": {
-      "name": "player_equipment",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "As player.idPlayer.UseEquipmentItem, action \"pickup\"."
-     }
-    },
-    "needs": [
-     "player_equipment_pickup"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.InventoryAdded",
    "kind": "method",
    "owner": "idPlayer",
    "name": "InventoryAdded",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_inventory",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string",
-       "doc": "The inventory decl name."
-      },
-      {
-       "name": "action",
-       "type": "string",
-       "doc": "\"added\" or \"removed\"."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player's inventory gains or loses an item.",
-    "site": {
-     "site": "player_inventory_added",
-     "kind": "vslot",
-     "class": "idPlayer",
-     "slot": 205,
-     "subtree": false,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_InventoryAdded.json"
-     },
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string"
-      },
-      {
-       "name": "action",
-       "type": "string"
-      }
-     ],
-     "hook": {
-      "name": "player_inventory",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player's inventory gains or loses an item."
-     }
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.InventoryRemoved",
    "kind": "method",
    "owner": "idPlayer",
    "name": "InventoryRemoved",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "player_inventory",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string",
-       "doc": "The inventory decl name."
-      },
-      {
-       "name": "action",
-       "type": "string",
-       "doc": "\"added\" or \"removed\"."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player's inventory gains or loses an item.",
-    "site": {
-     "site": "player_inventory_removed",
-     "kind": "vslot",
-     "class": "idPlayer",
-     "slot": 206,
-     "subtree": false,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_InventoryRemoved.json"
-     },
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "string"
-      },
-      {
-       "name": "action",
-       "type": "string"
-      }
-     ],
-     "hook": {
-      "name": "player_inventory",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player's inventory gains or loses an item."
-     }
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.StartSync",
    "kind": "method",
    "owner": "idPlayer",
    "name": "StartSync_Impl",
-   "disposition": "wrap",
-   "route": {
-    "module": "body",
-    "name": "sync_start",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "partner",
-       "type": "entity|nil",
-       "doc": "The other party (mostRecentSyncEntity)."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player starts a glory kill, chainsaw kill or other sync interaction.",
-    "site": {
-     "site": "player_sync_start",
-     "kind": "vslot",
-     "class": "idPlayer",
-     "slot": 329,
-     "subtree": false,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_StartSync.json"
-     },
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "partner",
-       "type": "entity|nil"
-      }
-     ],
-     "hook": {
-      "name": "sync_start",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player starts a glory kill, chainsaw kill or other sync interaction."
-     }
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.EndSync",
    "kind": "method",
    "owner": "idPlayer",
    "name": "EndSyncInteraction_Impl",
-   "disposition": "wrap",
-   "route": {
-    "module": "body",
-    "name": "sync_end",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "partner",
-       "type": "entity|nil",
-       "doc": "The other party (mostRecentSyncEntity)."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player's sync interaction ends.",
-    "site": {
-     "site": "player_sync_end",
-     "kind": "vslot",
-     "class": "idPlayer",
-     "slot": 327,
-     "subtree": false,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/player/xrefs_EndSync.json"
-     },
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "partner",
-       "type": "entity|nil"
-      }
-     ],
-     "hook": {
-      "name": "sync_end",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a player's sync interaction ends."
-     }
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.SetInvulnerable",
    "kind": "method",
    "owner": "idPlayer",
    "name": "SetInvulnerable",
-   "disposition": "wrap",
-   "route": {
-    "module": "player",
-    "name": "set_invulnerable",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "seconds",
-      "type": "number"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Makes the player invulnerable for the given seconds; 0 ends it."
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "player.idPlayer.IsDead",
@@ -942,7 +144,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_EV_PersonalTeleporterUsed",
     "policy": {
@@ -952,7 +154,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPersonalTeleporter', 'notice_EV_PersonalTeleporterUsed', function(ent, args) end)"
+    "example": "on.event('notice_EV_PersonalTeleporterUsed', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1467,7 +669,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_AIAssist",
     "policy": {
@@ -1477,7 +679,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_AIAssist', function(ent, args) end)"
+    "example": "on.event('notice_AIAssist', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1488,7 +690,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DamageToAIEnemy",
     "policy": {
@@ -1498,7 +700,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_DamageToAIEnemy', function(ent, args) end)"
+    "example": "on.event('notice_DamageToAIEnemy', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1509,7 +711,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_Revive",
     "policy": {
@@ -1519,7 +721,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_Revive', function(ent, args) end)"
+    "example": "on.event('notice_Revive', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1530,7 +732,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_Incapacitated",
     "policy": {
@@ -1540,7 +742,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_Incapacitated', function(ent, args) end)"
+    "example": "on.event('notice_Incapacitated', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1551,7 +753,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_StealthAIKill",
     "policy": {
@@ -1561,7 +763,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_StealthAIKill', function(ent, args) end)"
+    "example": "on.event('notice_StealthAIKill', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1572,7 +774,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_ComboAIKill",
     "policy": {
@@ -1582,7 +784,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_ComboAIKill', function(ent, args) end)"
+    "example": "on.event('notice_ComboAIKill', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1593,7 +795,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DefendAIKill",
     "policy": {
@@ -1603,7 +805,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_DefendAIKill', function(ent, args) end)"
+    "example": "on.event('notice_DefendAIKill', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1614,7 +816,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_AirMail",
     "policy": {
@@ -1624,7 +826,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_AirMail', function(ent, args) end)"
+    "example": "on.event('notice_AirMail', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1635,7 +837,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_Pull",
     "policy": {
@@ -1645,7 +847,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_Pull', function(ent, args) end)"
+    "example": "on.event('notice_Pull', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1656,7 +858,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_Afterlife",
     "policy": {
@@ -1666,7 +868,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_Afterlife', function(ent, args) end)"
+    "example": "on.event('notice_Afterlife', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1677,7 +879,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_Denial",
     "policy": {
@@ -1687,7 +889,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_Denial', function(ent, args) end)"
+    "example": "on.event('notice_Denial', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1698,7 +900,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_CloseCall",
     "policy": {
@@ -1708,7 +910,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayerMetrics', 'notice_CloseCall', function(ent, args) end)"
+    "example": "on.event('notice_CloseCall', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -1769,7 +971,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DemonRunePostShow",
     "policy": {
@@ -1779,7 +981,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idPlayer', 'notice_DemonRunePostShow', function(ent, args) end)"
+    "example": "on.event('notice_DemonRunePostShow', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -3843,7 +3045,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_ShieldWallCreated",
     "policy": {
@@ -3853,7 +3055,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idDemonPlayer_Prowler', 'notice_ShieldWallCreated', function(ent, args) end)"
+    "example": "on.event('notice_ShieldWallCreated', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -3864,7 +3066,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_ShieldWallRemoved",
     "policy": {
@@ -3874,7 +3076,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idDemonPlayer_Prowler', 'notice_ShieldWallRemoved', function(ent, args) end)"
+    "example": "on.event('notice_ShieldWallRemoved', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -3885,7 +3087,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_EV_AiKilled",
     "policy": {
@@ -3895,7 +3097,7 @@
      "realm": "server",
      "teardown": "hooks"
     },
-    "example": "on.event('idDemonicTether', 'notice_EV_AiKilled', function(ent, args) end)"
+    "example": "on.event('notice_EV_AiKilled', 'observe', function(ent, args) end)"
    }
   },
   {
@@ -9467,7 +8669,7 @@
      "access": "read",
      "realm": "client"
     },
-    "example": "local hud = local_player():get('hudInfo')"
+    "example": "local hud = player.local_player():get('hudInfo')"
    },
    "set": {
     "selector": "every field of the player-lane records core's type list puts in the client realm (HUD records)",
@@ -9633,7 +8835,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_types",
     "key": "@members",
     "policy": {
@@ -9641,10 +8843,10 @@
      "edit": false,
      "read": true
     },
-    "example": "local names = decl('unlockArmor', '<name>'):fields()"
+    "example": "local d = decl('unlockArmor', '<name>')"
    },
    "set": {
-    "selector": "player-lane decl types with the core lane's policy {\"create\": false, \"edit\": false, \"read\": true}; decl() resolves their class wrongly or not at all today (each member's fix in core.decl_types.json)",
+    "selector": "player-lane decl types with the core lane's policy {\"create\": false, \"edit\": false, \"read\": true}, with reflected classes from the live registry",
     "count": 3,
     "members": [
      "unlockArmor",
@@ -9660,7 +8862,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_types",
     "key": "@members",
     "policy": {
@@ -9668,10 +8870,10 @@
      "edit": true,
      "read": true
     },
-    "example": "local p = decl('playerProps', 'player/doomguy'); p:set('playerFalling.maxDamageDistance', 900)"
+    "example": "local d = decl('hudItem', '<name>')"
    },
    "set": {
-    "selector": "player-lane decl types with the core lane's policy {\"create\": false, \"edit\": true, \"read\": true}; decl() resolves their class wrongly or not at all today (each member's fix in core.decl_types.json)",
+    "selector": "player-lane decl types with the core lane's policy {\"create\": false, \"edit\": true, \"read\": true}, with reflected classes from the live registry",
     "count": 1,
     "members": [
      "hudItem"
@@ -9685,7 +8887,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_types",
     "key": "@members",
     "policy": {
@@ -9693,10 +8895,10 @@
      "edit": true,
      "read": true
     },
-    "example": "local p = decl('playerProps', 'player/doomguy'); p:set('playerFalling.maxDamageDistance', 900)"
+    "example": "local d = decl('inventoryItem', '<name>')"
    },
    "set": {
-    "selector": "player-lane decl types with the core lane's policy {\"create\": true, \"edit\": true, \"read\": true}; decl() resolves their class wrongly or not at all today (each member's fix in core.decl_types.json)",
+    "selector": "player-lane decl types with the core lane's policy {\"create\": true, \"edit\": true, \"read\": true}, with reflected classes from the live registry",
     "count": 18,
     "members": [
      "advancedScreenViewShake",
@@ -12358,7 +11560,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "console_command",
-    "exists": false,
+    "exists": true,
     "table": "commands",
     "key": "@members",
     "policy": {

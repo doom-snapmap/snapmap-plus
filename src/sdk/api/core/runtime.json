@@ -270,7 +270,7 @@
     {
       "name": "on.add", "form": "field", "c": "on_hook_add",
       "args": [
-        { "name": "hook", "type": "string", "doc": "The hook's name, such as player_input or camera." },
+        { "name": "hook", "type": "string", "doc": "The hook's name, such as before_player_input or camera." },
         { "name": "key", "type": "string|entity", "doc": "A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first." },
         { "name": "handler", "type": "function", "optional": true, "doc": "The handler; nil removes the handler registered under this key." },
         { "name": "opts", "type": "table", "optional": true, "doc": "An optional priority, class and entityDef filter." }

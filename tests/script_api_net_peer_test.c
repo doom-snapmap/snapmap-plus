@@ -4,6 +4,7 @@
  * player:slot: l_net_slot_player, l_player_slot), the peer numbering every machine shares (net.local_peer,
  * net.player_peer and the sender a net.on handler gets, on the host and on a client), peer handles as targets, and
  * the stale rule: a person who leaves is gone from their handle, and one who comes back is a new presence. */
+#include "../src/backend/script/api/player/script_api_player.h"
 #include <windows.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -298,6 +299,7 @@ static void setup(void)
     g_fake_eng.local_player = f_local_player;
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_set_engine(&g_fake_eng);
+    sh_script_player_register();
     sh_script_api_register();
     sh_script_net_set_engine(&g_fake_net);
     sh_script_net_register();
@@ -425,7 +427,7 @@ static void test_solo(void)
         "local me = test_ent(0)\n"
         "local ps = net.peers()\n"
         "assert(#ps == 1 and ps[1]:exists() and ps[1]:is_host() and ps[1]:index() == -1 and ps[1]:name() == nil)\n"
-        "assert(ps[1]:player() == local_player() and ps[1]:player() == me)\n"
+        "assert(ps[1]:player() == player.local_player() and ps[1]:player() == me)\n"
         "assert(net.peer(-1) == ps[1] and net.peer(0) == nil)\n"
         "assert(me:slot() == 0 and net.slot_player(0) == me)\n"
         "assert(net.player_peer(me) == -1 and net.local_peer() == -1)\n"
@@ -457,7 +459,7 @@ static void test_client_numbering(void)
         "local hostp, alice, bob = test_ent(0), test_ent(1), test_ent(2)\n"
         "assert(net.local_peer() == 0)\n"
         "local me, host = net.peer(net.local_peer()), net.peer(-1)\n"
-        "assert(me:name() == 'Alice' and not me:is_host() and me:player() == local_player() and me:player() == alice)\n"
+        "assert(me:name() == 'Alice' and not me:is_host() and me:player() == player.local_player() and me:player() == alice)\n"
         "assert(host:is_host() and host:name() == 'Host' and host:player() == hostp)\n"
         "assert(net.player_peer(hostp) == -1 and net.player_peer(alice) == 0 and net.player_peer(bob) == 1)\n"
         "assert(alice:slot() == 1 and net.slot_player(1) == alice)\n"

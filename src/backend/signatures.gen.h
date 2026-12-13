@@ -187,6 +187,8 @@ typedef enum sh_sig_id {
     SH_SIG_DeclTypeByName,
     SH_SIG_DefaultIdStrCtor,
     SH_SIG_DeleteBadSaveSlots,
+    SH_SIG_DemonPlayerDamage,
+    SH_SIG_DemonPlayerKilled,
     SH_SIG_DeserializeFromJson,
     SH_SIG_DialogAction,
     SH_SIG_EditorBudgetUpdate,
@@ -428,10 +430,15 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerHudRestoreState,
     SH_SIG_PlayerHudUpdateHudInfo,
     SH_SIG_PlayerIsInGameMenuActive,
+    SH_SIG_PlayerJump,
+    SH_SIG_PlayerKilled,
+    SH_SIG_PlayerLanding,
     SH_SIG_PlayerOnWeaponSelected,
+    SH_SIG_PlayerPickupEquipment,
     SH_SIG_PlayerPresent3PBody,
     SH_SIG_PlayerReleaseControl,
     SH_SIG_PlayerResetControl,
+    SH_SIG_PlayerRespawnFinalize,
     SH_SIG_PlayerSelectWeapon,
     SH_SIG_PlayerSelectWeaponByDeclExplicit,
     SH_SIG_PlayerSetControl,
@@ -440,6 +447,8 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerUpdateWeapon,
     SH_SIG_PlayerUpdateWeaponKick,
     SH_SIG_PlayerUpdateWeaponReserveCall,
+    SH_SIG_PlayerUseEquipment,
+    SH_SIG_PlayerUseFocus,
     SH_SIG_PlayerViewFadeLetterbox,
     SH_SIG_PlayerViewFadeTo,
     SH_SIG_PlayerWeaponSpread,
@@ -698,6 +707,8 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_CursorWorldMatch 16
 #define SH_SIG_STEAL_DeclResourceProbe 21
 #define SH_SIG_STEAL_DeleteBadSaveSlots 19
+#define SH_SIG_STEAL_DemonPlayerDamage 19
+#define SH_SIG_STEAL_DemonPlayerKilled 15
 #define SH_SIG_STEAL_DeserializeFromJson 16
 #define SH_SIG_STEAL_DialogAction 16
 #define SH_SIG_STEAL_EditorCommitEdit 16
@@ -757,7 +768,14 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_ParticleWriteVerts 19
 #define SH_SIG_STEAL_PlayerApplyWeaponCustomization 15
 #define SH_SIG_STEAL_PlayerHudUpdateHudInfo 14
+#define SH_SIG_STEAL_PlayerJump 19
+#define SH_SIG_STEAL_PlayerKilled 15
+#define SH_SIG_STEAL_PlayerLanding 15
+#define SH_SIG_STEAL_PlayerPickupEquipment 18
+#define SH_SIG_STEAL_PlayerRespawnFinalize 16
 #define SH_SIG_STEAL_PlayerSelectWeaponByDeclExplicit 15
+#define SH_SIG_STEAL_PlayerUseEquipment 15
+#define SH_SIG_STEAL_PlayerUseFocus 19
 #define SH_SIG_STEAL_PlayerWeaponSpread 17
 #define SH_SIG_STEAL_PrefabGrabFrame 19
 #define SH_SIG_STEAL_PublishAfterSave 15

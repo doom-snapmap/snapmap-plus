@@ -15,12 +15,14 @@ extern "C" {
 
 typedef struct sh_script_camera_engine {
     void *(*third_person_body)(void *player);
-    int   (*set_fp_hands)(void *player, int enable);
+    int   (*set_fp_hands)(void *player, int enable, int transition, uint32_t reason);
     int   (*set_camera)(void *player, void *cam_ent);
     int   (*release_camera)(void *player, void *cam_ent);
     int   (*reset_camera)(void *player);
-    int   (*fade_screen)(void *player, float dur_sec, const float from_rgba[4], const float to_rgba[4], float hold_sec);
+    int   (*fade_screen)(void *player, float dur_sec, const float from_rgba[4], const float to_rgba[4], float hold_sec, int priority);
     int   (*fade_letterbox)(void *player, float dur_sec, float from_ratio, float to_ratio);
+    void *(*camera)(void *player);
+    int (*fp_reasons)(void *player, uint32_t *mask);
 } sh_script_camera_engine;
 
 typedef struct sh_camera_snapshot {
@@ -29,11 +31,13 @@ typedef struct sh_camera_snapshot {
     float fov_x;
     float fov_y;
     int   valid;
+    uint32_t camera_id;
 } sh_camera_snapshot;
 
 void sh_script_camera_set_engine(const sh_script_camera_engine *engine);
 void sh_script_camera_register(void);
 void sh_script_camera_reset(void);
+void sh_script_camera_publish(const sh_camera_snapshot *snap);
 int  sh_script_camera_snapshot(sh_camera_snapshot *out);
 
 #ifndef SH_SCRIPT_PURE

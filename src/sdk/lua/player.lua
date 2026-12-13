@@ -1,6 +1,6 @@
 -- player.lua -- Player Camera, Swimming Volumes & 3P Action-RPG / Dark Souls Kit
 -- built on top of the DOOM 2016 Engine API (play_third_person_anim, set_body_yaw,
--- on.camera, on.player_input, on.player_move, on.before_damage, on.hud_paint,
+-- on.camera, on.before_player_input, on.player_move, on.before_damage, on.hud_paint,
 -- combat.swing / combat.damage_hit, and ui.world_to_screen).
 
 local M = {}
@@ -167,12 +167,12 @@ end
 
 local function resolve_query_player(ply)
     if ply ~= nil then return ply end
-    if type(local_player) == "function" then
-        local lp = local_player()
+    if type(player) == "table" and type(player.local_player) == "function" then
+        local lp = player.local_player()
         if lp then return lp end
     end
-    if type(players) == "function" then
-        local ps = players()
+    if type(player) == "table" and type(player.all) == "function" then
+        local ps = player.all()
         if ps and ps[1] then return ps[1] end
     end
     return nil
@@ -225,7 +225,7 @@ function M.water_volume(spec)
         end,
         remove = function()
             on.unhook("player_move", key)
-            local ps = type(players) == "function" and players() or nil
+            local ps = type(player) == "table" and type(player.all) == "function" and player.all() or nil
             if ps then
                 for i = 1, #ps do
                     local ply = ps[i]
@@ -404,7 +404,7 @@ function M.omni_roll(ply, dir_yaw, opts)
         if not active then return end
         active = false
         on.unhook("before_damage", key)
-        if lock_input then on.unhook("player_input", key) end
+        if lock_input then on.unhook("before_player_input", key) end
         if not using_rm then on.unhook("player_move", key) end
         if end_timer and end_timer.cancel then end_timer:cancel() end
         end_timer = nil
@@ -435,7 +435,7 @@ function M.omni_roll(ply, dir_yaw, opts)
     end)
 
     if lock_input then
-        on.player_input(key, function(p, cmd)
+        on.before_player_input(key, function(p, cmd)
             if not active or p ~= ply then return end
             local el = safe_now() - start_t
             if el >= duration then
@@ -721,8 +721,8 @@ function M.lock_on(ply, opts)
     if draw_marker then
         on.hud_paint(key, function(h)
             if removed or not locked or not h or not ui.world_to_screen then return end
-            if type(local_player) == "function" then
-                local lp = local_player()
+            if type(player) == "table" and type(player.local_player) == "function" then
+                local lp = player.local_player()
                 if lp and lp ~= ply then return end
             end
             local tpos = read_pos(locked)

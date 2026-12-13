@@ -27,7 +27,7 @@
         ]
       },
       "compose": "filter", "realm": "server", "teardown": "hooks",
-      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "player.idPlayer.Damage"],
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "player.idPlayer.Damage", "player.idDemonPlayer.Damage"],
       "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=false; h=e:health(); on.before_damage('deny',function(v,x) if v==e then seen=true; return false end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "(function() on.before_damage('deny',nil); return seen and e:health()==h end)()", "frames": 3 },
       "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
     },
@@ -43,7 +43,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
-      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage"],
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage", "player.idPlayer.damage_taken"],
       "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=nil; h=e:health(); on.after_damage('obs',function(v,x) if v==e then seen=x end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "(function() on.after_damage('obs',nil); return seen~=nil and type(seen.health)=='number' and seen.health<h and seen.killed==false end)()", "frames": 3 },
       "doc": "Calls the handler after an entity has taken damage, with what was applied."
     },
@@ -59,7 +59,7 @@
         "returns": []
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
-      "covers": ["entity.idEntity.slot129_KilledNotification", "ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage"],
+      "covers": ["entity.idEntity.slot129_KilledNotification", "ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage", "player.idPlayer.Killed", "player.idDemonPlayer.Killed"],
       "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=0; on.kill('death',function(v,x) if v==e then seen=seen+1 end end); e:damage_hit({amount=100000,archetype='shotgun'})", "expect": "seen==1 and not e:alive()", "frames": 12 },
       "doc": "Calls the handler once whenever any actor dies in the map, whether stock or modded."
     }

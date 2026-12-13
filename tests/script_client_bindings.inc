@@ -164,8 +164,6 @@
 
 /* entity */
 "script_api_entity.gen.h show_text l_show_text SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
-"script_api_entity.gen.h players l_players SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SERVER SH_API_NO_UPVALUE",
-"script_api_entity.gen.h local_player l_local_player SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_entity.gen.h position l_pos SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_entity.gen.h yaw l_yaw SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_entity.gen.h axis l_axis SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
@@ -221,6 +219,8 @@
 /* physics world */
 
 /* player */
+"script_api_player.gen.h all l_players SH_SCRIPT_API_FIELD SH_API_NS_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h local_player l_local_player SH_SCRIPT_API_FIELD SH_API_NS_PLAYER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_player.gen.h water_level l_water_level SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h move_type l_move_type SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h is_crouching l_is_crouching SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
@@ -228,6 +228,7 @@
 "script_api_player.gen.h view_angles l_view_angles SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h view_kick l_view_kick SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h set_view_kick l_set_view_kick SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h gravity l_gravity SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h third_person_anim_state l_third_person_anim_state SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h held cmd_held SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h pressed cmd_pressed SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
@@ -236,6 +237,9 @@
 "script_api_player.gen.h clear_button cmd_clear_button SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h clear_move cmd_clear_move SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h key_held cmd_key_held SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h body_yaw l_body_yaw SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h is_invulnerable l_is_invulnerable SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h button cmd_button SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* player camera */
 "script_api_player_camera.gen.h third_person_body l_third_person_body SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
@@ -244,6 +248,12 @@
 "script_api_player_camera.gen.h release_camera l_release_camera SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_player_camera.gen.h fade_screen l_fade_screen SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_player_camera.gen.h fade_letterbox l_fade_letterbox SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h fp_hands l_fp_hands SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h camera l_camera SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h view l_camera_view SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h fov l_camera_fov SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h activate l_camera_activate SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h deactivate l_camera_deactivate SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 
 /* render bind */
 "script_api_render_bind.gen.h set_opacity l_set_opacity SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",

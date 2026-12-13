@@ -195,5 +195,14 @@ const sh_api_site_info SH_API_SITES[] = {
     { "entity:pool_return", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_EntityPoolReturn, NULL },
     { "physics:collide", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 3, NULL, "idPhysicsCallbacks", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_collide) },
     { "physics:physics_update", SH_API_SITE_KIND_VSLOT, 1, 0, 4, 0, SH_SITE_FIX_NONE, 0, 40, NULL, "idPhysics", NULL, SH_SIG_NONE, SH_API_TRAMPOLINE(tramp_physics_physics_update) },
+    { "player:added", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 205, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
+    { "player:end_sync", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 327, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
+    { "player:equip", SH_API_SITE_KIND_INLINE, 0, 0, 0, 15, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerUseEquipment, NULL },
+    { "player:jump", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_RIP_LOAD, 12, -1, NULL, NULL, NULL, SH_SIG_PlayerJump, NULL },
+    { "player:pickup", SH_API_SITE_KIND_INLINE, 0, 0, 0, 18, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerPickupEquipment, NULL },
+    { "player:removed", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 206, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
+    { "player:respawn", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerRespawnFinalize, NULL },
+    { "player:start_sync", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 329, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
+    { "player:use", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerUseFocus, NULL },
     { NULL, 0, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_NONE, NULL }
 };

@@ -4,6 +4,7 @@
  *      entity-key auto-GC, strict map-end zero-bleed cleanup).
  *   2. Entity binding, bone/tag parenting, opacity, render parms, and
  *      multipart look-mirroring registry. */
+#include "../src/backend/script/api/player/script_api_player.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,6 +151,7 @@ int main(void)
     eng.event = f_event;
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
+    sh_script_player_register();
     sh_script_api_entity_register();
     sh_script_bind_set_engine(&beng);
     sh_script_bind_register();
@@ -173,7 +175,7 @@ int main(void)
         "  assert(self:set_opacity(0.4))\n"
         "  assert(self:set_render_parm('pulsecolor', {1, 0.2, 0.1, 1}))\n"
         "  assert(self:mirror_parent_looks(true))\n"
-        "  local ply = players()[1]\n"
+        "  local ply = player.all()[1]\n"
         "  assert(ply ~= nil)\n"
         "  assert(ply:bind(parent_e, true))\n"
         "  assert(ply:set_opacity(0.75))\n"
@@ -235,7 +237,7 @@ int main(void)
         "api = 1\n"
         "on.spawn('parent', function() error('must not fire on client') end)\n"
         "on.map_start(function()\n"
-        "  local ply = players()[1]\n"
+        "  local ply = player.all()[1]\n"
         "  assert(ply:set_opacity(0.5))\n"
         "  assert(ply:set_render_parm('color', {0.1, 0.2, 0.3, 1}))\n"
         "  assert(ply:mirror_parent_looks(false) == false or true)\n"

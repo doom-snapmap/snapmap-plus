@@ -93,7 +93,11 @@ int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *d
 { (void)projectile; (void)decl; (void)owner; (void)victim; (void)col; return 0; }
 int sh_script_api_now_ms(int *ms) { if (ms) *ms = 0; return 0; }
 const sh_script_engine *sh_script_api_engine(void) { return NULL; }
-int sh_script_api_kind(void *entity) { (void)entity; return SH_SCRIPT_KIND_GONE; }
+static void *test_player;
+int sh_script_api_kind(void *entity)
+{
+    return entity && entity == test_player ? SH_SCRIPT_KIND_PLAYER : SH_SCRIPT_KIND_GONE;
+}
 int sh_script_combat_ragdolls_pending(void) { return 0; }
 int sh_script_combat_ragdoll_armed(sh_script_handle owner, int arm)
 { (void)owner; (void)arm; return 0; }
@@ -145,7 +149,18 @@ int sh_rf_find_field(const sh_rf_host *h, const char *cls, const char *name, sh_
 #define HASH "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define PIN "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 static const char k_script[] = "api = 1\non.think(\"gate/thing\", function(self, dt) end)\n"
-                              "on.enemy('gate/thing').hit('gate/thing', function() end)\n";
+                              "on.enemy('gate/thing').hit('gate/thing', function() end)\n"
+                              "local landing,after,blocked=0,0,0\n"
+                              "on.before_damage('player',function(v,hit)\n"
+                              " if hit.fall then assert(hit.fall.height==96 and hit.fall.velocity.z==-350); blocked=blocked+1; return false end\n"
+                              " if hit.scale==7 then assert(landing==1); return false end\n"
+                              " if hit.scale==8 then return false end\n"
+                              " if hit.scale==9 then return {scale=3} end end)\n"
+                              "on.after_damage('player',function(v,hit)\n"
+                              " after=after+1; if hit.scale==2 then assert(hit.health==-30 and hit.killed and hit.dealt==90) end end)\n"
+                              "on.player_land('player',function(v,x) landing=landing+1; assert(landing==1 and blocked==1 and after==4)\n"
+                              " assert(x.velocity.z==-350 and x.height==96) end)\n"
+                              "on.kill('player',function(v,hit) end)\n";
 static int g_map_mods;      /* rows of the open map: 0 or 1 */
 static int g_map_scripts;   /* the mod's scripts: 0 or 1 */
 static int g_pinned;
@@ -228,20 +243,54 @@ static void native_damage_notice(void *player, uint32_t attacker, float amount)
     (void)player; (void)attacker; (void)amount;
 }
 
-static void native_player_hit(void *player, void *inflictor, void *attacker, void *parms, float scale,
+static float native_player_hit(void *player, void *inflictor, void *attacker, void *parms, float scale,
                               const float *dir, void *hit)
 {
     uint8_t *p = player;
     (void)inflictor; (void)parms; (void)dir; (void)hit;
-    if (scale == 0) return;
+    if (scale == 0) return 0;
     *(float *)(p + g_player_armor) -= 10;
     if (scale == 2) *(float *)(p + g_player_health) -= 80;
     on_damage_detour(player, spawn_id_of(attacker), 100);
+    return scale == 2 ? 90.0f : 10.0f;
+}
+
+static float native_demon_hit(void *player, void *inflictor, void *attacker, void *parms, float scale,
+                              const float *dir, void *hit)
+{
+    (void)player; (void)inflictor; (void)attacker; (void)parms; (void)dir; (void)hit;
+    return scale;
+}
+
+static int land_calls, deaths;
+static void native_landing(void *player, const float *origin, const float *velocity)
+{
+    uint8_t *p = player;
+    (void)origin;
+    if (++land_calls != 2) return;
+    p[0x14d98] = p[0x16990] = 1;
+    CHECK(player_damage_detour(player, NULL, NULL, NULL, 1, velocity, NULL) == 0);
+}
+
+static void native_death(void *player, void *inflictor, void *attacker, void *parms, uint64_t detail)
+{
+    (void)player; (void)inflictor; (void)attacker; (void)parms;
+    CHECK(detail == 42);
+    deaths++;
+}
+
+static void forwarded_player_death(void *player, void *inflictor, void *attacker, void *parms, uint64_t detail)
+{
+    (void)player;
+    player_killed_detour(test_player, inflictor, attacker, parms, detail);
 }
 
 static void test_player_hit(void)
 {
-    uint8_t player[64] = {0}, actor[64] = {0}, projectile[64] = {0};
+    static uint8_t player[0x17000];
+    uint8_t actor[64] = {0}, projectile[64] = {0};
+    float incoming[] = { 0, 0, -350 };
+    sh_script_event kills[3];
     uint8_t parms[SH_COMBAT_PARMS_DECL + sizeof(void *)] = {0}, decl[32] = {0};
     float direction[] = {1,0,0};
     const char *chain[] = {"mods/" SALT "/gate/thing"};
@@ -264,6 +313,7 @@ static void test_player_hit(void)
     sh_script_tick(1, .1);
     owner = sh_script_hooks_record(301, chain, 1, NULL);
     CHECK(slot >= 0 && owner);
+    test_player = player;
     g_ch[CH_PLAYER_DAMAGE].tramp = native_player_hit;
     g_ch[CH_ON_DAMAGE].tramp = native_damage_notice;
     player_damage_detour(player, projectile, actor, parms, 0, direction, NULL);
@@ -282,6 +332,36 @@ static void test_player_hit(void)
     } else CHECK(0);
     player_damage_detour(player, projectile, projectile, parms, 1, direction, NULL);
     CHECK(sh_script_queue_drain(slot, &ev, 1) == 0);
+    /* The demon slot shares the filter. Its component layout is different. */
+    g_ch[CH_DEMON_DAMAGE].tramp = native_demon_hit;
+    CHECK(demon_damage_detour(actor, NULL, NULL, parms, 8, direction, NULL) == 0);
+    CHECK(demon_damage_detour(actor, NULL, NULL, parms, 9, direction, NULL) == 3);
+
+    /* One airborne step, contact with a cancelled fall hit, then an ordinary grounded step. */
+    g_ch[CH_LANDING].tramp = native_landing;
+    *(float *)(player + 0x14d90) = 100;
+    *(float *)(player + 0x14e58 + SH_PHYS_ORIGIN_OFF + 8) = 20;
+    for (int i = 0; i < 3; ++i) landing_detour(player, direction, incoming);
+    CHECK(land_calls == 3 && !t_fall && *(float *)(player + g_player_armor) == 0);
+    CHECK(demon_damage_detour(actor, NULL, NULL, parms, 7, direction, NULL) == 0);
+
+    /* Forwarding through the human implementation queues one death. A later human death still counts. */
+    g_ch[CH_PLAYER_DEATH].tramp = native_death;
+    g_ch[CH_DEMON_DEATH].tramp = forwarded_player_death;
+    *(int *)(parms + SH_COMBAT_PARMS_TYPES) = 16;
+    demon_killed_detour(actor, projectile, player, parms, 42);
+    player_killed_detour(player, projectile, actor, parms, 42);
+    CHECK(deaths == 2 && !t_forwarded_death);
+    int n = sh_script_queue_drain(slot, kills, 3);
+    CHECK(n == 2);
+    for (int i = 0; i < n; ++i) {
+        CHECK(kills[i].kind == SH_SCRIPT_EV_KILL && kills[i].extra[0] == 16);
+        CHECK(kills[i].self == handle_for(i ? player : actor) && kills[i].other == handle_for(i ? actor : player));
+        CHECK(kills[i].third == handle_for(projectile) && kills[i].text && strstr(kills[i].text, "fireball"));
+        sh_script_event_release(kills + i);
+    }
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    test_player = NULL;
     free(g_test_game);
     g_test_game = NULL;
 }

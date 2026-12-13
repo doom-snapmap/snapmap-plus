@@ -1,0 +1,168 @@
+{
+  "sites": [
+    {
+      "site": "respawn",
+      "kind": "inline",
+      "doc": "idPlayer::RespawnFinalize on the server.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idPlayer*",
+          "bool"
+        ]
+      },
+      "target": "PlayerRespawnFinalize",
+      "stolen": 16
+    },
+    {
+      "site": "use",
+      "kind": "inline",
+      "doc": "idPlayer::UseFocusEntity on the server.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idPlayer*"
+        ]
+      },
+      "target": "PlayerUseFocus",
+      "stolen": 19
+    },
+    {
+      "site": "jump",
+      "kind": "inline",
+      "doc": "idPlayer::PhysicsHandler_Jump on the server.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "unsigned int"
+        ]
+      },
+      "target": "PlayerJump",
+      "stolen": 19,
+      "fix": "rip_load",
+      "fix_at": 12
+    },
+    {
+      "site": "equip",
+      "kind": "inline",
+      "doc": "idPlayer::UseEquipmentItem on the server.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idPlayer*",
+          "idDeclInventory*"
+        ]
+      },
+      "target": "PlayerUseEquipment",
+      "stolen": 15
+    },
+    {
+      "site": "pickup",
+      "kind": "inline",
+      "doc": "idPlayer::PickupEquipmentItem on the server.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idPlayer*",
+          "idDeclInventory*"
+        ]
+      },
+      "target": "PlayerPickupEquipment",
+      "stolen": 18
+    },
+    {
+      "site": "added",
+      "kind": "vslot",
+      "doc": "idPlayer::InventoryAdded on the server.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idPlayer*",
+          "idInventoryItem*",
+          "int",
+          "bool",
+          "bool"
+        ]
+      },
+      "class": "idPlayer",
+      "slot": 205,
+      "subtree": false,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": "Build 13954591, both idPlayer tables, slot 205 has only data references to its implementation."
+      }
+    },
+    {
+      "site": "removed",
+      "kind": "vslot",
+      "doc": "idPlayer::InventoryRemoved on the server.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idPlayer*",
+          "idInventoryItem*"
+        ]
+      },
+      "class": "idPlayer",
+      "slot": 206,
+      "subtree": false,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": "Build 13954591, both idPlayer tables, slot 206 has only data references to its implementation."
+      }
+    },
+    {
+      "site": "start_sync",
+      "kind": "vslot",
+      "doc": "idPlayer::StartSync on the server.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idPlayer*",
+          "idSyncEntity*",
+          "void*"
+        ]
+      },
+      "class": "idPlayer",
+      "slot": 329,
+      "subtree": false,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": "Build 13954591, both idPlayer tables, slot 329 has only data references to its implementation."
+      }
+    },
+    {
+      "site": "end_sync",
+      "kind": "vslot",
+      "doc": "idPlayer::EndSync on the server.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idPlayer*",
+          "bool",
+          "bool"
+        ]
+      },
+      "class": "idPlayer",
+      "slot": 327,
+      "subtree": false,
+      "bypass_audit": {
+        "vk": [],
+        "gl": [],
+        "evidence": "Build 13954591, both idPlayer tables, slot 327 has only data references to its implementation."
+      }
+    }
+  ]
+}
