@@ -51,6 +51,9 @@ int sh_modpublished_last_parse(sh_modpublished_parse_info *out);
 /* 1 when the last parse was a published read (either kind). */
 int sh_modpublished_last_parse_published(void);
 
+/* Finish a refused browser Play once. Zero leaves the failure to the native handler. */
+int sh_modpub_browser_refusal(void *browser, int status);
+
 /* ------------------------------------------------------------ the hold */
 
 /* Main-thread tick (after every native frame): ends the frame a parse record belongs to, raises the pending dialog,

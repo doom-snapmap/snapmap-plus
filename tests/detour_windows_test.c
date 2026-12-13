@@ -140,7 +140,11 @@ static const site SITES[] = {
     { "modtypeinfo.c",        "SnapTypeInfoCacheLookup",    SITE_SIG, 0, 16, REPLAYS, 0 },
     { "timeline_tile.c",      "SnapPaletteSortCall",        SITE_CALL_IN_SIG, 37, 16, RELOCATES_AT, 9 },
     { "modpublished.c",       "PublishedOnSnapPlayDone",    SITE_SIG, 0, 18, RELOCATES_AT, 11 },
+    { "actor_cleanup.c",      "FxSetAnimatorModel",         SITE_SIG, 0, 17, REPLAYS, 0 },
+    { "actor_cleanup.c",      "WaveblastSelectActor",       SITE_SIG, 0, 14, REPLAYS, 0 },
+    { "actor_cleanup.c",      "WaveblastShutdown",          SITE_SIG, 0, 16, REPLAYS, 0 },
     { "modpublished.c",       "PublishedBrowserPlayDone",   SITE_SIG, 0, 20, REPLAYS, 0 },
+    { "modpublished.c",       "SnapBrowserActionError",     SITE_SIG, 0, 16, REPLAYS, 0 },
     { "modpublished.c",       "PublishedMapCacheReady",     SITE_SIG, 0, 15, RELOCATES_AT, 7 },
     { "modpublished.c",       "CacheMapForLobby",           SITE_SIG, 0, 20, REPLAYS, 0 },
     { "modpublished.c",       "LaunchLocalSnapMapForOfflinePlay", SITE_SIG, 0, 22, REPLAYS, 0 },
@@ -565,6 +569,7 @@ static void check_image(const char *path)
  * until SITES and this table agree. */
 static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 2 },
+    { "backend\\actor_cleanup.c", 3 },
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
     { "backend\\grid_room_editor.c", 5 }, { "backend\\grid_room_native.c", 4 },
     { "backend\\grid_room_snap.c", 4 }, { "backend\\hook.c", 5 },
@@ -573,7 +578,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\patch.c", 2 }, { "backend\\rawmap.c", 3 },
     { "backend\\smoke.c", 1 }, { "backend\\strids.c", 1 }, { "backend\\swf_textedit.c", 1 },
     { "backend\\timeline_tile.c", 5 }, { "backend\\modserve_engine.c", 3 },
-    { "backend\\modpublished.c", 8 }, { "backend\\modlobby.c", 6 }, { "backend\\modpublish.c", 1 },
+    { "backend\\modpublished.c", 9 }, { "backend\\modlobby.c", 6 }, { "backend\\modpublish.c", 1 },
     { "backend\\companion_engine.c", 1 }, { "backend\\modhud_scene.c", 1 }, { "backend\\modscene_place.c", 1 },
     { "backend\\modtypeinfo.c", 2 }, { "backend\\modvt.c", 4 }, { "backend\\modvt_resident.c", 1 },
     { "backend\\vanilla_fixes.c", 2 },

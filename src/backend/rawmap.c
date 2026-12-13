@@ -399,7 +399,7 @@ static char *read_source_file_why(size_t *out_len, char **why, int *importing)
 
 /* Refuse a map in an earlier shape (sh_map_old_shape) before anything reads it, holding the sentence as the
  * load's refusal (sh_modmanifest_load_refuse); a faulting check refuses too. Returns 1 when refused. */
-static int old_shape_refused(const char *json, size_t len, sh_carrier_view *view)
+static int old_shape_refused(const char *json, size_t len, sh_carrier_view *view, int published)
 {
     int shape;
     __try {
@@ -414,7 +414,9 @@ static int old_shape_refused(const char *json, size_t len, sh_carrier_view *view
     backend_log(shape == SH_MAP_OLD_FORMAT ? "CARRIER: map refused: its Snapmap+ member is of an earlier format" : shape == SH_MAP_OLD_ROWS
                     ? "CARRIER: map refused: its mod rows name mods the way earlier builds did; nothing was read"
                     : "CARRIER: map refused: it carries the variables earlier builds wrote; nothing was read");
-    sh_modmanifest_load_refuse(SH_MAP_OLD_REFUSAL);
+    sh_modmanifest_load_refuse(published ?
+        "This published map was saved by an earlier Snapmap+. Its author needs to update and republish it." :
+        SH_MAP_OLD_REFUSAL);
     return 1;
 }
 
@@ -701,7 +703,8 @@ static char *prepare_map_buffer(const char *json, int *refused, char **published
 
     *refused = 0;
     if (!len) return NULL;
-    if (old_shape_refused(json, len, &view) || unread_rows_refused(json, &view.mods, &rows)) {
+    if (old_shape_refused(json, len, &view, g_parse_kind != SH_MODPUB_PARSE_OTHER) ||
+        unread_rows_refused(json, &view.mods, &rows)) {
         sh_modmanifest_list_free(&rows);
         *refused = 1;
         return NULL;

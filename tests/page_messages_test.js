@@ -54,7 +54,7 @@ const scan = host.slice(scanStart, toastOutput);
 check(scanStart >= 0 && toastOutput > scanStart && scan.includes(String.raw`"{\"kind\":\"crashPending\"`) &&
       scan.includes('bool startup = crash_scan_due == sh_crash_pending::scan::startup') &&
       /if \(terminal > 0 && termName != g_crash_last_sent\)\s*\{\s*g_crash_last_sent = termName;/.test(scan) &&
-      scan.includes('else if (survived > 0 && terminal == 0 && !startup)'),
+      scan.includes('else if (survived > 0 && terminal == 0 && !startup && !busy)'),
       'the native scan announces each new terminal record once and suppresses recovered notices on startup or alongside a terminal');
 
 /* A refused file change names its cause, from the host's reason. */

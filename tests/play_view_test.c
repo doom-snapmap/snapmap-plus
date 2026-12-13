@@ -228,6 +228,125 @@ static int opens(const char *request)
     return r == 1 && len > 0;
 }
 
+#define BODY_SALT "hands123"
+#define BODY_DEF "mods/" BODY_SALT "/player_tp_body_bare"
+#define BODY_MODEL "mods/" BODY_SALT "/tp_body_bare.md6"
+#define BODY_PARENT "generated/decls/md6def/player/mp/parent.md6.decl"
+#define BODY_INIT "{\n init {\n mesh \"md6/campaign/body.md6mesh\"\n skeleton \"md6/campaign/rig.md6skl\"\n" \
+                  " anim \"md6/campaign/idle.md6anim\"\n }\n}\n"
+static const char *const body_assets[] = {
+    "generated/basemodel/md6/campaign/body.bmd6model",
+    "generated/skeleton/md6/campaign/rig.bmd6skl",
+    "cooked/anim/md6/campaign/idle.bmd6anim"
+};
+
+static const char *body_stock(void *ctx, const char *request)
+{
+    if (!_stricmp(request, SH_MB_REGISTRY_PLAYER))
+        return *(int *)ctx ? "{ edit = { handsModelMPUseDoomHands = \"player/old.md6\"; } }" :
+                             "{ edit = { thirdPersonBodyMPUseDoomHands = \"player/body\"; } }";
+    if (!_stricmp(request, BODY_PARENT)) return BODY_INIT;
+    for (size_t i = 0; i < 3; i++) if (!_stricmp(request, body_assets[i])) return body_assets[i];
+    return NULL;
+}
+
+static int body_identify(void *ctx, const char *request, char *sha, unsigned long long *size)
+{
+    const char *s = body_stock(ctx, request);
+    if (!s) return SH_MB_STOCK_ABSENT;
+    *size = strlen(s);
+    sh_mb_sha256_hex(s, strlen(s), sha);
+    return SH_MB_STOCK_OK;
+}
+
+static int body_read(void *ctx, const char *request, const char *sha, unsigned char **bytes, size_t *len)
+{
+    const char *s = body_stock(ctx, request);
+    (void)sha;
+    if (!s) return SH_MB_STOCK_ABSENT;
+    *len = strlen(s);
+    *bytes = HeapAlloc(GetProcessHeap(), 0, *len + 1);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, s, *len + 1);
+    return SH_MB_STOCK_OK;
+}
+
+static int body_container(void *ctx, const char *request, const char *sha, char *out, size_t cap)
+{
+    (void)sha;
+    if (!body_stock(ctx, request)) return SH_MB_STOCK_ABSENT;
+    strcpy_s(out, cap, !_stricmp(request, SH_MB_REGISTRY_PLAYER) || !_stricmp(request, BODY_PARENT)
+                       ? "snap_gameresources" : "gameresources");
+    return SH_MB_STOCK_OK;
+}
+
+/* Add Mod To Map, no placements. A gameplay edit owns its helper even though the helper could
+ * also be an object root. An unrelated object in the folder must stay out. */
+static void test_body_edit(int mixed)
+{
+    sh_mb_stock_ops stock = { &mixed, NULL, body_identify, NULL, body_read, body_container };
+    char folder[MAX_PATH * 2], content[MAX_PATH * 2], **off = NULL, *why = NULL;
+    sh_mb_bundle b = {0};
+    sh_modmanifest_list pin = {0};
+    sh_modmanifest_row row = {0};
+    sh_modpin_result result = {0};
+    sh_unit_env env = { game_where, NULL };
+    sh_unit map = {0}, support = {0};
+    size_t n = 0;
+    sh_unit *owner = mixed ? &support : &map, *other = mixed ? &map : &support;
+    int pinned = 0;
+    printf("-- player edit keeps its helper and %s campaign files in Play and Publish\n", mixed ? "inherited" : "direct");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\hands", g_root);
+    /* No editor JSON tiles. The builder assembles an empty editor list. */
+    mt_write(folder, "mod.json", "{\"name\":\"Bare Hands\"}");
+    mt_write(folder, "native\\generated\\decls\\entitydef\\player\\coop.decl",
+             mixed ? "{ edit = { handsModelMPUseDoomHands = \"player/new.md6\"; "
+                     "thirdPersonBodyMPUseDoomHands = \"" BODY_DEF "\"; } }" :
+             "{ edit = { thirdPersonBodyMPUseDoomHands = \"" BODY_DEF "\"; } }");
+    mt_write(folder, "entities\\player_tp_body_bare.decl",
+             "{ edit = { renderModelInfo = { model = \"" BODY_MODEL "\"; } } }");
+    mt_write(folder, "meshes\\tp_body_bare.md6.decl",
+             mixed ? "{\n init {\n inherit \"player/mp/parent.md6\"\n }\n}\n" : BODY_INIT);
+    mt_write(folder, "entities\\unplaced.decl", "{ edit = {} }");
+    sh_mb_set_stock_ops(&stock);
+    CHECK(sh_mb_build(folder, BODY_SALT, &g_game, &b) && !b.errors);
+    if (b.errors) { fprintf(stderr, "body: %s\n", sh_mb_first_cause(&b)); goto done; }
+    CHECK(b.file_count == 7 && b.scope_rule == 1 && b.scope_support == (unsigned)mixed);
+    CHECK(sh_mb_write(&b, folder, &why));
+    CHECK(sh_modserve_index_build(g_root) >= 0);
+    strcpy_s(row.salt, sizeof row.salt, BODY_SALT);
+    strcpy_s(row.build, sizeof row.build, b.hash);
+    row.uses_map = 1;
+    CHECK(sh_modpin_row_view(&row, b.hash, &off, &n, &why));
+    CHECK(n == 1 && !strcmp(off[0], "generated/decls/entitydef/mods/" BODY_SALT "/unplaced.decl"));
+    CHECK(sh_unit_of(&b, folder, SH_UNIT_ROOT_SUPPORT, &env, &support, &why));
+    CHECK(sh_unit_of(&b, folder, SH_UNIT_ROOT_MAP, &env, &map, &why));
+    for (size_t i = 0; i < b.file_count; i++) {
+        const sh_mb_file *f = &b.files[i];
+        CHECK(other->keep && !other->keep[i]);
+        CHECK(owner->keep && owner->keep[i] == (strcmp(f->path, "entities/unplaced.decl") != 0));
+        if (!strcmp(f->request, SH_MB_REGISTRY_PLAYER)) CHECK(f->edited && f->cls == SH_MB_CLASS_REPLACE);
+    }
+    for (size_t i = 0; i < 3; i++) CHECK(owner->manifest && strstr(owner->manifest, body_assets[i]));
+    CHECK(sh_modmanifest_list_add(&pin, &row));
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content", mt_cache_dir(g_root));
+    CHECK(sh_modpin_rows(&pin, "{}", 2, content, &result) >= 0 && pin.count == 1 && pin.rows[0].pinned);
+    for (size_t i = 0; pin.count && i < pin.rows[0].unit_count; i++)
+        if (!strcmp(pin.rows[0].roots[i], mixed ? SH_UNIT_ROOT_SUPPORT : SH_UNIT_ROOT_MAP))
+            pinned = !strcmp(pin.rows[0].units[i], owner->hash);
+    CHECK(pinned);
+done:
+    if (why) fprintf(stderr, "body: %s\n", why);
+    free(why);
+    sh_modpin_view_free(off, n);
+    sh_unit_free(&support);
+    sh_unit_free(&map);
+    sh_modpin_result_free(&result);
+    sh_modmanifest_list_free(&pin);
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+}
+
 int main(void)
 {
     char tmp[MAX_PATH], dir[MAX_PATH * 2], folder[MAX_PATH * 2], content[MAX_PATH * 2], local_hash[SH_MB_HASH_HEX + 1];
@@ -464,6 +583,8 @@ int main(void)
     free(in_pinned);
     sh_modmanifest_list_free(&rows);
     sh_mb_free(&b);
+    test_body_edit(0);
+    test_body_edit(1);
     sh_unit_forget();
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "play_view_test: %d of %d checks failed\n", failures, checks); return 1; }

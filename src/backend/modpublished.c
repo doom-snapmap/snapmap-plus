@@ -727,6 +727,22 @@ int sh_modpublished_last_parse_published(void)
                               g_record.kind == SH_MODPUB_PARSE_PUBLISHED_ONLINE);
 }
 
+int sh_modpub_browser_refusal(void *browser, int status)
+{
+    if (!pub_on_main() || !g_record.valid || g_record.parsed || g_record.frame != g_frame)
+        return 0;
+    if (!((g_record.kind == SH_MODPUB_PARSE_PUBLISHED_OFFLINE && status == -1) ||
+          (g_record.kind == SH_MODPUB_PARSE_PUBLISHED_ONLINE && status == 403)))
+        return 0;
+    if (!browser || !g_ops.drop_ui || !g_ops.owner_current ||
+        !g_ops.owner_current(g_ops.context, SH_MODPUB_BROWSER_PLAY, browser, NULL, 0) ||
+        !sh_modmanifest_load_refusal(NULL)) return 0;
+    g_record.valid = 0;
+    g_ops.drop_ui(g_ops.context, SH_MODPUB_BROWSER_PLAY, browser);
+    pub_log("MODS: refused published map; returned to the browser");
+    return 1;
+}
+
 static int pub_is_completion(int hook)
 {
     return hook == SH_MODPUB_ON_SNAP_PLAY || hook == SH_MODPUB_BROWSER_PLAY || hook == SH_MODPUB_CACHE_READY ||
@@ -2182,11 +2198,11 @@ typedef void (*eng_offline_launch_fn)(void *, const void *, void *);
 #define ENG_FEED_PLAY_ACTION 3     /* the feed completion's action int: 1 details, 2 author, 3 play */
 
 enum { ENG_ON_SNAP, ENG_BROWSER, ENG_READY, ENG_LOBBY, ENG_LOCAL, ENG_FEED, ENG_LOBBY_LAUNCH, ENG_OFFLINE_LAUNCH,
-       ENG_HOOKS };
+       ENG_BROWSER_ERROR, ENG_HOOKS };
 static const char *const ENG_HOOK_NAMES[ENG_HOOKS] = {
     "PublishedOnSnapPlayDone", "PublishedBrowserPlayDone", "PublishedMapCacheReady",
     "CacheMapForLobby", "LaunchLocalSnapMapForOfflinePlay", "PublishedFeedPlayDone",
-    "PublishedMapLobbyLaunch", "PublishedMapOfflineLaunch" };
+    "PublishedMapLobbyLaunch", "PublishedMapOfflineLaunch", "SnapBrowserActionError" };
 
 static struct {
     const uint8_t *site[ENG_HOOKS];
@@ -2838,6 +2854,14 @@ static void eng_browser_detour(void *browser, void *request, const void *metadat
         ((eng_completion_fn)g_eng.original[ENG_BROWSER])(browser, request, metadata, map);
 }
 
+/* Use the browser's cancelled-Play transition for a product refusal. Its
+ * compatibility notice is already queued. All other errors go to DOOM. */
+static void eng_browser_error_detour(void *browser, void *request, int error)
+{
+    if (InterlockedCompareExchange(&g_eng.ready, 0, 0) && sh_modpub_browser_refusal(browser, error)) return;
+    ((eng_fail_fn)g_eng.original[ENG_BROWSER_ERROR])(browser, request, error);
+}
+
 static void eng_ready_detour(void *manager, void *request, const void *metadata, void *map)
 {
     if (eng_decide(SH_MODPUB_CACHE_READY, manager, metadata, map, NULL, NULL, NULL))
@@ -3031,7 +3055,8 @@ int sh_modpublished_install(const sig_result *results, size_t count, const uint8
 {
     void *detours[ENG_HOOKS] = { (void *)eng_on_snap_detour, (void *)eng_browser_detour, (void *)eng_ready_detour,
                                  (void *)eng_lobby_detour, (void *)eng_local_detour, (void *)eng_feed_detour,
-                                 (void *)eng_lobby_launch_detour, (void *)eng_offline_launch_detour };
+                                 (void *)eng_lobby_launch_detour, (void *)eng_offline_launch_detour,
+                                 (void *)eng_browser_error_detour };
     if (InterlockedCompareExchange(&g_eng.ready, 0, 0)) return 1;
     if (!results || !module_base || !eng_bind(results, count, module_base)) {
         g_read_offline_return = g_read_online_return = NULL;
@@ -3045,6 +3070,7 @@ int sh_modpublished_install(const sig_result *results, size_t count, const uint8
      * whole, position-independent prologues. */
     g_eng.original[ENG_ON_SNAP] = hook_prepare_rip_load((void *)g_eng.site[ENG_ON_SNAP], detours[ENG_ON_SNAP], 18, 11);
     g_eng.original[ENG_BROWSER] = hook_prepare((void *)g_eng.site[ENG_BROWSER], detours[ENG_BROWSER], 20);
+    g_eng.original[ENG_BROWSER_ERROR] = hook_prepare((void *)g_eng.site[ENG_BROWSER_ERROR], detours[ENG_BROWSER_ERROR], 16);
     g_eng.original[ENG_READY] = hook_prepare_relative_call((void *)g_eng.site[ENG_READY], detours[ENG_READY], 15, 7);
     g_eng.original[ENG_LOBBY] = hook_prepare((void *)g_eng.site[ENG_LOBBY], detours[ENG_LOBBY], 20);
     g_eng.original[ENG_LOCAL] = hook_prepare((void *)g_eng.site[ENG_LOCAL], detours[ENG_LOCAL], 22);

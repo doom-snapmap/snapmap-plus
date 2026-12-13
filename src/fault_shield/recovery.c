@@ -11,6 +11,7 @@
 #include "../backend/patch.h"
 #include "../backend/commands.h"
 #include "fault_record.h"
+#include "crash_report.h"
 #include "../backend/hook.h"
 #include "../backend/process_heap_scope.h"
 #include "recovery.h"
@@ -376,6 +377,8 @@ static int64_t frame_detour(void *self)
     InterlockedIncrement(&g_frame_seq);
     __try { result = orig_frame(self); }
     __finally { InterlockedIncrement(&g_frame_seq); }
+    if (!g_armed && g_load_state_at && *(volatile int32_t *)g_load_state_at == 3)
+        crash_report_frame_returned();
     if (!InterlockedCompareExchange(&g_armed, 0, 0)) sh_apply_prefab_poll_play();
     sh_commands_main_frame();    /* the first frame registers the console commands */
     sh_player_cheats_frame();    /* a cheat turned on survives the player's spawn */

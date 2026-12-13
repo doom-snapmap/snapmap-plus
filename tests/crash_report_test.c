@@ -63,6 +63,32 @@ static int check_files(int clean)
 
 static wchar_t g_top[SH_WPATH_MAX];
 
+static void check_recovery_outcome(int resume)
+{
+    WIN32_FIND_DATAW fd;
+    char data[8192];
+    DWORD got;
+    crash_report_file("recoveryAttempt", 0, 0, 0, "", "", "", "");
+    assert(g_recovery_count == 1);
+    wcscpy_s(g_pattern, SH_WPATH_MAX, g_crash_dir);
+    assert(sh_wpath_append(g_pattern, SH_WPATH_MAX, L"pending-*"));
+    HANDLE find = FindFirstFileW(g_pattern, &fd);
+    assert(find != INVALID_HANDLE_VALUE); FindClose(find);
+    wcscpy_s(g_file, SH_WPATH_MAX, g_crash_dir);
+    assert(sh_wpath_append(g_file, SH_WPATH_MAX, fd.cFileName));
+    HANDLE reader = CreateFileW(g_file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(reader == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
+    if (resume) crash_report_frame_returned();
+    else CloseHandle(g_recoveries[--g_recovery_count]); /* process exit closes the handle without confirmation */
+    reader = CreateFileW(g_file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(reader != INVALID_HANDLE_VALUE);
+    assert(ReadFile(reader, data, sizeof data - 1, &got, NULL)); CloseHandle(reader);
+    data[got] = 0;
+    assert(sh_json_validate(data, got, 8, NULL));
+    assert(strstr(data, resume ? "\"frameReturned\":1}" : "\"frameReturned\":0}"));
+    assert(DeleteFileW(g_file));
+}
+
 int main(void)
 {
     wchar_t leaf[96];
@@ -109,6 +135,8 @@ int main(void)
         assert(strstr(buf, "\"version\":\"dev\""));
         assert(DeleteFileW(g_file));
     }
+    check_recovery_outcome(1);
+    check_recovery_outcome(0);
     while (wcslen(g_crash_dir) > wcslen(g_top)) {
         assert(RemoveDirectoryW(g_crash_dir));
         *wcsrchr(g_crash_dir, L'\\') = 0;

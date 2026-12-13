@@ -5361,6 +5361,11 @@ like a placed mod's.
 
 ### Published maps and missing mods
 
+If a published read refuses an earlier map format, the browser clears its
+pending Play action and progress indicator. The player sees one compatibility
+notice and can select another map. The normal failure handler owns unrelated
+service errors.
+
 A published item's rows are pinned rows, which resolve to their content-cache
 compositions only, so a published item serves the content it was published
 with on every player's machine, its author's included, until the author
@@ -6325,16 +6330,18 @@ author, and there are three kinds:
   entity's `edit` sets). Its root is
   `asset/` and the file's author name (`asset/materials/rust`), and the unit
   is the closure from that file.
-- The map root, `map`: one unit per mod of what it gives every map that uses
-  it, whatever the map places. It carries the DOOM files the mod changes or
-  holds unchanged under `native/`, the enumerated decls naming none of the
-  mod's entityDefs, the md6Defs `mod.json` lists under `animation_events` and
-  `attachment_tags`, the entry scripts no single object owns (one naming none
-  of the mod's entityDefs, or binding a name only while it runs) with what
-  they require, the files `mod.json`'s `hud`, `scenes` and `companions` name
-  that no object's unit carries, and from `mod.json` the mod's `requirements`
-  and its map setting defaults. The unit always exists; one of a mod that
-  gives a map nothing is empty.
+- The default map rule, `map`, carries replacements, edits that only
+  change stock values and entry scripts that belong to the whole map.
+  Add Mod To Map requests this root even when the map places no object.
+
+An edited stock declaration with a support operation travels in support,
+even when other operations on that declaration require the map rule.
+Gameplay edits follow their helper entityDefs. Only catalogs such as
+pickers, inspectors and the conductor's `edit/aiTypeList` leave their listed
+objects to the placement roots. When a model inherits an MD6 declaration
+already present in SnapMap, the first trace reads its dependencies from the
+installed archives and keeps only the derived campaign pointers in the
+build. The graph caches those edges for both Play and Publish.
 
 The support unit (`support`, composed whenever a map uses anything of the
 mod) also carries the strings no text of the mod writes: every string edit,
@@ -6362,7 +6369,7 @@ without reading a file that still has its recorded size and time; one that
 does not is read and hashed again, and a file that is no longer the build's
 still fails the unit. `sh_unit_view` gives the files a set of roots and the map
 unit keep between them, as the union of their units' files, with no manifest,
-proof or question to the game: it is what a local row serves in Play (see
+proof or engine call. It is what a local row serves in Play (see
 [The Play view of a local row](#the-play-view-of-a-local-row)). A Refresh
 leaves the graph whole (`sh_unit_warm`, bound as the store's build listener,
 `sh_ms_set_build_listener`), so the first Play and the first pin after it read
@@ -6885,6 +6892,19 @@ when the event runs. The engine's own writer annotates the call's members as
 build warns about them
 ("Expected 'eventHandle_t eventDef' ...") but still reads the call.
 
+## Actor cleanup
+
+`actor_cleanup.c` checks the render model's kind before the FX manager
+reads MD6 tags. Static models and tree animators without a declaration use
+the native clear-binding path. The entity keeps its chosen render model.
+
+During level teardown a wave or flare can outlive its attacker. A null
+selection saves the previous actor's state if its handle still resolves
+and clears the selection. Wave removal still reads the declaration for
+the second emitter group's fade. Only after native shutdown has drained
+both lists can the manager discard the declaration and reset every cached
+field for the next Play.
+
 ## Failure reporting
 
 The fault shield handles selected, understood engine faults. It does not make
@@ -6938,8 +6958,7 @@ What the player reads after a recovery is one fixed sentence,
 `SHIELD_RECOVERED_TEXT` (`recovery.c`): "Snapmap+ caught a problem in the game and
 returned you to the menu. Unsaved changes to this map were lost." It is the text
 of the `Error(6)` the redirect raises, so the engine's own error dialog shows it,
-and the crash record carries it; the fault's code and address go to
-`shield_faults.log` only. A redirect records its frame. A main-thread map
+and the local record carries the attempted recovery, code and address. A redirect records its frame. A main-thread map
 cancellation must complete in that frame before the shield schedules an editor
 exit. A parser that catches the error and continues cannot schedule an exit by
 itself. If the editor is still active after the confirmed cancellation, `recovery_tick`
@@ -7030,7 +7049,11 @@ it; none carries a bare "error <n>".
 
 Crash formatting produces complete JSON or an empty failure. Capture uses bounded
 storage and nonblocking guards so nested faults cannot wait on a faulting thread.
-A pending record is published only after its temporary file is written completely.
+Fatal records are published by renaming a completed temporary file. For a
+main-thread redirect the writer keeps the record exclusively open. A returned
+frame with the game running and editor recovery idle confirms the outcome and
+releases the file for a notice. If the process exits first, Windows releases the
+unconfirmed record and Studio offers to report it at the next launch.
 The frontend reads those records for notices or report prompts; network reporting
 is handled separately by the [feedback pipeline](feedback.md).
 

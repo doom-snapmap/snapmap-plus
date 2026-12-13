@@ -38,6 +38,21 @@ inline bool newest_first(const std::string &a, const std::string &b)
 
 enum class scan { skip, startup, periodic };
 
+inline bool terminal(const std::string &record)
+{
+    const size_t key = record.find("\"kind\"");
+    if (key == std::string::npos) return true;
+    const size_t value = record.find_first_not_of(" :\r\n\t", key + 6);
+    if (value == std::string::npos) return true;
+    if (record.compare(value, 17, "\"recoveryAttempt\"") == 0) {
+        const std::string resumed = ",\"frameReturned\":1}";
+        return record.size() < resumed.size() ||
+               record.compare(record.size() - resumed.size(), resumed.size(), resumed) != 0;
+    }
+    return record.compare(value, 8, "\"classB\"") != 0 &&
+           record.compare(value, 11, "\"offthread\"") != 0;
+}
+
 class scan_clock {
     bool started = false;
 public:

@@ -10,6 +10,8 @@ uint8_t *g_doom_base;
 shield_engine g_eng;
 static int failed, clears, emitted, widget_visible, callback_alive;
 static int orig_calls, maintenance_calls, throw_frame, arm_in_frame;
+static int confirmations;
+void crash_report_frame_returned(void) { confirmations++; }
 int test_parser_error(int handle_in_parser);
 /* Frame's real first bytes, so recovery_install accepts it. */
 static unsigned char frame_bytes[FRAME_STOLEN] = {
@@ -211,6 +213,9 @@ static void test_frame_route(void)
     CHECK(orig_calls == 1 && !maintenance_calls);
 
     reset();
+    int running = 3;
+    g_load_state_at = (uint8_t *)&running;
+    confirmations = 0;
     throw_frame = 1;
     __try {
         frame_detour(shell);
@@ -218,6 +223,10 @@ static void test_frame_route(void)
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     CHECK(orig_calls == 1 && !maintenance_calls);
     CHECK(!(g_frame_seq & 1));
+    CHECK(confirmations == 0);
+    throw_frame = 0;
+    orig_calls = maintenance_calls = 0;
+    CHECK(frame_detour(shell) == 123 && confirmations == 1);
 }
 
 static void unexpected_editor_transition(void *ed, int state)

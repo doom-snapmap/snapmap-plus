@@ -651,6 +651,37 @@ static void a_passing_map_says_its_stand_ins(void)
     CHECK(g_content.said == 1 && said_notice("This map is playing without the Tyrant", 38));
 }
 
+static void browser_refusal_status(void)
+{
+    const char *reason = "The author needs to update and republish this map.";
+    int kinds[] = { SH_MODPUB_PARSE_PUBLISHED_OFFLINE, SH_MODPUB_PARSE_PUBLISHED_ONLINE };
+    int errors[] = { -1, 403 };
+    for (int i = 0; i < 2; ++i) {
+        reset();
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        sh_modmanifest_load_refuse(reason);
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        F.owner_ok = 0;
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        F.owner_ok = 1;
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[1-i]));
+        CHECK(!sh_modpub_browser_refusal(MANAGER, 404));
+        CHECK(F.drop_ui == 0);
+        CHECK(sh_modpub_browser_refusal(MANAGER, errors[i]));
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        CHECK(F.drop_ui == 1);
+        sh_modpublished_parse_seen(kinds[i], NULL, MAP, 0);
+        tick(1);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+        tick(3);
+        CHECK(F.asks == 1 && !strcmp(F.last_ask, reason));
+        parse(kinds[i], VANILLA, MAP);
+        CHECK(!sh_modpub_browser_refusal(MANAGER, errors[i]));
+    }
+    reset();
+}
+
 static void vanilla_and_installed_pass_through(void)
 {
     printf("-- a vanilla map, and a map whose mods are installed, pass through untouched\n");
@@ -2662,6 +2693,7 @@ static void disbanded_party_and_cold_read_spinner_cleanup(void)
 int main(void)
 {
     classification();
+    browser_refusal_status();
     vanilla_and_installed_pass_through();
     unrecognized_parse_is_still_gated();
     feed_play_is_gated();

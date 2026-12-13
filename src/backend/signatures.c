@@ -882,6 +882,15 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "48 C7 45 80 FE FF FF FF 48 89 58 10 48 89 70 18 48 89 78 20 0F 29 70 C8 "
       "0F 29 78 B8 44 0F 29 40 A8 48 8B 05 ?? ?? ?? ??",
       0x921AC0u, 0x920BD0u },
+    { "FxSetAnimatorModel", /* idFXManager tag model binding, after the entity changes its render model. */
+      "40 57 48 83 EC 30 48 8B F9 48 89 51 28 48 8B 49 18",
+      0x16EBFC0u, 0x16EC940u },
+    { "WaveblastSelectActor", /* Switch the manager's cached attacker and save the previous record. */
+      "40 53 41 56 48 83 EC 28 4C 8B F2 48 8B D9 48 39 91 50 60 00 00",
+      0x5B1090u, 0x5B01B0u },
+    { "WaveblastShutdown", /* Drain waves and flares, then free the attacker's records. */
+      "48 89 5C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 8B 79 20",
+      0x5B15F0u, 0x5B0710u },
     { "StaticModelUpdate",  /* idRenderModelStatic vtable +0x78: refreshes a static render model's copy of its
                              * backing model's surfaces; the counter compare (+0x3E2) and list LEA (+0x3FA) are
                              * checked at install (static_model_guard.c). Same bytes on both renderers. */
@@ -1288,6 +1297,9 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
                                     * map); manager at browser+0x10; lobby launch or offline fallback. Steal 20. */
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B D9 49 8B F1 48 8B 49 10 49 8B E8 E8 ?? ?? ?? ??",
       0xFD1E30u, 0xFD1320u },
+    { "SnapBrowserActionError",    /* idSnapBrowserHelper::OnActionError(browser, request, status). */
+      "48 89 5C 24 10 48 89 7C 24 20 55 48 8D 6C 24 A9 48 81 EC E0 00 00 00",
+      0xFD0C30u, 0xFD0120u },
     { "PublishedMapCacheReady",    /* joiner readiness after the host map's read (manager, request, metadata,
                                     * map); never reads request. Steal 15 with the stack-probe call at +7. */
       "40 57 B8 80 17 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 98 17 00 00 "

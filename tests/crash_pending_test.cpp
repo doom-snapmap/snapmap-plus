@@ -7,6 +7,10 @@
 int main()
 {
     using namespace sh_crash_pending;
+    assert(terminal(R"({"kind":"recoveryAttempt","frameReturned":0})"));
+    assert(!terminal(R"({"kind":"recoveryAttempt","frameReturned":1})"));
+    assert(!terminal(R"({"kind":"classB"})") && !terminal(R"({"kind":"offthread"})"));
+    assert(terminal(R"({"kind":"fatal","frameReturned":1})"));
     const std::string first = "pending-20260910-120000.json";
     const std::string fatal = "pending-20260910-120000-1.json";
     const std::string later = "pending-20260910-120001.json";

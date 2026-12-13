@@ -114,25 +114,16 @@ static int crash_scan(std::vector<std::string> &names)
     return (int)names.size();
 }
 
-/* classB/offthread records describe attempted recovery or declined redirection, not process death; other kinds,
- * and unknown or unreadable ones, prompt for a crash report. */
-static bool crash_record_is_terminal(const std::string &rec)
-{
-    const char *p = strstr(rec.c_str(), "\"kind\"");
-    if (!p) return true;
-    p += 6;
-    while (*p == ' ' || *p == ':') p++;
-    if (*p != '"') return true;
-    p++;
-    return strncmp(p, "classB\"", 7) != 0 &&
-           strncmp(p, "offthread\"", 10) != 0;
-}
-
-static std::string crash_read_record(const std::string &name)
+static std::string crash_read_record(const std::string &name, bool &busy)
 {
     std::string path = std::string(kCrashDir) + "\\" + name, data;
     FILE *f = nullptr;
-    if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) return data;
+    if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) {
+        unsigned long err = 0;
+        _get_doserrno(&err);
+        if (err == ERROR_SHARING_VIOLATION) busy = true;
+        return data;
+    }
     char buf[4096]; size_t r;
     while (data.size() < CRASH_RECORD_READ_CAP && (r = fread(buf, 1, sizeof buf, f)) > 0)
         data.append(buf, r);
@@ -323,17 +314,19 @@ void ui_poll_reports_and_crashes(unsigned frame)
         } else if (g_crash_last_seen.changed(names)) {
             bool startup = crash_scan_due == sh_crash_pending::scan::startup;
             int terminal = 0, survived = 0;
+            bool busy = false;
             std::string termName, termRec;
             for (size_t i = 0; i < names.size(); i++) {
-                std::string rec = crash_read_record(names[i]);
+                std::string rec = crash_read_record(names[i], busy);
                 if (rec.empty()) continue;   /* torn/unreadable -- skip it, never block the rest */
-                if (crash_record_is_terminal(rec)) {
+                if (sh_crash_pending::terminal(rec)) {
                     if (terminal == 0) { termName = names[i]; termRec = rec; }
                     terminal++;
                 } else {
                     survived++;
                 }
             }
+            if (busy) g_crash_last_seen.clear(); // the writer will release the same filename
             if (terminal > 0 && termName != g_crash_last_sent) {
                 g_crash_last_sent = termName;
                 std::string m = "{\"kind\":\"crashPending\",\"count\":" + std::to_string(terminal) +
@@ -346,7 +339,7 @@ void ui_poll_reports_and_crashes(unsigned frame)
                     ui_logp("crash: terminal record announced (terminal=%d, survived=%d)",
                                 terminal, survived);
                 }
-            } else if (survived > 0 && terminal == 0 && !startup) {
+            } else if (survived > 0 && terminal == 0 && !startup && !busy) {
                 /* nonterminal record observed this session: notice only */
                 std::wstring m = L"{\"kind\":\"faultRecovered\",\"count\":";
                 m += std::to_wstring(survived); m += L"}";

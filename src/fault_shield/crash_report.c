@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <dbghelp.h>
 #include "crash_record_format.h"
 #include "crash_report.h"
@@ -46,6 +47,23 @@ static char g_rec_buf[8192];
 static char g_rec_stack[2048];
 static char g_rec_text[HARVEST_MSG_MAX];
 static volatile LONG g_record_busy, g_capture_busy, g_dump_busy;
+/* Only main-thread redirects acquire these handles. Windows releases them on
+ * process death, exposing the unconfirmed record to the next Studio session. */
+static HANDLE g_recoveries[CRASH_MAX_RECORDS];
+static unsigned g_recovery_count;
+
+void crash_report_frame_returned(void)
+{
+    DWORD wrote;
+    while (g_recovery_count) {
+        HANDLE h = g_recoveries[--g_recovery_count];
+        if (!WriteFile(h, "1", 1, &wrote, NULL) || wrote != 1) {
+            shield_fault f = { "crash-record", -1, "could not confirm the recovery record", 0, 0 };
+            shield_emit(&f);
+        }
+        CloseHandle(h);
+    }
+}
 
 /* <game>\snapmap-plus\crash, and the dump path under <game>\snapmap-plus\logs. */
 static void crash_dirs_from_module(void)
@@ -78,6 +96,7 @@ static void crash_report_file_locked(const char *kind, unsigned long code, uintp
     SYSTEMTIME st;
     char tbuf[32];
     int len, named, tryn;
+    int recovering = kind && !strcmp(kind, "recoveryAttempt");
     HANDLE h = INVALID_HANDLE_VALUE;
     if (g_crash_dir[0] == L'\0') return;
     if (InterlockedIncrement(&g_records_written) > CRASH_MAX_RECORDS) return;
@@ -93,6 +112,14 @@ static void crash_report_file_locked(const char *kind, unsigned long code, uintp
     r.game = g_game;
     len = crash_record_json(g_rec_buf, sizeof g_rec_buf, &r);
     if (len <= 0) return;
+    /* The final digit is updated under the same exclusive handle after a
+     * normal, running game frame. An interrupted write never becomes a notice. */
+    if (recovering) {
+        static const char outcome[] = ",\"frameReturned\":0}";
+        if ((size_t)len - 1 + sizeof outcome > sizeof g_rec_buf) return;
+        memcpy(g_rec_buf + len - 1, outcome, sizeof outcome);
+        len += (int)sizeof outcome - 2;
+    }
 
     /* CREATE_NEW preserves same-second records; the UI orders collision suffixes numerically. */
     for (tryn = 0; tryn < CRASH_MAX_RECORDS; tryn++) {
@@ -104,7 +131,7 @@ static void crash_report_file_locked(const char *kind, unsigned long code, uintp
                                g_crash_dir, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, tryn);
         if (named < 0 || _snwprintf_s(g_temporary_path, SH_WPATH_MAX, _TRUNCATE, L"%s.tmp", g_record_path) < 0) return;
         if (GetFileAttributesW(g_record_path) != INVALID_FILE_ATTRIBUTES) continue;
-        h = CreateFileW(g_temporary_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+        h = CreateFileW(recovering ? g_record_path : g_temporary_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
         if (h != INVALID_HANDLE_VALUE) break;
         if (GetLastError() != ERROR_FILE_EXISTS) return;
@@ -113,10 +140,19 @@ static void crash_report_file_locked(const char *kind, unsigned long code, uintp
     {
         DWORD wrote = 0;
         BOOL ok = WriteFile(h, g_rec_buf, (DWORD)len, &wrote, NULL) && wrote == (DWORD)len;
-        CloseHandle(h);
-        if (!ok || !MoveFileExW(g_temporary_path, g_record_path, MOVEFILE_WRITE_THROUGH)) {
-            DeleteFileW(g_temporary_path);
-            return;
+        if (recovering) {
+            if (!ok || SetFilePointer(h, -2, NULL, FILE_END) == INVALID_SET_FILE_POINTER) {
+                CloseHandle(h);
+                DeleteFileW(g_record_path);
+                return;
+            }
+            g_recoveries[g_recovery_count++] = h;
+        } else {
+            CloseHandle(h);
+            if (!ok || !MoveFileExW(g_temporary_path, g_record_path, MOVEFILE_WRITE_THROUGH)) {
+                DeleteFileW(g_temporary_path);
+                return;
+            }
         }
     }
     {

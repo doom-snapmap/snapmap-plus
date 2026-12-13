@@ -95,6 +95,7 @@
 #include "phase_sync.h"
 #include "pose_driver.h"
 #include "ai_gore.h"
+#include "actor_cleanup.h"
 #include "typeinfo.h"
 #include "megapreview.h"
 #include "modvt.h"
@@ -625,6 +626,8 @@ static void install_features(const sig_result *results, size_t db)
     /* Placed entities follow a level purge (entity_relink.h): one that names a campaign material, decal or sound
      * inline holds a level-1 resource, which Play frees; it reads its definition again when the editor is active. */
     (void)sh_entity_relink_install(g_doom_base);
+    if (!sh_actor_cleanup_install(results, db, g_doom_base))
+        backend_log("Actor cleanup: one or more model or wave cleanup hooks are unavailable");
     /* Clip events (clip_events.h): the three event lookups, detoured at the first Play whose mods add rows to
      * their own clips. */
     if (overrides_installed) (void)sh_clip_events_install(g_doom_base);
