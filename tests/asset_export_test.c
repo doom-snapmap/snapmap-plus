@@ -560,12 +560,11 @@ static void make_bmodel_vcol(buf *b, const char *material)
     b_be32(b, 3); b_be32(b, 3); b_zero(b, 44);
     float uv[3][2] = { { 0.1f, 0.1f }, { 0.9f, 0.1f }, { 0.1f, 0.9f } };
     float pos[3][3] = { { 0, 0, 0 }, { 10, 0, 0 }, { 0, 10, 0 } };
-    for (int i = 0; i < 3; ++i) {
-        size_t at = b->n;
-        b_vert(b, pos[i][0], pos[i][1], pos[i][2], uv[i][0], uv[i][1], 0, 0, NULL);
-        b->p[at + 0x1C] = 64; b->p[at + 0x1D] = 128; b->p[at + 0x1E] = 192; b->p[at + 0x1F] = 255;
-    }
-    b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+    /* World and static vertex bytes, with cooked clockwise winding. */
+    static const unsigned char color[3][4] = { { 0, 0, 0, 15 }, { 255, 255, 255, 0 }, { 199, 199, 199, 255 } };
+    for (int i = 0; i < 3; ++i)
+        b_vert(b, pos[i][0], pos[i][1], pos[i][2], uv[i][0], uv[i][1], 0, 0, color[i]);
+    b_be16(b, 0); b_be16(b, 2); b_be16(b, 1);
     b_zero(b, 32); b_zero(b, 24);
 }
 
@@ -737,7 +736,7 @@ static void write_model_fixtures(void)
     g_nrows = 0; g_res.n = 0;
     add_row("model", "models/test/box.lwo", g_lwo.p, g_lwo.n);
     add_row("model", "models/extra/vcol.lwo", vcol.p, vcol.n);
-    add_row("model", "maps/test/pages_tri.bmodel", pgm.p, pgm.n);
+    add_row("model", "maps/test/_combo/_world.bmodel", pgm.p, pgm.n);
     add_row("discreteAnimation", "models/extra/crate.lwo", dm.p, dm.n);
     add_text("md6Def", "models/test/box.md6", "{\n\tinit {\n\t\tmesh \"md6/test/assets/mesh/rig.md6mesh\"\n\t}\n}\n");
     add_text("md6Def", "zion/test/blend.md6", "{\n\tinit {\n\t\tmesh \"md6/test/assets/mesh/blend.md6mesh\"\n\t}\n}\n");
@@ -1019,6 +1018,13 @@ static void check_plans(void)
     }
 }
 
+static void check_opaque(const char *js)
+{
+    CHECK(js && has(js, "\"pbrMetallicRoughness\":") && !has(js, "\"COLOR_0\""));
+    /* glTF defaults are OPAQUE and single-sided. */
+    CHECK(!has(js, "\"alphaMode\":") && !has(js, "\"doubleSided\":"));
+}
+
 static void check_glb(void)
 {
     int ok;
@@ -1030,7 +1036,7 @@ static void check_glb(void)
     unsigned char *f = read_out("single/box.glb", &n);
     char *js = f ? glb_parse(f, n, &bin, &bl) : NULL;
     CHECK(js != NULL);
-    CHECK(has(js, "\"nodes\":[{\"name\":\"models/test/box.lwo\",\"rotation\":[-0.707106781,0,0,0.707106781]"));
+    CHECK(has(js, "\"nodes\":[{\"name\":\"models/test/box.lwo\"") && !has(js, "\"rotation\":"));
     CHECK(has(js, "\"materials\":[{\"name\":\"models/test/boxmat\""));
     CHECK(has(js, "\"baseColorTexture\":{\"index\":0}") && has(js, "\"images\":[{\"bufferView\":") &&
           has(js, "\"mimeType\":\"image/png\"") && has(js, "\"textures\":[{\"sampler\":0,\"source\":0}]") &&
@@ -1046,14 +1052,7 @@ static void check_glb(void)
         CHECK(px && pw == 8 && ph == 8 && pch == 4 && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255);
         free(px);
     }
-    CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
-    /* First-use compaction emits triangle 0,1,2 in the first three position slots.
-     * Its geometric normal must point out of the authored +Z face. */
-    if (bin && bl >= 9 * sizeof(float)) {
-        float v[9];
-        memcpy(v, bin, sizeof v);
-        CHECK((v[3] - v[0]) * (v[7] - v[1]) - (v[4] - v[1]) * (v[6] - v[0]) > 0);
-    } else CHECK(0);
+    CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,-1],\"max\":[1,0,") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
     {
         char want[64];
         _snprintf_s(want, sizeof want, _TRUNCATE, "\"buffers\":[{\"byteLength\":%zu}]", bl);
@@ -1075,6 +1074,8 @@ static void check_glb(void)
     CHECK(has(js, "\"mode\":4}],\"extras\":{\"doomKitSurface\":true}}"));
     CHECK(has(js, "{\"name\":\"models/test/skinmat\"") && has(js, "{\"name\":\"models/test/gore\""));
     CHECK(has(js, "\"JOINTS_0\":") && has(js, "\"WEIGHTS_0\":"));
+    check_opaque(js);
+    CHECK(has(js, "\"rotation\":[-0.707106781,0,0,0.707106781]"));
     CHECK(has(js, "{\"name\":\"origin\",\"translation\":[0,0,0],\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"children\":["));
     CHECK(has(js, "{\"name\":\"child\",\"translation\":[0,0,10],\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"children\":["));
     CHECK(has(js, "{\"name\":\"muzzle\",\"translation\":[1,2,3],\"rotation\":[0,0,0.707106"));
@@ -1128,14 +1129,18 @@ static void check_glb(void)
     CHECK(js && has(js, "\"mode\":4") && has(js, "\"NORMAL\":1"));
     free(js); free(f);
 
-    /* Vertex-colored .lwo exports COLOR_0. */
+    /* Packed vertex bytes must not multiply the decoded base color. */
     o = export_to(SH_ASSET_MODEL, "models/extra/vcol.lwo", "glb", "single/vcol.glb", 0, &ok);
     CHECK(ok);
     sh_iface_text_free(o);
     f = read_out("single/vcol.glb", &n);
     js = f ? glb_parse(f, n, &bin, &bl) : NULL;
-    CHECK(js && has(js, "\"COLOR_0\":"));
+    check_opaque(js);
+    CHECK(has(js, "\"baseColorTexture\":{\"index\":0}") && !has(js, "\"rotation\":"));
     free(js); free(f);
+    o = export_to(SH_ASSET_MODEL, "models/extra/vcol.lwo", "obj", "objcolor", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
 
     /* Blend-shape md6Def exports glTF morph targets + weights + targetNames. */
     o = export_to(SH_ASSET_MODEL, "zion/test/blend.md6", "glb", "single/blend.glb", 0, &ok);
@@ -1169,21 +1174,23 @@ static void check_glb(void)
     /* .pages UV-atlas repacking for GLB & OBJ: boundary-crossing triangle clipped into packed tiles,
      * every UV finite & inside [0, 1]^2, and repacked atlas PNG embedded (GLB) / written beside MTL (OBJ). */
     sh_asset_model_set_pages_reader(mock_pages_reader_x);
-    o = export_to(SH_ASSET_BMODEL, "maps/test/pages_tri.bmodel", "glb", "single/pages_tri.glb", 0, &ok);
+    o = export_to(SH_ASSET_BMODEL, "maps/test/_combo/_world.bmodel", "glb", "single/pages_tri.glb", 0, &ok);
     CHECK(ok);
     sh_iface_text_free(o);
     f = read_out("single/pages_tri.glb", &n);
     js = f ? glb_parse(f, n, &bin, &bl) : NULL;
     CHECK(js && has(js, "\"baseColorTexture\":{\"index\":0}") && has(js, "\"wrapS\":33071"));
+    check_opaque(js);
+    CHECK(!has(js, "\"rotation\":"));
     free(js); free(f);
-    o = export_to(SH_ASSET_BMODEL, "maps/test/pages_tri.bmodel", "obj", "objpages", 0, &ok);
+    o = export_to(SH_ASSET_BMODEL, "maps/test/_combo/_world.bmodel", "obj", "objpages", 0, &ok);
     CHECK(ok);
     sh_iface_text_free(o);
     sh_asset_model_set_pages_reader(NULL);
     {
-        char *obj = (char *)read_out("objpages/pages_tri.obj", &n);
-        char *mtl = (char *)read_out("objpages/pages_tri.mtl", &n);
-        CHECK(obj && mtl && has(mtl, "map_Kd textures/maps/test/mega.decl.png\n"));
+        char *obj = (char *)read_out("objpages/_world.obj", &n);
+        char *mtl = (char *)read_out("objpages/_world.mtl", &n);
+        CHECK(obj && mtl && has(mtl, "Kd 1 1 1\nmap_Kd textures/maps/test/mega.decl.png\n"));
         /* Verify every vt in the repacked OBJ is finite and inside [0, 1]^2. */
         int nvt = 0, bad_uv = 0;
         for (const char *p = obj; p && (p = strstr(p, "\nvt ")) != NULL; p += 4) {
@@ -1290,6 +1297,7 @@ static void check_large_glb(void)
     char folder_name[80] = {0};
     const char *folder_at = reply ? strstr(reply, "\"textureFolder\":\"") : NULL;
     if (folder_at) sscanf_s(folder_at + strlen("\"textureFolder\":\""), "%79[^\" ]", folder_name, (unsigned)sizeof folder_name);
+    if (!ok || !folder_at) fprintf(stderr, "external GLB (embedded size %zu): %s\n", n, reply ? reply : "(no reply)");
     CHECK(ok && !strncmp(folder_name, "textures-", 9) && strlen(folder_name) == 73 && has(reply, "\"count\":3"));
     sh_iface_text_free(reply);
     size_t external_len = 0;
@@ -1357,7 +1365,7 @@ static void check_obj(void)
     CHECK(has(obj, "mtllib box.lwo.mtl\no models/test/box.lwo\n"));
     CHECK(has(obj, "\nv 1 0 -0\n") || has(obj, "\nv 1 0 0\n"));
     CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 2/2/2 3/3/3\n"));
-    CHECK(has(mtl, "newmtl models/test/boxmat\n") && has(mtl, "map_Kd textures/models/test/boxmat.png\n"));
+    CHECK(has(mtl, "newmtl models/test/boxmat\n") && has(mtl, "Kd 1 1 1\nmap_Kd textures/models/test/boxmat.png\n"));
     free(obj); free(mtl);
     unsigned w, h;
     int ch;
@@ -1372,6 +1380,119 @@ static void check_obj(void)
     CHECK(has(obj, "o md6/test/assets/mesh/rig.md6mesh\n") && has(obj, "\ng body\nusemtl models/test/skinmat\nf 1/1/1 2/2/2 3/3/3\n") &&
           has(obj, "\ng gore_a\nusemtl models/test/gore\n"));
     free(obj);
+}
+
+/* These fixtures use separate tightly packed views and 16-bit indices.
+ * Compare corners: GLB compacts each surface and an atlas adds vertices
+ * after the original OBJ streams. */
+static const char *array_entry(const char *js, const char *prefix, long long i)
+{
+    const char *p = js && i >= 0 ? strstr(js, prefix) : NULL;
+    while (p && i-- > 0) {
+        p = strchr(p, '}');
+        if (p) p++;
+    }
+    return p;
+}
+
+static const unsigned char *attribute(const char *js, const unsigned char *bin, size_t len,
+                                      const char *prim, const char *key, size_t stride, size_t *count)
+{
+    const char *acc = array_entry(js, "\"accessors\":[", jint(prim, key));
+    const char *view = array_entry(js, "\"bufferViews\":[", jint(acc, "bufferView"));
+    long long off = jint(view, "byteOffset"), n = jint(acc, "count");
+    if (off < 0 || n <= 0 || (size_t)off > len || (size_t)n > (len - (size_t)off) / stride ||
+        (size_t)jint(view, "byteLength") != (size_t)n * stride) return NULL;
+    *count = (size_t)n;
+    return bin + off;
+}
+
+static void check_mesh_pair(const char *glb_path, const char *obj_path, int skinned,
+                            const char *material, size_t expected_faces)
+{
+    size_t len, bl = 0, nv = 0, nn = 0, nt = 0, ni = 0;
+    const unsigned char *bin = NULL;
+    unsigned char *file = read_out(glb_path, &len);
+    char *js = file ? glb_parse(file, len, &bin, &bl) : NULL;
+    char *obj = (char *)read_out(obj_path, &len);
+    const char **lines = NULL;
+    if (!js || !bin || !obj) { CHECK(0); goto done; }
+    check_opaque(js);
+    CHECK(has(js, "\"rotation\":") == skinned);
+    const char *meshes = strstr(js, "\"meshes\":[");
+    const char *surface = meshes && material ? strstr(meshes, material) : meshes;
+    const char *prim = surface ? strstr(surface, "\"primitives\":[") : NULL;
+    const char *f = material ? strstr(obj, material) : strstr(obj, "\ng ");
+    if (!prim || !f) { CHECK(0); goto done; }
+    const float *p = (const float *)attribute(js, bin, bl, prim, "POSITION", 12, &nv);
+    const float *n = (const float *)attribute(js, bin, bl, prim, "NORMAL", 12, &nn);
+    const float *uv = (const float *)attribute(js, bin, bl, prim, "TEXCOORD_0", 8, &nt);
+    const uint16_t *ix = (const uint16_t *)attribute(js, bin, bl, prim, "indices", 2, &ni);
+    if (!p || !n || !uv || !ix || nv != nn || nv != nt || ni % 3 || ni < expected_faces * 3) {
+        CHECK(0); goto done;
+    }
+    if (skinned) {
+        size_t nj = 0, nw = 0;
+        const uint16_t *j = (const uint16_t *)attribute(js, bin, bl, prim, "JOINTS_0", 8, &nj);
+        const unsigned char *w = attribute(js, bin, bl, prim, "WEIGHTS_0", 4, &nw);
+        CHECK(j && w && nj == 3 && nw == 3 && j[0] == 0 && j[4] == 1 && j[8] == 1 && j[9] == 0 &&
+              w[0] == 255 && w[4] == 255 && w[8] + w[9] == 255 && abs((int)w[8] - w[9]) == 1);
+    }
+    size_t nobj = 0, good = 0;
+    const char *next_group = strstr(f + 1, "\ng ");
+    for (const char *s = obj; (s = strstr(s, "\nv ")) != NULL; s++) ++nobj;
+    lines = calloc(nobj * 3, sizeof *lines);
+    if (!lines) { CHECK(0); goto done; }
+    const char *streams[] = { "\nv ", "\nvn ", "\nvt " };
+    for (int k = 0; k < 3; ++k) {
+        const char *s = obj;
+        for (size_t i = 0; i < nobj; ++i) {
+            s = strstr(s, streams[k]);
+            if (!s) { CHECK(0); goto done; }
+            lines[3*i+k] = ++s;
+        }
+    }
+    for (size_t i = 0; i < ni; i += 3) {
+        unsigned ids[9];
+        f = strstr(f, "\nf ");
+        if (!f || (next_group && f >= next_group) ||
+            sscanf_s(f + 3, "%u/%u/%u %u/%u/%u %u/%u/%u", ids, ids+1, ids+2, ids+3, ids+4,
+                           ids+5, ids+6, ids+7, ids+8) != 9) { CHECK(0); goto done; }
+        f += 3;
+        float q[3][3], normal[3][3];
+        for (unsigned k = 0; k < 3; ++k) {
+            unsigned v = ix[i + k], id = ids[3*k];
+            if (v >= nv || !id || id != ids[3*k+1] || id != ids[3*k+2]) { CHECK(0); goto done; }
+            if (id > nobj) { CHECK(0); goto done; }
+            const char **line = lines + (id-1)*3;
+            float u, t;
+            if (sscanf_s(line[0]+2, "%f %f %f", q[k], q[k]+1, q[k]+2) != 3 ||
+                sscanf_s(line[1]+3, "%f %f %f", normal[k], normal[k]+1, normal[k]+2) != 3 ||
+                sscanf_s(line[2]+3, "%f %f", &u, &t) != 2) { CHECK(0); goto done; }
+            CHECK(fabsf(u - uv[2*v]) < 1e-6f && fabsf(t - (1 - uv[2*v+1])) < 1e-6f);
+            for (unsigned a = 0; a < 3; ++a) {
+                unsigned b = skinned && a ? 3 - a : a;
+                float sign = skinned && a == 2 ? -1.f : 1.f;
+                CHECK(fabsf(q[k][a] - sign * p[3*v+b]) < 1e-6f);
+                CHECK(fabsf(normal[k][a] - sign * n[3*v+b]) < 1e-6f);
+            }
+        }
+        double dot = 0, area_sq = 0;
+        for (int a = 0; a < 3; ++a) {
+            int b = (a+1)%3, c = (a+2)%3;
+            double face = (q[1][b]-q[0][b])*(q[2][c]-q[0][c]) - (q[1][c]-q[0][c])*(q[2][b]-q[0][b]);
+            area_sq += face * face;
+            dot += face * (normal[0][a] + normal[1][a] + normal[2][a]);
+        }
+        CHECK(area_sq == 0 || dot > 0);
+        if (dot > 0) ++good;
+    }
+    f = strstr(f, "\nf ");
+    CHECK(!f || (next_group && f > next_group));
+    /* The world fixture must split its one input triangle across atlas cells. */
+    CHECK(expected_faces ? good == expected_faces : good > 1);
+done:
+    free(lines); free(js); free(file); free(obj);
 }
 
 static void check_png(void)
@@ -1647,6 +1768,22 @@ static void check_installed(const char *doom)
     if (GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) { printf("installed archives: skipped (no .pindex under %s)\n", doom); return; }
     sh_imgpreview_shutdown();
 
+    /* The module merges two patches with the same material. Two of its 2,247
+     * console triangles have zero area. The techbox has no degenerate faces. */
+    static const char *ROOM = "maps/modules/palettes/mega_blessed/industrial_ms7/s_ind_e1m1_armor_room.bmodel";
+    static const char *CAP = "models/snapmaps/door_caps/cap_02.lwo";
+    o = export_to(SH_ASSET_MODULE, ROOM, "glb", "doom/room.glb", 0, &ok);
+    CHECK(ok); sh_iface_text_free(o);
+    o = export_to(SH_ASSET_MODULE, ROOM, "obj", "doom/room", 0, &ok);
+    CHECK(ok); sh_iface_text_free(o);
+    check_mesh_pair("doom/room.glb", "doom/room/s_ind_e1m1_armor_room.obj", 0,
+                    "models/mapobjects/ca/ca_mp_graphite_consols/ca_mp_graphite_console_center", 2245);
+    o = export_to(SH_ASSET_MODEL, CAP, "glb", "doom/cap.glb", 0, &ok);
+    CHECK(ok); sh_iface_text_free(o);
+    o = export_to(SH_ASSET_MODEL, CAP, "obj", "doom/cap", 0, &ok);
+    CHECK(ok); sh_iface_text_free(o);
+    check_mesh_pair("doom/cap.glb", "doom/cap/cap_02.obj", 0, "models/mapobjects/bluecollar/props/techbox_02", 1048);
+
     /* The imp: canonical md6Def, mesh, skeleton, surface, material, joint and attach-tag names. */
     static const char *IMP = "zion/characters/monsters/imp/base/imp.md6";
     o = export_to(SH_ASSET_MODEL, IMP, "glb", "doom/imp.glb", 0, &ok);
@@ -1663,6 +1800,7 @@ static void check_installed(const char *doom)
     CHECK(has(js, "{\"name\":\"righthandindex1\",\"translation\""));
     CHECK(has(js, "{\"name\":\"right_hand\",\"translation\"") && has(js, "\"doomAttachTag\":true,\"joint\":\"righthandindex1\""));
     CHECK(has(js, "{\"name\":\"models/monsters/imp/imp\""));
+    check_opaque(js);
     CHECK(has(js, "\"animations\":["));
     {
         /* surface and material names as written */
@@ -1767,6 +1905,7 @@ static void check_installed(const char *doom)
     f = read_out("doom/wc90.glb", &n);
     js = f ? glb_parse(f, n, &bin, &bl) : NULL;
     CHECK(js && has(js, "textures/whitecollar/wc_panel_3") && !has(js, "mega.decl"));
+    check_opaque(js);
     printf("installed wc_90_incline.glb: %zu bytes (VMTR patch split)\n", n);
     free(js); free(f);
 
@@ -1776,6 +1915,7 @@ static void check_installed(const char *doom)
     f = read_out("doom/mp_basin.glb", &n);
     js = f ? glb_parse(f, n, &bin, &bl) : NULL;
     CHECK(js && n > 10000000);
+    check_opaque(js);
     printf("installed mp_basin.glb: %zu bytes (whole-map _world.bmodel)\n", n);
     free(js); free(f);
 
@@ -1971,6 +2111,10 @@ int main(int argc, char **argv)
     check_large_glb();
     check_export_progress();
     check_obj();
+    check_mesh_pair("single/box.glb", "objdir/box.lwo.obj", 0, NULL, 2);
+    check_mesh_pair("single/vcol.glb", "objcolor/vcol.obj", 0, NULL, 1);
+    check_mesh_pair("single/pages_tri.glb", "objpages/_world.obj", 0, NULL, 0);
+    check_mesh_pair("single/rig.glb", "objrig/rig.obj", 1, NULL, 1);
     check_png();
     check_vt();
     check_raw_decl();

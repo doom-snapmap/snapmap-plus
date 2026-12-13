@@ -870,6 +870,10 @@ row; per-stage view preferences persist in `assets.stage_prefs`):
 Workbench to a user-chosen path (remembered in `dialogs.asset_export`), keeping canonical DOOM relative paths
 and names: raw archive bytes, PNG textures or full PBR channel sets, textured/animated glTF 2.0 `.glb` or
 `.obj` + `.mtl` models, full-length PCM16 `.wav` audio, and UTF-8 `.decl` files.
+Static GLB and OBJ meshes use the same Y-up coordinates and counterclockwise front
+faces. Both use the base-color texture directly. Use raw export to keep the original
+vertex bytes, which can carry data unrelated to surface color. Rigged GLBs rotate
+the joint hierarchy to Y-up and retain skinning and animation.
 GLB models normally include their base-color textures. If a level and its textures exceed
 the single-file limit, Studio saves the same PNGs in a sibling texture folder.
 Keep that folder beside the GLB when moving or sharing the level.

@@ -640,20 +640,18 @@ static int find_joint(const sh_export_model *m, const char *name)
 
 typedef struct pg_vert {
     float pos[3], nrm[3], gx, gy;
-    float col[4];
 } pg_vert;
 
 typedef struct pg_mesh {
     float *pos, *nrm, *uv;
-    unsigned char *col;
     uint32_t *idx;
     uint32_t nv, vcap, ni, icap;
-    int has_nrm, has_col;
+    int has_nrm;
 } pg_mesh;
 
 static void pg_mesh_free(pg_mesh *pm)
 {
-    free(pm->pos); free(pm->nrm); free(pm->uv); free(pm->col); free(pm->idx);
+    free(pm->pos); free(pm->nrm); free(pm->uv); free(pm->idx);
     memset(pm, 0, sizeof *pm);
 }
 
@@ -664,12 +662,11 @@ static int pg_mesh_push_vert(pg_mesh *pm, const pg_vert *v, float au, float av)
         float *p = (float *)realloc(pm->pos, (size_t)nc * 12u);
         float *u = (float *)realloc(pm->uv, (size_t)nc * 8u);
         float *n = pm->has_nrm ? (float *)realloc(pm->nrm, (size_t)nc * 12u) : NULL;
-        unsigned char *c = pm->has_col ? (unsigned char *)realloc(pm->col, (size_t)nc * 4u) : NULL;
-        if (!p || !u || (pm->has_nrm && !n) || (pm->has_col && !c)) {
-            if (p) pm->pos = p; if (u) pm->uv = u; if (n) pm->nrm = n; if (c) pm->col = c;
+        if (!p || !u || (pm->has_nrm && !n)) {
+            if (p) pm->pos = p; if (u) pm->uv = u; if (n) pm->nrm = n;
             return 0;
         }
-        pm->pos = p; pm->uv = u; pm->nrm = n; pm->col = c; pm->vcap = nc;
+        pm->pos = p; pm->uv = u; pm->nrm = n; pm->vcap = nc;
     }
     uint32_t i = pm->nv++;
     pm->pos[i * 3u] = isfinite(v->pos[0]) ? v->pos[0] : 0.0f;
@@ -682,14 +679,6 @@ static int pg_mesh_push_vert(pg_mesh *pm, const pg_vert *v, float au, float av)
         float len = sqrtf(nx * nx + ny * ny + nz * nz);
         if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; } else { nx = 0.0f; ny = 0.0f; nz = 1.0f; }
         pm->nrm[i * 3u] = nx; pm->nrm[i * 3u + 1u] = ny; pm->nrm[i * 3u + 2u] = nz;
-    }
-    if (pm->has_col) {
-        for (int k = 0; k < 4; ++k) {
-            float cv = v->col[k];
-            if (!isfinite(cv) || cv < 0.0f) cv = 0.0f;
-            if (cv > 255.0f) cv = 255.0f;
-            pm->col[i * 4u + k] = (unsigned char)(cv + 0.5f);
-        }
     }
     return 1;
 }
@@ -720,7 +709,6 @@ static int pg_find_cell(const sh_pages_atlas *pa, unsigned px, unsigned py)
 static void pg_lerp(const pg_vert *a, const pg_vert *b, float t, pg_vert *o)
 {
     for (int k = 0; k < 3; ++k) { o->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * t; o->nrm[k] = a->nrm[k] + (b->nrm[k] - a->nrm[k]) * t; }
-    for (int k = 0; k < 4; ++k) o->col[k] = a->col[k] + (b->col[k] - a->col[k]) * t;
     o->gx = a->gx + (b->gx - a->gx) * t;
     o->gy = a->gy + (b->gy - a->gy) * t;
 }
@@ -763,7 +751,6 @@ static int pg_remap_surface(const sh_export_model *m, const sh_export_surface *s
 {
     memset(pm, 0, sizeof *pm);
     pm->has_nrm = m->nrm != NULL;
-    pm->has_col = m->col != NULL;
     if (!pa || !pa->grid || !pa->ncells || !pa->w || !pa->h || !m->uv) return 0;
     uint32_t end = sf->first + sf->count;
     if (end > m->ni) end = m->ni;
@@ -775,8 +762,6 @@ static int pg_remap_surface(const sh_export_model *m, const sh_export_surface *s
             memcpy(tri[k].pos, m->pos + (size_t)v * 3u, 12);
             if (m->nrm) unpack_normal(m->nrm + (size_t)v * 4u, tri[k].nrm);
             else { tri[k].nrm[0] = 0; tri[k].nrm[1] = 0; tri[k].nrm[2] = 1; }
-            if (m->col) for (int c = 0; c < 4; ++c) tri[k].col[c] = (float)m->col[(size_t)v * 4u + c];
-            else for (int c = 0; c < 4; ++c) tri[k].col[c] = 255.0f;
             tri[k].gx = pg_clamp01(m->uv[(size_t)v * 2u]) * (float)pa->grid;
             tri[k].gy = pg_clamp01(m->uv[(size_t)v * 2u + 1u]) * (float)pa->grid;
         }
@@ -843,8 +828,40 @@ static int pg_remap_surface(const sh_export_model *m, const sh_export_surface *s
     return 1;
 }
 
+/* Proper rotation, so both formats keep the decoder's counterclockwise index order. */
+static void y_up(float v[3])
+{
+    float y = v[1];
+    v[1] = v[2];
+    v[2] = -y;
+}
+
+/* The arrays here are private to the primitive, including after atlas clipping.
+ * idDrawVert color bytes have no general albedo meaning. COLOR_0 would multiply
+ * the base texture by them, even on an opaque material. Leave them in raw exports. */
+static void gl_attributes(gltf *g, int bake_axes, uint32_t count, float *pos, float *nrm, float *uv,
+                          int *a_pos, int *a_nrm, int *a_uv)
+{
+    float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
+    for (uint32_t i = 0; i < count; ++i) {
+        float *p = pos + i * 3u;
+        if (bake_axes) {
+            y_up(p);
+            if (nrm) y_up(nrm + i * 3u);
+        }
+        for (int k = 0; k < 3; ++k) {
+            if (!isfinite(p[k])) p[k] = 0;
+            if (p[k] < mn[k]) mn[k] = p[k];
+            if (p[k] > mx[k]) mx[k] = p[k];
+        }
+    }
+    *a_pos = gl_accessor(g, pos, count, 5126, "VEC3", 3, 0, 34962, mn, mx);
+    *a_nrm = nrm ? gl_accessor(g, nrm, count, 5126, "VEC3", 3, 0, 34962, NULL, NULL) : -1;
+    *a_uv = uv ? gl_accessor(g, uv, count, 5126, "VEC2", 2, 0, 34962, NULL, NULL) : -1;
+}
+
 /* One primitive per surface over that surface's own vertices, so every Blender object holds only its own. */
-static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256], int nmat,
+static int gl_surfaces(gltf *g, const sh_export_model *m, int bake_axes, char (*mat_names)[256], int nmat,
                        const sh_pages_atlas *pages, const unsigned char *has_pages, int *mesh_of_surf)
 {
     uint32_t *loc = (uint32_t *)malloc((size_t)(m->nv ? m->nv : 1) * sizeof *loc);
@@ -853,11 +870,10 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
     float *pos = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 12);
     float *nrm = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 12);
     float *uv = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 8);
-    unsigned char *col = m->col ? (unsigned char *)malloc((size_t)(m->nv ? m->nv : 1) * 4) : NULL;
     uint16_t *jn = m->skinned ? (uint16_t *)malloc((size_t)(m->nv ? m->nv : 1) * 8) : NULL;
     unsigned char *wt = m->skinned ? (unsigned char *)malloc((size_t)(m->nv ? m->nv : 1) * 4) : NULL;
     uint32_t *ix = (uint32_t *)malloc((size_t)(m->ni ? m->ni : 1) * 4);
-    int ok = loc && stamp && glob && pos && nrm && uv && ix && (!m->col || col) && (!m->skinned || (jn && wt));
+    int ok = loc && stamp && glob && pos && nrm && uv && ix && (!m->skinned || (jn && wt));
     for (uint32_t s = 0; ok && s < m->ns; s++) {
         const sh_export_surface *sf = &m->surf[s];
         mesh_of_surf[s] = -1;
@@ -868,24 +884,14 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
         if (sf->material[0]) {
             for (int i = 0; i < nmat && mat < 0; i++) if (!strcmp(mat_names[i], sf->material)) mat = i;
         }
-        int a_pos = -1, a_nrm = -1, a_uv = -1, a_col = -1, a_j = -1, a_w = -1, a_ix = -1;
+        int a_pos = -1, a_nrm = -1, a_uv = -1, a_j = -1, a_w = -1, a_ix = -1;
         int blend_acc[64];
         uint32_t nblend_acc = 0;
         if (mat >= 0 && has_pages && has_pages[mat] && m->prim == 4 && m->ni) {
             pg_mesh pm;
             if (!pg_remap_surface(m, sf, &pages[mat], &pm)) { ok = 0; break; }
             if (!pm.nv || !pm.ni) { pg_mesh_free(&pm); continue; }
-            float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
-            for (uint32_t i = 0; i < pm.nv; i++)
-                for (int k = 0; k < 3; k++) {
-                    float f = pm.pos[i * 3u + k];
-                    if (f < mn[k]) mn[k] = f;
-                    if (f > mx[k]) mx[k] = f;
-                }
-            a_pos = gl_accessor(g, pm.pos, pm.nv, 5126, "VEC3", 3, 0, 34962, mn, mx);
-            if (pm.has_nrm) a_nrm = gl_accessor(g, pm.nrm, pm.nv, 5126, "VEC3", 3, 0, 34962, NULL, NULL);
-            a_uv = gl_accessor(g, pm.uv, pm.nv, 5126, "VEC2", 2, 0, 34962, NULL, NULL);
-            if (pm.has_col) a_col = gl_accessor(g, pm.col, pm.nv, 5121, "VEC4", 4, 1, 34962, NULL, NULL);
+            gl_attributes(g, bake_axes, pm.nv, pm.pos, pm.nrm, pm.uv, &a_pos, &a_nrm, &a_uv);
             if (pm.nv <= 65535u) {
                 uint16_t *i16 = (uint16_t *)pm.idx;
                 for (uint32_t i = 0; i < pm.ni; i++) i16[i] = (uint16_t)pm.idx[i];
@@ -901,7 +907,6 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
                     memcpy(pos + nl * 3, m->pos + (size_t)v * 3, 12);
                     if (m->nrm) unpack_normal(m->nrm + (size_t)v * 4, nrm + nl * 3);
                     if (m->uv) memcpy(uv + nl * 2, m->uv + (size_t)v * 2, 8);
-                    if (col) memcpy(col + nl * 4, m->col + (size_t)v * 4, 4);
                     if (m->skinned) {
                         unsigned sum = 0, best = 0;
                         for (int k = 0; k < 4; k++) {
@@ -922,18 +927,8 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
                 if (m->ni) ix[i] = loc[v];
             }
             if (!ok) break;
-            float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
-            for (uint32_t i = 0; i < nl; i++)
-                for (int k = 0; k < 3; k++) {
-                    float f = pos[i * 3 + k];
-                    if (!isfinite(f)) pos[i * 3 + k] = f = 0;
-                    if (f < mn[k]) mn[k] = f;
-                    if (f > mx[k]) mx[k] = f;
-                }
-            a_pos = gl_accessor(g, pos, nl, 5126, "VEC3", 3, 0, 34962, mn, mx);
-            a_nrm = m->nrm && m->prim == 4 ? gl_accessor(g, nrm, nl, 5126, "VEC3", 3, 0, 34962, NULL, NULL) : -1;
-            a_uv = m->uv && m->prim == 4 ? gl_accessor(g, uv, nl, 5126, "VEC2", 2, 0, 34962, NULL, NULL) : -1;
-            a_col = col && m->prim == 4 ? gl_accessor(g, col, nl, 5121, "VEC4", 4, 1, 34962, NULL, NULL) : -1;
+            gl_attributes(g, bake_axes, nl, pos, m->nrm && m->prim == 4 ? nrm : NULL,
+                          m->uv && m->prim == 4 ? uv : NULL, &a_pos, &a_nrm, &a_uv);
             a_j = m->skinned ? gl_accessor(g, jn, nl, 5123, "VEC4", 4, 0, 34962, NULL, NULL) : -1;
             a_w = m->skinned ? gl_accessor(g, wt, nl, 5121, "VEC4", 4, 1, 34962, NULL, NULL) : -1;
             if (m->ni) {
@@ -974,7 +969,6 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
         tb_printf(&g->meshes, ",\"primitives\":[{\"attributes\":{\"POSITION\":%d", a_pos);
         if (a_nrm >= 0) tb_printf(&g->meshes, ",\"NORMAL\":%d", a_nrm);
         if (a_uv >= 0) tb_printf(&g->meshes, ",\"TEXCOORD_0\":%d", a_uv);
-        if (a_col >= 0) tb_printf(&g->meshes, ",\"COLOR_0\":%d", a_col);
         if (a_j >= 0) tb_printf(&g->meshes, ",\"JOINTS_0\":%d,\"WEIGHTS_0\":%d", a_j, a_w);
         sh_text_append(&g->meshes, "}", 1);
         if (a_ix >= 0) tb_printf(&g->meshes, ",\"indices\":%d", a_ix);
@@ -1013,7 +1007,7 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
         mesh_of_surf[s] = g->nmeshes - 1;
         if (m->prim == 0 && !m->ni) break;
     }
-    free(loc); free(stamp); free(glob); free(pos); free(nrm); free(uv); free(col); free(jn); free(wt); free(ix);
+    free(loc); free(stamp); free(glob); free(pos); free(nrm); free(uv); free(jn); free(wt); free(ix);
     return ok;
 }
 
@@ -1074,7 +1068,7 @@ static void gl_document(gltf *g, const sh_export_model *m, int ns, int nj, const
     while (!g->js.oom && g->js.n % 4) sh_text_append(&g->js, " ", 1);
 }
 
-/* The whole .glb: root node (the canonical name, turned Z-up to Y-up), one node per surface, the joint tree with
+/* The whole .glb: root node (the canonical name), one node per surface, the joint tree with
  * the attach tags under their joints, breakable pieces with convex hulls, one skin, materials with embedded
  * baseColor PNG textures (.bimage, VMTR or repacked .pages atlas) and glTF animations. */
 static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *rel_name)
@@ -1125,7 +1119,10 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         if (m->prim == 0 && !m->ni) break;
     }
 
-    if (ok) ok = gl_surfaces(&g, m, mat_names, nmat, pages, has_pages, mesh_of);
+    /* Static meshes can be edited without their parent. Keep a rig, its morph
+     * deltas and any local piece transforms together in the original basis. */
+    int bake_axes = m->prim == 4 && !m->skinned && !nj && !nt && !np && !m->nblends && !m->nanims;
+    if (ok) ok = gl_surfaces(&g, m, bake_axes, mat_names, nmat, pages, has_pages, mesh_of);
     if (!ok) goto fail;
 
     /* Breakable piece convex hull meshes (piece-local coordinates). */
@@ -1185,7 +1182,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     /* root */
     int nk = 0;
     gl_node_name(&g, m->name);
-    sh_text_append_str(&g.nodes, ",\"rotation\":[-0.707106781,0,0,0.707106781]");
+    if (!bake_axes) sh_text_append_str(&g.nodes, ",\"rotation\":[-0.707106781,0,0,0.707106781]");
     for (int s = 0, node = first_mesh_node; s < ns; s++) if (mesh_of[s] >= 0) { if (!m->skinned) kids[nk++] = node; node++; }
     for (int j = 0; j < nj; j++) { int p = m->parent[j]; if (p < 0 || p >= nj || p == j || !done[j]) kids[nk++] = first_joint + j; }
     for (int t = 0; t < nt; t++) if (tag_joint[t] < 0) kids[nk++] = first_tag + t;
@@ -1421,8 +1418,16 @@ static void obj_token(sh_text_buf *t, const char *s)
     for (; *s; s++) { char c = (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ? '_' : *s; sh_text_append(t, &c, 1); }
 }
 
-/* The .obj and .mtl beside it, plus textures/<material>.png for every material whose albedo decodes. Y-up, as the
- * GLB root turns it: (x, y, z) -> (x, z, -y). */
+static void obj_vec3(sh_text_buf *o, const char *prefix, const float *src)
+{
+    float v[3] = { src[0], src[1], src[2] };
+    y_up(v);
+    sh_text_append_str(o, prefix);
+    tb_float(o, v[0]); sh_text_append(o, " ", 1); tb_float(o, v[1]);
+    sh_text_append(o, " ", 1); tb_float(o, v[2]); sh_text_append(o, "\n", 1);
+}
+
+/* The .obj and .mtl beside it, plus textures/<material>.png for every material whose albedo decodes. */
 static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int flags)
 {
     if (!m->nv || !m->ns) return sh_asset_fail(c->why, c->why_cap, "This asset has no geometry to write as OBJ; export GLB for its joints.");
@@ -1459,11 +1464,7 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     sh_text_append_str(&o, ".mtl\no ");
     obj_token(&o, m->mesh[0] ? m->mesh : m->name);
     sh_text_append(&o, "\n", 1);
-    for (uint32_t v = 0; v < m->nv; v++) {
-        const float *p = m->pos + (size_t)v * 3;
-        sh_text_append_str(&o, "v "); tb_float(&o, p[0]); sh_text_append(&o, " ", 1); tb_float(&o, p[2]);
-        sh_text_append(&o, " ", 1); tb_float(&o, -p[1]); sh_text_append(&o, "\n", 1);
-    }
+    for (uint32_t v = 0; v < m->nv; v++) obj_vec3(&o, "v ", m->pos + (size_t)v * 3);
     if (has_uv) for (uint32_t v = 0; v < m->nv; v++) {
         sh_text_append_str(&o, "vt "); tb_float(&o, m->uv[v * 2]); sh_text_append(&o, " ", 1);
         tb_float(&o, 1.0f - m->uv[v * 2 + 1]); sh_text_append(&o, "\n", 1);
@@ -1471,8 +1472,7 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     if (has_n) for (uint32_t v = 0; v < m->nv; v++) {
         float n[3];
         unpack_normal(m->nrm + (size_t)v * 4, n);
-        sh_text_append_str(&o, "vn "); tb_float(&o, n[0]); sh_text_append(&o, " ", 1); tb_float(&o, n[2]);
-        sh_text_append(&o, " ", 1); tb_float(&o, -n[1]); sh_text_append(&o, "\n", 1);
+        obj_vec3(&o, "vn ", n);
     }
     uint32_t next_v = m->nv;
     for (uint32_t s = 0; s < m->ns; s++) {
@@ -1486,20 +1486,12 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
             pg_mesh pm;
             if (!pg_remap_surface(m, sf, &pages[mi], &pm)) { o.oom = 1; break; }
             if (pm.nv && pm.ni) {
-                for (uint32_t v = 0; v < pm.nv; v++) {
-                    const float *p = pm.pos + (size_t)v * 3;
-                    sh_text_append_str(&o, "v "); tb_float(&o, p[0]); sh_text_append(&o, " ", 1); tb_float(&o, p[2]);
-                    sh_text_append(&o, " ", 1); tb_float(&o, -p[1]); sh_text_append(&o, "\n", 1);
-                }
+                for (uint32_t v = 0; v < pm.nv; v++) obj_vec3(&o, "v ", pm.pos + (size_t)v * 3);
                 for (uint32_t v = 0; v < pm.nv; v++) {
                     sh_text_append_str(&o, "vt "); tb_float(&o, pm.uv[v * 2]); sh_text_append(&o, " ", 1);
                     tb_float(&o, 1.0f - pm.uv[v * 2 + 1]); sh_text_append(&o, "\n", 1);
                 }
-                if (has_n) for (uint32_t v = 0; v < pm.nv; v++) {
-                    const float *n = pm.nrm + (size_t)v * 3;
-                    sh_text_append_str(&o, "vn "); tb_float(&o, n[0]); sh_text_append(&o, " ", 1); tb_float(&o, n[2]);
-                    sh_text_append(&o, " ", 1); tb_float(&o, -n[1]); sh_text_append(&o, "\n", 1);
-                }
+                if (has_n) for (uint32_t v = 0; v < pm.nv; v++) obj_vec3(&o, "vn ", pm.nrm + (size_t)v * 3);
                 sh_text_append_str(&o, "g "); obj_token(&o, sf->name); sh_text_append(&o, "\n", 1);
                 sh_text_append_str(&o, "usemtl "); obj_token(&o, sf->material); sh_text_append(&o, "\n", 1);
                 for (uint32_t i = 0; i + 3u <= pm.ni; i += 3u) {
@@ -1538,7 +1530,7 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         export_progress(c, SH_EXPORT_MATERIALS, i, nmat);
         const char *mat = mat_names[i];
         sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat);
-        sh_text_append_str(&mt, "\nKd 0.8 0.8 0.8\nKs 0 0 0\nd 1\nillum 1\n");
+        sh_text_append_str(&mt, "\nKs 0 0 0\nd 1\nillum 1\n");
         unsigned char *rgba = NULL;
         unsigned w = 0, h = 0;
         int own_rgba = 0;
@@ -1549,14 +1541,12 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
             if (has_uv && asset_rgba(SH_ASSET_MATERIAL | flags, mat, &rgba, &w, &h, why, sizeof why) == 1)
                 own_rgba = 1;
         }
-        if (rgba && w && h) {
-            char tex[EXPORT_NAME_MAX], trel[EXPORT_PATH_MAX];
-            _snprintf_s(tex, sizeof tex, _TRUNCATE, "textures/%s.png", mat);
-            if (sh_asset_export_safe_relpath(tex, trel, sizeof trel) && put_png(c, trel, rgba, w, h, 4)) {
-                for (char *q = trel; *q; q++) if (*q == '\\') *q = '/';
-                sh_text_append_str(&mt, "map_Kd "); obj_token(&mt, trel); sh_text_append(&mt, "\n", 1);
-            }
-        }
+        char tex[EXPORT_NAME_MAX], trel[EXPORT_PATH_MAX];
+        _snprintf_s(tex, sizeof tex, _TRUNCATE, "textures/%s.png", mat);
+        if (rgba && w && h && sh_asset_export_safe_relpath(tex, trel, sizeof trel) && put_png(c, trel, rgba, w, h, 4)) {
+            for (char *q = trel; *q; q++) if (*q == '\\') *q = '/';
+            sh_text_append_str(&mt, "Kd 1 1 1\nmap_Kd "); obj_token(&mt, trel); sh_text_append(&mt, "\n", 1);
+        } else sh_text_append_str(&mt, "Kd 0.8 0.8 0.8\n");
         if (own_rgba) free(rgba);
     }
     if (nmat) export_progress(c, SH_EXPORT_MATERIALS, nmat, nmat);
