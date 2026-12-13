@@ -52,7 +52,7 @@ class Canvas extends El {
   constructor() { super('canvas'); this.clientWidth = 600; this.clientHeight = 200; this.width = 0; this.height = 0; this.ops = 0; }
   getContext() {
     const c = this;
-    return {setTransform() {}, clearRect() {}, fillRect() { c.ops++; }, strokeRect() {}, fillText() {}, measureText: s => ({width: s.length * 6}),
+    return {setTransform() {}, clearRect() {}, fillRect() { c.ops++; }, strokeRect() {}, fillText(label, x) { (c.labels ||= []).push([label, x]); }, measureText: s => ({width: s.length * 6}),
       set fillStyle(v) { c.lastFill = v; }, get fillStyle() { return c.lastFill; }, strokeStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textBaseline: ''};
   }
   getBoundingClientRect() { return {left: 0, width: this.clientWidth}; }
@@ -252,7 +252,7 @@ assert.equal(hosts.insp.all(c => c.classList.contains('ab-audio-val'))[0].textCo
 assert.equal(contexts.length, 1, 'one AudioContext for the page');
 contexts[0].currentTime = 0.02;
 runFrames();
-assert.equal(timeEl.textContent, '0.03s / 0.10s');
+assert.equal(timeEl.textContent, '0.02s / 0.07s');
 loopBtn.fire('click');
 assert.equal(loopBtn.getAttribute('aria-pressed'), 'true');
 assert.equal(src.loop, true);
@@ -261,7 +261,7 @@ let key = canvas.fire('keydown', {key: ' '});
 assert(key.prevented);
 assert.equal(src.stopped, true);
 assert.equal(playBtn.getAttribute('aria-pressed'), 'false');
-assert.equal(timeEl.textContent, '0.03s / 0.10s');
+assert.equal(timeEl.textContent, '0.02s / 0.07s');
 /* Space again resumes from there. */
 canvas.fire('keydown', {key: ' '});
 src = sources[sources.length - 1];
@@ -271,8 +271,19 @@ canvas.fire('keydown', {key: ' '});
 /* Click on the canvas to move the playhead; pressing Play starts from that scrubbed position. */
 canvas.fire('pointerdown', {clientX: 300, button: 0});
 canvas.fire('pointerup', {clientX: 300});
-assert.equal(timeEl.textContent, '0.05s / 0.10s');
-assert.equal(canvas.getAttribute('aria-valuenow'), '0.05');
+for (const [rate, elapsed, length, tick] of [[150, '0.03', '0.07', 90.5], [50, '0.10', '0.20', 150.5], [100, '0.05', '0.10', 120.5]]) {
+  canvas.labels = [];
+  canvas.fire('pointermove', {clientX: 300});
+  speedIn.value = String(rate); speedIn.fire('input');
+  assert.equal(timeEl.textContent, elapsed + 's / ' + length + 's');
+  assert.equal(canvas.getAttribute('aria-valuenow'), elapsed);
+  assert.equal(canvas.getAttribute('aria-valuemax'), length);
+  assert(hosts.insp.textContent.includes('Length' + length + 's'));
+  assert(badge.textContent.includes(length + 's'));
+  assert(canvas.labels.some(([label,x]) => label === elapsed + 's' && x > 300), 'hover');
+  assert(canvas.labels.some(([,x]) => x === tick + 3), 'ruler');
+  if (rate !== 100) assert(wb.copyItems()[1].text.includes('audio.play_wav("sound/clip.wav", { pitch = ' + rate / 100));
+}
 assert.equal(focused, canvas);
 const beforeScrubPlay = sources.length;
 playBtn.fire('click');

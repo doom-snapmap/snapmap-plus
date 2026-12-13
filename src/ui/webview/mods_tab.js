@@ -484,6 +484,8 @@ var modsTab = (function () {
             /* Uninstall moves the folder to the Recycle Bin; savedMaps is -1 when the saves could not be read. */
             install: ins ? {folder: str(ins.folder), disposition: 'recycle',
                             savedMaps: ins.savedMaps === undefined || ins.savedMaps === null ? -1 : num(ins.savedMaps),
+                            savedMapNames: normNames(ins.savedMapNames), rawmaps: normNames(ins.rawmaps),
+                            prefabs: normNames(ins.prefabs), incomplete: bool(ins.incomplete),
                             undoCleared: bool(ins.undoCleared),
                             /* another folder of the mod that stays installed: maps open with it */
                             keptBuild: str(ins.keptBuild)} : null,
@@ -611,7 +613,16 @@ var modsTab = (function () {
       out.push({text: 'Moves its folder, ' + pv.install.folder + ', to the Windows Recycle Bin.'});
       if (pv.install.keptBuild)
         out.push({text: 'Another folder of this mod, ' + pv.install.keptBuild + ', stays installed; maps that use the mod open with it.'});
-      else if (pv.install.savedMaps > 0) out.push({text: savedMapsText(pv.install.savedMaps)});
+      else {
+        var ins = pv.install;
+        if (ins.savedMaps > 0 || ins.savedMapNames.length)
+          out.push({text: savedMapsText(Math.max(ins.savedMaps, ins.savedMapNames.length)), list: ins.savedMapNames});
+        if (ins.rawmaps.length) out.push({text: plural(ins.rawmaps.length, 'rawmap') + ' ' +
+          (ins.rawmaps.length === 1 ? 'uses' : 'use') + ' this mod.', list: ins.rawmaps});
+        if (ins.prefabs.length) out.push({text: plural(ins.prefabs.length, 'prefab') + ' ' +
+          (ins.prefabs.length === 1 ? 'uses' : 'use') + ' this mod.', list: ins.prefabs});
+        if (ins.incomplete) out.push({text: 'Some maps or prefabs could not be checked.'});
+      }
     }
     return out;
   }

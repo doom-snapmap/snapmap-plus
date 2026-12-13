@@ -251,6 +251,12 @@ static const char STOCK_PREFAB[] =
 
 /* A mod given its salt already (a builder block holding the salt only), its
  * files under mods/<salt>/, installed at the store's root. */
+static void visit_door(void *ctx, const char *relative, const sh_modmanifest_list *rows)
+{
+    if (!strcmp(relative, "Kit\\Door.json") && rows->count == 1 && rows->rows[0].pinned)
+        (*(int *)ctx)++;
+}
+
 static int install_mod(const char *src, const char *salt, const char *name, const char *decl_rel, const char *decl,
                        sh_modmanifest_row *row)
 {
@@ -2077,6 +2083,8 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         sh_saved_maps_set_root(empty);
         sh_cache_set_map_folders(empty, empty);
         CHECK(HO2(name, msg, sh_prefab_mods_import(zipA, nested, HO_P(0), HO_P(1))) == 1);
+        int found = 0;
+        CHECK(sh_cache_each_prefab(visit_door, &found) && found == 1);
         CHECK(sh_cache_sweep(0, NULL, 0, &sweep) && !sweep.unreadable && sweep.units_kept == 1);
         CHECK(sh_cache_sweep(1, NULL, 0, &sweep) && !sweep.units_removed && sh_cache_unit_state(unit, NULL, NULL, NULL) == 1);
         mt_write(gc_lib, "Broken.json", "{\"snapmap-plus\":{\"mods\":[{}]}}");

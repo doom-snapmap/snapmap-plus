@@ -264,7 +264,7 @@ int sh_saved_map_fallback(char *out, size_t cap)
     return out[0] != 0;
 }
 
-int sh_saved_maps_each(sh_saved_map_fn fn, void *context, size_t *unreadable)
+static int sm_each(sh_saved_map_fn fn, sh_saved_details_fn detail, void *context, size_t *unreadable)
 {
     char *root, *pattern;
     WIN32_FIND_DATAW fd;
@@ -321,7 +321,8 @@ int sh_saved_maps_each(sh_saved_map_fn fn, void *context, size_t *unreadable)
             details_path = sh_textf("%s\\%s\\%s\\game.details", root, profile, slot);
             details = details_path ? (char *)sm_read(details_path, &dl, NULL) : NULL;
             free(details_path);
-            item = sm_item_id(details);
+            if (detail) detail(context, strlen(slot) > 8 ? slot + 8 : "", details, text, len);
+            item = fn ? sm_item_id(details) : NULL;
             if (fn) fn(context, strlen(slot) > 8 ? slot + 8 : "", item ? item : "", text, len);
             free(item);
             free(details);
@@ -338,6 +339,16 @@ int sh_saved_maps_each(sh_saved_map_fn fn, void *context, size_t *unreadable)
     FindClose(h);
     free(root);
     return count;
+}
+
+int sh_saved_maps_each(sh_saved_map_fn fn, void *context, size_t *unreadable)
+{
+    return sm_each(fn, NULL, context, unreadable);
+}
+
+int sh_saved_maps_with_details(sh_saved_details_fn fn, void *context, size_t *unreadable)
+{
+    return sm_each(NULL, fn, context, unreadable);
 }
 
 char *sh_saved_map_details(const char *local_id)

@@ -45,6 +45,28 @@ static void log_clear(void) { g_logat = 0; g_logbuf[0] = 0; }
 
 /* Link stubs for the map-content cache (modcache.c is not in this test's sources). */
 #include "modcache.h"
+static char *g_raw_fixture;
+size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx)
+{
+    if (g_raw_fixture) {
+        visit(ctx, "rawmaps\\Zoo.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Arena.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Zoo.json", g_raw_fixture, strlen(g_raw_fixture));
+        visit(ctx, "rawmaps\\Other.json", "{}", 2);
+    }
+    return 0;
+}
+int sh_cache_each_prefab(sh_cache_prefab_fn visit, void *ctx)
+{
+    sh_modmanifest_list rows = {0};
+    if (g_raw_fixture) {
+        sh_modmanifest_read(g_raw_fixture, strlen(g_raw_fixture), &rows, NULL);
+        visit(ctx, "Kit\\Door.json", &rows);
+        sh_modmanifest_list_free(&rows);
+    }
+    return 1;
+}
+
 static sh_cache_sweep_stats g_sweep_stats;
 static int g_sweeps_sync, g_last_drop_played;
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
@@ -1648,7 +1670,30 @@ int main(int argc, char **argv)
         CHECK(sh_modmanifest_list_add(&rows, &row));
         text = sh_modmanifest_write(MAP, sizeof MAP - 1, &rows, &tl, err, sizeof err);
         CHECK(text != NULL);
-        if (text) { put_saved_decl(path, text, tl); HeapFree(GetProcessHeap(), 0, text); }
+        if (text) {
+            char slot[MAX_PATH * 2];
+            put_saved_decl(path, text, tl);
+            g_raw_fixture = _strdup(text);
+            _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSCROSSING", saves);
+            mt_write(slot, "game.details", "metadata={\"name\":\" ^1Crossing^7 \"}\n");
+            put_saved_decl(slot, text, tl);
+            _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSZZZ", saves);
+            mt_write(slot, "game.details", "metadata={}\n");
+            put_saved_decl(slot, text, tl);
+            {
+                const char *start = strchr(text, '{');
+                char *named = malloc(tl + 64);
+                CHECK(start && named);
+                if (start && named) {
+                    sprintf_s(named, tl + 64, "{\"name\":\"Depot\",%s", start + 1);
+                    _snprintf_s(slot, sizeof slot, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPSDEPOT", saves);
+                    mt_write(slot, "game.details", "metadata={}\n");
+                    put_saved_decl(slot, named, strlen(named));
+                }
+                free(named);
+            }
+            HeapFree(GetProcessHeap(), 0, text);
+        }
         sh_modmanifest_list_free(&rows);
     }
     open_test_map();
@@ -1779,7 +1824,19 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"entityCount\":2,") && has(doc, "\"tagRemoved\":true,\"vanillaAfter\":true"));
     free(doc);
     doc = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp");
-    CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":1,\"undoCleared\":true}"));
+    CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":4,"));
+    CHECK(has(doc, "\"savedMapNames\":[\"Crossing\",\"Depot\",\"Imp Arena\",\"ZZZ\"]"));
+    CHECK(has(doc, "\"rawmaps\":[\"rawmaps\\\\Arena.json\",\"rawmaps\\\\Zoo.json\"]"));
+    CHECK(has(doc, "\"prefabs\":[\"Kit\\\\Door.json\"],\"undoCleared\":true"));
+    {
+        const char *args[] = {"uninstall", "alex.r2-imp"};
+        g_doctor[0] = 0;
+        CHECK(sh_modui_command(2, args, doctor_line, NULL) == 1);
+        CHECK(has(g_doctor, "saved map: Imp Arena") && has(g_doctor, "rawmap: rawmaps\\Zoo.json") &&
+              has(g_doctor, "prefab: Kit\\Door.json"));
+    }
+    free(g_raw_fixture);
+    g_raw_fixture = NULL;
     CHECK(has(doc, "\"editorRows\":[") && doc_prose_ok(doc));
     free(doc);
     g_undo_available = 0;

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include "modmanifest.h"
 #include "prefab_block.h"
+#include "modcache.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -159,7 +160,7 @@ void  sh_prefab_mods_bind(const sh_prefab_mods_ops *ops);
 
 /* Where the console finds prefabs (tests; NULL restores %LOCALAPPDATA%\snapmap-plus\prefabs\). */
 void  sh_prefab_mods_set_root(const char *dir);
-int   sh_prefab_mods_kept(sh_modmanifest_list *rows);
+int   sh_prefab_mods_kept(sh_cache_prefab_fn visit, void *ctx);
 
 /* `sh_prefab`: argv[0] is the verb (NULL or "help" prints the verbs):
  *   mods "<name>"                 the prefab's mods and whether their content is available in

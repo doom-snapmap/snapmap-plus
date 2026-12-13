@@ -36,8 +36,13 @@
   function rateWord(hz) { return !hz ? '' : hz % 1000 === 0 ? (hz / 1000) + ' kHz' : (hz / 1000).toFixed(1) + ' kHz'; }
   function channelWord(n) { return n === 1 ? 'Mono' : n === 2 ? 'Stereo' : n + ' channels'; }
   function now() { var p = win().performance; return p && p.now ? p.now() : Date.now(); }
-  function luaCall(event) {
-    return 'audio.post_event("' + String(event).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '")';
+  function luaCall(event, speed) {
+    // Event IDs are not PCM voice IDs. Keep the stock event playable
+    // and give the matching rate only as an alternative for a mod WAV.
+    var hint = speed && speed !== 1
+      ? '\n-- To play a WAV from your mod at this speed, use\n-- audio.play_wav("sound/clip.wav", { pitch = ' + speed + ' })'
+      : '';
+    return 'audio.post_event("' + String(event).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '")' + hint;
   }
   function frame(fn) {
     var w = win();
@@ -343,7 +348,7 @@
     if (!e) return '';
     var d = e.data, banks = a.info && a.info.banks && a.info.banks.length ? a.info.banks.join(', ') : d.container;
     if (banks) parts.push(banks);
-    parts.push(rateWord(d.sampleRate), channelWord(d.channels), secs(d.duration));
+    parts.push(rateWord(d.sampleRate), channelWord(d.channels), secs(d.duration / a.speed));
     var total = a.info ? a.info.variantTotal || variants(a).length : 1;
     if (total > 1) parts.push('Variant ' + (a.current + 1) + ' of ' + total);
     return parts.join('  |  ');
@@ -374,6 +379,12 @@
     }
     if (ui.note) ui.note.textContent = a.note || '';
   }
+  function lengthText(a) {
+    var cat = a.info && a.info.catalog;
+    if (!decoded(a) && cat && cat.durationMax > 0 && cat.durationMin !== cat.durationMax)
+      return secs(cat.durationMin / a.speed) + ' to ' + secs(cat.durationMax / a.speed);
+    return duration(a) > 0 ? secs(duration(a) / a.speed) : '';
+  }
   function sync(ctx) {
     var a = st(ctx), ui = a.ui, d = duration(a), p = position(ctx), web = a.mode === 'web';
     var canPlay = variants(a).length > 0;
@@ -393,14 +404,17 @@
     setPlay(ui.play, false);
     if (ui.loop) { ui.loop.setAttribute('aria-pressed', a.loop ? 'true' : 'false'); ui.loop.disabled = !canPlay; }
     syncNative(ctx);
+    // Keep all seeking and playback positions in source seconds. Only
+    // the readouts and tick spacing use time at the selected speed.
+    var elapsed = p / a.speed, length = d / a.speed;
     if (ui.time) {
-      ui.time.textContent = secs(p) + ' / ' + secs(d);
+      ui.time.textContent = secs(elapsed) + ' / ' + secs(length);
       ui.time.disabled = !(d > 0);
     }
     if (ui.canvas) {
-      ui.canvas.setAttribute('aria-valuemax', d.toFixed(2));
-      ui.canvas.setAttribute('aria-valuenow', p.toFixed(2));
-      ui.canvas.setAttribute('aria-valuetext', secs(p) + ' of ' + secs(d));
+      ui.canvas.setAttribute('aria-valuemax', length.toFixed(2));
+      ui.canvas.setAttribute('aria-valuenow', elapsed.toFixed(2));
+      ui.canvas.setAttribute('aria-valuetext', secs(elapsed) + ' of ' + secs(length));
     }
     draw(ctx, p);
   }
@@ -426,15 +440,16 @@
     g.font = '10.5px ' + (k.font || 'sans-serif');
     g.textBaseline = 'middle';
     /* Ruler: a tick every "nice" step that leaves room for its label. */
-    if (d > 0) {
+    var length = d / a.speed;
+    if (length > 0) {
       var steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300], step = steps[steps.length - 1];
-      for (var s = 0; s < steps.length; s++) if (steps[s] / d * w >= 64) { step = steps[s]; break; }
+      for (var s = 0; s < steps.length; s++) if (steps[s] / length * w >= 64) { step = steps[s]; break; }
       g.fillStyle = k.border; g.fillRect(0, bottom, w, 1);
-      for (var t = 0; t <= d + 1e-9; t += step) {
-        var x = Math.round(t / d * w) + 0.5;
+      for (var t = 0; t <= length + 1e-9; t += step) {
+        var x = Math.round(t / length * w) + 0.5;
         g.fillStyle = k.border; g.fillRect(x, bottom, 1, 5);
         g.fillStyle = k.muted;
-        if (x < w - 30) g.fillText(t.toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0) + 's', x + 3, bottom + RULER / 2 + 2);
+        if (x < w - 30) g.fillText(t.toFixed(step < 0.1 || step === 0.25 ? 2 : step < 1 ? 1 : 0) + 's', x + 3, bottom + RULER / 2 + 2);
       }
     }
     g.fillStyle = k.border; g.fillRect(0, Math.round(mid), w, 1);
@@ -453,7 +468,7 @@
     g.globalAlpha = 1;
     if (d > 0 && (a.mode || p > 0)) { g.fillStyle = k.accent; g.fillRect(Math.round(playX) - 1, top - 6, 2, bottom - top + 6); }
     if (a.hover !== null && d > 0) {
-      var hx = clamp(a.hover, 0, w), label = secs(hx / w * d), tw = g.measureText ? g.measureText(label).width : 40;
+      var hx = clamp(a.hover, 0, w), label = secs(hx / w * length), tw = g.measureText ? g.measureText(label).width : 40;
       g.globalAlpha = 0.6; g.fillStyle = k.text; g.fillRect(Math.round(hx), top - 6, 1, bottom - top + 6); g.globalAlpha = 1;
       var lx = clamp(hx + 6, 2, w - tw - 10);
       g.fillStyle = k.panel; g.fillRect(lx, bottom - 20, tw + 8, 16);
@@ -698,7 +713,9 @@
   function row(dl, term, value, mono) {
     if (value === undefined || value === null || value === '') return;
     dl.appendChild(node('dt', '', term));
-    dl.appendChild(node('dd', mono ? 'ab-audio-mono' : '', value));
+    var valueNode = node('dd', mono ? 'ab-audio-mono' : '', value);
+    dl.appendChild(valueNode);
+    return valueNode;
   }
   function db(v) { return v === null || v === undefined ? '' : (v > 0 ? '+' : '') + v + ' dB'; }
   function loopWord(info) {
@@ -711,18 +728,21 @@
     var a = st(ctx), info = a.info, ui = a.ui;
     var sandbox = node('section', 'ab-card ab-audio-sandbox');
     sandbox.appendChild(node('h3', '', 'Audition sandbox'));
-    sandbox.appendChild(node('p', 'ab-description', 'These change only how the preview sounds here. Your map and the game\'s sound stay as they are.'));
+    sandbox.appendChild(node('p', 'ab-description', 'Volume and pitch affect the preview only. Place and Apply use the original sound.'));
     sandbox.appendChild(field('Preview volume ', Math.round(a.volume * 100), '', 0, 150, 5, function (v) {
       a.volume = v;
       savePref(ctx, 'audio.volume', v);
       if (a.gain) a.gain.gain.value = v;
       if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
-    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), 'Changes pitch and speed together, like a tape.', 50, 150, 5, function (v) {
+    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), 'At a different speed, Copy Lua snippet adds a mod WAV example.', 50, 150, 5, function (v) {
       rebase(ctx);
       a.speed = v;
       savePref(ctx, 'audio.speed', v);
       if (a.src) a.src.playbackRate.value = v;
+      if (ui.length) ui.length.textContent = lengthText(a);
+      if (ui.badge) ui.badge.textContent = badgeText(a);
+      sync(ctx);
       if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
     var ingame = node('div', 'ab-audio-ingame');
@@ -769,8 +789,8 @@
       row(dl, 'Priority', String(cat.priority));
       if (cat.limit) row(dl, 'Limit', 'At most ' + cat.limit + ' at once');
       row(dl, 'Bus', cat.bus, true);
-      if (cat.durationMax > 0) row(dl, 'Length', cat.durationMin === cat.durationMax ? secs(cat.durationMax) : secs(cat.durationMin) + ' to ' + secs(cat.durationMax));
     }
+    ui.length = row(dl, 'Length', lengthText(a));
     if (v) {
       var media = [v.codec, v.stream === 'bank' ? 'in the bank' : v.stream, v.container].filter(Boolean).join(', ');
       if (e && (e.data.decoded || (e.data.sampleRate && e.data.channels)))
@@ -802,7 +822,7 @@
   function copyItems(ctx) {
     var a = st(ctx), info = a.info, event = info && info.found ? info.event : '';
     var out = [{label: 'Copy path', text: ctx.path, title: 'Copy ' + ctx.path, icon: 'copy'}];
-    out.push({label: 'Copy Lua snippet', text: event ? luaCall(event) : '',
+    out.push({label: 'Copy Lua snippet', text: event ? luaCall(event, a.speed) : '',
       title: event ? 'Copy ' + luaCall(event) + ' for a script' : 'This sound names no event in the game\'s sound banks',
       icon: 'braces', disabled: !event});
     if (info && info.found && info.eventId)

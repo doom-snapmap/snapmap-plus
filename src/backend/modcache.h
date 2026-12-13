@@ -29,7 +29,12 @@ enum {
 };
 
 /* Read the pinned rows still used by library prefabs. The importer and collector agree on a complete library view. */
-typedef int (*sh_cache_library_fn)(struct sh_modmanifest_list *rows);
+typedef void (*sh_cache_prefab_fn)(void *ctx, const char *relative, const struct sh_modmanifest_list *rows);
+typedef int (*sh_cache_library_fn)(sh_cache_prefab_fn visit, void *ctx);
+/* Profile-relative JSON paths and borrowed data, valid only during the call. */
+typedef void (*sh_cache_rawmap_fn)(void *ctx, const char *relative, const char *json, size_t len);
+size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx); /* number of unreadable files */
+int sh_cache_each_prefab(sh_cache_prefab_fn visit, void *ctx);  /* false on an incomplete scan */
 void sh_cache_set_library(sh_cache_library_fn fn);
 void sh_cache_library_import_begin(void);
 void sh_cache_library_import_end(void);

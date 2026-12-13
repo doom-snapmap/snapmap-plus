@@ -1477,15 +1477,12 @@ static HANDLE mu_find_first(const char *pattern, WIN32_FIND_DATAW *fd)
 
 /* ---- the saved map's details */
 
-/* The local save's game.details (saved_maps.h): its metadata's name and its modified time. 1 when found. */
-static int mu_saved_details(const char *local_id, char **name, long long *saved)
+static void mu_parse_details(const char *text, char **name, long long *saved)
 {
-    char *text;
     const char *c;
     size_t i;
     *name = NULL;
     *saved = 0;
-    if ((text = sh_saved_map_details(local_id)) == NULL) return 0;
     /* Lines: checksum=, itemId=, metadata=<JSON>, modified=<epoch ms>. */
     for (c = text; c && *c;) {
         const char *end = strchr(c, '\n');
@@ -1501,8 +1498,13 @@ static int mu_saved_details(const char *local_id, char **name, long long *saved)
         c = end ? end + 1 : NULL;
     }
     for (i = 0; *name && (*name)[i]; i++) if ((unsigned char)(*name)[i] < 0x20) (*name)[i] = ' ';
+}
+
+static void mu_saved_details(const char *local_id, char **name, long long *saved)
+{
+    char *text = sh_saved_map_details(local_id);
+    mu_parse_details(text, name, saved);
     free(text);
-    return 1;
 }
 
 /* A name as DOOM draws it, in place: its colour escapes are gone (a '^' and the character after it, '0' to 'p':
@@ -3551,32 +3553,94 @@ static void mu_tick_editor(void)
 
 /* ---- saved maps that use a mod (the Uninstall confirmation) */
 
-typedef struct mu_salt_use { const char *salt; int count; } mu_salt_use;
+typedef struct mu_salt_use {
+    const char *salt;
+    mu_names saves, rawmaps, prefabs;
+    int count, incomplete;
+} mu_salt_use;
 
-static void mu_salt_use_one(void *ctx, const char *local_id, const char *item_id, const char *text, size_t len)
+static int mu_uses(const sh_modmanifest_list *rows, const char *salt)
 {
-    mu_salt_use *u = (mu_salt_use *)ctx;
-    sh_modmanifest_list rows;
-    size_t i;
-    int uses = 0;
-    (void)local_id;
-    (void)item_id;
-    memset(&rows, 0, sizeof rows);
-    if (sh_modmanifest_read(text, len, &rows, NULL))
-        for (i = 0; i < rows.count && !uses; i++) uses = !_stricmp(rows.rows[i].salt, u->salt);
-    sh_modmanifest_list_free(&rows);
-    u->count += uses;
+    for (size_t i = 0; i < rows->count; i++)
+        if (!_stricmp(rows->rows[i].salt, salt)) return 1;
+    return 0;
 }
 
-/* How many local saves carry a manifest row of `salt`; -1 when the saves
- * folder cannot be read. */
-static int mu_saved_maps_using(const char *salt)
+static int mu_map_uses(mu_salt_use *u, const char *text, size_t len)
 {
-    mu_salt_use u;
-    if (!salt || !salt[0]) return -1;
-    u.salt = salt;
-    u.count = 0;
-    return sh_saved_maps_each(mu_salt_use_one, &u, NULL) < 0 ? -1 : u.count;
+    sh_modmanifest_list rows = {0};
+    sh_modmanifest_read(text, len, &rows, NULL);
+    int uses = mu_uses(&rows, u->salt);
+    sh_modmanifest_list_free(&rows);
+    return uses;
+}
+
+static void mu_saved_use(void *ctx, const char *id, const char *details, const char *text, size_t len)
+{
+    mu_salt_use *u = (mu_salt_use *)ctx;
+    char *title;
+    long long saved;
+    if (!mu_map_uses(u, text, len)) return;
+    u->count++;
+    mu_parse_details(details, &title, &saved);
+    if (title) mu_drawn_text(title);
+    if (!title || !*title) {
+        const char *body;
+        size_t n;
+        if (sh_carrier_object_string(text, text + len, "name", &body, &n) == 1) {
+            char *raw = sh_textn(body, n);
+            free(title);
+            title = raw ? sh_mm_decode(raw) : NULL;
+            free(raw);
+            if (title) mu_drawn_text(title);
+        }
+    }
+    mu_names_add(&u->saves, title && *title ? title : id);
+    free(title);
+}
+
+static void mu_raw_use(void *ctx, const char *path, const char *text, size_t len)
+{
+    mu_salt_use *u = (mu_salt_use *)ctx;
+    if (mu_map_uses(u, text, len)) mu_names_add(&u->rawmaps, path);
+}
+
+static void mu_prefab_use(void *ctx, const char *path, const sh_modmanifest_list *rows)
+{
+    mu_salt_use *u = (mu_salt_use *)ctx;
+    if (mu_uses(rows, u->salt)) mu_names_add(&u->prefabs, path);
+}
+
+static int mu_saved_maps_using(mu_salt_use *u, const char *salt)
+{
+    size_t bad = 0;
+    u->salt = salt;
+    if (sh_saved_maps_with_details(mu_saved_use, u, &bad) < 0) u->count = -1;
+    u->incomplete = u->count < 0 || bad != 0;
+    if (sh_cache_each_rawmap(mu_raw_use, u)) u->incomplete = 1;
+    if (!sh_cache_each_prefab(mu_prefab_use, u)) u->incomplete = 1;
+    return u->count;
+}
+
+static int mu_use_cmp(const void *a, const void *b)
+{
+    return _stricmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Sort after the last insertion. The name set's hash slots are no longer needed. */
+static void mu_put_uses(mu_buf *b, const mu_out *o, const char *key, const char *label, mu_names *names)
+{
+    if (names->oom) b->oom = 1;
+    if (names->count > 1) qsort(names->items, names->count, sizeof *names->items, mu_use_cmp);
+    mu_key(b, key, 0);
+    mu_putn(b, "[", 1);
+    for (size_t i = 0; i < names->count; i++) {
+        if (i) mu_putn(b, ",", 1);
+        mu_str(b, names->items[i]);
+        if (o) mu_line(o, "uninstall: %s: %s", label, names->items[i]);
+    }
+    mu_putn(b, "]", 1);
+    mu_names_free(names);
 }
 
 /* The map entry `key` names: the installed folder's build, else a row of
@@ -3945,12 +4009,13 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
         const sh_ms_entry *stay = NULL;
         size_t stay_at = 0;
         int saved;
+        mu_salt_use uses = {0};
         for (t = 0; uninstall && s && s->loaded && t < m.list.count && !stay; t++)
             if (!targets[t] && m.list.items[t].loaded && !_stricmp(m.list.items[t].salt, s->salt)) {
                 stay = &m.list.items[t];
                 stay_at = t;
             }
-        saved = uninstall && s && s->loaded && !stay ? mu_saved_maps_using(s->salt) : stay ? 0 : -1;
+        saved = uninstall && s && s->loaded && !stay ? mu_saved_maps_using(&uses, s->salt) : stay ? 0 : -1;
         mu_result_head(&b, action, 1, "");
         mu_puts(&b, ",\"preview\":{");
         mu_kstr(&b, "action", uninstall ? "uninstall" : "mapRemoveMod", 1);
@@ -3967,6 +4032,13 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
             mu_kstr(&b, "folder", s->name, 1);
             mu_kstr(&b, "disposition", "recycle", 0);
             mu_kint(&b, "savedMaps", saved, 0);
+            mu_put_uses(&b, o, "savedMapNames", "saved map", &uses.saves);
+            mu_put_uses(&b, o, "rawmaps", "rawmap", &uses.rawmaps);
+            mu_put_uses(&b, o, "prefabs", "prefab", &uses.prefabs);
+            if (uses.incomplete) {
+                mu_kbool(&b, "incomplete", 1, 0);
+                if (o) mu_line(o, "uninstall: some maps or prefabs could not be checked");
+            }
             mu_kbool(&b, "undoCleared", mp.entities >= 0, 0);
             if (stay) mu_kstr(&b, "keptBuild", stay->name, 0);
             mu_putn(&b, "}", 1);

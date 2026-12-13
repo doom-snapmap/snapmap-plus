@@ -1704,10 +1704,9 @@ static char *pm_root(void)
     return with;
 }
 
-/* "<name>" or "<folder>/<name>" (UTF-8): the root first, then each folder.
- * 1 with *path, *name (each malloc'd). */
-/* A prefab is kept by its file, including one in a library subfolder. Never follow a junction during collection. */
-static int pm_kept_folder(const wchar_t *dir, sh_modmanifest_list *kept)
+/* Read each library file once. Keep visiting healthy siblings after a bad
+ * file, but always flag a partial scan so collection cannot discard data. */
+static int pm_kept_folder(const wchar_t *dir, size_t prefix, sh_cache_prefab_fn visit, void *ctx)
 {
     WIN32_FIND_DATAW fd;
     wchar_t *pattern = sh_wtextf(L"%s\\*", dir);
@@ -1720,13 +1719,13 @@ static int pm_kept_folder(const wchar_t *dir, sh_modmanifest_list *kept)
         const wchar_t *ext = wcsrchr(fd.cFileName, L'.');
         wchar_t *path;
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { ok = 0; break; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { ok = 0; continue; }
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (!ext || _wcsicmp(ext, L".json"))) continue;
         size_t n = wcslen(fd.cFileName);
         if (n >= 10 && !_wcsicmp(fd.cFileName + n - 10, L".meta.json")) continue;
         path = sh_wtextf(L"%s\\%s", dir, fd.cFileName);
-        if (!path) { ok = 0; break; }
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ok = pm_kept_folder(path, kept);
+        if (!path) { ok = 0; continue; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ok &= pm_kept_folder(path, prefix, visit, ctx);
         else {
             char *p = sh_mb_utf8(path);
             size_t len = 0;
@@ -1737,29 +1736,32 @@ static int pm_kept_folder(const wchar_t *dir, sh_modmanifest_list *kept)
             if (found == 1) {
                 sh_modmanifest_list rows = {0};
                 int count = pm_view_rows(text + span.value_at, span.value_len, &rows, 1);
-                ok = count >= 0 || count == SH_PREFAB_ROWS_EARLIER;
-                for (size_t i = 0; ok && i < rows.count; i++)
-                    if (rows.rows[i].pinned && !pm_find(kept, rows.rows[i].salt, rows.rows[i].build))
-                        ok = sh_modmanifest_list_add(kept, &rows.rows[i]);
+                if (count < 0 && count != SH_PREFAB_ROWS_EARLIER) ok = 0;
+                if (count > 0) {
+                    char *relative = sh_mb_utf8(path + prefix);
+                    if (relative) visit(ctx, relative, &rows);
+                    else ok = 0;
+                    free(relative);
+                }
                 sh_modmanifest_list_free(&rows);
             }
             free(text);
             free(p);
         }
         free(path);
-    } while (ok && FindNextFileW(h, &fd));
+    } while (FindNextFileW(h, &fd));
     if (ok) ok = GetLastError() == ERROR_NO_MORE_FILES;
     FindClose(h);
     return ok;
 }
 
-int sh_prefab_mods_kept(sh_modmanifest_list *rows)
+int sh_prefab_mods_kept(sh_cache_prefab_fn visit, void *ctx)
 {
     char *root = pm_root();
     size_t n = root ? strlen(root) : 0;
     while (n && (root[n - 1] == '\\' || root[n - 1] == '/')) root[--n] = 0;
     wchar_t *w = n ? sh_mb_wpath(root) : NULL;
-    int ok = w && pm_kept_folder(w, rows);
+    int ok = w && visit && pm_kept_folder(w, wcslen(w) + 1, visit, ctx);
     free(w);
     free(root);
     return ok;

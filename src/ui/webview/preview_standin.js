@@ -661,6 +661,9 @@ function previewHandle(o) {
       campaignNames:previewCampaign[o.assetKind] || ''});
   }
   /* Asset Workbench reads: sample declaration text for every name, and a few hex bytes. */
+  else if (o.cmd === 'modelPlacementInfo') {
+    onMessage({kind:'modelPlacementInfoResult', name:o.name, ok:true, data:{hasBounds:false}});
+  }
   else if (o.cmd === 'assetRequest') {
     var arReply = {kind:'assetResult', id:o.id, op:o.op, ok:true};
     var arRecord = {name:o.name, type:'decl', source:(o.assetKind & 0x200) ? 'campaign' : 'snapmap', patched:false};

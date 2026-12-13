@@ -567,6 +567,7 @@ assert(/\.menu-popup\.ab-export-menu \{[^}]*position: fixed/.test(block), 'the m
 {
   sandbox.abSelect(tab, 'models/crate.lwo', 'model');
   drain();
+  sandbox.onModelPlacementInfo({name:'models/crate.lwo', ok:true, data:{hasBounds:true, bounds:[-4,-4,0,4,4,8]}});
   const mb = trigger('data-ab-map-menu', {left: 260, top: 500, right: 286, bottom: 528});
   footClick(mb);
   assert.equal(menu().hidden, false, 'map caret opens the split menu');

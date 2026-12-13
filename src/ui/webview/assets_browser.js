@@ -54,6 +54,11 @@
     var m = /^[ \t]*/.exec(s.slice(ls, at));
     return m ? m[0] : '\t';
   }
+  // Insert before the brace itself if its line already contains a sibling.
+  function dpInsertAt(s, open, close) {
+    var line = s.lastIndexOf('\n', close) + 1;
+    return line <= open || /\S/.test(s.slice(line, close)) ? close : line;
+  }
   /* The indent one level inside a block: copy a sibling's, else add to the block's own. */
   function dpInnerIndent(s, open, close) {
     var inner = null;
@@ -74,7 +79,7 @@
       return s.slice(0, h.at) + key + ' = ' + literal + ';' + s.slice(end + 1);
     }
     var ind = dpInnerIndent(s, open, close);
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     return s.slice(0, lineStart) + ind + key + ' = ' + literal + ';\n' + s.slice(lineStart);
   }
   /* Find `key = { }` among direct children, creating an empty one if absent. Returns the new text
@@ -83,7 +88,7 @@
     var b = dpFindBlock(s, open, close, key);
     if (b) return {text: s, open: b.open, close: b.close};
     var ind = dpInnerIndent(s, open, close);
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     var ins = ind + key + ' = {\n' + ind + '}\n';
     var text = s.slice(0, lineStart) + ins + s.slice(lineStart);
     var o = text.indexOf('{', lineStart + ind.length + key.length);
@@ -121,7 +126,7 @@
     var next = Math.max(num, items.length);
     var ind  = dpInnerIndent(s, open, close);
     var deep = ind + (ind.indexOf('\t') >= 0 ? '\t' : '    ');
-    var lineStart = s.lastIndexOf('\n', close) + 1;
+    var lineStart = dpInsertAt(s, open, close);
     var block = ind + 'item[' + next + '] = {\n'
               + deep + 'parm = "' + parm + '";\n'
               + deep + 'value = "' + value + '";\n'
@@ -201,11 +206,34 @@
    * inherits entitybase, which cannot display it. */
   var VM_BLOCK_MATERIAL = 'material/snapmap/dynamic_block_textured';
 
+  // All stock hotSpot atlases share this directory. Some unrelated icons
+  // and effects also have "hotspot" in their filenames.
+  var HOTSPOT_MODEL = 'industrial/metal_panels_darkgrey.hotspot';
+  var BLOCK_MODEL = 'models/mapobjects/snapmaps/box_trigger.lwo';
+  function abHotspot(name, extra) {
+    return /(^|[\\/])hotspots[\\/]/i.test(name) || !!(extra && extra.hotspot);
+  }
+
   function dpApply(decl, type, carrier, name, rect, extra) {
     var e = dpEditBlock(decl || '');
     var s = e.text, open = e.open, close = e.close;
 
     if (carrier === 'stamp') return dpSetScalar(s, open, close, 'material', neStr(name));
+
+    if (extra && extra.blocking && (carrier === 'cm' || carrier === 'vm')) {
+      if (carrier === 'cm' && abHotspot(name, extra))
+        return dpSetInBlock(s, 'renderModelInfo', [['model', neStr(HOTSPOT_MODEL)], ['customMaterial', neStr(name)]]);
+      var block = dpFindBlock(s, open, close, 'renderModelInfo');
+      var model = block && dpFindChild(s, block.open, block.close, 'model');
+      if (model && /^"[^"]+\.hotspot"/i.test(s.slice(model.after, block.close))) {
+        // The old atlas cannot host virtualmapping. Restore the stock box
+        // and its texture carrier together without changing scale or collision.
+        var reset = [['model', neStr(BLOCK_MODEL)]];
+        if (carrier === 'vm') reset.push(['customMaterial', neStr(VM_BLOCK_MATERIAL)]);
+        s = dpSetInBlock(s, 'renderModelInfo', reset);
+        close = dpMatchBrace(s, open);
+      }
+    }
 
     /* customMaterial and model both live in renderModelInfo, which is created when missing --
      * absence does NOT mean the entity cannot render (a trigger legitimately can), and the engine
@@ -843,9 +871,8 @@
     if (!d || !d.name) return;
     var key = String(d.name).toLowerCase();
     delete abPendingPlacement[key];
-    if (!d.ok || !d.data) return;
-    var info = d.data;
-    abModelInfoCache[key] = {
+    var info = d.ok && d.data;
+    if (info) abModelInfoCache[key] = {
       hasClip: !!info.hasClip,
       clipModel: info.clipModel || '',
       sameNameClip: !!info.sameNameClip,
@@ -1098,7 +1125,9 @@
       var xp = abXplatOf(path);
       /* A by-name carrier needs a decl accessible to SnapMap; atlas rows alone are insufficient. */
       var noDecl = !abHasDecl(path);
-      var byName = !noDecl && (!xp || xp.d);
+      // A cross-platform rectangle can predate its stock atlas declaration.
+      // The mounted catalog takes precedence over that historical flag.
+      var byName = !noDecl && (!xp || xp.d || abHotspot(path));
       return [
         {id:'cm', label:'Custom Material', ok:byName,
          why: byName ? 'Use the material by name on the selected surface.'
@@ -2032,6 +2061,8 @@
       if (e.target && e.target.getAttribute) {
         var w = e.target.getAttribute('data-ab');
         /* The ramp select carries numbers plus the two string modes, so only digits are coerced. */
+        if (w === 'centerModel') { m.originalOrigin = !e.target.checked; return; }
+        if (w === 'hotspot') { m.hotspot = e.target.checked; return; }
         if (w === 'newvariant') { m.variant = e.target.value; return; }
         if (w === 'ramp')  { var rv = e.target.value; m.ramp = /^\d+$/.test(rv) ? +rv : rv; abStageMappingChanged(m); return; }
         /* Blank means "do not write it". Anything unparseable is treated the same rather than
@@ -2139,6 +2170,8 @@
       if (em.known && !em.blueprint) return 'Switch to Blueprint mode (Tab in the editor) to place as a room module.';
       return null;
     }
+    if ((m.type === 'model' || m.type === 'bmodel') && abPendingPlacement[m.sel.toLowerCase()])
+      return 'Reading model bounds...';
     if (m.type === 'entityDef') {
       var ep = abEntityPlacementOf(m.sel);
       if (ep && !ep.placeable) return 'This definition has no placeable entity class.';
@@ -2235,7 +2268,12 @@
   }
   function abApplyNow(m, name, carrier, rect) {
     var box = document.getElementById('declText');
-    var next = dpApply(box.value, m.type, carrier, name, rect, abVmExtra(m, name));
+    var extra = abVmExtra(m, name) || {};
+    if (m.type === 'material') {
+      extra.blocking = /^idVolume_Blocking$/i.test(abTargetClass());
+      extra.hotspot = m.hotspot;
+    }
+    var next = dpApply(box.value, m.type, carrier, name, rect, extra);
     if (next === null) { toast('This asset cannot be applied that way to this entity.', 'err'); return; }
     next = abApplyLook(next, abModelLook(m, name));
     if (next === box.value) { toast('This entity already uses that asset.'); return; }
@@ -2818,6 +2856,11 @@
         + opt.why + '</span></span></label>';
     });
     if (m.carrier === 'vm') h += abMappingFields(m);
+    if (m.carrier === 'cm') {
+      if (abHotspot(m.sel)) h += '<p class="ab-description">Panels tile as you resize a blocking volume.</p>';
+      else h += '<label class="ab-opt"><input type="checkbox" data-ab="hotspot"' + (m.hotspot ? ' checked' : '')
+        + '><span>Use hotspot tiling<span class="why">For panel atlases on blocking volumes.</span></span></label>';
+    }
     if (reason && inline) h += '<p class="ab-description">' + abEsc(reason) + '</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '') + '>'
@@ -2856,6 +2899,9 @@
       /* The closed field shows a title only, so the chosen option's line stays readable under it. */
       if (active && active.why && (inline || !placeReason)) h += '<p class="ab-description">' + abEsc(active.why) + '</p>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
+    if ((m.type === 'model' || m.type === 'bmodel') && abModelCenter(abModelPlacementOf(m.sel)))
+      h += '<label class="ab-opt"><input type="checkbox" data-ab="centerModel"' + (m.originalOrigin ? '' : ' checked')
+        + '><span>Center on cursor<span class="why">Turn off for pieces that share an origin. The pivot must stay inside a room.</span></span></label>';
     if (placeReason && !inline) h += '<p class="ab-description ab-mode-warn">' + abEsc(placeReason) + '</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (primary && !placeReason ? ' primary' : '') + '" data-ab-new="1"'
@@ -2999,6 +3045,10 @@
   }
   function abSelect(m, path, type) {
     abForgetPreview(m);
+    if (type !== m.type || path !== m.sel) {
+      m.hotspot = false;
+      if (type === 'material' && abHotspot(path)) m.carrier = 'cm';
+    }
     if (type !== m.type) m.variant = null;
     m.editorIds = null;
     m.type = type;
@@ -3233,9 +3283,22 @@
     return s.indexOf('.') >= 0 || s.indexOf('e') >= 0 ? s : s + '.0';
   }
   function neStr(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
-  /* Placement adds camera + forward*grabDistance and a yaw-rotated spawnPosition.
-   * Keep spawnPosition zero for one entity; using it as another distance doubles
-   * displacement and ignores camera pitch. grabDistance must retain a decimal point. */
+  // Native paste rotates both the mesh and its local translation by the
+  // same yaw. Cancel the mesh center locally, leaving camera distance alone.
+  // Keep ordinary floor and edge pivots within the bounds' enclosing sphere.
+  function abModelCenter(info) {
+    var b = info && info.hasBounds && info.bounds;
+    if (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite)) return null;
+    var center = [], distance2 = 0, radius2 = 0;
+    for (var i = 0; i < 3; i++) {
+      var half = (b[i + 3] - b[i]) / 2;
+      if (half < 0) return null;
+      center[i] = b[i] + half;
+      distance2 += center[i] * center[i];
+      radius2 += half * half;
+    }
+    return radius2 > 0 && distance2 > radius2 ? center : null;
+  }
   var NE_GRAB_DISTANCE = 200;   /* the editor's own minimum cursor distance */
   function neCam() { return {x: 0, y: 0, z: 0}; }
 
@@ -3273,6 +3336,10 @@
    * spelling (nested objects, "item[N]" keys). */
   function neEditBody(type, carrier, name, rect, cam, extra) {
     var I = '               ';
+    if ((type === 'model' || type === 'bmodel') && extra && !extra.originalOrigin) {
+      var center = abModelCenter(extra.placement);
+      if (center) cam = {x: -center[0], y: -center[1], z: -center[2]};
+    }
     var pos = I + '"spawnPosition" : { "x" : ' + neNum(cam.x) + ', "y" : ' + neNum(cam.y)
                 + ', "z" : ' + neNum(cam.z) + ' }';
     var variant = (extra && extra.variant) || '';
@@ -3307,8 +3374,9 @@
               + neParms(nePar, I + '   ');
       } else {
         /* By-name carrier. ramp1/bloommaskscale are inert here (only Virtual Mapping carries the triplanar
-         * program that reads them), so this stays customMaterial + aspect-matched scale. */
-        inner = I + '   "customMaterial" : ' + neStr(name) + ',\n'
+         * program that reads them). The procedural model tiles when the box changes size. */
+        inner = (abHotspot(name, extra) ? I + '   "model" : ' + neStr(HOTSPOT_MODEL) + ',\n' : '')
+              + I + '   "customMaterial" : ' + neStr(name) + ',\n'
               + I + '   "scale" : ' + boxVec;
       }
       return I + '"renderModelInfo" : {\n' + inner + '\n' + I + '},\n'
@@ -3528,6 +3596,8 @@
     var dims = rect || abDimsOf(name);
     if (dims) extra.dims = dims;
     var placement = abModelPlacementOf(name);
+    extra.hotspot = m.hotspot;
+    extra.originalOrigin = m.originalOrigin;
     if (placement) extra.placement = placement;
     var body = neEditBody(m.type, m.carrier, name, rect, neCam(), extra);
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than

@@ -868,6 +868,37 @@ press(modal, '[data-ab-pick]');
 assert.equal(pickedMat, 'textures/shop/floor');
 assert.equal(sandbox.assetModalOpen(), false);
 
+{
+  const atlas = 'textures/snapmaps/hotspots/ind_panels_dark';
+  const plain = 'textures/guis/snapmaps/render_model_icons/stone_wall_01_hotspot';
+  const block = {blocking:true};
+  const grey = 'textures/snapmaps/hotspots/ind_panels_02_grey_hotspot';
+  assert.equal(sandbox.abXplatOf(grey).d, false);
+  assert(sandbox.abCarriers('material',grey).find(o => o.id === 'cm').ok);
+  const rect = {x:0,y:0,w:32,h:64};
+  const placed = (name, mode, extra) => JSON.parse('{' + sandbox.neEditBody('material', mode, name,
+    rect, {x:0,y:0,z:0}, extra) + '}').renderModelInfo;
+  const hot = 'industrial/metal_panels_darkgrey.hotspot';
+  assert.equal(placed(atlas,'cm').model, hot);
+  assert.equal(placed(atlas,'cm').customMaterial, atlas);
+  assert.equal(placed(plain,'cm').model, undefined);
+  assert.equal(placed(plain,'cm',{hotspot:true}).model, hot);
+  assert.equal(placed(atlas,'vm').model, undefined);
+  const base = 'edit = { renderModelInfo = { scale = { x = 12; } } }';
+  const tiled = sandbox.dpApply(base,'material','cm',atlas,null,block);
+  assert(tiled.includes(hot) && tiled.includes(atlas) && tiled.includes('x = 12;'));
+  assert(!sandbox.dpApply(base,'material','cm',atlas,null,{}).includes(hot));
+  for (const mode of ['cm','vm']) {
+    const changed = sandbox.dpApply(tiled.replace(hot, 'hell/stone.HOTSPOT'),'material',mode,plain,rect,block);
+    assert(changed.includes('box_trigger.lwo') && !changed.includes('stone.HOTSPOT'));
+    assert(changed.includes(mode === 'vm' ? 'dynamic_block_textured' : plain));
+    assert(changed.includes('x = 12;') && !changed.includes(atlas));
+  }
+  assert(sandbox.dpApply(base,'material','cm',plain,null,{blocking:true,hotspot:true}).includes(hot));
+  const other = base.replace('scale =', 'model = "custom.lwo"; scale =');
+  assert(sandbox.dpApply(other,'material','cm',plain,null,block).includes('custom.lwo'));
+}
+
 /* ---- Virtual Mapping dpApply: injects dynamic_block_textured when absent, preserves custom triplanar material. ---- */
 {
   const rect = {w: 4096, h: 2048, x: 0, y: 0};
@@ -1016,7 +1047,27 @@ assert.equal(sandbox.assetModalOpen(), false);
   assert.equal(pf.entities[0].entityDef.state.edit.clipModelInfo, undefined, 'sameNameClip keeps inherited CLIPMODEL_AUTO without clipModelName');
 
   /* Brush model: geometry-only writes CLIPMODEL_NONE; Prop (solid) pairs .bcm or keeps CLIPMODEL_AUTO. */
+  for (const type of ['model','bmodel']) {
+    const name = 'custom/remote.' + type;
+    inspect(tab, type, name);
+    assert.match(sandbox.abPlaceReason(tab), /bounds/);
+    sandbox.onMessage({kind:'modelPlacementInfoResult', name, ok:true,
+      data:{hasBounds:true, bounds:[1200, -2010, 10, 1400, -2000, 140]}});
+    assert.match(sandbox.abPlaceCard(tab, sandbox.abNewOptions(type,name), false,false), /Center on cursor/);
+    for (const original of [true,false]) {
+      tab.originalOrigin = original;
+      drain();
+      sandbox.abNewEntity(tab);
+      const obj = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+      assert.equal(obj.grabDistance, 200);
+      assert.deepEqual(obj.entities[0].entityDef.state.edit.spawnPosition, original ?
+        {x:0,y:0,z:0} : {x:-1300,y:2005,z:-75});
+    }
+  }
+  for (const bounds of [[-1,-2,0,1,2,5],[0,0,0,1,2,3],[1,2,3,0,0,0],[NaN,0,0,2,3,4],[]])
+    assert.equal(sandbox.abModelCenter({hasBounds:true,bounds}), null);
   inspect(tab, 'bmodel', 'maps/game/sp/b2/_world.bmodel');
+  sandbox.onMessage({kind:'modelPlacementInfoResult', name:tab.sel, ok:true, data:{hasBounds:false}});
   tab.variant = 'prop';
   drain();
   sandbox.abNewEntity(tab);

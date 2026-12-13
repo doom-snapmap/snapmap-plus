@@ -155,7 +155,8 @@ function standIn(initial, folders, kept) {
   }
   /* Uninstall moves the folder to the Recycle Bin; the saved maps are not the preview's to count. */
   function installPart(b, open) {
-    return {folder: b.key, disposition: 'recycle', savedMaps: num(b.savedMaps), undoCleared: !!open};
+    return {folder: b.key, disposition: 'recycle', savedMaps: num(b.savedMaps), savedMapNames: b.savedMapNames,
+            rawmaps: b.rawmaps, prefabs: b.prefabs, incomplete: b.incomplete, undoCleared: !!open};
   }
   function removeFromMap(r) {
     docu.map.mods = mapMods().filter(function (x) { return x !== r; });
@@ -1354,6 +1355,21 @@ test('Use in this map and back, from the block; the backend answers a mod that i
   h.ui.act('mapAddMod', 'bare-hands');
   h.ui.act('mapAddMod', 'bare-hands');
   assert.equal(h.toasts.pop().text, 'Bare Hands is already used by the whole of Hell Guard Arena.');
+});
+test('Uninstall shows five names inline and six behind a disclosure', () => {
+  const data = JSON.parse(JSON.stringify(v4));
+  const names = ['April', 'Basin', 'City', 'Docks', 'East'];
+  Object.assign(data.mods[0], {savedMaps: 5, savedMapNames: names, rawmaps: ['rawmaps\\Plan.json'],
+    prefabs: [...names, 'Final'], incomplete: true});
+  const h = live(data);
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsUninstallBtn.click();
+  const host = h.nodes.modsMapHost;
+  assert(host.all('mods-consequence-names').some(el => el.textContent.includes('April') && el.textContent.includes('East')));
+  assert(host.textContent.includes('rawmaps\\Plan.json'));
+  assert(host.tags('summary').some(el => el.textContent === 'Show all 6'));
+  assert(host.tags('details').some(el => el.textContent.includes('Final') && !el.open));
+  assert(host.textContent.includes('could not be checked'));
 });
 test('Uninstall: the confirmation lists what it does; the folder goes to the Recycle Bin', () => {
   const h = live();

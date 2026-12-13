@@ -23,6 +23,9 @@ function check(text, className) {
 }
 const valid = check('edit = { health = 3; enabled = true; mode = "ONE"; nested = { x = 1.5; } }', 'Actor');
 assert.equal(valid.mode, 'exact');
+const partial = check('edit = {\n sh\n nested = { x = 2; }\n enabled = true;\n}', 'Actor');
+assert.equal(partial.parsed.diags.length, 1);
+assert.deepEqual(partial.parsed.rootEntries[0].entries.map(e => e.key.text), ['nested', 'enabled']);
 assert.equal(valid.parsed.diags.length, 0);
 assert(check('edit = { mode = "INVALID"; }', 'Actor').parsed.diags.some(d => d.cat === 'enum-value'));
 assert(check('edit = { health = "many"; }', 'Actor').parsed.diags.some(d => d.cat === 'type'));
@@ -81,6 +84,25 @@ const lnSchema = {
     { name: 'subtitles', type: 'bool' }
   ]
 };
+const nodeKeys = ['sh_node_type', 'sh_pin_dir', 'sh_pin_name', 'sh_props'];
+function nodeCompletions(cls, prefix = 'edit = { sh', inherit = '') {
+  return editor.complete(editor.tokenize(prefix), prefix.length, cls, false, lnSchema, inherit)
+    .items.map(it => it.label).filter(k => k.startsWith('sh_'));
+}
+for (const cls of ['idAI2', 'idProp_Coop', 'idVolume_Blocking', 'idWeapon', 'idLight', 'idSnapMapGameEntity_Speaker']) {
+  assert.deepEqual(nodeCompletions(cls), []);
+  assert.deepEqual(nodeCompletions(cls, 'edit = { sh_node_type = "gate"; sh', 'logic/relay'), []);
+  assert.equal(editor.complete(editor.tokenize('edit = { sh_props = { s'), 23, cls, false, lnSchema).items.length, 0);
+  assert.equal(inspect(cls, 'edit = { sh_node_type = "gate"; sh_pin_name = "out"; sh_pin_dir = "in"; sh_props = {} }')
+    .filter(d => d.cat === 'unknown-field').length, 4, cls);
+}
+assert.deepEqual(nodeCompletions('idSnapMapLogic_Relay'), nodeKeys);
+assert.deepEqual(nodeCompletions('', 'edit = { sh', 'snapmaps/logic/relay_custom'), nodeKeys);
+assert.deepEqual(nodeCompletions('', 'edit = { sh_node_type = "gate"; sh'), nodeKeys);
+assert.deepEqual(nodeCompletions('', 'edit = { sh_props = {} sh'), nodeKeys);
+assert.deepEqual(nodeCompletions('', 'class = "idAI2"; edit = { sh_props = {} sh'), []);
+assert.deepEqual(nodeCompletions('', 'edit = { // sh_props = {}\n sh'), []);
+assert(inspect('idSnapMapLogic_Relay', 'edit = { sh_props = 2; }').some(d => d.cat === 'type'));
 const shPropKeyComp = editor.complete(editor.tokenize('edit = { sh_props = { s'), 'edit = { sh_props = { s'.length, 'idSnapMapLogic_Relay', false, lnSchema);
 assert(shPropKeyComp.items.some(it => it.label === 'source'));
 assert(shPropKeyComp.items.some(it => it.label === 'subtitles'));

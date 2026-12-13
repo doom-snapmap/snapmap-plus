@@ -3610,6 +3610,19 @@ static void test_dedup_and_resilience(const char *top)
     (void)f;
 }
 
+static void rawmap_paths(void *ctx, const char *path, const char *json, size_t len)
+{
+    int *found = (int *)ctx;
+    sh_modmanifest_list rows = {0};
+    if (sh_modmanifest_read(json, len, &rows, NULL)) {
+        if (!strcmp(path, "rawmaps\\Updated saves\\Migrated Alpha.json")) *found |= 1;
+        else if (!strcmp(path, "maps\\.local\\76561198000000002\\1\\direct.json")) *found |= 2;
+        else if (!strcmp(path, "rawmaps\\work_with_comment.json")) *found |= 4;
+        else *found |= 8;
+    }
+    sh_modmanifest_list_free(&rows);
+}
+
 typedef struct mig_report_ctx {
     int lines;
     int crate_rows, barrel_rows, support_rows;
@@ -3834,6 +3847,8 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     /* sh_cache_report sees all 3 migrated maps without double-counting .local pointer JSON. */
     {
         mig_report_ctx rc = {0};
+        int found = 0;
+        CHECK(!sh_cache_each_rawmap(rawmap_paths, &found) && found == 7);
         CHECK(sh_cache_report(mig_report_line, &rc) >= 3);
         CHECK(rc.crate_rows == 1 && rc.barrel_rows == 1 && rc.support_rows == 1);
         CHECK(strstr(rc.storage, "for 3 maps.") != NULL);

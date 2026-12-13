@@ -189,7 +189,32 @@ do not determine eligibility. Both actions write the stamp's `edit.material`.
 An inspector list that opens is scrolled whole into the pane's view (`abOpenCombo`),
 so the last control's options are never cut off at the pane's edge.
 Material placement shares the inspector's Custom Material or Virtual Mapping
-choice, tiling and bloom settings. Entity defs set the Entity State **Inherit**
+choice, tiling and bloom settings. **Custom Material** on a blocking volume
+pairs a material from the hotspots directory with
+`industrial/metal_panels_darkgrey.hotspot` for native panel layout on resize.
+**Use hotspot tiling** opts another panel atlas into the same layout. Switching
+a procedural volume to an ordinary material or Virtual Mapping restores the
+stock box. Other models keep their geometry.
+
+**Center on cursor** appears for models and brush models whose pivot falls
+outside the sphere enclosing their vertex bounds (centered on the box, radius
+half its diagonal). The host supplies those bounds in `modelPlacementInfoResult`.
+Place subtracts the local bounds center from the prefab translation before
+the editor applies the camera transform. Turn centering off to align several
+pieces around their original shared pivot. In both modes SnapMap needs the
+entity pivot inside a room to accept the placement.
+
+In the Sound Workbench, the clock, waveform ruler, hover time and Length use
+playback seconds. Seeking uses the original recording's samples. Preview volume
+and speed stay in the workbench. Stock speakers take the sound event alone.
+At an adjusted speed, **Copy Lua snippet** also shows the equivalent
+`audio.play_wav` pitch multiplier for a WAV supplied by a mod.
+
+Entity State reserves the four `sh_*` logic fields and the contents of
+`sh_props` for custom logic nodes on `idSnapMapLogic_Relay`. An explicit class
+takes precedence over hints in a standalone declaration.
+
+Entity defs set the Entity State **Inherit**
 field through its ordinary save path. **Copy & reference** holds the path and
 copy buttons, guidance for reference assets, and the Editor defs property ID lookup.
 
@@ -748,6 +773,13 @@ you restore it from the Recycle Bin." (`install.savedMaps` above 0), or, when an
 mod stays installed (`install.keptBuild`: the player's own, or the copy a map brought), "Another
 folder of this mod, <folder>, stays installed; maps that use the mod open with it."
 
+With no other build installed, the preview lists affected My Maps titles,
+rawmap paths and prefab paths in separate groups. Saved titles come from
+`game.details`, then the map name, then the slot ID. Each group is sorted
+and deduplicated. Up to five names appear inline. Larger groups open with
+**Show all N**. The console dry run prints the same names. An incomplete scan
+shows a warning alongside the names that could be read.
+
 The page sends `modsWatch {active: 1}` when the Mods tab, its map window, a modded entity's script details, or a prefab with mod information needs updates. While the window is visible and subscribed, the host compares generations every 500 ms and posts `{"kind":"mods","pushed":true,"data":...}` after a change. It catches up after a hidden interval. Each document carries the generation at the start of its read, so changes during capture trigger another update. A pushed document preserves the status line.
 
 In the browser preview, `preview_standin.js` answers the document and Refresh with
@@ -894,7 +926,8 @@ touches the busy state or the job, and is answered with `modsScripts` (above).
 `map` is null when the open map does not use the mod, else `{name, entities, entityCount,
 references: [{kind, name}], manifestRow, tagRemoved, vanillaAfter, published, usesMap?}`; `install`
 is null for `mapRemoveMod`, else `{folder, disposition: "recycle", "savedMaps", "undoCleared",
-keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message`.
+savedMapNames: string[], rawmaps: string[], prefabs: string[], incomplete?, keptBuild?}`.
+`savedMaps` counts slots even when two titles match. A refused dry run is `ok: false` with the plain reason in `message`.
 
 | Console verb | Tab equivalent |
 |---|---|
