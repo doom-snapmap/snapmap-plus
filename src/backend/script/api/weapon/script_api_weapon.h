@@ -4,7 +4,7 @@
  *
  * Hooks (0% overhead on stock weapons when no mod registers a hook):
  *   on.weapon_deploy(key, fn(player, weapon_decl))
- *   on.weapon_holster(key, fn(player, old_decl, new_decl)) -> false cancels switch
+ *   on.before_weapon_holster(key, fn(player, old_decl, new_decl)) -> false cancels switch
  *   on.weapon_fire(key, fn(player, weapon_decl, info)) -> false suppresses stock shot
  *
  * Player methods:

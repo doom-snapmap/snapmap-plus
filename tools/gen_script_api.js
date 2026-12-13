@@ -1656,7 +1656,9 @@ function siteCode(s) {
   else L.push(...(none ? ['    if (!f.skip) orig(' + fargs + ');'] : [`    return f.skip ? f.ret : orig(${fargs});`]), '}', '');
   // Asked before each new registration of one of the site's hooks: NULL when the patch is in place, else the sentence
   // the registration raises (script_runtime.h, sh_script_set_hook_place).
-  L.push(`static const char *place_${id}(int kind)`, '{', '    (void)kind;', `    return sh_hook_site_place(${S}) ? NULL : sh_hook_site_why(${S});`, '}', '');
+  L.push(`static const char *place_${id}(int kind)`, '{',
+    `    if (!sh_hook_site_place(${S})) return sh_hook_site_why(${S});`,
+    `    sh_hook_site_use(${S}, kind);`, '    return NULL;', '}', '');
   return L.join('\n');
 }
 
@@ -1681,6 +1683,7 @@ function genSitesC(t) {
     if (fns.length > 1) groups.push(`static const char *${fn}(int kind)`, '{', '    const char *why;',
       ...fns.map((f) => `    if ((why = ${f}(kind)) != NULL) return why;`), '    return NULL;', '}', '');
     wanted.push(`    sh_script_set_hook_place(SH_SCRIPT_HOOK_${upper(name)}, ${fn});`);
+    wanted.push(`    sh_script_set_hook_idle(SH_SCRIPT_HOOK_${upper(name)}, sh_hook_sites_idle);`);
   }
   const excepts = t.sites.filter((s) => s.except_subtrees).map((s) =>
     `static const char *const k_except_${s.module}_${s.site}[] = { ${s.except_subtrees.map(cstr).join(', ')}, NULL };`);

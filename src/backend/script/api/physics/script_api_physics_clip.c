@@ -145,6 +145,38 @@ void ph_push_model(lua_State *L, void *clip)
     }
 }
 
+/* contactInfo_t carries feature indices, never an idMaterial pointer. */
+typedef struct {
+    const void *const *vt;
+    int count;
+    int pad0;
+    float (*points)[5];
+    int capacity;
+    int pad1;
+} ph_winding;
+
+static void *ph_winding_dtor(void *self, unsigned flags) { (void)flags; return self; }
+static void ph_winding_clear(void *self) { ((ph_winding *)self)->count = 0; }
+static unsigned char ph_winding_realloc(void *self, int n, unsigned char keep)
+{
+    (void)self; (void)n; (void)keep;
+    return 0;
+}
+static const void *const k_ph_winding_vt[3] = {
+    (const void *)ph_winding_dtor,
+    (const void *)ph_winding_clear,
+    (const void *)ph_winding_realloc
+};
+
+/* idCollisionModelLocal::GetPolygon (slot 22, VK 0x1418e4f00 / GL 0x1418db160) invokes winding->Clear() (slot 1)
+ * on entry before appending up to 255 face vertices; capacity 255 keeps AddPoint non-allocating. */
+int sh_physics_clip_read_polygon(void *model, int feature, float (*out)[5], int cap)
+{
+    ph_winding winding = { k_ph_winding_vt, 0, 0, out, cap, 0 };
+    if (!model || !out || cap <= 0) return 0;
+    return PH_VIRTUAL(model, 22, unsigned char, int, void *)(model, feature, &winding) ? winding.count : 0;
+}
+
 #ifndef SH_SCRIPT_PURE
 #include "../../../entity.h"
 #include "../../script_api_reflect.h"
@@ -211,8 +243,7 @@ static int native_material(const char *name, ph_surface *surface)
     return 1;
 }
 
-/* contactInfo_t carries feature indices, never an idMaterial pointer.
- * Resolve unambiguous names only. Geometry is local to the collision model. */
+/* Resolve unambiguous names only. Geometry is local to the collision model. */
 static void native_feature(lua_State *L, const ph_contact *c, void *ent)
 {
     int top=lua_gettop(L);
@@ -262,12 +293,7 @@ static void native_feature(lua_State *L, const ph_contact *c, void *ent)
             int n=0;
             if (c->type==1 && PH_VIRTUAL(model,21,unsigned char,int,float *,float *)(model,c->feature,v[0],v[1])) n=2;
             if (c->type==2 && PH_VIRTUAL(model,20,unsigned char,int,float *)(model,c->feature,v[0])) n=1;
-            if (c->type==3) {
-                /* A face stores an unsigned byte vertex count. A full buffer
-                 * keeps idWinding::AddPoint on the non-allocating path. */
-                struct { void *vt; int count; float (*points)[5]; int capacity; } winding={NULL,0,v,255};
-                if (PH_VIRTUAL(model,22,unsigned char,int,void *)(model,c->feature,&winding)) n=winding.count;
-            }
+            if (c->type==3) n=sh_physics_clip_read_polygon(model,c->feature,v,255);
             if (n>0 && n<=255) {
                 lua_createtable(L,n,0);
                 for (int i=0;i<n;i++) { sh_script_api_push_vec(L,v[i]); lua_rawseti(L,-2,i+1); }

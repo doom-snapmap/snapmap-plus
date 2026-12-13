@@ -359,6 +359,7 @@ int sh_script_hooks_reload(void)
 #include "../commands.h"
 #include "script_api_common.h"
 #include "api/render/script_api_combat.h"
+#include "api/weapon/weapon_objects.h"
 #include "script_api_reflect.h"
 #include "api/anim/script_api_body.h"
 #include "script_api_game.h"
@@ -1133,6 +1134,7 @@ static void landing_detour(void *player, const float *origin, const float *veloc
 }
 
 typedef struct before_damage_ctx {
+    uint64_t view;
     const landing_ctx *fall;
     sh_script_handle victim_h;
     sh_script_handle attacker_h;
@@ -1150,6 +1152,7 @@ static int push_before_damage(lua_State *L, void *raw)
     before_damage_ctx *c = (before_damage_ctx *)raw;
     sh_script_push_entity(L, c->victim_h);
     lua_newtable(L);
+    sh_weapon_damage_fields(L, c->view);
     sh_script_push_entity(L, c->attacker_h);
     lua_setfield(L, -2, "attacker");
     sh_script_push_entity(L, c->inflictor_h);
@@ -1212,7 +1215,7 @@ static __declspec(thread) int t_before_damage_depth;
 
 /* Returns 1 to proceed (possibly with updated *scale / *redirect), 0 to cancel damage completely. */
 static int before_damage_check(void *victim, void *inflictor, void *attacker, void *parms,
-                               float *scale, const float *dir, void **redirect_out)
+                               float *scale, const float *dir, const void *trace, void **redirect_out)
 {
     before_damage_ctx ctx;
     char *decl = NULL;
@@ -1233,9 +1236,11 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
         __try { memcpy(ctx.dir, dir, sizeof ctx.dir); ctx.has_dir = 1; }
         __except (av_only(GetExceptionCode())) { ctx.has_dir = 0; }
     }
+    ctx.view = sh_weapon_damage_begin(parms, trace);
     t_before_damage_depth++;
     sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_BEFORE_DAMAGE, victim, push_before_damage, consume_before_damage, &ctx);
     t_before_damage_depth--;
+    sh_weapon_damage_end(ctx.view);
     free(decl);
     if (ctx.cancel) return 0;
     *scale = ctx.scale;
@@ -1269,7 +1274,7 @@ static int push_after_damage(lua_State *L, void *raw)
 static __declspec(thread) int t_after_damage_depth;
 
 static void after_damage_notify(void *victim, void *inflictor, void *attacker, void *parms,
-                                float scale, const float *dir, float dealt)
+                                float scale, const float *dir, const void *trace, float dealt)
 {
     after_damage_ctx ctx;
     const sh_script_engine *engine;
@@ -1302,9 +1307,11 @@ static void after_damage_notify(void *victim, void *inflictor, void *attacker, v
         ctx.health = cur;
         ctx.killed = cur <= 0.0f;
     }
+    ctx.base.view = sh_weapon_damage_begin(parms, trace);
     t_after_damage_depth++;
     sh_script_hook_dispatch_on(SH_SCRIPT_HOOK_AFTER_DAMAGE, victim, push_after_damage, NULL, &ctx);
     t_after_damage_depth--;
+    sh_weapon_damage_end(ctx.base.view);
     free(decl);
 }
 
@@ -1321,7 +1328,7 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
     ai_damage_fn apply = (ai_damage_fn)g_ch[CH_AI_DAMAGE].tramp;
     void *redirect = NULL;
     float dealt;
-    if (!before_damage_check(ai, inflictor, attacker, parms, &scale, direction, &redirect)) return 0.0f;
+    if (!before_damage_check(ai, inflictor, attacker, parms, &scale, direction, num_traces > 0 ? traces : NULL, &redirect)) return 0.0f;
     if (redirect) {
         void *slot = NULL;
         __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
@@ -1331,7 +1338,7 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
         }
     }
     dealt = apply(ai, inflictor, attacker, parms, scale, direction, traces, num_traces);
-    after_damage_notify(ai, inflictor, attacker, parms, scale, direction, dealt);
+    after_damage_notify(ai, inflictor, attacker, parms, scale, direction, num_traces > 0 ? traces : NULL, dealt);
     return dealt;
 }
 
@@ -1345,7 +1352,7 @@ static float damage_player(int which, void *player, void *inflictor, void *attac
     char *decl = NULL;
     void *redirect = NULL;
     int source = -1, victim = -1;
-    if (!before_damage_check(player, inflictor, attacker, parms, &scale, direction, &redirect)) return 0.0f;
+    if (!before_damage_check(player, inflictor, attacker, parms, &scale, direction, hit, &redirect)) return 0.0f;
     if (redirect) {
         void *slot = NULL;
         __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
@@ -1360,7 +1367,7 @@ static float damage_player(int which, void *player, void *inflictor, void *attac
     }
     if ((source < 0 && victim < 0 && !current.outer) || !player_vitality(player, &current.before)) {
         dealt = apply(player, inflictor, attacker, parms, scale, direction, hit);
-        after_damage_notify(player, inflictor, attacker, parms, scale, direction, dealt);
+        after_damage_notify(player, inflictor, attacker, parms, scale, direction, hit, dealt);
         return dealt;
     }
     if (source >= 0 || victim >= 0) {
@@ -1380,7 +1387,7 @@ static float damage_player(int which, void *player, void *inflictor, void *attac
         }
         free(decl);
     }
-    after_damage_notify(player, inflictor, attacker, parms, scale, direction, dealt);
+    after_damage_notify(player, inflictor, attacker, parms, scale, direction, hit, dealt);
     return dealt;
 }
 

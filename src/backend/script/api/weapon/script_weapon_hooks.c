@@ -12,6 +12,7 @@
 #include <string.h>
 #include "script_api_weapon_internal.h"
 #include "../../weapon_sync.h"
+#include "weapon_objects.h"
 
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
@@ -202,6 +203,20 @@ static spread_response *find_spread_response(const char *name)
     for (row = g_spread_responses; row; row = row->next)
         if (!_stricmp(row->name, name)) return row;
     return NULL;
+}
+
+int sh_weapon_spread_profile(const char *name, float *range, int *ticks, float *rate, float *threshold)
+{
+    AcquireSRWLockShared(&g_spread_lock);
+    const spread_response *row = find_spread_response(name);
+    if (row) {
+        *range = row->crouch_range;
+        *ticks = row->crouch_ticks;
+        *rate = row->movement_rate;
+        *threshold = row->movement_threshold;
+    }
+    ReleaseSRWLockShared(&g_spread_lock);
+    return row != NULL;
 }
 
 void sh_weap_clear_spread_responses(const char *salt)
@@ -1987,7 +2002,7 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
         uint8_t *hands = player_hands_ptr(player);
         void *sel_cur = already_removed_old ? player_equipped_weapon(player) : cur_wep;
         char new_name[256] = "";
-        int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER);
+        int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER);
         int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
         int blocked = 0;
 
@@ -1995,7 +2010,7 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
         if (want_holster && old_name[0] && cur_wep != new_wep) {
             sh_weap_hook_ctx ctx = { handle_for_weap_ply(player), old_name, new_name[0] ? new_name : decl_name, 0, 0 };
             if (ctx.ply_h &&
-                sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_holster, consume_holster, &ctx) &&
+                sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER, push_holster, consume_holster, &ctx) &&
                 ctx.suppress) {
                 blocked = 1;
             }
@@ -2342,7 +2357,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
         orig(player, cur_wep, new_wep, instant);
         return;
     }
-    int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER);
+    int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER);
     int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
     if (!want_holster && !want_deploy) {
         orig(player, cur_wep, new_wep, instant);
@@ -2353,7 +2368,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
     weapon_decl_name(new_wep, new_name, sizeof new_name);
     if (want_holster && old_name[0]) {
         sh_weap_hook_ctx ctx = { handle_for_weap_ply(player), old_name, new_name, 0, 0 };
-        if (ctx.ply_h && sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_holster, consume_holster, &ctx) && ctx.suppress)
+        if (ctx.ply_h && sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER, push_holster, consume_holster, &ctx) && ctx.suppress)
             return;
     }
     orig(player, cur_wep, new_wep, instant);
@@ -2987,7 +3002,7 @@ static void install_pickup_slots(void)
     void **vt = g_pickup_vtable;
     const size_t span = (PICKUP_ACTIVATE - PICKUP_AVAILABLE + 1) * sizeof(void *);
     DWORD protect;
-    if (!vt || !g_fn_inv_find_by_decl || !g_fn_clip_size || !g_fn_useable_item_give) return;
+    if (g_pickup_activate || !vt || !g_fn_inv_find_by_decl || !g_fn_clip_size || !g_fn_useable_item_give) return;
     if (!VirtualProtect(vt + PICKUP_AVAILABLE, span, PAGE_READWRITE, &protect)) return;
     g_pickup_available = (sh_weapon_pickup_gate_fn)vt[PICKUP_AVAILABLE];
     g_pickup_prompt = (sh_weapon_pickup_gate_fn)vt[PICKUP_PROMPT];
@@ -3075,10 +3090,30 @@ static void detour_switch_on_empty(void *hands)
     ((hands_switch_on_empty_fn)g_tramp_switch_on_empty)(hands);
 }
 
+#include "weapon_dispatch.inc"
+
 static void detour_reload_for_mode(void *weapon, int mode, void *inventory)
 {
+    int finishing = weapon && (unsigned)mode < 2 &&
+        ((int *)((uint8_t *)weapon + SH_WEAPON_RELOAD_STATES_OFF))[mode] == 3;
     sh_weapon_reload_for_mode(weapon, mode, inventory, (sh_weapon_reload_fn)g_tramp_reload,
                               g_fn_inv_find_by_decl, g_fn_clip_size, g_fn_reload_amount, authored_reload_pair);
+    if (finishing) we_notify(SH_SCRIPT_HOOK_WEAPON_RELOAD, weapon, mode, "finish", 0, 0);
+}
+
+static void we_install_reload(void)
+{
+    if (g_tramp_reload) return;
+    if (g_fn_reload_for_mode && g_fn_reload_amount && g_fn_clip_size && g_fn_inv_find_by_decl) {
+        g_tramp_reload = hook_prepare((void *)g_fn_reload_for_mode, (void *)detour_reload_for_mode, SH_WEAP_RELOAD_STOLEN);
+        if (g_tramp_reload && hook_commit(g_tramp_reload) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon ReloadForFireMode hook installed");
+        } else {
+            backend_log("SCRIPTS: weapon ReloadForFireMode hook failed");
+            if (g_tramp_reload) hook_unpatch(g_tramp_reload);
+            g_tramp_reload = NULL;
+        }
+    }
 }
 
 static int decl_is_weapon(const void *decl)
@@ -3315,16 +3350,7 @@ void sh_script_weapon_play_begin(void)
     g_intro_hooks_attempted = 1;
     install_pickup_slots();
 
-    if (g_fn_reload_for_mode && g_fn_reload_amount && g_fn_clip_size && g_fn_inv_find_by_decl) {
-        g_tramp_reload = hook_prepare((void *)g_fn_reload_for_mode, (void *)detour_reload_for_mode, SH_WEAP_RELOAD_STOLEN);
-        if (g_tramp_reload && hook_commit(g_tramp_reload) == B2_PATCH_OK) {
-            backend_log("SCRIPTS: weapon ReloadForFireMode hook installed");
-        } else {
-            backend_log("SCRIPTS: weapon ReloadForFireMode hook failed");
-            if (g_tramp_reload) hook_unpatch(g_tramp_reload);
-            g_tramp_reload = NULL;
-        }
-    }
+    we_install_reload();
 
     if (g_tramp_reload && g_fn_switch_on_empty && g_fn_queue_reload) {
         g_tramp_switch_on_empty = hook_prepare_relative_call((void *)g_fn_switch_on_empty, (void *)detour_switch_on_empty,
@@ -3783,9 +3809,10 @@ int sh_script_weapon_install(const uint8_t *module_base)
         }
     }
     sh_script_weapon_set_engine(&k_weap_engine);
+    we_install(module_base);
     sh_script_weapon_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_DEPLOY, want_select_hook);
-    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_HOLSTER, want_select_hook);
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER, want_select_hook);
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_FIRE, want_fire_hook);
     return (g_fn_select && g_fn_init_for_fire) ? 1 : 0;
 }

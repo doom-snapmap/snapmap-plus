@@ -9,22 +9,48 @@ local Entity = {}
 ---Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity.
 ---Realm: server. Leaves behind: none.
 ---@param enable? boolean true starts the native EMP stun loop, false stops it; default true
----@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
+---@param opts? { fx?: boolean } Optional settings.
 ---@return boolean ok
-function Entity:emp_stun(enable, options) end
-
----Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity.
----Realm: server. Leaves behind: entity.
----@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
----@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }
----@return boolean ok
-function Entity:set_burn(enable, options) end
+function Entity:emp_stun(enable, opts) end
 
 ---Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.
 ---Realm: server. Leaves behind: none.
 ---@param size Vec3 the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it
 ---@return table hits # an array, soonest first, of { projectile = projectile, seconds = number }
 function Entity:incoming_projectiles(size) end
+
+---The weapon module's calls on the actor kind, which the entity module declares.
+---@class Actor
+local Actor = {}
+
+---Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity.
+---Realm: server. Leaves behind: entity.
+---@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
+---@param opts? { intensity?: number, rate?: number, force_lower?: boolean, attacker?: Entity } Optional settings.
+---@return boolean ok
+function Actor:set_burn(enable, opts) end
+
+---Lists occupied status slots, empty for actors without a status component.
+---Realm: server. Leaves behind: none.
+---@return StatusEffect[]
+function Actor:status_effects() end
+
+---Returns the active burn intensity, rate and attacker or nil when extinguished.
+---Realm: server. Leaves behind: none.
+---@return table|nil
+function Actor:burn() end
+
+---Checks whether the fire manager currently tracks this actor.
+---Realm: server. Leaves behind: none.
+---@return boolean|nil
+function Actor:is_burning() end
+
+---Adds an effect on an actor with a player status component or returns nil when unavailable.
+---Realm: server. Leaves behind: entity.
+---@param decl string
+---@param opts? { slot?: integer, apply?: boolean, refresh?: boolean } Optional settings.
+---@return StatusEffect|nil
+function Actor:add_status_effect(decl, opts) end
 
 ---The weapon module's calls on the ai kind, which the ai module declares.
 ---@class AI
@@ -58,7 +84,7 @@ function Player:active_weapon() end
 ---Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo.
 ---Realm: server. Leaves behind: entity.
 ---@param weapon string The weapon's entityDef or weapon decl: a name from this mod, or native("name") for one of DOOM's own.
----@param opts? table Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo).
+---@param opts? { play_intro?: boolean, select?: boolean, ammo?: integer } Optional settings.
 ---@return boolean # True when the weapon was given.
 function Player:give_weapon(weapon, opts) end
 
@@ -97,10 +123,10 @@ function Player:has_perk(perk) end
 ---@return boolean # True when the perk is currently active on the player.
 function Player:perk_active(perk) end
 
----Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition.
+---Triggers a first-person idHands action, custom animation or animWeb state transition.
 ---Realm: client. Leaves behind: entity.
 ---@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.
----@param opts? table AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear.
+---@param opts? { subweb?: string, interrupt_path?: integer, interrupt_blend?: integer, return_to_idle?: boolean, custom_anim?: integer, custom_weapon_anim?: integer, clear?: boolean } Optional settings.
 ---@return boolean # True when the 1P hands accepted the action or animWeb transition.
 function Player:hands_play_action(action, opts) end
 
@@ -125,14 +151,14 @@ function Player:weapon_set_submesh(mesh_name, visible, slot) end
 ---@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
 function Player:weapon_ammo(ammo_name) end
 
----Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload.
+---Reads the equipped weapon's magazine count, magazine capacity and separate reserve.
 ---Realm: server. Leaves behind: none.
 ---@return integer|nil loaded # Rounds in the active magazine, or nil for a weapon without a separate magazine.
 ---@return integer|nil capacity # Magazine capacity including active upgrades.
 ---@return integer|nil reserve # Matching rounds in inventory, including zero after the reserve is exhausted.
 function Player:weapon_magazine() end
 
----Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone.
+---Writes clip or reserve ammo on the player's equipped weapon or inventory.
 ---Realm: server. Leaves behind: entity.
 ---@param amount integer The new non-negative ammo count.
 ---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" writes the same ammo without that fallback.
@@ -142,11 +168,11 @@ function Player:set_weapon_ammo(amount, ammo_name) end
 ---Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action.
 ---Realm: server. Leaves behind: entity.
 ---@param weapon string The variant or mod weapon decl to equip: a name from this mod, or native("name") for one of DOOM's own.
----@param opts? table Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes.
+---@param opts? { preserve_ammo?: boolean, instant?: boolean, give?: boolean, take_old?: boolean, action?: string|integer, submeshes?: table } Optional settings.
 ---@return boolean # True when the weapon variant swap succeeded.
 function Player:swap_weapon_variant(weapon, opts) end
 
----Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining.
+---Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition.
 ---Realm: client. Leaves behind: entity.
 ---@param enter_ms integer Full aim-in time in milliseconds.
 ---@param exit_ms integer Full aim-out time in milliseconds.
@@ -185,16 +211,81 @@ function Player:weapon_props(weapon) end
 ---@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
 function Player:weapon_spin_impulse(dps, target_degs) end
 
----Sets a vec4 render parameter on the player's first-person weapon or hands render model.
+---Sets a render parameter on a first-person model for this player.
 ---Realm: client. Leaves behind: entity.
 ---@param parm string Render parameter name (such as "bloomcolor", "bloommaskscale", "gunGlow" or "color").
----@param r number|table First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table).
----@param g? number Second component (defaults to r).
----@param b? number Third component (defaults to r).
----@param a? number Fourth component (defaults to 1).
----@param slot? string Optional 1P model slot: "right" (default), "left", "head" or "hands".
+---@param value number|table A grey level or components as x/y/z/w, r/g/b/a or a four-element array, with alpha defaulting to 1.
+---@param opts? { slot?: string } Optional settings.
 ---@return boolean # True when the first-person model render parameter was updated.
-function Player:weapon_set_render_parm(parm, r, g, b, a, slot) end
+function Player:weapon_set_render_parm(parm, value, opts) end
+
+---Lists the carried items in inventory order.
+---Realm: server. Leaves behind: none.
+---@return Item[]
+function Player:items() end
+
+---Finds a carried item by its inventory declaration.
+---Realm: server. Leaves behind: none.
+---@param decl string
+---@return Item|nil
+function Player:item(decl) end
+
+---Returns the equipped weapon or finds a carried weapon by declaration or quick slot.
+---Realm: server. Leaves behind: none.
+---@param decl_or_slot? string|integer Omit for the equipped weapon.
+---@return Weapon|nil
+function Player:weapon(decl_or_slot) end
+
+---Returns the player's first-person hands.
+---Realm: server. Leaves behind: none.
+---@return Hands|nil
+function Player:hands() end
+
+---Returns the current fire mode, 0 or 1.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function Player:weapon_fire_mode() end
+
+---Selects the requested fire mode.
+---Realm: server. Leaves behind: entity.
+---@param mode integer 0 for primary or 1 for secondary.
+---@param opts? { force?: boolean } Optional settings.
+---@return boolean
+function Player:set_weapon_fire_mode(mode, opts) end
+
+---Returns the charge fraction.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Player:weapon_charge() end
+
+---Sets the charge fraction and uses the full-charge transition at one.
+---Realm: server. Leaves behind: entity.
+---@param fraction number From 0 to 1.
+---@return boolean
+function Player:set_weapon_charge(fraction) end
+
+---Begins discharging the weapon.
+---Realm: server. Leaves behind: entity.
+---@param opts? { force?: boolean } Optional settings.
+---@return boolean
+function Player:discharge_weapon_charge(opts) end
+
+---Returns the active upgrade declaration name or nil.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function Player:weapon_mod() end
+
+---Activates an upgrade or deactivates the current upgrade with nil.
+---Realm: server. Leaves behind: entity.
+---@param upgrade string|nil
+---@return boolean
+function Player:set_weapon_mod(upgrade) end
+
+---Checks whether the weapon can fire in the selected or current mode.
+---Realm: server. Leaves behind: none.
+---@param mode? integer 0 for primary or 1 for secondary.
+---@return boolean|nil
+function Player:weapon_can_fire(mode) end
 
 ---A projectile in flight.
 ---@class Projectile : Animated
@@ -212,11 +303,170 @@ function Projectile:steer(target, speed) end
 ---@return boolean|nil ok # nil when the projectile is gone
 function Projectile:explode() end
 
----Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity.
+---Returns the last gravity set on this projectile in game units per second squared, or nil if unset.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Projectile:gravity() end
+
+---Sets the downward acceleration of a projectile this mod launched.
 ---Realm: server. Leaves behind: entity.
----@param gravity? number game units per second squared, 0 or more; omit to read
----@return number|boolean|nil result # when reading, the gravity last set (nil when none was set); when setting, true when applied
-function Projectile:gravity(gravity) end
+---@param gravity number Nonnegative game units per second squared.
+---@return boolean
+function Projectile:set_gravity(gravity) end
+
+---The first-person hands of a live player.
+---@class Hands : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local Hands = {}
+
+---Returns the player who owns this handle, or nil when gone.
+---Realm: server. Leaves behind: none.
+---@return Player|nil
+function Hands:owner() end
+
+---An item in the live inventory of its owner.
+---@class Item : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local Item = {}
+
+---Returns the player who owns this handle, or nil when gone.
+---Realm: server. Leaves behind: none.
+---@return Player|nil
+function Item:owner() end
+
+---Returns the full declaration name, or nil when gone.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function Item:decl() end
+
+---An inventory weapon, including its inherited item methods.
+---@class Weapon : Item
+local Weapon = {}
+
+---Returns the current fire mode, 0 or 1.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function Weapon:weapon_fire_mode() end
+
+---Selects the requested fire mode.
+---Realm: server. Leaves behind: entity.
+---@param mode integer 0 for primary or 1 for secondary.
+---@param opts? { force?: boolean } Optional settings.
+---@return boolean
+function Weapon:set_weapon_fire_mode(mode, opts) end
+
+---Returns the charge fraction.
+---Realm: server. Leaves behind: none.
+---@return number|nil
+function Weapon:weapon_charge() end
+
+---Sets the charge fraction and uses the full-charge transition at one.
+---Realm: server. Leaves behind: entity.
+---@param fraction number From 0 to 1.
+---@return boolean
+function Weapon:set_weapon_charge(fraction) end
+
+---Begins discharging the weapon.
+---Realm: server. Leaves behind: entity.
+---@param opts? { force?: boolean } Optional settings.
+---@return boolean
+function Weapon:discharge_weapon_charge(opts) end
+
+---Returns the active upgrade declaration name or nil.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function Weapon:weapon_mod() end
+
+---Activates an upgrade or deactivates the current upgrade with nil.
+---Realm: server. Leaves behind: entity.
+---@param upgrade string|nil
+---@return boolean
+function Weapon:set_weapon_mod(upgrade) end
+
+---Checks whether the weapon can fire in the selected or current mode.
+---Realm: server. Leaves behind: none.
+---@param mode? integer 0 for primary or 1 for secondary.
+---@return boolean|nil
+function Weapon:weapon_can_fire(mode) end
+
+---A condition in the active effect list of a player.
+---@class StatusEffect : Handle
+---@field state table Your own values for this entity; they last as long as it does.
+local StatusEffect = {}
+
+---Returns the player who owns this handle, or nil when gone.
+---Realm: server. Leaves behind: none.
+---@return Player|nil
+function StatusEffect:owner() end
+
+---Returns the full declaration name, or nil when gone.
+---Realm: server. Leaves behind: none.
+---@return string|nil
+function StatusEffect:decl() end
+
+---Removes this effect through its native override.
+---Realm: server. Leaves behind: entity.
+---@return boolean
+function StatusEffect:remove() end
+
+---Read-only damage parameters valid during the callback.
+---@class DamageView : View
+local DamageView = {}
+
+---Returns the traced body ID or nil when the hit has no contact record.
+---Realm: server. Leaves behind: none.
+---@return integer|nil
+function DamageView:location() end
+
+---Explosions, area damage and per-weapon presentation settings.
+---@class WeaponApi
+weapon = {}
+
+---Deals area damage around a point as the damage decl describes, credited to the attacker.
+---Realm: server. Leaves behind: none.
+---@param center Vec3|Entity
+---@param damage string name of a damage decl
+---@param attacker? Entity default the world
+---@return boolean ok # false when the damage could not be queued
+function weapon.radius_damage(center, damage, attacker) end
+
+---Deals area damage at a point and optionally spawns an effect entity there.
+---Realm: server. Leaves behind: entity.
+---@param position Vec3|Entity
+---@param damage string name of a damage decl
+---@param effect? string name of one of this mod's entityDefs, spawned at the position
+---@param attacker? Entity default the world
+---@return Entity|nil effect # the spawned effect entity, or nil when no effect was given or it could not be made
+function weapon.explode(position, damage, effect, attacker) end
+
+---Controls hitscan tracer visibility in the firing player's first-person camera.
+---Realm: shared. Leaves behind: camera.
+---@param weapon string A weapon declaration in this mod.
+---@param visible boolean False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation.
+---@return boolean # True when the presentation setting was applied.
+function weapon.set_first_person_weapon_tracers(weapon, visible) end
+
+---Applies constant-rate hip spread recovery and stance-specific limits to this weapon.
+---Realm: shared. Leaves behind: entity.
+---@param weapon string A weapon declaration in this mod.
+---@param crouch_range number Angular range above the native crouched minimum at maximum hip spread.
+---@param crouch_recovery_ticks integer Full-to-zero crouched recovery in native game ticks, 960 per second.
+---@param movement_rate? number Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator.
+---@param movement_threshold? number Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery.
+---@return boolean # True when the spread response is available.
+function weapon.set_weapon_spread_response(weapon, crouch_range, crouch_recovery_ticks, movement_rate, movement_threshold) end
+
+---Returns whether the weapon shows tracers in first person.
+---Realm: shared. Leaves behind: none.
+---@param weapon string A weapon declaration in this mod.
+---@return boolean
+function weapon.first_person_weapon_tracers(weapon) end
+
+---Returns the configured crouch range, recovery ticks, movement rate and threshold or nil for stock behavior.
+---Realm: shared. Leaves behind: none.
+---@param weapon string A weapon declaration in this mod.
+---@return table|nil
+function weapon.weapon_spread_response(weapon) end
 
 ---Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.
 ---Realm: server. Handlers combine: notify.
@@ -238,7 +488,7 @@ function on.weapon_deploy(key, handler, opts) end
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, weapon: string, next: string): boolean|nil
 ---@param opts? table Priority, class or entityDef filter.
-function on.weapon_holster(key, handler, opts) end
+function on.before_weapon_holster(key, handler, opts) end
 
 ---Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own.
 ---Realm: server. Handlers combine: exclusive.
@@ -248,36 +498,107 @@ function on.weapon_holster(key, handler, opts) end
 ---@param opts? table Priority, class or entityDef filter.
 function on.weapon_fire(key, handler, opts) end
 
----Deals area damage around a point as the damage decl describes, credited to the attacker.
----Realm: server. Leaves behind: none.
----@param center Vec3|Entity
----@param damage string name of a damage decl
----@param attacker? Entity default the world
----@return boolean ok # false when the damage could not be queued
-function radius_damage(center, damage, attacker) end
+---Runs when the engine updates a carried weapon.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, weapon: Weapon)
+---@param opts? table Priority, class or entityDef filter.
+function on.weapon_think(key, handler, opts) end
 
----Deals area damage at a point and optionally spawns an effect entity there.
----Realm: server. Leaves behind: entity.
----@param position Vec3|Entity
----@param damage string name of a damage decl
----@param effect? string name of one of this mod's entityDefs, spawned at the position
----@param attacker? Entity default the world
----@return Entity|nil effect # the spawned effect entity, or nil when no effect was given or it could not be made
-function explode(position, damage, effect, attacker) end
+---Filters an alternate trigger action with its fire mode and force flag.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, weapon: Weapon, mode: integer, force: boolean): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_weapon_alt_fire(key, handler, opts) end
 
----Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection.
----Realm: shared. Leaves behind: camera.
----@param weapon string A weapon declaration in this mod.
----@param visible boolean False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation.
----@return boolean # True when the presentation setting was applied.
-function set_first_person_weapon_tracers(weapon, visible) end
+---Filters pickup use before the native checks.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, pickup: Entity): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_pickup(key, handler, opts) end
 
----Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions.
----Realm: shared. Leaves behind: entity.
----@param weapon string A weapon declaration in this mod.
----@param crouch_range number Angular range above the native crouched minimum at maximum hip spread.
----@param crouch_recovery_ticks integer Full-to-zero crouched recovery in native game ticks, 960 per second.
----@param movement_rate? number Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator.
----@param movement_threshold? number Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery.
----@return boolean # True when the spread response is available.
-function set_weapon_spread_response(weapon, crouch_range, crouch_recovery_ticks, movement_rate, movement_threshold) end
+---Filters a shot before tracing its pellets, accepting a table with start, direction, range, scale and spread or false to cancel.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|table|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(attacker: Entity|nil, weapon: string|nil, projectile: string, shot: table): boolean|table|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_hitscan(key, handler, opts) end
+
+---Reports an alternate trigger action with its fire mode and force flag.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, weapon: Weapon, mode: integer, force: boolean)
+---@param opts? table Priority, class or entityDef filter.
+function on.weapon_alt_fire(key, handler, opts) end
+
+---Reports a successful pickup.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, pickup: Entity)
+---@param opts? table Priority, class or entityDef filter.
+function on.pickup(key, handler, opts) end
+
+---Reports a traced shot with its origin, direction, range, scale, spread and pellet count.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(attacker: Entity|nil, weapon: string|nil, projectile: string, shot: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.hitscan_shot(key, handler, opts) end
+
+---Reports the start and finish of a native reload as phases start and finish.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, weapon: Weapon, mode: integer, phase: string)
+---@param opts? table Priority, class or entityDef filter.
+function on.weapon_reload(key, handler, opts) end
+
+---Reports apply and remove transitions while the status slot is available.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(owner: Actor, effect: StatusEffect|nil, phase: string)
+---@param opts? table Priority, class or entityDef filter.
+function on.status_effect(key, handler, opts) end
+
+---Filters a loot drop before the engine selects items.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(victim: Entity, killer: Entity|nil, reason: integer): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_loot_drop(key, handler, opts) end
+
+---Reports a projectile explosion and the entity struck, if any.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(projectile: Projectile, hit: Entity|nil)
+---@param opts? table Priority, class or entityDef filter.
+function on.projectile_explode(key, handler, opts) end
+
+---Filters a first-person melee action.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, force: boolean): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_melee(key, handler, opts) end
+
+---Filters an equipment throw with its hand slot and speed.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, item: Item|nil, slot: integer, speed: number): boolean|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_throw_item(key, handler, opts) end
+
+---Filters a local weapon sound, returning a sound declaration name to replace it or false to silence it.
+---Realm: shared. Handlers combine: filter.
+---The handler may return boolean|string|nil: False cancels this action and skips later handlers.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, weapon: Weapon|nil, sound: string): boolean|string|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_weapon_sound(key, handler, opts) end

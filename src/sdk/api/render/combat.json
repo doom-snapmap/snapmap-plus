@@ -42,7 +42,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.CameraShake", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderWorldLocal.AddRenderLight", "render.message.idClientGameMsg_TriggerFX", "render.message.idClientGameMsg_TriggerLocalFX", "render.snapmap.idSnapMapAction_Camera_Shake", "render.snapmap.idSnapMapAction_PlayerCamera_Shake", "render.snapmap.idSnapMapGameEntity_Spawner_Fx", "render.system.dynamic_light", "render.system.screen_overlay", "ai.idAI2.slot119_StartFXAtPoint", "anim.idAI2.ae_startFX_Networked", "entity.idEntity.slot062_StartFXAtOrigin", "entity.idEntity.slot063_StartFXAt", "entity.idEntity.slot071_PlayImpactEffect", "entity.idEntity.slot072_PlayImpactEffectAt", "net.system.networked_fx"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.play_effect,'missing_probe_effect',{-248,-1944,160})", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "local fx=render.play_effect('probe_fx',{-248,-1944,160}); r=(fx~=nil and fx:is_spawned_effect() and render.stop_effect(fx))", "expect": "r", "frames": 3 },
       "doc": "Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity."
     },
     {
@@ -57,7 +57,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.combat.effects"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.move_effect,prop,{-248,-1944,160})", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "if net.is_client() then render.move_effect(prop,{-248,-1944,160}) else local fx=assert(render.play_effect('probe_fx',{-248,-1944,160})); r=(render.move_effect(fx,{-240,-1944,180}) and render.stop_effect(fx)) end", "expect": "r", "frames": 3 },
       "doc": "Moves, and optionally turns, an effect entity that play_effect spawned at a position."
     },
     {
@@ -71,7 +71,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.combat.effects", "anim.idAI2.ae_stopFX_Networked"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.stop_effect,prop)", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "if net.is_client() then render.stop_effect(prop) else local fx=assert(render.play_effect('probe_fx',{-248,-1944,160})); r=render.stop_effect(fx) end", "expect": "r", "frames": 3 },
       "doc": "Stops an effect condition on an entity, or removes an effect entity spawned at a position."
     },
     {
@@ -234,7 +234,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.message.idClientGameMsg_StartEntityFX", "render.message.idClientGameMsg_StartTeamFXAtEntity", "render.snapmap.idSnapMapAction_Prop_EnableFX.hide_fx", "render.snapmap.idSnapMapAction_Prop_EnableFX.show_fx", "ai.idAI2.slot119_StartFXAtPoint", "anim.idAI2.ae_startFX_Networked", "entity.event.startFX", "entity.idEntity.slot054_SetInternalFXDecl", "entity.idEntity.slot057_StartFX", "entity.idEntity.slot060_StartFXAtJoint", "entity.idEntity.slot064_StartFXOnJoint"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(function() prop:start_fx(-1) end)", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "r=prop:start_fx(0)", "expect": "type(r)=='boolean'", "frames": 3 },
       "doc": "Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX."
     },
     {
@@ -247,7 +247,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.snapmap.idSnapMapAction_Prop_EnableFX.hide_fx", "render.snapmap.idSnapMapAction_Prop_EnableFX.show_fx", "anim.idAI2.ae_stopFX_Networked", "entity.event.stopFX", "entity.idEntity.slot055_StopInternalFX", "entity.idEntity.slot058_StopFX"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(function() prop:stop_fx(-1) end)", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "r=prop:stop_fx(0)", "expect": "type(r)=='boolean'", "frames": 3 },
       "doc": "Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX."
     },
     {
@@ -278,7 +278,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.combat.effects"],
-      "probe": { "fixture": "room_entities", "lua": "local e=first('idEntityFx'); r=e==nil or not e:is_spawned_effect()", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "if net.is_client() then assert(fixture_entity('fx')):is_spawned_effect() else local mfx=assert(fixture_entity('fx')); local fx=assert(render.play_effect('probe_fx',{-248,-1944,160})); r=(not mfx:is_spawned_effect() and fx:is_spawned_effect() and render.stop_effect(fx)) end", "expect": "r", "frames": 3 },
       "doc": "Tests whether this mod spawned this effect at a position and still owns it."
     }
   ]

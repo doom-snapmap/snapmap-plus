@@ -157,6 +157,28 @@ int main(void)
         "assert(not pcall(function() e:set_animation_phase(0.5) end))\n");
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);
+    /* Verify repeating() handles NODE_TAG_FILTER (type 6 with non-pointer tagMask at +0x18) and
+     * NODE_BLEND_BRANCH (type 3 with animationList at +0x58) without faulting or missing looped leaves. */
+    {
+        uint8_t tag_filter[0x20] = {0}, blend_branch[0x70] = {0}, root_branch[0x40] = {0}, bl_leaf[0x30] = {0};
+        void *anim_list[1] = { bl_leaf };
+        ANIM_AT(uint8_t, tag_filter, 8) = 6;
+        ANIM_PTR(tag_filter, 0x10) = (void *)(uintptr_t)0x1234;
+        ANIM_AT(uint32_t, tag_filter, 0x18) = 7;
+        ANIM_AT(uint8_t, bl_leaf, 8) = 2;
+        ANIM_PTR(bl_leaf, 0x10) = asset;
+        ANIM_AT(uint8_t, bl_leaf, 0x1d) = 1;
+        ANIM_AT(uint8_t, blend_branch, 8) = 3;
+        ANIM_PTR(blend_branch, 0x58) = anim_list;
+        ANIM_AT(int, blend_branch, 0x60) = 1;
+        ANIM_AT(uint8_t, root_branch, 8) = 0;
+        ANIM_PTR(root_branch, 0x10) = tag_filter;
+        ANIM_PTR(root_branch, 0x18) = blend_branch;
+        ANIM_PTR(stack, 0x29d0) = root_branch;
+        run("api = 1\nlocal e=ent(); assert(e:clip_info('idle').looped)\n");
+        sh_script_map_end();
+        ANIM_PTR(stack, 0x29d0) = NULL;
+    }
     ANIM_PTR(asset, 0x50) = "different.skel";
     run("api = 1\nlocal e=ent(); assert(not e:clip_info('idle') and not e:play_animation('idle'))\n");
     ANIM_PTR(asset, 0x50) = "test.skel";

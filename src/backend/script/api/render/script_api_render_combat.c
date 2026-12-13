@@ -2115,12 +2115,8 @@ static int l_steer(lua_State *L)
 static int l_p_gravity(lua_State *L)
 {
     sh_script_handle h = 0;
-    double g;
-    float down[3];
-    sh_script_earg a;
     void *p;
-    int ok;
-    if (lua_isnoneornil(L, 2)) {
+    {
         launch_val *v;
         int has = 0;
         float grav = 0.0f;
@@ -2135,10 +2131,20 @@ static int l_p_gravity(lua_State *L)
         lua_pushnumber(L, (lua_Number)grav);
         return 1;
     }
+}
+
+static int l_p_set_gravity(lua_State *L)
+{
+    sh_script_handle h = 0;
+    double g;
+    float down[3];
+    sh_script_earg a;
+    void *p;
+    int ok;
     g = sh_script_api_check_number(L, 2, "gravity", "the gravity in units per second squared");
     if (!(g >= 0)) sh_script_refuse(L, "\"gravity\" needs a gravity of 0 or more, got %g", g);
     p = own_projectile(L, 1, "gravity");
-    if (!p) return nil1(L);
+    if (!p) return bool1(L, 0);
     down[0] = 0; down[1] = 0; down[2] = (float)-g;
     a = sh_script_earg_vec(down);
     ok = sh_script_api_event(p, "setGravity", &a, 1, NULL);

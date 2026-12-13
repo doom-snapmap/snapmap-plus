@@ -32,10 +32,49 @@ static void feature(lua_State *L, const ph_contact *c, void *ent)
     lua_pushstring(L,"stone"); lua_setfield(L,-2,"material");
 }
 
+int sh_physics_clip_read_polygon(void *model, int feature, float (*out)[5], int cap);
+
+typedef struct {
+    const void *const *vt;
+    int count;
+    int pad0;
+    float (*points)[5];
+    int capacity;
+    int pad1;
+} test_winding;
+
+static unsigned char fake_get_polygon(void *model, int feature, void *w)
+{
+    test_winding *tw = (test_winding *)w;
+    void (*clear_fn)(void *) = (void (*)(void *))(tw->vt ? tw->vt[1] : NULL);
+    unsigned char (*realloc_fn)(void *, int, unsigned char) =
+        (unsigned char (*)(void *, int, unsigned char))(tw->vt ? tw->vt[2] : NULL);
+    (void)model;
+    CHECK(feature == 7 && clear_fn != NULL && realloc_fn != NULL);
+    tw->count = 99;
+    clear_fn(tw);
+    CHECK(tw->count == 0 && tw->capacity == 255 && realloc_fn(tw, 300, 1) == 0);
+    for (int i = 0; i < 3; i++) {
+        tw->points[i][0] = (float)(i + 1);
+        tw->points[i][1] = (float)(i + 2);
+        tw->points[i][2] = (float)(i + 3);
+        tw->count++;
+    }
+    return 1;
+}
+
 #ifndef PHYSICS_WORLD
 int main(void)
 {
     static const ph_engine adapter={NULL,cast,material,visible,global_field,feature};
+    {
+        const void *vt[23] = {0};
+        struct { const void *const *vt; } fake_model = { vt };
+        float pts[255][5] = {{0}};
+        vt[22] = (const void *)fake_get_polygon;
+        CHECK(sh_physics_clip_read_polygon(&fake_model, 7, pts, 255) == 3);
+        CHECK(pts[2][0] == 3.0f && pts[2][1] == 4.0f && pts[2][2] == 5.0f);
+    }
     start_physics(&k_engine);
     ph_host=&adapter;
     verify("local r=physics.trace_box(z,u,-u,u,{ignore={e,ent(0)},mask='CONTENTS_WATER'})\n"

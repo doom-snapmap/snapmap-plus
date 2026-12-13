@@ -1,7 +1,7 @@
 {
  "name": "arena_player",
  "needs": [],
- "notes": "Stock combat shotgun, plasma rifle, ammo, armor, health and haste spawners.",
+ "notes": "Stock pickups, screen, cinematic camera and two ambush encounters.",
  "entities": {
   "combat_shotgun": {
    "class": "idSnapMapGameEntity_Spawner",
@@ -66,6 +66,94 @@
     200,
     1200,
     0.25
+   ],
+   "doc": ""
+  },
+  "screen": {
+   "class": "idInteractable",
+   "inherit": "snapmaps/interactibles/gui/screen_5",
+   "uid": 68,
+   "at": [
+    -1200,
+    800,
+    1.75
+   ],
+   "doc": ""
+  },
+  "view": {
+   "class": "idSnapMapGameEntity_Camera",
+   "inherit": "snapmaps/camera/camera",
+   "uid": 69,
+   "at": [
+    -1550,
+    1100,
+    140
+   ],
+   "doc": ""
+  },
+  "level": {
+   "class": "idSnapMapGameEntity_Level",
+   "inherit": "snapmaps/world/level",
+   "uid": 70,
+   "at": [
+    -980,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "started": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/world/level_started",
+   "uid": 71,
+   "at": [
+    -940,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "sync_0": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_unwilling",
+   "uid": 72,
+   "at": [
+    1250,
+    640,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_sync_0": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 73,
+   "at": [
+    -860,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "sync_1": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_unwilling",
+   "uid": 74,
+   "at": [
+    1250,
+    1520,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_sync_1": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 75,
+   "at": [
+    -780,
+    400,
+    64
    ],
    "doc": ""
   }

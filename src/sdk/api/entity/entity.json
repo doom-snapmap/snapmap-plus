@@ -140,7 +140,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.classes.base", "physics.idPhysics.SetLinearVelocity"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); ok=e:set_velocity({0,0,350})", "expect": "ok and e:position().z>p.z and e:velocity().z>0", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); ok=e:set_velocity({0,0,350})", "expect": "ok and e:position().z>p.z and e:velocity().z>0", "frames": 3 },
       "doc": "Sets the entity's velocity."
     },
     {
@@ -437,7 +437,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot117_AddForce", "physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); e:wake_physics(); ok=e:add_force({0,0,900000},p,{body=0})", "expect": "ok and e:position().z>p.z", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); e:wake_physics(); ok=e:add_force({0,0,900000},p,{body=0})", "expect": "ok and e:position().z>p.z", "frames": 3 },
       "doc": "Applies a world-space force at the given point or at the entity origin."
     },
     {
@@ -448,7 +448,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot120_ActivatePhysics", "physics.idPhysics.Activate", "physics.idPhysicsCallbacks.ActivatePhysics"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); p=e:position(); p.z=p.z+80; e:set_position(p); e:sleep_physics(); ok=e:wake_physics()", "expect": "ok and e:position().z<p.z", "frames": 6 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); p.z=p.z+80; e:set_position(p); e:sleep_physics(); ok=e:wake_physics()", "expect": "ok and e:position().z<p.z", "frames": 6 },
       "doc": "Wakes the physics object."
     },
     {
@@ -459,7 +459,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot121_PutPhysicsToRest", "physics.idPhysics.PutToRest", "physics.idPhysicsCallbacks.PutPhysicsToRest"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); e:set_velocity({0,0,70}); ok=e:sleep_physics()", "expect": "ok and math.abs(e:velocity().z)<2", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); e:set_velocity({0,0,70}); ok=e:sleep_physics()", "expect": "ok and math.abs(e:velocity().z)<2", "frames": 3 },
       "doc": "Puts the physics object to rest."
     },
     {
@@ -537,7 +537,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["entity.idEntity.on_untouch"],
-      "probe": { "fixture": "room_entities", "lua": "v=assert(entity.all('idVolume_Gravity')[1]); e=assert(entity.all('idSnapDroppable')[1]); seen=0; on.untouch(v,function(s,o,i) if s==v and o==e and type(i)=='number' then seen=seen+1 end end); p=v:position(); p.z=p.z+450; e:set_position(p); e:set_velocity({0,0,-500})", "expect": "seen>0", "frames": 120 },
+      "probe": { "fixture": "room_entities", "lua": "v=assert(entity.all('idVolume_Gravity')[1]); e=assert(entity.all('idSnapDroppable')[1]); seen=0; on.untouch(v,function(s,o,i) if s==v and o==e and type(i)=='number' then seen=seen+1 end end); p=v:position(); p.z=p.z+64; e:set_position(p); e:set_velocity({0,0,-600})", "expect": "seen>0", "frames": 60 },
       "doc": "Observes untouch through on.event, sharing its keys and filters and ignoring all callback returns."
     },
     {

@@ -1,7 +1,7 @@
 {
  "name": "room_entities",
  "needs": [],
- "notes": "Door, lift, light, speaker, screen, trigger, gravity volume and two props.",
+ "notes": "Door, lift, light, speaker, screen, trigger, fx, gravity volume and two props.",
  "entities": {
   "door": {
    "class": "idInteractable_Obstacle_SnapDoor",
@@ -112,6 +112,17 @@
     0.25
    ],
    "doc": "Base trigger with its own clip box for checking enable and disable independently of the SnapMap volume."
+  },
+  "fx": {
+   "class": "idEntityFx",
+   "inherit": "snapmaps/unknown",
+   "uid": 72,
+   "at": [
+    -1250.0,
+    1000.0,
+    64.0
+   ],
+   "doc": "A placed idEntityFx instance for effect-handle queries and client realm refusal checks."
   }
  }
 }

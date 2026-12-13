@@ -699,6 +699,7 @@ typedef struct site_state {
     uint8_t       *address;    /* inline: the function entry; callsite: the call instruction; NULL until bound */
     const char    *sig;        /* the target signature's name, from its boot result */
     unsigned char  tried;      /* placement was attempted and refused: never again */
+    unsigned char  used_by[SH_SCRIPT_HOOK_COUNT]; /* hooks that placed this site (shared/custom vslots) */
     char           why[256];   /* the refusal sentence, "<module>:<site>: ..." without the prefix */
 } site_state;
 
@@ -826,6 +827,14 @@ int sh_hook_site_from(unsigned site, const void *return_address)
     return site < g_nsite && sh_site_patch_from(&g_site[site].patch, return_address);
 }
 
+void sh_hook_site_use(unsigned site, int hook_kind)
+{
+    if (hook_kind < 0 || hook_kind >= SH_SCRIPT_HOOK_COUNT) return;
+    AcquireSRWLockExclusive(&g_site_lock);
+    if (site < g_nsite) g_site[site].used_by[hook_kind] = 1;
+    ReleaseSRWLockExclusive(&g_site_lock);
+}
+
 /* A vslot site's slots go back once none of the hooks it delivers has a handler. */
 void sh_hook_sites_idle(void)
 {
@@ -835,7 +844,8 @@ void sh_hook_sites_idle(void)
         int busy = 0;
         if (SH_API_SITES[i].kind != SH_API_SITE_KIND_VSLOT || !g_site[i].patch.placed) continue;
         for (k = 0; k < SH_SCRIPT_HOOK_COUNT && !busy; k++)
-            if (SH_SCRIPT_HOOKS[k].site == (short)i && sh_script_hook_active((int)k)) busy = 1;
+            if ((SH_SCRIPT_HOOKS[k].site == (short)i || g_site[i].used_by[k]) && sh_script_hook_active((int)k))
+                busy = 1;
         if (!busy) sh_site_patch_restore(&g_site[i].patch);
     }
     ReleaseSRWLockExclusive(&g_site_lock);

@@ -157,6 +157,9 @@ int sh_hook_site_placed(unsigned site);
 void *sh_hook_site_original(unsigned site, const void *object);
 /* 1 when a trampoline called with this return address runs its hooks (sh_site_patch_from). */
 int sh_hook_site_from(unsigned site, const void *return_address);
+/* Record that hook `hook_kind` (SH_SCRIPT_HOOK_*) uses `site`, so shared/custom vslot sites stay placed while any
+ * associated hook remains active and restore once all of them go idle. */
+void sh_hook_site_use(unsigned site, int hook_kind);
 /* Puts back the slots of every vslot site none of whose hooks has a handler (the runtime's hook-idle callback). */
 void sh_hook_sites_idle(void);
 /* Every site of the table with its state, for sh_scripts hooks; returns the count. */

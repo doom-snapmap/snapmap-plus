@@ -35,7 +35,7 @@
       ],
       "realm": "server", "teardown": "environment",
       "covers": ["render.idPlayerViewCallbacks.BlendEnvironmentOverride", "render.idPlayerViewCallbacks.ClearEnvironmentOverride", "render.idPlayerViewCallbacks.PopEnvironmentOverride", "render.idPlayerViewCallbacks.PushEnvironmentOverride", "render.message.idClientGameMsg_CameraSetEnvironment", "render.message.idClientGameMsg_PlayerCameraSetEnvironment", "render.snapmap.idSnapMapAction_Camera_SetEnvironment", "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment", "render.system.screen_overlay"],
-      "probe": { "fixture": "empty", "lua": "r=not pcall(render.set_environment,'missing_probe_env')", "expect": "r and render.environment()==nil", "frames": 3 },
+      "probe": { "fixture": "empty", "lua": "r=render.set_environment('probe_env'); ok=(r==true and render.environment()=='probe_env'); render.clear_environment()", "expect": "ok", "frames": 3 },
       "doc": "Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment."
     },
     {
@@ -50,7 +50,7 @@
       ],
       "realm": "server", "teardown": "environment",
       "covers": ["render.idRenderWorldLocal.AddEnvironmentArea", "render.message.idClientGameMsg_SetModuleEnvironment", "render.snapmap.idSnapMapAction_Module_SetEnvironment"],
-      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.environment_area,'missing_probe_env',{0,0,0},{1,1,1})", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "local h=render.environment_area('probe_env',{-300,-2000,100},{-200,-1900,300}); r=(h~=nil and h:remove()==true)", "expect": "r", "frames": 3 },
       "doc": "Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it."
     },
     {
@@ -72,7 +72,7 @@
       ],
       "realm": "server", "teardown": "environment",
       "covers": ["render.idRenderWorldLocal.AddEnvironmentArea"],
-      "probe": { "fixture": "room_entities", "lua": "local ok,h=pcall(render.environment_area,'missing_probe_env',{0,0,0},{1,1,1}); r=ok and h and h:remove() or not ok", "expect": "r", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "local h=assert(render.environment_area('probe_env',{-300,-2000,100},{-200,-1900,300})); r=(h:remove()==true and h:remove()==true)", "expect": "r", "frames": 3 },
       "doc": "Ends the area so the level's own lighting returns inside its box."
     }
   ]

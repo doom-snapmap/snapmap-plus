@@ -2,357 +2,2854 @@
   "doc": "A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.",
   "api": [
     {
-      "name": "set_first_person_weapon_tracers", "form": "global", "c": "l_set_first_person_weapon_tracers",
+      "name": "weapon.set_first_person_weapon_tracers",
+      "form": "field",
+      "c": "l_set_first_person_weapon_tracers",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "A weapon declaration in this mod." },
-        { "name": "visible", "type": "boolean", "doc": "False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "A weapon declaration in this mod."
+        },
+        {
+          "name": "visible",
+          "type": "boolean",
+          "doc": "False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the presentation setting was applied." }
+        {
+          "type": "boolean",
+          "doc": "True when the presentation setting was applied."
+        }
       ],
-      "realm": "shared", "teardown": "camera",
-      "covers": ["weapon.idWeaponTraceManager.tracers"],
-      "doc": "Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection."
+      "realm": "shared",
+      "teardown": "camera",
+      "covers": [
+        "weapon.idWeaponTraceManager.tracers"
+      ],
+      "doc": "Controls hitscan tracer visibility in the firing player's first-person camera.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=weapon.set_first_person_weapon_tracers('weapon/probe',false)",
+        "expect": "r and not weapon.first_person_weapon_tracers('weapon/probe')",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "set_weapon_spread_response", "form": "global", "c": "l_set_weapon_spread_response",
+      "name": "weapon.set_weapon_spread_response",
+      "form": "field",
+      "c": "l_set_weapon_spread_response",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "A weapon declaration in this mod." },
-        { "name": "crouch_range", "type": "number", "doc": "Angular range above the native crouched minimum at maximum hip spread." },
-        { "name": "crouch_recovery_ticks", "type": "integer", "doc": "Full-to-zero crouched recovery in native game ticks, 960 per second." },
-        { "name": "movement_rate", "type": "number", "optional": true, "doc": "Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator." },
-        { "name": "movement_threshold", "type": "number", "optional": true, "doc": "Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "A weapon declaration in this mod."
+        },
+        {
+          "name": "crouch_range",
+          "type": "number",
+          "doc": "Angular range above the native crouched minimum at maximum hip spread."
+        },
+        {
+          "name": "crouch_recovery_ticks",
+          "type": "integer",
+          "doc": "Full-to-zero crouched recovery in native game ticks, 960 per second."
+        },
+        {
+          "name": "movement_rate",
+          "type": "number",
+          "optional": true,
+          "doc": "Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator."
+        },
+        {
+          "name": "movement_threshold",
+          "type": "number",
+          "optional": true,
+          "doc": "Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the spread response is available." }
+        {
+          "type": "boolean",
+          "doc": "True when the spread response is available."
+        }
       ],
-      "realm": "shared", "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_spread", "weapon.idWeapon.GetWeaponSpread"],
-      "doc": "Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions."
+      "realm": "shared",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.weapon_spread",
+        "weapon.idWeapon.GetWeaponSpread"
+      ],
+      "doc": "Applies constant-rate hip spread recovery and stance-specific limits to this weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=weapon.set_weapon_spread_response('weapon/probe',2,240,1,0.2)",
+        "expect": "r and weapon.weapon_spread_response('weapon/probe').movement_rate==1",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "active_weapon", "form": "method", "on": "player", "c": "l_active_weapon",
+      "name": "active_weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_active_weapon",
       "args": [],
       "returns": [
-        { "type": "string|nil", "doc": "The full name of the weapon's decl; nil when the player holds none or it cannot be read." }
+        {
+          "type": "string|nil",
+          "doc": "The full name of the weapon's decl; nil when the player holds none or it cannot be read."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.SelectWeapon"],
-      "doc": "Returns the name of the weapon the player has equipped."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.SelectWeapon"
+      ],
+      "doc": "Returns the name of the weapon the player has equipped.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); n=p:active_weapon()",
+        "expect": "n and p:weapon():decl()==n",
+        "frames": 3
+      }
     },
     {
-      "name": "give_weapon", "form": "method", "on": "player", "c": "l_give_weapon",
+      "name": "give_weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_give_weapon",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The weapon's entityDef or weapon decl: a name from this mod, or native(\"name\") for one of DOOM's own." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo)." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "The weapon's entityDef or weapon decl: a name from this mod, or native(\"name\") for one of DOOM's own."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the weapon was given." }
+        {
+          "type": "boolean",
+          "doc": "True when the weapon was given."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_inventory", "snapmap.system.loadout"],
-      "doc": "Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.weapon_inventory",
+        "snapmap.system.loadout"
+      ],
+      "doc": "Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo.",
+      "opts": [
+        {
+          "name": "play_intro",
+          "type": "boolean",
+          "doc": "Force or suppress the pickup introduction."
+        },
+        {
+          "name": "select",
+          "type": "boolean",
+          "doc": "Equip immediately, by default when playing the introduction."
+        },
+        {
+          "name": "ammo",
+          "type": "integer",
+          "doc": "Override the starting ammo count with a nonnegative amount."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:give_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{select=false})",
+        "expect": "r and p:has_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'))",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "select_weapon", "form": "method", "on": "player", "c": "l_select_weapon",
+      "name": "select_weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_select_weapon",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The weapon to equip: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "The weapon to equip: a name from this mod, or native(\"name\") for one of DOOM's own."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the player accepted the selection." }
+        {
+          "type": "boolean",
+          "doc": "True when the player accepted the selection."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idPlayer.SelectWeapon", "weapon.idInventoryItem.OnEquip"],
-      "doc": "Makes the player switch to a weapon."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.SelectWeapon",
+        "weapon.idInventoryItem.OnEquip"
+      ],
+      "doc": "Makes the player switch to a weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); p:give_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')); r=p:select_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'))",
+        "expect": "r and p:weapon()==p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'))",
+        "frames": 25,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "has_weapon", "form": "method", "on": "player", "c": "l_has_weapon",
+      "name": "has_weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_has_weapon",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The weapon decl or entityDef name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "The weapon decl or entityDef name: a name from this mod, or native(\"name\") for one of DOOM's own."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the player's inventory contains the weapon." }
+        {
+          "type": "boolean",
+          "doc": "True when the player's inventory contains the weapon."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.weapon_inventory"],
-      "doc": "Returns whether the player has a given weapon in inventory."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.weapon_inventory"
+      ],
+      "doc": "Returns whether the player has a given weapon in inventory.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); n=assert(p:active_weapon())",
+        "expect": "p:has_weapon(native(n))",
+        "frames": 3
+      }
     },
     {
-      "name": "weapons", "form": "method", "on": "player", "c": "l_weapons",
+      "name": "weapons",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapons",
       "args": [],
       "returns": [
-        { "type": "string[]", "doc": "List of weapon decl names currently in the player's inventory." }
+        {
+          "type": "string[]",
+          "doc": "List of weapon decl names currently in the player's inventory."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.weapon_inventory"],
-      "doc": "Returns all weapon decl names currently in the player's inventory."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.weapon_inventory"
+      ],
+      "doc": "Returns all weapon decl names currently in the player's inventory.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); t=p:weapons()",
+        "expect": "#t>0 and p:has_weapon(native(t[1]))",
+        "frames": 3
+      }
     },
     {
-      "name": "take_weapon", "form": "method", "on": "player", "c": "l_take_weapon",
+      "name": "take_weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_take_weapon",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The weapon decl or entityDef to remove: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "The weapon decl or entityDef to remove: a name from this mod, or native(\"name\") for one of DOOM's own."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the weapon was removed from inventory." }
+        {
+          "type": "boolean",
+          "doc": "True when the weapon was removed from inventory."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_inventory", "snapmap.system.loadout"],
-      "doc": "Removes a weapon from the player's inventory."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.weapon_inventory",
+        "snapmap.system.loadout"
+      ],
+      "doc": "Removes a weapon from the player's inventory.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); p:give_weapon(native('weapon/player/coop/loadout/plasma_rifle_mp_base'),{select=false}); r=p:take_weapon(native('weapon/player/coop/loadout/plasma_rifle_mp_base'))",
+        "expect": "r and not p:has_weapon(native('weapon/player/coop/loadout/plasma_rifle_mp_base'))",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "has_perk", "form": "method", "on": "player", "c": "l_has_perk",
+      "name": "has_perk",
+      "form": "method",
+      "on": "player",
+      "c": "l_has_perk",
       "args": [
-        { "name": "perk", "type": "string", "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        {
+          "name": "perk",
+          "type": "string",
+          "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the player has the perk available." }
+        {
+          "type": "boolean",
+          "doc": "True when the player has the perk available."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.perk_lists"],
-      "doc": "Returns whether the player has a given perk unlocked or available."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.perk_lists"
+      ],
+      "doc": "Returns whether the player has a given perk unlocked or available.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:has_perk(native('perk/double_jump'))",
+        "expect": "type(r)=='boolean'",
+        "frames": 3
+      }
     },
     {
-      "name": "perk_active", "form": "method", "on": "player", "c": "l_perk_active",
+      "name": "perk_active",
+      "form": "method",
+      "on": "player",
+      "c": "l_perk_active",
       "args": [
-        { "name": "perk", "type": "string", "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        {
+          "name": "perk",
+          "type": "string",
+          "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the perk is currently active on the player." }
+        {
+          "type": "boolean",
+          "doc": "True when the perk is currently active on the player."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idPlayer.perk_lists"],
-      "doc": "Returns whether a given perk is currently active on the player."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.perk_lists"
+      ],
+      "doc": "Returns whether a given perk is currently active on the player.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:perk_active(native('perk/double_jump'))",
+        "expect": "type(r)=='boolean'",
+        "frames": 3
+      }
     },
     {
-      "name": "hands_play_action", "form": "method", "on": "player", "c": "l_hands_play_action",
+      "name": "hands_play_action",
+      "form": "method",
+      "on": "player",
+      "c": "l_hands_play_action",
       "args": [
-        { "name": "action", "type": "string|integer", "doc": "An idHands action name (such as \"reload\", \"melee\", \"bringup\", \"bringdown\", \"charge\", \"mod_swap\", \"custom_anim\"), raw handsAction_t integer, or \"subweb/state\" animWeb path." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear." }
+        {
+          "name": "action",
+          "type": "string|integer",
+          "doc": "An idHands action name (such as \"reload\", \"melee\", \"bringup\", \"bringdown\", \"charge\", \"mod_swap\", \"custom_anim\"), raw handsAction_t integer, or \"subweb/state\" animWeb path."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the 1P hands accepted the action or animWeb transition." }
+        {
+          "type": "boolean",
+          "doc": "True when the 1P hands accepted the action or animWeb transition."
+        }
       ],
-      "realm": "client", "teardown": "entity",
-      "covers": ["weapon.idHands.actions", "anim.idPlayer.first_person_hands"],
-      "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition."
+      "realm": "client",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idHands.actions",
+        "anim.idPlayer.first_person_hands"
+      ],
+      "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition.",
+      "opts": [
+        {
+          "name": "subweb",
+          "type": "string",
+          "doc": "Name of the animation subweb."
+        },
+        {
+          "name": "interrupt_path",
+          "type": "integer",
+          "doc": "Path interruption mode, 0 none, 1 allowed, 2 immediate."
+        },
+        {
+          "name": "interrupt_blend",
+          "type": "integer",
+          "doc": "Blend interruption mode, 0 none, 1 allowed, 2 multiple."
+        },
+        {
+          "name": "return_to_idle",
+          "type": "boolean",
+          "doc": "Return to idle by default."
+        },
+        {
+          "name": "custom_anim",
+          "type": "integer",
+          "doc": "Custom hands animation index."
+        },
+        {
+          "name": "custom_weapon_anim",
+          "type": "integer",
+          "doc": "Custom weapon animation index."
+        },
+        {
+          "name": "clear",
+          "type": "boolean",
+          "doc": "Clear a pending hands action."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:hands_play_action('idle')",
+        "expect": "r and p:hands_state()~=nil",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "hands_state", "form": "method", "on": "player", "c": "l_hands_state",
+      "name": "hands_state",
+      "form": "method",
+      "on": "player",
+      "c": "l_hands_state",
       "args": [],
       "returns": [
-        { "type": "table|nil", "doc": "A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable." }
+        {
+          "type": "table|nil",
+          "doc": "A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable."
+        }
       ],
-      "realm": "shared", "teardown": "none",
-      "covers": ["weapon.idHands.actions", "anim.idPlayer.first_person_hands"],
-      "doc": "Returns the player's current first-person hands state, pending action, animWeb node and active weapon."
+      "realm": "shared",
+      "teardown": "none",
+      "covers": [
+        "weapon.idHands.actions",
+        "anim.idPlayer.first_person_hands"
+      ],
+      "doc": "Returns the player's current first-person hands state, pending action, animWeb node and active weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); s=p:hands_state()",
+        "expect": "type(s)=='table' and p:hands():exists()",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_set_submesh", "form": "method", "on": "player", "c": "l_weapon_set_submesh",
+      "name": "weapon_set_submesh",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_set_submesh",
       "args": [
-        { "name": "mesh_name", "type": "string", "doc": "The named submesh on the equipped 1P weapon or hands skinned model." },
-        { "name": "visible", "type": "boolean", "doc": "True to show the submesh; false to hide it." },
-        { "name": "slot", "type": "string", "optional": true, "doc": "Which 1P model slot to target: \"right\" (default), \"left\", \"head\" or \"hands\"." }
+        {
+          "name": "mesh_name",
+          "type": "string",
+          "doc": "The named submesh on the equipped 1P weapon or hands skinned model."
+        },
+        {
+          "name": "visible",
+          "type": "boolean",
+          "doc": "True to show the submesh; false to hide it."
+        },
+        {
+          "name": "slot",
+          "type": "string",
+          "optional": true,
+          "doc": "Which 1P model slot to target: \"right\" (default), \"left\", \"head\" or \"hands\"."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the named submesh was found and updated." }
+        {
+          "type": "boolean",
+          "doc": "True when the named submesh was found and updated."
+        }
       ],
-      "realm": "client", "teardown": "entity",
-      "covers": ["weapon.idHands.item_mesh", "anim.idPlayer.first_person_hands"],
-      "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore."
+      "realm": "client",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idHands.item_mesh",
+        "anim.idPlayer.first_person_hands"
+      ],
+      "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:weapon_set_submesh('body',true,'right')",
+        "expect": "r and p:weapon():exists()",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "weapon_ammo", "form": "method", "on": "player", "c": "l_weapon_ammo",
+      "name": "weapon_ammo",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_ammo",
       "args": [
-        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"reserve\" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" reads the same ammo without that fallback." }
+        {
+          "name": "ammo_name",
+          "type": "string",
+          "optional": true,
+          "doc": "Optional \"reserve\" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" reads the same ammo without that fallback."
+        }
       ],
       "returns": [
-        { "name": "count", "type": "integer|nil", "doc": "The current ammo count, or nil when unavailable." },
-        { "name": "max_count", "type": "integer|nil", "doc": "Effective capacity for a separate magazine, or the maximum of the requested ammo item." },
-        { "name": "reserve", "type": "integer|nil", "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count." }
+        {
+          "name": "count",
+          "type": "integer|nil",
+          "doc": "The current ammo count, or nil when unavailable."
+        },
+        {
+          "name": "max_count",
+          "type": "integer|nil",
+          "doc": "Effective capacity for a separate magazine, or the maximum of the requested ammo item."
+        },
+        {
+          "name": "reserve",
+          "type": "integer|nil",
+          "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idWeapon.ammo", "weapon.idInventoryItem.GetCount", "weapon.idInventoryItem.GetMaxCount", "weapon.idWeapon.GetAmmoItem", "weapon.idWeapon.GetAmmoItemAlias", "weapon.idWeapon.GetAmmoDecl", "weapon.idWeapon.GetAmmoDeclCurrent"],
-      "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.ammo",
+        "weapon.idInventoryItem.GetCount",
+        "weapon.idInventoryItem.GetMaxCount",
+        "weapon.idWeapon.GetAmmoItem",
+        "weapon.idWeapon.GetAmmoItemAlias",
+        "weapon.idWeapon.GetAmmoDecl",
+        "weapon.idWeapon.GetAmmoDeclCurrent"
+      ],
+      "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); a=p:weapon_ammo()",
+        "expect": "a and a==p:weapon_ammo()",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_magazine", "form": "method", "on": "player", "c": "l_weapon_magazine",
+      "name": "weapon_magazine",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_magazine",
       "args": [],
       "returns": [
-        { "name": "loaded", "type": "integer|nil", "doc": "Rounds in the active magazine, or nil for a weapon without a separate magazine." },
-        { "name": "capacity", "type": "integer|nil", "doc": "Magazine capacity including active upgrades." },
-        { "name": "reserve", "type": "integer|nil", "doc": "Matching rounds in inventory, including zero after the reserve is exhausted." }
+        {
+          "name": "loaded",
+          "type": "integer|nil",
+          "doc": "Rounds in the active magazine, or nil for a weapon without a separate magazine."
+        },
+        {
+          "name": "capacity",
+          "type": "integer|nil",
+          "doc": "Magazine capacity including active upgrades."
+        },
+        {
+          "name": "reserve",
+          "type": "integer|nil",
+          "doc": "Matching rounds in inventory, including zero after the reserve is exhausted."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idWeapon.ammo", "weapon.idInventoryItem.GetCount", "weapon.idInventoryItem.GetMaxCount"],
-      "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.ammo",
+        "weapon.idInventoryItem.GetCount",
+        "weapon.idInventoryItem.GetMaxCount"
+      ],
+      "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); a,b,c=p:weapon_magazine()",
+        "expect": "a and b and a<=b and c>=0",
+        "frames": 3
+      }
     },
     {
-      "name": "set_weapon_ammo", "form": "method", "on": "player", "c": "l_set_weapon_ammo",
+      "name": "set_weapon_ammo",
+      "form": "method",
+      "on": "player",
+      "c": "l_set_weapon_ammo",
       "args": [
-        { "name": "amount", "type": "integer", "doc": "The new non-negative ammo count." },
-        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"reserve\" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" writes the same ammo without that fallback." }
+        {
+          "name": "amount",
+          "type": "integer",
+          "doc": "The new non-negative ammo count."
+        },
+        {
+          "name": "ammo_name",
+          "type": "string",
+          "optional": true,
+          "doc": "Optional \"reserve\" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" writes the same ammo without that fallback."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the ammo count was updated." }
+        {
+          "type": "boolean",
+          "doc": "True when the ammo count was updated."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idWeapon.ammo", "weapon.idInventoryItem.AddCount", "weapon.idInventoryItem.SetCount", "snapmap.system.loadout"],
-      "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.ammo",
+        "weapon.idInventoryItem.AddCount",
+        "weapon.idInventoryItem.SetCount",
+        "snapmap.system.loadout"
+      ],
+      "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); a=math.max(0,assert(p:weapon_ammo())-1); r=p:set_weapon_ammo(a)",
+        "expect": "r and p:weapon_ammo()==a",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon.ammo",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "swap_weapon_variant", "form": "method", "on": "player", "c": "l_swap_weapon_variant",
+      "name": "swap_weapon_variant",
+      "form": "method",
+      "on": "player",
+      "c": "l_swap_weapon_variant",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The variant or mod weapon decl to equip: a name from this mod, or native(\"name\") for one of DOOM's own." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "The variant or mod weapon decl to equip: a name from this mod, or native(\"name\") for one of DOOM's own."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the weapon variant swap succeeded." }
+        {
+          "type": "boolean",
+          "doc": "True when the weapon variant swap succeeded."
+        }
       ],
-      "realm": "server", "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_variant"],
-      "doc": "Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action."
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.weapon_variant"
+      ],
+      "doc": "Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action.",
+      "opts": [
+        {
+          "name": "preserve_ammo",
+          "type": "boolean",
+          "doc": "Carry ammo over by default."
+        },
+        {
+          "name": "instant",
+          "type": "boolean",
+          "doc": "Skip the switch animation, default false."
+        },
+        {
+          "name": "give",
+          "type": "boolean",
+          "doc": "Give the variant if absent, default true."
+        },
+        {
+          "name": "take_old",
+          "type": "boolean",
+          "doc": "Remove the previous variant, default false."
+        },
+        {
+          "name": "action",
+          "type": "string|integer",
+          "doc": "Play this hands action on selection."
+        },
+        {
+          "name": "submeshes",
+          "type": "table",
+          "doc": "Named submeshes and their visibility."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{instant=true,give=true})",
+        "expect": "r and p:weapon()==p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'))",
+        "frames": 25,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "retime_weapon_zoom", "form": "method", "on": "player", "c": "l_retime_weapon_zoom",
+      "name": "retime_weapon_zoom",
+      "form": "method",
+      "on": "player",
+      "c": "l_retime_weapon_zoom",
       "args": [
-        { "name": "enter_ms", "type": "integer", "doc": "Full aim-in time in milliseconds." },
-        { "name": "exit_ms", "type": "integer", "doc": "Full aim-out time in milliseconds." }
+        {
+          "name": "enter_ms",
+          "type": "integer",
+          "doc": "Full aim-in time in milliseconds."
+        },
+        {
+          "name": "exit_ms",
+          "type": "integer",
+          "doc": "Full aim-out time in milliseconds."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the player's active zoom transition was available." }
+        {
+          "type": "boolean",
+          "doc": "True when the player's active zoom transition was available."
+        }
       ],
-      "realm": "client", "teardown": "entity",
-      "covers": ["weapon.idPlayer.weapon_zoom", "weapon.idWeapon.SetZoomed"],
-      "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining."
+      "realm": "client",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idPlayer.weapon_zoom",
+        "weapon.idWeapon.SetZoomed"
+      ],
+      "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:retime_weapon_zoom(125,150)",
+        "expect": "r and p:weapon_state()~=nil",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "weapon_muzzle_pos", "form": "method", "on": "player", "c": "l_weapon_muzzle_pos",
+      "name": "weapon_muzzle_pos",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_muzzle_pos",
       "args": [
-        { "name": "slot", "type": "string", "optional": true, "doc": "Optional 1P item slot: \"right\" (default), \"left\" or \"head\"." }
+        {
+          "name": "slot",
+          "type": "string",
+          "optional": true,
+          "doc": "Optional 1P item slot: \"right\" (default), \"left\" or \"head\"."
+        }
       ],
       "returns": [
-        { "name": "pos", "type": "vec3|nil", "doc": "World-space muzzle position (or view origin fallback); nil when unreadable." },
-        { "name": "forward", "type": "vec3|nil", "doc": "World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable." }
+        {
+          "name": "pos",
+          "type": "vec3|nil",
+          "doc": "World-space muzzle position (or view origin fallback); nil when unreadable."
+        },
+        {
+          "name": "forward",
+          "type": "vec3|nil",
+          "doc": "World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable."
+        }
       ],
-      "realm": "shared", "teardown": "none",
-      "covers": ["weapon.idHandsItem.muzzle"],
-      "doc": "Returns the world-space muzzle position and forward direction of the player's active first-person weapon."
+      "realm": "shared",
+      "teardown": "none",
+      "covers": [
+        "weapon.idHandsItem.muzzle"
+      ],
+      "doc": "Returns the world-space muzzle position and forward direction of the player's active first-person weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); a,b=p:weapon_muzzle_pos()",
+        "expect": "a and b and a.x==a.x and b.y==b.y",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_state", "form": "method", "on": "player", "c": "l_weapon_state",
+      "name": "weapon_state",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_state",
       "args": [],
       "returns": [
-        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
+        {
+          "type": "table|nil",
+          "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable."
+        }
       ],
-      "realm": "shared", "teardown": "none",
-      "covers": ["weapon.idWeapon.live_state", "weapon.idWeapon.GetChargePercent", "weapon.idWeapon.GetChargePercentForFireEvent", "weapon.idWeapon.UsesHeat"],
-      "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."
+      "realm": "shared",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.live_state",
+        "weapon.idWeapon.GetChargePercent",
+        "weapon.idWeapon.GetChargePercentForFireEvent",
+        "weapon.idWeapon.UsesHeat"
+      ],
+      "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); s=p:weapon_state()",
+        "expect": "s and p:weapon_state()~=nil",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_prop", "form": "method", "on": "player", "c": "l_weapon_prop",
+      "name": "weapon_prop",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_prop",
       "args": [
-        { "name": "key", "type": "string", "doc": "Custom property name authored on the weapon pickup or Give Weapon spawner." },
-        { "name": "weapon", "type": "string", "optional": true, "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon." }
+        {
+          "name": "key",
+          "type": "string",
+          "doc": "Custom property name authored on the weapon pickup or Give Weapon spawner."
+        },
+        {
+          "name": "weapon",
+          "type": "string",
+          "optional": true,
+          "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon."
+        }
       ],
       "returns": [
-        { "type": "any", "doc": "The typed custom property value (boolean, number, string, vec3 or color), or nil when unset." }
+        {
+          "type": "any",
+          "doc": "The typed custom property value (boolean, number, string, vec3 or color), or nil when unset."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idUseableItemComponent.weapon_props"],
-      "doc": "Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idUseableItemComponent.weapon_props"
+      ],
+      "doc": "Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:weapon_prop('probe')",
+        "expect": "r==p:weapon_props().probe",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_props", "form": "method", "on": "player", "c": "l_weapon_props",
+      "name": "weapon_props",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_props",
       "args": [
-        { "name": "weapon", "type": "string", "optional": true, "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon." }
+        {
+          "name": "weapon",
+          "type": "string",
+          "optional": true,
+          "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon."
+        }
       ],
       "returns": [
-        { "type": "table", "doc": "A table of all captured sh_props key/value pairs for that weapon (empty table when none)." }
+        {
+          "type": "table",
+          "doc": "A table of all captured sh_props key/value pairs for that weapon (empty table when none)."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["weapon.idUseableItemComponent.weapon_props"],
-      "doc": "Returns all custom sh_props values captured when the weapon was picked up or granted."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "none",
+      "covers": [
+        "weapon.idUseableItemComponent.weapon_props"
+      ],
+      "doc": "Returns all custom sh_props values captured when the weapon was picked up or granted.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:weapon_props()",
+        "expect": "type(r)=='table'",
+        "frames": 3
+      }
     },
     {
-      "name": "weapon_spin_impulse", "form": "method", "on": "player", "c": "l_weapon_spin_impulse",
+      "name": "weapon_spin_impulse",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_spin_impulse",
       "args": [
-        { "name": "dps", "type": "number", "doc": "Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged)." },
-        { "name": "target_degs", "type": "number", "optional": true, "doc": "Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle." }
+        {
+          "name": "dps",
+          "type": "number",
+          "doc": "Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged)."
+        },
+        {
+          "name": "target_degs",
+          "type": "number",
+          "optional": true,
+          "doc": "Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle."
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the active weapon's animatedSpinnyThing state was updated." }
+        {
+          "type": "boolean",
+          "doc": "True when the active weapon's animatedSpinnyThing state was updated."
+        }
       ],
-      "realm": "server", "client_callable": true, "teardown": "entity",
-      "covers": ["weapon.idWeapon.barrel_spin"],
-      "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel."
+      "realm": "server",
+      "client_callable": true,
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.barrel_spin"
+      ],
+      "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:weapon_spin_impulse(120,45)",
+        "expect": "r and p:weapon_state()~=nil",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "weapon_set_render_parm", "form": "method", "on": "player", "c": "l_weapon_set_render_parm",
+      "name": "weapon_set_render_parm",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_set_render_parm",
       "args": [
-        { "name": "parm", "type": "string", "doc": "Render parameter name (such as \"bloomcolor\", \"bloommaskscale\", \"gunGlow\" or \"color\")." },
-        { "name": "r", "type": "number|table", "doc": "First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table)." },
-        { "name": "g", "type": "number", "optional": true, "doc": "Second component (defaults to r)." },
-        { "name": "b", "type": "number", "optional": true, "doc": "Third component (defaults to r)." },
-        { "name": "a", "type": "number", "optional": true, "doc": "Fourth component (defaults to 1)." },
-        { "name": "slot", "type": "string", "optional": true, "doc": "Optional 1P model slot: \"right\" (default), \"left\", \"head\" or \"hands\"." }
+        {
+          "name": "parm",
+          "type": "string",
+          "doc": "Render parameter name (such as \"bloomcolor\", \"bloommaskscale\", \"gunGlow\" or \"color\")."
+        },
+        {
+          "name": "value",
+          "type": "number|table",
+          "doc": "A grey level or components as x/y/z/w, r/g/b/a or a four-element array, with alpha defaulting to 1."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the first-person model render parameter was updated." }
+        {
+          "type": "boolean",
+          "doc": "True when the first-person model render parameter was updated."
+        }
       ],
-      "realm": "client", "teardown": "entity",
-      "covers": ["weapon.idHands.item_mesh", "render.idRenderModel.SetParmVec4"],
-      "doc": "Sets a vec4 render parameter on the player's first-person weapon or hands render model."
+      "realm": "client",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idHands.item_mesh",
+        "render.idRenderModel.SetParmVec4"
+      ],
+      "doc": "Sets a render parameter on a first-person model for this player.",
+      "opts": [
+        {
+          "name": "slot",
+          "type": "string",
+          "doc": "The right weapon by default, or left, head or hands."
+        }
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=p:weapon_set_render_parm(native('color'),{1,1,1,1},{slot='right'})",
+        "expect": "r and p:weapon():exists()",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
     },
     {
-      "name": "weapon_deploy", "form": "hook", "bus": "engine",
+      "name": "weapon_deploy",
+      "form": "hook",
+      "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          { "name": "player", "type": "player" },
-          { "name": "weapon", "type": "string", "doc": "The full name of the weapon being deployed." }
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "string",
+            "doc": "The full name of the weapon being deployed."
+          }
         ],
         "returns": []
       },
-      "compose": "notify", "realm": "server", "teardown": "hooks",
-      "covers": ["weapon.idPlayer.weapon_switch", "weapon.idInventoryItem.OnEquip", "weapon.idWeapon.OnSelect"],
-      "doc": "Calls the handler after the player has switched to a weapon."
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idPlayer.weapon_switch",
+        "weapon.idInventoryItem.OnEquip",
+        "weapon.idWeapon.OnSelect"
+      ],
+      "doc": "Calls the handler after the player has switched to a weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.weapon_deploy('probe',function() seen=seen+1 end); p:give_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{select=true})",
+        "expect": "seen>0",
+        "frames": 30
+      }
     },
     {
-      "name": "weapon_holster", "form": "hook", "bus": "engine",
+      "name": "before_weapon_holster",
+      "form": "hook",
+      "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          { "name": "player", "type": "player" },
-          { "name": "weapon", "type": "string", "doc": "The full name of the weapon being put away." },
-          { "name": "next", "type": "string", "doc": "The full name of the weapon being switched to; empty when there is none." }
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "string",
+            "doc": "The full name of the weapon being put away."
+          },
+          {
+            "name": "next",
+            "type": "string",
+            "doc": "The full name of the weapon being switched to; empty when there is none."
+          }
         ],
         "returns": [
-          { "type": "boolean|nil", "doc": "false blocks the weapon switch and stops later handlers; anything else lets it go ahead." }
+          {
+            "type": "boolean|nil",
+            "doc": "false blocks the weapon switch and stops later handlers; anything else lets it go ahead."
+          }
         ]
       },
-      "compose": "filter", "realm": "server", "teardown": "hooks",
-      "covers": ["weapon.idPlayer.weapon_switch", "weapon.idInventoryItem.OnUnequip"],
-      "doc": "Calls the handler before the player switches away from a weapon; returning false blocks the switch."
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idPlayer.weapon_switch",
+        "weapon.idInventoryItem.OnUnequip"
+      ],
+      "doc": "Calls the handler before the player switches away from a weapon; returning false blocks the switch.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_weapon_holster('probe',function() seen=seen+1 end); p:give_weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{select=true})",
+        "expect": "seen>0",
+        "frames": 30
+      }
     },
     {
-      "name": "weapon_fire", "form": "hook", "bus": "engine",
+      "name": "weapon_fire",
+      "form": "hook",
+      "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          { "name": "player", "type": "player" },
-          { "name": "weapon", "type": "string", "doc": "The full name of the weapon firing." },
-          { "name": "info", "type": "table", "doc": "A table with weapon (decl name), mode (\"primary\" or \"secondary\") and fire_mode (0 or 1)." }
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "string",
+            "doc": "The full name of the weapon firing."
+          },
+          {
+            "name": "info",
+            "type": "table",
+            "doc": "A table with weapon (decl name), mode (\"primary\" or \"secondary\") and fire_mode (0 or 1)."
+          }
         ],
         "returns": [
-          { "type": "boolean|nil", "doc": "false stops the weapon's own firing and later handlers; anything else lets it fire." }
+          {
+            "type": "boolean|nil",
+            "doc": "false stops the weapon's own firing and later handlers; anything else lets it fire."
+          }
         ]
       },
-      "compose": "exclusive", "realm": "server", "teardown": "hooks",
-      "covers": ["weapon.idWeapon.weapon_fire", "weapon.idWeapon.FireWithInfo", "weapon.idWeapon.InitForFire"],
-      "doc": "Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own."
+      "compose": "exclusive",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idWeapon.weapon_fire",
+        "weapon.idWeapon.FireWithInfo",
+        "weapon.idWeapon.InitForFire"
+      ],
+      "doc": "Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.weapon_fire('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "left"
+          }
+        }
+      }
+    },
+    {
+      "name": "weapon.first_person_weapon_tracers",
+      "form": "field",
+      "c": "l_first_person_weapon_tracers",
+      "args": [
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "A weapon declaration in this mod."
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "shared",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeaponTraceManager.tracers"
+      ],
+      "doc": "Returns whether the weapon shows tracers in first person.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); r=weapon.first_person_weapon_tracers('weapon/probe')",
+        "expect": "type(r)=='boolean'",
+        "frames": 3
+      }
+    },
+    {
+      "name": "weapon.weapon_spread_response",
+      "form": "field",
+      "c": "l_weapon_spread_response",
+      "args": [
+        {
+          "name": "weapon",
+          "type": "string",
+          "doc": "A weapon declaration in this mod."
+        }
+      ],
+      "returns": [
+        {
+          "type": "table|nil"
+        }
+      ],
+      "realm": "shared",
+      "teardown": "none",
+      "covers": [
+        "weapon.idPlayer.weapon_spread",
+        "weapon.idWeapon.GetWeaponSpread"
+      ],
+      "doc": "Returns the configured crouch range, recovery ticks, movement rate and threshold or nil for stock behavior.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); weapon.set_weapon_spread_response('weapon/probe',2,240)",
+        "expect": "weapon.weapon_spread_response('weapon/probe').crouch_recovery_ticks==240",
+        "frames": 3
+      }
+    },
+    {
+      "name": "items",
+      "form": "method",
+      "on": "player",
+      "c": "l_items",
+      "args": [],
+      "returns": [
+        {
+          "type": "item[]"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idInventoryItem.handle",
+        "weapon.idInventoryItem.event_receiver",
+        "weapon.idTypeInfo.runtime_class"
+      ],
+      "doc": "Lists the carried items in inventory order.",
+      "client_callable": true,
+      "needs": [
+        "InventoryGetItem"
+      ],
+      "probe": {
+        "fixture": "room_entities",
+        "lua": "p=assert(first('player')); t=p:items()",
+        "expect": "#t>0 and t[1]:owner()==p and t[1]:class()~=nil",
+        "frames": 3
+      }
+    },
+    {
+      "name": "item",
+      "form": "method",
+      "on": "player",
+      "c": "l_item",
+      "args": [
+        {
+          "name": "decl",
+          "type": "string"
+        }
+      ],
+      "returns": [
+        {
+          "type": "item|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idInventoryItem.handle",
+        "weapon.idInventoryItem.event_receiver",
+        "weapon.idTypeInfo.runtime_class"
+      ],
+      "doc": "Finds a carried item by its inventory declaration.",
+      "client_callable": true,
+      "needs": [
+        "InventoryGetItem"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); w=assert(p:weapon()); i=p:item(native(w:decl()))",
+        "expect": "i==w and i:exists()",
+        "frames": 3
+      }
+    },
+    {
+      "name": "weapon",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon",
+      "args": [
+        {
+          "name": "decl_or_slot",
+          "type": "string|integer",
+          "doc": "Omit for the equipped weapon.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "weapon|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idInventoryItem.handle",
+        "weapon.idInventoryItem.event_receiver",
+        "weapon.idTypeInfo.runtime_class"
+      ],
+      "doc": "Returns the equipped weapon or finds a carried weapon by declaration or quick slot.",
+      "client_callable": true,
+      "needs": [
+        "InventoryGetItem"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); w=assert(p:weapon()); i=p:weapon(native(w:decl()))",
+        "expect": "i==w and w:owner()==p",
+        "frames": 3
+      }
+    },
+    {
+      "name": "hands",
+      "form": "method",
+      "on": "player",
+      "c": "l_hands",
+      "args": [],
+      "returns": [
+        {
+          "type": "hands|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idHands.handle"
+      ],
+      "doc": "Returns the player's first-person hands.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "room_entities",
+        "lua": "p=assert(first('player')); h=p:hands()",
+        "expect": "h:exists() and h:owner()==p and h:class()~=nil and #h:fields()>0",
+        "frames": 3
+      }
+    },
+    {
+      "name": "status_effects",
+      "form": "method",
+      "on": "actor",
+      "c": "l_status_effects",
+      "args": [],
+      "returns": [
+        {
+          "type": "status_effect[]"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idStatusEffect.handle"
+      ],
+      "doc": "Lists occupied status slots, empty for actors without a status component.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); f=p:add_status_effect(native('statuseffect/haste'),{refresh=true})",
+        "expect": "f and #p:status_effects()>0",
+        "frames": 3
+      }
+    },
+    {
+      "name": "owner",
+      "form": "method",
+      "on": "item",
+      "c": "l_item_owner",
+      "args": [],
+      "returns": [
+        {
+          "type": "player|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idInventoryItem.handle",
+        "weapon.idInventoryItem.event_receiver",
+        "weapon.idTypeInfo.runtime_class"
+      ],
+      "doc": "Returns the player who owns this handle, or nil when gone.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:items()[1])",
+        "expect": "h:owner()==p",
+        "frames": 3
+      }
+    },
+    {
+      "name": "decl",
+      "form": "method",
+      "on": "item",
+      "c": "l_item_decl",
+      "args": [],
+      "returns": [
+        {
+          "type": "string|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idInventoryItem.handle",
+        "weapon.idInventoryItem.event_receiver",
+        "weapon.idTypeInfo.runtime_class"
+      ],
+      "doc": "Returns the full declaration name, or nil when gone.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); w=assert(p:weapon()); ",
+        "expect": "w:decl()==p:active_weapon()",
+        "frames": 3
+      }
+    },
+    {
+      "name": "owner",
+      "form": "method",
+      "on": "hands",
+      "c": "l_hands_owner",
+      "args": [],
+      "returns": [
+        {
+          "type": "player|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idHands.handle"
+      ],
+      "doc": "Returns the player who owns this handle, or nil when gone.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "room_entities",
+        "lua": "p=assert(first('player')); h=p:hands()",
+        "expect": "h:owner()==p",
+        "frames": 3
+      }
+    },
+    {
+      "name": "owner",
+      "form": "method",
+      "on": "status_effect",
+      "c": "l_status_effect_owner",
+      "args": [],
+      "returns": [
+        {
+          "type": "player|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idStatusEffect.handle"
+      ],
+      "doc": "Returns the player who owns this handle, or nil when gone.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
+        "expect": "h:owner()==p",
+        "frames": 3
+      }
+    },
+    {
+      "name": "decl",
+      "form": "method",
+      "on": "status_effect",
+      "c": "l_status_effect_decl",
+      "args": [],
+      "returns": [
+        {
+          "type": "string|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idStatusEffect.handle"
+      ],
+      "doc": "Returns the full declaration name, or nil when gone.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
+        "expect": "type(h:decl())=='string'",
+        "frames": 3
+      }
+    },
+    {
+      "name": "burn",
+      "form": "method",
+      "on": "actor",
+      "c": "l_burn",
+      "args": [],
+      "returns": [
+        {
+          "type": "table|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idFireManager.burning"
+      ],
+      "doc": "Returns the active burn intensity, rate and attacker or nil when extinguished.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); e:set_burn(true,{intensity=0.75,rate=0})",
+        "expect": "e:burn() and e:burn().intensity>0",
+        "frames": 3
+      }
+    },
+    {
+      "name": "is_burning",
+      "form": "method",
+      "on": "actor",
+      "c": "l_is_burning",
+      "args": [],
+      "returns": [
+        {
+          "type": "boolean|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idFireManager.burning"
+      ],
+      "doc": "Checks whether the fire manager currently tracks this actor.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); e:set_burn(true)",
+        "expect": "e:is_burning()",
+        "frames": 3
+      }
+    },
+    {
+      "name": "add_status_effect",
+      "form": "method",
+      "on": "actor",
+      "c": "l_add_status_effect",
+      "args": [
+        {
+          "name": "decl",
+          "type": "string"
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "status_effect|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idStatusEffectComponent.AddStatusEffect"
+      ],
+      "doc": "Adds an effect on an actor with a player status component or returns nil when unavailable.",
+      "opts": [
+        {
+          "name": "slot",
+          "type": "integer",
+          "doc": "Vacant slot 0 to 9, or -1 for the first free slot by default."
+        },
+        {
+          "name": "apply",
+          "type": "boolean",
+          "doc": "Apply immediately by default."
+        },
+        {
+          "name": "refresh",
+          "type": "boolean",
+          "doc": "Use the native refresh rules with automatic placement and immediate application."
+        }
+      ],
+      "needs": [
+        "StatusEffectAddStatusEffect",
+        "StatusEffectAddOrRefresh"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); f=p:add_status_effect(native('statuseffect/haste'))",
+        "expect": "f and f:exists() and f:owner()==p",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "remove",
+      "form": "method",
+      "on": "status_effect",
+      "c": "l_status_remove",
+      "args": [],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idStatusEffect.RemoveEffect"
+      ],
+      "doc": "Removes this effect through its native override.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
+        "expect": "type(h:decl())=='string'",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_fire_mode",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_fire_mode",
+      "args": [],
+      "returns": [
+        {
+          "type": "integer|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.SetFireMode"
+      ],
+      "doc": "Returns the current fire mode, 0 or 1.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; m=h:weapon_fire_mode()",
+        "expect": "m==0 or m==1",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_fire_mode",
+      "form": "method",
+      "on": "player",
+      "c": "l_set_weapon_fire_mode",
+      "args": [
+        {
+          "name": "mode",
+          "type": "integer",
+          "doc": "0 for primary or 1 for secondary."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.SetFireMode"
+      ],
+      "doc": "Selects the requested fire mode.",
+      "opts": [
+        {
+          "name": "force",
+          "type": "boolean",
+          "doc": "Reapply even if already selected, default false."
+        }
+      ],
+      "needs": [
+        "WeaponSetFireMode"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; m=h:weapon_fire_mode(); r=h:set_weapon_fire_mode(m,{force=true})",
+        "expect": "r and h:weapon_fire_mode()==m",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_charge",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_charge",
+      "args": [],
+      "returns": [
+        {
+          "type": "number|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.SetChargePercent"
+      ],
+      "doc": "Returns the charge fraction.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; q=h:weapon_charge()",
+        "expect": "q and q>=0 and q<=1",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_charge",
+      "form": "method",
+      "on": "player",
+      "c": "l_set_weapon_charge",
+      "args": [
+        {
+          "name": "fraction",
+          "type": "number",
+          "doc": "From 0 to 1."
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.SetChargePercent"
+      ],
+      "doc": "Sets the charge fraction and uses the full-charge transition at one.",
+      "needs": [
+        "WeaponSetChargePercent",
+        "WeaponGiveFullCharge"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; r=h:set_weapon_charge(0.5)",
+        "expect": "r and math.abs(h:weapon_charge()-0.5)<0.05",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "discharge_weapon_charge",
+      "form": "method",
+      "on": "player",
+      "c": "l_discharge_weapon_charge",
+      "args": [
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.DischargeCharge"
+      ],
+      "doc": "Begins discharging the weapon.",
+      "opts": [
+        {
+          "name": "force",
+          "type": "boolean",
+          "doc": "Request a forced discharge, default false."
+        }
+      ],
+      "needs": [
+        "WeaponDischargeCharge"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; h:set_weapon_charge(1); r=h:discharge_weapon_charge({force=true})",
+        "expect": "r and h:weapon_charge()<1",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_mod",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_mod",
+      "args": [],
+      "returns": [
+        {
+          "type": "string|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.ActivateUpgrade",
+        "weapon.idWeapon.DeActivateUpgrade"
+      ],
+      "doc": "Returns the active upgrade declaration name or nil.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; m=h:weapon_mod()",
+        "expect": "m==h:weapon_mod()",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_mod",
+      "form": "method",
+      "on": "player",
+      "c": "l_set_weapon_mod",
+      "args": [
+        {
+          "name": "upgrade",
+          "type": "string|nil"
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.ActivateUpgrade",
+        "weapon.idWeapon.DeActivateUpgrade"
+      ],
+      "doc": "Activates an upgrade or deactivates the current upgrade with nil.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; r=h:set_weapon_mod(nil)",
+        "expect": "r and h:weapon_mod()==nil",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_can_fire",
+      "form": "method",
+      "on": "player",
+      "c": "l_weapon_can_fire",
+      "args": [
+        {
+          "name": "mode",
+          "type": "integer",
+          "doc": "0 for primary or 1 for secondary.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.CanFire",
+        "weapon.idWeapon.CanFireCurrent"
+      ],
+      "doc": "Checks whether the weapon can fire in the selected or current mode.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=p; r=h:weapon_can_fire()",
+        "expect": "type(r)=='boolean' and r==h:weapon_can_fire(h:weapon_fire_mode())",
+        "frames": 3
+      }
+    },
+    {
+      "name": "weapon_fire_mode",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_weapon_fire_mode",
+      "args": [],
+      "returns": [
+        {
+          "type": "integer|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.SetFireMode"
+      ],
+      "doc": "Returns the current fire mode, 0 or 1.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); m=h:weapon_fire_mode()",
+        "expect": "m==0 or m==1",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_fire_mode",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_set_weapon_fire_mode",
+      "args": [
+        {
+          "name": "mode",
+          "type": "integer",
+          "doc": "0 for primary or 1 for secondary."
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.SetFireMode"
+      ],
+      "doc": "Selects the requested fire mode.",
+      "opts": [
+        {
+          "name": "force",
+          "type": "boolean",
+          "doc": "Reapply even if already selected, default false."
+        }
+      ],
+      "needs": [
+        "WeaponSetFireMode"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); m=h:weapon_fire_mode(); r=h:set_weapon_fire_mode(m,{force=true})",
+        "expect": "r and h:weapon_fire_mode()==m",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_charge",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_weapon_charge",
+      "args": [],
+      "returns": [
+        {
+          "type": "number|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.SetChargePercent"
+      ],
+      "doc": "Returns the charge fraction.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); q=h:weapon_charge()",
+        "expect": "q and q>=0 and q<=1",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_charge",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_set_weapon_charge",
+      "args": [
+        {
+          "name": "fraction",
+          "type": "number",
+          "doc": "From 0 to 1."
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.SetChargePercent"
+      ],
+      "doc": "Sets the charge fraction and uses the full-charge transition at one.",
+      "needs": [
+        "WeaponSetChargePercent",
+        "WeaponGiveFullCharge"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); r=h:set_weapon_charge(0.5)",
+        "expect": "r and math.abs(h:weapon_charge()-0.5)<0.05",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "discharge_weapon_charge",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_discharge_weapon_charge",
+      "args": [
+        {
+          "name": "opts",
+          "type": "table",
+          "doc": "Optional settings.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.DischargeCharge"
+      ],
+      "doc": "Begins discharging the weapon.",
+      "opts": [
+        {
+          "name": "force",
+          "type": "boolean",
+          "doc": "Request a forced discharge, default false."
+        }
+      ],
+      "needs": [
+        "WeaponDischargeCharge"
+      ],
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); h:set_weapon_charge(1); r=h:discharge_weapon_charge({force=true})",
+        "expect": "r and h:weapon_charge()<1",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_mod",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_weapon_mod",
+      "args": [],
+      "returns": [
+        {
+          "type": "string|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.ActivateUpgrade",
+        "weapon.idWeapon.DeActivateUpgrade"
+      ],
+      "doc": "Returns the active upgrade declaration name or nil.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); m=h:weapon_mod()",
+        "expect": "m==h:weapon_mod()",
+        "frames": 3
+      }
+    },
+    {
+      "name": "set_weapon_mod",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_set_weapon_mod",
+      "args": [
+        {
+          "name": "upgrade",
+          "type": "string|nil"
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean"
+        }
+      ],
+      "realm": "server",
+      "teardown": "entity",
+      "covers": [
+        "weapon.idWeapon.ActivateUpgrade",
+        "weapon.idWeapon.DeActivateUpgrade"
+      ],
+      "doc": "Activates an upgrade or deactivates the current upgrade with nil.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); r=h:set_weapon_mod(nil)",
+        "expect": "r and h:weapon_mod()==nil",
+        "frames": 3,
+        "observe": {
+          "read": "player_state",
+          "field": "weapon",
+          "op": "exists"
+        }
+      }
+    },
+    {
+      "name": "weapon_can_fire",
+      "form": "method",
+      "on": "weapon",
+      "c": "l_weapon_weapon_can_fire",
+      "args": [
+        {
+          "name": "mode",
+          "type": "integer",
+          "doc": "0 for primary or 1 for secondary.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "type": "boolean|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idWeapon.CanFire",
+        "weapon.idWeapon.CanFireCurrent"
+      ],
+      "doc": "Checks whether the weapon can fire in the selected or current mode.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); h=assert(p:weapon()); r=h:weapon_can_fire()",
+        "expect": "type(r)=='boolean' and r==h:weapon_can_fire(h:weapon_fire_mode())",
+        "frames": 3
+      }
+    },
+    {
+      "name": "weapon_think",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "weapon"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idInventoryItem.Think"
+      ],
+      "doc": "Runs when the engine updates a carried weapon.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.weapon_think('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30
+      }
+    },
+    {
+      "name": "before_weapon_alt_fire",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "weapon"
+          },
+          {
+            "name": "mode",
+            "type": "integer"
+          },
+          {
+            "name": "force",
+            "type": "boolean"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idWeapon.PullAltTriggerForFireMode"
+      ],
+      "doc": "Filters an alternate trigger action with its fire mode and force flag.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_weapon_alt_fire('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "right"
+          }
+        }
+      }
+    },
+    {
+      "name": "before_pickup",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "pickup",
+            "type": "entity"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idUseableComponent.Use"
+      ],
+      "doc": "Filters pickup use before the native checks.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_pickup('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "player_teleport",
+          "params": {
+            "entity": "health_50"
+          }
+        }
+      }
+    },
+    {
+      "name": "before_hitscan",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "attacker",
+            "type": "entity|nil"
+          },
+          {
+            "name": "weapon",
+            "type": "string|nil"
+          },
+          {
+            "name": "projectile",
+            "type": "string"
+          },
+          {
+            "name": "shot",
+            "type": "table"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|table|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idGameLocal.HitScan"
+      ],
+      "doc": "Filters a shot before tracing its pellets, accepting a table with start, direction, range, scale and spread or false to cancel.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_hitscan('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "left"
+          }
+        }
+      }
+    },
+    {
+      "name": "weapon_alt_fire",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "weapon"
+          },
+          {
+            "name": "mode",
+            "type": "integer"
+          },
+          {
+            "name": "force",
+            "type": "boolean"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idWeapon.PullAltTriggerForFireMode"
+      ],
+      "doc": "Reports an alternate trigger action with its fire mode and force flag.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.weapon_alt_fire('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "right"
+          }
+        }
+      }
+    },
+    {
+      "name": "pickup",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "pickup",
+            "type": "entity"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idUseableComponent.Use"
+      ],
+      "doc": "Reports a successful pickup.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.pickup('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "player_teleport",
+          "params": {
+            "entity": "health_50"
+          }
+        }
+      }
+    },
+    {
+      "name": "hitscan_shot",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "attacker",
+            "type": "entity|nil"
+          },
+          {
+            "name": "weapon",
+            "type": "string|nil"
+          },
+          {
+            "name": "projectile",
+            "type": "string"
+          },
+          {
+            "name": "shot",
+            "type": "table"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idGameLocal.HitScan"
+      ],
+      "doc": "Reports a traced shot with its origin, direction, range, scale, spread and pellet count.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.hitscan_shot('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "left"
+          }
+        }
+      }
+    },
+    {
+      "name": "weapon_reload",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "weapon"
+          },
+          {
+            "name": "mode",
+            "type": "integer"
+          },
+          {
+            "name": "phase",
+            "type": "string"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idWeapon.FinishReload"
+      ],
+      "doc": "Reports the start and finish of a native reload as phases start and finish.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); started=false; finished=false; on.weapon_reload('probe',function(_,_,_,phase) if phase=='start' then started=true elseif phase=='finish' and started then finished=true end end); p:set_weapon_ammo(1)",
+        "expect": "started and finished",
+        "frames": 180,
+        "provoke": {
+          "step": "keys",
+          "params": {
+            "keys": "r"
+          }
+        }
+      }
+    },
+    {
+      "name": "status_effect",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "owner",
+            "type": "actor"
+          },
+          {
+            "name": "effect",
+            "type": "status_effect|nil"
+          },
+          {
+            "name": "phase",
+            "type": "string"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idStatusEffect.ApplyEffect"
+      ],
+      "doc": "Reports apply and remove transitions while the status slot is available.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.status_effect('probe',function() seen=seen+1 end); p:add_status_effect(native('statuseffect/haste'))",
+        "expect": "seen>0",
+        "frames": 30
+      }
+    },
+    {
+      "name": "before_loot_drop",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "victim",
+            "type": "entity"
+          },
+          {
+            "name": "killer",
+            "type": "entity|nil"
+          },
+          {
+            "name": "reason",
+            "type": "integer"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idLootDropComponent.DropLoot"
+      ],
+      "doc": "Filters a loot drop before the engine selects items.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "p=assert(first('player')); seen=0; on.before_loot_drop('probe',function() seen=seen+1 end); first('ai'):damage_hit({amount=100000,archetype='shotgun'})",
+        "expect": "seen>0",
+        "frames": 30
+      }
+    },
+    {
+      "name": "projectile_explode",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "projectile",
+            "type": "projectile"
+          },
+          {
+            "name": "hit",
+            "type": "entity|nil"
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idProjectile.Explode"
+      ],
+      "doc": "Reports a projectile explosion and the entity struck, if any.",
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "p=assert(first('player')); seen=0; on.projectile_explode('probe',function() seen=seen+1 end); e=first('ai'); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:explode()",
+        "expect": "seen>0",
+        "frames": 30
+      }
+    },
+    {
+      "name": "before_melee",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "force",
+            "type": "boolean"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idHands.PerformMelee"
+      ],
+      "doc": "Filters a first-person melee action.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_melee('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "keys",
+          "params": {
+            "keys": "f"
+          }
+        }
+      }
+    },
+    {
+      "name": "before_throw_item",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "item",
+            "type": "item|nil"
+          },
+          {
+            "name": "slot",
+            "type": "integer"
+          },
+          {
+            "name": "speed",
+            "type": "number"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idHands.ThrowItem"
+      ],
+      "doc": "Filters an equipment throw with its hand slot and speed.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_throw_item('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "keys",
+          "params": {
+            "keys": "g"
+          }
+        }
+      }
+    },
+    {
+      "name": "before_weapon_sound",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player"
+          },
+          {
+            "name": "weapon",
+            "type": "weapon|nil"
+          },
+          {
+            "name": "sound",
+            "type": "string"
+          }
+        ],
+        "returns": [
+          {
+            "type": "boolean|string|nil",
+            "doc": "False cancels this action and skips later handlers."
+          }
+        ]
+      },
+      "compose": "filter",
+      "realm": "shared",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idWeapon.weapon_fire"
+      ],
+      "doc": "Filters a local weapon sound, returning a sound declaration name to replace it or false to silence it.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(first('player')); seen=0; on.before_weapon_sound('probe',function() seen=seen+1 end); ",
+        "expect": "seen>0",
+        "frames": 30,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "op": "click",
+            "button": "left"
+          }
+        }
+      }
+    },
+    {
+      "name": "location",
+      "form": "method",
+      "on": "damage_view",
+      "c": "l_damage_location",
+      "args": [],
+      "returns": [
+        {
+          "type": "integer|nil"
+        }
+      ],
+      "realm": "server",
+      "teardown": "none",
+      "covers": [
+        "weapon.idDeclDamage.parms_view"
+      ],
+      "doc": "Returns the traced body ID or nil when the hit has no contact record.",
+      "client_callable": true,
+      "probe": {
+        "fixture": "arena_ai",
+        "lua": "e=assert(first('ai')); seen=false; on.before_damage('probe',function(v,h) if h.parms then local id=h.parms:location(); seen=(id==nil or type(id)=='number') and h.parms:get('damageTypes')~=nil end end); e:damage_hit({amount=1,archetype='shotgun'})",
+        "expect": "seen",
+        "frames": 3
+      }
+    }
+  ],
+  "namespaces": [
+    {
+      "name": "weapon",
+      "lua": "WeaponApi",
+      "call": ".",
+      "doc": "Explosions, area damage and per-weapon presentation settings.",
+      "readonly": "weapon is a read-only module table",
+      "global": true
     }
   ]
 }

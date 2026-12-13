@@ -191,34 +191,44 @@ int sh_ribbon_segment_count(void *model, int before)
     return segments ? segments->count : 0;
 }
 
+static float mix(float a, float b, float t)
+{
+    return a + t * (b - a);
+}
+
 int sh_ribbon_strip_uv(void *model, int before, const sh_ribbon_knot *knots, size_t count, const float v[2])
 {
     render_list *strip = appended_segments(model, before);
-    if (!strip || count < 2 || count > 128 || strip->count != (int)count - 1) return 0;
+    int nspans = (int)count - 1;
+    if (!strip || count < 2 || count > 128 || strip->count < nspans) return 0;
     beam_segment *faces = (beam_segment *)strip->data;
     for (int i = 0; i < strip->count; ++i) {
-        faces[i].u[0] = knots[i].u;
-        faces[i].u[1] = knots[i+1].u;
+        int k0 = (i * nspans) / strip->count;
+        float pos0 = (float)(i * nspans) / (float)strip->count;
+        float pos1 = (float)((i + 1) * nspans) / (float)strip->count;
+        int k1 = (int)pos1;
+        float t0 = pos0 - (float)k0, t1;
+        if (k1 >= nspans) { k1 = nspans - 1; t1 = 1.0f; }
+        else t1 = pos1 - (float)k1;
+        faces[i].u[0] = strip->count == nspans ? knots[i].u : mix(knots[k0].u, knots[k0 + 1].u, t0);
+        faces[i].u[1] = strip->count == nspans ? knots[i + 1].u : mix(knots[k1].u, knots[k1 + 1].u, t1);
         memcpy(faces[i].v, v, sizeof faces[i].v);
-        uint32_t frame = knots[i].flipbook;
+        uint32_t frame = knots[k0].flipbook;
         if (frame) {
-            float a = knots[i].width, b = knots[i+1].width, scale = fmaxf(fabsf(a),fabsf(b));
-            uint8_t start = scale > 0 ? (uint8_t)(128 + lroundf(127.f*(a/scale))) : 128;
-            uint8_t end = scale > 0 ? (uint8_t)(128 + lroundf(127.f*(b/scale))) : 128;
+            float a = strip->count == nspans ? knots[i].width : mix(knots[k0].width, knots[k0 + 1].width, t0);
+            float b = strip->count == nspans ? knots[i + 1].width : mix(knots[k1].width, knots[k1 + 1].width, t1);
+            float scale = fmaxf(fabsf(a), fabsf(b));
+            uint8_t start = scale > 0 ? (uint8_t)(128 + lroundf(127.f * (a / scale))) : 128;
+            uint8_t end = scale > 0 ? (uint8_t)(128 + lroundf(127.f * (b / scale))) : 128;
             for (unsigned j = 0; j < 4; ++j) {
                 faces[i].tangent[j][0] = (uint8_t)(frame >> 16);
                 faces[i].tangent[j][1] = (uint8_t)(frame >> 8);
                 faces[i].tangent[j][2] = (uint8_t)frame;
-                faces[i].tangent[j][3] = j<2 ? start : end;
+                faces[i].tangent[j][3] = j < 2 ? start : end;
             }
         }
     }
     return 1;
-}
-
-static float mix(float a, float b, float t)
-{
-    return a + t * (b - a);
 }
 
 static float catmull(float p, float a, float b, float q, float t)

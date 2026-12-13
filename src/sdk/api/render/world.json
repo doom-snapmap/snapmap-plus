@@ -114,7 +114,7 @@
       "realm": "server", "teardown": "entity",
       "needs": ["EntityBecomeActive"],
       "covers": ["render.system.snapmap_light", "render.idLight.color_accessors"],
-      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_color({.25,.5,.75,1})", "expect": "r and lt:color()[2]==.5", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "color.y" }, "field": "value", "op": "eq", "value": 0.5 } },
+      "probe": { "fixture": "room_entities", "lua": "lt=fixture_entity(\"light\"); r=lt:set_color({.25,.5,.75,1})", "expect": "r and lt:color()[2]==.5", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idSnapMapGameEntity_Light", "path": "color.g" }, "field": "value", "op": "eq", "value": 0.5 } },
       "doc": "Changes the red, green, blue and alpha channels and schedules a visual update on the host."
     },
     {

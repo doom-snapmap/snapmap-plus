@@ -246,7 +246,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
   refuses(base([row({ form: 'hook', bus: 'engine', c: undefined, compose: 'notify', client_callable: true, handler: { args: [], returns: [] } })]),
     /hooks use "realm" directly/);
   const t = gen.load(root);
-  const blocked = new Set(['render.hitscan', 'radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'explode']);
+  const blocked = new Set(['render.hitscan', 'weapon.radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'weapon.explode']);
   const mutators = t.rows.filter((x) => x.form !== 'hook' && blocked.has(x.name));
   assert.ok(mutators.length >= blocked.size, 'every combat mutator is still in the table');
   for (const r of mutators) {
@@ -259,7 +259,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
   const t = gen.load(root);
-  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'actor', 'ai', 'player', 'mover', 'projectile', 'camera', 'effect', 'light', 'timeline', 'trigger', 'ai_manager', 'peer', 'physics_body', 'view']);
+  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'actor', 'ai', 'player', 'mover', 'projectile', 'camera', 'effect', 'light', 'timeline', 'trigger', 'ai_manager', 'hands', 'item', 'weapon', 'peer', 'physics_body', 'status_effect', 'view', 'damage_view']);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_ACTOR,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
 });
@@ -642,9 +642,9 @@ test('a patched site with hooks gets a trampoline, a pusher, a result consumer p
   assert.match(s, /if \(sh_script_hook_active\(SH_SCRIPT_HOOK_AI_DAMAGE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_AI_DAMAGE, push_core_ai_damage, NULL, &f\);\n {4}if \(!f\.skip && sh_script_hook_active\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE\)\)\n {8}\(void\)sh_script_hook_dispatch\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, push_core_ai_damage, result_before_ai_damage_scale, &f\);\n {4}if \(!f\.skip\) orig\(f\.p0, f\.p1, f\.p2, f\.p3\);/);
   // the filter's number replaces the value it names, a scalar the call was passed
   assert.match(s, /static int result_before_ai_damage_scale[^]*f->skip = 1;\n {8}return 1;[^]*isfinite\(lua_tonumber\(L, first\)\)\)\n {8}f->p1 = \(float\)lua_tonumber\(L, first\);/);
-  assert.match(s, /void sh_api_sites_register\(void\)\n\{\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_AI_DAMAGE, place_core_ai_damage\);\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, place_core_ai_damage\);\n\}/);
-  // a registration asks the site first, and a refused site's sentence refuses it
-  assert.match(s, /static const char \*place_core_ai_damage\(int kind\)\n\{\n {4}\(void\)kind;\n {4}return sh_hook_site_place\(SH_API_SITE_CORE_AI_DAMAGE\) \? NULL : sh_hook_site_why\(SH_API_SITE_CORE_AI_DAMAGE\);\n\}/);
+  assert.match(s, /void sh_api_sites_register\(void\)\n\{\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_AI_DAMAGE, place_core_ai_damage\);\n {4}sh_script_set_hook_idle\(SH_SCRIPT_HOOK_AI_DAMAGE, sh_hook_sites_idle\);\n {4}sh_script_set_hook_place\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, place_core_ai_damage\);\n {4}sh_script_set_hook_idle\(SH_SCRIPT_HOOK_BEFORE_AI_DAMAGE_SCALE, sh_hook_sites_idle\);\n\}/);
+  // a registration asks the site first, records the hook on it, and a refused site's sentence refuses it
+  assert.match(s, /static const char \*place_core_ai_damage\(int kind\)\n\{\n {4}if \(!sh_hook_site_place\(SH_API_SITE_CORE_AI_DAMAGE\)\) return sh_hook_site_why\(SH_API_SITE_CORE_AI_DAMAGE\);\n {4}sh_hook_site_use\(SH_API_SITE_CORE_AI_DAMAGE, kind\);\n {4}return NULL;\n\}/);
   assert.match(s, /#ifdef SH_SCRIPT_PURE\n#define SH_API_TRAMPOLINE\(fn\) NULL/);
   assert.strictEqual(JSON.parse(out.merged).sites[0].plan, undefined);
   // a vslot passes its object, from which the runtime finds that vtable's original

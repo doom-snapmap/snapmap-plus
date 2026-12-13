@@ -14,7 +14,7 @@ Actor health and combat notifications.
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.before_damage(key, fn(victim, hit) [, opts])` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity. |
+| `on.before_damage(key, fn(victim, hit) [, opts])` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs before damage to a damageable entity and can cancel, scale or redirect the hit. |
 | `on.after_damage(key, fn(victim, hit) [, opts])` |  | notify | server | Calls the handler after an entity has taken damage, with what was applied. |
 | `on.kill(key, fn(victim, info) [, opts])` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
 

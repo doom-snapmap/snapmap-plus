@@ -574,7 +574,7 @@ function M.register(def_name, spec)
 
     local need_holster = (not client_only) and ((spec.on_holster ~= nil) or want_hide_stock)
     if need_holster then
-        on.weapon_holster(key, function(ply, name, next_name)
+        on.before_weapon_holster(key, function(ply, name, next_name)
             if matches_weapon(name) then
                 -- Switching between two variant decls of the same multi-mod weapon is not a full holster.
                 if next_name and next_name ~= "" and matches_weapon(next_name) then
@@ -731,7 +731,7 @@ function M.register(def_name, spec)
         sync_stock_reticle(false)
         if not client_only then
             on.unhook("weapon_deploy", key)
-            on.unhook("weapon_holster", key)
+            on.unhook("before_weapon_holster", key)
             on.unhook("weapon_fire", key)
             on.unhook("before_player_input", key .. ":alt")
         end

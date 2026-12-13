@@ -372,6 +372,12 @@ static void site_table(uint8_t *code)
         sh_hook_sites_idle();
         CHECK(ai && ai[2] == orig && !sh_hook_site_placed(S_SLOT));
         CHECK(sh_hook_site_place(S_SLOT) == 1 && ai && ai[2] == (const void *)g_vslot_marker);   /* placed again */
+        /* shared/custom vslot tracking via sh_hook_site_use */
+        sh_hook_site_use(S_SLOT, 2);
+        g_active[2] = 1;
+        sh_hook_sites_idle();
+        CHECK(ai && ai[2] == (const void *)g_vslot_marker && sh_hook_site_placed(S_SLOT));
+        g_active[2] = 0;
         sh_hook_sites_idle();
         CHECK(ai && ai[2] == orig);
         CHECK(sh_hook_site_placed(S_ENTRY));                         /* an inline site stays */

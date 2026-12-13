@@ -89,19 +89,42 @@ static void *stack_of(void *entity)
     return ((get_fn)sh_anim_slot(entity, 0x290))(entity);
 }
 
-/* WRAP_REPEAT belongs to the playing leaf, not to the clip file. */
+/* WRAP_REPEAT belongs to the playing leaf, not to the clip file. Walk only genuine child-node fields per
+ * idMD6Node::nodeType_t (0 branch, 1..2 leaf, 3..4 blend branch with animationList at +0x58, 5 bestLeaf, 6 tagFilter). */
 static int repeating(void *node, const void *asset, int depth)
 {
     if (!node || depth >= 128) return 0;
     int type = ANIM_AT(uint8_t, node, 8);
     if (type == 1 || type == 2)
         return ANIM_PTR(node, 0x10) == asset && ANIM_AT(uint8_t, node, 0x1d) == 1;
+    if (type == 0)
+        return repeating(ANIM_PTR(node, 0x10), asset, depth+1) || repeating(ANIM_PTR(node, 0x18), asset, depth+1);
+    if (type == 3 || type == 4) {
+        if (repeating(ANIM_PTR(node, 0x10), asset, depth+1) || repeating(ANIM_PTR(node, 0x18), asset, depth+1))
+            return 1;
+        if (type == 4 && repeating(ANIM_PTR(node, 0x78), asset, depth+1)) return 1;
+        void **children = ANIM_PTR(node, 0x58);
+        int n = ANIM_AT(int, node, 0x60);
+        for (int i = 0; children && i < n && i < 256; i++)
+            if (repeating(children[i], asset, depth+1)) return 1;
+        return 0;
+    }
     if (type == 5) {
         int i = ANIM_AT(uint16_t, node, 0x94);
         void **children = ANIM_PTR(node, 0x10);
         return children && i < ANIM_AT(int, node, 0x18) && repeating(children[i], asset, depth+1);
     }
-    return repeating(ANIM_PTR(node, 0x10), asset, depth+1) || repeating(ANIM_PTR(node, 0x18), asset, depth+1);
+    return 0;
+}
+
+static int has_leaf(void *node, const void *leaf, int depth)
+{
+    if (!node || depth >= 128) return 0;
+    if (node == leaf) return 1;
+    int type = ANIM_AT(uint8_t, node, 8);
+    if (type == 0 || type == 3 || type == 4)
+        return has_leaf(ANIM_PTR(node, 0x10), leaf, depth+1) || has_leaf(ANIM_PTR(node, 0x18), leaf, depth+1);
+    return 0;
 }
 
 static void number(lua_State *L, const char *key, double value)
@@ -125,7 +148,7 @@ static int l_clip_info(lua_State *L)
         looped = stack && repeating(ANIM_PTR(stack, 0x29d0), a.resource, 0);
         for (layer *l = layers; l && !looped; l = l->next)
             if (l->model.handle == m.handle && l->stack == stack && l->asset.resource == a.resource &&
-                ANIM_PTR(l->native, 0x60) && ANIM_PTR(ANIM_PTR(l->native, 0x60), 0x18) == l->leaf)
+                ANIM_PTR(l->native, 0x60) && has_leaf(ANIM_PTR(l->native, 0x60), l->leaf, 0))
                 looped = repeating(l->leaf, a.resource, 0);
         ok = 1;
     } __except (ANIM_AV) { ok = 0; }
@@ -205,7 +228,7 @@ static int playing(layer *l)
     __try {
         if (stack_of(l->model.entity) != l->stack || !linked(l)) return 0;
         void *branch = ANIM_PTR(l->native, 0x60);
-        return branch && l->leaf && ANIM_PTR(branch, 0x18) == l->leaf &&
+        return branch && l->leaf && has_leaf(branch, l->leaf, 0) &&
                ANIM_PTR(l->leaf, 0x10) == l->asset.resource;
     } __except (ANIM_AV) { return 0; }
 }

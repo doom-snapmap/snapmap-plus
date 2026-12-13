@@ -7,6 +7,15 @@
 #include "../src/backend/script/script_hooks.c"
 #include "../src/backend/script/script_source.c"
 
+/* The gate fixture links the script runtime without the weapon bindings. */
+uint64_t sh_weapon_damage_begin(void *parms, const void *trace)
+{
+    (void)parms; (void)trace;
+    return 0;
+}
+void sh_weapon_damage_fields(lua_State *L, uint64_t key) { (void)L; (void)key; }
+void sh_weapon_damage_end(uint64_t key) { (void)key; }
+
 int sh_modserve_each_bundle_extra(sh_modserve_extra_fn callback, void *context)
 {
     (void)callback;

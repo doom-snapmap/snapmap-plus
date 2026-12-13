@@ -593,7 +593,16 @@ int main(void)
             CHECK(next[0].tangent[j][3] == (j<2 ? 128 : 1));
             CHECK(next[1].tangent[j][3] == (j<2 ? 64 : 255));
         }
-        CHECK(!sh_ribbon_strip_uv(model, 0, knots, 3, v) && !sh_ribbon_strip_uv(model, 1, knots, 2, v));
+        CHECK(!sh_ribbon_strip_uv(model, 0, knots, 3, v));
+        /* Subdivided arc ribbons (strip->count > count - 1) interpolate UVs across segments. */
+        knots[0].u = .5f; knots[1].u = .6f;
+        CHECK(sh_ribbon_strip_uv(model, 1, knots, 2, v));
+        CHECK(fabsf(next[0].u[0] - .5f) < 1e-6f && fabsf(next[0].u[1] - .55f) < 1e-6f);
+        CHECK(fabsf(next[1].u[0] - .55f) < 1e-6f && fabsf(next[1].u[1] - .6f) < 1e-6f);
+        {
+            sh_ribbon_knot knots4[4] = {0};
+            CHECK(!sh_ribbon_strip_uv(model, 1, knots4, 4, v));
+        }
         *(render_list *)(records+0x3a28) = (render_list){(char *)next, 0, 2};
         CHECK(sh_ribbon_segment_count(model, 1) == 0);
         *(render_list *)(records+0x3a28) = (render_list){NULL, 2, 2};

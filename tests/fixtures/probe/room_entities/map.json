@@ -587,13 +587,54 @@
    "restrictionMask": 0,
    "uniqueId": 71,
    "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "fx",
+   "entityDef": {
+    "className": "idEntityFx",
+    "inherit": "snapmaps/unknown",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1250.0,
+       "y": 1000.0,
+       "z": 64.0
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 72,
+   "~type": "idSnapEntity"
   }
  ],
  "instanceEntities": {
   "keyValues": [
    0,
-   13,
-   13
+   14,
+   14
   ],
   "values": [
    56,
@@ -608,7 +649,8 @@
    68,
    69,
    70,
-   71
+   71,
+   72
   ],
   "~type": "idIndexMultimap"
  },

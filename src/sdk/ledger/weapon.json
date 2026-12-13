@@ -8,212 +8,27 @@
    "kind": "system",
    "owner": "idInventoryCollection",
    "name": "GetItem",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "item",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "decl",
-      "type": "string",
-      "doc": "The item's decl: a name from this mod, or native(\"name\") for one of DOOM's own."
-     }
-    ],
-    "returns": [
-     {
-      "type": "item|nil",
-      "doc": "The item the player carries, or nil when the player has none."
-     }
-    ],
-    "realm": "server",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Returns the item of the given decl that the player carries.",
-    "kind": {
-     "name": "item",
-     "owner": "weapon",
-     "engine_class": "idInventoryItem",
-     "identity": "owner player spawn id + idInventoryItem* + its decl",
-     "validity": "the owner exists and the pointer is still in the owner's inventory list, walked per call",
-     "lifetime": "map",
-     "stale": "nil / false",
-     "subkinds": {
-      "weapon": "idWeapon"
-     },
-     "methods": [
-      "exists",
-      "get",
-      "set",
-      "fields",
-      "class",
-      "run_event",
-      "queue_event",
-      "decl",
-      "owner"
-     ]
-    },
-    "needs": [
-     "InventoryGetItem",
-     "InventoryFindByDecl"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; local it = p:item(p:active_weapon()); r = it ~= nil and it:exists(); r2 = it and it:owner() == p",
-     "expect": "r == true and r2 == true",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idStatusEffect.handle",
    "kind": "system",
    "owner": "idStatusEffectComponent",
    "name": "activeStatusEffects",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "status_effects",
-    "form": "method",
-    "on": "entity",
-    "args": [],
-    "returns": [
-     {
-      "type": "table",
-      "doc": "The status_effect handles active on the entity, in slot order; empty when none."
-     }
-    ],
-    "realm": "server",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Lists the status effects running on an actor.",
-    "kind": {
-     "name": "status_effect",
-     "owner": "weapon",
-     "engine_class": "idStatusEffect",
-     "identity": "owner spawn id + idStatusEffect* + slot",
-     "validity": "the owner exists and the pointer is still in its idStatusEffectComponent effect slots",
-     "lifetime": "map",
-     "stale": "nil / false",
-     "methods": [
-      "exists",
-      "get",
-      "set",
-      "fields",
-      "class",
-      "run_event",
-      "queue_event",
-      "decl",
-      "owner",
-      "time_left",
-      "remove"
-     ]
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; p:add_status_effect(native(\"statuseffect/haste\")); local l = p:status_effects(); r = #l >= 1 and l[1]:exists()",
-     "expect": "r == true",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idHands.handle",
    "kind": "system",
    "owner": "idHands",
    "name": "HandsGetState",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "hands",
-    "form": "method",
-    "on": "player",
-    "args": [],
-    "returns": [
-     {
-      "type": "hands|nil",
-      "doc": "The player's hands, or nil when the player is gone."
-     }
-    ],
-    "realm": "shared",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Returns the player's first-person hands.",
-    "kind": {
-     "name": "hands",
-     "owner": "weapon",
-     "engine_class": "idHands",
-     "identity": "owner player spawn id (idHands is embedded in idPlayer)",
-     "validity": "the owner player exists",
-     "lifetime": "map",
-     "stale": "nil / false",
-     "methods": [
-      "exists",
-      "get",
-      "set",
-      "fields",
-      "class",
-      "run_event",
-      "queue_event",
-      "owner"
-     ]
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local h = players()[1]:hands(); r = h ~= nil and h:class()",
-     "expect": "r == 'idHands'",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idInventoryItem.event_receiver",
    "kind": "method",
    "owner": "idInventoryItem",
-   "disposition": "wrap",
-   "route": {
-    "module": "game",
-    "name": "run_event",
-    "form": "method",
-    "on": "item",
-    "also_on": [
-     "status_effect",
-     "hands"
-    ],
-    "args": [
-     {
-      "name": "event",
-      "type": "string",
-      "doc": "The engine event's name."
-     },
-     {
-      "name": "...",
-      "type": "any",
-      "doc": "Arguments converted by the event's C++ types."
-     }
-    ],
-    "returns": [
-     {
-      "type": "any",
-      "doc": "The event's value; true when it returns none; nil when the receiver is gone."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Runs an engine event on the receiver now.",
-    "extends": [
-     "game:run_event",
-     "game:queue_event",
-     "on.event opts.class"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:active_item():run_event(\"stopFireSound\", p, nil)",
-     "expect": "r ~= nil",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 4 (+0x20, the class event dispatcher ProcessEventArgPtr calls) of every lane class that is an idEventReceiver but not an idEntity and supplies its own dispatcher",
     "count": 94,
@@ -320,88 +135,14 @@
    "kind": "system",
    "owner": "idClass",
    "name": "GetType",
-   "disposition": "wrap",
-   "route": {
-    "module": "reflect",
-    "name": "get",
-    "form": "method",
-    "on": "item",
-    "also_on": [
-     "status_effect",
-     "hands",
-     "view"
-    ],
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A field path, such as \"inventory[2].count\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "any",
-      "doc": "The field's value; nil when the path does not resolve."
-     }
-    ],
-    "realm": "server",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Reads a reflected field by path, following managed pointers into non-entity objects by their runtime class.",
-    "extends": [
-     "reflect:get",
-     "reflect:set",
-     "reflect:fields",
-     "reflect:class"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:get(\"statusEffects.activeStatusEffects\") ~= nil; r2 = p:item(p:active_weapon()):class()",
-     "expect": "r == true and type(r2) == 'string'",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idDeclDamage.parms_view",
    "kind": "system",
    "owner": "idDeclDamage",
    "name": "damageParms",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds parms (a view of the idDamageParms being applied, valid during the handler)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "probe": "via combat:before_damage"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idPlayer.weapon_inventory",
@@ -562,989 +303,112 @@
    "kind": "method",
    "owner": "idWeapon",
    "name": "SetFireMode",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "set_weapon_fire_mode",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "mode",
-      "type": "integer",
-      "doc": "0 for the primary mode, 1 for the secondary (mod) mode."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the weapon took the mode."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Switches the equipped weapon's fire mode.",
-    "needs": [
-     "WeaponSetFireMode"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:set_weapon_fire_mode(1); r2 = p:weapon_state().fire_mode",
-     "expect": "r == true and r2 == 1",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.SetChargePercent",
    "kind": "method",
    "owner": "idWeapon",
    "name": "SetChargePercent",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "set_weapon_charge",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "fraction",
-      "type": "number",
-      "doc": "0 discharges, 1 gives a full charge, between sets it."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the equipped weapon charges and took the value."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Sets the equipped weapon's charge fraction.",
-    "needs": [
-     "WeaponSetChargePercent",
-     "WeaponGiveFullCharge",
-     "WeaponDischargeCharge"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:set_weapon_charge(1)",
-     "expect": "type(r) == 'boolean'",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.ActivateUpgrade",
    "kind": "method",
    "owner": "idWeapon",
    "name": "ActivateUpgrade",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "set_weapon_mod",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "upgrade",
-      "type": "string|nil",
-      "doc": "The upgrade decl to activate: a name from this mod, or native(\"name\"); nil removes the active mod."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the weapon applied or removed the mod."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Activates or removes a weapon mod on the equipped weapon.",
-    "binds_vslot": {
-     "activate": {
-      "class": "idWeapon",
-      "slot": 82,
-      "offset": "0x290"
-     },
-     "deactivate": {
-      "class": "idWeapon",
-      "slot": 83,
-      "offset": "0x298"
-     }
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:set_weapon_mod(nil)",
-     "expect": "type(r) == 'boolean'",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.DeActivateUpgrade",
    "kind": "method",
    "owner": "idWeapon",
    "name": "DeActivateUpgrade",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "set_weapon_mod",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "upgrade",
-      "type": "string|nil",
-      "doc": "The upgrade decl to activate: a name from this mod, or native(\"name\"); nil removes the active mod."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the weapon applied or removed the mod."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Activates or removes a weapon mod on the equipped weapon.",
-    "binds_vslot": {
-     "activate": {
-      "class": "idWeapon",
-      "slot": 82,
-      "offset": "0x290"
-     },
-     "deactivate": {
-      "class": "idWeapon",
-      "slot": 83,
-      "offset": "0x298"
-     }
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:set_weapon_mod(nil)",
-     "expect": "type(r) == 'boolean'",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.CanFire",
    "kind": "method",
    "owner": "idWeapon",
    "name": "CanFire",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "weapon_can_fire",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "mode",
-      "type": "integer",
-      "optional": true,
-      "doc": "0 or 1; the current mode when omitted."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean|nil",
-      "doc": "True when it could fire; nil when the player holds no weapon."
-     }
-    ],
-    "realm": "server",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Answers whether the equipped weapon could fire now.",
-    "binds_vslot": {
-     "call": {
-      "class": "idWeapon",
-      "slot": 139,
-      "offset": "0x458"
-     }
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "r = players()[1]:weapon_can_fire()",
-     "expect": "type(r) == 'boolean'",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.CanFireCurrent",
    "kind": "method",
    "owner": "idWeapon",
    "name": "CanFireCurrent",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "weapon_can_fire",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "mode",
-      "type": "integer",
-      "optional": true,
-      "doc": "0 or 1; the current mode when omitted."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean|nil",
-      "doc": "True when it could fire; nil when the player holds no weapon."
-     }
-    ],
-    "realm": "server",
-    "client_callable": true,
-    "teardown": "none",
-    "doc": "Answers whether the equipped weapon could fire now.",
-    "binds_vslot": {
-     "call": {
-      "class": "idWeapon",
-      "slot": 139,
-      "offset": "0x458"
-     }
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "r = players()[1]:weapon_can_fire()",
-     "expect": "type(r) == 'boolean'",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idInventoryItem.Think",
    "kind": "method",
    "owner": "idInventoryItem",
    "name": "Think",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "weapon_think",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "weapon",
-       "type": "item"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler each frame a carried weapon runs its own update.",
-    "site": {
-     "site": "weapon_think",
-     "kind": "vslot",
-     "class": "idWeapon",
-     "slot": 42,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "140ed3949",
-        "in": "FUN_140ed3940",
-        "impl": "0x140ed26e0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b67887",
-        "in": "FUN_140b67870",
-        "impl": "0x140ef4800",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b68f21",
-        "in": "FUN_140b68f10",
-        "impl": "0x140ef4800",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b92b26",
-        "in": "FUN_140b92480",
-        "impl": "0x140ef4800",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140f21cd1",
-        "in": "FUN_140f21cc0",
-        "impl": "0x140ef4800",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b80dda",
-        "in": "FUN_140b80c00",
-        "impl": "0x140ef4800",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ecc3fd",
-        "in": "FUN_140ecc210",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed26ed",
-        "in": "FUN_140ed26e0",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed3e3d",
-        "in": "FUN_140ed3e30",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed6014",
-        "in": "FUN_140ed5fc0",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140efba41",
-        "in": "FUN_140efb9e0",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140f0077d",
-        "in": "FUN_140f00770",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ef82df",
-        "in": "FUN_140ef80d0",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140efef97",
-        "in": "FUN_140efee20",
-        "impl": "0x140f21cc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "140ed2e29",
-        "in": "FUN_140ed2e20",
-        "impl": "0x140ed1bc0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b66cd7",
-        "in": "FUN_140b66cc0",
-        "impl": "0x140ef3c90",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b68381",
-        "in": "FUN_140b68370",
-        "impl": "0x140ef3c90",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b91fe6",
-        "in": "FUN_140b91940",
-        "impl": "0x140ef3c90",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140f21141",
-        "in": "FUN_140f21130",
-        "impl": "0x140ef3c90",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140b8004a",
-        "in": "FUN_140b7fe70",
-        "impl": "0x140ef3c90",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ecb8dd",
-        "in": "FUN_140ecb6f0",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed1bcd",
-        "in": "FUN_140ed1bc0",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed331d",
-        "in": "FUN_140ed3310",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ed5534",
-        "in": "FUN_140ed54e0",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140efaed1",
-        "in": "FUN_140efae70",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140effc0d",
-        "in": "FUN_140effc00",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140ef776f",
-        "in": "FUN_140ef7560",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "140efe617",
-        "in": "FUN_140efe4a0",
-        "impl": "0x140f21130",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b66b40.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b67870.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b68f10.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b6abd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b73fc0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b7b2a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b7e7a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b80c00.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b82010.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b87d50.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8aff0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8b7a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b8c320.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b91860.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b92480.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b93720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b943f0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140b952f0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ecc210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed26e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed3940.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed3e30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed5fc0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ed7240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef46e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef4800.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140ef80d0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140efb9e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140efee20.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140f00770.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idInventoryItem_42_140f21cc0.json"
-     },
-     "hook": {
-      "name": "weapon_think",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler each frame a carried weapon runs its own update."
-     }
-    },
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "n = 0; on.weapon_think('t', function() n = n + 1 end)",
-     "expect": "n > 0",
-     "frames": 5
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.PullAltTriggerForFireMode",
    "kind": "method",
    "owner": "idWeapon",
    "name": "PullAltTriggerForFireMode",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "weapon_alt_fire",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "weapon",
-       "type": "item"
-      },
-      {
-       "name": "mode",
-       "type": "integer",
-       "doc": "The fire mode the alternate trigger acts on."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false blocks the alternate action and later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player presses a weapon's alternate trigger; returning false blocks it.",
-    "site": {
-     "site": "weapon_alt_fire",
-     "kind": "vslot",
-     "class": "idWeapon",
-     "slot": 98,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "140efb9b2",
-        "in": "FUN_140efb8a0",
-        "impl": "0x140f1f220",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "140efae42",
-        "in": "FUN_140efad30",
-        "impl": "0x140f1e690",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idWeapon_98_140efb8a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idWeapon_98_140f1f220.json"
-     },
-     "hook": {
-      "name": "weapon_alt_fire",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler when a player presses a weapon's alternate trigger; returning false blocks it."
-     }
-    },
-    "probe": "via weapon:weapon_alt_fire"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.FinishReload",
    "kind": "method",
    "owner": "idWeapon",
    "name": "FinishReload",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "weapon_reload",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "weapon",
-       "type": "item"
-      },
-      {
-       "name": "mode",
-       "type": "integer",
-       "doc": "The fire mode whose clip was filled (0 or 1)."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a weapon finishes reloading a fire mode and its clip has been filled.",
-    "site": {
-     "site": "weapon_reload",
-     "kind": "inline",
-     "function": "WeaponReloadForFireMode",
-     "existing_detour": "script_weapon_hooks.c detour_reload_for_mode (g_tramp_reload)",
-     "hook": {
-      "name": "weapon_reload",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a weapon finishes reloading a fire mode and its clip has been filled."
-     }
-    },
-    "probe": "via weapon:weapon_reload"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idUseableComponent.Use",
    "kind": "method",
    "owner": "idUseableComponent",
    "name": "Use",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "pickup",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "pickup",
-       "type": "entity",
-       "doc": "The pickup entity being used."
-      },
-      {
-       "name": "item",
-       "type": "string",
-       "doc": "The decl the pickup gives."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false leaves the pickup in place and stops later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler before a player takes a pickup; returning false leaves it.",
-    "site": {
-     "site": "pickup",
-     "kind": "vslot",
-     "class": "idUseableComponent",
-     "slot": 19,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "1409b4704",
-        "in": "FUN_1409b4560",
-        "impl": "0x1409b3910",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "1409b458f",
-        "in": "FUN_1409b4560",
-        "impl": "0x1409b3910",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "1409b39c4",
-        "in": "FUN_1409b3820",
-        "impl": "0x1409b2be0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       },
-       {
-        "from": "1409b384f",
-        "in": "FUN_1409b3820",
-        "impl": "0x1409b2be0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3420.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b37c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b38c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3910.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3c20.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3d80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3ec0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3f90.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b4560.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_141451370.json"
-     },
-     "hook": {
-      "name": "pickup",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler before a player takes a pickup; returning false leaves it."
-     }
-    },
-    "probe": {
-     "fixture": "arena_pickups",
-     "lua": "n = 0; on.pickup('p', function() n = n + 1; return false end)",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idStatusEffectComponent.AddStatusEffect",
    "kind": "method",
    "owner": "idStatusEffectComponent",
    "name": "AddStatusEffect",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "add_status_effect",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "effect",
-      "type": "string",
-      "doc": "A statusEffect decl: a name from this mod, or native(\"name\")."
-     }
-    ],
-    "returns": [
-     {
-      "type": "status_effect|nil",
-      "doc": "The running effect, or nil when the actor refused it."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Starts a status effect on an actor.",
-    "needs": [
-     "StatusEffectAddStatusEffect",
-     "StatusEffectAddOrRefresh"
-    ],
-    "probe": "via weapon:status_effects"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idStatusEffect.RemoveEffect",
    "kind": "method",
    "owner": "idStatusEffect",
    "name": "RemoveEffect",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "remove",
-    "form": "method",
-    "on": "status_effect",
-    "args": [],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the effect was running and is now removed."
-     }
-    ],
-    "realm": "server",
-    "teardown": "none",
-    "doc": "Ends the status effect.",
-    "needs": [
-     "StatusEffectRemoveEffect"
-    ],
-    "probe": "via weapon:status_effects"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idStatusEffect.ApplyEffect",
    "kind": "method",
    "owner": "idStatusEffect",
    "name": "ApplyEffect",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "status_effect",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "owner",
-       "type": "entity"
-      },
-      {
-       "name": "effect",
-       "type": "status_effect"
-      },
-      {
-       "name": "phase",
-       "type": "string",
-       "doc": "\"apply\" or \"remove\"."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a status effect starts or ends on an actor.",
-    "site": {
-     "site": "status_effect",
-     "kind": "inline",
-     "functions": [
-      "StatusEffectApplyEffect",
-      "StatusEffectRemoveEffect"
-     ],
-     "hook": {
-      "name": "status_effect",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a status effect starts or ends on an actor."
-     }
-    },
-    "probe": "via weapon:status_effect"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idLootDropComponent.DropLoot",
    "kind": "method",
    "owner": "idLootDropComponent",
    "name": "DropLoot",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "loot_drop",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "killer",
-       "type": "entity|nil"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false drops nothing and stops later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler before a killed entity drops its loot; returning false drops nothing.",
-    "site": {
-     "site": "loot_drop",
-     "kind": "inline",
-     "function": "LootDropComponentDropLoot",
-     "hook": {
-      "name": "loot_drop",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler before a killed entity drops its loot; returning false drops nothing."
-     }
-    },
-    "probe": {
-     "fixture": "arena_ai",
-     "lua": "n = 0; on.loot_drop('l', function() n = n + 1 end); first('ai'):damage('damage/code_referenced/telefrag', nil)",
-     "expect": "n >= 1",
-     "frames": 30
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idProjectile.Explode",
    "kind": "method",
    "owner": "idProjectile",
    "name": "Explode",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "projectile_explode",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "projectile",
-       "type": "projectile"
-      },
-      {
-       "name": "hit",
-       "type": "entity|nil"
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a projectile explodes.",
-    "site": {
-     "site": "projectile_explode",
-     "kind": "inline",
-     "function": "ProjectileExplode",
-     "hook": {
-      "name": "projectile_explode",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler when a projectile explodes."
-     }
-    },
-    "extends": [
-     "combat:explode"
-    ],
-    "probe": {
-     "fixture": "arena_ai",
-     "lua": "n = 0; on.projectile_explode('e', function() n = n + 1 end); local p = first('ai'):launch('projectile/rocket', vec(0,0,500))",
-     "expect": "n >= 1",
-     "frames": 60
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idGameLocal.HitScan",
    "kind": "method",
    "owner": "idGameLocal",
    "name": "HitScan",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "hitscan_shot",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "attacker",
-       "type": "entity|nil",
-       "doc": "The shooter (idFireParms.attacker)."
-      },
-      {
-       "name": "weapon",
-       "type": "string|nil",
-       "doc": "The weapon decl firing, nil for a shooter without one (idFireParms.wepDef)."
-      },
-      {
-       "name": "projectile",
-       "type": "string",
-       "doc": "The projectile decl whose hitscan flag is set (idFireParms.projDef)."
-      },
-      {
-       "name": "start",
-       "type": "vec3",
-       "doc": "Where the shot starts (idFireParms.start)."
-      },
-      {
-       "name": "direction",
-       "type": "vec3",
-       "doc": "The fire axis's forward row (idFireParms.fireAxis)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false skips this shot's traces and stops later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler before a hitscan shot is traced, from a player's weapon or any other shooter; returning false skips the shot.",
-    "site": {
-     "site": "hitscan_shot",
-     "kind": "inline",
-     "function": "GameHitScan",
-     "hook": {
-      "name": "hitscan_shot",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler before a hitscan shot is traced, from a player's weapon or any other shooter; returning false skips the shot."
-     }
-    },
-    "probe": "via weapon:weapon_fire"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idGameLocal.ApplyHitScanDamage",
@@ -1559,171 +423,20 @@
    "kind": "method",
    "owner": "idHands",
    "name": "PerformMelee",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "melee",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false skips the melee and later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player starts a melee attack; returning false skips it.",
-    "site": {
-     "site": "melee",
-     "kind": "inline",
-     "function": "HandsPerformMelee",
-     "hook": {
-      "name": "melee",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler when a player starts a melee attack; returning false skips it."
-     }
-    },
-    "probe": "via weapon:melee"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idHands.ThrowItem",
    "kind": "method",
    "owner": "idHands",
    "name": "ThrowItem",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "throw_item",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "player",
-       "type": "player"
-      },
-      {
-       "name": "item",
-       "type": "item"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false keeps the item and stops later handlers."
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler when a player throws an equipment item; returning false keeps it.",
-    "site": {
-     "site": "throw_item",
-     "kind": "inline",
-     "function": "HandsThrowItem",
-     "hook": {
-      "name": "throw_item",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Calls the handler when a player throws an equipment item; returning false keeps it."
-     }
-    },
-    "probe": "via weapon:throw_item"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idDamageableEntity.Damage",
    "kind": "method",
    "owner": "idDamageableEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDamageableEntity",
-     "kind": "vslot",
-     "class": "idDamageableEntity",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "1407a86d1",
-        "in": "FUN_1407a86a0",
-        "impl": "0x1407a7fd0",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "1407a7c11",
-        "in": "FUN_1407a7be0",
-        "impl": "0x1407a7510",
-        "why": "a direct call from a subclass override of the same slot (a super-call); that override is itself patched, so the call happens inside a dispatch the hook already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDamageableEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDamageableEntity and every lane class below it",
     "count": 2,
@@ -1737,64 +450,7 @@
    "id": "weapon.idDynamicEntity_Damageable.Damage",
    "kind": "method",
    "owner": "idDynamicEntity_Damageable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDynamicEntity_Damageable",
-     "kind": "vslot",
-     "class": "idDynamicEntity_Damageable",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDynamicEntity_Damageable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDynamicEntity_Damageable and every lane class below it",
     "count": 1,
@@ -1807,64 +463,7 @@
    "id": "weapon.idHologram.Damage",
    "kind": "method",
    "owner": "idHologram",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idHologram",
-     "kind": "vslot",
-     "class": "idHologram",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idHologram' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idHologram and every lane class below it",
     "count": 1,
@@ -1877,67 +476,7 @@
    "id": "weapon.idProjectile.Damage",
    "kind": "method",
    "owner": "idProjectile",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProjectile",
-     "kind": "vslot",
-     "class": "idProjectile",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idProjectile_StrikerGrenade"
-     ],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProjectile' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProjectile and every lane class below it",
     "count": 31,
@@ -1980,64 +519,7 @@
    "id": "weapon.idProp_WeaponStatic.Damage",
    "kind": "method",
    "owner": "idProp_WeaponStatic",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp_WeaponStatic",
-     "kind": "vslot",
-     "class": "idProp_WeaponStatic",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp_WeaponStatic' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp_WeaponStatic and every lane class below it",
     "count": 1,
@@ -2050,64 +532,7 @@
    "id": "weapon.idTrigger_Damage.Damage",
    "kind": "method",
    "owner": "idTrigger_Damage",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idTrigger_Damage",
-     "kind": "vslot",
-     "class": "idTrigger_Damage",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idTrigger_Damage' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idTrigger_Damage and every lane class below it",
     "count": 2,
@@ -2121,64 +546,7 @@
    "id": "weapon.idVolume_Trigger_Editable_Damageable.Damage",
    "kind": "method",
    "owner": "idVolume_Trigger_Editable_Damageable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idVolume_Trigger_Editable_Damageable",
-     "kind": "vslot",
-     "class": "idVolume_Trigger_Editable_Damageable",
-     "slot": 130,
-     "subtree": true,
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140394380.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a7fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_1407a86a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140909fd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140959b80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a971e0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140a972a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140ad39b0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140afcb30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f36720.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f51f30.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f5c570.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f613a0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f66e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f69e80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f72240.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f76fb0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_lane_140f87210.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_inh_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/xr_entity_130_caller_*.json; .local/shared-ghidra/engine-api-complete/weapon/dec_entity_130_stub.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idVolume_Trigger_Editable_Damageable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idVolume_Trigger_Editable_Damageable and every lane class below it",
     "count": 1,
@@ -2191,65 +559,7 @@
    "id": "weapon.idAFEntity_Corpse.Damage",
    "kind": "method",
    "owner": "idAFEntity_Corpse",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAFEntity_Corpse",
-     "kind": "vslot",
-     "class": "idAFEntity_Corpse",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14071c410.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAFEntity_Corpse' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAFEntity_Corpse and every class below it whose nearest slot-130 override is idAFEntity_Corpse's",
     "count": 1,
@@ -2262,65 +572,7 @@
    "id": "weapon.idAFEntity_Dummy.Damage",
    "kind": "method",
    "owner": "idAFEntity_Dummy",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAFEntity_Dummy",
-     "kind": "vslot",
-     "class": "idAFEntity_Dummy",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14071c6f0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAFEntity_Dummy' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAFEntity_Dummy and every class below it whose nearest slot-130 override is idAFEntity_Dummy's",
     "count": 1,
@@ -2333,122 +585,7 @@
    "id": "weapon.idAnimatedEntity.Damage",
    "kind": "method",
    "owner": "idAnimatedEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimatedEntity",
-     "kind": "vslot",
-     "class": "idAnimatedEntity",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idAFEntity_Corpse",
-      "idAFEntity_Dummy",
-      "idAI2",
-      "idAnimated_AnimWeb",
-      "idCorpse",
-      "idDemonPlayer",
-      "idDesignSystemsEntity",
-      "idGoreEntity",
-      "idHologram",
-      "idInteractable",
-      "idJostleAnimated",
-      "idMover",
-      "idPlayer",
-      "idProjectile",
-      "idProp_Moveable",
-      "idProp_WeaponStatic",
-      "idRailTurret",
-      "idTurret"
-     ],
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "0x1409c6083",
-        "in": "FUN_1409c5fe0",
-        "impl": "0x140770f70",
-        "why": "super-call from idRailTurret's own slot-130 override, which weapon.idRailTurret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x14077a836",
-        "in": "FUN_14077a7e0",
-        "impl": "0x140770f70",
-        "why": "super-call from idAnimated_AnimWeb's own slot-130 override, which weapon.idAnimated_AnimWeb.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x140f367a2",
-        "in": "FUN_140f36720",
-        "impl": "0x140770f70",
-        "why": "super-call from idProjectile's own slot-130 override, which weapon.idProjectile.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "0x1409c5373",
-        "in": "FUN_1409c52d0",
-        "impl": "0x140770760",
-        "why": "super-call from idRailTurret's own slot-130 override, which weapon.idRailTurret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x14077a016",
-        "in": "FUN_140779fc0",
-        "impl": "0x140770760",
-        "why": "super-call from idAnimated_AnimWeb's own slot-130 override, which weapon.idAnimated_AnimWeb.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x140f35c62",
-        "in": "FUN_140f35be0",
-        "impl": "0x140770760",
-        "why": "super-call from idProjectile's own slot-130 override, which weapon.idProjectile.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140770f70.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimatedEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimatedEntity and every class below it whose nearest slot-130 override is idAnimatedEntity's",
     "count": 36,
@@ -2496,69 +633,7 @@
    "id": "weapon.idAnimated_AnimWeb.Damage",
    "kind": "method",
    "owner": "idAnimated_AnimWeb",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimated_AnimWeb",
-     "kind": "vslot",
-     "class": "idAnimated_AnimWeb",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idAnimated_AnimWeb_Samuel",
-      "idAnimated_DemonicBait",
-      "idAnimated_DemonicEcho"
-     ],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14077a7e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimated_AnimWeb' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimated_AnimWeb and every class below it whose nearest slot-130 override is idAnimated_AnimWeb's",
     "count": 4,
@@ -2574,65 +649,7 @@
    "id": "weapon.idAnimated_AnimWeb_Samuel.Damage",
    "kind": "method",
    "owner": "idAnimated_AnimWeb_Samuel",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimated_AnimWeb_Samuel",
-     "kind": "vslot",
-     "class": "idAnimated_AnimWeb_Samuel",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14077a840.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimated_AnimWeb_Samuel' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimated_AnimWeb_Samuel and every class below it whose nearest slot-130 override is idAnimated_AnimWeb_Samuel's",
     "count": 1,
@@ -2645,65 +662,7 @@
    "id": "weapon.idAnimated_DemonicBait.Damage",
    "kind": "method",
    "owner": "idAnimated_DemonicBait",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimated_DemonicBait",
-     "kind": "vslot",
-     "class": "idAnimated_DemonicBait",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b78580.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimated_DemonicBait' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimated_DemonicBait and every class below it whose nearest slot-130 override is idAnimated_DemonicBait's",
     "count": 1,
@@ -2716,65 +675,7 @@
    "id": "weapon.idAnimated_DemonicEcho.Damage",
    "kind": "method",
    "owner": "idAnimated_DemonicEcho",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimated_DemonicEcho",
-     "kind": "vslot",
-     "class": "idAnimated_DemonicEcho",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b78580.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimated_DemonicEcho' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimated_DemonicEcho and every class below it whose nearest slot-130 override is idAnimated_DemonicEcho's",
     "count": 1,
@@ -2787,65 +688,7 @@
    "id": "weapon.idAnimated_SMM_Pillar.Damage",
    "kind": "method",
    "owner": "idAnimated_SMM_Pillar",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idAnimated_SMM_Pillar",
-     "kind": "vslot",
-     "class": "idAnimated_SMM_Pillar",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14073e470.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idAnimated_SMM_Pillar' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idAnimated_SMM_Pillar and every class below it whose nearest slot-130 override is idAnimated_SMM_Pillar's",
     "count": 1,
@@ -2858,65 +701,7 @@
    "id": "weapon.idBreakable.Damage",
    "kind": "method",
    "owner": "idBreakable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idBreakable",
-     "kind": "vslot",
-     "class": "idBreakable",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14079ea20.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idBreakable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idBreakable and every class below it whose nearest slot-130 override is idBreakable's",
     "count": 1,
@@ -2929,65 +714,7 @@
    "id": "weapon.idCorpse.Damage",
    "kind": "method",
    "owner": "idCorpse",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idCorpse",
-     "kind": "vslot",
-     "class": "idCorpse",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408eb830.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idCorpse' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idCorpse and every class below it whose nearest slot-130 override is idCorpse's",
     "count": 1,
@@ -3000,94 +727,7 @@
    "id": "weapon.idDesignSystemsEntity.Damage",
    "kind": "method",
    "owner": "idDesignSystemsEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDesignSystemsEntity",
-     "kind": "vslot",
-     "class": "idDesignSystemsEntity",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idDesignSystems_ForceFieldGate",
-      "idDesignSystems_Turret"
-     ],
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "0x1407dbc0d",
-        "in": "FUN_1407dbbb0",
-        "impl": "0x1407b0be0",
-        "why": "super-call from idDesignSystems_Turret's own slot-130 override, which weapon.idDesignSystems_Turret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x1407c6d66",
-        "in": "FUN_1407c6cb0",
-        "impl": "0x1407b0be0",
-        "why": "super-call from idDesignSystems_ForceFieldGate's own slot-130 override, which weapon.idDesignSystems_ForceFieldGate.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "0x1407dad0d",
-        "in": "FUN_1407dacb0",
-        "impl": "0x1407b00b0",
-        "why": "super-call from idDesignSystems_Turret's own slot-130 override, which weapon.idDesignSystems_Turret.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x1407c5f96",
-        "in": "FUN_1407c5ee0",
-        "impl": "0x1407b00b0",
-        "why": "super-call from idDesignSystems_ForceFieldGate's own slot-130 override, which weapon.idDesignSystems_ForceFieldGate.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407b0be0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDesignSystemsEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDesignSystemsEntity and every class below it whose nearest slot-130 override is idDesignSystemsEntity's",
     "count": 20,
@@ -3119,65 +759,7 @@
    "id": "weapon.idDesignSystems_ForceFieldGate.Damage",
    "kind": "method",
    "owner": "idDesignSystems_ForceFieldGate",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDesignSystems_ForceFieldGate",
-     "kind": "vslot",
-     "class": "idDesignSystems_ForceFieldGate",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407c6cb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDesignSystems_ForceFieldGate' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDesignSystems_ForceFieldGate and every class below it whose nearest slot-130 override is idDesignSystems_ForceFieldGate's",
     "count": 1,
@@ -3190,65 +772,7 @@
    "id": "weapon.idDesignSystems_Turret.Damage",
    "kind": "method",
    "owner": "idDesignSystems_Turret",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDesignSystems_Turret",
-     "kind": "vslot",
-     "class": "idDesignSystems_Turret",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407dbbb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDesignSystems_Turret' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDesignSystems_Turret and every class below it whose nearest slot-130 override is idDesignSystems_Turret's",
     "count": 1,
@@ -3261,65 +785,7 @@
    "id": "weapon.idDestroyableProp.Damage",
    "kind": "method",
    "owner": "idDestroyableProp",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDestroyableProp",
-     "kind": "vslot",
-     "class": "idDestroyableProp",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1407ec3e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDestroyableProp' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDestroyableProp and every class below it whose nearest slot-130 override is idDestroyableProp's",
     "count": 1,
@@ -3332,82 +798,7 @@
    "id": "weapon.idDynamicEntity.Damage",
    "kind": "method",
    "owner": "idDynamicEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idDynamicEntity",
-     "kind": "vslot",
-     "class": "idDynamicEntity",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idDynamicEntity_Damageable",
-      "idWaveShield"
-     ],
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "0x1405adc52",
-        "in": "FUN_1405adbb0",
-        "impl": "0x140959b00",
-        "why": "super-call from idWaveShield's own slot-130 override, which weapon.idWaveShield.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "0x1405acce2",
-        "in": "FUN_1405acc40",
-        "impl": "0x140958970",
-        "why": "super-call from idWaveShield's own slot-130 override, which weapon.idWaveShield.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140959b00.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idDynamicEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idDynamicEntity and every class below it whose nearest slot-130 override is idDynamicEntity's",
     "count": 25,
@@ -3444,65 +835,7 @@
    "id": "weapon.idGoreEntity.Damage",
    "kind": "method",
    "owner": "idGoreEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idGoreEntity",
-     "kind": "vslot",
-     "class": "idGoreEntity",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408e9000.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idGoreEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idGoreEntity and every class below it whose nearest slot-130 override is idGoreEntity's",
     "count": 1,
@@ -3515,67 +848,7 @@
    "id": "weapon.idInteractable.Damage",
    "kind": "method",
    "owner": "idInteractable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idInteractable",
-     "kind": "vslot",
-     "class": "idInteractable",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idInteractable_PowerCoreReceptacle"
-     ],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14091c760.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idInteractable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idInteractable and every class below it whose nearest slot-130 override is idInteractable's",
     "count": 15,
@@ -3602,67 +875,7 @@
    "id": "weapon.idJostleAnimated.Damage",
    "kind": "method",
    "owner": "idJostleAnimated",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idJostleAnimated",
-     "kind": "vslot",
-     "class": "idJostleAnimated",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idJostleSwivel"
-     ],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140941200.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idJostleAnimated' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idJostleAnimated and every class below it whose nearest slot-130 override is idJostleAnimated's",
     "count": 1,
@@ -3675,65 +888,7 @@
    "id": "weapon.idJostleSpring.Damage",
    "kind": "method",
    "owner": "idJostleSpring",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idJostleSpring",
-     "kind": "vslot",
-     "class": "idJostleSpring",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140941350.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idJostleSpring' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idJostleSpring and every class below it whose nearest slot-130 override is idJostleSpring's",
     "count": 1,
@@ -3746,65 +901,7 @@
    "id": "weapon.idJostleSwivel.Damage",
    "kind": "method",
    "owner": "idJostleSwivel",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idJostleSwivel",
-     "kind": "vslot",
-     "class": "idJostleSwivel",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409414d0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idJostleSwivel' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idJostleSwivel and every class below it whose nearest slot-130 override is idJostleSwivel's",
     "count": 1,
@@ -3817,65 +914,7 @@
    "id": "weapon.idMover.Damage",
    "kind": "method",
    "owner": "idMover",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idMover",
-     "kind": "vslot",
-     "class": "idMover",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14096bb60.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idMover' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idMover and every class below it whose nearest slot-130 override is idMover's",
     "count": 1,
@@ -3888,65 +927,7 @@
    "id": "weapon.idProp2.Damage",
    "kind": "method",
    "owner": "idProp2",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp2",
-     "kind": "vslot",
-     "class": "idProp2",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409a1130.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp2' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp2 and every class below it whose nearest slot-130 override is idProp2's",
     "count": 6,
@@ -3964,65 +945,7 @@
    "id": "weapon.idProp_Breakable.Damage",
    "kind": "method",
    "owner": "idProp_Breakable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp_Breakable",
-     "kind": "vslot",
-     "class": "idProp_Breakable",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409935e0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp_Breakable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp_Breakable and every class below it whose nearest slot-130 override is idProp_Breakable's",
     "count": 1,
@@ -4035,65 +958,7 @@
    "id": "weapon.idProp_Explosive.Damage",
    "kind": "method",
    "owner": "idProp_Explosive",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp_Explosive",
-     "kind": "vslot",
-     "class": "idProp_Explosive",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409c2280.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp_Explosive' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp_Explosive and every class below it whose nearest slot-130 override is idProp_Explosive's",
     "count": 1,
@@ -4106,65 +971,7 @@
    "id": "weapon.idProp_FlagMode_Flag.Damage",
    "kind": "method",
    "owner": "idProp_FlagMode_Flag",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp_FlagMode_Flag",
-     "kind": "vslot",
-     "class": "idProp_FlagMode_Flag",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1408b2ae0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp_FlagMode_Flag' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp_FlagMode_Flag and every class below it whose nearest slot-130 override is idProp_FlagMode_Flag's",
     "count": 2,
@@ -4178,95 +985,7 @@
    "id": "weapon.idProp_Moveable.Damage",
    "kind": "method",
    "owner": "idProp_Moveable",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idProp_Moveable",
-     "kind": "vslot",
-     "class": "idProp_Moveable",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [
-      "idProp_Breakable",
-      "idProp_Explosive",
-      "idProp_FlagMode_Flag"
-     ],
-     "bypass_audit": {
-      "vk": [
-       {
-        "from": "0x140993a86",
-        "in": "FUN_1409935e0",
-        "impl": "0x140993bd0",
-        "why": "super-call from idProp_Breakable's own slot-130 override, which weapon.idProp_Breakable.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x1409c22e2",
-        "in": "FUN_1409c2280",
-        "impl": "0x140993bd0",
-        "why": "super-call from idProp_Explosive's own slot-130 override, which weapon.idProp_Explosive.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "gl": [
-       {
-        "from": "0x140992b76",
-        "in": "FUN_1409926d0",
-        "impl": "0x140992cc0",
-        "why": "super-call from idProp_Breakable's own slot-130 override, which weapon.idProp_Breakable.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       },
-       {
-        "from": "0x1409c15c2",
-        "in": "FUN_1409c1560",
-        "impl": "0x140992cc0",
-        "why": "super-call from idProp_Explosive's own slot-130 override, which weapon.idProp_Explosive.Damage patches in that class's vtable, so the call runs inside a dispatch that site already saw"
-       }
-      ],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140993bd0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idProp_Moveable' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idProp_Moveable and every class below it whose nearest slot-130 override is idProp_Moveable's",
     "count": 9,
@@ -4287,65 +1006,7 @@
    "id": "weapon.idRailTurret.Damage",
    "kind": "method",
    "owner": "idRailTurret",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idRailTurret",
-     "kind": "vslot",
-     "class": "idRailTurret",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1409c5fe0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idRailTurret' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idRailTurret and every class below it whose nearest slot-130 override is idRailTurret's",
     "count": 1,
@@ -4358,65 +1019,7 @@
    "id": "weapon.idTurret.Damage",
    "kind": "method",
    "owner": "idTurret",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idTurret",
-     "kind": "vslot",
-     "class": "idTurret",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140aa6390.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idTurret' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idTurret and every class below it whose nearest slot-130 override is idTurret's",
     "count": 1,
@@ -4429,65 +1032,7 @@
    "id": "weapon.idVolume_MatterBallCore.Damage",
    "kind": "method",
    "owner": "idVolume_MatterBallCore",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idVolume_MatterBallCore",
-     "kind": "vslot",
-     "class": "idVolume_MatterBallCore",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_14083f180.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idVolume_MatterBallCore' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idVolume_MatterBallCore and every class below it whose nearest slot-130 override is idVolume_MatterBallCore's",
     "count": 1,
@@ -4500,65 +1045,7 @@
    "id": "weapon.idWaveShield.Damage",
    "kind": "method",
    "owner": "idWaveShield",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idWaveShield",
-     "kind": "vslot",
-     "class": "idWaveShield",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_1405adbb0.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idWaveShield' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idWaveShield and every class below it whose nearest slot-130 override is idWaveShield's",
     "count": 1,
@@ -4571,65 +1058,7 @@
    "id": "weapon.idWorldDestructibleEntity.Damage",
    "kind": "method",
    "owner": "idWorldDestructibleEntity",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "before_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "Adds location (the hit joint or zone the damage call carries) and parms (a view)."
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|number|table|nil"
-      }
-     ]
-    },
-    "compose": "filter",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity.",
-    "extends": [
-     "combat:before_damage"
-    ],
-    "site": {
-     "site": "before_damage_idWorldDestructibleEntity",
-     "kind": "vslot",
-     "class": "idWorldDestructibleEntity",
-     "slot": 130,
-     "subtree": true,
-     "except_subtrees": [],
-     "bypass_audit": {
-      "vk": [],
-      "gl": [],
-      "evidence": ".local/shared-ghidra/engine-api-complete/weapon/dmg130/xr_140b01a60.json; .local/shared-ghidra/engine-api-complete/weapon/dmg130/vt130_*.json"
-     },
-     "hook": {
-      "name": "before_damage",
-      "compose": "filter",
-      "realm": "server",
-      "doc": "Runs a function before an entity takes damage so it can cancel it, scale it or send it to another entity."
-     }
-    },
-    "probe": {
-     "fixture": "arena_props",
-     "lua": "n = 0; on.before_damage('d', function(v, hit) n = n + 1 end, { class = 'idWorldDestructibleEntity' })",
-     "expect": "n >= 0",
-     "frames": 0
-    }
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "vtable slot 130 (Damage) of idWorldDestructibleEntity and every class below it whose nearest slot-130 override is idWorldDestructibleEntity's",
     "count": 1,
@@ -4643,88 +1072,7 @@
    "kind": "event",
    "owner": "idEntity",
    "name": "Damage",
-   "disposition": "wrap",
-   "route": {
-    "module": "combat",
-    "name": "after_damage",
-    "form": "hook",
-    "bus": "engine",
-    "args": [],
-    "returns": [],
-    "handler": {
-     "args": [
-      {
-       "name": "victim",
-       "type": "entity"
-      },
-      {
-       "name": "hit",
-       "type": "table",
-       "doc": "As before_damage's hit, plus health = number (what remains) and killed = boolean."
-      }
-     ],
-     "returns": []
-    },
-    "compose": "notify",
-    "realm": "server",
-    "teardown": "hooks",
-    "doc": "Calls the handler after an entity has taken damage, with what was applied.",
-    "extends": [
-     "combat:after_damage"
-    ],
-    "site": {
-     "site": "after_damage_lane_entities",
-     "kind": "phase",
-     "of": [
-      "before_damage_idDamageableEntity",
-      "before_damage_idDynamicEntity_Damageable",
-      "before_damage_idHologram",
-      "before_damage_idProjectile",
-      "before_damage_idProp_WeaponStatic",
-      "before_damage_idTrigger_Damage",
-      "before_damage_idVolume_Trigger_Editable_Damageable",
-      "before_damage_idAFEntity_Corpse",
-      "before_damage_idAFEntity_Dummy",
-      "before_damage_idAnimatedEntity",
-      "before_damage_idAnimated_AnimWeb",
-      "before_damage_idAnimated_AnimWeb_Samuel",
-      "before_damage_idAnimated_DemonicBait",
-      "before_damage_idAnimated_DemonicEcho",
-      "before_damage_idAnimated_SMM_Pillar",
-      "before_damage_idBreakable",
-      "before_damage_idCorpse",
-      "before_damage_idDesignSystemsEntity",
-      "before_damage_idDesignSystems_ForceFieldGate",
-      "before_damage_idDesignSystems_Turret",
-      "before_damage_idDestroyableProp",
-      "before_damage_idDynamicEntity",
-      "before_damage_idGoreEntity",
-      "before_damage_idInteractable",
-      "before_damage_idJostleAnimated",
-      "before_damage_idJostleSpring",
-      "before_damage_idJostleSwivel",
-      "before_damage_idMover",
-      "before_damage_idProp2",
-      "before_damage_idProp_Breakable",
-      "before_damage_idProp_Explosive",
-      "before_damage_idProp_FlagMode_Flag",
-      "before_damage_idProp_Moveable",
-      "before_damage_idRailTurret",
-      "before_damage_idTurret",
-      "before_damage_idVolume_MatterBallCore",
-      "before_damage_idWaveShield",
-      "before_damage_idWorldDestructibleEntity"
-     ],
-     "phase": "after the original slot-130 body returns, in the same trampolines",
-     "hook": {
-      "name": "after_damage",
-      "compose": "notify",
-      "realm": "server",
-      "doc": "Calls the handler after an entity has taken damage, with what was applied."
-     }
-    },
-    "probe": "via combat:after_damage"
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idBerzerkAttack.ModifyIncomingDamage",
@@ -5266,40 +1614,7 @@
    "kind": "method",
    "owner": "idWeapon",
    "name": "DischargeCharge",
-   "disposition": "wrap",
-   "route": {
-    "module": "weapon",
-    "name": "set_weapon_charge",
-    "form": "method",
-    "on": "player",
-    "args": [
-     {
-      "name": "fraction",
-      "type": "number",
-      "doc": "0 discharges, 1 gives a full charge, between sets it."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "True when the equipped weapon charges and took the value."
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Sets the equipped weapon's charge fraction.",
-    "needs": [
-     "WeaponSetChargePercent",
-     "WeaponGiveFullCharge",
-     "WeaponDischargeCharge"
-    ],
-    "probe": {
-     "fixture": "arena_player",
-     "lua": "local p = players()[1]; r = p:set_weapon_charge(1)",
-     "expect": "type(r) == 'boolean'",
-     "frames": 1
-    }
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "weapon.idWeapon.UsesHeat",
@@ -7519,7 +3834,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_call",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "stopFireSound",
     "policy": {
@@ -7529,7 +3844,7 @@
      "realm": "client",
      "teardown": "entity"
     },
-    "example": "players()[1]:active_item():run_event(\"stopFireSound\", ent, \"decl/name\")"
+    "example": "players()[1]:weapon():run_event(\"stopFireSound\", ent, \"decl/name\")"
    }
   },
   {
@@ -8746,13 +5061,13 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "write",
      "realm": "server"
     },
-    "example": "p:active_item():set(\"barrelPos\", v)"
+    "example": "p:weapon():set(\"barrelPos\", v)"
    },
    "set": {
     "selector": "own reflected fields of the lane's inventory items and weapons types (idInventoryItem, idWeapon and their subclasses and structs.), scalar, enum, time, vector, string and decl-pointer fields that are not internal bookkeeping",
@@ -9205,13 +5520,13 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "p:active_item():get(\"pLockedTarget\")"
+    "example": "p:weapon():get(\"pLockedTarget\")"
    },
    "set": {
     "selector": "own reflected fields of the lane's inventory items and weapons types (idInventoryItem, idWeapon and their subclasses and structs.), pointers, containers, handles, internal bookkeeping and whole structs (their leaves are members of their own type's set)",
@@ -9372,7 +5687,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "write",
@@ -9449,7 +5764,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "read",
@@ -9487,7 +5802,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "read",
@@ -9590,7 +5905,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_types",
     "key": "@members",
     "policy": {
@@ -10099,7 +6414,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -10121,7 +6436,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -10143,7 +6458,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -10172,7 +6487,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -10391,7 +6706,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -10439,7 +6754,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11571,7 +7886,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -11634,7 +7949,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11667,7 +7982,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -11724,7 +8039,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11758,7 +8073,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -11806,7 +8121,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11863,7 +8178,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -11890,7 +8205,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11918,7 +8233,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -11941,7 +8256,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -11966,7 +8281,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12004,7 +8319,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12026,7 +8341,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12052,7 +8367,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12077,7 +8392,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12103,7 +8418,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12129,7 +8444,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12151,7 +8466,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12174,7 +8489,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12209,7 +8524,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12233,7 +8548,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12269,7 +8584,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12298,7 +8613,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12320,7 +8635,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12343,7 +8658,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
@@ -12367,7 +8682,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "write_restore",
@@ -12413,7 +8728,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "decl",
-    "exists": false,
+    "exists": true,
     "table": "decl_fields",
     "policy": {
      "access": "read",
