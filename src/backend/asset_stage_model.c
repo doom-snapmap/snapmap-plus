@@ -3037,29 +3037,25 @@ void sh_asset_model_pages_atlas_free(sh_pages_atlas *a)
 {
     if (!a) return;
     free(a->rgba);
+    free(a->normal);
+    free(a->spec_gloss);
     free(a->cells);
     memset(a, 0, sizeof *a);
 }
 
-int sh_asset_model_pages_atlas(const char *material, int flags,
+int sh_asset_model_pages_atlas(const char *material, const char *stem,
                                const float *uv, uint32_t nv,
                                const uint32_t *idx, uint32_t ni,
                                const sh_export_surface *surf, uint32_t ns,
                                sh_pages_atlas *out)
 {
-    unsigned char *txt = NULL, *bits = NULL, *next_bits = NULL, *raw_tiles = NULL, *atlas = NULL;
+    unsigned char *bits = NULL, *next_bits = NULL;
+    sh_pages_tile *tiles = NULL;
     uint32_t *pairs = NULL;
-    size_t tl = 0;
-    char stem[MS_NAME] = "";
-    sh_pages_info pinfo;
+    sh_pages_info pinfo = {0};
     memset(out, 0, sizeof *out);
-    memset(&pinfo, 0, sizeof pinfo);
-    if (!material || !material[0]) return 0;
-    if (!read_kind(SH_ASSET_MATERIAL | flags, material, SH_ASSETS_DECL_MAX, NULL, &txt, &tl)) return 0;
-    int has_pages = decl_pages_stem((const char *)txt, tl, stem, sizeof stem);
-    free(txt);
-    if (!has_pages) return 0;
-    if (!g_pages_reader || g_pages_reader(stem, 0, NULL, 0, 0, NULL, &pinfo) != 1 || !pinfo.pages_wide || !pinfo.num_levels)
+    if (!material || !material[0] || !stem || !stem[0] || !g_pages_reader) return 0;
+    if (g_pages_reader(stem, 0, NULL, 0, 0, NULL, &pinfo) != 1 || !pinfo.pages_wide || !pinfo.num_levels)
         return -1;
 
     int level = 0;
@@ -3099,8 +3095,8 @@ int sh_asset_model_pages_atlas(const char *material, int flags,
     }
     if (!used || used > MS_PAGES_MAX_TILES) { free(bits); return -1; }
     pairs = (uint32_t *)malloc((size_t)used * 2u * sizeof(uint32_t));
-    raw_tiles = (unsigned char *)malloc((size_t)used * 128u * 128u * 4u);
-    if (!pairs || !raw_tiles) { free(bits); free(pairs); free(raw_tiles); return -1; }
+    tiles = malloc(used * sizeof *tiles);
+    if (!pairs || !tiles) { free(bits); free(pairs); free(tiles); return -1; }
     unsigned k = 0;
     for (unsigned y = 0; y < grid && k < used; ++y)
         for (unsigned x = 0; x < grid && k < used; ++x) {
@@ -3109,8 +3105,8 @@ int sh_asset_model_pages_atlas(const char *material, int flags,
         }
     used = k;
     free(bits); bits = NULL;
-    if (g_pages_reader(stem, level, pairs, used, 0, raw_tiles, &pinfo) <= 0) {
-        free(pairs); free(raw_tiles);
+    if (g_pages_reader(stem, level, pairs, used, SH_PAGES_SURFACE, (unsigned char *)tiles, &pinfo) <= 0) {
+        free(pairs); free(tiles);
         return -1;
     }
     unsigned tile_edge = (used <= 64u) ? 128u : 64u;
@@ -3120,19 +3116,40 @@ int sh_asset_model_pages_atlas(const char *material, int flags,
     while (cols * cols < used) cols++;
     unsigned rows = (used + cols - 1u) / cols;
     unsigned aw = cols * tile_edge, ah = rows * tile_edge;
-    atlas = (unsigned char *)calloc((size_t)aw * ah, 4u);
-    if (!atlas) { free(pairs); free(raw_tiles); return -1; }
-    unsigned char tile64[64u * 64u * 4u];
+    out->rgba = calloc((size_t)aw * ah, 4u);
+    if (pinfo.has_pbr) {
+        out->normal = calloc((size_t)aw * ah, 4u);
+        out->spec_gloss = calloc((size_t)aw * ah, 4u);
+    }
+    if (!out->rgba || (pinfo.has_pbr && (!out->normal || !out->spec_gloss))) {
+        free(pairs); free(tiles);
+        sh_asset_model_pages_atlas_free(out);
+        return -1;
+    }
+    /* Filter the physical planes together, before reconstructing Z. The same
+     * tile index, border and destination pixel serve every channel. */
     for (unsigned i = 0; i < used; ++i) {
         unsigned tx = i % cols, ty = i / cols;
-        const unsigned char *src = raw_tiles + (size_t)i * 128u * 128u * 4u;
-        if (tile_edge == 64u) { pages_downsample_tile_64(src, tile64); src = tile64; }
-        for (unsigned row = 0; row < tile_edge; ++row)
-            memcpy(atlas + (((size_t)(ty * tile_edge + row) * aw) + (size_t)tx * tile_edge) * 4u,
-                   src + (size_t)row * tile_edge * 4u, (size_t)tile_edge * 4u);
+        if (tile_edge == 64u) {
+            for (int p = 0; p < (pinfo.has_pbr ? 3 : 1); ++p)
+                pages_downsample_tile_64(tiles[i].plane[p], tiles[i].plane[p]);
+        }
+        for (unsigned y = 0; y < tile_edge; ++y) {
+            for (unsigned x = 0; x < tile_edge; ++x) {
+                size_t d = ((size_t)(ty * tile_edge + y) * aw + tx * tile_edge + x) * 4u;
+                size_t o = ((size_t)y * tile_edge + x) * 4u;
+                memcpy(out->rgba + d, tiles[i].plane[0] + o, 3);
+                out->rgba[d + 3] = 255;
+                if (!pinfo.has_pbr) continue;
+                out->normal[d] = tiles[i].plane[0][o + 3];
+                out->normal[d + 1] = tiles[i].plane[1][o + 3];
+                out->normal[d + 3] = 255;
+                memcpy(out->spec_gloss + d, tiles[i].plane[1] + o, 3);
+                out->spec_gloss[d + 3] = tiles[i].plane[2][o + 3];
+            }
+        }
     }
-    free(raw_tiles);
-    out->rgba = atlas;
+    free(tiles);
     out->w = aw; out->h = ah;
     out->grid = grid; out->level = level;
     out->cols = cols; out->rows = rows;

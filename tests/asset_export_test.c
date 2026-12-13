@@ -14,6 +14,7 @@
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
 #include "../src/backend/asset_export.h"
+#include "../src/backend/vt_channel.h"
 #include "../src/backend/raw_deflate.h"
 
 static int failures;
@@ -542,15 +543,16 @@ static void remove_install(void)
 
 /* ===================================================================================== export fixtures */
 
-/* A one-mip .bimage of `fmt` (10 BC1, 24 BC4), w x h, every 4x4 block the same 8 bytes. */
-static void make_bim(buf *b, unsigned fmt, unsigned w, unsigned h, const unsigned char block[8])
+/* A one-mip .bimage with a constant compressed block. */
+static void make_bim(buf *b, unsigned fmt, unsigned w, unsigned h, const unsigned char *block)
 {
     unsigned blocks = ((w + 3) / 4) * ((h + 3) / 4);
+    unsigned bytes = fmt == 10 || fmt == 24 ? 8 : 16;
     b_zero(b, 0x2A);
     memcpy(b->p + 4, "\x07MIB", 4);
     b->p[0x20] = (unsigned char)fmt;
-    b_be32(b, 0); b_be32(b, 0); b_be32(b, w); b_be32(b, h); b_be32(b, blocks * 8);
-    for (unsigned k = 0; k < blocks; ++k) b_put(b, block, 8);
+    b_be32(b, 0); b_be32(b, 0); b_be32(b, w); b_be32(b, h); b_be32(b, blocks * bytes);
+    for (unsigned k = 0; k < blocks; ++k) b_put(b, block, bytes);
 }
 
 static void make_bmodel_vcol(buf *b, const char *material)
@@ -684,21 +686,27 @@ static void make_anim_x(buf *b)
     free(d.p);
 }
 
+static int pages_light_only, page_batches;
+
 static int mock_pages_reader_x(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
                                int plane, unsigned char *out_tiles, sh_pages_info *out_info)
 {
-    (void)plane;
     if (!stem || strcmp(stem, "maps/test/mega") != 0) return 0;
     if (out_info) { out_info->pages_wide = 2u; out_info->num_levels = 2u; }
     if (!px_py_pairs || !count) return 1;
-    if (level < 0 || level >= 2 || !out_tiles) return -1;
+    if (level < 0 || level >= 2 || !out_tiles || plane != SH_PAGES_SURFACE) return -1;
+    ++page_batches;
+    out_info->has_pbr = !pages_light_only;
     for (unsigned i = 0; i < count; ++i) {
-        unsigned char *dst = out_tiles + (size_t)i * 128u * 128u * 4u;
-        for (unsigned p = 0; p < 128u * 128u; ++p) {
-            dst[p * 4u + 0] = (unsigned char)(60 + px_py_pairs[i * 2u] * 80);
-            dst[p * 4u + 1] = (unsigned char)(60 + px_py_pairs[i * 2u + 1u] * 80);
-            dst[p * 4u + 2] = 200;
-            dst[p * 4u + 3] = 255;
+        sh_pages_tile *tile = (sh_pages_tile *)out_tiles + i;
+        unsigned char x = (unsigned char)(60 + px_py_pairs[i * 2u] * 80);
+        unsigned char y = (unsigned char)(60 + px_py_pairs[i * 2u + 1u] * 80);
+        for (unsigned p = 0; p < 128u * 128u * 4u; p += 4) {
+            unsigned char *d = tile->plane[0] + p;
+            d[0] = x; d[1] = y; d[2] = 200; d[3] = x;
+            d = tile->plane[1] + p;
+            d[0] = d[1] = d[2] = x == 60 ? 56 : 230; d[3] = y;
+            tile->plane[2][p + 3] = y == 60 ? 128 : 255;
         }
     }
     return (int)count;
@@ -707,12 +715,15 @@ static int mock_pages_reader_x(const char *stem, int level, const uint32_t *px_p
 static buf g_lwo, g_mesh, g_skl;
 static const char *LATIN = "{\n\tname \"caf\xE9\"\n}\n";
 static const char *LIGHT = "{\nlightprojectmap\t\"borderClamp uncompressed lights/test_bc4\"\n}\n";
-static const char *BOXMAT = "{\n\tdiffusemap \"textures/test/box\"\n\tbumpmap \"textures/test/box_n\"\n}\n";
+static const char *BOXMAT = "{\n\tdiffusemap \"textures/test/box\"\n\tbumpmap \"textures/test/box_n\"\n\tspecularmap \"textures/test/box_s\"\n\tpowermap \"lights/test_bc4\"\n}\n";
 
 static void write_model_fixtures(void)
 {
     static const unsigned char RED[8] = { 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 };
-    static const unsigned char BLUE[8] = { 0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0 };
+    static const unsigned char BC5[16] = { 160, 0, 0, 0, 0, 0, 0, 0, 192 };
+    static const unsigned char BC7[16] = { 0x40, 0x28, 0x14, 0x0C, 0xA6, 0xD3, 0xFF, 0x7F };
+    static const unsigned char BC3[16] = { 160, 0, 0, 0, 0, 0, 0, 0, 0xE0, 0x05, 0xE0, 0x05 };
+    static const unsigned char SPEC[8] = { 58 };
     static const unsigned char GREY[8] = { 200, 10, 0, 0, 0, 0, 0, 0 };
     buf bm = { 0 }, bcm = { 0 }, hollow = { 0 }, img = { 0 }, imgn = { 0 }, bc4 = { 0 };
     buf vcol = { 0 }, pgm = { 0 }, bcm_poly = { 0 }, dm = { 0 }, blend = { 0 }, anim = { 0 };
@@ -729,7 +740,7 @@ static void write_model_fixtures(void)
     make_md6mesh_blend_x(&blend);
     make_anim_x(&anim);
     make_bim(&img, 10, 8, 8, RED);
-    make_bim(&imgn, 10, 8, 8, BLUE);
+    make_bim(&imgn, 25, 8, 8, BC5);
     make_bim(&bc4, 24, 8, 8, GREY);
 
     sh_imgpreview_shutdown();
@@ -756,6 +767,30 @@ static void write_model_fixtures(void)
     add_text("material", "models/test/vtonly", "{\n\tusevirtualmapping 1\n}\n");
     add_row("image", "textures/test/box", img.p, img.n);
     add_row("image", "textures/test/box_n", imgn.p, imgn.n);
+    buf spec = {0};
+    make_bim(&spec, 24, 4, 4, SPEC);
+    add_row("image", "textures/test/box_s", spec.p, spec.n);
+    free(spec.p);
+    for (int j = 0; j < 2; ++j) {
+        buf mesh = {0}, image = {0};
+        const char *mat = j ? "pbr/bc7" : "pbr/bc3";
+        make_bmodel(&mesh, mat, 1, 1);
+        make_bim(&image, j ? 23 : 11, 4, 4, j ? BC7 : BC3);
+        add_row("model", j ? "pbr/bc7.lwo" : "pbr/bc3.lwo", mesh.p, mesh.n);
+        add_row("image", mat, image.p, image.n);
+        add_text("material", mat, j ? "{\nsparebumpmap \"pbr/bc7\"\n}\n" : "{\nbumpmap \"pbr/bc3\"\n}\n");
+        free(mesh.p); free(image.p);
+    }
+    /* A spare bump sampler can point at a flat RGB565 normal with opaque
+     * alpha. Reading A as X here would fabricate a tangent to the surface. */
+    static const unsigned char FLAT[8] = { 0x1F, 0x84, 0x1F, 0x84 };
+    buf neutral = {0}, flat = {0};
+    make_bmodel(&neutral, "pbr/neutral", 1, 1);
+    make_bim(&flat, 10, 4, 4, FLAT);
+    add_row("model", "pbr/neutral.lwo", neutral.p, neutral.n);
+    add_row("image", "pbr/flat", flat.p, flat.n);
+    add_text("material", "pbr/neutral", "{\ndiffusemap \"textures/test/box\"\nsparebumpmap \"pbr/flat\"\n}\n");
+    free(neutral.p); free(flat.p);
     add_text("material", "lights/test_flicker", LIGHT);
     add_row("image", "lights/test_bc4", bc4.p, bc4.n);
     add_text("entityDef", "test/latin", LATIN);
@@ -1039,7 +1074,7 @@ static void check_glb(void)
     CHECK(has(js, "\"nodes\":[{\"name\":\"models/test/box.lwo\"") && !has(js, "\"rotation\":"));
     CHECK(has(js, "\"materials\":[{\"name\":\"models/test/boxmat\""));
     CHECK(has(js, "\"baseColorTexture\":{\"index\":0}") && has(js, "\"images\":[{\"bufferView\":") &&
-          has(js, "\"mimeType\":\"image/png\"") && has(js, "\"textures\":[{\"sampler\":0,\"source\":0}]") &&
+          has(js, "\"mimeType\":\"image/png\"") && has(js, "\"textures\":[{\"sampler\":0,\"source\":0},{\"sampler\":0,\"source\":1},{\"sampler\":0,\"source\":2}]") &&
           has(js, "\"samplers\":[{"));
     CHECK(has(js, "\"meshes\":[{\"name\":\"models/test/boxmat\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0,\"mode\":4}]}"));
     /* Verify the embedded PNG buffer inside bin is a valid 8x8 red PNG. */
@@ -1186,6 +1221,16 @@ static void check_glb(void)
     o = export_to(SH_ASSET_BMODEL, "maps/test/_combo/_world.bmodel", "obj", "objpages", 0, &ok);
     CHECK(ok);
     sh_iface_text_free(o);
+    CHECK(page_batches == 2);
+    pages_light_only = 1;
+    o = export_to(SH_ASSET_BMODEL, "maps/test/_combo/_world.bmodel", "glb", "single/bc6h.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/bc6h.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "baseColorTexture") && !has(js, "normalTexture") && !has(js, "metallicRoughnessTexture"));
+    free(js); free(f);
+    pages_light_only = 0;
     sh_asset_model_set_pages_reader(NULL);
     {
         char *obj = (char *)read_out("objpages/_world.obj", &n);
@@ -1275,6 +1320,22 @@ static void check_export_progress(void)
     sh_iface_text_free(call.base.out);
 }
 
+static int mock_export_vt(const char *name, const char *stem, int plane, unsigned edge, unsigned char **rgba,
+                          unsigned *w, unsigned *h, sh_vt_channel_info *info)
+{
+    (void)stem; (void)edge; (void)info;
+    if (strcmp(name, "models/test/gore") && strcmp(name, "models/test/vtonly")) return 0;
+    if (plane == SH_VT_PLANE_ALBEDO && !strcmp(name, "models/test/gore")) return 0; /* legacy reader */
+    static const unsigned char values[][4] = {
+        {70, 80, 90, 255}, {160, 192, 0, 255}, {226, 170, 130, 255}, {128, 128, 128, 255}, {6, 6, 6, 255}
+    };
+    *w = *h = 128;
+    *rgba = malloc(*w * *h * 4u);
+    if (!*rgba) return -1;
+    for (unsigned i = 0; i < *w * *h; ++i) memcpy(*rgba + i * 4, values[plane], 4);
+    return 1;
+}
+
 static void check_large_glb(void)
 {
     const char *model = "zion/test/rig.md6", *rel = "level/nested/rig.glb";
@@ -1282,6 +1343,13 @@ static void check_large_glb(void)
     size_t n = 0, bl = 0;
     const unsigned char *bin;
     sh_asset_export_set_vt_reader(large_level_texture);
+    sh_vt_channel_set_reader(mock_export_vt);
+    char *channels = export_to(SH_ASSET_MATERIAL, "models/test/vtonly", "channels", "vt", 0, &ok);
+    CHECK(ok && jint(channels, "count") == 6 && out_exists("vt/vtonly.decl"));
+    CHECK(out_exists("vt/vtonly_albedo.png") && out_exists("vt/vtonly_normal.png") &&
+          out_exists("vt/vtonly_specular.png") && out_exists("vt/vtonly_smoothness.png") &&
+          out_exists("vt/vtonly_emissive.png"));
+    sh_iface_text_free(channels);
     char *reply = export_to(SH_ASSET_MODEL, model, "glb", rel, 0, &ok);
     CHECK(ok && has(reply, "\"count\":1") && !has(reply, "textureFolder"));
     sh_iface_text_free(reply);
@@ -1298,13 +1366,15 @@ static void check_large_glb(void)
     const char *folder_at = reply ? strstr(reply, "\"textureFolder\":\"") : NULL;
     if (folder_at) sscanf_s(folder_at + strlen("\"textureFolder\":\""), "%79[^\" ]", folder_name, (unsigned)sizeof folder_name);
     if (!ok || !folder_at) fprintf(stderr, "external GLB (embedded size %zu): %s\n", n, reply ? reply : "(no reply)");
-    CHECK(ok && !strncmp(folder_name, "textures-", 9) && strlen(folder_name) == 73 && has(reply, "\"count\":3"));
+    CHECK(ok && !strncmp(folder_name, "textures-", 9) && strlen(folder_name) == 73 && has(reply, "\"count\":5"));
     sh_iface_text_free(reply);
     size_t external_len = 0;
     glb = read_out(rel, &external_len);
     json = glb ? glb_parse(glb, external_len, &bin, &bl) : NULL;
     CHECK(json && external_len < n && has(json, "\"source\":1") && !has(json, "\"mimeType\":\"image/png\""));
-    for (unsigned i = 0; i < 2; i++) {
+    CHECK(has(json, "\"normalTexture\":{\"index\":2}") && has(json, "\"metallicRoughnessTexture\":{\"index\":3}"));
+    CHECK(has(json, "\"baseColorTexture\":{\"index\":0},\"metallicFactor\":0,\"roughnessFactor\":1"));
+    for (unsigned i = 0; i < 4; i++) {
         char path[160], uri[100];
         sprintf_s(uri, sizeof uri, "%s/%u.png", folder_name, i);
         CHECK(has(json, uri));
@@ -1315,6 +1385,8 @@ static void check_large_glb(void)
         int channels;
         unsigned char *pixels = png ? png_decode(png, bytes, &w, &h, &channels) : NULL;
         CHECK(pixels && w == (i ? 128u : 8u) && h == w && channels == 4);
+        if (i == 2) CHECK(pixels && pixels[0] == 160 && pixels[1] == 63 && pixels[2] > 230);
+        if (i == 3) CHECK(pixels && pixels[1] == 200 && pixels[2] == 255);
         free(pixels); free(png);
     }
     free(json);
@@ -1351,6 +1423,7 @@ static void check_large_glb(void)
     CHECK(prior && glb && prior_len == external_len && !memcmp(prior, glb, prior_len));
     free(prior); free(glb);
     sh_asset_export_test_glb_limit(UINT32_MAX);
+    sh_vt_channel_set_reader(NULL);
     sh_asset_export_set_vt_reader(NULL);
 }
 
@@ -1359,13 +1432,17 @@ static void check_obj(void)
     int ok;
     size_t n;
     char *o = export_to(SH_ASSET_MODEL, "models/test/box.lwo", "obj", "objdir", 0, &ok);
-    CHECK(ok && jint(o, "count") == 3);
+    CHECK(ok && jint(o, "count") == 7);
     sh_iface_text_free(o);
     char *obj = (char *)read_out("objdir/box.lwo.obj", &n), *mtl = (char *)read_out("objdir/box.lwo.mtl", &n);
     CHECK(has(obj, "mtllib box.lwo.mtl\no models/test/box.lwo\n"));
     CHECK(has(obj, "\nv 1 0 -0\n") || has(obj, "\nv 1 0 0\n"));
     CHECK(has(obj, "\ng models/test/boxmat\nusemtl models/test/boxmat\nf 1/1/1 2/2/2 3/3/3\n"));
     CHECK(has(mtl, "newmtl models/test/boxmat\n") && has(mtl, "Kd 1 1 1\nmap_Kd textures/models/test/boxmat.png\n"));
+    CHECK(has(mtl, "Ks 1 1 1\nd 1\nillum 2\n") && has(mtl, "map_Bump textures/models/test/boxmat_normal.png\n"));
+    CHECK(has(mtl, "map_Ks textures/models/test/boxmat_specular.png\n") &&
+          has(mtl, "map_Pr textures/models/test/boxmat_roughness.png\n") &&
+          has(mtl, "map_Pm textures/models/test/boxmat_metallic.png\n"));
     free(obj); free(mtl);
     unsigned w, h;
     int ch;
@@ -1393,6 +1470,81 @@ static const char *array_entry(const char *js, const char *prefix, long long i)
         if (p) p++;
     }
     return p;
+}
+
+static unsigned char *image_pixels(const char *js, const unsigned char *bin, size_t bl, int index, unsigned edge)
+{
+    const char *image = array_entry(js, "\"images\":[", index);
+    const char *view = array_entry(js, "\"bufferViews\":[", jint(image, "bufferView"));
+    long long off = jint(view, "byteOffset"), size = jint(view, "byteLength");
+    if (!bin || off < 0 || size <= 0 || (size_t)off > bl || (size_t)size > bl - (size_t)off) return NULL;
+    unsigned w, h;
+    int channels;
+    unsigned char *px = png_decode(bin + off, (size_t)size, &w, &h, &channels);
+    if (!px || channels != 4 || w != edge || h != edge) { free(px); return NULL; }
+    return px;
+}
+
+static void check_model_maps(void)
+{
+    {
+        int ok;
+        char *reply = export_to(SH_ASSET_MODEL, "pbr/neutral.lwo", "glb", "single/neutral.glb", 0, &ok);
+        CHECK(ok);
+        sh_iface_text_free(reply);
+        size_t n, bl = 0;
+        const unsigned char *bin = NULL;
+        unsigned char *file = read_out("single/neutral.glb", &n);
+        char *json = file ? glb_parse(file, n, &bin, &bl) : NULL;
+        CHECK(json && has(json, "baseColorTexture") && !has(json, "normalTexture") && !has(json, "metallicRoughnessTexture"));
+        free(json); free(file);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const char *paths[] = { "single/box.glb", "single/pages_tri.glb", "single/bc3.glb", "single/bc7.glb" };
+        if (i >= 2) {
+            int ok;
+            char *r = export_to(SH_ASSET_MODEL, i == 2 ? "pbr/bc3.lwo" : "pbr/bc7.lwo", "glb", paths[i], 0, &ok);
+            CHECK(ok);
+            sh_iface_text_free(r);
+        }
+        size_t n, bl = 0;
+        const unsigned char *bin = NULL;
+        unsigned char *f = read_out(paths[i], &n);
+        char *js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+        unsigned edge = i == 0 ? 8 : i == 1 ? 256 : 4;
+        CHECK(has(js, i < 2 ? "\"normalTexture\":{\"index\":1}" : "\"normalTexture\":{\"index\":0}"));
+        unsigned char *normal = image_pixels(js, bin, bl, i < 2 ? 1 : 0, edge);
+        CHECK(normal);
+        if (normal) {
+            float len = 0;
+            for (unsigned k = 0; k < 3; ++k) {
+                float v = normal[k] / 127.5f - 1.0f;
+                len += v * v;
+            }
+            CHECK(fabsf(len - 1) < 0.015f && normal[2] > 128 && normal[3] == 255);
+            if (i != 1) CHECK(normal[0] == 160 && abs(normal[1] - 63) <= 2);
+        }
+        if (i < 2) {
+            CHECK(has(js, "\"metallicRoughnessTexture\":{\"index\":2},\"metallicFactor\":1,\"roughnessFactor\":1"));
+            unsigned char *mr = image_pixels(js, bin, bl, 2, edge);
+            CHECK(mr);
+            if (!i) CHECK(mr && mr[1] == 55 && !mr[2] && !mr[edge * edge * 4 - 2]);
+            else {
+                unsigned char *base = image_pixels(js, bin, bl, 0, edge);
+                CHECK(base && has(js, "{\"sampler\":1,\"source\":1},{\"sampler\":1,\"source\":2}"));
+                for (unsigned y = 0; base && normal && mr && y < 256; y += 128) {
+                    for (unsigned x = 0; x < 256; x += 128) {
+                        size_t k = ((size_t)y * edge + x) * 4;
+                        CHECK(normal[k] == base[k] && normal[k+1] == 255 - base[k+1]);
+                        CHECK(mr[k+1] == (base[k+1] == 60 ? 200 : 0) && mr[k+2] == (base[k] == 60 ? 0 : 255));
+                    }
+                }
+                free(base);
+            }
+            free(mr);
+        }
+        free(normal); free(js); free(f);
+    }
 }
 
 static const unsigned char *attribute(const char *js, const unsigned char *bin, size_t len,
@@ -1524,7 +1676,7 @@ static void check_png(void)
     sh_iface_text_free(o);
     png = read_out("chan/boxmat_normal.png", &n);
     px = png ? png_decode(png, n, &w, &h, &ch) : NULL;
-    CHECK(px && w == 8 && px[0] == 0 && px[1] == 0 && px[2] == 255);
+    CHECK(px && w == 8 && px[0] == 160 && px[1] == 160 && px[2] == 160 && px[3] == 192);
     free(px); free(png);
     CHECK(out_exists("chan/boxmat_albedo.png"));
     char *decl = (char *)read_out("chan/boxmat.decl", &n);
@@ -2108,6 +2260,7 @@ int main(int argc, char **argv)
     write_model_fixtures();
     check_plans();
     check_glb();
+    check_model_maps();
     check_large_glb();
     check_export_progress();
     check_obj();

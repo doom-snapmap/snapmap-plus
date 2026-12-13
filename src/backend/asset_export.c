@@ -14,6 +14,7 @@
 #include "asset_glb_storage.h"
 #include "asset_inspect.h"
 #include "imgpreview.h"
+#include "vt_channel.h"
 
 #define EXPORT_IMAGE_READ_MAX  (256u * 1024u * 1024u)   /* one .bimage, every mip of an 8K BC7 included */
 #define EXPORT_RAW_READ_MAX    (1024u * 1024u * 1024u)  /* one archive record exported as stored */
@@ -394,7 +395,7 @@ static int put_named(xctx *c, const char *name, const void *bytes, size_t n)
 
 /* An image row's face 0, mip 0 as RGBA. Images, light images and decal images are tried in the listed source
  * first, then in either. */
-static int image_rgba(const char *image, int flags, unsigned char **rgba, unsigned *w, unsigned *h, char *why, size_t why_cap)
+static int image_rgba_format(const char *image, int flags, unsigned char **rgba, unsigned *w, unsigned *h, unsigned *format, char *why, size_t why_cap)
 {
     static const int KINDS[] = { SH_ASSET_IMAGE, SH_ASSET_LIGHTATLAS, SH_ASSET_DECALATLAS };
     unsigned char *b = NULL;
@@ -411,9 +412,15 @@ static int image_rgba(const char *image, int flags, unsigned char **rgba, unsign
     unsigned fmt = 0;
     int r = sh_asset_bimage_rgba(b, n, rgba, w, h, &fmt);
     free(b);
+    if (format) *format = fmt;
     if (r < 0) return sh_asset_fail(why, why_cap, "The image %s is stored in pixel format %u, which the exporter cannot decode yet.", image, fmt);
     if (r == 0) return sh_asset_fail(why, why_cap, "The image %s could not be decoded.", image);
     return 1;
+}
+
+static int image_rgba(const char *image, int flags, unsigned char **rgba, unsigned *w, unsigned *h, char *why, size_t why_cap)
+{
+    return image_rgba_format(image, flags, rgba, w, h, NULL, why, why_cap);
 }
 
 /* A material's atlas rectangle through the running game's page decoder. Returns 1, 0, or -1 (nothing to read). */
@@ -861,8 +868,10 @@ static void gl_attributes(gltf *g, int bake_axes, uint32_t count, float *pos, fl
 }
 
 /* One primitive per surface over that surface's own vertices, so every Blender object holds only its own. */
-static int gl_surfaces(gltf *g, const sh_export_model *m, int bake_axes, char (*mat_names)[256], int nmat,
-                       const sh_pages_atlas *pages, const unsigned char *has_pages, int *mesh_of_surf)
+#include "asset_export_pbr.inc"
+
+static int gl_surfaces(gltf *g, const sh_export_model *m, int bake_axes, const model_textures *textures,
+                       int *mesh_of_surf)
 {
     uint32_t *loc = (uint32_t *)malloc((size_t)(m->nv ? m->nv : 1) * sizeof *loc);
     uint32_t *stamp = (uint32_t *)calloc(m->nv ? m->nv : 1, sizeof *stamp);
@@ -880,16 +889,13 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, int bake_axes, char (*
         uint32_t first = sf->first, count = sf->count, nl = 0;
         if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
         if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
-        int mat = -1;
-        if (sf->material[0]) {
-            for (int i = 0; i < nmat && mat < 0; i++) if (!strcmp(mat_names[i], sf->material)) mat = i;
-        }
+        int mat = material_index(textures, sf->material);
         int a_pos = -1, a_nrm = -1, a_uv = -1, a_j = -1, a_w = -1, a_ix = -1;
         int blend_acc[64];
         uint32_t nblend_acc = 0;
-        if (mat >= 0 && has_pages && has_pages[mat] && m->prim == 4 && m->ni) {
+        if (mat >= 0 && textures->materials[mat].pages.cells && m->prim == 4 && m->ni) {
             pg_mesh pm;
-            if (!pg_remap_surface(m, sf, &pages[mat], &pm)) { ok = 0; break; }
+            if (!pg_remap_surface(m, sf, &textures->materials[mat].pages, &pm)) { ok = 0; break; }
             if (!pm.nv || !pm.ni) { pg_mesh_free(&pm); continue; }
             gl_attributes(g, bake_axes, pm.nv, pm.pos, pm.nrm, pm.uv, &a_pos, &a_nrm, &a_uv);
             if (pm.nv <= 65535u) {
@@ -1070,11 +1076,12 @@ static void gl_document(gltf *g, const sh_export_model *m, int ns, int nj, const
 
 /* The whole .glb: root node (the canonical name), one node per surface, the joint tree with
  * the attach tags under their joints, breakable pieces with convex hulls, one skin, materials with embedded
- * baseColor PNG textures (.bimage, VMTR or repacked .pages atlas) and glTF animations. */
+ * PBR textures (.bimage, VMTR or repacked .pages atlas) and glTF animations. */
 static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *rel_name)
 {
     gltf g = {0};
     sh_glb_images images = {0};
+    model_textures textures = { c, &images };
     wchar_t target[EXPORT_PATH_MAX * 2];
     char safe[EXPORT_PATH_MAX];
     if (!sh_asset_export_safe_relpath(rel_name, safe, sizeof safe) ||
@@ -1082,47 +1089,24 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         return sh_asset_fail(c->why, c->why_cap, "The model export path is too long.");
     make_parent_dirs(target);
     const char *error = "There was not enough memory to write this model.";
-    int ns = (int)m->ns, nj = (int)m->nj, nt = (int)m->ntags, np = (int)m->npieces, nmat = 0;
+    int ns = (int)m->ns, nj = (int)m->nj, nt = (int)m->ntags, np = (int)m->npieces;
     int *mesh_of = (int *)calloc(ns ? ns : 1, sizeof *mesh_of);
     int *piece_mesh = (int *)malloc((size_t)(np ? np : 1) * sizeof *piece_mesh);
-    char (*mat_names)[256] = (char (*)[256])calloc(ns ? ns : 1, 256);
-    int *mat_tex = (int *)malloc((size_t)(ns ? ns : 1) * sizeof *mat_tex);
-    sh_pages_atlas *pages = (sh_pages_atlas *)calloc(ns ? ns : 1, sizeof *pages);
-    unsigned char *has_pages = (unsigned char *)calloc(ns ? ns : 1, 1);
     int *kids = (int *)malloc((size_t)(ns + nj + nt + np + 1) * sizeof *kids);
     double *world = (double *)malloc((size_t)(nj ? nj : 1) * 12 * sizeof(double));
     signed char *done = (signed char *)calloc(nj ? nj : 1, 1);
     float *ibm = (float *)malloc((size_t)(nj ? nj : 1) * 16 * sizeof(float));
     int *tag_joint = (int *)malloc((size_t)(nt ? nt : 1) * sizeof(int));
-    int ok = mesh_of && piece_mesh && mat_names && mat_tex && pages && has_pages && kids && world && done && ibm && tag_joint;
+    int ok = mesh_of && piece_mesh && kids && world && done && ibm && tag_joint;
 
-    if (!ok || !sh_glb_images_init(&images, target, (unsigned)ns)) goto fail;
-    /* Collect distinct materials in surface order and resolve any landPageFile (.pages) atlases up front so
-     * gl_surfaces can repack their UVs into [0, 1]^2. */
-    for (int s = 0; ok && s < ns; s++) {
-        const sh_export_surface *sf = &m->surf[s];
-        uint32_t first = sf->first, count = sf->count;
-        if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
-        if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
-        if (sf->material[0]) {
-            int found = 0;
-            for (int i = 0; i < nmat; i++) if (!strcmp(mat_names[i], sf->material)) { found = 1; break; }
-            if (!found && nmat < ns) {
-                strcpy_s(mat_names[nmat], 256, sf->material);
-                mat_tex[nmat] = -1;
-                if (m->prim == 4 && m->uv &&
-                    sh_asset_model_pages_atlas(mat_names[nmat], flags, m->uv, m->nv, m->idx, m->ni, m->surf, m->ns, &pages[nmat]) == 1)
-                    has_pages[nmat] = 1;
-                nmat++;
-            }
-        }
-        if (m->prim == 0 && !m->ni) break;
-    }
+    /* At most one base, normal and metallic-roughness image per surface. */
+    if (!ok || !sh_glb_images_init(&images, target, 3u * m->ns)) goto fail;
+    if (!model_materials(&textures, m, flags)) { ok = 0; goto cleanup; }
 
     /* Static meshes can be edited without their parent. Keep a rig, its morph
      * deltas and any local piece transforms together in the original basis. */
     int bake_axes = m->prim == 4 && !m->skinned && !nj && !nt && !np && !m->nblends && !m->nanims;
-    if (ok) ok = gl_surfaces(&g, m, bake_axes, mat_names, nmat, pages, has_pages, mesh_of);
+    if (ok) ok = gl_surfaces(&g, m, bake_axes, &textures, mesh_of);
     if (!ok) goto fail;
 
     /* Breakable piece convex hull meshes (piece-local coordinates). */
@@ -1245,44 +1229,6 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         sh_text_append_str(&g.nodes, "}}");
     }
 
-    /* Stage resolved base-color PNGs once, without retaining them all in memory. */
-    if (m->prim == 4 && m->uv) {
-        for (int i = 0; i < nmat; i++) {
-            export_progress(c, SH_EXPORT_MATERIALS, (unsigned)i, (unsigned)nmat);
-            unsigned char *rgba = NULL, *png = NULL;
-            unsigned tw = 0, th = 0;
-            size_t png_len = 0;
-            int own_rgba = 0, sampler = 0;
-            if (has_pages[i]) {
-                rgba = pages[i].rgba; tw = pages[i].w; th = pages[i].h;
-                sampler = 1;
-            } else {
-                char ignore_why[SH_ASSETS_WHY_MAX];
-                if (asset_rgba(SH_ASSET_MATERIAL | flags, mat_names[i], &rgba, &tw, &th, ignore_why, sizeof ignore_why) == 1)
-                    own_rgba = 1;
-            }
-            if (rgba && tw && th) {
-                png = sh_asset_png_encode(rgba, tw, th, 4, &png_len);
-                if (own_rgba) free(rgba);
-                if (!png) {
-                    error = "A resolved model texture could not be encoded as PNG.";
-                    goto fail;
-                }
-                int staged = sh_glb_stage_png(&images, png, png_len);
-                free(png);
-                if (!staged) {
-                    error = "A model texture could not be staged in the chosen folder.";
-                    goto fail;
-                }
-                if (g.ntexs) sh_text_append(&g.texs, ",", 1);
-                if (sampler == 1) g.has_pages_sampler = 1;
-                tb_printf(&g.texs, "{\"sampler\":%d,\"source\":%d}", sampler, g.ntexs);
-                mat_tex[i] = g.ntexs++;
-            }
-        }
-    }
-
-    if (m->prim == 4 && m->uv && nmat) export_progress(c, SH_EXPORT_MATERIALS, (unsigned)nmat, (unsigned)nmat);
     /* Animation and skin accessors share the geometry buffer. */
     if (m->nanims && m->anims && nj > 0) {
         for (uint32_t ai = 0; ai < m->nanims; ++ai) {
@@ -1325,15 +1271,23 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         for (int j = 0; j < nj; j++) inverse_bind(world + j * 12, ibm + j * 16);
         a_ibm = gl_accessor(&g, ibm, (size_t)nj, 5126, "MAT4", 16, 0, 0, NULL, NULL);
     }
-    for (int i = 0; i < nmat; i++) {
+    for (int i = 0; i < textures.count; ++i) {
+        int sampler = textures.images[i].sampler;
+        if (sampler) g.has_pages_sampler = 1;
+        if (g.ntexs++) sh_text_append(&g.texs, ",", 1);
+        tb_printf(&g.texs, "{\"sampler\":%d,\"source\":%d}", sampler, i);
+    }
+    for (int i = 0; i < textures.nmat; ++i) {
+        const model_material *mat = &textures.materials[i];
         if (g.nmats++) sh_text_append(&g.mats, ",", 1);
         sh_text_append_str(&g.mats, "{\"name\":");
-        sh_asset_json_string(&g.mats, mat_names[i]);
-        if (mat_tex[i] >= 0) {
-            tb_printf(&g.mats, ",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":%d},\"metallicFactor\":0,\"roughnessFactor\":1}}", mat_tex[i]);
-        } else {
-            sh_text_append_str(&g.mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1],\"metallicFactor\":0,\"roughnessFactor\":1}}");
-        }
+        sh_asset_json_string(&g.mats, mat->name);
+        if (mat->normal >= 0) tb_printf(&g.mats, ",\"normalTexture\":{\"index\":%d}", mat->normal);
+        sh_text_append_str(&g.mats, ",\"pbrMetallicRoughness\":{");
+        if (mat->base >= 0) tb_printf(&g.mats, "\"baseColorTexture\":{\"index\":%d}", mat->base);
+        else sh_text_append_str(&g.mats, "\"baseColorFactor\":[0.8,0.8,0.8,1]");
+        if (mat->mr >= 0) tb_printf(&g.mats, ",\"metallicRoughnessTexture\":{\"index\":%d}", mat->mr);
+        tb_printf(&g.mats, ",\"metallicFactor\":%d,\"roughnessFactor\":1}}", mat->mr >= 0);
     }
 
     xb_pad(&g.bin, 4, 0);
@@ -1352,9 +1306,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
         g.views.n = geom_views;
         g.nviews = geom_count;
         g.imgs.n = 0;
-        for (int mat = 0; mat < nmat; mat++) {
-            int id = mat_tex[mat];
-            if (id < 0) continue;
+        for (int id = 0; id < textures.count; ++id) {
             if (id) sh_text_append(&g.imgs, ",", 1);
             if (embed) {
                 size_t len = images.lengths[id];
@@ -1366,7 +1318,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
             } else {
                 tb_printf(&g.imgs, "{\"uri\":\"%s/%d.png\",\"name\":", images.companion, id);
             }
-            sh_asset_json_string(&g.imgs, mat_names[mat]);
+            sh_asset_json_string(&g.imgs, textures.images[id].path);
             sh_text_append(&g.imgs, "}", 1);
         }
         gl_document(&g, m, ns, nj, mesh_of, first_mesh_node, first_joint, a_ibm, bin_len);
@@ -1404,8 +1356,8 @@ fail:
     ok = sh_asset_fail(c->why, c->why_cap, "%s", error);
 cleanup:
     sh_glb_images_free(&images);
-    for (int i = 0; i < nmat; i++) if (has_pages && has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
-    gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
+    model_textures_free(&textures);
+    gl_free(&g); free(mesh_of); free(piece_mesh);
     free(kids); free(world); free(done); free(ibm); free(tag_joint);
     return ok;
 }
@@ -1427,7 +1379,12 @@ static void obj_vec3(sh_text_buf *o, const char *prefix, const float *src)
     sh_text_append(o, " ", 1); tb_float(o, v[2]); sh_text_append(o, "\n", 1);
 }
 
-/* The .obj and .mtl beside it, plus textures/<material>.png for every material whose albedo decodes. */
+static void obj_map(sh_text_buf *mt, const model_textures *t, const char *directive, int slot)
+{
+    if (slot >= 0) tb_printf(mt, "%s %s\n", directive, t->images[slot].path);
+}
+
+/* The OBJ, its MTL and the resolved PNG companions. */
 static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int flags)
 {
     if (!m->nv || !m->ns) return sh_asset_fail(c->why, c->why_cap, "This asset has no geometry to write as OBJ; export GLB for its joints.");
@@ -1436,26 +1393,10 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     const char *mtl_leaf = leaf_of(stem);
     int tri = m->prim == 4, has_uv = tri && m->uv, has_n = tri && m->nrm;
 
-    /* Pre-resolve any landPageFile (.pages) atlases so OBJ surfaces using them get repacked [0,1]^2 UVs. */
-    char (*mat_names)[256] = (char (*)[256])calloc(m->ns, 256);
-    sh_pages_atlas *pages = (sh_pages_atlas *)calloc(m->ns, sizeof *pages);
-    unsigned char *has_pages = (unsigned char *)calloc(m->ns, 1);
-    uint32_t nmat = 0;
-    if (!mat_names || !pages || !has_pages) {
-        free(mat_names); free(pages); free(has_pages);
-        return sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
-    }
-    for (uint32_t s = 0; s < m->ns; s++) {
-        const char *mat = m->surf[s].material;
-        if (!mat[0]) continue;
-        int seen = 0;
-        for (uint32_t p = 0; p < nmat; p++) if (!strcmp(mat_names[p], mat)) { seen = 1; break; }
-        if (!seen) {
-            strcpy_s(mat_names[nmat], 256, mat);
-            if (has_uv && sh_asset_model_pages_atlas(mat, flags, m->uv, m->nv, m->idx, m->ni, m->surf, m->ns, &pages[nmat]) == 1)
-                has_pages[nmat] = 1;
-            nmat++;
-        }
+    model_textures textures = { c };
+    if (!model_materials(&textures, m, flags)) {
+        model_textures_free(&textures);
+        return 0;
     }
 
     tb_printf(&o, "# %s exported by SnapMap+ from DOOM (2016)\n", m->name);
@@ -1480,11 +1421,10 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         uint32_t first = sf->first, count = sf->count;
         if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
         if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
-        int mi = -1;
-        if (sf->material[0]) for (uint32_t p = 0; p < nmat; p++) if (!strcmp(mat_names[p], sf->material)) { mi = (int)p; break; }
-        if (mi >= 0 && has_pages[mi] && tri && m->ni) {
+        int mi = material_index(&textures, sf->material);
+        if (mi >= 0 && textures.materials[mi].pages.cells && tri && m->ni) {
             pg_mesh pm;
-            if (!pg_remap_surface(m, sf, &pages[mi], &pm)) { o.oom = 1; break; }
+            if (!pg_remap_surface(m, sf, &textures.materials[mi].pages, &pm)) { o.oom = 1; break; }
             if (pm.nv && pm.ni) {
                 for (uint32_t v = 0; v < pm.nv; v++) obj_vec3(&o, "v ", pm.pos + (size_t)v * 3);
                 for (uint32_t v = 0; v < pm.nv; v++) {
@@ -1524,34 +1464,19 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         }
         if (m->prim == 0 && !m->ni) break;
     }
-    /* .mtl: one entry per distinct material, with its albedo (or repacked .pages atlas) when it decodes */
     tb_printf(&mt, "# materials of %s\n", m->name);
-    for (uint32_t i = 0; i < nmat; i++) {
-        export_progress(c, SH_EXPORT_MATERIALS, i, nmat);
-        const char *mat = mat_names[i];
-        sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat);
-        sh_text_append_str(&mt, "\nKs 0 0 0\nd 1\nillum 1\n");
-        unsigned char *rgba = NULL;
-        unsigned w = 0, h = 0;
-        int own_rgba = 0;
-        if (has_pages[i]) {
-            rgba = pages[i].rgba; w = pages[i].w; h = pages[i].h;
-        } else {
-            char why[SH_ASSETS_WHY_MAX];
-            if (has_uv && asset_rgba(SH_ASSET_MATERIAL | flags, mat, &rgba, &w, &h, why, sizeof why) == 1)
-                own_rgba = 1;
-        }
-        char tex[EXPORT_NAME_MAX], trel[EXPORT_PATH_MAX];
-        _snprintf_s(tex, sizeof tex, _TRUNCATE, "textures/%s.png", mat);
-        if (rgba && w && h && sh_asset_export_safe_relpath(tex, trel, sizeof trel) && put_png(c, trel, rgba, w, h, 4)) {
-            for (char *q = trel; *q; q++) if (*q == '\\') *q = '/';
-            sh_text_append_str(&mt, "Kd 1 1 1\nmap_Kd "); obj_token(&mt, trel); sh_text_append(&mt, "\n", 1);
-        } else sh_text_append_str(&mt, "Kd 0.8 0.8 0.8\n");
-        if (own_rgba) free(rgba);
+    for (int i = 0; i < textures.nmat; ++i) {
+        const model_material *mat = &textures.materials[i];
+        sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat->name);
+        sh_text_append_str(&mt, mat->specular >= 0 ? "\nKs 1 1 1\nd 1\nillum 2\n" : "\nKs 0 0 0\nd 1\nillum 1\n");
+        sh_text_append_str(&mt, mat->base >= 0 ? "Kd 1 1 1\n" : "Kd 0.8 0.8 0.8\n");
+        obj_map(&mt, &textures, "map_Kd", mat->base);
+        obj_map(&mt, &textures, "map_Bump", mat->normal);
+        obj_map(&mt, &textures, "map_Ks", mat->specular);
+        obj_map(&mt, &textures, "map_Pr", mat->roughness);
+        obj_map(&mt, &textures, "map_Pm", mat->metallic);
     }
-    if (nmat) export_progress(c, SH_EXPORT_MATERIALS, nmat, nmat);
-    for (uint32_t i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
-    free(mat_names); free(pages); free(has_pages);
+    model_textures_free(&textures);
     export_progress(c, SH_EXPORT_WRITING, 0, 0);
     int ok = !o.oom && !mt.oom;
     if (!ok) sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
@@ -1575,7 +1500,7 @@ static int format_allowed(int kind, const char *format)
     if (fmt_is(format, "glb")) return cl == CL_MODEL || k == SH_ASSET_ANIMATION;
     if (fmt_is(format, "obj")) return cl == CL_MODEL && k != SH_ASSET_SKELETON;
     if (fmt_is(format, "png")) return cl == CL_IMAGE || cl == CL_MEDIA;
-    if (fmt_is(format, "channels")) return k == SH_ASSET_MATERIAL || k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE;
+    if (fmt_is(format, "channels")) return k == SH_ASSET_MATERIAL || k == SH_ASSET_VTONLY || k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE;
     if (fmt_is(format, "wav") || fmt_is(format, "wav_all")) return cl == CL_SOUND;
     return 0;
 }
@@ -1672,7 +1597,9 @@ static int export_png(xctx *c, int kind, const char *name, const char *rel_name)
 static int export_channels(xctx *c, int kind, const char *name, const char *stem)
 {
     sh_asset_channel_ref refs[EXPORT_CHANNELS_MAX];
-    int vt = 0, flags = kind_flags(kind), n = sh_asset_material_channels(kind, name, refs, EXPORT_CHANNELS_MAX, &vt), wrote = 0;
+    sh_material_maps maps = {0};
+    int flags = kind_flags(kind), wrote = 0;
+    int n = base_kind(kind) == SH_ASSET_VTONLY ? 0 : sh_asset_material_maps(kind, name, refs, EXPORT_CHANNELS_MAX, &maps);
     char file[EXPORT_NAME_MAX];
     const char *albedo = NULL;
     for (int i = 0; i < n; i++) if (!strcmp(refs[i].channel, "albedo")) albedo = refs[i].image;
@@ -1693,13 +1620,16 @@ static int export_channels(xctx *c, int kind, const char *name, const char *stem
         if (!ok) return 0;
         wrote++;
     }
-    if (!albedo && base_kind(kind) == SH_ASSET_MATERIAL && (vt || vt_reader())) {
-        unsigned char *rgba = NULL;
-        unsigned w = 0, h = 0;
-        if (vt_rgba(name, &rgba, &w, &h, c->why, c->why_cap) == 1) {
-            _snprintf_s(file, sizeof file, _TRUNCATE, "%s_albedo.png", leaf_of(stem));
-            int ok = put_png(c, file, rgba, w, h, 4);
-            free(rgba);
+    if (base_kind(kind) == SH_ASSET_VTONLY || (base_kind(kind) == SH_ASSET_MATERIAL && (maps.virtual_textured || !albedo))) {
+        for (int plane = SH_VT_PLANE_ALBEDO; plane <= SH_VT_PLANE_EMISSIVE; ++plane) {
+            if (channel_image(refs, n, plane)) continue;
+            pixels p = {0};
+            int rc = virtual_plane(name, &maps, plane, &p);
+            if (!rc) continue;
+            if (rc < 0) return sh_asset_fail(c->why, c->why_cap, "The virtual texture's %s channel could not be decoded.", plane_names[plane]);
+            _snprintf_s(file, sizeof file, _TRUNCATE, "%s_%s.png", leaf_of(stem), plane_names[plane]);
+            int ok = put_png(c, file, p.data, p.w, p.h, 4);
+            free(p.data);
             if (!ok) return 0;
             wrote++;
         }

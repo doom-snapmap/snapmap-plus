@@ -143,9 +143,11 @@ Single-asset and folder-batch export run through `asset_export.c` on the `assets
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
 remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
 front faces, so the exterior is visible with backface culling enabled in Blender. A GLB embeds
-its base-color images when the complete file fits the format's 32-bit length field. For larger
-exports, Studio saves the images in an accompanying `textures-...` folder and links them from
-the GLB. Keep that folder beside the model when moving or sharing the export.
+the available base-color, tangent normal and metallic-roughness textures when the complete
+file fits the format's 32-bit length field. OBJ writes an MTL with separate PNG maps
+in a `textures/` folder. For larger GLB exports, Studio saves the images in a sibling
+`textures-...` folder and links them from the GLB. Keep that folder beside the model
+when moving or sharing the export.
 After the destination is chosen, the Workbench shows export progress. Model exports count
 materials as they are processed. Folder exports count assets, with material counts for the
 current model. The bar switches to an activity indicator for stages with no known total.

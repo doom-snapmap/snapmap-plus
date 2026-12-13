@@ -879,9 +879,19 @@ Static GLB and OBJ meshes use the same Y-up coordinates and counterclockwise fro
 faces. Both use the base-color texture directly. Use raw export to keep the original
 vertex bytes, which can carry data unrelated to surface color. Rigged GLBs rotate
 the joint hierarchy to Y-up and retain skinning and animation.
-GLB models normally include their base-color textures. If a level and its textures exceed
-the single-file limit, Studio saves the same PNGs in a sibling texture folder.
-Keep that folder beside the GLB when moving or sharing the level.
+GLB includes available base-color, tangent normal and metallic-roughness maps.
+Roughness comes from smoothness. Metalness is estimated from specular reflectance.
+When the single-file limit is exceeded, keep the sibling texture folder beside the GLB.
+OBJ writes separate PNGs under `textures/` and links them from the MTL, including
+the original specular color. A lightmap on its own supplies no normal map.
+Export All Channels also reads virtual albedo, normal, specular, smoothness and
+emissive data when available, keeping the source channel conventions.
+
+Blender 5.3.0 reads GLB data maps as Non-Color automatically. Its native OBJ
+importer connects the maps but assumes sRGB for every PNG. For OBJ, the
+[Blender import helper](import_studio_obj.py) loads normals, roughness and
+metalness as Non-Color and scales the specular input for the Principled shader.
+From this checkout, run `blender --python docs/import_studio_obj.py -- path/to/mesh.obj`.
 
 The native side is demand-driven too. Its first request parses the installed resource indexes into
 names and payload offsets, interns equal names in compact storage, drops base-game record classes no

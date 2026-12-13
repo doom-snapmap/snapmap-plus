@@ -381,6 +381,11 @@ int main(int argc, char **argv)
                 decoder_calls = 0;
                 CHECK(megapreview_read_pages("test_map", 0, pairs0, 2, 0, tiles, &pi) == 2);
                 CHECK(decoder_calls == 2);
+                sh_pages_tile *batch = calloc(2, sizeof *batch);
+                decoder_calls = 0;
+                CHECK(megapreview_read_pages("test_map", 0, pairs0, 2, SH_PAGES_SURFACE, (unsigned char *)batch, &pi) == 2);
+                CHECK(decoder_calls == 2 && pi.has_pbr && batch && batch[0].plane[0][0] == 0xAB);
+                free(batch);
                 CHECK(tiles[0] == 0xAB && tiles[3] == 0xFF);
                 /* Ancestor fallback also sets alpha 0xFF */
                 CHECK(tiles[128u * 128u * 4u + 3] == 0xFF);
@@ -446,6 +451,10 @@ int main(int argc, char **argv)
                     uint32_t pair[2] = { 0, 0 };
                     sh_pages_info pi = {0, 0};
                     CHECK(megapreview_read_pages("test_bc6h", 0, pair, 1, 0, tile, &pi) == 1);
+                    sh_pages_tile *batch = calloc(1, sizeof *batch);
+                    CHECK(megapreview_read_pages("test_bc6h", 0, pair, 1, SH_PAGES_SURFACE, (unsigned char *)batch, &pi) == 1);
+                    CHECK(!pi.has_pbr && batch && batch->plane[0][0] >= 250 && batch->plane[0][3] == 128 && batch->plane[1][3] == 128);
+                    free(batch);
                     CHECK(tile[0] >= 250 && tile[1] == 0 && tile[2] == 0 && tile[3] == 255);
                     free(tile);
                 }
@@ -462,6 +471,8 @@ int main(int argc, char **argv)
                     free(rgba);
                 }
 
+                CHECK(megapreview_read_vt_channel(NULL, "test_bc6h", SH_VT_PLANE_NORMAL, 128, &rgba, &vw, &vh, &vti) == 0);
+                CHECK(!rgba);
                 AcquireSRWLockExclusive(&g_lock);
                 pages_close_all_locked();
                 megapreview_free_scratch();

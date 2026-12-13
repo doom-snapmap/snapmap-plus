@@ -913,8 +913,30 @@ static int pages_read_node_hdr(pages_file_t *pf, int lv, unsigned px, unsigned p
     return 1;
 }
 
+static void pages_sample_tile(const unsigned char *src, unsigned char *dst_full, unsigned d, unsigned px, unsigned py)
+{
+    if (!d) {
+        memcpy(dst_full, src, PAGE_FULL * PAGE_FULL * 4u);
+    } else {
+        unsigned scale = d < 16u ? (1u << d) : (1u << 16);
+        unsigned sub_x = px & (scale - 1u), sub_y = py & (scale - 1u);
+        for (unsigned oy = 0; oy < PAGE_FULL; ++oy) {
+            double fy = 4.0 + ((double)sub_y + ((double)oy - 4.0) / 120.0) * 120.0 / (double)scale;
+            int ay = (int)fy;
+            if (ay < 0) ay = 0; else if (ay >= (int)PAGE_FULL) ay = (int)PAGE_FULL - 1;
+            for (unsigned ox = 0; ox < PAGE_FULL; ++ox) {
+                double fx = 4.0 + ((double)sub_x + ((double)ox - 4.0) / 120.0) * 120.0 / (double)scale;
+                int ax = (int)fx;
+                if (ax < 0) ax = 0; else if (ax >= (int)PAGE_FULL) ax = (int)PAGE_FULL - 1;
+                memcpy(dst_full + ((size_t)oy * PAGE_FULL + ox) * 4u,
+                       src + ((size_t)ay * PAGE_FULL + (unsigned)ax) * 4u, 4);
+            }
+        }
+    }
+}
+
 static int pages_decode_tile_ex_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
-                                       int plane, int unpack_pbr, unsigned char *dst_full)
+                                       int plane, int unpack_pbr, unsigned char *dst_full, int *has_pbr)
 {
     if (!pf || !pf->f || !dst_full || target_lv < 0 || (unsigned)target_lv >= pf->num_levels) return 0;
     unsigned grid = pf->pages_wide >> target_lv;
@@ -982,6 +1004,21 @@ static int pages_decode_tile_ex_locked(pages_file_t *pf, int target_lv, unsigned
         return 0;
     }
 
+    if (has_pbr && !is_bc6h) *has_pbr = 1;
+    if (plane == SH_PAGES_SURFACE) {
+        sh_pages_tile *tile = (sh_pages_tile *)dst_full;
+        for (unsigned p = 0; p < 3; ++p) {
+            if (!is_bc6h || !p)
+                pages_sample_tile(g_out + p * sizeof tile->plane[0], tile->plane[p],
+                                  (unsigned)(best_lv - target_lv), px, py);
+            else memset(tile->plane[p], 0, sizeof tile->plane[p]);
+        }
+        if (is_bc6h) {
+            for (size_t a = 3; a < sizeof tile->plane[0]; a += 4)
+                tile->plane[0][a] = tile->plane[1][a] = 128;
+        }
+        return 1;
+    }
     if (plane < 0 || plane > 4) plane = 0;
     unsigned char *unpacked = NULL;
     const unsigned char *src = g_out + (size_t)plane * (PAGE_FULL * PAGE_FULL * 4u);
@@ -994,25 +1031,7 @@ static int pages_decode_tile_ex_locked(pages_file_t *pf, int target_lv, unsigned
         src = g_out;
     }
 
-    if (best_lv == target_lv) {
-        memcpy(dst_full, src, PAGE_FULL * PAGE_FULL * 4u);
-    } else {
-        unsigned d = (unsigned)(best_lv - target_lv);
-        unsigned scale = d < 16u ? (1u << d) : (1u << 16);
-        unsigned sub_x = px & (scale - 1u), sub_y = py & (scale - 1u);
-        for (unsigned oy = 0; oy < PAGE_FULL; ++oy) {
-            double fy = 4.0 + ((double)sub_y + ((double)oy - 4.0) / 120.0) * 120.0 / (double)scale;
-            int ay = (int)fy;
-            if (ay < 0) ay = 0; else if (ay >= (int)PAGE_FULL) ay = (int)PAGE_FULL - 1;
-            for (unsigned ox = 0; ox < PAGE_FULL; ++ox) {
-                double fx = 4.0 + ((double)sub_x + ((double)ox - 4.0) / 120.0) * 120.0 / (double)scale;
-                int ax = (int)fx;
-                if (ax < 0) ax = 0; else if (ax >= (int)PAGE_FULL) ax = (int)PAGE_FULL - 1;
-                memcpy(dst_full + ((size_t)oy * PAGE_FULL + ox) * 4u,
-                       src + ((size_t)ay * PAGE_FULL + (unsigned)ax) * 4u, 4);
-            }
-        }
-    }
+    pages_sample_tile(src, dst_full, (unsigned)(best_lv - target_lv), px, py);
     free(unpacked);
     if (plane == 0 || unpack_pbr) {
         for (size_t p = 3; p < PAGE_FULL * PAGE_FULL * 4u; p += 4) dst_full[p] = 0xFF;
@@ -1023,7 +1042,7 @@ static int pages_decode_tile_ex_locked(pages_file_t *pf, int target_lv, unsigned
 static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
                                     int plane, unsigned char *dst_full)
 {
-    return pages_decode_tile_ex_locked(pf, target_lv, px, py, plane, 0, dst_full);
+    return pages_decode_tile_ex_locked(pf, target_lv, px, py, plane, 0, dst_full, NULL);
 }
 
 typedef struct {
@@ -1048,13 +1067,12 @@ static DWORD WINAPI megapreview_pages_thread(LPVOID arg)
             job->info.pages_wide = pf->pages_wide;
             job->info.num_levels = pf->num_levels;
             int got = 0;
+            size_t stride = job->plane == SH_PAGES_SURFACE ? sizeof(sh_pages_tile) : PAGE_FULL * PAGE_FULL * 4u;
             for (unsigned i = 0; i < job->count; ++i) {
-                unsigned char *dst = job->out_tiles + (size_t)i * PAGE_FULL * PAGE_FULL * 4u;
-                memset(dst, 0, PAGE_FULL * PAGE_FULL * 4u);
-                if (pages_decode_tile_locked(pf, job->level, job->pairs[i * 2u], job->pairs[i * 2u + 1u],
-                                             job->plane, dst)) {
-                    got++;
-                }
+                unsigned char *dst = job->out_tiles + i * stride;
+                memset(dst, 0, stride);
+                if (pages_decode_tile_ex_locked(pf, job->level, job->pairs[i * 2u], job->pairs[i * 2u + 1u],
+                                                job->plane, 0, dst, &job->info.has_pbr)) got++;
             }
             job->decoded = got;
         }
@@ -1117,7 +1135,8 @@ static void megapreview_vt_pages_locked(vt_channel_job *job)
 
     int level = (int)pf->num_levels - 1;
     unsigned grid = 1u;
-    while (level > 0 && grid * 2u <= 4u && (grid * 2u * PAGE_CORE) <= job->max_edge) {
+    while (level > 0 && (grid * 2u * PAGE_CORE) <= job->max_edge &&
+           (uint64_t)grid * grid * 4u * PAGE_CORE * PAGE_CORE * 4u <= SH_ASSET_PNG_MAX_RAW) {
         level--;
         grid *= 2u;
     }
@@ -1126,10 +1145,10 @@ static void megapreview_vt_pages_locked(vt_channel_job *job)
     unsigned char *tile = (unsigned char *)malloc((size_t)PAGE_FULL * PAGE_FULL * 4u);
     if (!canvas || !tile) { free(canvas); free(tile); return; }
 
-    int got = 0;
+    int got = 0, has_pbr = 0;
     for (unsigned j = 0; j < grid; ++j) {
         for (unsigned i = 0; i < grid; ++i) {
-            if (!pages_decode_tile_ex_locked(pf, level, i, j, job->plane, 1, tile)) continue;
+            if (!pages_decode_tile_ex_locked(pf, level, i, j, job->plane, 1, tile, &has_pbr)) continue;
             for (unsigned row = 0; row < PAGE_CORE; ++row) {
                 const unsigned char *src = tile + ((size_t)(row + PAGE_BORDER) * PAGE_FULL + PAGE_BORDER) * 4u;
                 memcpy(canvas + (((size_t)(j * PAGE_CORE + row) * cw) + i * PAGE_CORE) * 4u,
@@ -1140,6 +1159,11 @@ static void megapreview_vt_pages_locked(vt_channel_job *job)
     }
     free(tile);
     if (!got) { free(canvas); return; }
+    if (!has_pbr && job->plane != SH_VT_PLANE_ALBEDO) {
+        free(canvas);
+        job->result = 0;
+        return;
+    }
     job->rgba = canvas;
     job->w = cw;
     job->h = ch;

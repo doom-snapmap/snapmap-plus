@@ -62,6 +62,11 @@ typedef struct sh_asset_channel_ref {
     char channel[16];     /* "albedo", "normal", ... */
     char image[256];      /* the image row's canonical name */
 } sh_asset_channel_ref;
+typedef struct sh_material_maps {
+    char pages_stem[256];
+    int virtual_textured, packed_spec;
+} sh_material_maps;
+int sh_asset_material_maps(int kind, const char *name, sh_asset_channel_ref *out, int max, sh_material_maps *maps);
 int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref *out, int max, int *virtual_textured);
 
 /* asset_stage_model.c: a model, module, brush model, clip model or skeleton, decoded whole (never clustered) with
@@ -181,7 +186,14 @@ void sh_asset_export_set_vt_reader(sh_export_vt_fn fn);
 typedef struct sh_pages_info {
     unsigned pages_wide;
     unsigned num_levels;
+    int has_pbr;  /* At least one tile in this surface batch carries material data. */
 } sh_pages_info;
+/* Read all three physical planes of each tile in one decode, retaining both
+ * normal components and smoothness in alpha. BC6H tiles get neutral data. */
+#define SH_PAGES_SURFACE 5
+typedef struct sh_pages_tile {
+    unsigned char plane[3][128u * 128u * 4u];
+} sh_pages_tile;
 typedef int (*sh_pages_read_fn)(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
                                 int plane, unsigned char *out_tiles, sh_pages_info *out_info);
 void sh_asset_model_set_pages_reader(sh_pages_read_fn fn);
@@ -189,6 +201,8 @@ void sh_asset_model_set_pages_reader(sh_pages_read_fn fn);
 /* Repacked .pages tile atlas built from the UV footprint of surfaces using a landPageFile material. */
 typedef struct sh_pages_atlas {
     unsigned char *rgba;      /* packed RGBA8 atlas */
+    unsigned char *normal;    /* tangent XY in RG */
+    unsigned char *spec_gloss;/* specular RGB and encoded smoothness A */
     unsigned       w, h;      /* atlas pixel dimensions (cols * tile, rows * tile) */
     unsigned       grid;      /* virtual page grid width at chosen mip level */
     int            level;     /* mip level decoded */
@@ -199,9 +213,9 @@ typedef struct sh_pages_atlas {
     uint32_t      *cells;     /* 2 * ncells: (px, py) pairs */
     unsigned       ncells;
 } sh_pages_atlas;
-/* Returns 1 on success, 0 when material is not a landPageFile material, -1 when it is a landPageFile material
- * whose pages could not be decoded. */
-int  sh_asset_model_pages_atlas(const char *material, int flags,
+/* Returns 1 on success, 0 without a landPageFile stem or registered reader,
+ * -1 when the selected atlas could not be decoded. */
+int  sh_asset_model_pages_atlas(const char *material, const char *stem,
                                 const float *uv, uint32_t nv,
                                 const uint32_t *idx, uint32_t ni,
                                 const sh_export_surface *surf, uint32_t ns,

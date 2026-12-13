@@ -1191,11 +1191,11 @@ int sh_asset_bimage_rgba(const unsigned char *bim, size_t n, unsigned char **rgb
     return 1;
 }
 
-int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref *out, int max, int *virtual_textured)
+int sh_asset_material_maps(int kind, const char *name, sh_asset_channel_ref *out, int max, sh_material_maps *maps)
 {
     int flags = kind_flags(kind), k = base_kind(kind), got = 0;
     sh_imgpreview_record rec;
-    if (virtual_textured) *virtual_textured = 0;
+    memset(maps, 0, sizeof *maps);
     if (!name || !out || max <= 0) return 0;
     if (k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE) {
         if (!sh_imgpreview_lookup(kind, name, &rec)) return 0;
@@ -1221,7 +1221,11 @@ int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref 
     int parsed = mat_parse_decl(bytes, len, &d);
     free(bytes);
     if (!parsed) return 0;
-    if (virtual_textured) *virtual_textured = mat_get(&d, "virtualtexturemap") != NULL || mat_get(&d, "usevirtualmapping") != NULL;
+    mat_pages_stem(mat_get(&d, "landpagefile"), maps->pages_stem, sizeof maps->pages_stem);
+    maps->virtual_textured = maps->pages_stem[0] || mat_get(&d, "virtualtexturemap") ||
+                             mat_get(&d, "usevirtualmapping") || mat_get(&d, "virtualmapping");
+    const char *packed = mat_get(&d, "packedspec");
+    maps->packed_spec = packed && atof(packed) > 0;
     for (int c = 0; CHANNELS[c].id && got < max; ++c) {
         sh_imgpreview_record img;
         if (!mat_channel_image(&d, flags, &CHANNELS[c], NULL, &img)) continue;
@@ -1231,6 +1235,14 @@ int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref 
     }
     free(d.lines);
     return got;
+}
+
+int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref *out, int max, int *virtual_textured)
+{
+    sh_material_maps maps;
+    int n = sh_asset_material_maps(kind, name, out, max, &maps);
+    if (virtual_textured) *virtual_textured = maps.virtual_textured;
+    return n;
 }
 
 static const sh_asset_action g_material_actions[] = {
