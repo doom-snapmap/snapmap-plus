@@ -483,7 +483,7 @@ function M.play_fx(target, where, ...)
     if type(where) == "number" then
         return target:run_event("startFX", where)
     end
-    return play_effect(target, where, ...)
+    return render.play_effect(target, where, ...)
 end
 
 -- Stops an effect condition (string or numeric fxCondition_t) or removes a spawned effect entity.
@@ -492,19 +492,19 @@ function M.stop_fx(target, condition)
     if type(condition) == "number" then
         return target:run_event("stopFX", condition)
     end
-    return stop_effect(target, condition)
+    return render.stop_effect(target, condition)
 end
 
 function M.set_environment(name)
-    return set_environment(name)
+    return render.set_environment(name)
 end
 
 function M.clear_environment()
-    return clear_environment()
+    return render.clear_environment()
 end
 
 function M.environment_area(name, corner_a, corner_b)
-    return environment_area(name, corner_a, corner_b)
+    return render.environment_area(name, corner_a, corner_b)
 end
 
 return M

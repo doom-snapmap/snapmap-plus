@@ -6,44 +6,82 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## render/bind
 
-Attaching one entity to another, reading the attachments, and the render look of an entity.
+Per-model visibility and shader parameters.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:set_opacity(opacity)` | `boolean` | server | entity | Sets how see-through the entity is. |
-| `e:set_render_parm(name, x [, y [, z [, w]]])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
+| `e:set_render_parm(name, value)` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. |
 | `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
 
 ## render/combat
 
-Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.
+Effects, ribbons, line of sight, hitscans and decals.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `hitscan(from, direction, damage [, range [, attacker]])` | `table\|nil` | server | none | Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended. |
-| `play_effect(target, where [, direction_or_joint [, options]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. |
-| `move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
-| `stop_effect(target [, condition])` | `boolean` | server | entity | Stops an effect condition on an entity, or removes an effect entity spawned at a position. |
-| `draw_beam(ribbon, points [, color])` | `boolean` | client | hud | Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead. |
-| `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
-| `project_decal(material, position, normal [, options])` | `integer\|boolean\|nil` | client | entity | Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end. |
-| `remove_decal(handle)` | `boolean` | client | none | Removes a projected world decal by handle. |
-| `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment. |
-| `e:draw_ribbon_strip(knots, v [, flipbook [, view_offset]])` | `boolean` | client | hud | Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl. |
+| `render.hitscan(attacker, from, direction, damage [, opts])` | `table\|nil` | server | none | Traces one ray or a deterministic cone of rays and applies the named damage at each hit. Options: `range` (number) Maximum travel in game units, default 8192; `spread` (number) Cone half-angle in degrees, 0 to 180, default 0; `count` (integer) Number of rays, 1 to 4096, default 1; `decal` (string) Atlas material at each impact; `tracer_decl` (string) Ribbon along each visible ray. |
+| `render.play_effect(target, where [, direction_or_joint [, opts]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. Options: `colour` (color) RGB tint for SDK effects; `owner` (entity) Parent entity for damage attribution. |
+| `render.move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
+| `render.stop_effect(target [, condition])` | `boolean` | server | entity | Stops an effect condition on an entity, or removes an effect entity spawned at a position. |
+| `render.draw_beam(start, finish [, decl_or_opts [, opts]])` | `boolean` | client | hud | Draws a beam between two world positions this frame using a loaded ribbon declaration. Options: `width` (number) Full width in game units, default from declaration or edge pair; `start_width` (number) Width at the first knot; `end_width` (number) Width at the last knot; `color` (color) RGB or RGBA, default white; `decl` (string) Loaded or mod-created ribbon name, independent of emitter; `ribbon_decl` (string) Ribbon name when decl is absent; `material` (string) Loaded material to use for this draw; `uv_scale` (number) Longitudinal texture scale, default 1; `v_range` (table) Two transverse texture coordinates; `flipbook` (table) Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}; `view_offset` (table) Shift toward the viewer with {origin=vec3,distance=number}. |
+| `render.end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
+| `render.project_decal(material, position, normal [, opts])` | `boolean\|nil, integer\|nil` | client | entity | Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end. Options: `size` (number\|table) Square size or {width,height}, default 32; `depth` (number) Projection depth, default 16; `angle` (number) Rotation in degrees, random by default; `opacity` (number) Opacity from 0 to 1, default 1; `lifetime` (number) Seconds up to 120, default 15; `fade_out` (number) Seconds up to 120, default 3; `fade_in` (number) Seconds up to 120, default 0; `emissive_lifetime` (number) Seconds up to 120, default 2.5; `emissive_tint` (table) RGB and optional HDR multiplier; `diffuse_tint` (table) RGB and optional HDR multiplier; `priority` (integer) Signed 16-bit priority, default 100; `normal_blend` (number) Normal blending, default -1; `threshold_blend` (number) Threshold blending, default 0; `spec_color` (table) Specular RGBA, default white; `opacity_parms` (table) Four opacity multipliers, default all 1; `cull` (boolean) Allow early culling, without a removal token; `flip_h` (boolean) Mirror horizontally; `flip_v` (boolean) Mirror vertically; `stamped` (boolean) Stamp into the surface; `bake_into_lightmap` (boolean) Allow baking into the lightmap, default true. |
+| `render.remove_decal(handle)` | `boolean` | client | none | Removes a projected world decal by handle. |
+| `e:draw_ribbon(points [, color_or_opts [, opts]])` | `boolean` | client | hud | Draws a ribbon this frame using the emitter or an explicit ribbon declaration. Options: `width` (number) Full width in game units, default from declaration or edge pair; `start_width` (number) Width at the first knot; `end_width` (number) Width at the last knot; `color` (color) RGB or RGBA, default white; `decl` (string) Loaded or mod-created ribbon name, independent of emitter; `ribbon_decl` (string) Ribbon name when decl is absent; `material` (string) Loaded material to use for this draw; `uv_scale` (number) Longitudinal texture scale, default 1; `v_range` (table) Two transverse texture coordinates; `flipbook` (table) Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}; `view_offset` (table) Shift toward the viewer with {origin=vec3,distance=number}. |
+| `e:draw_ribbon_strip(knots, v [, opts])` | `boolean` | client | hud | Draws a strip from pairs of world-space edge points with explicit texture coordinates. Options: `width` (number) Full width in game units, default from declaration or edge pair; `start_width` (number) Width at the first knot; `end_width` (number) Width at the last knot; `color` (color) RGB or RGBA, default white; `decl` (string) Loaded or mod-created ribbon name, independent of emitter; `ribbon_decl` (string) Ribbon name when decl is absent; `material` (string) Loaded material to use for this draw; `uv_scale` (number) Longitudinal texture scale, default 1; `v_range` (table) Two transverse texture coordinates; `flipbook` (table) Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}; `view_offset` (table) Shift toward the viewer with {origin=vec3,distance=number}. |
 | `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
 | `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
-| `e:can_see_from(other, tag)` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. |
+| `e:can_see_from(other, tag [, opts])` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. Options: `target_offset` (number\|vec3) Vertical or world offset, default 40 up from origin or zero from a tag; `target_tag` (string) Target tag or joint in place of its origin; `mask` (integer\|string) Trace contents mask or default, demon or all. |
+| `fx:is_spawned_effect()` | `boolean` | server | none | Tests whether this mod spawned this effect at a position and still owns it. |
 
 ## render/environment
 
-The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.
+Environment emitters, areas and customization colors.
 
 `env_area`: A box of the world lit by one of this mod's environments, as environment_area returns it.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `e:recolour(colours)` | `boolean\|nil` | server | entity | Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds. |
-| `set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
-| `environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
-| `clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
+| `render.set_environment(name)` | `boolean\|nil` | server | environment | Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment. |
+| `render.environment_area(name, corner_a, corner_b)` | `env_area\|nil` | server | environment | Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it. |
+| `render.clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
 | `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
+
+## render/world
+
+Light controls, shader parameters, visibility, presentation and objective markers.
+
+`render`: World drawing, lighting, effects and presentation on the current map.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `e:opacity()` | `number\|nil` | shared | none | Reads the current model opacity or nil when the model is gone. |
+| `e:render_parm(name_or_index)` | `table\|nil` | shared | none | Reads the four components of a numeric model override or nil if none is set. |
+| `render.environment()` | `string\|nil` | server | none | Returns this mod's active environment name or nil when its emitter is gone. |
+| `lt:is_on()` | `boolean\|nil` | shared | none | Reads whether the light is on or nil for a removed light. |
+| `lt:set_on(value)` | `boolean` | server | entity | Changes whether the light is on and schedules a visual update on the host. |
+| `lt:intensity()` | `number\|nil` | shared | none | Reads the non-negative light intensity or nil for a removed light. |
+| `lt:set_intensity(value)` | `boolean` | server | entity | Changes the non-negative light intensity and schedules a visual update on the host. |
+| `lt:color()` | `table\|nil` | shared | none | Reads the red, green, blue and alpha channels or nil for a removed light. |
+| `lt:set_color(value)` | `boolean` | server | entity | Changes the red, green, blue and alpha channels and schedules a visual update on the host. |
+| `lt:radius()` | `vec3\|nil` | shared | none | Reads the light radii in world units or nil for a removed light. |
+| `lt:set_radius(value)` | `boolean` | server | entity | Changes the light radii in world units and schedules a visual update on the host. |
+| `e:refresh_visuals()` | `boolean` | server | entity | Requests presentation after a reflected edit with entity:set on fields the class reads at presentation. |
+| `render.parm(name_or_index)` | `table\|nil` | client | none | Reads four numbers from the local render store before any view-specific environment blend. |
+| `render.set_parm(name_or_index, value)` | `boolean` | client | environment | Sets a numeric parameter on this peer until map end, repeating a scalar across RGB and keeping unspecified components. |
+| `render.cvar(name)` | `string\|number\|nil` | client | none | Reads a map-scoped presentation variable on this machine. |
+| `render.set_cvar(name, value)` | `boolean` | client | cvar | Sets a client presentation variable through the console policy and restores it at map end. |
+| `render.area_at(position)` | `integer\|nil` | shared | none | Returns the local render area containing a point or nil outside the area tree. |
+| `render.find_portal(mins, maxs)` | `integer\|nil` | shared | none | Finds the first portal whose winding bounds overlap the box or nil if none do. |
+| `render.portal_state(index)` | `integer\|nil` | shared | none | Reads the three local portal blocking bits or nil for an invalid index. |
+| `render.portal_data(index [, side])` | `table\|nil` | client | none | Reads blocking_bits, into_area and area through the three reflected portal records. |
+| `render.set_portal_state(index, state)` | `boolean` | shared | environment | Updates the local portal channels until map end or a door changes them. |
+| `render.trace_visible(start, finish [, opts])` | `table\|nil` | shared | none | Traces drawn models and returns hit, fraction, position and the surface normal on impact. Options: `include_miss` (boolean) Return the end point at fraction 1 on a miss instead of nil. |
+| `e:poi()` | `integer\|nil` | server | none | Returns the first SnapMap element marking this entity or nil when unmarked. |
+| `e:set_poi(marker)` | `boolean` | server | entity | Moves one native SnapMap objective marker to this entity or clears markers placed by this mod. |
+| `render.clear_pois()` | `boolean` | server | entity | Removes this mod's live POI markers without clearing other targets. |
+| `render.draw_box(mins, maxs [, opts])` | `boolean` | client | hud, cvar | Queues a world box in the local debug pass and enables that pass for this map. Options: `color` (color) RGB or RGBA in 0 to 1, default white; `duration` (number) Seconds, default zero for this frame; `depth_test` (boolean) Hide behind solid surfaces by default; `origin` (vec3) Local bounds origin, default zero. |
+| `render.draw_polygon(points [, opts])` | `boolean` | client | hud, cvar | Queues a filled world polygon in the local debug pass and enables it for this map. Options: `color` (color) RGB or RGBA in 0 to 1, default white; `duration` (number) Seconds, default zero for this frame; `depth_test` (boolean) Hide behind solid surfaces by default. |
+| `render.draw_text(text, position [, opts])` | `boolean` | client | hud, cvar | Queues world text in the local debug pass and enables it for this map. Options: `color` (color) RGB or RGBA in 0 to 1, default white; `duration` (number) Seconds, default zero for this frame; `depth_test` (boolean) Hide behind solid surfaces by default; `scale` (number) Text scale, default 1; `angle` (number) Billboard rotation, default 0; `center` (boolean) Center text, default false; `bold` (boolean) Use the heavier style, default false; `axis` (vec3[]) Three basis vectors for oriented text instead of a billboard. |

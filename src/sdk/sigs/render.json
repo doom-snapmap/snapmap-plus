@@ -197,6 +197,58 @@
       "pattern": "48 89 6C 24 18 56 57 41 57 48 83 EC 20 8B 79 50",
       "rva_vk": "0xCB5D20",
       "rva_gl": "0xCB5350"
+    },
+    {
+      "name": "RenderGlobalSet",
+      "doc": "Write one numeric renderParm to the global store",
+      "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 63 42 68 49 8B F0",
+      "rva_vk": "0x18F6F90",
+      "rva_gl": "0x18ECF60"
+    },
+    {
+      "name": "RenderLightOn",
+      "doc": "Change and replicate SnapMap light state",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 0F B6 FA 48 8B D9 38 91 78 0F 00 00",
+      "rva_vk": "0xA02D20",
+      "rva_gl": "0xA01F80"
+    },
+    {
+      "name": "RenderLightIntensity",
+      "doc": "Change and replicate SnapMap light intensity",
+      "pattern": "40 53 48 83 EC 20 F3 0F 10 81 74 0F 00 00 48 8B D9",
+      "rva_vk": "0xA02790",
+      "rva_gl": "0xA019F0"
+    },
+    {
+      "name": "RenderLightPower",
+      "doc": "Set ordinary idLight intensity",
+      "pattern": [
+        "40 57 48 83 EC 50 0F 29 74 24 40 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44",
+        "24 30 0F 28 F1"
+      ],
+      "rva_vk": "0x949620",
+      "rva_gl": "0x948720"
+    },
+    {
+      "name": "RenderLightEnable",
+      "doc": "Switch on an ordinary idLight",
+      "pattern": "48 89 5C 24 10 57 48 83 EC 20 80 B9 C0 0E 00 00 00",
+      "rva_vk": "0x948270",
+      "rva_gl": "0x947370"
+    },
+    {
+      "name": "RenderLightDisable",
+      "doc": "Switch off an ordinary idLight",
+      "pattern": "40 53 48 83 EC 30 33 D2 48 8B D9 E8",
+      "rva_vk": "0x9481D0",
+      "rva_gl": "0x9472D0"
+    },
+    {
+      "name": "RenderPoiSet",
+      "doc": "Set a SnapMap POI element on an entity",
+      "pattern": "48 89 5C 24 10 48 89 6C 24 18 56 57 41 57 48 83 EC 40",
+      "rva_vk": "0x88B440",
+      "rva_gl": "0x88A3F0"
     }
   ]
 }

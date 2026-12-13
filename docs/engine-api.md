@@ -63,6 +63,8 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `ai` | `ai` | `idAI2` | A demon or any other AI actor. |
 | `player` | `ply` | `idPlayer` | A player. |
 | `projectile` | `p` | `idProjectile` | A projectile in flight. |
+| `effect` | `fx` | `idEntityFx` | A native effect entity identified by its spawn ID. |
+| `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
 | `view` | `view` | `idClass` | A reflected object valid only while its event handler runs. |
@@ -117,7 +119,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
 | [`physics`](api/physics.md) | `bind`, `world` | 18 | 0 |
 | [`player`](api/player.md) | `camera`, `player` | 31 | 4 |
-| [`render`](api/render.md) | `bind`, `combat`, `environment` | 21 | 0 |
+| [`render`](api/render.md) | `bind`, `combat`, `environment`, `world` | 50 | 0 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
 | [`ui`](api/ui.md) | `hud` | 20 | 1 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 34 | 4 |

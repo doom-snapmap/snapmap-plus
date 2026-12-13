@@ -258,12 +258,33 @@
 "script_api_render_bind.gen.h mirror_parent_looks l_mirror_parent_looks SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* render combat */
-"script_api_render_combat.gen.h draw_beam l_draw_beam SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
-"script_api_render_combat.gen.h project_decal l_project_decal SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
-"script_api_render_combat.gen.h remove_decal l_remove_decal SH_SCRIPT_API_GLOBAL 0 SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_combat.gen.h draw_beam l_draw_beam SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_combat.gen.h project_decal l_project_decal SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_combat.gen.h remove_decal l_remove_decal SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_render_combat.gen.h draw_ribbon l_draw_ribbon SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_render_combat.gen.h draw_ribbon_strip l_draw_ribbon_strip SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_render_combat.gen.h can_see_from l_can_see_from SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+
+/* render world */
+"script_api_render_world.gen.h opacity l_opacity SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h render_parm l_render_parm SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h is_on l_is_on SH_SCRIPT_API_METHOD SH_API_KIND_LIGHT SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h intensity l_intensity SH_SCRIPT_API_METHOD SH_API_KIND_LIGHT SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h color l_color SH_SCRIPT_API_METHOD SH_API_KIND_LIGHT SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h radius l_radius SH_SCRIPT_API_METHOD SH_API_KIND_LIGHT SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h parm l_parm SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h set_parm l_set_parm SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h cvar l_cvar SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h set_cvar l_set_cvar SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h area_at l_area_at SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h find_portal l_find_portal SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h portal_state l_portal_state SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h portal_data l_portal_data SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h set_portal_state l_set_portal_state SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h trace_visible l_trace_visible SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h draw_box l_draw_box SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h draw_polygon l_draw_polygon SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_render_world.gen.h draw_text l_draw_text SH_SCRIPT_API_FIELD SH_API_NS_RENDER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 
 /* snapmap */
 "script_api_snapmap.gen.h timeline_elapsed l_tl_elapsed SH_SCRIPT_API_METHOD SH_API_KIND_TIMELINE SH_API_REALM_SERVER SH_API_NO_UPVALUE",

@@ -4,13 +4,13 @@
  *
  * Lua (every decl name is mod-relative and must be the calling mod's own; "mods/<salt>/..." with its own salt
  * is accepted as written):
- *   hitscan(from, dir, damage, [range], [attacker]) -> {pos, normal, entity} or nil
+ *   render.hitscan(attacker, from, dir, damage, [opts]) -> {pos, normal, entity} or nil
  *   radius_damage(pos, damage, [attacker])
  *   damage(e, damage, [attacker], [from])     e:damage(damage, [attacker], [from])
  *   explode(pos, damage, [effect], [attacker]) -> the effect entity or nil
- *   play_effect(e, condition)                           stop_effect(e, condition)
- *   play_effect(effect, pos, [dir]) -> e                move_effect(e, pos, [dir])   stop_effect(e)
- *   end_effects_at_once([effect]) -> boolean         (effect: an fx decl; none: every fx decl of this mod)
+ *   render.play_effect(e, condition)                           render.stop_effect(e, condition)
+ *   render.play_effect(effect, pos, [dir]) -> e                render.move_effect(e, pos, [dir])   render.stop_effect(e)
+ *   render.end_effects_at_once([effect]) -> boolean         (effect: an fx decl; none: every fx decl of this mod)
  *   sound(e, sound, [channel])
  *   e:tag(name) -> pos, forward                e:pain() -> reaction or nil
  *     (name: a tag of a demon's md6Def, else a joint)
@@ -38,9 +38,9 @@
  *   steer            setLinearVelocity on the projectile, at its current speed unless one is given
  *   p:gravity        the setGravity event, straight down: the projectile falls at its source game's gravity
  *   p:explode        the projectile's Explode (idProjectile vtable +0xAA0: VK 0x140F38240, GL 0x140F37700)
- *   play_effect(e, cond)  an AI or player: ae_startFX_Networked / ae_stopFX_Networked (1257 / 1258, '4i'); any other
+ *   render.play_effect(e, cond)  an AI or player: ae_startFX_Networked / ae_stopFX_Networked (1257 / 1258, '4i'); any other
  *                    entity: idEntity StartFX / StopFX (VK 0x14082C270 / 0x14082D1D0, GL 0x14082B430 / 0x14082C390)
- *   play_effect(effect, pos)  the mod's entityDef spawned through spawn() (its caps); stop_effect removes it
+ *   render.play_effect(effect, pos)  the mod's entityDef spawned through spawn() (its caps); stop_effect removes it
  *   end_effects_at_once   detours of the FX manager's stop of one action (VK 0x1416EEEF0, GL 0x1416EF870) and
  *                    request of one action (VK 0x1416ECC80, GL 0x1416ED600), installed at the first call
  *   sound            startSoundShader (200, 'di'): a sound decl on a channel of the entity
@@ -121,6 +121,16 @@ typedef struct sh_script_decal_params {
     uint8_t     pad82[2];            /* +0x82 */
 } sh_script_decal_params;
 
+struct sh_script_trace;
+typedef struct sh_render_path {
+    void *decl, *material;
+    const float (*points)[3];
+    const sh_ribbon_knot *knots;
+    size_t count;
+    float v[2];
+    int strip, uv;
+} sh_render_path;
+
 typedef struct sh_script_combat_engine {
     /* the loaded decl `name` of decl type `type` ("damage", "projectile", "sound"), or NULL */
     void *(*decl)(const char *type, const char *name);
@@ -160,8 +170,7 @@ typedef struct sh_script_combat_engine {
                            const float dir[3], const sh_script_damage_hit *hit);
     /* Start or stop the native EMP/plasma electrocution stun loop (and optionally stock visual FX) on an AI actor. */
     int (*emp_stun)(void *ai, int enable, int fx);
-    /* Draw a 3D world-space beam/polyline this frame using any loaded idDeclRibbon2 (zero entity cost). */
-    int (*draw_beam)(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4]);
+    int (*draw_beam)(void *emitter, int time_ms, const sh_render_path *path);
     /* Release cached standalone ribbon instances on map teardown. */
     void (*beam_reset)(void);
     /* Project a world decal onto geometry (returns 1 on success, writing handle to *out_handle when !cull). */
@@ -175,6 +184,7 @@ typedef struct sh_script_combat_engine {
     int (*set_burn)(void *ai, int enable, float intensity, float rate, int force_lower, void *attacker);
     /* Bind parent-entity ownership on an idEntityFx entity (for native FX_HURT_TRIGGER attribution). */
     int (*set_effect_owner)(void *fx_ent, void *owner);
+    int (*trace_mask)(const float *, const float *, uint32_t, uint32_t, struct sh_script_trace *);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);

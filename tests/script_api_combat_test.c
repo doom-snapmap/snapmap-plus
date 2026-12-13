@@ -582,7 +582,7 @@ static void test_draw_ribbon(void)
         "{{{1,2,3},{4,5,6},.25},{{2,3,4},{6,7,8},.5,{1,1,1,.75}}},{.3,.4})) end)");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "strip\ttrue"));
     run("api = 1\non.spawn('ai/brute',function(e) print('strip',e:draw_ribbon_strip("
-        "{{{1,2,3},{4,5,6},.25},{{2,3,4},{6,7,8},.5,{1,1,1,.75}}},{.3,.4},nil,{origin={10,20,30},distance=-4})) end)");
+        "{{{1,2,3},{4,5,6},.25},{{2,3,4},{6,7,8},.5,{1,1,1,.75}}},{.3,.4},{view_offset={origin={10,20,30},distance=-4}})) end)");
     CHECK(strip_view_queries==1 && has(log_now(), "strip\ttrue"));
     strip_view_queries=0;
     refused("api = 1\non.spawn('ai/brute', function(e) e:draw_ribbon_strip({},{0,1}) end)", "2", "2 and 128");
@@ -618,7 +618,7 @@ static void test_actor_damage(void)
         "  print('a2', ent(2):damage('damage/beam', self))\n"
         "  print('a3', ent(2):damage('damage/beam'))\n"
         "  print('a4', ent(3):damage('damage/rock', self))\n"
-        "  local h = hitscan({x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam', nil, self)\n"
+        "  local h = render.hitscan(self, {x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam')\n"
         "  print('a5', h.entity:definition())\n"
         "end)\n");
     CHECK(has(log_now(), "a1\ttrue") && has(g_log, "a2\ttrue") && has(g_log, "a3\ttrue") && has(g_log, "a4\ttrue"));
@@ -691,10 +691,10 @@ static void test_hitscan_radius(void)
 {
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  local h = hitscan({x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam', nil, self)\n"
+        "  local h = render.hitscan(self, {x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam')\n"
         "  print('hit', h.position.x, h.normal.x, h.entity:definition())\n"
-        "  print('miss', hitscan({x = 0, y = 0, z = 10}, {x = 0, y = 1, z = 0}, 'damage/beam'))\n"
-        "  print('short', hitscan({x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam', 50))\n"
+        "  print('miss', render.hitscan(nil, {x = 0, y = 0, z = 10}, {x = 0, y = 1, z = 0}, 'damage/beam'))\n"
+        "  print('short', render.hitscan(nil, {x = 0, y = 0, z = 10}, {x = 1, y = 0, z = 0}, 'damage/beam', {range=50}))\n"
         "  print('radius', radius_damage({x = 5, y = 6, z = 7}, 'damage/rock', self))\n"
         "  print('world', radius_damage(self, 'damage/rock'))\n"
         "  local fx = explode({x = 1, y = 2, z = 3}, 'damage/rock', 'fx/blast', self)\n"
@@ -717,12 +717,12 @@ static void test_effects_sound(void)
 {
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  print('fx', play_effect(self, 'FX_CINEMATIC_8'), stop_effect(self, 'FX_CINEMATIC_8'))\n"
-        "  local e = play_effect('fx/beam_impact', {x = 10, y = 0, z = 0}, {x = 0, y = 1, z = 0})\n"
+        "  print('fx', render.play_effect(self, 'FX_CINEMATIC_8'), render.stop_effect(self, 'FX_CINEMATIC_8'))\n"
+        "  local e = render.play_effect('fx/beam_impact', {x = 10, y = 0, z = 0}, {x = 0, y = 1, z = 0})\n"
         "  print('placed', e:definition(), e:position().x, math.floor(e:yaw() + 0.5))\n"
-        "  print('moved', move_effect(e, {x = 20, y = 0, z = 0}, {x = -1, y = 0, z = 0}), e:position().x, math.floor(e:yaw() + 0.5))\n"
-        "  print('effect', play_effect(e, 'FX_CINEMATIC_8'), stop_effect(e, 'FX_NONE'))\n"
-        "  print('stopped', stop_effect(e))\n"
+        "  print('moved', render.move_effect(e, {x = 20, y = 0, z = 0}, {x = -1, y = 0, z = 0}), e:position().x, math.floor(e:yaw() + 0.5))\n"
+        "  print('effect', render.play_effect(e, 'FX_CINEMATIC_8'), render.stop_effect(e, 'FX_NONE'))\n"
+        "  print('stopped', render.stop_effect(e))\n"
         "  print('sound', sound(self, 'brute/roar'), sound(self, 'brute/roar', 'weapon'))\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -788,13 +788,13 @@ static void test_sdk_calls(void)
     sh_script_set_sdk_runtime(&rt);
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  local a = play_effect('blast', {x = 1, y = 2, z = 3})\n"
+        "  local a = render.play_effect('blast', {x = 1, y = 2, z = 3})\n"
         "  print('at', a:definition(), a:position().x)\n"
-        "  local b = play_effect('blast', self, 'head', { colour = {1, 0.5, 0} })\n"
+        "  local b = render.play_effect('blast', self, 'head', { colour = {1, 0.5, 0} })\n"
         "  print('on', b:definition())\n"
-        "  local c = play_effect('blast', self)\n"
-        "  print('old', play_effect('fx/beam_impact', {x = 0, y = 0, z = 0}):definition())\n"
-        "  print('env', set_environment('hell'), clear_environment())\n"
+        "  local c = render.play_effect('blast', self)\n"
+        "  print('old', render.play_effect('fx/beam_impact', {x = 0, y = 0, z = 0}):definition())\n"
+        "  print('env', render.set_environment('hell'), render.clear_environment())\n"
         "  print('recolour', self:recolour{ primary = {1, 0, 0}, pattern = { {0, 0, 1}, {1, 1, 1} }, seconds = 2 })\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -811,19 +811,19 @@ static void test_sdk_calls(void)
     CHECK(has(g_log, "recolour\ttrue"));
     CHECK(has(g_events, "lerpRenderParmFrom@mods/" SALT "/ai/brute(d:customprimaryalbedo,v1 0 0,1,v1 0 0,1,2000);"));
     CHECK(has(g_events, "lerpRenderParmFrom@mods/" SALT "/ai/brute(d:custompatternalbedo1,v1 1 1,1,v1 1 1,1,2000);"));
-    refused("api = 1\non.spawn('ai/brute', function(self) set_environment('nowhere') end)\n", "2",
+    refused("api = 1\non.spawn('ai/brute', function(self) render.set_environment('nowhere') end)\n", "2",
             "knows no environment \"nowhere\" of this mod; write one as environments/nowhere.decl");
     refused("api = 1\non.spawn('ai/brute', function(self) self:recolour{ primry = {1, 0, 0} } end)\n", "2",
             "knows no region \"primry\"; write primary");
     run("api=1\non.map_start(function()\n"
         "local lo, hi={x=6,y=2,z=0},{x=1,y=5,z=1}\n"
-        "local a=assert(environment_area('hell',lo,hi)); hi.z=2; assert(environment_area('hell',lo,hi))\n"
-        "hi.z=3; assert(environment_area('hell',lo,hi)==nil); assert(a:remove()); assert(a:remove())\n"
+        "local a=assert(render.environment_area('hell',lo,hi)); hi.z=2; assert(render.environment_area('hell',lo,hi))\n"
+        "hi.z=3; assert(render.environment_area('hell',lo,hi)==nil); assert(a:remove()); assert(a:remove())\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && active_areas == 1 && released_areas == 1);
     sh_script_map_end();
     CHECK(active_areas == 0 && released_areas == 2);
-    refused("api=1\non.map_start(function() environment_area('hell',{x=0,y=1,z=0},{x=1,y=1,z=1}) end)\n",
+    refused("api=1\non.map_start(function() render.environment_area('hell',{x=0,y=1,z=0},{x=1,y=1,z=1}) end)\n",
             "2", "two corners enclosing a box");
     sh_script_set_sdk_runtime(NULL);
     CHECK(g_sdk_logs == 0);
@@ -932,8 +932,8 @@ static void test_fx_hard_stops(void)
     g_hard_asked = 0;
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
-        "  print('one', end_effects_at_once('character/brute'))\n"
-        "  print('all', end_effects_at_once())\n"
+        "  print('one', render.end_effects_at_once('character/brute'))\n"
+        "  print('all', render.end_effects_at_once())\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     CHECK(has(log_now(), "one\ttrue"));
@@ -945,7 +945,7 @@ static void test_fx_hard_stops(void)
     /* without the hook nothing is named and the call says so */
     sh_fx_hard_reset();
     g_hard_hook = 0;
-    run("api = 1\non.spawn('ai/brute', function(self)\n  print('off', end_effects_at_once())\nend)\n");
+    run("api = 1\non.spawn('ai/brute', function(self)\n  print('off', render.end_effects_at_once())\nend)\n");
     CHECK(has(log_now(), "off\tfalse"));
     CHECK(sh_fx_hard_count() == 0);
     g_hard_hook = 1;
@@ -1210,19 +1210,19 @@ static void test_refusals(void)
             "3", "\"damage\" needs the attacker as an entity, got text");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(1):damage()\nend)\n",
             "3", "\"damage\" needs the damage (the name of a damage decl of this mod, or of DOOM's with native(name)), got nothing");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  hitscan(self, {x = 0, y = 0, z = 0}, 'damage/rock')\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.hitscan(nil, self, {x = 0, y = 0, z = 0}, 'damage/rock')\nend)\n",
             "3", "\"hitscan\" needs a direction that is not zero");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  hitscan(self, {x = 1, y = 0, z = 0}, 'damage/rock', 0)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.hitscan(nil, self, {x = 1, y = 0, z = 0}, 'damage/rock', {range=0})\nend)\n",
             "3", "\"hitscan\" needs a range of at least 1, got 0");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  play_effect(self, 'FX_NOPE')\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.play_effect(self, 'FX_NOPE')\nend)\n",
             "3", "\"play_effect\" knows no effect condition \"FX_NOPE\"; use one of the FX_ conditions the entity's fx decl lists");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  play_effect(42)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.play_effect(42)\nend)\n",
             "3", "\"play_effect\" needs an entity and an effect condition, or the name of one of this mod's effect entities and a position; got number");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  stop_effect(self)\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.stop_effect(self)\nend)\n",
             "3", "\"stop_effect\" without a condition removes an effect made by play_effect(effect, pos)");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  end_effects_at_once('mods/othersalt/character/x')\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.end_effects_at_once('mods/othersalt/character/x')\nend)\n",
             "3", "\"end_effects_at_once\" can only use this mod's own content");
-    refused("api = 1\non.spawn('ai/brute', function(self)\n  move_effect(ent(3), {x = 1, y = 2, z = 3})\nend)\n",
+    refused("api = 1\non.spawn('ai/brute', function(self)\n  render.move_effect(ent(3), {x = 1, y = 2, z = 3})\nend)\n",
             "3", "\"move_effect\" moves an effect made by play_effect(effect, pos); this entity is not one");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  sound(self, 'brute/roar', 'loud')\nend)\n",
             "3", "\"sound\" knows no channel \"loud\"; use any, voice, body, weapon or item");
@@ -1813,18 +1813,18 @@ static void test_decal_burn_owner(void)
         "on.map_start(function()\n"
         "  local ai0 = ent(0)\n"
         "  local ply = ent(2)\n"
-        "  local h = project_decal('textures/scorch', {10, 20, 30}, {0, 0, 2}, {\n"
+        "  local ok,h = render.project_decal('textures/scorch', {10, 20, 30}, {0, 0, 2}, {\n"
         "    size = 64, depth = 24, lifetime = 20, fade_out = 4,\n"
         "    emissive_lifetime = 3.5, emissive_tint = {1, 0.25, 0, 8},\n"
         "  })\n"
-        "  assert(h == 42, 'expected handle 42')\n"
-        "  assert(remove_decal(h) == true)\n"
-        "  local c = project_decal('textures/scorch', {1, 2, 3}, {1, 0, 0}, { size = {40, 80}, cull = true })\n"
+        "  assert(ok and h == 42, 'expected handle 42')\n"
+        "  assert(render.remove_decal(h) == true)\n"
+        "  local c = render.project_decal('textures/scorch', {1, 2, 3}, {1, 0, 0}, { size = {40, 80}, cull = true })\n"
         "  assert(c == true)\n"
         "  assert(ai0:set_burn(true, { intensity = 0.85, rate = -0.1, force_lower = true, attacker = ply }) == true)\n"
         "  assert(ai0:set_burn(false) == true)\n"
         "  assert(ply:set_burn(true) == false)\n"
-        "  local fx = play_effect('fx/rock_burst', {10, 20, 0}, { owner = ply })\n"
+        "  local fx = render.play_effect('fx/rock_burst', {10, 20, 0}, { owner = ply })\n"
         "  assert(fx ~= nil)\n"
         "  print('decal_burn_owner_ok')\n"
         "end)\n");
@@ -1839,7 +1839,7 @@ static void test_decal_burn_owner(void)
     sh_script_combat_reset();
     CHECK(g_fire_decal.decal_resets >= 1);
 
-    refused("api = 1\non.map_start(function()\n  project_decal('textures/scorch', {0,0,0}, {0,0,0})\nend)\n",
+    refused("api = 1\non.map_start(function()\n  render.project_decal('textures/scorch', {0,0,0}, {0,0,0})\nend)\n",
             "3", "\"project_decal\" needs a non-zero normal vector");
     refused("api = 1\non.map_start(function()\n  ent(0):set_burn(true, 1.5)\nend)\n",
             "3", "\"set_burn\" needs intensity between 0 and 1");
@@ -1868,7 +1868,7 @@ static void test_client_realm_combat_refusals(void)
         "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
-        "  expect_host_only('hitscan', function() hitscan({0,0,0}, {1,0,0}, 'dmg/test') end)\n"
+        "  expect_host_only('render.hitscan', function() render.hitscan(nil,{0,0,0}, {1,0,0}, 'dmg/test') end)\n"
         "  expect_host_only('radius_damage', function() radius_damage({0,0,0}, 'dmg/test') end)\n"
         "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
         "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"

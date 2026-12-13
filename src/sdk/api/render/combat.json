@@ -1,39 +1,52 @@
 {
-  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "doc": "Effects, ribbons, line of sight, hitscans and decals.",
   "api": [
     {
-      "name": "hitscan", "form": "global", "c": "l_hitscan",
+      "name": "render.hitscan", "form": "field", "c": "l_hitscan",
       "args": [
+        { "name": "attacker", "type": "entity|nil", "doc": "One of this mod's entities or nil for world damage." },
         { "name": "from", "type": "vec3|entity", "doc": "where the shot starts" },
         { "name": "direction", "type": "vec3", "doc": "need not be unit length, must not be zero" },
         { "name": "damage", "type": "string", "doc": "name of a damage decl" },
-        { "name": "range", "type": "number", "optional": true, "doc": "game units, at least 1; default 8192" },
-        { "name": "attacker", "type": "entity", "optional": true, "doc": "one of the mod's entities; default the world" }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
-        { "type": "table|nil", "name": "hit", "doc": "nil when nothing is hit; else { position = vec3, normal = vec3, entity = entity (only when an entity was hit) }" }
+        { "type": "table|nil", "name": "hit", "doc": "A hit with position, normal and optional entity, nil for a miss, or an array with false for misses when count exceeds one." }
+      ],
+      "opts": [
+        { "name": "range", "type": "number", "doc": "Maximum travel in game units, default 8192." },
+        { "name": "spread", "type": "number", "doc": "Cone half-angle in degrees, 0 to 180, default 0." },
+        { "name": "count", "type": "integer", "doc": "Number of rays, 1 to 4096, default 1." },
+        { "name": "decal", "type": "string", "doc": "Atlas material at each impact." },
+        { "name": "tracer_decl", "type": "string", "doc": "Ribbon along each visible ray." }
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.combat.hitscan"],
-      "doc": "Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended."
+      "probe": { "fixture": "room_entities", "lua": "r=render.hitscan(nil,{-248,-1944,160},{0,0,1},native('damage/base/suffocation'),{range=1,count=2,spread=5})", "expect": "r and #r==2 and r[1]==false and r[2]==false", "frames": 3 },
+      "doc": "Traces one ray or a deterministic cone of rays and applies the named damage at each hit."
     },
     {
-      "name": "play_effect", "form": "global", "c": "l_fx",
+      "name": "render.play_effect", "form": "field", "c": "l_fx",
       "args": [
         { "name": "target", "type": "entity|string", "doc": "an entity (start one of its own effects) or the name of one of this mod's effect entities (spawn it)" },
         { "name": "where", "type": "string|vec3|entity", "doc": "with an entity target: the FX_ condition name; with an effect name: the position, or an entity to attach the effect to" },
         { "name": "direction_or_joint", "type": "vec3|string|table", "optional": true, "doc": "with an effect name: the direction the effect faces, a joint name when attached to an entity, or the options table" },
-        { "name": "options", "type": "table", "optional": true, "doc": "{ colour = { red, green, blue }, owner = entity } tints an SDK effect or binds parent-entity ownership on a spawned func/fx entity (for native FX_HURT_TRIGGER attribution)" }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean|entity|nil", "name": "result", "doc": "boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name" }
       ],
+      "opts": [
+        { "name": "colour", "type": "color", "doc": "RGB tint for SDK effects." },
+        { "name": "owner", "type": "entity", "doc": "Parent entity for damage attribution." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.CameraShake", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderWorldLocal.AddRenderLight", "render.message.idClientGameMsg_TriggerFX", "render.message.idClientGameMsg_TriggerLocalFX", "render.snapmap.idSnapMapAction_Camera_Shake", "render.snapmap.idSnapMapAction_PlayerCamera_Shake", "render.snapmap.idSnapMapGameEntity_Spawner_Fx", "render.system.dynamic_light", "render.system.screen_overlay", "ai.idAI2.slot119_StartFXAtPoint", "anim.idAI2.ae_startFX_Networked", "entity.idEntity.slot062_StartFXAtOrigin", "entity.idEntity.slot063_StartFXAt", "entity.idEntity.slot071_PlayImpactEffect", "entity.idEntity.slot072_PlayImpactEffectAt", "net.system.networked_fx"],
+      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.play_effect,'missing_probe_effect',{-248,-1944,160})", "expect": "r", "frames": 3 },
       "doc": "Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity."
     },
     {
-      "name": "move_effect", "form": "global", "c": "l_fx_move",
+      "name": "render.move_effect", "form": "field", "c": "l_fx_move",
       "args": [
         { "name": "effect", "type": "entity", "doc": "an effect made by play_effect with a position" },
         { "name": "position", "type": "vec3" },
@@ -44,10 +57,11 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.combat.effects"],
+      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.move_effect,prop,{-248,-1944,160})", "expect": "r", "frames": 3 },
       "doc": "Moves, and optionally turns, an effect entity that play_effect spawned at a position."
     },
     {
-      "name": "stop_effect", "form": "global", "c": "l_fx_stop",
+      "name": "render.stop_effect", "form": "field", "c": "l_fx_stop",
       "args": [
         { "name": "target", "type": "entity" },
         { "name": "condition", "type": "string", "optional": true, "doc": "the FX_ condition it was started with; omit to remove an effect spawned at a position" }
@@ -56,25 +70,41 @@
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "entity",
-      "covers": ["anim.idAI2.ae_stopFX_Networked"],
+      "covers": ["render.combat.effects", "anim.idAI2.ae_stopFX_Networked"],
+      "probe": { "fixture": "room_entities", "lua": "r=not pcall(render.stop_effect,prop)", "expect": "r", "frames": 3 },
       "doc": "Stops an effect condition on an entity, or removes an effect entity spawned at a position."
     },
     {
-      "name": "draw_beam", "form": "global", "c": "l_draw_beam",
+      "name": "render.draw_beam", "form": "field", "c": "l_draw_beam",
       "args": [
-        { "name": "ribbon", "type": "string", "doc": "name of any loaded ribbon decl (e.g. bfg_beam_arc, arccannon, or a mod ribbon decl)" },
-        { "name": "points", "type": "vec3[]", "doc": "2 to 128 world-space points along the beam" },
-        { "name": "color", "type": "color", "optional": true, "doc": "default white; four channels each 0 to 1" }
+        { "name": "start", "type": "vec3" },
+        { "name": "finish", "type": "vec3" },
+        { "name": "decl_or_opts", "type": "string|table", "optional": true, "doc": "Ribbon name or options table." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "name": "drawn" }
       ],
+      "opts": [
+        { "name": "width", "type": "number", "doc": "Full width in game units, default from declaration or edge pair." },
+        { "name": "start_width", "type": "number", "doc": "Width at the first knot." },
+        { "name": "end_width", "type": "number", "doc": "Width at the last knot." },
+        { "name": "color", "type": "color", "doc": "RGB or RGBA, default white." },
+        { "name": "decl", "type": "string", "doc": "Loaded or mod-created ribbon name, independent of emitter." },
+        { "name": "ribbon_decl", "type": "string", "doc": "Ribbon name when decl is absent." },
+        { "name": "material", "type": "string", "doc": "Loaded material to use for this draw." },
+        { "name": "uv_scale", "type": "number", "doc": "Longitudinal texture scale, default 1." },
+        { "name": "v_range", "type": "table", "doc": "Two transverse texture coordinates." },
+        { "name": "flipbook", "type": "table", "doc": "Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}." },
+        { "name": "view_offset", "type": "table", "doc": "Shift toward the viewer with {origin=vec3,distance=number}." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["render.system.post_draw_3d"],
-      "doc": "Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead."
+      "probe": { "fixture": "room_entities", "lua": "r=render.draw_beam({-248,-1944,160},{-248,-1944,260},{width=4,decl='bfg_beam_arc'})", "expect": "r", "frames": 3 },
+      "doc": "Draws a beam between two world positions this frame using a loaded ribbon declaration."
     },
     {
-      "name": "end_effects_at_once", "form": "global", "c": "l_fx_hard_stops",
+      "name": "render.end_effects_at_once", "form": "field", "c": "l_fx_hard_stops",
       "args": [
         { "name": "effect", "type": "string", "optional": true, "doc": "name of one of this mod's fx decls; default all of the mod's fx decls" }
       ],
@@ -83,25 +113,50 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["render.combat.effects"],
+      "probe": { "fixture": "room_entities", "lua": "r=render.end_effects_at_once()", "expect": "r", "frames": 3 },
       "doc": "Makes stopped effects of this mod end at once instead of fading out."
     },
     {
-      "name": "project_decal", "form": "global", "c": "l_project_decal",
+      "name": "render.project_decal", "form": "field", "c": "l_project_decal",
       "args": [
         { "name": "material", "type": "string", "doc": "name of a loaded atlas decal material decl (e.g. textures/effects/decals/impacts/mp_mancubus_overheat)" },
         { "name": "position", "type": "vec3", "doc": "world-space impact point" },
         { "name": "normal", "type": "vec3", "doc": "surface normal vector (need not be unit length, must not be zero)" },
-        { "name": "options", "type": "table", "optional": true, "doc": "{ size = number|{w,h}, depth = number, angle = deg, opacity = number, lifetime = seconds, fade_out = seconds, fade_in = seconds, emissive_lifetime = seconds, emissive_tint = {r,g,b[,hdr]}, diffuse_tint = {r,g,b[,hdr]}, priority = int, cull = boolean, flip_h = boolean, flip_v = boolean }" }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
-        { "type": "integer|boolean|nil", "name": "handle", "doc": "decal handle >= 0 (or true when cull=true), or nil if the decal could not be projected" }
+        { "name": "ok", "type": "boolean|nil", "doc": "True on submission or nil if the material or projection was unavailable." },
+        { "type": "integer|nil", "name": "handle", "doc": "Use this token for removal when culling is disabled." }
+      ],
+      "opts": [
+        { "name": "size", "type": "number|table", "doc": "Square size or {width,height}, default 32." },
+        { "name": "depth", "type": "number", "doc": "Projection depth, default 16." },
+        { "name": "angle", "type": "number", "doc": "Rotation in degrees, random by default." },
+        { "name": "opacity", "type": "number", "doc": "Opacity from 0 to 1, default 1." },
+        { "name": "lifetime", "type": "number", "doc": "Seconds up to 120, default 15." },
+        { "name": "fade_out", "type": "number", "doc": "Seconds up to 120, default 3." },
+        { "name": "fade_in", "type": "number", "doc": "Seconds up to 120, default 0." },
+        { "name": "emissive_lifetime", "type": "number", "doc": "Seconds up to 120, default 2.5." },
+        { "name": "emissive_tint", "type": "table", "doc": "RGB and optional HDR multiplier." },
+        { "name": "diffuse_tint", "type": "table", "doc": "RGB and optional HDR multiplier." },
+        { "name": "priority", "type": "integer", "doc": "Signed 16-bit priority, default 100." },
+        { "name": "normal_blend", "type": "number", "doc": "Normal blending, default -1." },
+        { "name": "threshold_blend", "type": "number", "doc": "Threshold blending, default 0." },
+        { "name": "spec_color", "type": "table", "doc": "Specular RGBA, default white." },
+        { "name": "opacity_parms", "type": "table", "doc": "Four opacity multipliers, default all 1." },
+        { "name": "cull", "type": "boolean", "doc": "Allow early culling, without a removal token." },
+        { "name": "flip_h", "type": "boolean", "doc": "Mirror horizontally." },
+        { "name": "flip_v", "type": "boolean", "doc": "Mirror vertically." },
+        { "name": "stamped", "type": "boolean", "doc": "Stamp into the surface." },
+        { "name": "bake_into_lightmap", "type": "boolean", "doc": "Allow baking into the lightmap, default true." }
       ],
       "realm": "client", "teardown": "entity",
       "covers": ["render.idRenderModelDecal.AddDecal", "entity.idEntity.slot073_ProjectDecalAtOrigin"],
+      "probe": { "fixture": "room_entities", "lua": "r,h=render.project_decal('textures/effects/decals/impacts/mp_mancubus_overheat',{-248,-1944,160},{0,0,1},{size=12})", "expect": "r and type(h)=='number'", "frames": 3 },
       "doc": "Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end."
     },
     {
-      "name": "remove_decal", "form": "global", "c": "l_remove_decal",
+      "name": "render.remove_decal", "form": "field", "c": "l_remove_decal",
       "args": [
         { "name": "handle", "type": "integer", "doc": "decal handle returned by project_decal" }
       ],
@@ -110,35 +165,64 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["render.idRenderModelDecal.AddDecal"],
+      "probe": { "fixture": "room_entities", "lua": "local ok,h=render.project_decal('textures/effects/decals/impacts/mp_mancubus_overheat',{-248,-1944,160},{0,0,1},{size=12}); r=ok and render.remove_decal(h)", "expect": "r", "frames": 3 },
       "doc": "Removes a projected world decal by handle."
     },
     {
       "name": "draw_ribbon", "form": "method", "on": "entity", "c": "l_draw_ribbon",
       "args": [
-        { "name": "points", "type": "vec3[]", "doc": "2 to 128 world-space points along the ribbon" },
-        { "name": "color", "type": "color", "optional": true, "doc": "default white; four channels each 0 to 1" }
+        { "name": "points", "type": "table", "doc": "2 to 128 world positions or knots {pos=vec3,width=number,color=color,u=number}." },
+        { "name": "color_or_opts", "type": "table", "optional": true, "doc": "RGBA color or ribbon options." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "name": "drawn" }
       ],
+      "opts": [
+        { "name": "width", "type": "number", "doc": "Full width in game units, default from declaration or edge pair." },
+        { "name": "start_width", "type": "number", "doc": "Width at the first knot." },
+        { "name": "end_width", "type": "number", "doc": "Width at the last knot." },
+        { "name": "color", "type": "color", "doc": "RGB or RGBA, default white." },
+        { "name": "decl", "type": "string", "doc": "Loaded or mod-created ribbon name, independent of emitter." },
+        { "name": "ribbon_decl", "type": "string", "doc": "Ribbon name when decl is absent." },
+        { "name": "material", "type": "string", "doc": "Loaded material to use for this draw." },
+        { "name": "uv_scale", "type": "number", "doc": "Longitudinal texture scale, default 1." },
+        { "name": "v_range", "type": "table", "doc": "Two transverse texture coordinates." },
+        { "name": "flipbook", "type": "table", "doc": "Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}." },
+        { "name": "view_offset", "type": "table", "doc": "Shift toward the viewer with {origin=vec3,distance=number}." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["render.system.post_draw_3d"],
-      "doc": "Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment."
+      "probe": { "fixture": "room_entities", "lua": "r=prop:draw_ribbon({{pos={-248,-1944,160},width=2,u=0},{pos={-248,-1944,260},width=6,u=1}},{decl='bfg_beam_arc'})", "expect": "r", "frames": 3 },
+      "doc": "Draws a ribbon this frame using the emitter or an explicit ribbon declaration."
     },
     {
       "name": "draw_ribbon_strip", "form": "method", "on": "entity", "c": "l_draw_ribbon_strip",
       "args": [
         { "name": "knots", "type": "table", "doc": "2 to 128 knots, each { left_vec3, right_vec3, u, [color] } with u the texture coordinate along the strip" },
         { "name": "v", "type": "table", "doc": "{ v_start, v_end }, the texture coordinate across the strip" },
-        { "name": "flipbook", "type": "table", "optional": true, "doc": "{ cell, blend }: a flipbook cell 0 to 255 and a blend 0 to 1; a knot may then give width as a named field" },
-        { "name": "view_offset", "type": "table", "optional": true, "doc": "{ origin = vec3, distance = number }: shifts the strip toward the viewer by distance game units" }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean", "name": "drawn" }
       ],
+      "opts": [
+        { "name": "width", "type": "number", "doc": "Full width in game units, default from declaration or edge pair." },
+        { "name": "start_width", "type": "number", "doc": "Width at the first knot." },
+        { "name": "end_width", "type": "number", "doc": "Width at the last knot." },
+        { "name": "color", "type": "color", "doc": "RGB or RGBA, default white." },
+        { "name": "decl", "type": "string", "doc": "Loaded or mod-created ribbon name, independent of emitter." },
+        { "name": "ribbon_decl", "type": "string", "doc": "Ribbon name when decl is absent." },
+        { "name": "material", "type": "string", "doc": "Loaded material to use for this draw." },
+        { "name": "uv_scale", "type": "number", "doc": "Longitudinal texture scale, default 1." },
+        { "name": "v_range", "type": "table", "doc": "Two transverse texture coordinates." },
+        { "name": "flipbook", "type": "table", "doc": "Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}." },
+        { "name": "view_offset", "type": "table", "doc": "Shift toward the viewer with {origin=vec3,distance=number}." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["render.system.post_draw_3d"],
-      "doc": "Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl."
+      "probe": { "fixture": "room_entities", "lua": "r=prop:draw_ribbon_strip({{{-248,-1944,160},{-240,-1944,160},0},{{-248,-1944,260},{-240,-1944,260},1}},{0,1},{decl='bfg_beam_arc'})", "expect": "r", "frames": 3 },
+      "doc": "Draws a strip from pairs of world-space edge points with explicit texture coordinates."
     },
     {
       "name": "start_fx", "form": "method", "on": "entity", "c": "l_start_fx",
@@ -150,6 +234,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.message.idClientGameMsg_StartEntityFX", "render.message.idClientGameMsg_StartTeamFXAtEntity", "render.snapmap.idSnapMapAction_Prop_EnableFX.hide_fx", "render.snapmap.idSnapMapAction_Prop_EnableFX.show_fx", "ai.idAI2.slot119_StartFXAtPoint", "anim.idAI2.ae_startFX_Networked", "entity.event.startFX", "entity.idEntity.slot054_SetInternalFXDecl", "entity.idEntity.slot057_StartFX", "entity.idEntity.slot060_StartFXAtJoint", "entity.idEntity.slot064_StartFXOnJoint"],
+      "probe": { "fixture": "room_entities", "lua": "r=not pcall(function() prop:start_fx(-1) end)", "expect": "r", "frames": 3 },
       "doc": "Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX."
     },
     {
@@ -162,20 +247,39 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["render.snapmap.idSnapMapAction_Prop_EnableFX.hide_fx", "render.snapmap.idSnapMapAction_Prop_EnableFX.show_fx", "anim.idAI2.ae_stopFX_Networked", "entity.event.stopFX", "entity.idEntity.slot055_StopInternalFX", "entity.idEntity.slot058_StopFX"],
+      "probe": { "fixture": "room_entities", "lua": "r=not pcall(function() prop:stop_fx(-1) end)", "expect": "r", "frames": 3 },
       "doc": "Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX."
     },
     {
       "name": "can_see_from", "form": "method", "on": "entity", "c": "l_can_see_from",
       "args": [
-        { "name": "other", "type": "entity", "doc": "the entity to look at; the sight line aims about 40 game units above its origin" },
-        { "name": "tag", "type": "string", "doc": "a model tag or joint of this entity to look from" }
+        { "name": "other", "type": "entity", "doc": "Entity to look at." },
+        { "name": "tag", "type": "string", "doc": "a model tag or joint of this entity to look from" },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "type": "boolean|nil", "name": "visible", "doc": "nil when either entity is gone or the tag is not found" }
       ],
+      "opts": [
+        { "name": "target_offset", "type": "number|vec3", "doc": "Vertical or world offset, default 40 up from origin or zero from a tag." },
+        { "name": "target_tag", "type": "string", "doc": "Target tag or joint in place of its origin." },
+        { "name": "mask", "type": "integer|string", "doc": "Trace contents mask or default, demon or all." }
+      ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["render.combat.visibility"],
+      "probe": { "fixture": "room_entities", "lua": "r=prop:can_see_from(door,'missing_probe_joint',{target_offset=0})==nil", "expect": "r", "frames": 3 },
       "doc": "Tells whether a clear line runs from a tag or joint of this entity to another entity."
+    },
+    {
+      "name": "is_spawned_effect", "form": "method", "on": "effect", "c": "l_effect_owned",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True on success." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["render.combat.effects"],
+      "probe": { "fixture": "room_entities", "lua": "local e=first('idEntityFx'); r=e==nil or not e:is_spawned_effect()", "expect": "r", "frames": 3 },
+      "doc": "Tests whether this mod spawned this effect at a position and still owns it."
     }
   ]
 }
