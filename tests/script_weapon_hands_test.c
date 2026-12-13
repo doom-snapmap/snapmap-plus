@@ -2499,6 +2499,185 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
     sh_script_api_set_net_input_mods(NULL, NULL, NULL, NULL);
 }
 
+static const void *g_select_guard_valid_decl_a;
+static const void *g_select_guard_valid_decl_b;
+static void *g_select_guard_valid_wep;
+static void *g_select_guard_found_item;
+
+static int test_select_guard_is_weapon_decl(const void *decl)
+{
+    if (!decl) return 0;
+    if ((*((const uint8_t *)decl + SH_DECL_STATE_OFF) & SH_DECL_STATE_BAD_MASK) != 0u) return 0;
+    return decl == g_select_guard_valid_decl_a || decl == g_select_guard_valid_decl_b;
+}
+
+static void *test_select_guard_cast_weapon(void *obj)
+{
+    return (obj && obj == g_select_guard_valid_wep) ? obj : NULL;
+}
+
+static int test_select_guard_is_weapon(void *obj)
+{
+    return (obj && obj == g_select_guard_valid_wep) ? 1 : 0;
+}
+
+static void *test_select_guard_find_item(void *inv, const void *decl)
+{
+    (void)inv;
+    (void)decl;
+    return g_select_guard_found_item;
+}
+
+static void test_pickup_and_select_by_decl_guard(void)
+{
+    uint8_t *pages = NULL;
+    DWORD old_prot = 0;
+    uint8_t fake_inv = 1;
+    uint8_t valid_decl_a[0x500];
+    uint8_t valid_decl_b[0x500];
+    uint8_t bad_decl[0x330];
+    uint8_t wep[0x1C08];
+    uint8_t comp[0x130];
+
+    memset(valid_decl_a, 0, sizeof valid_decl_a);
+    memset(valid_decl_b, 0, sizeof valid_decl_b);
+    memset(bad_decl, 0, sizeof bad_decl);
+    memset(wep, 0, sizeof wep);
+    memset(comp, 0, sizeof comp);
+
+    g_select_guard_valid_decl_a = valid_decl_a;
+    g_select_guard_valid_decl_b = valid_decl_b;
+    g_select_guard_valid_wep = wep;
+
+    /* 1. Decode relative CALL to idClass::Cast<idWeapon> at +0x16B. */
+    {
+        uint8_t stub[SH_WEAP_SELECT_DECL_CAST_OFF + 8];
+        const uint8_t *target = NULL;
+        int32_t rel = 0x5E8060;
+        memset(stub, 0x90, sizeof stub);
+        stub[SH_WEAP_SELECT_DECL_CAST_OFF] = 0xE8u;
+        memcpy(stub + SH_WEAP_SELECT_DECL_CAST_OFF + 1, &rel, sizeof rel);
+        CHECK(sh_weapon_decode_select_decl_cast(stub, &target) == 1);
+        CHECK(target == stub + SH_WEAP_SELECT_DECL_CAST_OFF + 5 + rel);
+        stub[SH_WEAP_SELECT_DECL_CAST_OFF] = 0x90u;
+        CHECK(sh_weapon_decode_select_decl_cast(stub, &target) == 0);
+        CHECK(sh_weapon_decode_select_decl_cast(NULL, &target) == 0);
+    }
+
+    /* 2. Pickup component validation: NULL component rejected, NULL primary allowed,
+     *    loaded idDeclWeapon allowed, MakeDefault 0x330-byte idDeclInventory rejected
+     *    without reading past 0x330 (verified with a hardware PAGE_NOACCESS guard page). */
+    CHECK(sh_weapon_pickup_component_valid(NULL, test_select_guard_is_weapon_decl) == 0);
+    *(const void **)(comp + SH_USEABLE_COMP_DECL_OFF) = NULL;
+    CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 1);
+    *(const void **)(comp + SH_USEABLE_COMP_DECL_OFF) = valid_decl_a;
+    CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 1);
+    /* State byte 0x34 (bit 2 = 0x04 MakeDefault in build 13954591) must be rejected even on valid_decl_a. */
+    valid_decl_a[SH_DECL_STATE_OFF] = 0x34u;
+    CHECK((valid_decl_a[SH_DECL_STATE_OFF] & SH_DECL_STATE_BAD_MASK) != 0u);
+    CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 0);
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 0);
+    valid_decl_a[SH_DECL_STATE_OFF] = 0x30u; /* upper nibble flags with low 3 bits clear = valid parsed decl */
+    CHECK((valid_decl_a[SH_DECL_STATE_OFF] & SH_DECL_STATE_BAD_MASK) == 0u);
+    CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 1);
+    valid_decl_a[SH_DECL_STATE_OFF] = 0u;
+    *(const void **)(comp + SH_USEABLE_COMP_DECL_OFF) = bad_decl;
+    CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 0);
+
+    pages = (uint8_t *)VirtualAlloc(NULL, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    CHECK(pages != NULL);
+    if (pages) {
+        uint8_t *guarded_decl = pages + 4096 - 0x330;
+        uint8_t *guarded_item = pages + 4096 - 0x1F8;
+        CHECK(VirtualProtect(pages + 4096, 4096, PAGE_NOACCESS, &old_prot) != 0);
+
+        /* MakeDefault 0x330-byte idDeclInventory abutting PAGE_NOACCESS. */
+        memset(guarded_decl, 0, 0x330);
+        *(const void **)(comp + SH_USEABLE_COMP_DECL_OFF) = guarded_decl;
+        CHECK(sh_weapon_pickup_component_valid(comp, test_select_guard_is_weapon_decl) == 0);
+
+        /* 3. Base 0x1F8-byte idInventoryItem abutting PAGE_NOACCESS:
+         *    must be rejected before reading +0x8D4 or +0x1898! */
+        memset(guarded_item, 0, 0x1F8);
+        *(const void **)(guarded_item + 0x30u) = valid_decl_a;
+        g_select_guard_found_item = guarded_item;
+        CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                               test_select_guard_is_weapon_decl,
+                                               test_select_guard_cast_weapon,
+                                               test_select_guard_is_weapon) == 0);
+        /* Even when cast_weapon is NULL, is_weapon rejects the 0x1F8-byte item without OOB reads. */
+        CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                               test_select_guard_is_weapon_decl,
+                                               NULL, test_select_guard_is_weapon) == 0);
+
+        VirtualFree(pages, 0, MEM_RELEASE);
+    }
+
+    /* 4. Unowned valid weapon decl passes through (returns 1) so native missing-item path runs. */
+    g_select_guard_found_item = NULL;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 1);
+
+    /* 5. Non-weapon or NULL decl rejected immediately. */
+    CHECK(sh_weapon_prepare_select_by_decl(NULL, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 0);
+    CHECK(sh_weapon_prepare_select_by_decl(bad_decl, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 0);
+
+    /* 6. Valid idWeapon with corrupted/out-of-range fireMode (+0x8D4 = -1 or 999999) clamps to 0. */
+    *(const void **)(wep + 0x30u) = valid_decl_a;
+    *(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) = 777777;
+    g_select_guard_found_item = wep;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 1);
+    CHECK(*(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) == 0);
+
+    *(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) = -1;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 1);
+    CHECK(*(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) == 0);
+
+    /* 7. fireMode == 1 with NULL secondaryFireDecl (+0x480) and NULL weaponData[1].weaponDecl
+     *    falls back cleanly to fireMode 0 instead of returning NULL from GetWeaponDeclForMode. */
+    *(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) = 1;
+    *(const void **)(valid_decl_a + 0x480u) = NULL;
+    *(const void **)(wep + 0x1898u + 400u) = NULL;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 1);
+    CHECK(*(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) == 0);
+
+    /* 8. fireMode == 1 with valid secondaryFireDecl (+0x480 = valid_decl_b) stays in fireMode 1. */
+    *(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) = 1;
+    *(const void **)(valid_decl_a + 0x480u) = valid_decl_b;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 1);
+    CHECK(*(int *)(wep + SH_WEAPON_FIRE_MODE_OFF) == 1);
+
+    /* 9. Corrupted base_decl (+0x30 = bad_decl) on an idWeapon is rejected. */
+    *(const void **)(wep + 0x30u) = bad_decl;
+    CHECK(sh_weapon_prepare_select_by_decl(valid_decl_a, &fake_inv, test_select_guard_find_item,
+                                           test_select_guard_is_weapon_decl,
+                                           test_select_guard_cast_weapon,
+                                           test_select_guard_is_weapon) == 0);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -2683,6 +2862,7 @@ int main(void)
     test_level_stats_growth_and_emp_stun(&src);
     test_coop_cmd_key_held_and_client_1p_apis(&src);
     test_coop_two_player_weapon_and_player_sdk_isolation(&src);
+    test_pickup_and_select_by_decl_guard();
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

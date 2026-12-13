@@ -209,9 +209,13 @@ typedef struct sh_modpub_ops {
     /* A lobby joiner's content state for the host (modlobby.h SH_MODLOBBY_CODE_*), sent in the ready command's byte
      * the engine ignores. NULL counts as none. */
     void (*lobby_report)(void *c, unsigned code);
-    /* Where the joiner's lobby stands for the held map `id`/`revision`: an sh_modpub_lobby_place. NULL counts as
+    /* Where the lobby stands for the map `id`/`revision`: an sh_modpub_lobby_place (host or peer). NULL counts as
      * SH_MODPUB_LOBBY_SAME. */
     int  (*lobby_state)(void *c, const char *id, const char *revision);
+    /* Where a joiner's remote-hosted lobby stands for `id`/`revision`: answers SH_MODPUB_LOBBY_GONE as soon as this
+     * machine is no longer connected to a remote host as peer (including BecomeHost after party disband). NULL falls
+     * back to lobby_state. */
+    int  (*joiner_lobby_state)(void *c, const char *id, const char *revision);
 } sh_modpub_ops;
 
 /* A joiner's lobby, as lobby_state answers it. */
@@ -230,6 +234,9 @@ enum sh_modpub_lobby_place {
 /* 1 when the published map `item` at `revision` was seen by a gate of this process with rows of content: a lobby on it
  * is a modded map's lobby, whose start the host holds for its members (modlobby.h). */
 int sh_modpub_lobby_map_modded(const char *item, const char *revision);
+
+/* The current lobby still selects the last completed modded map of this map session. Main thread. */
+int sh_modpub_lobby_replay(void);
 
 /* The host's own content for that map. Every published play is a co-op lobby the player hosts, so this decides a solo
  * play too; every player must play the same bytes:
@@ -250,6 +257,12 @@ int sh_modpub_standin_shared(int cause);
  * the lobby, so it must not load. The joiner then leaves the lobby at the next tick, keeps downloading, and is told to
  * join again when the content is here. 0 lets the load run. Main thread. */
 int sh_modpub_joiner_start_held(void);
+
+/* Track and unwind an untracked joiner CacheMapForLobby cold read whose native "LOADING..." spinner is active on
+ * `owner` (idMenuManager_Shell *). Main thread (sh_modpub_lobby_migrated is safe from any thread). */
+void sh_modpub_note_cold_read(void *owner, const char *id, const char *revision);
+void sh_modpub_cold_read_failed(void *owner);
+void sh_modpub_lobby_migrated(void);
 
 /* The decision a hook detour asks for before calling its original: 1 to pass through, 0 when the call was held
  * (CacheMapForLobby then returns 0, as its own cold branch does while a read is in flight). `id`/`revision` serve

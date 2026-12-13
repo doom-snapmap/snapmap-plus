@@ -73,21 +73,48 @@ void sh_modscene_place_play_begin(void) {}
 int sh_modstock_exists(const char *request) { (void)request; return 0; }
 static const char *stock_weapon_text;
 static const char stock_weapon_request[] = "generated/decls/weapon/fixture.decl";
+static int fe_stock_inspectors_on;
+static const char fe_stock_wpn_insp[] =
+    "{\n\tedit = {\n"
+    "\t\tdescriptionList = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol_desc\";\n\t\t}\n"
+    "\t\tvalidInventoryItems = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"weapon/player/coop/loadout/pistol_mp_base\";\n\t\t}\n"
+    "\t\tdisplayNames = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol\";\n\t\t}\n"
+    "\t}\n}\n";
+static const char fe_stock_wpn_spawn[] =
+    "{\n\tedit = {\n"
+    "\t\tvalidSpawnables = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tdisplayName = \"#str_pistol\";\n"
+    "\t\t\t\tentityStatic = \"coop/pickup/pistol_mp_base_one_use\";\n"
+    "\t\t\t\tentityPinata = \"coop/pickup/pistol_mp_base_drop\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char fe_stock_univ_ammo[] =
+    "{\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n\t\t}\n\t}\n}\n";
+static const char *fe_stock_text_for(const char *request)
+{
+    if (!request) return NULL;
+    if (stock_weapon_text && !strcmp(request, stock_weapon_request)) return stock_weapon_text;
+    if (fe_stock_inspectors_on && !_stricmp(request, SH_MR_WEAPON_INSPECTOR)) return fe_stock_wpn_insp;
+    if (fe_stock_inspectors_on && !_stricmp(request, SH_MR_WEAPON_SPAWNER_INSPECTOR)) return fe_stock_wpn_spawn;
+    if (fe_stock_inspectors_on && !_strnicmp(request, "generated/decls/propuniversalammo/", 34)) return fe_stock_univ_ammo;
+    return NULL;
+}
 int sh_modstock_identify(const char *request, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
 {
-    if (!stock_weapon_text || strcmp(request, stock_weapon_request)) return SH_MB_STOCK_ABSENT;
+    const char *txt = fe_stock_text_for(request);
+    if (!txt) return SH_MB_STOCK_ABSENT;
     memset(sha, '1', SH_MB_HASH_HEX);
     sha[SH_MB_HASH_HEX] = 0;
-    *size = strlen(stock_weapon_text);
+    *size = strlen(txt);
     return SH_MB_STOCK_OK;
 }
 int sh_modstock_read(const char *request, const char *sha, unsigned char **bytes, size_t *len)
 {
-    if (!stock_weapon_text || strcmp(request, stock_weapon_request) || !sha) return SH_MB_STOCK_ABSENT;
-    *len = strlen(stock_weapon_text);
+    const char *txt = fe_stock_text_for(request);
+    if (!txt || !sha) return SH_MB_STOCK_ABSENT;
+    *len = strlen(txt);
     *bytes = HeapAlloc(GetProcessHeap(), 0, *len + 1);
     if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
-    memcpy(*bytes, stock_weapon_text, *len + 1);
+    memcpy(*bytes, txt, *len + 1);
     return SH_MB_STOCK_OK;
 }
 
@@ -359,6 +386,8 @@ static void fe_reset(void)
     g_heap.pop = fe_heap_pop;
     g_last_error = NULL;
     g_bound = 1;
+    InterlockedExchange(&g_editor_pass_done, 0);
+    InterlockedExchange(&g_palette_wanted, 0);
     log_clear();
 }
 
@@ -931,6 +960,110 @@ static int fe_post_main(struct sh_iface *self, sh_main_call_fn fn, void *ctx, in
     return 1;
 }
 
+static int fe_mb_identify(void *ctx, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    (void)ctx;
+    return sh_modstock_identify(source, sha, size);
+}
+static int fe_mb_read(void *ctx, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    (void)ctx;
+    return sh_modstock_read(source, sha, bytes, len);
+}
+
+static int fe_gun_registered;
+static int fe_inspector_saw_unregistered_gun;
+static void fe_track_str_ctor(void *s, const char *text) { *(const char **)s = text; }
+static void fe_track_str_dtor(void *s) { *(const char **)s = NULL; }
+static void *fe_track_source(void *manager, const char *name)
+{
+    if (name && !strcmp(name, "mods/wawtest0/weapon/player/gun"))
+        return fe_gun_registered ? manager : NULL;
+    return manager;
+}
+static unsigned char fe_track_register(void *registry, const void *path, void *x)
+{
+    const char *s = path ? *(const char *const *)path : NULL;
+    (void)registry; (void)x;
+    if (s && strstr(s, "weapon/mods/wawtest0/weapon/player/gun.decl"))
+        fe_gun_registered = 1;
+    return 1;
+}
+static void fe_track_load_body(void *res)
+{
+    fe_res *r = (fe_res *)res;
+    if (r && r->name && !strcmp(r->name, "weapon_inspector") && !fe_gun_registered)
+        fe_inspector_saw_unregistered_gun = 1;
+    fe_load_body(res);
+}
+
+static void test_cold_boot_defers_weapon_inspector_until_editor_rows(void)
+{
+    char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
+    sh_mb_bundle bundle;
+    sh_mb_stock_ops stock_ops = {0};
+    fe_res *insp;
+    fe_reset();
+    fe_stock_inspectors_on = 1;
+    stock_ops.identify = fe_mb_identify;
+    stock_ops.read = fe_mb_read;
+    sh_mb_set_stock_ops(&stock_ops);
+    sh_modserve_scope_enable(1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    fe_gun_registered = 0;
+    fe_inspector_saw_unregistered_gun = 0;
+    g_source = fe_track_source;
+    g_ctor = fe_track_str_ctor;
+    g_dtor = fe_track_str_dtor;
+    g_register = (register_fn)fe_track_register;
+    g_vtable[7] = (void *)fe_track_register;
+    g_load_orig = (generic_load_fn)fe_track_load_body;
+    insp = fe_add("weapon_inspector", 4, 0);
+    CHECK(mt_temp_dir("coldbootwep", root, sizeof root));
+    CHECK(sh_modserve_index_build(root) == 0);
+
+    /* Simulate cold-store boot finishing before any editor entry or map load:
+     * weapon_inspector.decl must NOT re-parse while mods/wawtest0/weapon/player/gun is unregistered. */
+    snprintf(mod, sizeof mod, "%s\\wawpack", root);
+    mt_write(mod, "mod.json", "{\"name\":\"WaW\",\"snapmap-plus\":{\"format\":2,\"salt\":\"wawtest0\"}}");
+    mt_write(mod, "decls\\weapon\\weapon\\player\\gun.decl", "{ edit = { } }");
+    mt_write(mod, "decls\\propitem\\weapon\\coop\\gun.decl",
+             "{ edit = { inventoryDecl = \"decls/weapon/weapon/player/gun\"; } }");
+    mt_write(mod, "entities\\coop\\pickup\\gun_one_use.decl",
+             "{ edit = { useableComponentDecl = \"decls/propitem/weapon/coop/gun\"; } }");
+    mt_write(mod, "entities\\snapmaps\\pickups\\weapons\\gun.decl",
+             "{ class = \"idSnapMapGameEntity_Spawner\"; edit = { spawnerEntityPair = { entityStatic = \"entities/coop/pickup/gun_one_use\"; entityPinata = \"entities/coop/pickup/gun_one_use\"; } useableComponentDecl = \"decls/propitem/weapon/coop/gun\"; } }");
+    mt_write(mod, "decls\\snapeditorentitydef\\weapons\\gun.decl",
+             "{ edit = { entityDef = \"entities/snapmaps/pickups/weapons/gun\"; } }");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle) && sh_mb_write(&bundle, mod, &why));
+
+    fe_posted_call = NULL;
+    fe_posted = CreateEventW(NULL, FALSE, FALSE, NULL);
+    fe_dispatch = fe_post_main;
+    CHECK(sh_modserve_boot_finished(1) == 1);
+    CHECK(fe_posted_call == NULL && insp->loads == 0 && !fe_gun_registered);
+    CHECK(me_refresh_main(NULL) == 1 && insp->loads == 0 && !fe_gun_registered);
+
+    /* First editor entry: registers gun.decl BEFORE weapon_inspector re-parses. */
+    fe_heap_push(g_memlocal, 0);
+    sh_modserve_palette_before_build();
+    fe_heap_pop(g_memlocal);
+    CHECK(fe_gun_registered == 1);
+    CHECK(insp->loads == 1);
+    CHECK(fe_inspector_saw_unregistered_gun == 0);
+    sh_mb_set_stock_ops(NULL);
+    sh_modserve_scope_enable(0);
+    fe_stock_inspectors_on = 0;
+    g_ctor = NULL;
+    g_dtor = NULL;
+
+    fe_dispatch = NULL;
+    CloseHandle(fe_posted);
+    sh_mb_free(&bundle);
+    free(why);
+    mt_remove_tree(root);
+}
+
 static void test_boot_refreshes_an_existing_palette(void)
 {
     char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
@@ -1040,6 +1173,7 @@ int main(void)
     test_static_model_kind();
     test_prefab_adds_a_row_to_the_open_palette();
     test_play_entry_activates_an_unactivated_listing();
+    test_cold_boot_defers_weapon_inspector_until_editor_rows();
     test_boot_refreshes_an_existing_palette();
     if (g_failed) {
         fprintf(stderr, "modserve_engine_test: %d check(s) failed\n--- log ---\n%s", g_failed, g_log);

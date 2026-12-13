@@ -405,6 +405,46 @@ typedef struct pub_hold {
 
 static pub_hold g_hold;
 
+typedef struct pub_cold_wait {
+    int waiting;
+    void *owner;
+    char id[128], revision[128];
+} pub_cold_wait;
+
+static pub_cold_wait g_cold;
+static volatile LONG g_migrated_due;
+
+void sh_modpub_note_cold_read(void *owner, const char *id, const char *revision)
+{
+    g_cold.waiting = 1;
+    g_cold.owner = owner;
+    strcpy_s(g_cold.id, sizeof g_cold.id, pub_s(id));
+    strcpy_s(g_cold.revision, sizeof g_cold.revision, pub_s(revision));
+}
+
+static void pub_cold_clear(int hide_ui)
+{
+    void *owner = g_cold.owner;
+    int was_waiting = g_cold.waiting;
+    memset(&g_cold, 0, sizeof g_cold);
+    if (hide_ui && was_waiting && g_ops.progress)
+        g_ops.progress(g_ops.context, SH_MODPUB_CACHE_READY, owner, NULL);
+}
+
+void sh_modpub_cold_read_failed(void *owner)
+{
+    void *mgr = owner ? owner : g_cold.owner;
+    memset(&g_cold, 0, sizeof g_cold);
+    if (g_ops.progress) g_ops.progress(g_ops.context, SH_MODPUB_CACHE_READY, mgr, NULL);
+}
+
+static int pub_joiner_place(const char *id, const char *revision)
+{
+    if (g_ops.joiner_lobby_state) return g_ops.joiner_lobby_state(g_ops.context, pub_s(id), pub_s(revision));
+    if (g_ops.lobby_state) return g_ops.lobby_state(g_ops.context, pub_s(id), pub_s(revision));
+    return SH_MODPUB_LOBBY_SAME;
+}
+
 /* The word the messages a hold shows use for what is held. */
 static const char *pub_thing(int hook) { (void)hook; return "map"; }
 static int pub_is_joiner(int hook);
@@ -725,6 +765,7 @@ static int pub_hold_begin(int hook, void *owner, const void *metadata, void *ext
     h->units = 1;
     for (size_t i = 0; i < h->missing_count; i++) if (!h->rows.rows[h->missing[i]].pinned) h->units = 0;
     h->hook = hook; h->owner = owner; h->extra = extra;
+    h->in_lobby = pub_is_joiner(hook) && h->units;
     if (!(h->id = sh_text(pub_s(id))) || !(h->revision = sh_text(pub_s(revision)))) goto nomem;
     h->token = g_ops.hold_token ? g_ops.hold_token(g_ops.context, hook, owner, extra) : 0;
     if (record) {
@@ -856,6 +897,10 @@ static int pub_freeze_unclassified(pub_record *record, int hook, void *owner)
         if (pub_is_completion(hook)) return 2;
     }
 refuse:
+    if (pub_is_completion(hook) && owner) {
+        if (g_ops.hold_ui) g_ops.hold_ui(g_ops.context, hook, owner);
+        if (g_ops.drop_ui) g_ops.drop_ui(g_ops.context, hook, owner);
+    }
     pub_launch_refused(hook);
     pub_leave_lobby(NULL, hook, owner);
     pub_notice("This published map could not be read safely. Open it again from the map browser.");
@@ -880,32 +925,39 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
         if (!seen || seen->session != pub_session() || g_hold.state != HOLD_IDLE ||
             seen->sequence != InterlockedCompareExchange(&g_parse_sequence, 0, 0) || !pub_current_is(&seen->rows)) {
             if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
+                sh_modpub_note_cold_read(owner, id, revision);
                 pub_logf("MODS: lobby map '%s' revision '%s' is cached; %s, so it is read again and gated", pub_s(id),
                          pub_s(revision), seen ? "the mods last activated are another map's" : "this session never saw its manifest");
             } else {
+                pub_cold_clear(1);
                 pub_launch_refused(hook);
                 pub_leave_lobby(NULL, hook, owner);
                 pub_notice("This cached map could not be read to check its mods. Join the lobby again.");
             }
             return 0;
         }
-        if (pub_refuse_scripts(hook, owner, &seen->rows)) return 0;
+        if (pub_refuse_scripts(hook, owner, &seen->rows)) { pub_cold_clear(1); return 0; }
         if (!seen->rows.count || !pub_count_missing(&seen->rows)) {
+            pub_cold_clear(1);
             pub_joiner_ready(hook, id, revision, seen->rows.count > 0);
             return 1;
         }
         /* Warm-cache lobby join with missing/incomplete content (including shared stand-ins): delegate directly to
          * cold_read so CacheReady fetches once, reports once, and resumes without double-fetching or flapping codes. */
         if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
+            sh_modpub_note_cold_read(owner, id, revision);
             pub_logf("MODS: lobby map '%s' revision '%s' (cached) needs missing mod content; reading again for CacheReady",
                      pub_s(id), pub_s(revision));
         } else {
+            pub_cold_clear(1);
             pub_launch_refused(hook);
             pub_leave_lobby(NULL, hook, owner);
             pub_notice("This cached map could not be read to check its mods. Join the lobby again.");
         }
         return 0;
     }
+
+    if (hook == SH_MODPUB_CACHE_READY) pub_cold_clear(0);
 
     /* The record must be this call's parse: valid, the same map object and the same frame; anything else is a launch
      * this gate did not see parse. The return-address classification is not required, since another detour on the
@@ -944,6 +996,7 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
     if (record->repeat && g_hold.state != HOLD_IDLE) {
         if (g_hold.hook == hook && g_hold.owner == owner && item && *item && rev && *rev &&
             !strcmp(g_hold.id, item) && !strcmp(g_hold.revision, rev)) {
+            if (!g_hold.progress_shown && g_ops.hold_ui) g_ops.hold_ui(g_ops.context, hook, owner);
             pub_record_clear(record);
             passed = 0;
             goto out;
@@ -1787,7 +1840,23 @@ static void pub_hold_local(void)
  * the hold ended or changed. */
 static int pub_lobby_check(pub_hold *h)
 {
-    int where;
+    int where = pub_joiner_place(h->id, h->revision);
+    /* The start byte and the disband can arrive between two main-thread polls. Only the
+     * lobby that still owns this hold can ask the player to leave and keep downloading. */
+    if (where != SH_MODPUB_LOBBY_SAME) {
+        int hook = h->hook;
+        pub_progress_hide(h);
+        if (where == SH_MODPUB_LOBBY_GONE) {
+            if (g_ops.drop_ui) g_ops.drop_ui(g_ops.context, hook, h->owner);
+            pub_abandon("the party left the lobby");
+            pub_launch_refused(hook);
+            pub_notice("You are no longer in the lobby, so this map's mod content stopped downloading. It continues from "
+                       "where it stopped the next time you join.");
+        } else {
+            pub_abandon("the lobby selected another map");
+        }
+        return 1;
+    }
     if (h->start_held) {
         unsigned long long rem = h->missing_bytes;
         if (h->job) {
@@ -1805,21 +1874,7 @@ static int pub_lobby_check(pub_hold *h)
         free(said);
         return 1;
     }
-    where = g_ops.lobby_state ? g_ops.lobby_state(g_ops.context, pub_s(h->id), pub_s(h->revision)) : SH_MODPUB_LOBBY_SAME;
-    if (where == SH_MODPUB_LOBBY_SAME) return 0;
-    if (h->job) h->job->cancel = 1;
-    pub_progress_hide(h);
-    if (where == SH_MODPUB_LOBBY_GONE) {
-        pub_logf("MODS: the joiner is no longer in the lobby of '%s'; its download stops and resumes the next time",
-                 pub_s(h->id));
-        pub_hold_free();
-        pub_notice("You are no longer in the lobby, so this map's mod content stopped downloading. It continues from "
-                   "where it stopped the next time you join.");
-    } else {
-        pub_logf("MODS: the lobby moved from '%s' to another map; its download stops", pub_s(h->id));
-        pub_hold_free();
-    }
-    return 1;
+    return 0;
 }
 
 int sh_modpub_joiner_start_held(void)
@@ -1837,6 +1892,13 @@ int sh_modpub_lobby_map_modded(const char *item, const char *revision)
     if (!item || !item[0] || !revision) return 0;
     seen = pub_seen_find(item, revision);
     return seen && seen->rows.count > 0;
+}
+
+int sh_modpub_lobby_replay(void)
+{
+    return g_seen.id && g_seen.rows.count && g_seen.session == pub_session() &&
+           g_seen.sequence == InterlockedCompareExchange(&g_parse_sequence, 0, 0) &&
+           g_ops.lobby_state && g_ops.lobby_state(g_ops.context, g_seen.id, g_seen.revision) == SH_MODPUB_LOBBY_SAME;
 }
 
 int sh_modpub_standin_shared(int cause)
@@ -1934,6 +1996,44 @@ static void pub_open_owed_poll(void)
     pub_log("MODS: a map read outside the editor (the hub after a play) says nothing and asks nothing");
 }
 
+static void pub_cold_poll(void)
+{
+    int where;
+    if (!g_cold.waiting) return;
+    where = pub_joiner_place(g_cold.id, g_cold.revision);
+    if (where == SH_MODPUB_LOBBY_SAME) return;
+    pub_logf("MODS: lobby map '%s' read wait cleared: %s", g_cold.id[0] ? g_cold.id : "?",
+             where == SH_MODPUB_LOBBY_GONE ? "no longer a peer in the lobby" : "the lobby selected another map");
+    pub_cold_clear(1);
+    if (where == SH_MODPUB_LOBBY_GONE) pub_launch_refused(SH_MODPUB_CACHE_LOBBY);
+}
+
+static void pub_apply_lobby_migrated(void)
+{
+    pub_hold *h = &g_hold;
+    /* Native SetupMapInfo cancels screen+0x1E8 on BecomeHost and returns without hide_progress when the map's
+     * history record is already cached (e.g. second load). Clear any pre-migration joiner wait spinner first. */
+    if (g_cold.waiting) {
+        pub_cold_clear(1);
+        pub_launch_refused(SH_MODPUB_CACHE_LOBBY);
+    } else if ((h->state == HOLD_IDLE || pub_is_joiner(h->hook)) && g_ops.progress) {
+        g_ops.progress(g_ops.context, SH_MODPUB_CACHE_READY, NULL, NULL);
+    }
+    if (h->state != HOLD_IDLE && !h->left_lobby && pub_is_joiner(h->hook))
+        (void)pub_lobby_check(h);
+}
+
+void sh_modpub_lobby_migrated(void)
+{
+    if (!g_ops_set) return;
+    if (pub_on_main()) {
+        InterlockedExchange(&g_migrated_due, 0);
+        pub_apply_lobby_migrated();
+        return;
+    }
+    InterlockedExchange(&g_migrated_due, 1);
+}
+
 void sh_modpublished_poll(void)
 {
     pub_hold *h = &g_hold;
@@ -1964,17 +2064,19 @@ void sh_modpublished_poll(void)
         free(refusal);
     }
     if (g_open_owed && pub_on_main()) pub_open_owed_poll();
-    if (h->state == HOLD_IDLE && !g_notice && !g_notice_ticket && !g_orphans) return;
+    if (h->state == HOLD_IDLE && !g_cold.waiting && !InterlockedCompareExchange(&g_migrated_due, 0, 0) &&
+        !g_notice && !g_notice_ticket && !g_orphans) return;
     if (!pub_on_main()) return;
+    if (InterlockedExchange(&g_migrated_due, 0)) pub_apply_lobby_migrated();
+    pub_cold_poll();
     pub_orphans_retire();
 
     switch (h->state) {
     case HOLD_BEGUN:
+        if (!h->left_lobby && pub_is_joiner(h->hook) && pub_lobby_check(h)) break;
         if (!h->units) { pub_hold_local(); break; }
         /* A joiner downloads in the lobby: it does not answer the host's map check until the content is here, so
          * the host's start waits for it (modlobby.h); CODE_PROGRESS is sent once the fetch starts. */
-        if (pub_is_joiner(h->hook) && !h->left_lobby) h->in_lobby = 1;
-        if (h->in_lobby && pub_lobby_check(h)) break;
         if (pub_left_screen(h)) break;
         if (!h->job) pub_start_fetch();
         break;
@@ -2019,6 +2121,8 @@ void sh_modpub_test_reset(void)
     }
     pub_record_clear(&g_record);
     pub_seen_clear(&g_seen);
+    memset(&g_cold, 0, sizeof g_cold);
+    InterlockedExchange(&g_migrated_due, 0);
     pub_notice_clear(); g_notice_ticket = 0; g_notice_waited = 0;
     free(g_pass_notice); g_pass_notice = NULL;
     InterlockedExchange(&g_resuming, 0);
@@ -2038,6 +2142,7 @@ const char *sh_modpub_test_notice(void) { return g_notice ? g_notice : ""; }
 #include "backend_log.h"
 #include "engine_globals.h"
 #include "engine_dialog.h"
+#include "../fault_shield/load_screen_stop.h"
 #include "../fault_shield/recovery.h"   /* shield_note_refused_load: a map the editor cannot open is sound */
 #include "modserve.h"
 #include "modlibrary.h"
@@ -2070,6 +2175,7 @@ typedef void *(*eng_idstr_ctor_fn)(void *, const char *);
 typedef void (*eng_object_fn)(void *);
 typedef void (*eng_show_fn)(void *, void *);
 typedef void (*eng_clear_fn)(void *, void *);
+typedef void (*eng_fail_fn)(void *, void *, int);
 typedef unsigned long long (*eng_lobby_launch_fn)(void *, unsigned char);
 typedef void (*eng_offline_launch_fn)(void *, const void *, void *);
 
@@ -2322,27 +2428,51 @@ static int eng_owner_current(void *c, int hook, void *owner, const void *extra, 
 
 /* The session lobby's launch parameters, as PublishedMapCacheReady reads
  * them: session -> lobby (+0x348) -> parameters (+0x2B8). */
-static int eng_host_matches(void *c, const char *id, const char *revision)
+#define ENG_LOBBY_TYPE 0x1E80   /* 0 party, 1 game, 2 dedicated */
+static int eng_lobby_place(const char *id, const char *revision, int peer_only)
 {
     const uint8_t *parameters = NULL;
     char *item, *rev;
     int same;
-    (void)c;
-    if (!id || !id[0] || !revision) return 0;
     __try {
         void *session = g_eng.session_slot ? *g_eng.session_slot : NULL, *lobby;
-        if (!session) return 0;
+        int state, type, is_host, is_peer;
+        if (!session) return SH_MODPUB_LOBBY_GONE;
+        state = ((int (*)(void *))eng_vslot(session, 0x58))(session);
         lobby = ((void *(*)(void *))(*(void ***)session)[g_eng.slot_lobby])(session);
-        if (!lobby) return 0;
+        if (!lobby) return SH_MODPUB_LOBBY_GONE;
+        type = *(const int *)((const uint8_t *)lobby + ENG_LOBBY_TYPE);
+        is_host = ((unsigned char (*)(void *))eng_vslot(lobby, 0x08))(lobby) != 0;
+        is_peer = ((unsigned char (*)(void *))eng_vslot(lobby, 0x10))(lobby) != 0;
+        if (!sh_modlobby_active_place(state, type, is_host, is_peer, peer_only))
+            return SH_MODPUB_LOBBY_GONE;
         parameters = ((const uint8_t *(*)(void *))(*(void ***)lobby)[g_eng.slot_parameters])(lobby);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
-    if (!parameters) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return SH_MODPUB_LOBBY_GONE; }
+    if (!parameters || !id || !id[0] || !revision) return SH_MODPUB_LOBBY_OTHER_MAP;
     item = eng_string(parameters + ENG_LOBBY_ITEM);
     rev = eng_string(parameters + ENG_LOBBY_REVISION);
     same = item && rev && !strcmp(item, id) && !strcmp(rev, revision);
     free(item);
     free(rev);
-    return same;
+    return same ? SH_MODPUB_LOBBY_SAME : SH_MODPUB_LOBBY_OTHER_MAP;
+}
+
+static int eng_lobby_state(void *c, const char *id, const char *revision)
+{
+    (void)c;
+    return eng_lobby_place(id, revision, 0);
+}
+
+static int eng_joiner_lobby_state(void *c, const char *id, const char *revision)
+{
+    (void)c;
+    return eng_lobby_place(id, revision, 1);
+}
+
+static int eng_host_matches(void *c, const char *id, const char *revision)
+{
+    (void)c;
+    return eng_lobby_place(id, revision, 1) == SH_MODPUB_LOBBY_SAME;
 }
 
 /* OnSnapPlay's own first steps: clear the read's wait dialog (GDM 0x63) through the shell's ClearDialog slot with the
@@ -2420,6 +2550,7 @@ static void eng_progress(void *c, int hook, void *owner, const char *text)
     void *manager = owner ? eng_manager_of(hook, owner) : eng_shell_manager();
     sh_process_heap_scope scope;
     (void)c;
+    if (pub_is_joiner(hook) && manager != eng_shell_manager()) return;
     if (!manager || !g_eng.show_wait || !g_eng.hide_progress || !sh_process_heap_enter(&g_eng.heap, &scope)) return;
     __try {
         if (text) {
@@ -2434,8 +2565,23 @@ static void eng_progress(void *c, int hook, void *owner, const char *text)
     (void)sh_process_heap_leave(&scope);
 }
 
+/* Native OnCacheMapForLobbyError (VK 0x140FA1E80 / GL 0x140FA13B0) never calls hide_progress(manager) on any error
+ * code (404 or non-404), leaving the lobby's "LOADING..." spinner stuck and swallowing all HandleAction input. */
+static void eng_cold_read_fail(void *manager, void *request, int error_code)
+{
+    if (InterlockedCompareExchange(&g_eng.ready, 0, 0)) {
+        __try { sh_modpub_cold_read_failed(manager); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (manager && g_eng.hide_progress) {
+        __try { g_eng.hide_progress(manager); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (g_eng.fail_fn) ((eng_fail_fn)g_eng.fail_fn)(manager, request, error_code);
+}
+
 /* The joiner's cold branch of CacheMapForLobby, replayed: the wait text, the
- * two bound callbacks (CacheReady and the read-error handler), and the read. */
+ * two bound callbacks (CacheReady and our progress-clearing error wrapper), and the read. */
 static int eng_cold_read(void *manager, const char *id, const char *revision)
 {
     uint8_t wait[ENG_STRING_SIZE];
@@ -2446,7 +2592,7 @@ static int eng_cold_read(void *manager, const char *id, const char *revision)
     ok = g_eng.op_new(0x18);
     if (ok) { ok[0] = g_eng.vft_ok; ok[1] = manager; ok[2] = g_eng.ready_fn; }
     fail = g_eng.op_new(0x18);
-    if (fail) { fail[0] = g_eng.vft_fail; fail[1] = manager; fail[2] = g_eng.fail_fn; }
+    if (fail) { fail[0] = g_eng.vft_fail; fail[1] = manager; fail[2] = (void *)eng_cold_read_fail; }
     g_eng.read(NULL, id, revision, ok, fail);
     return 1;
 }
@@ -2638,24 +2784,6 @@ static int eng_content_refresh(void *c)
 
 static void eng_lobby_report(void *c, unsigned code) { (void)c; sh_modlobby_send(code); }
 
-#define ENG_LOBBY_TYPE 0x1E80   /* idLobby: its type, 0 party, 1 game, 2 dedicated (the host's map check reads it) */
-
-/* Where the joiner's lobby stands: the session's active lobby (+0x348) must be a game lobby whose launch parameters
- * still name the held map (eng_host_matches reads the same). */
-static int eng_lobby_state(void *c, const char *id, const char *revision)
-{
-    int type = -1;
-    (void)c;
-    __try {
-        void *session = g_eng.session_slot ? *g_eng.session_slot : NULL, *lobby;
-        lobby = session ? ((void *(*)(void *))(*(void ***)session)[g_eng.slot_lobby])(session) : NULL;
-        if (lobby) type = *(const int *)((const uint8_t *)lobby + ENG_LOBBY_TYPE);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { type = -1; }
-    /* 1 the game lobby, 2 a dedicated one; the party lobby (0) or none: this machine left the match's lobby. */
-    if (type != 1 && type != 2) return SH_MODPUB_LOBBY_GONE;
-    return eng_host_matches(c, id, revision) ? SH_MODPUB_LOBBY_SAME : SH_MODPUB_LOBBY_OTHER_MAP;
-}
-
 void sh_modpublished_lobby_line(const char *text)
 {
     if (!InterlockedCompareExchange(&g_eng.ready, 0, 0)) return;
@@ -2674,8 +2802,16 @@ static const sh_modpub_ops ENG_OPS = {
     .refused_load = eng_refused_load, .leave_lobby = eng_leave_lobby,
     .cold_read = eng_cold_read_op, .scope_play = eng_scope_play_op, .content_complete = eng_content_complete, .content_causes = eng_content_causes,
     .content_notice = eng_content_notice, .content_pending = eng_content_pending, .content_drop = eng_content_drop,
-    .content_refresh = eng_content_refresh, .lobby_report = eng_lobby_report, .lobby_state = eng_lobby_state
+    .content_refresh = eng_content_refresh, .lobby_report = eng_lobby_report, .lobby_state = eng_lobby_state,
+    .joiner_lobby_state = eng_joiner_lobby_state
 };
+
+static void eng_map_cancel(int aborting)
+{
+    if (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || !eng_on_main(NULL)) return;
+    __try { pub_cold_clear(aborting != 0); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 
 /* ------------------------------------------------------------ detours */
 
@@ -2724,12 +2860,26 @@ static int eng_cache_warm(const void *id, const void *revision)
 static unsigned char eng_lobby_detour(void *manager, const void *id, const void *revision)
 {
     char *item = NULL, *rev = NULL;
-    int pass;
+    int warm, pass;
     eng_cache_lobby_fn original = (eng_cache_lobby_fn)g_eng.original[ENG_LOBBY];
-    if (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || InterlockedCompareExchange(&g_resuming, 0, 0) ||
-        eng_cache_warm(id, revision) != 1 || !(item = eng_string(id)) || !(rev = eng_string(revision))) {
-        free(item);
+    if (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || InterlockedCompareExchange(&g_resuming, 0, 0))
         return original(manager, id, revision);
+    warm = eng_cache_warm(id, revision);
+    if ((warm != 0 && warm != 1) || !(item = eng_string(id)) || !(rev = eng_string(revision)) ||
+        !item[0] || !rev[0]) {
+        free(item);
+        free(rev);
+        return original(manager, id, revision);
+    }
+    if (warm == 0) {
+        int started = eng_on_main(NULL) && eng_cold_read_op(NULL, manager, item, rev);
+        if (started) {
+            __try { sh_modpub_note_cold_read(manager, item, rev); }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+        free(item);
+        free(rev);
+        return started ? 0 : original(manager, id, revision);
     }
     pass = eng_decide(SH_MODPUB_CACHE_LOBBY, manager, NULL, NULL, NULL, item, rev);
     free(item);
@@ -2907,6 +3057,7 @@ int sh_modpublished_install(const sig_result *results, size_t count, const uint8
                                                       detours[ENG_OFFLINE_LAUNCH], 17);
     for (size_t i = 0; i < ENG_HOOKS; i++) if (!g_eng.original[i]) goto failed;
     for (size_t i = 0; i < ENG_HOOKS; i++) if (hook_commit(g_eng.original[i]) != B2_PATCH_OK) goto failed;
+    (void)sh_load_screen_stop_add_map_end(eng_map_cancel);
     InterlockedExchange(&g_eng.ready, 1);
     backend_log("MODS: published-map gates installed (published play, browser play, SnapMap feed play, lobby join, "
                 "cached lobby join, My Maps play) with the lobby and offline launch boundary; maps whose mods are "

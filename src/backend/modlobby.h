@@ -124,6 +124,15 @@ enum sh_modlobby_migration_action {
 };
 int  sh_modlobby_migration_action(int game_lobby, int modded, int in_match);
 
+/* 1 when `session_state` (idSession::GetState, >= 4 for GAME_LOBBY..INGAME), `lobby_type` (1 game, 2 dedicated) and
+ * the lobby's host/peer flags describe a live game lobby (`peer_only`: only while connected to a remote host as peer,
+ * so a disbanded party whose game lobby migrated to this machine via BecomeHost answers 0 for joiner holds/waits). */
+int  sh_modlobby_active_place(int session_state, int lobby_type, int is_host, int is_peer, int peer_only);
+
+/* 1 when a BecomeHost transition in the SnapMap lobby (modded or vanilla, outside an active match) must clear any
+ * pre-migration joiner wait spinner before SetupMapInfo cancels screen+0x1E8 and early-exits on cached map history. */
+int  sh_modlobby_migration_clears_wait(int game_lobby, int is_host, int in_match);
+
 /* The product's lobby control frames (scope 0 of reliable 0x32, script_api_net.h): body [kind][protocol][flags]. */
 #define SH_MODLOBBY_FRAME_HELLO 0x01   /* host -> peer: the host's protocol; flags bit 0: after a migration */
 size_t sh_modlobby_hello_frame(uint8_t *out, size_t cap, int migrated);

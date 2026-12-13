@@ -2423,12 +2423,20 @@ static int me_palette_pending(void)
 }
 
 static void me_keep_rows(const char *phase);
+static int me_editor_rows(const char *phase, int first, int *todo);
 
 /* A local map follows its author folders when a rebuild publishes their new hashes. */
 static void me_refresh_listing(const char *phase)
 {
     if (InterlockedExchange(&g_refresh_listing, 0) && sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) > 0)
         (void)sh_modserve_scope_apply(phase);
+}
+
+static int me_refresh_ready_for_apply(void)
+{
+    return InterlockedCompareExchange(&g_editor_pass_done, 0, 0) ||
+           sh_timeline_tile_palette() != NULL ||
+           sh_modserve_scope_map_open();
 }
 
 static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
@@ -2445,13 +2453,14 @@ static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
     sh_modserve_plan_free(&plan);
     if (!me_palette_pending()) return;
     if (!sh_timeline_tile_palette()) {
+        if (InterlockedCompareExchange(&g_editor_pass_done, 0, 0) && sh_modserve_active())
+            (void)me_editor_rows(phase, 0, NULL);
         me_rlog("refresh: the first editor entry will build the palette with the available rows");
         return;
     }
-    /* The rows' references before anything else creates them: the editor
-     * redraws a placed entity of a changed row from its new references, and
-     * an object the editor creates for it would be map-scoped. */
-    me_keep_rows(phase);
+    /* Rebuild the palette (or register its rows first inside sh_modserve_palette_before_build) before any changed
+     * picker shadow such as weapon_inspector.decl is re-parsed; re-parsing weapon_inspector before new weapon decls
+     * are registered creates permanent MakeDefault idDeclInventory stubs that shadow idDeclWeapon for the session. */
     if (modserve_palette_rebuild_requested()) {
         r->palette = 1;
         me_rlog("refresh: editor rows changed; palette rebuilt at the %s (see the palette line above)", phase);
@@ -2467,15 +2476,22 @@ static int me_refresh_main(void *context)
 {
     sh_modserve_refresh r;
     sh_modserve_diff d;
+    int rows;
     (void)context;
     if (me_on_main() != 1 || me_in_play() == 1 || sh_timeline_tile_rebuild_busy()) return 0;
+    if (!me_refresh_ready_for_apply()) return 1;
     me_refresh_listing("return to the editor");
     if (me_rig_conflict(NULL, 0, 1)) return 1;
     (void)sh_companions_ensure("return to the editor");
     sh_modserve_last_diff(&d);
+    rows = d.added_rows + d.changed_rows + d.gone_rows;
     memset(&r, 0, sizeof r);
-    if (d.pending) me_refresh_apply("return to the editor", 0, &r);
     me_refresh_editor("return to the editor", &r);
+    sh_modserve_last_diff(&d);
+    if (r.palette >= 0 && d.pending) {
+        me_refresh_apply("return to the editor", 0, &r);
+        if (rows && sh_timeline_tile_palette()) me_keep_rows("return to the editor");
+    }
     sh_modserve_last_diff(&d);
     me_rlog("refresh: deferred changes applied at the return to the editor: %d re-parsed, %d reloaded, %d registered, "
             "palette %s, %d failed, %d still pending", r.reparsed, r.reloaded, r.registered,
@@ -2570,10 +2586,15 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
     if (!g_bound) why = "decl registration is unavailable on this build";
     else if (main != 1) why = "not on the main thread";
     else if (play == 1) why = "Play is running";
+    else if (!me_refresh_ready_for_apply()) why = "waiting for the first editor entry or map load";
     if (!why) {
-        if (d.pending) me_refresh_apply("rescan", 0, &r);
         me_refresh_editor("rescan", &r);
         sh_modserve_last_diff(&d);
+        if (r.palette >= 0 && d.pending) {
+            me_refresh_apply("rescan", 0, &r);
+            if (rows && sh_timeline_tile_palette()) me_keep_rows("rescan");
+            sh_modserve_last_diff(&d);
+        }
     }
     r.pending = d.pending + (why ? sh_modserve_refresh_new_pending() : 0) + (why && me_palette_pending() ? 1 : 0);
     r.needs_map_reload = d.changed_map + d.changed_anims + (r.palette < 0 ? rows : 0);
@@ -2587,7 +2608,7 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
         me_refresh_note(&r, "the Toybox updates when you let go of the object you are holding");
     }
     if (why && r.pending) {
-        if (g_bound) me_refresh_watch();
+        if (g_bound && me_refresh_ready_for_apply()) me_refresh_watch();
         me_rlog("refresh: deferred: %d change(s) wait for the return to the editor or the next map load (%s)", r.pending,
                 why);
         if (!g_bound) me_refresh_note(&r, "Snapmap+ cannot load mod changes on this copy of DOOM");

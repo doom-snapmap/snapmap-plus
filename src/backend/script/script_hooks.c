@@ -822,7 +822,7 @@ void sh_script_hooks_after_spawn(void *entity, const char *const *names, int cou
         hooks_log("Mod scripts: there was not enough memory to record a scripted entity.");
 }
 
-void sh_script_hooks_map_cancel(int during_load)
+void sh_script_hooks_map_cancel(int aborting)
 {
     g_script_warning = NULL;
     if (!g_open) return;
@@ -831,7 +831,7 @@ void sh_script_hooks_map_cancel(int during_load)
         g_close_pending_handlers = 0;
         return;
     }
-    map_close(!during_load && g_started);
+    map_close(!aborting && g_started);
 }
 
 int sh_script_hooks_on_game_thread(void) { return on_main() == 1; }

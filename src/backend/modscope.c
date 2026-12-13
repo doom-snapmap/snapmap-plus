@@ -20,6 +20,7 @@
 #include "config.h"
 #include "modsound.h"
 #include "modlobby.h"
+#include "modpublished.h"
 #include "strids.h"
 #include "script/script_runtime.h"
 #endif
@@ -232,6 +233,7 @@ static void ms_defaults(sh_modscope_engine *e)
     e->undo_pending = sh_editor_delete_native_pending;
     e->launch_preload = sh_modserve_launch_preload;
     e->lobby_state = sh_modlobby_scope_state;
+    e->lobby_replay = sh_modpub_lobby_replay;
     e->label = sh_strids_label;
 #endif
 }
@@ -275,6 +277,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
         if (engine->script_mods) g_engine.script_mods = engine->script_mods;
         if (engine->restart_banks) g_engine.restart_banks = engine->restart_banks;
         if (engine->lobby_state) g_engine.lobby_state = engine->lobby_state;
+        if (engine->lobby_replay) g_engine.lobby_replay = engine->lobby_replay;
         if (engine->label) g_engine.label = engine->label;
     }
     g_engine_bound = 1;
@@ -411,10 +414,10 @@ void sh_modscope_poll_now(void) { g_poll_next = 0; }
 /* A hub launch's listing and what the product has seen of its Play, so an idle poll between the gate and the level
  * load is not taken for the end of the Play. NONE -> LAUNCHED (the gate passed; its rows are declared) -> LOADING
  * (busy seen) -> PLAYING (the Play-begin gate ran: sh_modserve_play_begin asks ms_scope_source at AT_PLAY) -> RUNNING
- * (busy seen after the Play began) -> ENDED (the first idle poll after RUNNING: the tick clears the listing and the
+ * (busy seen after the Play began) -> ENDED (idle outside the lobby that can replay the map: the tick clears the listing and the
  * rows, back to NONE). A LAUNCHED or LOADING launch that was observed inside a game lobby (g_launch_lobby) and later
  * settles idle outside any game lobby or match (kicked or left before Play began) also transitions to ENDED and clears
- * back to NONE. Cancel and direct editor return withdraw the launched listing at idle. A refused launch
+ * back to NONE. An aborted load and direct editor return withdraw the launched listing at idle. A refused launch
  * (sh_modscope_launch_refused) clears or restores at once. */
 enum { MS_LAUNCH_NONE, MS_LAUNCH_LAUNCHED, MS_LAUNCH_LOADING, MS_LAUNCH_PLAYING, MS_LAUNCH_RUNNING, MS_LAUNCH_ENDED };
 enum { MS_IDLE_NONE = 0, MS_IDLE_PLAY_ENDED = 1, MS_IDLE_LOBBY_EXIT = 2 };
@@ -422,15 +425,14 @@ static volatile LONG g_launch;
 static volatile LONG g_launch_lobby;
 static unsigned g_launch_session;
 
-void sh_modscope_map_cancel(int during_load)
+void sh_modscope_map_cancel(int aborting)
 {
-    /* Never reparse or change the listing while the engine unwinds. Editor
-     * Play has no hub launch and must keep its own map's listing. */
-    (void)during_load;
-    if (InterlockedCompareExchange(&g_launch, 0, 0) != MS_LAUNCH_NONE) {
-        InterlockedExchange(&g_launch, MS_LAUNCH_ENDED);
-        sh_modscope_poll_now();
-    }
+    LONG launch = InterlockedCompareExchange(&g_launch, 0, 0);
+    if (launch == MS_LAUNCH_NONE) return;
+    /* A normal match end can return to its own lobby. Let the next idle poll
+     * read the settled destination. Never reparse while CancelMapChange runs. */
+    if (aborting || launch != MS_LAUNCH_RUNNING) InterlockedExchange(&g_launch, MS_LAUNCH_ENDED);
+    sh_modscope_poll_now();
 }
 
 #if defined(SH_MODSCOPE_TESTING) || defined(SH_MODUI_TESTING)
@@ -497,7 +499,13 @@ static void ms_launch_play_begin(void)
 static int ms_launch_idle(void)
 {
     LONG at;
-    if (InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, MS_LAUNCH_RUNNING) == MS_LAUNCH_RUNNING) {
+    if (InterlockedCompareExchange(&g_launch, 0, 0) == MS_LAUNCH_RUNNING) {
+        const sh_modscope_engine *e = sh_modscope_engine_get();
+        int ls = ms_lobby_state();
+        if (ls == SH_MODSCOPE_LOBBY_TRANSITION ||
+            (ls == SH_MODSCOPE_LOBBY_ACTIVE && e->lobby_replay && e->lobby_replay())) return MS_IDLE_NONE;
+        if (InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, MS_LAUNCH_RUNNING) != MS_LAUNCH_RUNNING)
+            return MS_IDLE_NONE;
         InterlockedExchange(&g_launch_lobby, 0);
         return MS_IDLE_PLAY_ENDED;
     }

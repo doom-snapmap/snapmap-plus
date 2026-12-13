@@ -374,6 +374,39 @@ static void user_key_masking(void)
     sh_modlobby_test_reset();
 }
 
+static void disband_and_lobby_place(void)
+{
+    printf("-- disbanded party / BecomeHost: active_place distinguishes host replay from joiner peer holds\n");
+    /* Session states 0..3 (IDLE, PRESS_START, CONNECTING, PARTY_LOBBY) are never a game lobby. */
+    for (int s = 0; s < 4; s++) {
+        CHECK(!sh_modlobby_active_place(s, 1, 1, 0, 0));
+        CHECK(!sh_modlobby_active_place(s, 1, 0, 1, 1));
+    }
+    /* partyLobby (type 0) is never a game lobby even at state 4. */
+    CHECK(!sh_modlobby_active_place(4, 0, 1, 0, 0));
+    CHECK(!sh_modlobby_active_place(4, 0, 0, 1, 1));
+    /* Shut-down gameLobby (neither host nor peer) is inactive. */
+    CHECK(!sh_modlobby_active_place(4, 1, 0, 0, 0));
+    CHECK(!sh_modlobby_active_place(4, 1, 0, 0, 1));
+    /* Connected joiner (is_host=0, is_peer=1) in GAME_LOBBY (4): active for both general and peer_only checks. */
+    CHECK(sh_modlobby_active_place(4, 1, 0, 1, 0));
+    CHECK(sh_modlobby_active_place(4, 1, 0, 1, 1));
+    /* Party disbanded (GDM 0x88) + PrePickNewHost -> BecomeHost promotes client (is_host=1, is_peer=0):
+     * general lobby check stays active (host replay), while peer_only immediately reports 0 so joiner holds unwind. */
+    CHECK(sh_modlobby_active_place(4, 1, 1, 0, 0));
+    CHECK(!sh_modlobby_active_place(4, 1, 1, 0, 1));
+    /* Dedicated lobby (type 2) obeys the same peer/host distinction. */
+    CHECK(sh_modlobby_active_place(4, 2, 0, 1, 1));
+    CHECK(!sh_modlobby_active_place(4, 2, 1, 0, 1));
+
+    /* BecomeHost in the SnapMap lobby clears any pre-migration joiner wait spinner for both modded and vanilla maps,
+     * before SetupMapInfo cancels screen+0x1E8 and early-exits via ApplyCachedMapInfo. */
+    CHECK(sh_modlobby_migration_clears_wait(1, 1, 0));
+    CHECK(!sh_modlobby_migration_clears_wait(0, 1, 0));   /* partyLobby */
+    CHECK(!sh_modlobby_migration_clears_wait(1, 0, 0));   /* not host */
+    CHECK(!sh_modlobby_migration_clears_wait(1, 1, 1));   /* in match (leaves instead) */
+}
+
 int main(void)
 {
     codes();
@@ -388,6 +421,7 @@ int main(void)
     skew();
     in_match_and_jip();
     user_key_masking();
+    disband_and_lobby_place();
     printf("modlobby_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

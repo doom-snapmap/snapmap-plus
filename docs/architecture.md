@@ -4968,13 +4968,14 @@ per launch (not again from `launched` or `loading`), it runs the pre-load pass
 registers them, then any step of the declared builds the parse's map pass did
 not settle (`sh_modserve_plan_unvisited`). The palette pass the level load runs
 then registers nothing new; in a cold process it used to register every mod's
-rows there (161 rows, 645 steps with the campaign packs installed). The listing holds until that
-Play has run and ended, by a state machine in `modui.c` driven by the signals
+rows there (161 rows, 645 steps with the campaign packs installed). The listing holds through Play
+and a return to the lobby that can replay it. The state machine in `modscope.c` uses the signals
 the product has: `launched` (the gate's `sh_modui_scope_launch`), `loading`
 (the tick's busy callback reported a load or Play), `playing` (the Play-begin
 gate, `sh_modserve_play_begin` from the SnapBuild detour, asked the scope
-source), `running` (busy again after that) and `ended` (the first idle tick
-after `running`). Only `ended` clears the listing and the current rows and
+source), `running` (busy again after that) and `ended` (idle after the match and outside its
+replay lobby). A lobby transition keeps the listing until the session settles. An active lobby
+can replay the last completed modded item and revision in the same map session. Only `ended` clears the listing and the current rows and
 returns to EDITOR mode (`scope: the launched map's Play is over`); an idle
 tick in any earlier state does nothing, since the gate runs at the launch's
 map parse and the level load starts frames later (ADD-V4a H2: a tick in that
@@ -5423,8 +5424,9 @@ two outstanding requests for different revisions.
 The native palette doubles as the map validator. Active pins may supply its
 rows, but Add Object requires an installed authoring build. Both paths check
 the current provider because the engine retains declarations after a map
-closes. A cancelled hub launch drops its listing on the next idle tick, even
-before lobby entry. A newer editor load owns its own listing.
+closes. An aborted hub launch drops its listing on the next idle tick, even
+before lobby entry. After normal cancellation of a running match, the idle
+tick checks whether the lobby still owns its revision. A newer editor load owns its own listing.
 
 The launch boundary. Every published play ends in `PublishedMapLobbyLaunch`
 (manager, flag; 0xFA0770 / 0xF9FCA0, steal 18) or `PublishedMapOfflineLaunch`

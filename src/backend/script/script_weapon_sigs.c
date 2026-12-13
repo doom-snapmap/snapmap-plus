@@ -145,5 +145,8 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "LevelStatsFindOrAddWeapon",
       "48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 48 85 D2",
       0xCA70F0u, 0xCA67E0u },
+    { "PlayerSelectWeaponByDeclExplicit",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 45 0F B6 F1",
+      0xE446A0u, 0xE43B80u },
     { NULL, NULL, 0, 0 }
 };

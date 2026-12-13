@@ -80,6 +80,8 @@ typedef struct sh_weapon_ammo_info {
 typedef void *(*sh_weapon_find_item_fn)(void *inventory, const void *decl);
 typedef void *(*sh_weapon_inv_get_item_fn)(void *inventory, int index);
 typedef int (*sh_weapon_is_weapon_fn)(void *item);
+typedef int (*sh_weapon_is_weapon_decl_fn)(const void *decl);
+typedef void *(*sh_weapon_cast_fn)(void *obj);
 typedef int (*sh_weapon_clip_size_fn)(void *weapon, int mode);
 
 /* Bound a newly granted weapon's independent clip items to their native effective
@@ -130,6 +132,10 @@ int sh_weapon_pickup_alternate(const void *component, void *equipped, void *inve
                                sh_weapon_authored_pair_fn same_mod, sh_weapon_pickup_entry *out);
 unsigned char sh_weapon_pickup_gate(void *component, void *actor, const sh_weapon_pickup_entry *entry,
                                     sh_weapon_pickup_gate_fn original);
+int sh_weapon_pickup_component_valid(const void *component, sh_weapon_is_weapon_decl_fn is_weapon_decl);
+int sh_weapon_prepare_select_by_decl(const void *decl, void *inventory, sh_weapon_find_item_fn find_item,
+                                     sh_weapon_is_weapon_decl_fn is_weapon_decl,
+                                     sh_weapon_cast_fn cast_weapon, sh_weapon_is_weapon_fn is_weapon);
 
 /* At the hands' automatic switch decision, count the active authored magazine
  * and its independent reserve before choosing the native reload action. */
@@ -310,6 +316,7 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP,
     SH_WEAP_SIG_AMMO_GET_MAX_COUNT,
     SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD,
+    SH_WEAP_SIG_SELECT_WEAPON_BY_DECL,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -368,6 +375,22 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_LEVEL_STATS_RESIZE_OFF   0x98u
 #define SH_WEAP_LEVEL_STATS_ENTRY_STRIDE 0x50u
 #define SH_WEAP_LEVEL_STATS_MAX_CAP      1024
+#define SH_WEAP_SELECT_DECL_STOLEN       15
+#define SH_WEAP_SELECT_DECL_CAST_OFF     0x16Bu
+#define SH_DECL_STATE_OFF                0x002Cu
+#define SH_DECL_STATE_BAD_MASK           0x07u   /* bit 0 failed, bit 1 unloaded, bit 2 MakeDefault */
+
+static __inline int sh_weapon_decode_select_decl_cast(const uint8_t *fn, const uint8_t **out_cast)
+{
+    uint32_t raw;
+    if (!fn || !out_cast || fn[SH_WEAP_SELECT_DECL_CAST_OFF] != 0xE8u) return 0;
+    raw = (uint32_t)fn[SH_WEAP_SELECT_DECL_CAST_OFF + 1] |
+          ((uint32_t)fn[SH_WEAP_SELECT_DECL_CAST_OFF + 2] << 8) |
+          ((uint32_t)fn[SH_WEAP_SELECT_DECL_CAST_OFF + 3] << 16) |
+          ((uint32_t)fn[SH_WEAP_SELECT_DECL_CAST_OFF + 4] << 24);
+    *out_cast = fn + SH_WEAP_SELECT_DECL_CAST_OFF + 5 + (int32_t)raw;
+    return 1;
+}
 
 typedef void (*sh_weapon_stats_resize_fn)(void *list);
 /* Promote a full idLevelStats weapon list (+0x10) from static inline storage to

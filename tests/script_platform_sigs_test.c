@@ -190,6 +190,16 @@ static void check_image(const char *path)
         tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD] + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + d_call);
         CHECK(tgt_rva == (vk ? 0xCA7890u : 0xCA6F80u));
     }
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON_BY_DECL], SH_WEAP_SELECT_DECL_STOLEN, "PlayerSelectWeaponByDeclExplicit");
+    if (r_weap[SH_WEAP_SIG_SELECT_WEAPON_BY_DECL]) {
+        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_SELECT_WEAPON_BY_DECL];
+        const uint8_t *cast_fn = NULL;
+        CHECK(sh_weapon_decode_select_decl_cast(entry, &cast_fn) == 1 && cast_fn != NULL);
+        if (cast_fn) {
+            uint32_t cast_rva = (uint32_t)(cast_fn - base);
+            CHECK(cast_rva == (vk ? 0x142C870u : 0x142C7D0u));
+        }
+    }
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");

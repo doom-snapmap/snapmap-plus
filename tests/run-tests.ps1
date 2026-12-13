@@ -117,6 +117,7 @@ $tests = @(
     @{ name = "editor_toast_test"; src = 'editor_toast_test.c ..\src\backend\editor_toast.c'; arg = "" }
     @{ name = "crash_report_test"; src = 'crash_report_test.c ..\src\fault_shield\shield_module.c ..\src\fault_shield\crash_record_format.c ..\src\backend\config_json.c'; arg = "" }
     @{ name = "recovery_dialog_test"; src = 'recovery_dialog_test.c recovery_parser_fixture.cpp'; defs = '/Gy'; cxx = $true; arg = "" }
+    @{ name = "map_cancel_test"; src = 'map_cancel_test.c ..\src\backend\hook.c ..\src\backend\patch.c ..\src\backend\engine_globals.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\backend_log.c ..\src\backend\perf.c ..\src\common\log_rotate.c'; arg = "" }
     @{ name = "shield_format_test"; src = 'shield_format_test.c ..\src\fault_shield\fault_record.c ..\src\common\log_rotate.c'; arg = "" }
     @{ name = "redirect_policy_test"; src = 'redirect_policy_test.c'; arg = "" }
     @{ name = "hook_test";          src = 'hook_test.c ..\src\backend\hook.c ..\src\backend\patch.c'; defs = '/DSH_PATCH_TESTING';                       arg = "" }

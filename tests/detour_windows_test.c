@@ -76,6 +76,7 @@ static const site SITES[] = {
     { "script/script_weapon_hooks.c", "PlayerHudUpdateHudInfo", SITE_WEAPON, 0, SH_WEAP_HUD_UPDATE_STOLEN, REPLAYS, 0 },
     { "script/script_weapon_hooks.c", "WeaponSelectQuickFlip", SITE_WEAPON, 0, SH_WEAP_QUICK_FLIP_STOLEN, REPLAYS, 0 },
     { "script/script_weapon_hooks.c", "AmmoItemGetMaxCount", SITE_WEAPON, 0, SH_WEAP_AMMO_MAX_STOLEN, RELOCATES_AT, SH_WEAP_AMMO_MAX_CALL_OFF },
+    { "script/script_weapon_hooks.c", "PlayerSelectWeaponByDeclExplicit", SITE_WEAPON, 0, SH_WEAP_SELECT_DECL_STOLEN, REPLAYS, 0 },
     { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },

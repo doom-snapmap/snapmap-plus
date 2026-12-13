@@ -539,7 +539,7 @@ static void wait_progress_sent(void)
 }
 
 /* What the joiner told its host (modlobby.h codes), and where its lobby stands. */
-static struct { unsigned codes[64]; int count; int place; } g_lobby;
+static struct { unsigned codes[64]; int count; int place; int has_joiner_place; int joiner_place; } g_lobby;
 static void f_lobby_report(void *c, unsigned code)
 {
     (void)c;
@@ -547,6 +547,11 @@ static void f_lobby_report(void *c, unsigned code)
     g_lobby.count++;
 }
 static int f_lobby_state(void *c, const char *id, const char *revision) { (void)c; (void)id; (void)revision; return g_lobby.place; }
+static int f_joiner_lobby_state(void *c, const char *id, const char *revision)
+{
+    (void)c; (void)id; (void)revision;
+    return g_lobby.has_joiner_place ? g_lobby.joiner_place : g_lobby.place;
+}
 static unsigned last_code(void) { return g_lobby.count ? g_lobby.codes[(g_lobby.count < 64 ? g_lobby.count : 64) - 1] : 0; }
 static int sent_code(unsigned code)
 {
@@ -559,9 +564,11 @@ static void use_lobby(void)
     use_content();
     g_ops_content.lobby_report = f_lobby_report;
     g_ops_content.lobby_state = f_lobby_state;
+    g_ops_content.joiner_lobby_state = f_joiner_lobby_state;
     sh_modpub_test_set_ops(&g_ops_content);
     memset(&g_lobby, 0, sizeof g_lobby);
     g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
     g_content.armed = 1;
     g_content.served = 1;       /* a composed row serves; incomplete until its fetch (content_complete) */
 }
@@ -1121,7 +1128,7 @@ static void second_load_abandons(void)
     parse(SH_MODPUB_PARSE_PUBLISHED_OFFLINE, PINNED_MAP, (void *)0x7200);   /* Play pressed again */
     CHECK(sh_modpublished_holding() && sh_modpub_test_state() == 2);
     CHECK(sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, (void *)0x7200, NULL, NULL, NULL) == 0);
-    CHECK(sh_modpublished_holding() && F.asks == 0 && F.hold_ui == 1);
+    CHECK(sh_modpublished_holding() && F.asks == 0 && F.hold_ui >= 1);
     SetEvent(F.fetch_gate);
     tick_until_idle();
     CHECK(F.fetch_cancelled == 0 && F.fetch_calls == 1 && F.resumes == 1);
@@ -1750,13 +1757,25 @@ static void coop_lobby_joiner_follows_its_lobby(void)
     wait_fetching();
     CHECK(sh_modpublished_holding() && F.fetch_calls == 1);
     g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    CHECK(sh_modpub_joiner_start_held());
     tick(1);
     CHECK(!sh_modpublished_holding() && g_leaves == 0 && F.resumes == 0);
+    CHECK(F.drop_ui == 1 && F.launch_refused == 1 && g_scope_plays == 0);
     for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
     CHECK(F.fetch_cancelled == 1);               /* the worker stopped; its partial files stay for the next time */
     CHECK(said_notice("You are no longer in the lobby, so this map's mod content stopped downloading.", 77));
     CHECK(!F.progress_up);
     CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* A disband between CacheReady and the first frame also wins over a queued start. */
+    reset();
+    use_lobby();
+    join_pinned();
+    CHECK(sh_modpub_joiner_start_held());
+    g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    tick(2);
+    CHECK(!sh_modpublished_holding() && !F.fetch_calls && !F.resumes && !g_leaves);
+    CHECK(F.metadata_frees == 1 && F.drop_ui == 1 && F.launch_refused == 1);
 
     printf("-- co-op: the host chose another map: the old download stops without a word\n");
     reset();
@@ -1766,6 +1785,7 @@ static void coop_lobby_joiner_follows_its_lobby(void)
     tick(1);
     wait_fetching();
     g_lobby.place = SH_MODPUB_LOBBY_OTHER_MAP;
+    CHECK(sh_modpub_joiner_start_held());
     tick(1);
     CHECK(!sh_modpublished_holding() && g_leaves == 0 && !sh_modpub_test_notice()[0] && !F.progress_up);
     for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
@@ -1805,6 +1825,12 @@ static void coop_lobby_map_is_modded(void)
     CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 1);
     CHECK(sh_modpub_lobby_map_modded(METADATA, "rev1"));
     CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev2"));
+    CHECK(sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_OTHER_MAP;
+    CHECK(!sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_GONE;
+    CHECK(!sh_modpub_lobby_replay());
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
 
     printf("-- co-op: a host whose copy stands in waits only while some player could get it (R-LB1 F5, SPEC 5.19)\n");
     {
@@ -2555,6 +2581,84 @@ static void stock_paths_unpublished_skip_and_honest_finish(void)
     CHECK(!strcmp(F.last_ask, "Eternal Demons was removed from the mod store. The map was not loaded."));
 }
 
+static void disbanded_party_and_cold_read_spinner_cleanup(void)
+{
+    static const char BAD_MANIFEST_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"NOT_A_VALID_SALT!\",\"name\":\"Bad\",\"size\":1}]}}";
+
+    printf("-- P1.4b: disbanded party / BecomeHost / OnCacheMapForLobbyError never strand lobby LOADING spinner\n");
+
+    /* 1. CacheMapForLobby cold-read error (404 or non-404) hides the "LOADING..." spinner. */
+    reset();
+    use_lobby();
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0);
+    CHECK(g_cold_reads == 1 && !sh_modpublished_holding());
+    F.progress_up = 1;   /* eng_cold_read called show_wait(manager, "#str_snap_server_request_wait") */
+    sh_modpub_cold_read_failed(MANAGER);
+    CHECK(!F.progress_up && F.progress_hides == 1);
+
+    /* 2. Party disbands + BecomeHost promotes joiner while untracked cold read is in flight (HOLD_IDLE):
+     * joiner_lobby_state answers GONE while general lobby_state stays SAME; next poll clears spinner + scope. */
+    reset();
+    use_lobby();
+    g_lobby.has_joiner_place = 1;
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0);
+    F.progress_up = 1;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_GONE;   /* host dropped; BecomeHost promoted client */
+    tick(1);
+    CHECK(!F.progress_up && F.progress_hides == 1 && F.launch_refused == 1);
+
+    /* 3. sh_modpub_lobby_migrated() clears native DeferredReadMap spinner on BecomeHost before SetupMapInfo's
+     * cached-history ApplyCachedMapInfo early exit, and unwinds an active joiner download hold without kicking self. */
+    reset();
+    use_lobby();
+    F.progress_up = 1;   /* native DeferredReadMap showed "LOADING..." before BecomeHost */
+    sh_modpub_lobby_migrated();
+    CHECK(!F.progress_up && F.progress_hides == 1);
+
+    reset();
+    use_lobby();
+    g_lobby.has_joiner_place = 1;
+    g_lobby.place = SH_MODPUB_LOBBY_SAME;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    join_pinned();
+    tick(1);
+    wait_fetching();
+    F.progress_up = 1;
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_GONE;
+    sh_modpub_lobby_migrated();
+    CHECK(!sh_modpublished_holding() && !F.progress_up && F.drop_ui == 1 && F.launch_refused == 1 && g_leaves == 0);
+    for (int i = 0; i < 400 && !F.fetch_cancelled; i++) Sleep(5);
+    CHECK(F.fetch_cancelled == 1);
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* 4. Unclassified completion parse refused by pub_freeze_unclassified runs hold_ui + drop_ui so wait UI clears. */
+    reset();
+    use_units();
+    sh_modmanifest_prepare_load(ONE_MOD, strlen(ONE_MOD));
+    sh_modpublished_parse_seen(SH_MODPUB_PARSE_OTHER, BAD_MANIFEST_MAP, MAP, 1);
+    CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    CHECK(F.hold_ui == 1 && F.drop_ui == 1 && F.launch_refused == 1);
+
+    /* 5. Repeat CACHE_READY while hold is active before progress_shown clears the re-shown wait spinner via hold_ui. */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    F.prog_set = 1; F.prog_done = 0; F.prog_total = 0;   /* keep progress_shown == 0 inside grace window */
+    join_pinned();
+    CHECK(F.hold_ui == 1);
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, (void *)0x7300);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, (void *)0x7300, NULL, NULL, NULL) == 0);
+    CHECK(F.hold_ui == 2 && sh_modpublished_holding());
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+}
+
 int main(void)
 {
     classification();
@@ -2597,6 +2701,7 @@ int main(void)
     regression_lobby_rejoin_busy_and_shared_standin();
     progress_monotonic_and_remaining_bytes();
     stock_paths_unpublished_skip_and_honest_finish();
+    disbanded_party_and_cold_read_spinner_cleanup();
     reset();
     sh_modpub_test_set_ops(NULL);
     printf("modpublished_test: %d checks, %d failed\n", g_checks, g_failed);

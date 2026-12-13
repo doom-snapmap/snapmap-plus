@@ -26,13 +26,11 @@ static const uint32_t         *g_main_tid    = NULL;   /* the engine's main-thre
 static volatile LONG           g_armed = 0;
 static volatile LONG           g_stops = 0;
 
-/* 1 on the engine main thread with the loading-screen thread drawing, else 0. */
+/* Called on the main thread. Is the loading-screen thread drawing? */
 static int thread_still_drawing(void)
 {
     __try {
         const uint8_t *thread;
-        uint32_t main_tid = *(const volatile uint32_t *)g_main_tid;
-        if (main_tid == 0 || main_tid != GetCurrentThreadId()) return 0;
         thread = *(const uint8_t *const volatile *)g_load_screen;
         if (thread == NULL) return 0;
         return *(const volatile uint8_t *)(thread + LOAD_SCREEN_RUNNING_BYTE) != 0;
@@ -41,14 +39,20 @@ static int thread_still_drawing(void)
     }
 }
 
-#define MAP_END_MAX 4
+#define MAP_END_MAX 8
 static sh_map_end_fn g_map_end[MAP_END_MAX];   /* subscribers, in add order */
 
 static void sh_cancel_map_change_detour(void *common, uint8_t arg)
 {
-    int drawing = thread_still_drawing(), i;
+    int drawing, aborting, i;
+    if (!g_main_tid || *(const volatile uint32_t *)g_main_tid != GetCurrentThreadId()) {
+        g_orig_cancel(common, arg);
+        return;
+    }
+    drawing = thread_still_drawing();
+    aborting = drawing || recovery_redirected_this_frame() == 1;
     for (i = 0; i < MAP_END_MAX; i++)
-        if (g_map_end[i]) g_map_end[i](drawing);
+        if (g_map_end[i]) g_map_end[i](aborting);
     if (drawing) {
         LONG n = InterlockedIncrement(&g_stops);
         if (n <= 8) {
@@ -60,8 +64,7 @@ static void sh_cancel_map_change_detour(void *common, uint8_t arg)
         g_level_load_completed((void *)g_load_screen);
     }
     g_orig_cancel(common, arg);
-    if (g_main_tid && *(const volatile uint32_t *)g_main_tid == GetCurrentThreadId())
-        recovery_map_cancelled();
+    recovery_map_cancelled();
 }
 
 static uintptr_t clean_address(const sig_result *results, size_t count, const char *name)

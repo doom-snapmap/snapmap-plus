@@ -450,7 +450,9 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   downloads, the host sees "Waiting for this map's mod content: Sam 40%." and the host's Start waits
   until every player has it ("The match starts when every player has this map's mod content."). A
   player whose content cannot all be had leaves the lobby with one sentence and can join again
-  later. Joining still works with mod scripts turned off. If the host's map includes downloaded
+  later. When the party disbands during a download, the wait closes and any completed files stay
+  cached. A lobby that replays the same published revision keeps its map content between matches.
+  Joining still works with mod scripts turned off. If the host's map includes downloaded
   scripts, a message on the HUD and in the console tells you they are off on your computer.
   Content downloaded for Play does not add objects to the editor's Toybox.
 - A row that names no content is a mod that follows its author's own folder (a map of your own, a
