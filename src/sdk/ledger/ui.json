@@ -57,517 +57,91 @@
    "kind": "method",
    "owner": "idPlayerHud",
    "name": "SetHudState",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "set_hud_state",
-    "form": "method",
-    "on": "player",
-    "c": "l_set_hud_state",
-    "args": [
-     {
-      "name": "state",
-      "type": "enum:idPlayerHud::hudState_t",
-      "doc": "A HUD state, such as \"HUDSTATE_NONE\" or \"HUDSTATE_ALL\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the state was applied"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Switches the player's stock HUD to one of the game's HUD states until map end or the next change.",
-    "needs": [
-     "PlayerHudSetHudState"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "local p = first('player'); r = p:set_hud_state('HUDSTATE_NONE'); s = p:hud_state()",
-     "expect": "r == true and s == 'HUDSTATE_NONE'",
-     "frames": 2
-    },
-    "covers": [
-     "ui.idPlayerHud.SetHudState"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idPlayerHud.hudState",
    "kind": "field",
    "owner": "idPlayerHud",
    "name": "hudState",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hud_state",
-    "form": "method",
-    "on": "player",
-    "c": "l_hud_state",
-    "args": [],
-    "returns": [
-     {
-      "type": "string",
-      "doc": "the HUD state's member name, such as \"HUDSTATE_ALL\""
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Returns the player's current stock HUD state.",
-    "binds": {
-     "field": "idPlayerHud.hudState"
-    },
-    "probe": "via ui:set_hud_state",
-    "covers": [
-     "ui.idPlayerHud.hudState"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idPlayerHud.AddHudNotification",
    "kind": "method",
    "owner": "idPlayerHud",
    "name": "AddHudNotification",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hud_notify",
-    "form": "method",
-    "on": "player",
-    "c": "l_hud_notify",
-    "args": [
-     {
-      "name": "kind",
-      "type": "enum:hudNotificationType_t",
-      "doc": "A notification, such as \"HUDNOTIFY_SECRET\" or \"HUDNOTIFY_OBJECTIVE\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the notification was queued; false while the player's Show HUD option (g_setting_hud_show) is off"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Queues one of the game's stock HUD notifications on the player's screen.",
-    "needs": [
-     "PlayerHudAddNotification"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "local p = first('player'); r = p:hud_notify('HUDNOTIFY_SECRET')",
-     "expect": "r == true",
-     "frames": 2
-    },
-    "covers": [
-     "ui.idPlayerHud.AddHudNotification"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idPlayerHud.script_elements",
    "kind": "method",
    "owner": "idPlayerHud",
    "name": "CreateHUDElement",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hud_element",
-    "form": "method",
-    "on": "player",
-    "c": "l_hud_element",
-    "args": [
-     {
-      "name": "name",
-      "type": "string",
-      "doc": "A name within this mod."
-     }
-    ],
-    "returns": [
-     {
-      "type": "hud_element|nil",
-      "doc": "the element, or nil when the name is in use"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Creates a retained element on the player's screen that stays until it is removed or the map ends.",
-    "binds": {
-     "event": "createHUDElement"
-    },
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "local p = first('player'); h = p:hud_element('probe'); r = h:set_text('hi'); g = h:remove()",
-     "expect": "h ~= nil and r == true and g == true",
-     "frames": 2
-    },
-    "covers": [
-     "ui.idPlayerHud.script_elements"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.movie",
    "kind": "method",
    "owner": "idSWF",
    "name": "idSWF",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.movie",
-    "form": "field",
-    "c": "l_ui_movie",
-    "args": [
-     {
-      "name": "name",
-      "type": "string",
-      "doc": "The movie's name within this mod, such as \"hud/radar\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "movie|nil",
-      "doc": "the movie, inactive, or nil when the mod has no movie of that name"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Loads one of this mod's own SWF movies and returns it, inactive.",
-    "needs": [
-     "SwfCtor",
-     "SwfDtor",
-     "ResourceLookup",
-     "ResourceMaterialize"
-    ],
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); r = m ~= nil",
-     "expect": "r == true",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idSWF.movie"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.Activate",
    "kind": "method",
    "owner": "idSWF",
    "name": "Activate",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "show",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_show",
-    "args": [],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the movie is active"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Activates the movie so it runs its timeline and can be drawn.",
-    "needs": [
-     "SwfActivate"
-    ],
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); r = m:show(); a = m:is_shown()",
-     "expect": "r == true and a == true",
-     "frames": 1
-    },
-    "covers": [
-     "ui.idSWF.Activate"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.Deactivate",
    "kind": "method",
    "owner": "idSWF",
    "name": "Deactivate",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hide",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_hide",
-    "args": [],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the movie is inactive"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Deactivates the movie so it stops running and drawing.",
-    "needs": [
-     "SwfDeactivate"
-    ],
-    "probe": "via ui:show",
-    "covers": [
-     "ui.idSWF.Deactivate"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.Render",
    "kind": "method",
    "owner": "idSWF",
    "name": "Render",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hud.movie",
-    "form": "field",
-    "c": "l_hud_movie",
-    "args": [
-     {
-      "name": "movie",
-      "type": "movie",
-      "doc": "A movie of this mod."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the movie was drawn"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Draws an active movie of this mod over the view for this frame.",
-    "needs": [
-     "SwfRender"
-    ],
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); m:show(); on.hud_paint('p', function(hud) r = hud.movie(m) end)",
-     "expect": "r == true",
-     "frames": 3
-    },
-    "covers": [
-     "ui.idSWF.Render"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWFScriptObject.Get",
    "kind": "method",
    "owner": "idSWFScriptObject",
    "name": "Get",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "get",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_get",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path from _root, such as \"menu.score\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "number|string|boolean|nil",
-      "doc": "the value, or nil when the path names nothing"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Reads a variable of the movie by path.",
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); m:set('probe_n', 7); v = m:get('probe_n')",
-     "expect": "v == 7",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idSWFScriptObject.Get"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWFScriptObject.Set",
    "kind": "method",
    "owner": "idSWFScriptObject",
    "name": "Set",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "set",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_set",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path from _root."
-     },
-     {
-      "name": "value",
-      "type": "number|string|boolean",
-      "doc": "The new value."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the value was set"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Sets a variable of the movie by path.",
-    "probe": "via ui:get",
-    "covers": [
-     "ui.idSWFScriptObject.Set"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWFScriptFunction.Call",
    "kind": "method",
    "owner": "idSWFScriptFunction",
    "name": "Call",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "call",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_call",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path to the function, such as \"menu.open\"."
-     },
-     {
-      "name": "...",
-      "type": "number|string|boolean",
-      "doc": "Its arguments."
-     }
-    ],
-    "returns": [
-     {
-      "type": "number|string|boolean|nil",
-      "doc": "the function's result"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Calls a function of the movie by path and returns its result.",
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); v = m:call('probe_add', 2, 3)",
-     "expect": "v == 5",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idSWFScriptFunction.Call"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.SetGlobal",
    "kind": "method",
    "owner": "idSWF",
    "name": "SetGlobal",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "on",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_on",
-    "args": [
-     {
-      "name": "name",
-      "type": "string",
-      "doc": "The global function name the movie's ActionScript calls."
-     },
-     {
-      "name": "fn",
-      "type": "function",
-      "doc": "Called with the ActionScript arguments; its return goes back to the movie."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the function was registered"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Registers a Lua function the movie's ActionScript can call as a global.",
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); m:on('probe_cb', function(a) got = a end); m:call('probe_fire', 4)",
-     "expect": "got == 4",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idSWF.SetGlobal"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.HandleEvent",
    "kind": "method",
    "owner": "idSWF",
    "name": "HandleEvent",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "focus",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_focus",
-    "args": [
-     {
-      "name": "on",
-      "type": "boolean",
-      "doc": "true to give the movie the input, false to give it back."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the focus changed"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Sends the player's keys and mouse to the movie, and not to the game, until released.",
-    "needs": [
-     "SwfHandleEvent"
-    ],
-    "probe": {
-     "fixture": "play_solo_movie",
-     "lua": "m = ui.movie('probe/box'); m:show(); r = m:focus(true); r2 = m:focus(false)",
-     "expect": "r == true and r2 == true",
-     "frames": 1
-    },
-    "covers": [
-     "ui.idSWF.HandleEvent"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idPlayer.GetGui",
@@ -582,283 +156,42 @@
    "kind": "system",
    "owner": "idCommonLocal",
    "name": "Frame",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "before_input_event",
-    "form": "hook",
-    "c": null,
-    "args": [],
-    "returns": [],
-    "realm": "client",
-    "teardown": "hooks",
-    "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them.",
-    "bus": "engine",
-    "compose": "filter",
-    "handler": {
-     "args": [
-      {
-       "name": "event",
-       "type": "table",
-       "doc": "{ kind = \"key\"|\"char\"|\"mouse\"|\"joystick\", key = keyNum_t member name, down = boolean, char = string, dx = number, dy = number, device = number }"
-      }
-     ],
-     "returns": [
-      {
-       "type": "boolean|nil",
-       "doc": "false keeps the event from the game"
-      }
-     ]
-    },
-    "site": {
-     "site": "input_event",
-     "kind": "callsite",
-     "caller": "idCommonLocal::Frame (VK 0x14159D930 / GL 0x14159E9A0)",
-     "call": {
-      "vk": "0x14159fb69",
-      "gl": "0x1415a0bd9"
-     },
-     "callee": {
-      "name": "idCursor::ProcessEvent",
-      "vk": "0x1417f3510",
-      "gl": "0x1417f4110"
-     },
-     "args": [
-      {
-       "name": "event",
-       "type": "table"
-      }
-     ],
-     "evidence": ".local/shared-ghidra/engine-api-complete/ui/xrefs_cursor_pe.json; .local/shared-ghidra/engine-api-complete/ui/dis_frame_pump.json; .local/shared-ghidra/engine-api-complete/ui/sig_cursor_pe.json",
-     "hook": {
-      "name": "before_input_event",
-      "compose": "filter",
-      "realm": "client",
-      "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings; false keeps it from them."
-     }
-    },
-    "needs": [
-     "CursorProcessEventCall"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "on.before_input_event('p', function(ev) if ev.kind == 'key' then seen = ev.key end end); r = true",
-     "expect": "r == true",
-     "frames": 1
-    },
-    "covers": [
-     "ui.idCommonLocal.ProcessEvent"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idKeyInput.key_state",
    "kind": "system",
    "owner": "idKeyInput",
    "name": "key_state",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.key_down",
-    "form": "field",
-    "c": "l_ui_key_down",
-    "args": [
-     {
-      "name": "key",
-      "type": "string",
-      "doc": "A key: a keyNum_t member such as \"K_MOUSE1\", or a bind name such as \"MOUSE1\" or \"JOY1\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true while the key is held"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Returns true while the named key, mouse button or controller button is held on this machine.",
-    "needs": [
-     "KeyStateArray",
-     "KeyNumForString"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "r = ui.key_down('K_ESCAPE'); ok = (r == false)",
-     "expect": "ok == true",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idKeyInput.key_state"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idKeyInput.key_names",
    "kind": "system",
    "owner": "idKeyInput",
    "name": "key_names",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.key_name",
-    "form": "field",
-    "c": "l_ui_key_name",
-    "args": [
-     {
-      "name": "key",
-      "type": "string",
-      "doc": "A keyNum_t member such as \"K_MOUSE1\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "string|nil",
-      "doc": "the bind name, such as \"MOUSE1\", or nil"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Returns the game's bind name of a key.",
-    "needs": [
-     "KeyNumForString",
-     "KeyNameTable"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "n = ui.key_name('K_ESCAPE')",
-     "expect": "n == 'ESCAPE'",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idKeyInput.key_names"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idKeyInput.bindings",
    "kind": "system",
    "owner": "idKeyInput",
    "name": "bindings",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.keys_for",
-    "form": "field",
-    "c": "l_ui_keys_for",
-    "args": [
-     {
-      "name": "command",
-      "type": "string",
-      "doc": "A bound command, such as \"_use\" or \"_attack\"."
-     }
-    ],
-    "returns": [
-     {
-      "type": "string[]",
-      "doc": "the bind names of the keys bound to it in the active bindset, possibly empty"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Returns the keys the player has bound to a command.",
-    "needs": [
-     "BindingTable",
-     "KeyNameTable"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "t = ui.keys_for('_attack')",
-     "expect": "type(t) == 'table'",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idKeyInput.bindings"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idRumbleComponent.PlayRumble",
    "kind": "method",
    "owner": "idRumbleComponent",
    "name": "PlayRumble",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "rumble",
-    "form": "method",
-    "on": "player",
-    "c": "l_rumble",
-    "args": [
-     {
-      "name": "rumble",
-      "type": "decl:rumble|table",
-      "doc": "A rumble decl of the game or this mod, or { low = 0..1, high = 0..1, seconds = number }."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the rumble was started"
-     }
-    ],
-    "realm": "client",
-    "teardown": "entity",
-    "doc": "Plays a controller rumble on the player's controller.",
-    "needs": [
-     "RumblePlay",
-     "RumbleAddRaw",
-     "RumbleStopAll"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "local p = first('player'); r = p:rumble({ low = 0.5, high = 0.5, seconds = 0.2 })",
-     "expect": "r == true",
-     "frames": 1
-    },
-    "covers": [
-     "ui.idRumbleComponent.PlayRumble"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idRumbleComponent.StopRumble",
    "kind": "method",
    "owner": "idRumbleComponent",
    "name": "StopRumble",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "stop_rumble",
-    "form": "method",
-    "on": "player",
-    "c": "l_stop_rumble",
-    "args": [
-     {
-      "name": "rumble",
-      "type": "decl:rumble",
-      "doc": "The rumble to stop; absent stops every rumble this mod started.",
-      "optional": true
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when a rumble was stopped"
-     }
-    ],
-    "realm": "client",
-    "teardown": "entity",
-    "doc": "Stops a rumble this mod started on the player's controller.",
-    "needs": [
-     "RumbleStop",
-     "RumbleStopAll"
-    ],
-    "probe": "via ui:rumble",
-    "covers": [
-     "ui.idRumbleComponent.StopRumble"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idJoystickWin32.SetRumble",
@@ -873,83 +206,14 @@
    "kind": "method",
    "owner": "idMenuManager_Dialog",
    "name": "AddDialogWrapper",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.ask",
-    "form": "field",
-    "c": "l_ui_ask",
-    "args": [
-     {
-      "name": "text",
-      "type": "string",
-      "doc": "The question, literal or a #str_ key."
-     },
-     {
-      "name": "fn",
-      "type": "function",
-      "doc": "Called once with true for the affirmative button and false otherwise."
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the dialog was raised; false while another dialog is up"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Shows the game's modal message box and calls back with the player's answer.",
-    "needs": [
-     "AddDialogWrapper",
-     "ClearDialogWrapper",
-     "DialogAction"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "r = ui.ask('probe?', function(a) ans = a end)",
-     "expect": "r == true",
-     "frames": 1
-    },
-    "covers": [
-     "ui.idMenuManager_Dialog.dialog"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idGameLocal.IsGamePaused",
    "kind": "method",
    "owner": "idGameLocal",
    "name": "IsGamePaused",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "ui.is_paused",
-    "form": "field",
-    "c": "l_ui_is_paused",
-    "args": [],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true while the game is paused"
-     }
-    ],
-    "realm": "client",
-    "teardown": "none",
-    "doc": "Returns true while the game is paused on this machine.",
-    "needs": [
-     "GameLocalVtable"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "r = ui.is_paused()",
-     "expect": "r == false",
-     "frames": 0
-    },
-    "covers": [
-     "ui.idGameLocal.IsGamePaused"
-    ]
-   }
+   "disposition": "wrapped"
   },
   {
    "id": "ui.idSWF.as2_cvar_globals",
@@ -979,39 +243,7 @@
    "id": "ui.as2.sprite",
    "kind": "method",
    "owner": "idSWFScriptObject_SpriteInstancePrototype",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "call",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_call",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path to the member."
-     },
-     {
-      "name": "...",
-      "type": "number|string|boolean",
-      "doc": "Its arguments."
-     }
-    ],
-    "returns": [
-     {
-      "type": "number|string|boolean|nil",
-      "doc": "the result"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Calls a function of the movie by path and returns its result.",
-    "probe": "via ui:call",
-    "covers": [
-     "ui.as2.sprite"
-    ]
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "native functions and variables of the AS2 MovieClip prototype",
     "count": 42,
@@ -1065,39 +297,7 @@
    "id": "ui.as2.text",
    "kind": "method",
    "owner": "idSWFScriptObject_TextInstancePrototype",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "call",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_call",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path to the member."
-     },
-     {
-      "name": "...",
-      "type": "number|string|boolean",
-      "doc": "Its arguments."
-     }
-    ],
-    "returns": [
-     {
-      "type": "number|string|boolean|nil",
-      "doc": "the result"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Calls a function of the movie by path and returns its result.",
-    "probe": "via ui:call",
-    "covers": [
-     "ui.as2.text"
-    ]
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "native functions and variables of the AS2 TextField prototype",
     "count": 37,
@@ -1146,39 +346,7 @@
    "id": "ui.as2.globals",
    "kind": "method",
    "owner": "idSWF",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "call",
-    "form": "method",
-    "on": "movie",
-    "c": "l_movie_call",
-    "args": [
-     {
-      "name": "path",
-      "type": "string",
-      "doc": "A dotted path to the member."
-     },
-     {
-      "name": "...",
-      "type": "number|string|boolean",
-      "doc": "Its arguments."
-     }
-    ],
-    "returns": [
-     {
-      "type": "number|string|boolean|nil",
-      "doc": "the result"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Calls a function of the movie by path and returns its result.",
-    "probe": "via ui:call",
-    "covers": [
-     "ui.as2.globals"
-    ]
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "native globals idSWF puts on a movie's _global",
     "count": 29,
@@ -1219,81 +387,7 @@
    "id": "ui.idFont.families",
    "kind": "system",
    "owner": "idFont",
-   "disposition": "wrap",
-   "route": {
-    "module": "ui",
-    "name": "hud.text",
-    "form": "field",
-    "c": "l_hud_text2",
-    "args": [
-     {
-      "name": "x",
-      "type": "number",
-      "doc": "Left edge in HUD pixels."
-     },
-     {
-      "name": "y",
-      "type": "number",
-      "doc": "Top edge in HUD pixels."
-     },
-     {
-      "name": "text",
-      "type": "string",
-      "doc": "The text, literal or a #str_ key."
-     },
-     {
-      "name": "opts",
-      "type": "table",
-      "doc": "Options.",
-      "optional": true
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "true when the text was queued"
-     }
-    ],
-    "realm": "client",
-    "teardown": "hud",
-    "doc": "Writes text on the view in a chosen font, colour and size.",
-    "opts": [
-     {
-      "name": "font",
-      "type": "string",
-      "doc": "A font family of ui.fonts, such as \"korataki_rg\"."
-     },
-     {
-      "name": "color",
-      "type": "table",
-      "doc": "{ r, g, b, a } from 0 to 1."
-     },
-     {
-      "name": "scale",
-      "type": "number",
-      "doc": "Size multiplier."
-     },
-     {
-      "name": "align",
-      "type": "string",
-      "doc": "\"left\", \"center\" or \"right\"."
-     }
-    ],
-    "needs": [
-     "FontGetGlyphInfo",
-     "ResourceLookup",
-     "GuiDrawStretchPic"
-    ],
-    "probe": {
-     "fixture": "play_solo",
-     "lua": "on.hud_paint('p', function(hud) r = hud.text(10, 10, 'probe', { font = 'korataki_rg' }) end)",
-     "expect": "r == true",
-     "frames": 3
-    },
-    "covers": [
-     "ui.idFont.families"
-    ]
-   },
+   "disposition": "wrapped",
    "set": {
     "selector": "the font families the engine loads (fonts/<family>/*)",
     "count": 14,

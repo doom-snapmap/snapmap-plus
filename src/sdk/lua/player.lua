@@ -730,8 +730,8 @@ function M.lock_on(ply, opts)
             local sx, sy, on_screen = ui.world_to_screen({ x = tpos.x, y = tpos.y, z = tpos.z + target_z })
             if not sx or not on_screen then return end
             if h.circle then
-                h.circle(sx, sy, marker_rad, marker_color, false, 2, 16)
-                h.circle(sx, sy, 2.5, marker_color, true, 1, 12)
+                h.circle(sx, sy, marker_rad, { color = marker_color, filled = false, thickness = 2, segments = 16 })
+                h.circle(sx, sy, 2.5, { color = marker_color, filled = true, thickness = 1, segments = 12 })
             end
         end)
     end

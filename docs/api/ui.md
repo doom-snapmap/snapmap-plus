@@ -6,37 +6,94 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## ui/hud
 
-Drawing over the player's view: 2D shapes, rotated images, vector geometry, text metrics, world projection, stock HUD widget hide masks, Play-mode interactive cursor, and 3D lines in the world through draw3d.
+Paint shapes, images and text and control the local HUD and cursor.
 
 `hud`: The drawing surface on.hud_paint passes to its handler; what a handler draws lasts for one frame. It carries `hud.width` (number: The view's width in pixels), `hud.height` (number: The view's height in pixels).
 
 `ui`: Play-mode UI controls usable from any handler: stock HUD widget hide masks, interactive software cursor, world projection and text measurement.
 
-`draw3d`: Draws lines in the world during a Play; call it from any handler that runs each frame.
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `hud.rect(x, y, w, h [, color])` | `boolean` | client | hud | Fills a rectangle of the view with a colour. |
+| `hud.outline(x, y, w, h [, thickness [, color]])` | `boolean` | client | hud | Draws the border of a rectangle. |
+| `hud.bar(x, y, w, h, fraction [, fill [, background]])` | `boolean` | client | hud | Draws a progress bar that is filled from the left by a fraction of its width. |
+| `hud.image(x, y, w, h, material [, color [, uv]])` | `boolean` | client | hud | Draws a material as an image in a rectangle of the view. |
+| `hud.image_rot(x, y, w, h, angle_deg, material [, color [, uv]])` | `boolean` | client | hud | Draws a material rotated around its center using a 4-corner quad. |
+| `hud.line(x1, y1, x2, y2 [, thickness [, color]])` | `boolean` | client | hud | Draws a 2D line segment tessellated directly into GUI triangles. |
+| `hud.circle(cx, cy, radius [, opts])` | `boolean` | client | hud | Draws a filled or stroked 2D circle tessellated into GUI triangles. Options: `color` (color) Opaque white when left out; `filled` (boolean) true fills a solid disc; false (the default) strokes a ring; `thickness` (number) Ring stroke width in pixels when not filled; 2 by default, at least 1; `segments` (integer) Ring tessellation segments, 32 by default; clamped to 8..96. |
+| `hud.arc(cx, cy, radius, start_deg, end_deg [, opts])` | `boolean` | client | hud | Draws a circular arc or wedge tessellated into GUI triangles. Options: `thickness` (number) Stroke width in pixels; 2 by default, fills a wedge when at least radius; `color` (color) Opaque white when left out; `segments` (integer) Tessellation segments, 24 by default; clamped to 4..96. |
+| `hud.text(x, y, text [, opts])` | `boolean` | client | hud | Writes text on the view. Options: `color` (color) White by default; `scale` (number) Size multiplier from 0.25 to 8, default 1; `proportional` (boolean) Use glyph advances, on by default for a named font; `font` (string) Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg; `align` (string) Horizontal anchor: left (default), center or right. |
+| `ui.measure_text(text [, opts])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. Options: `color` (color) White by default; `scale` (number) Size multiplier from 0.25 to 8, default 1; `proportional` (boolean) Use glyph advances, on by default for a named font; `font` (string) Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg; `align` (string) Horizontal anchor: left (default), center or right. |
+| `ui.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
+| `ui.set_stock_mask([opts])` | `boolean` | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. Options: `hide_mask` (integer) Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives); `show_mask` (integer) Bitmask of idPlayerHud::hudElements bits to force on; `special_hide` (integer) Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic); `special_show` (integer) Bitmask of specialHudElements bits to force on. |
+| `ui.hide_widget(name [, hidden])` | `boolean` | client | hud | Hides or restores one named stock HUD widget until map end. |
+| `ui.stock_mask()` | `integer, integer, integer, integer` | client | none | Returns the active stock HUD hide and show bitmasks. |
+| `ui.set_cursor(enabled)` | `boolean` | client | hud | Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
+| `ui.cursor()` | `number, number, boolean` | client | none | Reads the live Play-mode software cursor position and active flag. |
+| `ui.show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
+
+## ui/input
+
+Local keys, bindings, dialog and pause state.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `hud.rect(x, y, w, h [, color])` |  | client | hud | Fills a rectangle of the view with a colour. |
-| `hud.outline(x, y, w, h [, thickness [, color]])` |  | client | hud | Draws the border of a rectangle. |
-| `hud.bar(x, y, w, h, fraction [, fill [, background]])` |  | client | hud | Draws a progress bar that is filled from the left by a fraction of its width. |
-| `hud.image(x, y, w, h, material [, color [, uv]])` |  | client | hud | Draws a material as an image in a rectangle of the view. |
-| `hud.image_rot(x, y, w, h, angle_deg, material [, color [, uv]])` |  | client | hud | Draws a material rotated around its center using a 4-corner quad. |
-| `hud.line(x1, y1, x2, y2 [, thickness [, color]])` |  | client | hud | Draws a 2D line segment tessellated directly into GUI triangles. |
-| `hud.circle(cx, cy, radius [, color [, filled [, thickness [, segments]]]])` |  | client | hud | Draws a filled or stroked 2D circle tessellated into GUI triangles. |
-| `hud.arc(cx, cy, radius, start_deg, end_deg [, thickness [, color [, segments]]])` |  | client | hud | Draws a circular arc or wedge tessellated into GUI triangles. |
-| `hud.text(x, y, text [, color [, scale [, proportional]]])` |  | client | hud | Writes text on the view. |
-| `ui.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
-| `ui.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
-| `ui.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
-| `ui.hide_widget(name [, hidden])` | `boolean` | client | hud | Hides or restores one named stock HUD widget until map end. |
-| `ui.stock_mask()` | `integer, integer, integer, integer` | client | none | Returns the active stock HUD hide and show bitmasks. |
-| `ui.set_cursor(enabled)` |  | client | hud | Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
-| `ui.cursor()` | `number, number, boolean` | client | none | Reads the live Play-mode software cursor position and active flag. |
-| `draw3d.line(from, to [, color [, depth_test]])` |  | client | hud | Draws a line between two world positions for one frame. |
-| `draw3d.box(center, half_extents [, color [, depth_test]])` |  | client | hud | Draws the edges of an axis-aligned box in the world for one frame. |
-| `draw3d.sphere(center, radius [, color [, segments [, depth_test]]])` |  | client | hud | Draws a wireframe sphere of three rings in the world for one frame. |
-| `draw3d.arrow(from, to [, color [, depth_test]])` |  | client | hud | Draws a line with an arrowhead at its end in the world for one frame. |
+| `ui.key_down(key)` | `boolean\|nil` | client | none | Reads a held key or button by name or number, even when a filter consumed the event. |
+| `ui.key_name(key_num)` | `string\|nil` | client | none | Returns the engine name for a key number or nil for an unnamed key. |
+| `ui.keys_for(bind [, opts])` | `string[]` | client | none | Lists unique key names for an exact command across the local binding sets. Options: `set` (integer) Restrict to a bind set from 0 to 10, default all. |
+| `ui.ask(title, text [, opts])` | `boolean` | client | hud | Shows one local shell question and calls the optional callback with the answer. Options: `callback` (function) Receives true on acceptance or false on dismissal; `notice` (boolean) Use an accept button only, default false. |
+| `ui.is_paused()` | `boolean\|nil` | client | none | Reports whether local gameplay is paused. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.hud_paint(key, fn(hud) [, opts])` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |
+| `on.before_input_event(key, fn(event) [, opts])` | `boolean\|nil` false keeps the event from the game | filter | client | Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them. |
+
+## ui/movie
+
+Mod movies, ActionScript and focus.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `ui.movie(name)` | `movie\|nil, string\|nil` | client | hud | Loads a private movie from this mod by its SWF stem, with policy-checked console access. |
+| `mv:show()` | `boolean` | client | hud | Activates this movie. |
+| `mv:is_shown()` | `boolean\|nil` | client | none | Reports whether this movie is active. |
+| `mv:hide()` | `boolean` | client | hud | Deactivates this movie and releases input focus. |
+| `mv:focus(enabled)` | `boolean` | client | hud | Routes input to this active movie while enabled. |
+| `mv:is_focused()` | `boolean\|nil` | client | none | Checks whether this movie owns local input. |
+| `mv:value(path)` | `number\|string\|boolean\|nil` | client | none | Reads a scalar ActionScript variable by path. |
+| `mv:set_value(path, value)` | `boolean` | client | hud | Assigns a scalar ActionScript variable by path. |
+| `mv:call(path [, ...])` | `number\|string\|boolean\|nil` | client | none | Calls an ActionScript function with its owning object and returns its scalar result. |
+| `mv:on(name, fn)` | `boolean` | client | hud | Binds a Lua function on this movie only or removes it with nil. |
+| `hud.movie(mv [, opts])` | `boolean` | client | hud | Queues an active movie for this paint frame. Options: `time` (number) Movie time in seconds, default elapsed time; `force` (boolean) Pass the native render flag, default false. |
+
+## ui/player
+
+Local HUD elements, layout, notifications and rumble.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `ui.hud_element(name [, opts])` | `hud_element\|nil, string\|nil` | client | hud | Creates a named element on the local HUD until removed or the map ends. Options: `text` (string) Literal label, empty by default; `material` (string\|game_name) Image name, default white; `rect` (table) Pixel rectangle {x,y,width,height}, default {0,0,64,64}; `uv` (table) Texture rectangle {s1,t1,s2,t2}, default full image; `color` (color) Tint, white by default; `visible` (boolean) Show immediately by default; `text_scale` (number) Positive scale, default 1; `alignment` (string) left, center or right, default left. |
+| `ply:hud_element(name [, opts])` | `hud_element\|nil, string\|nil` | client | hud | Creates a named element on the local HUD until removed or the map ends. Options: `text` (string) Literal label, empty by default; `material` (string\|game_name) Image name, default white; `rect` (table) Pixel rectangle {x,y,width,height}, default {0,0,64,64}; `uv` (table) Texture rectangle {s1,t1,s2,t2}, default full image; `color` (color) Tint, white by default; `visible` (boolean) Show immediately by default; `text_scale` (number) Positive scale, default 1; `alignment` (string) left, center or right, default left. |
+| `elem:show()` | `boolean` | client | hud | Shows this element. |
+| `elem:hide()` | `boolean` | client | hud | Hides this element. |
+| `elem:is_shown()` | `boolean\|nil` | client | none | Reports whether this element is visible. |
+| `elem:remove()` | `boolean` | client | hud | Removes this element and invalidates its handle. |
+| `elem:text()` | `string\|nil` | client | none | Returns the text of this element. |
+| `elem:set_text(text)` | `boolean` | client | hud | Sets the text of this element. |
+| `elem:material()` | `string\|nil` | client | none | Returns the material name of this element. |
+| `elem:set_material(material)` | `boolean` | client | hud | Sets the material name of this element. |
+| `elem:rect()` | `table\|nil` | client | none | Returns the pixel rectangle of this element. |
+| `elem:set_rect(x, y, width, height)` | `boolean` | client | hud | Sets the pixel rectangle of this element. |
+| `elem:color()` | `color\|nil` | client | none | Returns the RGBA tint of this element. |
+| `elem:set_color(color)` | `boolean` | client | hud | Sets the RGBA tint of this element. |
+| `elem:uv()` | `table\|nil` | client | none | Returns the texture coordinates of this element. |
+| `elem:set_uv(s1, t1, s2, t2)` | `boolean` | client | hud | Sets the texture coordinates of this element. |
+| `elem:text_scale()` | `number\|nil` | client | none | Returns the text scale of this element. |
+| `elem:set_text_scale(text_scale)` | `boolean` | client | hud | Sets the text scale of this element. |
+| `elem:alignment()` | `string\|nil` | client | none | Returns the text alignment (left, center or right) of this element. |
+| `elem:set_alignment(alignment)` | `boolean` | client | hud | Sets the text alignment (left, center or right) of this element. |
+| `ply:hud_state()` | `enum:idPlayerHud::hudState_t\|nil` | client | none | Returns the current local HUD layout. |
+| `ply:set_hud_state(state [, opts])` | `boolean` | client | hud | Changes the local HUD layout and restores the original on teardown. Options: `remember` (boolean) Keep the previous state in the stock layout history, default false. |
+| `ply:hud_notify(text [, opts])` | `boolean` | client | hud | Queues a stock notification if the local HUD and mode allow it. Options: `kind` (enum:hudNotificationType_t) Stock template, default HUDNOTIFY_OBJECTIVE; `replace` (boolean) Replace matching notices, default false; `multiple` (boolean) Allow duplicates, default false; `delay` (number) Coexistence delay in seconds, default 0; `coexist` (enum:hudNotificationType_t) Coexisting types, default HUDNOTIFY_NONE; `replace_kind` (enum:hudNotificationType_t) Replaced types, default HUDNOTIFY_NONE. |
+| `ply:rumble(decl_or_opts)` | `boolean` | client | hud | Starts a local controller effect if the motor priority rules allow it. |
+| `ply:stop_rumble([name])` | `boolean` | client | hud | Stops one named rumble or all rumbles this mod started on the local player. |

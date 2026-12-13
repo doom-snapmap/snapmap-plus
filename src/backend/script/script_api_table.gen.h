@@ -26,8 +26,10 @@ enum sh_api_kind {
     SH_API_KIND_TRIGGER,
     SH_API_KIND_AI_MANAGER,
     SH_API_KIND_HANDS,
+    SH_API_KIND_HUD_ELEMENT,
     SH_API_KIND_ITEM,
     SH_API_KIND_WEAPON,
+    SH_API_KIND_MOVIE,
     SH_API_KIND_PEER,
     SH_API_KIND_PHYSICS_BODY,
     SH_API_KIND_SOUND,
@@ -59,12 +61,12 @@ enum sh_api_namespace {
     SH_API_NS_CMD,
     SH_API_NS_PLAYER,
     SH_API_NS_ENV_AREA,
+    SH_API_NS_DRAW3D,
     SH_API_NS_RENDER,
     SH_API_NS_VARS,
     SH_API_NS_NODE,
     SH_API_NS_HUD,
     SH_API_NS_UI,
-    SH_API_NS_DRAW3D,
     SH_API_NS_WEAPON,
     SH_API_NS_COUNT
 };
@@ -128,8 +130,9 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_PLAYER_INVENTORY,
     SH_SCRIPT_HOOK_SYNC_START,
     SH_SCRIPT_HOOK_SYNC_END,
-    SH_SCRIPT_HOOK_SNAPMAP_ACTION,
     SH_SCRIPT_HOOK_HUD_PAINT,
+    SH_SCRIPT_HOOK_SNAPMAP_ACTION,
+    SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT,
     SH_SCRIPT_HOOK_PROJECTILE_IMPACT,
     SH_SCRIPT_HOOK_WEAPON_DEPLOY,
     SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER,
@@ -236,6 +239,13 @@ typedef struct site_physics_physics_update {
     unsigned char ret;
     int skip;
 } site_physics_physics_update;
+
+typedef struct site_ui_input_event {
+    void *p0;
+    void *p1;
+    unsigned char ret;
+    int skip;
+} site_ui_input_event;
 #define SH_API_TABLE_VERSION 1
 
 /* Where a row sits, as SH_SCRIPT_API_GLOBAL, _METHOD and _FIELD number it (a hook a function registers is a field of
@@ -281,10 +291,14 @@ enum sh_api_part {
     SH_API_PART_RENDER_BIND,
     SH_API_PART_RENDER_COMBAT,
     SH_API_PART_RENDER_ENVIRONMENT,
+    SH_API_PART_RENDER_HUD,
     SH_API_PART_RENDER_WORLD,
     SH_API_PART_SNAPMAP_NODE,
     SH_API_PART_SNAPMAP,
     SH_API_PART_UI_HUD,
+    SH_API_PART_UI_INPUT,
+    SH_API_PART_UI_MOVIE,
+    SH_API_PART_UI_PLAYER,
     SH_API_PART_WEAPON_COMBAT,
     SH_API_PART_WEAPON,
     SH_API_PART_COUNT
@@ -344,6 +358,7 @@ enum sh_api_site {
     SH_API_SITE_PLAYER_RESPAWN,
     SH_API_SITE_PLAYER_START_SYNC,
     SH_API_SITE_PLAYER_USE,
+    SH_API_SITE_UI_INPUT_EVENT,
     SH_API_SITE_WEAPON_APPLY_EFFECT,
     SH_API_SITE_WEAPON_DAMAGE_IDAFENTITY_CORPSE,
     SH_API_SITE_WEAPON_DAMAGE_IDAFENTITY_DUMMY,
@@ -531,8 +546,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   661
-#define SH_API_PLACE_COUNT 49
+#define SH_API_ROW_COUNT   716
+#define SH_API_PLACE_COUNT 51
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

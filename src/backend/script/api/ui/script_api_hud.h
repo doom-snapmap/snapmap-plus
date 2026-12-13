@@ -29,7 +29,8 @@ enum sh_hud_op_kind {
     SH_HUD_OP_IMAGE_ROT,
     SH_HUD_OP_LINE,
     SH_HUD_OP_CIRCLE,
-    SH_HUD_OP_ARC
+    SH_HUD_OP_ARC,
+    SH_HUD_OP_MOVIE
 };
 
 #define SH_HUD_FLAG_FILLED       0x01u
@@ -45,6 +46,10 @@ typedef struct sh_hud_op {
     float    start_deg;           /* ARC start angle in degrees */
     float    end_deg;             /* ARC end angle in degrees */
     int      segments;            /* CIRCLE / ARC tessellation segments */
+    void    *font;                /* named idFont, or NULL for the console family */
+    int      align;
+    uint64_t movie;
+    int      movie_ms;
     char     text[160];           /* material name for IMAGE/IMAGE_ROT, text string for TEXT */
 } sh_hud_op;
 

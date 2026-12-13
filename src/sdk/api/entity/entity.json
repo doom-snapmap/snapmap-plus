@@ -8,22 +8,6 @@
   ],
   "api": [
     {
-      "name": "show_text", "form": "global", "c": "l_show_text",
-      "args": [
-        { "name": "player", "type": "player", "doc": "The player whose screen shows the text." },
-        { "name": "place", "type": "string", "doc": "\"top left\", \"top right\" or \"bottom\"." },
-        { "name": "text", "type": "string", "doc": "The text to show; an empty string removes the text in that place." },
-        { "name": "colour", "type": "table", "optional": true, "doc": "The text colour as { r, g, b } or { r, g, b, a }, each 0 to 1; white by default." },
-        { "name": "seconds", "type": "number", "optional": true, "doc": "How long to show the text, 0 to 1000000000; 0 or absent keeps it until replaced or removed." }
-      ],
-      "returns": [
-        { "type": "boolean", "doc": "true when the text was shown or removed, false when the player is gone or the game refused it" }
-      ],
-      "realm": "client", "teardown": "hud",
-      "covers": ["game.Snapmap+.Messages", "ui.idSWF.show_text"],
-      "doc": "Shows a line of text in one of three places on a player's screen, optionally for a number of seconds."
-    },
-    {
       "name": "entity.spawn", "form": "field", "c": "l_spawn",
       "args": [
         { "name": "definition", "type": "string", "doc": "The name of one of this mod's entity definitions, or a game definition written native(name)." },

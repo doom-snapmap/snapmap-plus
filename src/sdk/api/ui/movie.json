@@ -1,0 +1,150 @@
+{
+  "doc": "Mod movies, ActionScript and focus.",
+  "api": [
+    {
+      "name": "ui.movie", "form": "field", "c": "l_ui_movie",
+      "args": [
+        { "name": "name", "type": "string" }
+      ],
+      "returns": [
+        { "type": "movie|nil" },
+        { "type": "string|nil", "optional": true }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiSwfCtor", "UiSwfDtor", "UiSwfRoot", "UiRootCall", "UiSwfGlobal", "UiSwfObject", "UiSwfFunction", "UiSwfString", "UiSwfActivate", "UiSwfDeactivate", "UiSwfRender", "UiSwfEvent", "SwfValueDestroy", "IdStrDtor"],
+      "covers": ["ui.idSWF.movie"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); ", "expect": "m:exists() and not m:is_shown()", "frames": 3 },
+      "doc": "Loads a private movie from this mod by its SWF stem, with policy-checked console access."
+    },
+    {
+      "name": "show", "form": "method", "on": "movie", "c": "l_movie_show",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWF.Activate"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); ok=m:show()", "expect": "ok and m:is_shown()", "frames": 3 },
+      "doc": "Activates this movie."
+    },
+    {
+      "name": "is_shown", "form": "method", "on": "movie", "c": "l_movie_is_shown",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idSWF.Activate"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); m:show()", "expect": "m:is_shown()", "frames": 3 },
+      "doc": "Reports whether this movie is active."
+    },
+    {
+      "name": "hide", "form": "method", "on": "movie", "c": "l_movie_hide",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWF.Deactivate"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); m:show(); ok=m:hide()", "expect": "ok and not m:is_shown()", "frames": 3 },
+      "doc": "Deactivates this movie and releases input focus."
+    },
+    {
+      "name": "focus", "form": "method", "on": "movie", "c": "l_movie_focus",
+      "args": [
+        { "name": "enabled", "type": "boolean" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWF.HandleEvent"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); m:show(); ok=m:focus(true)", "expect": "ok and m:is_focused() and m:focus(false)", "frames": 3 },
+      "doc": "Routes input to this active movie while enabled."
+    },
+    {
+      "name": "is_focused", "form": "method", "on": "movie", "c": "l_movie_is_focused",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idSWF.HandleEvent"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); m:show(); m:focus(true)", "expect": "m:is_focused() and m:focus(false)", "frames": 3 },
+      "doc": "Checks whether this movie owns local input."
+    },
+    {
+      "name": "value", "form": "method", "on": "movie", "c": "l_movie_get",
+      "args": [
+        { "name": "path", "type": "string", "doc": "Dotted name relative to _root or explicitly prefixed by _global." }
+      ],
+      "returns": [
+        { "type": "number|string|boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idSWFScriptObject.Get", "ui.as2.sprite", "ui.as2.text", "ui.as2.globals"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); ok=m:set_value('probe_n',7)", "expect": "ok and m:value('probe_n')==7", "frames": 3 },
+      "doc": "Reads a scalar ActionScript variable by path."
+    },
+    {
+      "name": "set_value", "form": "method", "on": "movie", "c": "l_movie_set",
+      "args": [
+        { "name": "path", "type": "string", "doc": "Dotted name relative to _root or explicitly prefixed by _global." },
+        { "name": "value", "type": "number|string|boolean|nil" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWFScriptObject.Set", "ui.as2.sprite", "ui.as2.text", "ui.as2.globals"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); ok=m:set_value('probe_n',7)", "expect": "ok and m:value('probe_n')==7", "frames": 3 },
+      "doc": "Assigns a scalar ActionScript variable by path."
+    },
+    {
+      "name": "call", "form": "method", "on": "movie", "c": "l_movie_call",
+      "args": [
+        { "name": "path", "type": "string", "doc": "Dotted name relative to _root or explicitly prefixed by _global." },
+        { "name": "...", "type": "number|string|boolean|nil", "optional": true }
+      ],
+      "returns": [
+        { "type": "number|string|boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idSWFScriptFunction.Call", "ui.as2.sprite", "ui.as2.text", "ui.as2.globals"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); v=m:call('_global.round',3.6)", "expect": "v==4", "frames": 3 },
+      "doc": "Calls an ActionScript function with its owning object and returns its scalar result."
+    },
+    {
+      "name": "on", "form": "method", "on": "movie", "c": "l_movie_on",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "fn", "type": "function|nil" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWF.SetGlobal"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); ok=m:on('twice',function(n) return n*2 end); v=m:call('_global.twice',9)", "expect": "ok and v==18", "frames": 3 },
+      "doc": "Binds a Lua function on this movie only or removes it with nil."
+    },
+    {
+      "name": "hud.movie", "form": "field", "c": "l_hud_movie",
+      "args": [
+        { "name": "mv", "type": "movie" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "time", "type": "number", "doc": "Movie time in seconds, default elapsed time." },
+        { "name": "force", "type": "boolean", "doc": "Pass the native render flag, default false." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idSWF.Render"],
+      "probe": { "fixture": "arena_player", "lua": "m=assert(ui.movie('probe/box')); m:show(); n=0; on.hud_paint('probe_movie',function(h) if h.movie(m) then n=n+1 end end)", "expect": "n>=2 and m:hide()", "frames": 3 },
+      "doc": "Queues an active movie for this paint frame."
+    }
+  ]
+}

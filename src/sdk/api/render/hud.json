@@ -1,0 +1,95 @@
+{
+  "source": "api/ui/script_api_ui_hud.c",
+  "doc": "Frame painting and world geometry.",
+  "namespaces": [
+    {
+      "name": "draw3d", "global": true, "call": ".", "lua": "Draw3d",
+      "doc": "Draws world geometry during on.hud_paint."
+    }
+  ],
+  "api": [
+    {
+      "name": "draw3d.line", "form": "field", "c": "l_draw3d_line",
+      "args": [
+        { "name": "from", "type": "vec3" },
+        { "name": "to", "type": "vec3" },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the line behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["render.idRenderDebugLocal.DebugLine", "render.idRenderDebugLocal.line_compositions", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.rect(1,1,2,2) and draw3d.line({0,0,0},{20,20,20}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Draws a line between two world positions for one frame."
+    },
+    {
+      "name": "draw3d.box", "form": "field", "c": "l_draw3d_box",
+      "args": [
+        { "name": "center", "type": "vec3" },
+        { "name": "half_extents", "type": "vec3", "doc": "Half the box's size along x, y and z." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the box behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["render.idRenderDebugLocal.DebugBounds", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.rect(1,1,2,2) and draw3d.box({0,0,0},{16,16,16}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Draws the edges of an axis-aligned box in the world for one frame."
+    },
+    {
+      "name": "draw3d.sphere", "form": "field", "c": "l_draw3d_sphere",
+      "args": [
+        { "name": "center", "type": "vec3" },
+        { "name": "radius", "type": "number", "doc": "In world units; nothing is drawn when it is 0 or less." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "Opaque white when left out." },
+        { "name": "segments", "type": "integer", "doc": "Lines per ring, 16 by default; clamped to 6..48." },
+        { "name": "depth_test", "type": "boolean", "doc": "true (the default) hides the sphere behind solid geometry; false draws it over everything." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["render.idRenderDebugLocal.DebugSphere", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.rect(1,1,2,2) and draw3d.sphere({0,0,0},12,{segments=8}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Draws a wireframe sphere of three rings in the world for one frame."
+    },
+    {
+      "name": "draw3d.arrow", "form": "field", "c": "l_draw3d_arrow",
+      "args": [
+        { "name": "from", "type": "vec3" },
+        { "name": "to", "type": "vec3", "doc": "Where the arrow points." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the arrow behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["render.idRenderDebugLocal.DebugArrow", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.rect(1,1,2,2) and draw3d.arrow({0,0,0},{10,20,30}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Draws a line with an arrowhead at its end in the world for one frame."
+    },
+    {
+      "name": "hud_paint", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "hud", "type": "hud" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "client", "teardown": "hooks",
+      "covers": ["render.idDebugHUDLocal.Render", "render.system.post_draw_3d", "net.system.client_presentation"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.width>0 and h.height>0 and h.rect(1,1,4,4) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Calls the handler every frame with a drawing surface for shapes, images and text over the view."
+    }
+  ]
+}

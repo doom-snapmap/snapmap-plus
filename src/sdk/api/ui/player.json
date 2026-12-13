@@ -1,0 +1,355 @@
+{
+  "doc": "Local HUD elements, layout, notifications and rumble.",
+  "api": [
+    {
+      "name": "ui.hud_element", "form": "field", "c": "l_ui_hud_element",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "hud_element|nil" },
+        { "type": "string|nil", "optional": true }
+      ],
+      "opts": [
+        { "name": "text", "type": "string", "doc": "Literal label, empty by default." },
+        { "name": "material", "type": "string|game_name", "doc": "Image name, default white." },
+        { "name": "rect", "type": "table", "doc": "Pixel rectangle {x,y,width,height}, default {0,0,64,64}." },
+        { "name": "uv", "type": "table", "doc": "Texture rectangle {s1,t1,s2,t2}, default full image." },
+        { "name": "color", "type": "color", "doc": "Tint, white by default." },
+        { "name": "visible", "type": "boolean", "doc": "Show immediately by default." },
+        { "name": "text_scale", "type": "number", "doc": "Positive scale, default 1." },
+        { "name": "alignment", "type": "string", "doc": "left, center or right, default left." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiElementCreate", "UiElementDestroy", "IdStrCtor", "IdStrDtor", "IdStrAssignCStr"],
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(ui.hud_element('probe',{text='Ready'}))", "expect": "e:is_shown() and e:text()=='Ready' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Creates a named element on the local HUD until removed or the map ends."
+    },
+    {
+      "name": "hud_element", "form": "method", "on": "player", "c": "l_hud_element",
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "hud_element|nil" },
+        { "type": "string|nil", "optional": true }
+      ],
+      "opts": [
+        { "name": "text", "type": "string", "doc": "Literal label, empty by default." },
+        { "name": "material", "type": "string|game_name", "doc": "Image name, default white." },
+        { "name": "rect", "type": "table", "doc": "Pixel rectangle {x,y,width,height}, default {0,0,64,64}." },
+        { "name": "uv", "type": "table", "doc": "Texture rectangle {s1,t1,s2,t2}, default full image." },
+        { "name": "color", "type": "color", "doc": "Tint, white by default." },
+        { "name": "visible", "type": "boolean", "doc": "Show immediately by default." },
+        { "name": "text_scale", "type": "number", "doc": "Positive scale, default 1." },
+        { "name": "alignment", "type": "string", "doc": "left, center or right, default left." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiElementCreate", "UiElementDestroy", "IdStrCtor", "IdStrDtor", "IdStrAssignCStr"],
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'}))", "expect": "e:is_shown() and e:text()=='Ready' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Creates a named element on the local HUD until removed or the map ends."
+    },
+    {
+      "name": "show", "form": "method", "on": "hud_element", "c": "l_element_show",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); e:hide(); ok=e:show()", "expect": "ok and e:is_shown() and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Shows this element."
+    },
+    {
+      "name": "hide", "form": "method", "on": "hud_element", "c": "l_element_hide",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:hide()", "expect": "ok and e:is_shown()==false and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Hides this element."
+    },
+    {
+      "name": "is_shown", "form": "method", "on": "hud_element", "c": "l_element_is_shown",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ", "expect": "e:is_shown() and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Reports whether this element is visible."
+    },
+    {
+      "name": "remove", "form": "method", "on": "hud_element", "c": "l_element_remove",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:remove()", "expect": "ok and not e:exists() and not e:show()", "frames": 3 },
+      "doc": "Removes this element and invalidates its handle."
+    },
+    {
+      "name": "text", "form": "method", "on": "hud_element", "c": "l_element_text",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_text('Updated')", "expect": "ok and e:text()=='Updated' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the text of this element."
+    },
+    {
+      "name": "set_text", "form": "method", "on": "hud_element", "c": "l_element_set_text",
+      "args": [
+        { "name": "text", "type": "string" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_text('Updated')", "expect": "ok and e:text()=='Updated' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the text of this element."
+    },
+    {
+      "name": "material", "form": "method", "on": "hud_element", "c": "l_element_material",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_material(native('_white'))", "expect": "ok and e:material()=='_white' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the material name of this element."
+    },
+    {
+      "name": "set_material", "form": "method", "on": "hud_element", "c": "l_element_set_material",
+      "args": [
+        { "name": "material", "type": "string|game_name" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_material(native('_white'))", "expect": "ok and e:material()=='_white' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the material name of this element."
+    },
+    {
+      "name": "rect", "form": "method", "on": "hud_element", "c": "l_element_rect",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_rect(10,20,90,40)", "expect": "ok and e:rect()[3]==90 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the pixel rectangle of this element."
+    },
+    {
+      "name": "set_rect", "form": "method", "on": "hud_element", "c": "l_element_set_rect",
+      "args": [
+        { "name": "x", "type": "number" },
+        { "name": "y", "type": "number" },
+        { "name": "width", "type": "number" },
+        { "name": "height", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_rect(10,20,90,40)", "expect": "ok and e:rect()[3]==90 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the pixel rectangle of this element."
+    },
+    {
+      "name": "color", "form": "method", "on": "hud_element", "c": "l_element_color",
+      "args": [],
+      "returns": [
+        { "type": "color|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_color({1,0.5,0,1})", "expect": "ok and e:color()[2]==0.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the RGBA tint of this element."
+    },
+    {
+      "name": "set_color", "form": "method", "on": "hud_element", "c": "l_element_set_color",
+      "args": [
+        { "name": "color", "type": "color" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_color({1,0.5,0,1})", "expect": "ok and e:color()[2]==0.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the RGBA tint of this element."
+    },
+    {
+      "name": "uv", "form": "method", "on": "hud_element", "c": "l_element_uv",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_uv(0,0,0.5,1)", "expect": "ok and e:uv()[3]==0.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the texture coordinates of this element."
+    },
+    {
+      "name": "set_uv", "form": "method", "on": "hud_element", "c": "l_element_set_uv",
+      "args": [
+        { "name": "s1", "type": "number" },
+        { "name": "t1", "type": "number" },
+        { "name": "s2", "type": "number" },
+        { "name": "t2", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_uv(0,0,0.5,1)", "expect": "ok and e:uv()[3]==0.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the texture coordinates of this element."
+    },
+    {
+      "name": "text_scale", "form": "method", "on": "hud_element", "c": "l_element_text_scale",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_text_scale(1.5)", "expect": "ok and e:text_scale()==1.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the text scale of this element."
+    },
+    {
+      "name": "set_text_scale", "form": "method", "on": "hud_element", "c": "l_element_set_text_scale",
+      "args": [
+        { "name": "text_scale", "type": "number" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_text_scale(1.5)", "expect": "ok and e:text_scale()==1.5 and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the text scale of this element."
+    },
+    {
+      "name": "alignment", "form": "method", "on": "hud_element", "c": "l_element_alignment",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_alignment('right')", "expect": "ok and e:alignment()=='right' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Returns the text alignment (left, center or right) of this element."
+    },
+    {
+      "name": "set_alignment", "form": "method", "on": "hud_element", "c": "l_element_set_alignment",
+      "args": [
+        { "name": "alignment", "type": "string" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idPlayerHud.script_elements"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); e=assert(p:hud_element('probe',{text='Ready'})); ok=e:set_alignment('right')", "expect": "ok and e:alignment()=='right' and e:remove()", "frames": 3, "observe": { "read": "hud_queues", "field": "scriptHUDImageList", "op": "gt", "value": 0 } },
+      "doc": "Sets the text alignment (left, center or right) of this element."
+    },
+    {
+      "name": "hud_state", "form": "method", "on": "player", "c": "l_hud_state",
+      "args": [],
+      "returns": [
+        { "type": "enum:idPlayerHud::hudState_t|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.hudState"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); s=p:hud_state()", "expect": "type(s)=='string' and p:hud_state()==s", "frames": 3 },
+      "doc": "Returns the current local HUD layout."
+    },
+    {
+      "name": "set_hud_state", "form": "method", "on": "player", "c": "l_set_hud_state",
+      "args": [
+        { "name": "state", "type": "enum:idPlayerHud::hudState_t" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "remember", "type": "boolean", "doc": "Keep the previous state in the stock layout history, default false." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiSetHudState"],
+      "covers": ["ui.idPlayerHud.SetHudState"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); old=p:hud_state(); ok=p:set_hud_state('HUDSTATE_NONE')", "expect": "ok and p:hud_state()=='HUDSTATE_NONE' and p:set_hud_state(old)", "frames": 3, "observe": { "read": "hud_queues", "field": "hud_state", "op": "eq", "value": 0 } },
+      "doc": "Changes the local HUD layout and restores the original on teardown."
+    },
+    {
+      "name": "hud_notify", "form": "method", "on": "player", "c": "l_hud_notify",
+      "args": [
+        { "name": "text", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "kind", "type": "enum:hudNotificationType_t", "doc": "Stock template, default HUDNOTIFY_OBJECTIVE." },
+        { "name": "replace", "type": "boolean", "doc": "Replace matching notices, default false." },
+        { "name": "multiple", "type": "boolean", "doc": "Allow duplicates, default false." },
+        { "name": "delay", "type": "number", "doc": "Coexistence delay in seconds, default 0." },
+        { "name": "coexist", "type": "enum:hudNotificationType_t", "doc": "Coexisting types, default HUDNOTIFY_NONE." },
+        { "name": "replace_kind", "type": "enum:hudNotificationType_t", "doc": "Replaced types, default HUDNOTIFY_NONE." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiNotify", "IdStrCtor", "IdStrDtor"],
+      "covers": ["ui.idPlayerHud.AddHudNotification"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ok=p:hud_notify('Probe')", "expect": "ok or console.get('g_setting_hud_show')==0", "frames": 3 },
+      "doc": "Queues a stock notification if the local HUD and mode allow it."
+    },
+    {
+      "name": "rumble", "form": "method", "on": "player", "c": "l_rumble",
+      "args": [
+        { "name": "decl_or_opts", "type": "decl|string|game_name|table", "doc": "Rumble declaration, name or {name, origin, force, low, high, left, right, seconds, low_seconds, high_seconds, left_seconds, right_seconds} with levels from 0 to 1 and duration defaulting to 0.25 seconds." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiPlayRumble", "UiRumbleRaw", "UiStopRumble"],
+      "covers": ["ui.idRumbleComponent.PlayRumble"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ok=p:rumble({low=0.2,seconds=1})", "expect": "ok and p:stop_rumble()", "frames": 3 },
+      "doc": "Starts a local controller effect if the motor priority rules allow it."
+    },
+    {
+      "name": "stop_rumble", "form": "method", "on": "player", "c": "l_stop_rumble",
+      "args": [
+        { "name": "name", "type": "decl|string|game_name", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["UiStopRumble"],
+      "covers": ["ui.idRumbleComponent.StopRumble"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ok=p:rumble({low=0.2,seconds=1}); stopped=p:stop_rumble()", "expect": "ok and stopped", "frames": 3 },
+      "doc": "Stops one named rumble or all rumbles this mod started on the local player."
+    }
+  ]
+}

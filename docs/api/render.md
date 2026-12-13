@@ -49,6 +49,23 @@ Environment emitters, areas and customization colors.
 | `render.clear_environment()` | `boolean` | server | environment | Removes the environment set with set_environment, blending the level's own lighting back. |
 | `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
 
+## render/hud
+
+Frame painting and world geometry.
+
+`draw3d`: Draws world geometry during on.hud_paint.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `draw3d.line(from, to [, color [, depth_test]])` | `boolean` | client | hud | Draws a line between two world positions for one frame. |
+| `draw3d.box(center, half_extents [, color [, depth_test]])` | `boolean` | client | hud | Draws the edges of an axis-aligned box in the world for one frame. |
+| `draw3d.sphere(center, radius [, opts])` | `boolean` | client | hud | Draws a wireframe sphere of three rings in the world for one frame. Options: `color` (color) Opaque white when left out; `segments` (integer) Lines per ring, 16 by default; clamped to 6..48; `depth_test` (boolean) true (the default) hides the sphere behind solid geometry; false draws it over everything. |
+| `draw3d.arrow(from, to [, color [, depth_test]])` | `boolean` | client | hud | Draws a line with an arrowhead at its end in the world for one frame. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.hud_paint(key, fn(hud) [, opts])` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |
+
 ## render/world
 
 Light controls, shader parameters, visibility, presentation and objective markers.

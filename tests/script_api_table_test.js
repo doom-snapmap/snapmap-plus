@@ -259,7 +259,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
   const t = gen.load(root);
-  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'actor', 'ai', 'player', 'mover', 'projectile', 'camera', 'effect', 'light', 'speaker', 'timeline', 'trigger', 'ai_manager', 'hands', 'item', 'weapon', 'peer', 'physics_body', 'sound', 'status_effect', 'view', 'damage_view']);
+  assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'actor', 'ai', 'player', 'mover', 'projectile', 'camera', 'effect', 'light', 'speaker', 'timeline', 'trigger', 'ai_manager', 'hands', 'hud_element', 'item', 'weapon', 'movie', 'peer', 'physics_body', 'sound', 'status_effect', 'view', 'damage_view']);
   const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_ACTOR,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
 });

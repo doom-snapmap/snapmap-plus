@@ -73,8 +73,10 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
 | `ai_manager` | `manager` | `idAIManager` | The current map AI manager. |
 | `hands` | `hands` | `idHands` | The first-person hands of a live player. |
+| `hud_element` | `elem` | `idPlayerHud_ScriptElement` | A retained text or material on the local player HUD. |
 | `item` | `i` | `idInventoryItem` | An item in the live inventory of its owner. |
 | `weapon` | `w` | `idWeapon` | An inventory weapon, including its inherited item methods. |
+| `movie` | `mv` | `idSWF` | A private ActionScript movie loaded for this mod. |
 | `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
 | `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
 | `sound` | `snd` | `idSoundWorld_SoundHandle` | One spatial sound started by audio.play_at, valid while the sound world owns its emitter. |
@@ -127,14 +129,14 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio` | 52 | 1 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
-| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 40 | 9 |
+| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 39 | 9 |
 | [`game`](api/game.md) | `rules` | 1 | 0 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 92 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
-| [`render`](api/render.md) | `bind`, `combat`, `environment`, `world` | 50 | 0 |
+| [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
-| [`ui`](api/ui.md) | `hud` | 20 | 1 |
+| [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 18 |
 
 <!-- api-reference:end -->

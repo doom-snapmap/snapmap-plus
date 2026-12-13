@@ -781,7 +781,7 @@ static const char *k_lua_kit_script =
     "            end,\n"
     "            reticle = function(h, ply, ctx, self)\n"
     "                ret_draws = ret_draws + 1\n"
-    "                h.circle(h.width * 0.5, h.height * 0.5, 16, {1, 0.2, 0.2, 1}, false, 2, 24)\n"
+    "                h.circle(h.width * 0.5, h.height * 0.5, 16, {color={1, 0.2, 0.2, 1},filled=false,thickness=2,segments=24})\n"
     "            end,\n"
     "        },\n"
     "    },\n"
@@ -796,7 +796,7 @@ static const char *k_lua_kit_script =
     "on.hud_paint('check_state', function(h)\n"
     "    h.text(10, 10, string.format('mod=%s changes=%d shots=%d alts=%s oh=%d rd=%d',\n"
     "        tostring(hc:mod_name()), mod_changes, primary_shots,\n"
-    "        table.concat(alt_log, ','), overheated_count, ret_draws), {1,1,1,1}, 1, false)\n"
+    "        table.concat(alt_log, ','), overheated_count, ret_draws), {color={1,1,1,1},scale=1,proportional=false})\n"
     "    if overheated_count > 0 then\n"
     "        hc:set_heat(0)\n"
     "    end\n"
@@ -1035,10 +1035,10 @@ static const char *k_seams_script =
     "end)\n"
     "\n"
     "on.hud_paint('dump_seams', function(h)\n"
-    "    h.text(10, 10, 'FIRE=' .. table.concat(fire_log, '|'), {1,1,1,1}, 1, false)\n"
-    "    h.text(10, 30, 'EDGE=' .. table.concat(edge_log, '|'), {1,1,1,1}, 1, false)\n"
-    "    h.text(10, 50, 'KILL=' .. table.concat(kill_log, '|'), {1,1,1,1}, 1, false)\n"
-    "    h.text(10, 70, 'IMP=' .. table.concat(impact_log, '|'), {1,1,1,1}, 1, false)\n"
+    "    h.text(10, 10, 'FIRE=' .. table.concat(fire_log, '|'), {color={1,1,1,1},scale=1,proportional=false})\n"
+    "    h.text(10, 30, 'EDGE=' .. table.concat(edge_log, '|'), {color={1,1,1,1},scale=1,proportional=false})\n"
+    "    h.text(10, 50, 'KILL=' .. table.concat(kill_log, '|'), {color={1,1,1,1},scale=1,proportional=false})\n"
+    "    h.text(10, 70, 'IMP=' .. table.concat(impact_log, '|'), {color={1,1,1,1},scale=1,proportional=false})\n"
     "end)\n";
 
 static const char *k_client_realm_weapon_script =
@@ -2279,7 +2279,7 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
         "    h.text(0, 0, string.format('p1=%s,%s p2=%s,%s,%s,%s',\n"
         "        tostring(p1_shift), tostring(p1_space),\n"
         "        tostring(p2_shift), tostring(p2_lshift), tostring(p2_rshift), tostring(p2_space)),\n"
-        "        {1,1,1,1}, 1, false)\n"
+        "        {color={1,1,1,1},scale=1,proportional=false})\n"
         "end)\n";
 
     CHECK(sh_script_map_start(&mod, 1, src, 901, 0.0) == 1);
@@ -2417,7 +2417,7 @@ static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script
         "        tostring(hc:is_overheated(ps[1])), tostring(hc:is_overheated(ps[2])),\n"
         "        tostring(hc:mod_name(ps[1])), tostring(hc:mod_name(ps[2])),\n"
         "        tostring(wv.is_inside(ps[1])), tostring(wv.is_inside(ps[2]))),\n"
-        "        {1,1,1,1}, 1, false)\n"
+        "        {color={1,1,1,1},scale=1,proportional=false})\n"
         "end)\n";
 
     CHECK(sh_script_map_start(&mod, 1, src, 903, 0.0) == 1);

@@ -1,0 +1,28 @@
+{
+  "sites": [
+    {
+      "site": "input_event",
+      "kind": "callsite",
+      "target": "UiInputCall",
+      "stolen": 14,
+      "fix": "relative_jcc",
+      "fix_at": 12,
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idCursor*",
+          "sysEvent_t*"
+        ]
+      },
+      "args": [
+        {
+          "name": "event",
+          "type": "table"
+        }
+      ],
+      "push": "sh_ui_input_push",
+      "result": "sh_ui_input_result",
+      "doc": "Filters frame events after the key state update and before cursor dispatch."
+    }
+  ]
+}
