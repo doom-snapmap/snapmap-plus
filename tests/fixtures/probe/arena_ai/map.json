@@ -1,0 +1,5258 @@
+{
+ "customFilterAllocCount": 0,
+ "doorsAndCaps": {
+  "portalDoors": [
+   56,
+   57
+  ],
+  "portalFrames": [
+   -1,
+   -1
+  ],
+  "~type": "idSnapDoorsAndCaps"
+ },
+ "entities": [
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapCapEntity",
+    "inherit": "snapmaps/visblockers/industrial/cap_05",
+    "name": "",
+    "state": {
+     "edit": {
+      "interaction": {
+       "initalState": "interactables/doors/snap_door/Normal/Closed"
+      },
+      "props": {
+       "capDecl": "doors/industrial_cap_05",
+       "doorDecl": "doors/industrial_door_vertical"
+      },
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 0,
+         "y": 1
+        },
+        "mat[1]": {
+         "x": -1,
+         "y": 0
+        }
+       }
+      },
+      "spawnPosition": {
+       "y": 3840
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 56,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapCapEntity",
+    "inherit": "snapmaps/visblockers/industrial/cap_10",
+    "name": "",
+    "state": {
+     "edit": {
+      "interaction": {
+       "initalState": "interactables/doors/snap_door/Normal/Closed"
+      },
+      "props": {
+       "capDecl": "doors/industrial_cap_10",
+       "doorDecl": "doors/industrial_door_vertical"
+      },
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 0,
+         "y": -1
+        },
+        "mat[1]": {
+         "x": 1,
+         "y": 0
+        }
+       }
+      },
+      "spawnPosition": {
+       "y": -1280
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 57,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapGameEntity_ComboStart",
+    "inherit": "player/coop/player_start",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnPosition": {
+       "x": -1800.0,
+       "y": 1000,
+       "z": 0.3040924072
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 61,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "level",
+   "entityDef": {
+    "className": "idSnapMapGameEntity_Level",
+    "inherit": "snapmaps/world/level",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1300,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 62,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "started",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/world/level_started",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1260,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 63,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "archvile",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/archvile",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 64,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_archvile",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1180,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 65,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "baron",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/baron",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 66,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_baron",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1100,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 67,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "cacodemon",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/cacodemon",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 68,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_cacodemon",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1020,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 69,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "cyber_mancubus",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/cyber_mancubus",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 70,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_cyber_mancubus",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -940,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 71,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "hell_beam",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/hell_beam",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 72,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_hell_beam",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -860,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 73,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "hellified_marine",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/hellified_marine",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 768,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 74,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_hellified_marine",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -780,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 75,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "hellified_marine_shotgunner",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/hellified_marine_shotgunner",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 76,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_hellified_marine_shotgunner",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -700,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 77,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "hellknight",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/hellknight",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 78,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_hellknight",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -620,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 79,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "imp",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/imp",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 80,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_imp",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -540,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 81,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "lost_soul",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/lost_soul",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 82,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_lost_soul",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -460,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 83,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "mancubus",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/mancubus",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 84,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_mancubus",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -380,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 85,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "pinky",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/pinky",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 1280,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 86,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_pinky",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -300,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 87,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "revenant",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/revenant",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 88,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_revenant",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -220,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 89,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spectre",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/spectre",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 90,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_spectre",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -140,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 91,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "zombie_scientist",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/zombie_scientist",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 92,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_zombie_scientist",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -60,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 93,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "zombie_security",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/zombie_security",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 94,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_zombie_security",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 20,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 95,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "zombie_unwilling",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/zombie_unwilling",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 96,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_zombie_unwilling",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 100,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 97,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "zombie_welder",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/zombie_welder",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 1792,
+       "z": 0.25
+      },
+      "hideOnStart": false,
+      "teleportSpawn": false,
+      "spawnBehavior": "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH"
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 98,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn_zombie_welder",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 180,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 99,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_0",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1536,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 100,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_1",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1536,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 101,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_2",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1536,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 102,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_3",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 103,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_4",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 104,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_5",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 105,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_6",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1280,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 106,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_7",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1024,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 107,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_8",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1024,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 108,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_9",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1024,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 109,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_10",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 110,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_11",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 111,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_12",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 112,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_13",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -768,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 113,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_14",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -512,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 114,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_15",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -512,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 115,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_16",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -512,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 116,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_17",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 117,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_18",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 118,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_19",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 119,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_20",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -256,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 120,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_21",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 0,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 121,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_22",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 0,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 122,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_23",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 0,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 123,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_24",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 124,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_25",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 125,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_26",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 126,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_27",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 256,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 127,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_28",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 512,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 128,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_29",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 512,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 129,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_30",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 512,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 130,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_31",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 131,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_32",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 132,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_33",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 133,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_34",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 768,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 134,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_35",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1024,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 135,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_36",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1024,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 136,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_37",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1024,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 137,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_38",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 512,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 138,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_39",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 1024,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 139,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_40",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 1536,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 140,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_41",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 6.123233995736766e-17,
+         "y": 1.0
+        },
+        "mat[1]": {
+         "x": -1.0,
+         "y": 6.123233995736766e-17
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1280,
+       "y": 2048,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 141,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_42",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1536,
+       "y": 768,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 142,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_43",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1536,
+       "y": 1280,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 143,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "wall_44",
+   "entityDef": {
+    "className": "idProp_Coop",
+    "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": 1536,
+       "y": 1792,
+       "z": 0.25
+      },
+      "forceContentSolidOnSpawn": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 144,
+   "~type": "idSnapEntity"
+  }
+ ],
+ "instanceEntities": {
+  "keyValues": [
+   0,
+   86,
+   86
+  ],
+  "values": [
+   56,
+   57,
+   61,
+   62,
+   63,
+   64,
+   65,
+   66,
+   67,
+   68,
+   69,
+   70,
+   71,
+   72,
+   73,
+   74,
+   75,
+   76,
+   77,
+   78,
+   79,
+   80,
+   81,
+   82,
+   83,
+   84,
+   85,
+   86,
+   87,
+   88,
+   89,
+   90,
+   91,
+   92,
+   93,
+   94,
+   95,
+   96,
+   97,
+   98,
+   99,
+   100,
+   101,
+   102,
+   103,
+   104,
+   105,
+   106,
+   107,
+   108,
+   109,
+   110,
+   111,
+   112,
+   113,
+   114,
+   115,
+   116,
+   117,
+   118,
+   119,
+   120,
+   121,
+   122,
+   123,
+   124,
+   125,
+   126,
+   127,
+   128,
+   129,
+   130,
+   131,
+   132,
+   133,
+   134,
+   135,
+   136,
+   137,
+   138,
+   139,
+   140,
+   141,
+   142,
+   143,
+   144
+  ],
+  "~type": "idIndexMultimap"
+ },
+ "instances": [
+  {
+   "difficultyOffset": 0,
+   "environmentName": "snapmap/base",
+   "layerMask": 1,
+   "moduleName": "maps/modules/ind_dlc/ind_totally_blank_room_4x.decl",
+   "orientation": 0,
+   "origin": {
+    "x": 1152.0,
+    "y": -2944.0,
+    "z": 0.0,
+    "~type": "idVec3"
+   },
+   "restrictionMask": 0,
+   "~type": "idSnapInstance"
+  }
+ ],
+ "references": {
+  "entityEntRefs": {
+   "keyValues": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "values": [
+    -1,
+    -1,
+    -1
+   ],
+   "~type": "idIndexMultimap"
+  },
+  "entityVarRefs": {
+   "keyValues": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10,
+    11,
+    11,
+    12,
+    12,
+    13,
+    13,
+    14,
+    14,
+    15,
+    15,
+    16,
+    16,
+    17,
+    17,
+    18,
+    18,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19,
+    19
+   ],
+   "values": [
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215
+   ],
+   "~type": "idIndexMultimap"
+  },
+  "~type": "idSnapReferences"
+ },
+ "snapSlotSettings": [
+  {
+   "race": 0,
+   "state": 0,
+   "team": 0,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 0,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 1,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 1,
+   "~type": "snapLobbySlotSetting_t"
+  }
+ ],
+ "tags": [],
+ "targets": {
+  "connections": [
+   -63,
+   63,
+   -64,
+   65,
+   67,
+   69,
+   71,
+   73,
+   75,
+   77,
+   79,
+   81,
+   83,
+   85,
+   87,
+   89,
+   91,
+   93,
+   95,
+   97,
+   99,
+   -66,
+   64,
+   -68,
+   66,
+   -70,
+   68,
+   -72,
+   70,
+   -74,
+   72,
+   -76,
+   74,
+   -78,
+   76,
+   -80,
+   78,
+   -82,
+   80,
+   -84,
+   82,
+   -86,
+   84,
+   -88,
+   86,
+   -90,
+   88,
+   -92,
+   90,
+   -94,
+   92,
+   -96,
+   94,
+   -98,
+   96,
+   -100,
+   98
+  ],
+  "entitySources": {
+   "keyValues": [],
+   "values": [],
+   "~type": "idIndexMultimap"
+  },
+  "entityTargets": {
+   "keyValues": [],
+   "values": [],
+   "~type": "idIndexMultimap"
+  },
+  "~type": "idSnapTargets"
+ },
+ "useIntroFadeIn": false,
+ "useSPLimits": false,
+ "useSPModels": false,
+ "variables": {
+  "allocCount": [
+   2,
+   4,
+   2,
+   0,
+   0,
+   0,
+   0,
+   0,
+   4,
+   0
+  ],
+  "boolean": [
+   {
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Boolean 1",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": false,
+    "~type": "snapVarBoolean_t"
+   }
+  ],
+  "cachedEntity": [],
+  "color": [],
+  "customEvent": [],
+  "integer": [
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Integer 1",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   }
+  ],
+  "number": [
+   {
+    "bounds": {
+     "maxRange": 1000.0,
+     "minRange": 0.0,
+     "~type": "idRange < float >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Number 3",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0.0,
+    "~type": "snapVarNumber_t"
+   }
+  ],
+  "persistentInteger": [
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 0",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 1",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 2",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 3",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 4",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 5",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 6",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 7",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 8",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 9",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 10",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 11",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 12",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 13",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 14",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 15",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   }
+  ],
+  "playerResource": [],
+  "string": [],
+  "teamResource": [],
+  "~type": "idSnapVariables"
+ },
+ "version": 111,
+ "~type": "idSnapMap",
+ "~version": 111
+}

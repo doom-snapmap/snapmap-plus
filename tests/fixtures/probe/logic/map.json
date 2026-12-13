@@ -1,0 +1,2360 @@
+{
+ "customFilterAllocCount": 0,
+ "doorsAndCaps": {
+  "portalDoors": [
+   56,
+   57
+  ],
+  "portalFrames": [
+   -1,
+   -1
+  ],
+  "~type": "idSnapDoorsAndCaps"
+ },
+ "entities": [
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapCapEntity",
+    "inherit": "snapmaps/visblockers/industrial/cap_05",
+    "name": "",
+    "state": {
+     "edit": {
+      "interaction": {
+       "initalState": "interactables/doors/snap_door/Normal/Closed"
+      },
+      "props": {
+       "capDecl": "doors/industrial_cap_05",
+       "doorDecl": "doors/industrial_door_vertical"
+      },
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 0,
+         "y": 1
+        },
+        "mat[1]": {
+         "x": -1,
+         "y": 0
+        }
+       }
+      },
+      "spawnPosition": {
+       "y": 3840
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 56,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapCapEntity",
+    "inherit": "snapmaps/visblockers/industrial/cap_10",
+    "name": "",
+    "state": {
+     "edit": {
+      "interaction": {
+       "initalState": "interactables/doors/snap_door/Normal/Closed"
+      },
+      "props": {
+       "capDecl": "doors/industrial_cap_10",
+       "doorDecl": "doors/industrial_door_vertical"
+      },
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 0,
+         "y": -1
+        },
+        "mat[1]": {
+         "x": 1,
+         "y": 0
+        }
+       }
+      },
+      "spawnPosition": {
+       "y": -1280
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 57,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "",
+   "entityDef": {
+    "className": "idSnapMapGameEntity_ComboStart",
+    "inherit": "player/coop/player_start",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnPosition": {
+       "x": -1800.0,
+       "y": 1000,
+       "z": 0.3040924072
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 61,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "level",
+   "entityDef": {
+    "className": "idSnapMapGameEntity_Level",
+    "inherit": "snapmaps/world/level",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1300,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 62,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "started",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/world/level_started",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1260,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 63,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "fire_relay",
+   "entityDef": {
+    "className": "idSnapMapAction_Logic_Fire",
+    "inherit": "snapmaps/action/logic/fire",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1220,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 64,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "relay",
+   "entityDef": {
+    "className": "idSnapMapLogic_Relay",
+    "inherit": "snapmaps/logic/relay",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1180,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 65,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "on_relay",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/logic/logic_fired",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1140,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 66,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "fire_timer",
+   "entityDef": {
+    "className": "idSnapMapAction_Logic_Fire",
+    "inherit": "snapmaps/action/logic/fire",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1100,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 67,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "timer",
+   "entityDef": {
+    "className": "idSnapMapLogic_Delay",
+    "inherit": "snapmaps/logic/delay",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1060,
+       "y": 400,
+       "z": 64
+      },
+      "timerDuration": {
+       "constantValue": 1.0
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 68,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "on_timer",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/logic/logic_fired",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -1020,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 69,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "fire_counter",
+   "entityDef": {
+    "className": "idSnapMapAction_Logic_Fire",
+    "inherit": "snapmaps/action/logic/fire",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -980,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 70,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "counter",
+   "entityDef": {
+    "className": "idSnapMapLogic_Count",
+    "inherit": "snapmaps/logic/count",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -940,
+       "y": 400,
+       "z": 64
+      },
+      "startingValue": 1
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 71,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "on_counter",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/logic/logic_fired",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -900,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 72,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "fire_script",
+   "entityDef": {
+    "className": "idSnapMapAction_Logic_Fire",
+    "inherit": "snapmaps/action/logic/fire",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -860,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 73,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "script",
+   "entityDef": {
+    "className": "idSnapMapLogic_Relay",
+    "inherit": "snapmaps/logic/relay",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -820,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 74,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "on_script",
+   "entityDef": {
+    "className": "idSnapMapListener_Simple",
+    "inherit": "snapmaps/listener/logic/logic_fired",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -780,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 75,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "encounter",
+   "entityDef": {
+    "className": "idPlaceableSnapAIEncounter",
+    "inherit": "snapmaps/placeablesnapaiencounter/imp",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -600,
+       "y": 1300,
+       "z": 0.25
+      },
+      "hideOnStart": true
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 76,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "spawn",
+   "entityDef": {
+    "className": "idSnapMapAction_SpawnEncounter",
+    "inherit": "snapmaps/action/encounter/spawn",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -700,
+       "y": 400,
+       "z": 64
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 77,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "probe_integer",
+   "entityDef": {
+    "className": "idSnapMapVariable",
+    "inherit": "snapmaps/variable/integer",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -660,
+       "y": 400,
+       "z": 64
+      },
+      "varInfo": {
+       "variableType": 0,
+       "variableIndex": 0
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 78,
+   "~type": "idSnapEntity"
+  },
+  {
+   "customIcon": {
+    "targetType": "idDeclSnapCustomIcon",
+    "value": null,
+    "~type": "|pointer"
+   },
+   "displayName": "probe_boolean",
+   "entityDef": {
+    "className": "idSnapMapVariable",
+    "inherit": "snapmaps/variable/boolean",
+    "name": "",
+    "state": {
+     "edit": {
+      "spawnOrientation": {
+       "mat": {
+        "mat[0]": {
+         "x": 1.0
+        },
+        "mat[1]": {
+         "y": 1.0
+        }
+       }
+      },
+      "spawnPosition": {
+       "x": -620,
+       "y": 400,
+       "z": 64
+      },
+      "varInfo": {
+       "variableType": 2,
+       "variableIndex": 0
+      }
+     }
+    },
+    "targetType": "idDeclEntityDef",
+    "~type": "idDeclEntityDef",
+    "~version": 26
+   },
+   "isMegaModel": false,
+   "layerMask": 1,
+   "pinned": true,
+   "restrictionMask": 0,
+   "uniqueId": 79,
+   "~type": "idSnapEntity"
+  }
+ ],
+ "instanceEntities": {
+  "keyValues": [
+   0,
+   21,
+   21
+  ],
+  "values": [
+   56,
+   57,
+   61,
+   62,
+   63,
+   64,
+   65,
+   66,
+   67,
+   68,
+   69,
+   70,
+   71,
+   72,
+   73,
+   74,
+   75,
+   76,
+   77,
+   78,
+   79
+  ],
+  "~type": "idIndexMultimap"
+ },
+ "instances": [
+  {
+   "difficultyOffset": 0,
+   "environmentName": "snapmap/base",
+   "layerMask": 1,
+   "moduleName": "maps/modules/ind_dlc/ind_totally_blank_room_4x.decl",
+   "orientation": 0,
+   "origin": {
+    "x": 1152.0,
+    "y": -2944.0,
+    "z": 0.0,
+    "~type": "idVec3"
+   },
+   "restrictionMask": 0,
+   "~type": "idSnapInstance"
+  }
+ ],
+ "references": {
+  "entityEntRefs": {
+   "keyValues": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+   ],
+   "values": [
+    -1,
+    -1,
+    -1
+   ],
+   "~type": "idIndexMultimap"
+  },
+  "entityVarRefs": {
+   "keyValues": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    2,
+    2,
+    3,
+    4,
+    4,
+    5,
+    6,
+    6,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    11,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+   ],
+   "values": [
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    16777215,
+    0,
+    33554432
+   ],
+   "~type": "idIndexMultimap"
+  },
+  "~type": "idSnapReferences"
+ },
+ "snapSlotSettings": [
+  {
+   "race": 0,
+   "state": 0,
+   "team": 0,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 0,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 1,
+   "~type": "snapLobbySlotSetting_t"
+  },
+  {
+   "race": 0,
+   "state": 0,
+   "team": 1,
+   "~type": "snapLobbySlotSetting_t"
+  }
+ ],
+ "tags": [],
+ "targets": {
+  "connections": [
+   -63,
+   63,
+   -64,
+   64,
+   -65,
+   65,
+   -66,
+   66,
+   -67,
+   67,
+   -68,
+   68,
+   -69,
+   69,
+   -70,
+   70,
+   -71,
+   71,
+   -72,
+   72,
+   -73,
+   73,
+   -74,
+   74,
+   -75,
+   75,
+   -76,
+   77,
+   -78,
+   76
+  ],
+  "entitySources": {
+   "keyValues": [],
+   "values": [],
+   "~type": "idIndexMultimap"
+  },
+  "entityTargets": {
+   "keyValues": [],
+   "values": [],
+   "~type": "idIndexMultimap"
+  },
+  "~type": "idSnapTargets"
+ },
+ "useIntroFadeIn": false,
+ "useSPLimits": false,
+ "useSPModels": false,
+ "variables": {
+  "allocCount": [
+   2,
+   4,
+   2,
+   0,
+   0,
+   0,
+   0,
+   0,
+   4,
+   0
+  ],
+  "boolean": [
+   {
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "probe_boolean",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": false,
+    "~type": "snapVarBoolean_t"
+   }
+  ],
+  "cachedEntity": [],
+  "color": [],
+  "customEvent": [],
+  "integer": [
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "probe_integer",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   }
+  ],
+  "number": [
+   {
+    "bounds": {
+     "maxRange": 1000.0,
+     "minRange": 0.0,
+     "~type": "idRange < float >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Number 3",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0.0,
+    "~type": "snapVarNumber_t"
+   }
+  ],
+  "persistentInteger": [
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 0",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 1",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 2",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 3",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 4",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 5",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 6",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 7",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 8",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 9",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 10",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 11",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 12",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 13",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 14",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   },
+   {
+    "bounds": {
+     "maxRange": 10000,
+     "minRange": -10000,
+     "~type": "idRange < int >"
+    },
+    "info": {
+     "customIcon": {
+      "targetType": "idDeclSnapCustomIcon",
+      "value": null,
+      "~type": "|pointer"
+     },
+     "name": "Persistent Integer 15",
+     "~type": "snapVarInfo_t"
+    },
+    "initialValue": 0,
+    "~type": "snapVarInteger_t"
+   }
+  ],
+  "playerResource": [],
+  "string": [],
+  "teamResource": [],
+  "~type": "idSnapVariables"
+ },
+ "version": 111,
+ "~type": "idSnapMap",
+ "~version": 111
+}

@@ -1,0 +1,920 @@
+{
+ "name": "arena_ai",
+ "needs": [],
+ "notes": "Stock encounters in separate ambush cells. Arm the selected actor with current hold.",
+ "entities": {
+  "level": {
+   "class": "idSnapMapGameEntity_Level",
+   "inherit": "snapmaps/world/level",
+   "uid": 62,
+   "at": [
+    -1300,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "started": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/world/level_started",
+   "uid": 63,
+   "at": [
+    -1260,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "archvile": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/archvile",
+   "uid": 64,
+   "at": [
+    -1280,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_archvile": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 65,
+   "at": [
+    -1180,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "baron": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/baron",
+   "uid": 66,
+   "at": [
+    -768,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_baron": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 67,
+   "at": [
+    -1100,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "cacodemon": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/cacodemon",
+   "uid": 68,
+   "at": [
+    -256,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_cacodemon": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 69,
+   "at": [
+    -1020,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "cyber_mancubus": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/cyber_mancubus",
+   "uid": 70,
+   "at": [
+    256,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_cyber_mancubus": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 71,
+   "at": [
+    -940,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "hell_beam": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/hell_beam",
+   "uid": 72,
+   "at": [
+    768,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_hell_beam": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 73,
+   "at": [
+    -860,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "hellified_marine": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/hellified_marine",
+   "uid": 74,
+   "at": [
+    1280,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_hellified_marine": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 75,
+   "at": [
+    -780,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "hellified_marine_shotgunner": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/hellified_marine_shotgunner",
+   "uid": 76,
+   "at": [
+    -1280,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_hellified_marine_shotgunner": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 77,
+   "at": [
+    -700,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "hellknight": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/hellknight",
+   "uid": 78,
+   "at": [
+    -768,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_hellknight": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 79,
+   "at": [
+    -620,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "imp": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/imp",
+   "uid": 80,
+   "at": [
+    -256,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_imp": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 81,
+   "at": [
+    -540,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "lost_soul": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/lost_soul",
+   "uid": 82,
+   "at": [
+    256,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_lost_soul": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 83,
+   "at": [
+    -460,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "mancubus": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/mancubus",
+   "uid": 84,
+   "at": [
+    768,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_mancubus": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 85,
+   "at": [
+    -380,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "pinky": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/pinky",
+   "uid": 86,
+   "at": [
+    1280,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_pinky": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 87,
+   "at": [
+    -300,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "revenant": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/revenant",
+   "uid": 88,
+   "at": [
+    -1280,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_revenant": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 89,
+   "at": [
+    -220,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "spectre": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/spectre",
+   "uid": 90,
+   "at": [
+    -768,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_spectre": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 91,
+   "at": [
+    -140,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "zombie_scientist": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_scientist",
+   "uid": 92,
+   "at": [
+    -256,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_zombie_scientist": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 93,
+   "at": [
+    -60,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "zombie_security": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_security",
+   "uid": 94,
+   "at": [
+    256,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_zombie_security": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 95,
+   "at": [
+    20,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "zombie_unwilling": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_unwilling",
+   "uid": 96,
+   "at": [
+    768,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_zombie_unwilling": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 97,
+   "at": [
+    100,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "zombie_welder": {
+   "class": "idPlaceableSnapAIEncounter",
+   "inherit": "snapmaps/placeablesnapaiencounter/zombie_welder",
+   "uid": 98,
+   "at": [
+    1280,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "spawn_zombie_welder": {
+   "class": "idSnapMapAction_SpawnEncounter",
+   "inherit": "snapmaps/action/encounter/spawn",
+   "uid": 99,
+   "at": [
+    180,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "wall_0": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 100,
+   "at": [
+    -1536,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_1": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 101,
+   "at": [
+    -1536,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_2": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 102,
+   "at": [
+    -1536,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_3": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 103,
+   "at": [
+    -1280,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_4": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 104,
+   "at": [
+    -1280,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_5": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 105,
+   "at": [
+    -1280,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_6": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 106,
+   "at": [
+    -1280,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_7": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 107,
+   "at": [
+    -1024,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_8": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 108,
+   "at": [
+    -1024,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_9": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 109,
+   "at": [
+    -1024,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_10": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 110,
+   "at": [
+    -768,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_11": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 111,
+   "at": [
+    -768,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_12": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 112,
+   "at": [
+    -768,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_13": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 113,
+   "at": [
+    -768,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_14": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 114,
+   "at": [
+    -512,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_15": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 115,
+   "at": [
+    -512,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_16": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 116,
+   "at": [
+    -512,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_17": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 117,
+   "at": [
+    -256,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_18": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 118,
+   "at": [
+    -256,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_19": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 119,
+   "at": [
+    -256,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_20": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 120,
+   "at": [
+    -256,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_21": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 121,
+   "at": [
+    0,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_22": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 122,
+   "at": [
+    0,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_23": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 123,
+   "at": [
+    0,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_24": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 124,
+   "at": [
+    256,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_25": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 125,
+   "at": [
+    256,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_26": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 126,
+   "at": [
+    256,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_27": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 127,
+   "at": [
+    256,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_28": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 128,
+   "at": [
+    512,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_29": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 129,
+   "at": [
+    512,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_30": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 130,
+   "at": [
+    512,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_31": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 131,
+   "at": [
+    768,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_32": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 132,
+   "at": [
+    768,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_33": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 133,
+   "at": [
+    768,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_34": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 134,
+   "at": [
+    768,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_35": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 135,
+   "at": [
+    1024,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_36": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 136,
+   "at": [
+    1024,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_37": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 137,
+   "at": [
+    1024,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_38": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 138,
+   "at": [
+    1280,
+    512,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_39": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 139,
+   "at": [
+    1280,
+    1024,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_40": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 140,
+   "at": [
+    1280,
+    1536,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_41": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 141,
+   "at": [
+    1280,
+    2048,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_42": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 142,
+   "at": [
+    1536,
+    768,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_43": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 143,
+   "at": [
+    1536,
+    1280,
+    0.25
+   ],
+   "doc": ""
+  },
+  "wall_44": {
+   "class": "idProp_Coop",
+   "inherit": "snapmaps/props/building_blocks/building_blocks_wall_512d_256h",
+   "uid": 144,
+   "at": [
+    1536,
+    1792,
+    0.25
+   ],
+   "doc": ""
+  }
+ }
+}
