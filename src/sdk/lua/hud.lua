@@ -145,8 +145,8 @@ function M.panel(spec)
         if state.title and state.title ~= "" then
             local title = eval_str(state.title, "")
             if title ~= "" then
-                h.text(state.x + state.padding, state.y + state.padding,
-                       title, state.title_color, state.title_scale, state.proportional)
+                h.text(state.x + state.padding, state.y + state.padding, title,
+                    { color = state.title_color, scale = state.title_scale, proportional = state.proportional })
             end
         end
         if type(state.draw) == "function" then
@@ -222,10 +222,11 @@ function M.bar(spec)
         if state.label ~= nil then
             local text = eval_str(state.label, "")
             if text ~= "" then
-                local tw, th = ui.measure_text(text, state.label_scale, state.proportional)
+                local tw, th = ui.measure_text(text, { scale = state.label_scale, proportional = state.proportional })
                 local tx = state.x + (state.w - tw) * 0.5
                 local ty = state.y + (state.h - th) * 0.5
-                h.text(tx, ty, text, state.label_color, state.label_scale, state.proportional)
+                h.text(tx, ty, text,
+                    { color = state.label_color, scale = state.label_scale, proportional = state.proportional })
             end
         end
     end)
@@ -314,11 +315,11 @@ function M.reticle(spec)
             h.line(cx, cy + gap, cx, cy + gap + len, t, state.color)
         end
         if state.dot_radius > 0 then
-            h.circle(cx, cy, state.dot_radius, state.color, true, 1, 16)
+            h.circle(cx, cy, state.dot_radius, { color = state.color, filled = true, thickness = 1, segments = 16 })
         end
         if state.ring_radius > 0 then
-            h.circle(cx, cy, state.ring_radius, state.ring_color or state.color, false,
-                     state.ring_thickness, state.ring_segments)
+            h.circle(cx, cy, state.ring_radius,
+                { color = state.ring_color or state.color, filled = false, thickness = state.ring_thickness, segments = state.ring_segments })
         end
         if state.arc_radius > 0 and state.arc_fraction ~= nil then
             local frac = math.max(0, math.min(1, eval_num(state.arc_fraction, 0)))
@@ -326,7 +327,7 @@ function M.reticle(spec)
                 local start_a = state.arc_start_deg
                 local end_a = start_a + 360.0 * frac
                 h.arc(cx, cy, state.arc_radius, start_a, end_a,
-                      state.arc_thickness, state.arc_color or state.color, state.arc_segments)
+                    { thickness = state.arc_thickness, color = state.arc_color or state.color, segments = state.arc_segments })
             end
         end
     end)
@@ -400,7 +401,7 @@ function M.world_marker(spec)
             sy = math.max(pad, math.min(h.height - pad, sy))
         end
         if state.radius > 0 then
-            h.circle(sx, sy, state.radius, state.color, true, 1, 16)
+            h.circle(sx, sy, state.radius, { color = state.color, filled = true, thickness = 1, segments = 16 })
         end
         if state.bar_fraction ~= nil then
             local frac = math.max(0, math.min(1, eval_num(state.bar_fraction, 0)))
@@ -410,10 +411,11 @@ function M.world_marker(spec)
         if state.label ~= nil then
             local text = eval_str(state.label, "")
             if text ~= "" then
-                local tw, th = ui.measure_text(text, state.scale, state.proportional)
+                local tw, th = ui.measure_text(text, { scale = state.scale, proportional = state.proportional })
                 local top_y = sy - state.radius - th - 4
                 if state.bar_fraction ~= nil then top_y = top_y - state.bar_h - 4 end
-                h.text(sx - tw * 0.5, top_y, text, state.color, state.scale, state.proportional)
+                h.text(sx - tw * 0.5, top_y, text,
+                    { color = state.color, scale = state.scale, proportional = state.proportional })
             end
         end
     end)
@@ -421,7 +423,7 @@ function M.world_marker(spec)
     return handle
 end
 
--- Retained wrapper around DOOM's native createHUDElement player events.
+-- Retained wrapper for a local player HUD element.
 -- ply: player entity; name: unique element name; spec: { x, y, w, h, color, material,
 --      text, text_scale, uv, visible }
 function M.stock_element(ply, name, spec)
@@ -430,42 +432,43 @@ function M.stock_element(ply, name, spec)
     spec = spec or {}
     local destroyed = false
 
-    ply:run_event("createHUDElement", name)
+    local elem, reason = ply:hud_element(name)
+    if not elem then return nil, reason end
 
     local handle = { name = name }
     function handle:set_position(x, y, w, h)
         if destroyed then return end
-        ply:run_event("setHUDElementPosition", name, x, y, w, h)
+        return elem:set_rect(x, y, w, h)
     end
     function handle:set_uv(u1, v1, u2, v2)
         if destroyed then return end
-        ply:run_event("setHUDElementUV", name, u1, v1, u2, v2)
+        return elem:set_uv(u1, v1, u2, v2)
     end
     function handle:set_color(rgba)
         if destroyed or type(rgba) ~= "table" then return end
-        ply:run_event("setHUDElementColor", name,
-                      rgba[1] or 1, rgba[2] or 1, rgba[3] or 1, rgba[4] or 1)
+        return elem:set_color(rgba)
     end
     function handle:set_material(mat)
         if destroyed or not mat then return end
-        ply:run_event("setHUDElementMaterial", name, mat)
+        return elem:set_material(mat)
     end
     function handle:set_text(text)
         if destroyed then return end
-        ply:run_event("setHUDElementText", name, tostring(text or ""))
+        return elem:set_text(tostring(text or ""))
     end
     function handle:set_text_scale(scale)
         if destroyed then return end
-        ply:run_event("setHUDElementTextScale", name, tonumber(scale) or 1.0)
+        return elem:set_text_scale(tonumber(scale) or 1.0)
     end
     function handle:show(visible)
         if destroyed then return end
-        ply:run_event("showHUDElement", name, visible ~= false)
+        if visible == false then return elem:hide() end
+        return elem:show()
     end
     function handle:destroy()
         if destroyed then return end
-        destroyed = true
-        ply:run_event("destroyHUDElement", name)
+        destroyed = elem:remove()
+        return destroyed
     end
 
     if spec.x and spec.y and spec.w and spec.h then

@@ -13,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_hud.h"
-#include "../../script_api_common.h"
+#include "script_ui.h"
+#include "../../script_internal.h"
+#include "../render/render_colour.h"
 
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
@@ -40,6 +42,12 @@ typedef struct sh_draw3d_line {
 
 static sh_hud_op      g_stage[SH_HUD_OP_MAX];
 static int            g_nstage;
+static int            g_painting;
+#ifndef SH_SCRIPT_PURE
+static void *g_font_list;
+static void *(*g_lookup_font)(void *, const char *, uint64_t);
+static void *(*g_load_font)(void *, const char *, int, int);
+#endif
 static sh_hud_op      g_front[SH_HUD_OP_MAX];
 static int            g_nfront;
 static sh_draw3d_line g_d3d_stage[SH_DRAW3D_MAX];
@@ -174,13 +182,15 @@ static sh_hud_glyph_advance_fn  g_test_glyph_fn;
 static float                    g_test_glyph_line_h = 16.0f;
 
 #ifndef SH_SCRIPT_PURE
+static int   g_stock_hud_hooked;
+static int   g_cursor_hooked;
 static void  want_hud_hook(void);
 static void  want_stock_hud_hook(void);
 static void  want_cursor_hooks(void);
 static void *play_render_world(void);
 static int   engine_read_cursor(float *out_x, float *out_y);
 static void  engine_font_char_size(float *out_w, float *out_h);
-static int   engine_font_measure_glyph(uint32_t ch, float *out_advance);
+static int   engine_font_measure_glyph(void *family, uint32_t ch, float *out_advance);
 #endif
 
 static uint32_t pack_rgba(const float c[4])
@@ -508,7 +518,7 @@ void sh_script_hud_set_glyph_provider(sh_hud_glyph_advance_fn fn, float line_h)
     g_test_glyph_line_h = (line_h > 0.0f) ? line_h : 16.0f;
 }
 
-void sh_script_hud_measure_text(const char *text, float scale, int proportional,
+static void measure_family(void *family, const char *text, float scale, int proportional,
                                 float *out_w, float *out_h)
 {
     float char_w = 8.0f, char_h = 16.0f;
@@ -545,7 +555,7 @@ void sh_script_hud_measure_text(const char *text, float scale, int proportional,
 #ifndef SH_SCRIPT_PURE
             else {
                 float eadv = 0.0f;
-                if (engine_font_measure_glyph((uint32_t)*p, &eadv)) adv = eadv;
+                if (engine_font_measure_glyph(family, (uint32_t)*p, &eadv)) adv = eadv;
             }
 #endif
             cur_w += adv * scale;
@@ -664,6 +674,11 @@ void sh_script_hud_set_cursor_pos(float x, float y)
 
 /* ============================================================ Lua bindings */
 
+void sh_script_hud_measure_text(const char *text, float scale, int proportional, float *w, float *h)
+{
+    measure_family(NULL, text, scale, proportional, w, h);
+}
+
 static void parse_rgba(lua_State *L, int idx, float out[4])
 {
     int i;
@@ -671,6 +686,11 @@ static void parse_rgba(lua_State *L, int idx, float out[4])
     if (lua_type(L, idx) != LUA_TTABLE) return;
     for (i = 0; i < 4; i++) {
         lua_rawgeti(L, idx, i + 1);
+        if (lua_isnil(L, -1)) {
+            static const char *keys[] = {"r","g","b","a"};
+            lua_pop(L, 1);
+            lua_getfield(L, idx, keys[i]);
+        }
         if (lua_type(L, -1) == LUA_TNUMBER) {
             double v = lua_tonumber(L, -1);
             if (v == v) {
@@ -681,6 +701,14 @@ static void parse_rgba(lua_State *L, int idx, float out[4])
         }
         lua_pop(L, 1);
     }
+}
+
+static void opt_color(lua_State *L, int idx, float rgba[4])
+{
+    int has = ui_field(L, idx, "color");
+    if (has) luaL_checktype(L, -1, LUA_TTABLE);
+    parse_rgba(L, has ? -1 : lua_gettop(L) + 1, rgba);
+    if (has) lua_pop(L, 1);
 }
 
 static void parse_uv(lua_State *L, int idx, sh_hud_op *op)
@@ -707,6 +735,8 @@ static void push_rect_op(float x, float y, float w, float h, const float rgba[4]
 
 static int l_hud_rect(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
@@ -714,28 +744,33 @@ static int l_hud_rect(lua_State *L)
     float c[4];
     parse_rgba(L, 5, c);
     push_rect_op(x, y, w, h, c);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_outline(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 4) return ui_bool(L, 0);
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
     float h = (float)luaL_checknumber(L, 4);
     float t = (float)luaL_optnumber(L, 5, 2.0);
     float c[4];
+    if (!(w > 0 && h > 0)) return ui_bool(L, 0);
     if (t < 1.0f) t = 1.0f;
     parse_rgba(L, 6, c);
     push_rect_op(x, y, w, t, c);
     push_rect_op(x, y + h - t, w, t, c);
     push_rect_op(x, y + t, t, h - 2.0f * t, c);
     push_rect_op(x + w - t, y + t, t, h - 2.0f * t, c);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_bar(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 2) return ui_bool(L, 0);
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
@@ -749,7 +784,7 @@ static int l_hud_bar(lua_State *L)
     else { bg[0] = 0.0f; bg[1] = 0.0f; bg[2] = 0.0f; bg[3] = 0.55f; }
     push_rect_op(x, y, w, h, bg);
     if (frac > 0.0f) push_rect_op(x, y, w * frac, h, fg);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 /* The material an image call names, as every script call names content: a plain name is this mod's own
@@ -762,6 +797,8 @@ static const char *image_material(lua_State *L, int arg, const char *call)
 
 static int l_hud_image(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
@@ -769,7 +806,7 @@ static int l_hud_image(lua_State *L)
     const char *mat = image_material(L, 5, "hud.image");
     float c[4];
     sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return 0;
+    if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return ui_bool(L, 0);
     parse_rgba(L, 6, c);
     op = &g_stage[g_nstage++];
     memset(op, 0, sizeof *op);
@@ -778,11 +815,13 @@ static int l_hud_image(lua_State *L)
     parse_uv(L, 7, op);
     memcpy(op->rgba, c, sizeof op->rgba);
     strncpy_s(op->text, sizeof op->text, mat, _TRUNCATE);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_image_rot(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
@@ -791,7 +830,7 @@ static int l_hud_image_rot(lua_State *L)
     const char *mat = image_material(L, 6, "hud.image_rot");
     float c[4];
     sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return 0;
+    if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return ui_bool(L, 0);
     parse_rgba(L, 7, c);
     op = &g_stage[g_nstage++];
     memset(op, 0, sizeof *op);
@@ -801,11 +840,13 @@ static int l_hud_image_rot(lua_State *L)
     parse_uv(L, 8, op);
     memcpy(op->rgba, c, sizeof op->rgba);
     strncpy_s(op->text, sizeof op->text, mat, _TRUNCATE);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_line(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
     float x1 = (float)luaL_checknumber(L, 1);
     float y1 = (float)luaL_checknumber(L, 2);
     float x2 = (float)luaL_checknumber(L, 3);
@@ -813,7 +854,7 @@ static int l_hud_line(lua_State *L)
     float thickness = (float)luaL_optnumber(L, 5, 2.0);
     float c[4];
     sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX) return 0;
+    if (x1 == x2 && y1 == y2) return ui_bool(L, 0);
     if (thickness < 1.0f) thickness = 1.0f;
     parse_rgba(L, 6, c);
     op = &g_stage[g_nstage++];
@@ -822,24 +863,27 @@ static int l_hud_line(lua_State *L)
     op->x = x1; op->y = y1; op->w = x2; op->h = y2;
     op->scale = thickness;
     memcpy(op->rgba, c, sizeof op->rgba);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_circle(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
+    ui_opts(L, 4, SH_API_PART_UI_HUD, "circle");
     float cx = (float)luaL_checknumber(L, 1);
     float cy = (float)luaL_checknumber(L, 2);
     float radius = (float)luaL_checknumber(L, 3);
     float c[4];
-    int filled = lua_isnoneornil(L, 5) ? 0 : lua_toboolean(L, 5);
-    float thickness = (float)luaL_optnumber(L, 6, 2.0);
-    int segments = (int)luaL_optinteger(L, 7, 32);
+    int filled = ui_flag(L, 4, "filled", 0);
+    float thickness = (float)ui_num(L, 4, "thickness", 2.0);
+    int segments = (int)ui_int(L, 4, "segments", 32);
     sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX || !(radius > 0.0f)) return 0;
+    if (g_nstage >= SH_HUD_OP_MAX || !(radius > 0.0f)) return ui_bool(L, 0);
     if (thickness < 1.0f) thickness = 1.0f;
     if (segments < 8) segments = 8;
     if (segments > 96) segments = 96;
-    parse_rgba(L, 4, c);
+    opt_color(L, 4, c);
     op = &g_stage[g_nstage++];
     memset(op, 0, sizeof *op);
     op->kind = SH_HUD_OP_CIRCLE;
@@ -848,25 +892,28 @@ static int l_hud_circle(lua_State *L)
     op->scale = thickness;
     op->segments = segments;
     memcpy(op->rgba, c, sizeof op->rgba);
-    return 0;
+    return ui_bool(L, g_nstage > before);
 }
 
 static int l_hud_arc(lua_State *L)
 {
+    int before = g_nstage;
+    if (!g_painting || before > SH_HUD_OP_MAX - 1) return ui_bool(L, 0);
+    ui_opts(L, 6, SH_API_PART_UI_HUD, "arc");
     float cx = (float)luaL_checknumber(L, 1);
     float cy = (float)luaL_checknumber(L, 2);
     float radius = (float)luaL_checknumber(L, 3);
     float start_deg = (float)luaL_checknumber(L, 4);
     float end_deg = (float)luaL_checknumber(L, 5);
-    float thickness = (float)luaL_optnumber(L, 6, 2.0);
+    float thickness = (float)ui_num(L, 6, "thickness", 2.0);
     float c[4];
-    int segments = (int)luaL_optinteger(L, 8, 24);
+    int segments = (int)ui_int(L, 6, "segments", 24);
     sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX || !(radius > 0.0f) || fabsf(end_deg - start_deg) < 1e-3f) return 0;
+    if (g_nstage >= SH_HUD_OP_MAX || !(radius > 0.0f) || fabsf(end_deg - start_deg) < 1e-3f) return ui_bool(L, 0);
     if (thickness < 1.0f) thickness = 1.0f;
     if (segments < 4) segments = 4;
     if (segments > 96) segments = 96;
-    parse_rgba(L, 7, c);
+    opt_color(L, 6, c);
     op = &g_stage[g_nstage++];
     memset(op, 0, sizeof *op);
     op->kind = SH_HUD_OP_ARC;
@@ -876,43 +923,87 @@ static int l_hud_arc(lua_State *L)
     op->scale = thickness;
     op->segments = segments;
     memcpy(op->rgba, c, sizeof op->rgba);
-    return 0;
+    return ui_bool(L, g_nstage > before);
+}
+
+static int text_options(lua_State *L, int i, sh_hud_op *op)
+{
+    static const char *const families[] = {
+        "idakagi_semibold",
+        "korataki_rg",
+        "microgrammadbolext",
+        "uniwars_rg",
+        "zero_threes",
+        "dflihei_bd",
+        "v7gothic_medium_p",
+        "vd_logog_medium_p",
+        "eurostileconreg",
+        "pragmatica_book",
+        "square721_cn_tl",
+        "square721_ex_tl",
+        "tt_supermolot",
+        "venacti_rg"
+    };
+    ui_opts(L, i, SH_API_PART_UI_HUD, i == 2 ? "measure_text" : "text");
+    const char *family = ui_str(L, i, "font", NULL);
+    op->scale = (float)ui_num(L, i, "scale", 1);
+    if (op->scale < 0.25f) op->scale = 0.25f;
+    if (op->scale > 8) op->scale = 8;
+    op->align = ui_align(L, ui_str(L, i, "align", "left"));
+    opt_color(L, i, op->rgba);
+    if (ui_flag(L, i, "proportional", family != NULL)) op->flags |= SH_HUD_FLAG_PROPORTIONAL;
+    if (!family) return 1;
+    size_t n = 0;
+    while (n < _countof(families) && _stricmp(family, families[n])) ++n;
+    if (n == _countof(families)) return sh_script_refuse(L, "Unknown font %s, use a shipped family", family);
+#ifdef SH_SCRIPT_PURE
+    op->font = (void *)families[n];
+#else
+    if (!g_font_list || !g_lookup_font) return 0;
+    __try {
+        op->font = g_lookup_font(g_font_list, families[n], 1);
+        if (!op->font && g_load_font) op->font = g_load_font(g_font_list, families[n], 0, 1);
+    } __except (UI_FAULT) { return 0; }
+#endif
+    return op->font != NULL;
 }
 
 static int l_hud_text(lua_State *L)
 {
-    float x = (float)luaL_checknumber(L, 1);
-    float y = (float)luaL_checknumber(L, 2);
-    const char *s = luaL_checkstring(L, 3);
-    float c[4];
-    float scale = (float)luaL_optnumber(L, 5, 1.0);
-    int proportional = lua_isnoneornil(L, 6) ? 0 : lua_toboolean(L, 6);
-    sh_hud_op *op;
-    if (g_nstage >= SH_HUD_OP_MAX || !s || !s[0]) return 0;
-    if (scale < 0.25f) scale = 0.25f;
-    if (scale > 8.0f) scale = 8.0f;
-    parse_rgba(L, 4, c);
-    op = &g_stage[g_nstage++];
-    memset(op, 0, sizeof *op);
-    op->kind = SH_HUD_OP_TEXT;
-    op->flags = proportional ? SH_HUD_FLAG_PROPORTIONAL : 0u;
-    op->x = x; op->y = y;
-    op->scale = scale;
-    memcpy(op->rgba, c, sizeof op->rgba);
-    strncpy_s(op->text, sizeof op->text, s, _TRUNCATE);
-    return 0;
+    sh_hud_op op = {0};
+    if (!g_painting || g_nstage >= SH_HUD_OP_MAX) return ui_bool(L, 0);
+    op.kind = SH_HUD_OP_TEXT;
+    op.x = (float)luaL_checknumber(L, 1);
+    op.y = (float)luaL_checknumber(L, 2);
+    const char *s = ui_string(L, 3);
+    if (!*s || strlen(s) >= sizeof op.text || !text_options(L, 4, &op)) return ui_bool(L, 0);
+    strcpy_s(op.text, sizeof op.text, s);
+    g_stage[g_nstage++] = op;
+    return ui_bool(L, 1);
 }
 
 static int l_hud_measure_text(lua_State *L)
 {
-    const char *s = luaL_checkstring(L, 1);
-    float scale = (float)luaL_optnumber(L, 2, 1.0);
-    int proportional = lua_isnoneornil(L, 3) ? 0 : lua_toboolean(L, 3);
-    float w = 0.0f, h = 0.0f;
-    sh_script_hud_measure_text(s, scale, proportional, &w, &h);
+    sh_hud_op op = {0};
+    const char *s = ui_string(L, 1);
+    float w, h;
+    if (!text_options(L, 2, &op)) return ui_nil(L);
+    measure_family(op.font, s, op.scale, op.flags & SH_HUD_FLAG_PROPORTIONAL, &w, &h);
     lua_pushnumber(L, w);
     lua_pushnumber(L, h);
     return 2;
+}
+
+int sh_ui_queue_movie(uint64_t id, int time, int flag)
+{
+    if (!g_painting || g_nstage >= SH_HUD_OP_MAX) return 0;
+    sh_hud_op *op = &g_stage[g_nstage++];
+    memset(op, 0, sizeof *op);
+    op->kind = SH_HUD_OP_MOVIE;
+    op->movie = id;
+    op->movie_ms = time;
+    op->flags = flag;
+    return 1;
 }
 
 static int l_hud_world_to_screen(lua_State *L)
@@ -951,18 +1042,24 @@ static int l_hud_world_to_screen(lua_State *L)
 
 static int l_hud_set_stock_mask(lua_State *L)
 {
-    uint32_t hide = (uint32_t)luaL_optinteger(L, 1, 0);
-    uint32_t show = (uint32_t)luaL_optinteger(L, 2, 0);
-    uint32_t sp_hide = (uint32_t)luaL_optinteger(L, 3, 0);
-    uint32_t sp_show = (uint32_t)luaL_optinteger(L, 4, 0);
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "set_stock_mask");
+    uint32_t hide = (uint32_t)ui_int(L, 1, "hide_mask", 0);
+    uint32_t show = (uint32_t)ui_int(L, 1, "show_mask", 0);
+    uint32_t sp_hide = (uint32_t)ui_int(L, 1, "special_hide", 0);
+    uint32_t sp_show = (uint32_t)ui_int(L, 1, "special_show", 0);
     const char *owner = hud_owner_key(L);
-    int cleared = 0;
+#ifndef SH_SCRIPT_PURE
+    if (hide || show || sp_hide || sp_show) {
+        want_stock_hud_hook();
+        if (!g_stock_hud_hooked) return ui_bool(L, 0);
+    }
+#endif
     AcquireSRWLockExclusive(&g_hud_lock);
     {
         sh_hud_mask_owner *ow = hud_find_owner_locked(owner, (hide || show || sp_hide || sp_show) ? 1 : 0);
         if (!ow && (hide || show || sp_hide || sp_show)) {
             ReleaseSRWLockExclusive(&g_hud_lock);
-            return luaL_error(L, "Could not store the HUD mask.");
+            return ui_bool(L, 0);
         }
         if (ow) {
             ow->hide = hide;
@@ -971,13 +1068,10 @@ static int l_hud_set_stock_mask(lua_State *L)
             ow->sp_show = sp_show;
             if (!ow->hide && !ow->show && !ow->sp_hide && !ow->sp_show) memset(ow, 0, sizeof *ow);
         }
-        cleared = hud_recompute_stock_masks_locked();
+        (void)hud_recompute_stock_masks_locked();
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
-#ifndef SH_SCRIPT_PURE
-    if (hide || show || sp_hide || sp_show || cleared) want_stock_hud_hook();
-#endif
-    return 0;
+    return ui_bool(L, 1);
 }
 
 static int l_hud_hide_widget(lua_State *L)
@@ -991,6 +1085,12 @@ static int l_hud_hide_widget(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
+#ifndef SH_SCRIPT_PURE
+    if (hidden) {
+        want_stock_hud_hook();
+        if (!g_stock_hud_hooked) return ui_bool(L, 0);
+    }
+#endif
     AcquireSRWLockExclusive(&g_hud_lock);
     {
         sh_hud_mask_owner *ow = hud_find_owner_locked(owner, hidden ? 1 : 0);
@@ -1020,9 +1120,6 @@ static int l_hud_hide_widget(lua_State *L)
         (void)hud_recompute_stock_masks_locked();
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
-#ifndef SH_SCRIPT_PURE
-    want_stock_hud_hook();
-#endif
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1047,8 +1144,12 @@ static int l_hud_set_cursor(lua_State *L)
     InterlockedExchange(&g_cursor_enabled, enabled ? 1 : 0);
 #ifndef SH_SCRIPT_PURE
     if (enabled) want_cursor_hooks();
+    if (enabled && !g_cursor_hooked) {
+        InterlockedExchange(&g_cursor_enabled, 0);
+        return ui_bool(L, 0);
+    }
 #endif
-    return 0;
+    return ui_bool(L, 1);
 }
 
 static int l_hud_cursor(lua_State *L)
@@ -1102,6 +1203,7 @@ static void push_d3d_line(const float a[3], const float b[3], const float rgba[4
 
 static int l_draw3d_line(lua_State *L)
 {
+    if (!g_painting || g_nd3d_stage > SH_DRAW3D_MAX - 1) return ui_bool(L, 0);
     float a[3], b[3], c[4];
     int depth;
     sh_script_api_check_vec(L, 1, "draw3d.line", "from", a);
@@ -1109,11 +1211,12 @@ static int l_draw3d_line(lua_State *L)
     parse_rgba(L, 3, c);
     depth = lua_isnoneornil(L, 4) ? 1 : lua_toboolean(L, 4);
     push_d3d_line(a, b, c, depth);
-    return 0;
+    return ui_bool(L, 1);
 }
 
 static int l_draw3d_box(lua_State *L)
 {
+    if (!g_painting || g_nd3d_stage > SH_DRAW3D_MAX - 12) return ui_bool(L, 0);
     float center[3], half[3], c[4];
     float v[8][3];
     static const int edges[12][2] = {
@@ -1130,22 +1233,25 @@ static int l_draw3d_box(lua_State *L)
         v[i][2] = center[2] + ((i & 4) ? half[2] : -half[2]);
     }
     for (i = 0; i < 12; i++) push_d3d_line(v[edges[i][0]], v[edges[i][1]], c, depth);
-    return 0;
+    return ui_bool(L, 1);
 }
 
 static int l_draw3d_sphere(lua_State *L)
 {
+    if (!g_painting || g_nd3d_stage >= SH_DRAW3D_MAX) return ui_bool(L, 0);
     float center[3], c[4];
     float r = (float)luaL_checknumber(L, 2);
-    int segs = (int)luaL_optinteger(L, 4, 16);
+    ui_opts(L, 3, SH_API_PART_RENDER_HUD, "sphere");
+    int segs = (int)ui_int(L, 3, "segments", 16);
     int i, depth;
     const double two_pi = 6.28318530717958647692;
     sh_script_api_check_vec(L, 1, "draw3d.sphere", "center", center);
-    parse_rgba(L, 3, c);
-    depth = lua_isnoneornil(L, 5) ? 1 : lua_toboolean(L, 5);
-    if (r <= 0.0f) return 0;
+    opt_color(L, 3, c);
+    depth = ui_flag(L, 3, "depth_test", 1);
+    if (!(r > 0)) return ui_bool(L, 0);
     if (segs < 6) segs = 6;
     if (segs > 48) segs = 48;
+    if (g_nd3d_stage > SH_DRAW3D_MAX - 3 * segs) return ui_bool(L, 0);
     for (i = 0; i < segs; i++) {
         double a0 = two_pi * (double)i / (double)segs;
         double a1 = two_pi * (double)(i + 1) / (double)segs;
@@ -1165,11 +1271,12 @@ static int l_draw3d_sphere(lua_State *L)
         p1[0] = center[0]; p1[1] = center[1] + c1; p1[2] = center[2] + s1;
         push_d3d_line(p0, p1, c, depth);
     }
-    return 0;
+    return ui_bool(L, 1);
 }
 
 static int l_draw3d_arrow(lua_State *L)
 {
+    if (!g_painting || g_nd3d_stage > SH_DRAW3D_MAX - 3) return ui_bool(L, 0);
     float a[3], b[3], c[4], dir[3], side[3], up[3], head[3], len;
     int depth;
     sh_script_api_check_vec(L, 1, "draw3d.arrow", "from", a);
@@ -1197,7 +1304,7 @@ static int l_draw3d_arrow(lua_State *L)
         head[2] = b[2] - dir[2]*h - side[2]*h*0.5f;
         push_d3d_line(b, head, c, depth);
     }
-    return 0;
+    return ui_bool(L, 1);
 }
 
 void sh_script_hud_tick(void)
@@ -1207,7 +1314,10 @@ void sh_script_hud_tick(void)
 #endif
     if (sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT)) {
         g_nstage = 0;
+        g_nd3d_stage = 0;
+        g_painting = 1;
         sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_hud_ctx, NULL, NULL);
+        g_painting = 0;
         AcquireSRWLockExclusive(&g_hud_lock);
         g_nfront = g_nstage;
         if (g_nfront > 0) memcpy(g_front, g_stage, (size_t)g_nfront * sizeof(sh_hud_op));
@@ -1253,12 +1363,120 @@ void sh_script_hud_tick(void)
 #endif
 }
 
+typedef struct {
+    uint32_t player;
+    char name[48];
+    int active, timer, slot;
+} hud_text;
+
+static void hud_remove(hud_text *h)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    if (h->active && e->resolve && e->hud_text)
+        e->hud_text(e->resolve(h->player), h->name, h->slot, "", NULL);
+    h->active = 0;
+}
+
+static int hud_close(lua_State *L)
+{
+    hud_remove((hud_text *)lua_touserdata(L, 1));
+    return 0;
+}
+
+static int hud_expire(lua_State *L)
+{
+    hud_text *h = (hud_text *)lua_touserdata(L, lua_upvalueindex(1));
+    h->timer = 0;
+    hud_remove(h);
+    lua_pushnil(L);
+    lua_seti(L, lua_upvalueindex(2), lua_tointeger(L, lua_upvalueindex(3)));
+    return 0;
+}
+
+static int l_show_text(lua_State *L)
+{
+    const char *call = "ui.show_text";
+    const sh_script_engine *e = sh_script_api_engine();
+    void *player = sh_script_api_entity(L, 1, call, NULL);
+    const char *place = sh_script_api_check_text(L, 2, call, "the place on screen", SH_SCRIPT_TEXT_ANY);
+    const char *text = lua_type(L, 3) == LUA_TSTRING && lua_rawlen(L, 3) == 0 ? "" :
+                       sh_script_api_check_text(L, 3, call, "the text to show", SH_SCRIPT_TEXT_ANY);
+    int slot = !strcmp(place, "top left") ? 0 : !strcmp(place, "top right") ? 1 : !strcmp(place, "bottom") ? 2 : -1;
+    int table, entry, ok;
+    lua_Integer key;
+    uint32_t id;
+    double seconds = 0;
+    float rgba[4] = { 1, 1, 1, 1 };
+    hud_text *h;
+
+    if (slot < 0) return sh_script_refuse(L, "\"%s\" takes \"top left\", \"top right\" or \"bottom\" as its place", call);
+    if (!lua_isnoneornil(L, 4)) read_colour(L, 4, call, "the text colour", rgba, 0);
+    if (sh_script_api_opt_number(L, 5, call, "the seconds to show the text", &seconds) &&
+        !(seconds >= 0 && seconds <= 1e9)) return sh_script_refuse(L, "\"%s\" needs a time of 0 to 1000000000 seconds", call);
+    if (player && sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER)
+        return sh_script_refuse(L, "\"%s\" needs a player as its first value", call);
+    if (!player || !e->spawn_id || (id = e->spawn_id(player)) == SH_SCRIPT_SPAWN_ID_NONE) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    key = (lua_Integer)id * 3 + slot;
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, "sh.sdk.playerText");
+    table = lua_gettop(L);
+    lua_geti(L, table, key);
+    h = (hud_text *)lua_touserdata(L, -1);
+    if (!text[0]) {
+        if (h) {
+            shs_cancel_timer(L, h->timer);
+            hud_remove(h);
+            lua_pushnil(L);
+            lua_seti(L, table, key);
+        }
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    if (!h) {
+        lua_pop(L, 1);
+        h = (hud_text *)lua_newuserdatauv(L, sizeof *h, 0);
+        memset(h, 0, sizeof *h);
+        h->player = id;
+        h->slot = slot;
+        snprintf(h->name, sizeof h->name, "smp_%s_text_%d", sh_script_salt(L), slot);
+        if (luaL_newmetatable(L, "sh.sdk.hudText")) {
+            lua_pushcfunction(L, hud_close);
+            lua_setfield(L, -2, "__gc");
+        }
+        lua_setmetatable(L, -2);
+        lua_pushvalue(L, -1);
+        lua_seti(L, table, key);
+    }
+    entry = lua_gettop(L);
+    ok = e->hud_text && e->hud_text(player, h->name, slot, text, rgba);
+    if (ok) h->active = 1;
+    shs_cancel_timer(L, h->timer);
+    h->timer = 0;
+    if (!ok) {
+        hud_remove(h);
+        lua_pushnil(L);
+        lua_seti(L, table, key);
+    } else if (seconds > 0) {
+        lua_pushvalue(L, entry);
+        lua_pushvalue(L, table);
+        lua_pushinteger(L, key);
+        lua_pushcclosure(L, hud_expire, 3);
+        h->timer = shs_after(L, seconds, lua_gettop(L));
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 #include "script_api_ui_hud.gen.h"
+#include "script_api_render_hud.gen.h"
 
 void sh_script_hud_register(void)
 {
     if (g_hud_registered) return;
     g_hud_registered = 1;
+    sh_script_api_add_rows(k_api_render_hud, K_API_RENDER_HUD_COUNT);
     sh_script_api_add_rows(k_api_ui_hud, K_API_UI_HUD_COUNT);
     sh_script_api_add_closer(sh_script_hud_reset);
     sh_script_api_add_mod_closer(sh_script_hud_clear_owner);
@@ -1306,8 +1524,8 @@ static void *g_tramp_in_game_menu;
 static void *g_tramp_show_cursor;
 static void **g_shell_ptr_slot;
 static int   g_hud_vtable_hooked;
-static int   g_stock_hud_hooked;
-static int   g_cursor_hooked;
+
+
 
 /* Render-thread scratch buffers (single consumer inside detour_debug_hud_render). */
 static sh_hud_op      g_render_ops[SH_HUD_OP_MAX];
@@ -1412,11 +1630,11 @@ static float engine_font_scale(void)
     return 0.5f;
 }
 
-static int engine_font_measure_glyph(uint32_t ch, float *out_advance)
+static int engine_font_measure_glyph(void *family, uint32_t ch, float *out_advance)
 {
-    if (!g_fn_get_glyph || !g_default_font_addr || !out_advance) return 0;
+    if (!g_fn_get_glyph || (!family && !g_default_font_addr) || !out_advance) return 0;
     __try {
-        void *font = *g_default_font_addr;
+        void *font = family ? family : *g_default_font_addr;
         const sh_hud_glyph_info *g;
         if (!font) return 0;
         g = g_fn_get_glyph(font, ch);
@@ -1456,18 +1674,18 @@ static void emit_gui_tris(void *gui, void *mat, const sh_hud_draw_vert *verts, i
     gui_expand_bounds(gui, verts, nverts);
 }
 
-static void draw_proportional_text_line(void *gui, float x, float y, const char *line,
+static void draw_font_line(void *gui, void *family, int prop, float x, float y, const char *line,
                                         const float rgba[4], float scale)
 {
     void *font, *mat = NULL;
     float inv_w = 0.0f, inv_h = 0.0f, char_w = 8.0f, char_h = 16.0f;
     float s, baseline, cur_x = x;
     const unsigned char *p = (const unsigned char *)line;
-    if (!g_fn_get_glyph || !g_default_font_addr || !g_fn_stretch_pic) {
+    if (!g_fn_get_glyph || (!family && !g_default_font_addr) || !g_fn_stretch_pic) {
         g_fn_small_str(gui, x, y, line, rgba, 1, scale);
         return;
     }
-    font = *g_default_font_addr;
+    font = family ? family : *g_default_font_addr;
     if (!font || !resolve_font_info(font, &mat, &inv_w, &inv_h)) {
         g_fn_small_str(gui, x, y, line, rgba, 1, scale);
         return;
@@ -1495,7 +1713,7 @@ static void draw_proportional_text_line(void *gui, float x, float y, const char 
                 float gh = ((float)g->height + 1.0f) * s;
                 g_fn_stretch_pic(gui, gx, gy, 0.0f, gw, gh, s1, t1, s2, t2, mat);
             }
-            cur_x += (float)g->x_skip * s;
+            cur_x += prop ? (float)g->x_skip * s : char_w * scale;
         } else {
             cur_x += char_w * scale;
         }
@@ -1511,23 +1729,23 @@ static void draw_text_multiline(void *gui, const sh_hud_op *op)
     engine_font_char_size(&char_w, &char_h);
     while (*p) {
         const char *nl = strchr(p, '\n');
-        if (!nl) {
-            if (prop) draw_proportional_text_line(gui, op->x, cur_y, p, op->rgba, op->scale);
-            else g_fn_small_str(gui, op->x, cur_y, p, op->rgba, 1, op->scale);
-            break;
-        } else {
-            char buf[160];
-            size_t len = (size_t)(nl - p);
-            if (len >= sizeof buf) len = sizeof buf - 1;
-            memcpy(buf, p, len);
-            buf[len] = '\0';
-            if (len > 0) {
-                if (prop) draw_proportional_text_line(gui, op->x, cur_y, buf, op->rgba, op->scale);
-                else g_fn_small_str(gui, op->x, cur_y, buf, op->rgba, 1, op->scale);
+        char buf[sizeof op->text];
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        memcpy(buf, p, len);
+        buf[len] = '\0';
+        if (len) {
+            float x = op->x;
+            if (op->align) {
+                float width;
+                measure_family(op->font, buf, op->scale, prop, &width, NULL);
+                x -= op->align == 1 ? width : width * 0.5f;
             }
-            cur_y += char_h * op->scale;
-            p = nl + 1;
+            if (prop || op->font) draw_font_line(gui, op->font, prop, x, cur_y, buf, op->rgba, op->scale);
+            else g_fn_small_str(gui, x, cur_y, buf, op->rgba, 1, op->scale);
         }
+        if (!nl) break;
+        cur_y += char_h * op->scale;
+        p = nl + 1;
     }
 }
 
@@ -1702,7 +1920,9 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
             }
             for (i = 0; i < n_ops; i++) {
                 const sh_hud_op *op = &g_render_ops[i];
-                if (op->kind == SH_HUD_OP_RECT && white_mat) {
+                if (op->kind == SH_HUD_OP_MOVIE) {
+                    sh_ui_draw_movie(op->movie, gui, op->movie_ms, op->flags);
+                } else if (op->kind == SH_HUD_OP_RECT && white_mat) {
                     *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(op->rgba);
                     g_fn_stretch_pic(gui, op->x, op->y, 0.0f, op->w, op->h, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
                 } else if (op->kind == SH_HUD_OP_IMAGE && e && e->decl) {
@@ -1997,7 +2217,14 @@ int sh_script_hud_install(const uint8_t *module_base)
             g_expected_hud_render = (void *)r_dr.addr;
         }
     }
+    const uint8_t *font = ui_sig(module_base, SH_SIG_UiFontList);
+    g_font_list = font ? ui_relative(font + 7) : NULL;
+    g_lookup_font = (void *(*)(void *, const char *, uint64_t))ui_sig(module_base, SH_SIG_ResourceLookup);
+    g_load_font = (void *(*)(void *, const char *, int, int))ui_sig(module_base, SH_SIG_ResourceMaterialize);
     sh_script_hud_register();
+    sh_ui_player_register(module_base);
+    sh_ui_input_register(module_base);
+    sh_ui_movie_register(module_base);
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_HUD_PAINT, want_hud_hook);
     return (g_fn_stretch_pic && g_fn_small_str && g_debug_hud_ptr_addr) ? 1 : 0;
 }

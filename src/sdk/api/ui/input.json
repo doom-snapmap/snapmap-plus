@@ -1,0 +1,102 @@
+{
+  "doc": "Local keys, bindings, dialog and pause state.",
+  "api": [
+    {
+      "name": "before_input_event", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "event", "type": "table", "doc": "Local kind, device, value and value2, plus key number, name and down, character code or mouse dx and dy." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false keeps the event from the game" }
+        ]
+      },
+      "compose": "filter",
+      "site": "ui:input_event",
+      "realm": "client", "teardown": "hooks",
+      "needs": ["UiInputCall", "UiCursorEvent"],
+      "covers": ["ui.idCommonLocal.ProcessEvent"],
+      "probe": { "fixture": "arena_player", "lua": "seen=false; on.before_input_event('probe_input',function(ev) if ev.kind=='key' then seen=true; return false end end)", "expect": "seen", "frames": 3, "provoke": { "step": "keys", "params": { "keys": "r" } } },
+      "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them."
+    },
+    {
+      "name": "ui.key_down", "form": "field", "c": "l_ui_key_down",
+      "args": [
+        { "name": "key", "type": "string|integer" }
+      ],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["UiKeyNames", "UiKeyWriter"],
+      "covers": ["ui.idKeyInput.key_state"],
+      "probe": { "fixture": "arena_player", "lua": "v=ui.key_down('ESCAPE')", "expect": "type(v)=='boolean'", "frames": 3 },
+      "doc": "Reads a held key or button by name or number, even when a filter consumed the event."
+    },
+    {
+      "name": "ui.key_name", "form": "field", "c": "l_ui_key_name",
+      "args": [
+        { "name": "key_num", "type": "integer" }
+      ],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["UiKeyNames"],
+      "covers": ["ui.idKeyInput.key_names"],
+      "probe": { "fixture": "arena_player", "lua": "for n=1,295 do if ui.key_name(n)=='ESCAPE' then keynum=n end end", "expect": "keynum and ui.key_name(keynum)=='ESCAPE'", "frames": 3 },
+      "doc": "Returns the engine name for a key number or nil for an unnamed key."
+    },
+    {
+      "name": "ui.keys_for", "form": "field", "c": "l_ui_keys_for",
+      "args": [
+        { "name": "bind", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "string[]" }
+      ],
+      "opts": [
+        { "name": "set", "type": "integer", "doc": "Restrict to a bind set from 0 to 10, default all." }
+      ],
+      "realm": "client", "teardown": "none",
+      "needs": ["UiBindings", "UiKeyNames"],
+      "covers": ["ui.idKeyInput.bindings"],
+      "probe": { "fixture": "arena_player", "lua": "list=ui.keys_for('_moveForward')", "expect": "type(list)=='table'", "frames": 3 },
+      "doc": "Lists unique key names for an exact command across the local binding sets."
+    },
+    {
+      "name": "ui.ask", "form": "field", "c": "l_ui_ask",
+      "args": [
+        { "name": "title", "type": "string" },
+        { "name": "text", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "callback", "type": "function", "doc": "Receives true on acceptance or false on dismissal." },
+        { "name": "notice", "type": "boolean", "doc": "Use an accept button only, default false." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "needs": ["AddDialogWrapper", "ClearDialogWrapper", "DialogAction"],
+      "covers": ["ui.idMenuManager_Dialog.dialog"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.ask('Probe','Close this dialog',{callback=function(v) answer=v end})", "expect": "ok and type(answer)=='boolean'", "frames": 3, "provoke": { "step": "keys", "params": { "keys": "ENTER" } } },
+      "doc": "Shows one local shell question and calls the optional callback with the answer."
+    },
+    {
+      "name": "ui.is_paused", "form": "field", "c": "l_ui_is_paused",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idGameLocal.IsGamePaused"],
+      "probe": { "fixture": "arena_player", "lua": "v=ui.is_paused()", "expect": "type(v)=='boolean'", "frames": 3 },
+      "doc": "Reports whether local gameplay is paused."
+    }
+  ]
+}

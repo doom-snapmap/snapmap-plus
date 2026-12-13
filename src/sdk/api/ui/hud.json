@@ -1,5 +1,5 @@
 {
-  "doc": "Drawing over the player's view: 2D shapes, rotated images, vector geometry, text metrics, world projection, stock HUD widget hide masks, Play-mode interactive cursor, and 3D lines in the world through draw3d.",
+  "doc": "Paint shapes, images and text and control the local HUD and cursor.",
   "namespaces": [
     {
       "name": "hud", "global": false, "call": ".", "lua": "Hud",
@@ -12,10 +12,6 @@
     {
       "name": "ui", "global": true, "call": ".", "lua": "Ui",
       "doc": "Play-mode UI controls usable from any handler: stock HUD widget hide masks, interactive software cursor, world projection and text measurement."
-    },
-    {
-      "name": "draw3d", "global": true, "call": ".", "lua": "Draw3d",
-      "doc": "Draws lines in the world during a Play; call it from any handler that runs each frame."
     }
   ],
   "api": [
@@ -28,9 +24,12 @@
         { "name": "h", "type": "number", "doc": "Height in pixels." },
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderModelGui.DrawStretchPic"],
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idRenderModelGui.DrawStretchPic"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.rect(12,12,24,16) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Fills a rectangle of the view with a colour."
     },
     {
@@ -43,9 +42,12 @@
         { "name": "thickness", "type": "number", "optional": true, "doc": "Line width in pixels; 2 when left out, and at least 1." },
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderModelGui.DrawStretchPic"],
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idRenderModelGui.DrawStretchPic"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.outline(30,30,50,24) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws the border of a rectangle."
     },
     {
@@ -59,9 +61,12 @@
         { "name": "fill", "type": "color", "optional": true, "doc": "The fill colour; opaque white when left out." },
         { "name": "background", "type": "color", "optional": true, "doc": "The colour behind the fill; translucent black when left out." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderModelGui.DrawStretchPic"],
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idRenderModelGui.DrawStretchPic"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.bar(25,25,50,10,0.6) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a progress bar that is filled from the left by a fraction of its width."
     },
     {
@@ -75,9 +80,12 @@
         { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderModelGui.DrawStretchPic", "render.system.screen_overlay"],
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idPlayerViewCallbacks.AddScreenEffect", "render.idPlayerViewCallbacks.AddScreenOverlay", "render.idPlayerViewCallbacks.RemoveScreenEffect", "render.idPlayerViewCallbacks.RemoveScreenOverlay", "render.idRenderModelGui.DrawStretchPic", "render.system.screen_overlay"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.image(4,4,30,30,native('_white')) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a material as an image in a rectangle of the view."
     },
     {
@@ -92,9 +100,12 @@
         { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderModelGui.DrawStretchPic"],
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idRenderModelGui.DrawStretchPic"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.image_rot(1,1,30,30,30,native('_white')) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a material rotated around its center using a 4-corner quad."
     },
     {
@@ -107,9 +118,12 @@
         { "name": "thickness", "type": "number", "optional": true, "doc": "Line width in pixels; 2 when left out, and at least 1." },
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.line(1,1,32,32) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a 2D line segment tessellated directly into GUI triangles."
     },
     {
@@ -118,14 +132,20 @@
         { "name": "cx", "type": "number", "doc": "Center x in pixels." },
         { "name": "cy", "type": "number", "doc": "Center y in pixels." },
         { "name": "radius", "type": "number", "doc": "Radius in pixels; nothing is drawn when 0 or less." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "filled", "type": "boolean", "optional": true, "doc": "true fills a solid disc; false (the default) strokes a ring." },
-        { "name": "thickness", "type": "number", "optional": true, "doc": "Ring stroke width in pixels when not filled; 2 by default, at least 1." },
-        { "name": "segments", "type": "integer", "optional": true, "doc": "Ring tessellation segments, 32 by default; clamped to 8..96." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "Opaque white when left out." },
+        { "name": "filled", "type": "boolean", "doc": "true fills a solid disc; false (the default) strokes a ring." },
+        { "name": "thickness", "type": "number", "doc": "Ring stroke width in pixels when not filled; 2 by default, at least 1." },
+        { "name": "segments", "type": "integer", "doc": "Ring tessellation segments, 32 by default; clamped to 8..96." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.circle(80,80,32,{filled=true}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a filled or stroked 2D circle tessellated into GUI triangles."
     },
     {
@@ -136,13 +156,19 @@
         { "name": "radius", "type": "number", "doc": "Radius in pixels; nothing is drawn when 0 or less." },
         { "name": "start_deg", "type": "number", "doc": "Starting angle in degrees (0 is right, increasing clockwise)." },
         { "name": "end_deg", "type": "number", "doc": "Ending angle in degrees." },
-        { "name": "thickness", "type": "number", "optional": true, "doc": "Stroke width in pixels; 2 by default, fills a wedge when at least radius." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "segments", "type": "integer", "optional": true, "doc": "Tessellation segments, 24 by default; clamped to 4..96." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "thickness", "type": "number", "doc": "Stroke width in pixels; 2 by default, fills a wedge when at least radius." },
+        { "name": "color", "type": "color", "doc": "Opaque white when left out." },
+        { "name": "segments", "type": "integer", "doc": "Tessellation segments, 24 by default; clamped to 4..96." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idRenderModelGui.AllocTris"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.arc(32,32,24,0,180,{segments=16}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Draws a circular arc or wedge tessellated into GUI triangles."
     },
     {
@@ -151,28 +177,45 @@
         { "name": "x", "type": "number", "doc": "Left edge of the text in pixels." },
         { "name": "y", "type": "number", "doc": "Top edge of the text in pixels." },
         { "name": "text", "type": "string", "doc": "What to write; supports newlines and nothing is drawn when empty." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
-        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true uses idFont glyph advances; false (the default) uses fixed-width spacing." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "White by default." },
+        { "name": "scale", "type": "number", "doc": "Size multiplier from 0.25 to 8, default 1." },
+        { "name": "proportional", "type": "boolean", "doc": "Use glyph advances, on by default for a named font." },
+        { "name": "font", "type": "string", "doc": "Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg." },
+        { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
+      ],
       "realm": "client", "teardown": "hud",
-      "covers": ["ui.idRenderModelGui.text", "net.system.client_presentation", "snapmap.system.hud"],
+      "needs": ["ResourceLookup", "ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
+      "covers": ["ui.idRenderModelGui.text", "net.system.client_presentation", "snapmap.system.hud", "ui.idFont.families"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.text(120,80,'Probe',{font='korataki_rg',align='center'}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Writes text on the view."
     },
     {
       "name": "ui.measure_text", "form": "field", "c": "l_hud_measure_text",
       "args": [
         { "name": "text", "type": "string", "doc": "The string to measure; skips colour escape codes and handles newlines." },
-        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
-        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
         { "name": "width", "type": "number", "doc": "Rendered width in HUD pixels." },
         { "name": "height", "type": "number", "doc": "Rendered height in HUD pixels." }
       ],
+      "opts": [
+        { "name": "color", "type": "color", "doc": "White by default." },
+        { "name": "scale", "type": "number", "doc": "Size multiplier from 0.25 to 8, default 1." },
+        { "name": "proportional", "type": "boolean", "doc": "Use glyph advances, on by default for a named font." },
+        { "name": "font", "type": "string", "doc": "Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg." },
+        { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
+      ],
       "realm": "client", "teardown": "none",
-      "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases"],
+      "needs": ["ResourceLookup", "ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
+      "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases", "ui.idFont.families"],
+      "probe": { "fixture": "arena_player", "lua": "w,h=ui.measure_text('Probe',{font='korataki_rg'})", "expect": "w>0 and h>0", "frames": 3 },
       "doc": "Measures the rendered width and height of a string in HUD pixels."
     },
     {
@@ -189,19 +232,26 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.CalcRenderView", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); x,y,v=ui.world_to_screen({0,0,0})", "expect": "type(v)=='boolean'", "frames": 3 },
       "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
     },
     {
       "name": "ui.set_stock_mask", "form": "field", "c": "l_hud_set_stock_mask",
       "args": [
-        { "name": "hide_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives)." },
-        { "name": "show_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to force on." },
-        { "name": "special_hide", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic)." },
-        { "name": "special_show", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to force on." }
+        { "name": "opts", "type": "table", "optional": true }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "hide_mask", "type": "integer", "doc": "Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives)." },
+        { "name": "show_mask", "type": "integer", "doc": "Bitmask of idPlayerHud::hudElements bits to force on." },
+        { "name": "special_hide", "type": "integer", "doc": "Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic)." },
+        { "name": "special_show", "type": "integer", "doc": "Bitmask of specialHudElements bits to force on." }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.set_stock_mask({hide_mask=8})", "expect": "ok and ui.stock_mask() & 8 ~= 0 and ui.set_stock_mask({})", "frames": 3 },
       "doc": "Applies persistent hide and show bitmasks to the stock player HUD elements until map end."
     },
     {
@@ -211,10 +261,11 @@
         { "name": "hidden", "type": "boolean", "optional": true, "doc": "true (the default) hides the widget; false restores it." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "true when the widget name was recognized." }
+        { "type": "boolean" }
       ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.hide_widget('reticle',true)", "expect": "ok and (ui.stock_mask() & 8)~=0 and ui.hide_widget('reticle',false)", "frames": 3 },
       "doc": "Hides or restores one named stock HUD widget until map end."
     },
     {
@@ -228,6 +279,7 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.set_stock_mask({hide_mask=8})", "expect": "ok and ui.stock_mask() & 8 ~= 0 and ui.set_stock_mask({})", "frames": 3 },
       "doc": "Returns the active stock HUD hide and show bitmasks."
     },
     {
@@ -235,9 +287,12 @@
       "args": [
         { "name": "enabled", "type": "boolean", "doc": "true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close." }
       ],
-      "returns": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
       "realm": "client", "teardown": "hud",
       "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.set_cursor(true)", "expect": "ok and select(3,ui.cursor()) and ui.set_cursor(false)", "frames": 3 },
       "doc": "Enables or disables the Play-mode interactive cursor without mutating DirectInput state."
     },
     {
@@ -250,74 +305,25 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.cursor", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.set_cursor(true)", "expect": "ok and select(3,ui.cursor()) and ui.set_cursor(false)", "frames": 3 },
       "doc": "Reads the live Play-mode software cursor position and active flag."
     },
     {
-      "name": "draw3d.line", "form": "field", "c": "l_draw3d_line",
+      "name": "ui.show_text", "form": "field", "c": "l_show_text",
       "args": [
-        { "name": "from", "type": "vec3" },
-        { "name": "to", "type": "vec3" },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the line behind solid geometry; false draws it over everything." }
+        { "name": "player", "type": "player", "doc": "The player whose screen shows the text." },
+        { "name": "place", "type": "string", "doc": "\"top left\", \"top right\" or \"bottom\"." },
+        { "name": "text", "type": "string", "doc": "The text to show; an empty string removes the text in that place." },
+        { "name": "colour", "type": "table", "optional": true, "doc": "The text colour as { r, g, b } or { r, g, b, a }, each 0 to 1; white by default." },
+        { "name": "seconds", "type": "number", "optional": true, "doc": "How long to show the text, 0 to 1000000000; 0 or absent keeps it until replaced or removed." }
       ],
-      "returns": [],
-      "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderDebugLocal.DebugLine", "render.idRenderDebugLocal.line_compositions", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
-      "doc": "Draws a line between two world positions for one frame."
-    },
-    {
-      "name": "draw3d.box", "form": "field", "c": "l_draw3d_box",
-      "args": [
-        { "name": "center", "type": "vec3" },
-        { "name": "half_extents", "type": "vec3", "doc": "Half the box's size along x, y and z." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the box behind solid geometry; false draws it over everything." }
+      "returns": [
+        { "type": "boolean" }
       ],
-      "returns": [],
       "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderDebugLocal.DebugBounds", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
-      "doc": "Draws the edges of an axis-aligned box in the world for one frame."
-    },
-    {
-      "name": "draw3d.sphere", "form": "field", "c": "l_draw3d_sphere",
-      "args": [
-        { "name": "center", "type": "vec3" },
-        { "name": "radius", "type": "number", "doc": "In world units; nothing is drawn when it is 0 or less." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "segments", "type": "integer", "optional": true, "doc": "Lines per ring, 16 by default; clamped to 6..48." },
-        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the sphere behind solid geometry; false draws it over everything." }
-      ],
-      "returns": [],
-      "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderDebugLocal.DebugSphere", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
-      "doc": "Draws a wireframe sphere of three rings in the world for one frame."
-    },
-    {
-      "name": "draw3d.arrow", "form": "field", "c": "l_draw3d_arrow",
-      "args": [
-        { "name": "from", "type": "vec3" },
-        { "name": "to", "type": "vec3", "doc": "Where the arrow points." },
-        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the arrow behind solid geometry; false draws it over everything." }
-      ],
-      "returns": [],
-      "realm": "client", "teardown": "hud",
-      "covers": ["render.idRenderDebugLocal.DebugArrow", "render.idRenderWorldLocal.GetRenderDebug", "render.system.post_draw_3d"],
-      "doc": "Draws a line with an arrowhead at its end in the world for one frame."
-    },
-    {
-      "name": "hud_paint", "form": "hook", "bus": "engine",
-      "args": [],
-      "returns": [],
-      "handler": {
-        "args": [
-          { "name": "hud", "type": "hud" }
-        ],
-        "returns": []
-      },
-      "compose": "notify", "realm": "client", "teardown": "hooks",
-      "covers": ["net.system.client_presentation", "render.idDebugHUDLocal.Render", "render.system.post_draw_3d"],
-      "doc": "Calls the handler every frame with a drawing surface for shapes, images and text over the view."
+      "covers": ["ui.idSWF.show_text", "game.Snapmap+.Messages"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ok=ui.show_text(p,'bottom','Probe',nil,1)", "expect": "ok and ui.show_text(p,'bottom','')", "frames": 3 },
+      "doc": "Shows a line of text in one of three places on a player's screen, optionally for a number of seconds."
     }
   ]
 }

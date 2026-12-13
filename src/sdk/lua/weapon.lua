@@ -139,12 +139,12 @@ local function draw_default_reticle(h, cfg, ctx)
     end
     local dot_r = tonumber(cfg.dot_radius) or 0
     if dot_r > 0 and type(h.circle) == "function" then
-        h.circle(cx, cy, dot_r, color, true, 1, 16)
+        h.circle(cx, cy, dot_r, { color = color, filled = true, thickness = 1, segments = 16 })
     end
     local ring_r = tonumber(cfg.ring_radius) or 0
     if ring_r > 0 and type(h.circle) == "function" then
-        h.circle(cx, cy, ring_r, cfg.ring_color or color, false,
-                 tonumber(cfg.ring_thickness) or 2, tonumber(cfg.ring_segments) or 32)
+        h.circle(cx, cy, ring_r,
+            { color = cfg.ring_color or color, filled = false, thickness = tonumber(cfg.ring_thickness) or 2, segments = tonumber(cfg.ring_segments) or 32 })
     end
 
     local arc_val = ctx.charge or 0
@@ -161,8 +161,8 @@ local function draw_default_reticle(h, cfg, ctx)
         local start_a = tonumber(cfg.arc_start_deg) or -90
         local end_a = start_a + 360.0 * clamp01(arc_val)
         local arc_col = cfg.arc_color or (ctx.overheated and { 1, 0.25, 0.2, 0.95 } or { 0.35, 0.85, 1.0, 0.95 })
-        h.arc(cx, cy, arc_r, start_a, end_a, tonumber(cfg.arc_thickness) or 3, arc_col,
-              tonumber(cfg.arc_segments) or 24)
+        h.arc(cx, cy, arc_r, start_a, end_a,
+            { thickness = tonumber(cfg.arc_thickness) or 3, color = arc_col, segments = tonumber(cfg.arc_segments) or 24 })
     end
 
     if cfg.show_mod_label ~= false and ctx.mod and ctx.mod.name and type(h.text) == "function" then
@@ -171,10 +171,10 @@ local function draw_default_reticle(h, cfg, ctx)
         local ly = cy + math.max(arc_r, gap + len) + 10
         local lx = cx - (#label * 4 * scale)
         if type(ui.measure_text) == "function" then
-            local tw = ui.measure_text(label, scale, false)
+            local tw = ui.measure_text(label, { scale = scale, proportional = false })
             if tw then lx = cx - tw * 0.5 end
         end
-        h.text(lx, ly, label, cfg.label_color or color, scale, false)
+        h.text(lx, ly, label, { color = cfg.label_color or color, scale = scale, proportional = false })
     end
 end
 

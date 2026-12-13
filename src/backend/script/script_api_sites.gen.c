@@ -173,6 +173,31 @@ static const char *place_physics_physics_update(int kind)
     return NULL;
 }
 
+/* ui:input_event: callsite on UiInputCall. bool (idCursor*, sysEvent_t*) */
+extern int sh_ui_input_push(lua_State *, void *);
+extern int sh_ui_input_result(lua_State *, int, int, void *);
+static unsigned char tramp_ui_input_event(void *p0, void *p1)
+{
+    unsigned char (*orig)(void *, void *) = (unsigned char (*)(void *, void *))sh_hook_site_original(SH_API_SITE_UI_INPUT_EVENT, NULL);
+    site_ui_input_event f;
+    if (!sh_hook_site_from(SH_API_SITE_UI_INPUT_EVENT, _ReturnAddress()) || !(sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT))) {
+        return orig(p0, p1);
+    }
+    memset(&f, 0, sizeof f);
+    f.p0 = p0;
+    f.p1 = p1;
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT))
+        (void)sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT, sh_ui_input_push, sh_ui_input_result, &f);
+    return f.skip ? f.ret : orig(f.p0, f.p1);
+}
+
+static const char *place_ui_input_event(int kind)
+{
+    if (!sh_hook_site_place(SH_API_SITE_UI_INPUT_EVENT)) return sh_hook_site_why(SH_API_SITE_UI_INPUT_EVENT);
+    sh_hook_site_use(SH_API_SITE_UI_INPUT_EVENT, kind);
+    return NULL;
+}
+
 static const char *install_all_ai_state(int kind)
 {
     const char *why;
@@ -192,6 +217,8 @@ void sh_api_sites_register(void)
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_COLLIDE, sh_hook_sites_idle);
     sh_script_set_hook_place(SH_SCRIPT_HOOK_PHYSICS_UPDATE, place_physics_physics_update);
     sh_script_set_hook_idle(SH_SCRIPT_HOOK_PHYSICS_UPDATE, sh_hook_sites_idle);
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT, place_ui_input_event);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT, sh_hook_sites_idle);
 }
 #endif
 
@@ -225,6 +252,7 @@ const sh_api_site_info SH_API_SITES[] = {
     { "player:respawn", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerRespawnFinalize, NULL },
     { "player:start_sync", SH_API_SITE_KIND_VSLOT, 0, 0, 0, 0, SH_SITE_FIX_NONE, 0, 329, NULL, "idPlayer", NULL, SH_SIG_NONE, NULL },
     { "player:use", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_PlayerUseFocus, NULL },
+    { "ui:input_event", SH_API_SITE_KIND_CALLSITE, 0, 0, 1, 14, SH_SITE_FIX_RELATIVE_JCC, 12, -1, NULL, NULL, NULL, SH_SIG_UiInputCall, SH_API_TRAMPOLINE(tramp_ui_input_event) },
     { "weapon:apply_effect", SH_API_SITE_KIND_INLINE, 0, 0, 0, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_StatusEffectApplyEffect, NULL },
     { "weapon:damage_idafentity_corpse", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAFEntity_Corpse", NULL, SH_SIG_NONE, NULL },
     { "weapon:damage_idafentity_dummy", SH_API_SITE_KIND_VSLOT, 1, 0, 2, 0, SH_SITE_FIX_NONE, 0, 130, NULL, "idAFEntity_Dummy", NULL, SH_SIG_NONE, NULL },

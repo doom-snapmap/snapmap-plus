@@ -325,13 +325,3 @@ function on.entity_created(key, handler, opts) end
 ---@param handler fun(subject: Entity)
 ---@param opts? table Priority, class or entityDef filter.
 function on.entity_removed(key, handler, opts) end
-
----Shows a line of text in one of three places on a player's screen, optionally for a number of seconds.
----Realm: client. Leaves behind: hud.
----@param player Player The player whose screen shows the text.
----@param place string "top left", "top right" or "bottom".
----@param text string The text to show; an empty string removes the text in that place.
----@param colour? table The text colour as { r, g, b } or { r, g, b, a }, each 0 to 1; white by default.
----@param seconds? number How long to show the text, 0 to 1000000000; 0 or absent keeps it until replaced or removed.
----@return boolean # true when the text was shown or removed, false when the player is gone or the game refused it
-function show_text(player, place, text, colour, seconds) end

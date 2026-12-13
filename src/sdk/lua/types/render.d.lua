@@ -161,6 +161,45 @@ local EnvironmentArea = {}
 ---@return boolean
 function EnvironmentArea:remove() end
 
+---Draws world geometry during on.hud_paint.
+---@class Draw3d
+draw3d = {}
+
+---Draws a line between two world positions for one frame.
+---Realm: client. Leaves behind: hud.
+---@param from Vec3
+---@param to Vec3
+---@param color? Color Opaque white when left out.
+---@param depth_test? boolean true (the default) hides the line behind solid geometry; false draws it over everything.
+---@return boolean
+function draw3d.line(from, to, color, depth_test) end
+
+---Draws the edges of an axis-aligned box in the world for one frame.
+---Realm: client. Leaves behind: hud.
+---@param center Vec3
+---@param half_extents Vec3 Half the box's size along x, y and z.
+---@param color? Color Opaque white when left out.
+---@param depth_test? boolean true (the default) hides the box behind solid geometry; false draws it over everything.
+---@return boolean
+function draw3d.box(center, half_extents, color, depth_test) end
+
+---Draws a wireframe sphere of three rings in the world for one frame.
+---Realm: client. Leaves behind: hud.
+---@param center Vec3
+---@param radius number In world units; nothing is drawn when it is 0 or less.
+---@param opts? { color?: Color, segments?: integer, depth_test?: boolean }
+---@return boolean
+function draw3d.sphere(center, radius, opts) end
+
+---Draws a line with an arrowhead at its end in the world for one frame.
+---Realm: client. Leaves behind: hud.
+---@param from Vec3
+---@param to Vec3 Where the arrow points.
+---@param color? Color Opaque white when left out.
+---@param depth_test? boolean true (the default) hides the arrow behind solid geometry; false draws it over everything.
+---@return boolean
+function draw3d.arrow(from, to, color, depth_test) end
+
 ---World drawing, lighting, effects and presentation on the current map.
 ---@class Render
 render = {}
@@ -349,3 +388,10 @@ function render.draw_polygon(points, opts) end
 ---@param opts? { color?: Color, duration?: number, depth_test?: boolean, scale?: number, angle?: number, center?: boolean, bold?: boolean, axis?: Vec3[] }
 ---@return boolean # True on success.
 function render.draw_text(text, position, opts) end
+
+---Calls the handler every frame with a drawing surface for shapes, images and text over the view.
+---Realm: client. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(hud: Hud)
+---@param opts? table Priority, class or entityDef filter.
+function on.hud_paint(key, handler, opts) end

@@ -1,0 +1,22 @@
+{
+  "kinds": [
+    {
+      "name": "movie",
+      "entity": false,
+      "class": "idSWF",
+      "label": "movie",
+      "lua": "Movie",
+      "var": "mv",
+      "doc": "A private ActionScript movie loaded for this mod."
+    },
+    {
+      "name": "hud_element",
+      "entity": false,
+      "class": "idPlayerHud_ScriptElement",
+      "label": "HUD element",
+      "lua": "HudElement",
+      "var": "elem",
+      "doc": "A retained text or material on the local player HUD."
+    }
+  ]
+}
