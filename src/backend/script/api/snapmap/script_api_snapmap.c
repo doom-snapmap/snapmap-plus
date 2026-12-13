@@ -223,14 +223,6 @@ static int l_signal(lua_State *L)
     return 1;
 }
 
-static int l_map_setting(lua_State *L)
-{
-    const char *key = sh_script_api_check_text(L, 1, "map_setting", "the setting ID", SH_SCRIPT_TEXT_ANY);
-    if (lua_gettop(L) != 1) return sh_script_refuse(L, "map_setting takes one setting ID");
-    lua_pushboolean(L, sh_script_game_map_setting(sh_script_salt(L), key) == 1);
-    return 1;
-}
-
 #include "script_api_snapmap.gen.h"
 
 void sh_script_snapmap_register(void)

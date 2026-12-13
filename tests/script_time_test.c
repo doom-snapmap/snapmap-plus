@@ -1,8 +1,8 @@
 /* script_time_test.c -- offline pure-C unit tests for Phase 2 Lane K1:
  *   1. Native idGameTimeManagerLocal slow-motion & time_scale API:
- *      - time_scale() read / time_scale(scale) immediate write
- *      - start_slow_motion(scale, { ease_in, duration, ease_out })
- *      - stop_slow_motion() smooth exit & stop_slow_motion(true) immediate snap
+ *      - game.time_scale() read / game.set_time_scale(scale) immediate write
+ *      - game.start_slow_motion(scale, { ease_in, duration, ease_out })
+ *      - game.stop_slow_motion() smooth exit & game.stop_slow_motion(true) immediate snap
  *      - argument refusal checks (<= 0, > 10, negative ramps, bad types)
  *      - mandatory map_end teardown (sh_script_map_end() -> sh_script_time_reset())
  *   2. Ergonomic require("world") Lua SDK kit over universal buses:
@@ -377,21 +377,24 @@ static void test_native_slowmo_and_teardown(void)
 
     g_src =
         "api = 1\n"
-        "assert(math.abs(time_scale() - 1.0) < 0.001)\n"
-        "assert(time_scale(0.5) == true)\n"
-        "assert(math.abs(time_scale() - 0.5) < 0.001)\n"
-        "assert(start_slow_motion(0.25, { ease_in = 0.15, duration = 2.5, ease_out = 0.4 }) == true)\n"
-        "assert(math.abs(time_scale() - 0.25) < 0.001)\n"
-        "assert(stop_slow_motion() == true)\n"
+        "assert(game.frame()==nil and game.tick_rate()==nil and game.frame_time()==nil)\n"
+        "assert(game.real_time()==nil and game.is_paused()==nil and not game.set_paused(true))\n"
+        "assert(not pcall(game.time_scale,1) and not pcall(game.stop_slow_motion,1))\n"
+        "assert(math.abs(game.time_scale() - 1.0) < 0.001)\n"
+        "assert(game.set_time_scale(0.5) == true)\n"
+        "assert(math.abs(game.time_scale() - 0.5) < 0.001)\n"
+        "assert(game.start_slow_motion(0.25, { ease_in = 0.15, duration = 2.5, ease_out = 0.4 }) == true)\n"
+        "assert(math.abs(game.time_scale() - 0.25) < 0.001)\n"
+        "assert(game.stop_slow_motion() == true)\n"
         "-- Refusal checks\n"
-        "local ok = pcall(function() time_scale(0) end); assert(not ok)\n"
-        "ok = pcall(function() time_scale(-0.5) end); assert(not ok)\n"
-        "ok = pcall(function() time_scale(15) end); assert(not ok)\n"
-        "ok = pcall(function() start_slow_motion(0.5, { ease_in = -1 }) end); assert(not ok)\n"
-        "ok = pcall(function() start_slow_motion(0.5, 'bad') end); assert(not ok)\n"
-        "ok = pcall(function() stop_slow_motion('bad') end); assert(not ok)\n"
+        "local ok = pcall(function() game.set_time_scale(0) end); assert(not ok)\n"
+        "ok = pcall(function() game.set_time_scale(-0.5) end); assert(not ok)\n"
+        "ok = pcall(function() game.set_time_scale(15) end); assert(not ok)\n"
+        "ok = pcall(function() game.start_slow_motion(0.5, { ease_in = -1 }) end); assert(not ok)\n"
+        "ok = pcall(function() game.start_slow_motion(0.5, 'bad') end); assert(not ok)\n"
+        "ok = pcall(function() game.stop_slow_motion('bad') end); assert(not ok)\n"
         "-- Leave slow-motion active to verify mandatory map_end reset\n"
-        "assert(start_slow_motion(0.2, { ease_in = 0.1, duration = 10, ease_out = 1.0 }) == true)\n";
+        "assert(game.start_slow_motion(0.2, { ease_in = 0.1, duration = 10, ease_out = 1.0 }) == true)\n";
 
     CHECK(sh_script_map_start(&mod, 1, &g_source, 1, 0.0) == 1);
     CHECK(sh_script_status("k1t1") == SH_SCRIPT_RUNNING);
@@ -411,13 +414,13 @@ static void test_native_slowmo_and_teardown(void)
     CHECK(fabsf(g_time_scale - 1.0f) < 0.001f);
     CHECK(g_in_slowmo == 0);
 
-    /* Explicit stop_slow_motion(true) clears dirty flag -> map_end does not redundantly reset */
+    /* Explicit game.stop_slow_motion(true) clears dirty flag -> map_end does not redundantly reset */
     reset_time_fake();
     g_src =
         "api = 1\n"
-        "assert(time_scale(0.4) == true)\n"
-        "assert(stop_slow_motion(true) == true)\n"
-        "assert(math.abs(time_scale() - 1.0) < 0.001)\n";
+        "assert(game.set_time_scale(0.4) == true)\n"
+        "assert(game.stop_slow_motion(true) == true)\n"
+        "assert(math.abs(game.time_scale() - 1.0) < 0.001)\n";
     CHECK(sh_script_map_start(&mod, 1, &g_source, 2, 0.0) == 1);
     CHECK(sh_script_status("k1t1") == SH_SCRIPT_RUNNING);
     CHECK(g_time_reset_calls == 1);

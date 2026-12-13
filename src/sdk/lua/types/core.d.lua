@@ -23,6 +23,45 @@
 ---A compiled plan of which joints and cloth each render entity takes, as pose_program makes it.
 ---@class PoseProgram
 
+---The engine enum challengePlayerState_t: one of its member names.
+---@alias challengePlayerState_t
+---| "PLAYER_STATE_NONE"
+---| "PLAYER_STATE_VDM_GAME_MODE_INFO"
+---| "PLAYER_STATE_VDM_COUNTDOWN"
+---| "PLAYER_STATE_VDM_SELECT_LOADOUT"
+---| "PLAYER_STATE_VDM_CHANGE_LOADOUT"
+---| "PLAYER_STATE_VDM_CHANGE_RUNE"
+---| "PLAYER_STATE_VDM_FORCE_SELECT_LOADOUT"
+---| "PLAYER_STATE_IN_PROGRESS"
+---| "PLAYER_STATE_SPECTATING_NON_PARTICIPANT"
+---| "PLAYER_STATE_WAITING_TO_RESPAWN_FROM_DEATH"
+---| "PLAYER_STATE_CHANGE_LOADOUT_RESPAWN_FROM_DEATH"
+---| "PLAYER_STATE_CHANGE_RUNE_RESPAWN_FROM_DEATH"
+---| "PLAYER_STATE_SPECTATE_AFTER_DEATH"
+---| "PLAYER_STATE_CHANGE_LOADOUT_SPECTATE_AFTER_DEATH"
+---| "PLAYER_STATE_CHANGE_RUNE_SPECTATE_AFTER_DEATH"
+---| "PLAYER_STATE_RESPAWNING"
+---| "PLAYER_STATE_AWAITING_PLAYER_RESPAWN_FINALIZATION"
+---| "PLAYER_STATE_TELEPORT_SPAWNING"
+---| "PLAYER_STATE_MAX"
+
+---The engine enum challengeState_t: one of its member names.
+---@alias challengeState_t
+---| "CHALLENGE_STATE_NONE"
+---| "CHALLENGE_STATE_WAITING_TO_START"
+---| "CHALLENGE_STATE_WAITING_SAFE_ZONE"
+---| "CHALLENGE_STATE_IN_PROGRESS"
+---| "CHALLENGE_STATE_IN_PROGRESS_OVERTIME"
+---| "CHALLENGE_STATE_CALCULATING_STATS"
+---| "CHALLENGE_STATE_END_OF_ROUND"
+---| "CHALLENGE_STATE_START_NEW_ROUND"
+---| "CHALLENGE_STATE_EPILOGUE"
+---| "CHALLENGE_STATE_GAME_OVER"
+---| "CHALLENGE_STATE_FICTION"
+---| "CHALLENGE_STATE_RESULTS"
+---| "CHALLENGE_STATE_FINISH_MENU"
+---| "CHALLENGE_STATE_MAX"
+
 ---The engine enum gameTeam_t: one of its member names.
 ---@alias gameTeam_t
 ---| "TEAM_INVALID"
@@ -411,6 +450,20 @@ function on.map_start(handler) end
 ---Realm: shared. Handlers combine: notify.
 ---@param handler fun()
 function on.map_end(handler) end
+
+---Runs after entity updates while the current map is still active.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(dt: number, time: number)
+---@param opts? table Priority, class or entityDef filter.
+function on.tick(key, handler, opts) end
+
+---Runs at frame entry before entity updates, when the game may still be publishing its world.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(dt: number, time: number)
+---@param opts? table Priority, class or entityDef filter.
+function on.pre_tick(key, handler, opts) end
 
 ---Returns the game time in seconds since the map started.
 ---Realm: shared. Leaves behind: none.

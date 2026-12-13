@@ -71,6 +71,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
 | `ai_manager` | `manager` | `idAIManager` | The current map AI manager. |
+| `game_local` | `world` | `idGameLocal` | The active map and its embedded managers. |
 | `hands` | `hands` | `idHands` | The first-person hands of a live player. |
 | `item` | `i` | `idInventoryItem` | An item in the live inventory of its owner. |
 | `weapon` | `w` | `idWeapon` | An inventory weapon, including its inherited item methods. |
@@ -124,14 +125,14 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 98 | 3 |
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio`, `combat` | 20 | 0 |
-| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 17 |
+| [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 19 |
 | [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 40 | 9 |
-| [`game`](api/game.md) | `rules` | 1 | 0 |
+| [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
-| [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 92 | 2 |
+| [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `world` | 50 | 0 |
-| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 15 | 2 |
+| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 14 | 2 |
 | [`ui`](api/ui.md) | `hud` | 20 | 1 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 18 |
 

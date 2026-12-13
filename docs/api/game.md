@@ -6,10 +6,54 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 ## game/rules
 
-Map rules and difficulty.
+Map rules, player state and scoring.
 
-`game`: The rules of the current map.
+`game`: The active match and its clocks.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `difficulty()` | `integer\|nil` | server | none | Returns the game's difficulty. |
+| `game.difficulty()` | `integer\|nil` | server | none | Returns the player difficulty from easy (0) through nightmare (4). |
+| `game.map_setting(id)` | `boolean\|number\|string` | server | none | Reads this mod's map setting, returning false for an unknown ID. |
+| `game.challenge()` | `entity\|nil` | server | none | Returns the active rule entity whose difficulty applies only to this map. |
+| `game.state()` | `enum:challengeState_t\|nil` | server | none | Returns the requested match state. |
+| `game.set_state(state)` | `boolean` | server | entity | Requests a match state for the challenge to handle on its next update. |
+| `game.end_game([opts])` | `boolean` | server | entity | Ends this challenge with the selected result. Options: `failed` (boolean) Mark the challenge as failed, default false. |
+| `game.restart_map()` | `boolean` | server | entity | Queues a restart of this map while its challenge is active. |
+| `ply:play_state()` | `enum:challengePlayerState_t\|nil` | server | none | Returns the player's match state. |
+| `ply:set_play_state(state [, opts])` | `boolean` | server | entity | Applies a match state to the player. Options: `duration_ms` (integer) Duration in milliseconds, default 0 for no timeout. |
+| `ply:respawn()` | `boolean` | server | entity | Requests a respawn through the challenge's respawning state. |
+| `ply:match_team()` | `enum:gameTeam_t\|nil` | server | none | Returns the team recorded by the active challenge. |
+| `ply:set_match_team(team)` | `boolean` | server | entity | Moves the player between challenge teams and updates the entity team. |
+| `ply:score()` | `integer\|nil` | server | none | Returns the player's current SnapMap score. |
+| `ply:set_score(score)` | `boolean, integer\|nil` | server | entity | Replaces the player's SnapMap score. |
+| `ply:add_score(delta [, opts])` | `boolean, integer\|nil` | server | entity | Awards points through the challenge and returns the resulting score. Options: `expected_score` (integer) Only award points if the current score equals this value. |
+| `game.team_score(team)` | `integer\|nil` | server | none | Returns a challenge team's score. |
+| `game.add_team_score(team, delta [, opts])` | `boolean` | server | entity | Awards points to a team in team matches. Options: `player` (player) Optional player credited for the change. |
+| `game.set_team_score(team, score [, opts])` | `boolean` | server | entity | Replaces a team's score in team matches. Options: `player` (player) Optional player credited for the change. |
+| `ply:loadout()` | `string\|nil` | server | none | Returns the name of the assigned loadout or nil if none is assigned. |
+| `ply:set_loadout(loadout)` | `boolean` | server | entity | Assigns a loaded loadout with its inventory selections. |
+| `game.world()` | `game_local\|nil` | server | none | The game world handle while the game has one, else nil. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.game_state(key, fn(state) [, opts])` |  | notify | server | Reports the match state just handled by the challenge. |
+| `on.player_state(key, fn(player, state, duration_ms) [, opts])` |  | notify | server | Reports a player state and timeout after the challenge processes it. |
+| `on.before_score(key, fn(player, delta) [, opts])` | `integer\|boolean\|nil` Return an integer to replace the award or false to cancel it. | filter | server | Filters a score award before the challenge applies it. |
+| `on.score(key, fn(player, delta) [, opts])` |  | notify | server | Reports points awarded by the challenge. |
+
+## game/time
+
+Simulation clocks, pause and speed.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `game.frame()` | `integer\|nil` | shared | none | Returns the current simulation frame number. |
+| `game.frame_time()` | `number\|nil` | shared | none | Returns the duration of the game frame in seconds. |
+| `game.tick_rate()` | `integer\|nil` | shared | none | Returns the frame clock frequency in ticks per second. |
+| `game.real_time()` | `number\|nil` | shared | none | Returns unscaled real time in seconds from the game clock. |
+| `game.is_paused()` | `boolean\|nil` | shared | none | Reports whether the game time manager is paused. |
+| `game.set_paused(paused)` | `boolean` | server | time | Pauses or resumes solo simulation, releasing a script pause at map end. |
+| `game.time_scale()` | `number\|nil` | server | none | Returns the current simulation speed. |
+| `game.set_time_scale(scale)` | `boolean` | server | time | Changes simulation speed until reset or map end. |
+| `game.start_slow_motion(scale [, opts])` | `boolean` | server | time | Starts slow motion with optional ramps in seconds. Options: `ease_in` (number) Seconds to reach the target speed, default 0; `duration` (number) Seconds at the target speed, default 0 to hold; `ease_out` (number) Seconds to return to normal, default 0; `curve` (string) Optional table declaration for the speed curve. |
+| `game.stop_slow_motion([immediate])` | `boolean` | server | time | Ends slow motion using its exit ramp or immediately restores normal speed. |

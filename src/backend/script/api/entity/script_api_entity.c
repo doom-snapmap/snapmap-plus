@@ -7,6 +7,7 @@
 #include <string.h>
 #include "../../../../common/text.h"
 #include "../../script_api_common.h"
+#include "../game/game.h"
 #include "../../script_internal.h"
 #include "../../script_hooks.h"
 #include "../ai/script_api_ai.h"   /* a demon's animation goes through its park (sh_script_ai_anim) */
@@ -779,6 +780,8 @@ static int l_set_team(lua_State *L)
     int team = entity_team_arg(L, 2), ok = 0;
     void *ent = sh_script_api_entity(L, 1, "set_team", NULL);
     void **vt = entity_table(ent);
+    if (ent && sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER)
+        return answer(L, sh_game_set_team(ent, team));
     __try {
         if (vt && vt[45]) {
             ((entity_write_int)vt[45])(ent, team);

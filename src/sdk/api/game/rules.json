@@ -1,22 +1,344 @@
 {
-  "source": "api/physics/script_api_physics_world.c",
-  "doc": "Map rules and difficulty.",
+  "doc": "Map rules, player state and scoring.",
   "namespaces": [
     {
       "name": "game", "global": true, "call": ".", "lua": "Game",
-      "doc": "The rules of the current map."
+      "doc": "The active match and its clocks."
     }
   ],
   "api": [
     {
-      "name": "difficulty", "form": "global", "c": "l_difficulty",
+      "name": "game.difficulty", "form": "field", "c": "l_difficulty",
       "args": [],
       "returns": [
-        { "type": "integer|nil", "doc": "0 easy, 1 medium, 2 hard, 3 ultra-violent, 4 nightmare; nil when it cannot be read" }
+        { "type": "integer|nil" }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["game.idGameLocal.GetDifficulty", "game.Snapmap+.DifficultyRules"],
-      "doc": "Returns the game's difficulty."
+      "probe": { "fixture": "arena_player", "lua": "v=game.difficulty()", "expect": "v>=0 and v<=4 and game.difficulty()==v", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the player difficulty from easy (0) through nightmare (4)."
+    },
+    {
+      "name": "game.map_setting", "form": "field", "c": "l_map_setting",
+      "args": [
+        { "name": "id", "type": "string" }
+      ],
+      "returns": [
+        { "type": "boolean|number|string" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["game.Snapmap+.ModSettings", "core.game.map_flag"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.map_setting('game_probe_missing')", "expect": "v==false and game.map_setting('game_probe_missing')==false", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reads this mod's map setting, returning false for an unknown ID."
+    },
+    {
+      "name": "game.challenge", "form": "field", "c": "l_challenge",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "needs": ["GameChallengeEntity"],
+      "covers": ["game.idGameLocal.ChallengeEntity"],
+      "probe": { "fixture": "arena_player", "lua": "profile=game.difficulty(); c=assert(game.challenge()); old=c:get('difficulty'); ok=c:set('difficulty',3)", "expect": "ok and type(old)=='number' and c:get('difficulty')==3 and game.difficulty()==profile", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "difficulty" }, "field": "value", "op": "eq", "value": 3 } },
+      "doc": "Returns the active rule entity whose difficulty applies only to this map."
+    },
+    {
+      "name": "game.state", "form": "field", "c": "l_state",
+      "args": [],
+      "returns": [
+        { "type": "enum:challengeState_t|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idTarget_GameChallengeSetState.Activate"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.state()", "expect": "type(v)=='string' and type(game.state())=='string'", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "serverAuthoritativeChallengeState" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the requested match state."
+    },
+    {
+      "name": "game.set_state", "form": "field", "c": "l_set_state",
+      "args": [
+        { "name": "state", "type": "enum:challengeState_t" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idTarget_GameChallengeSetState.Activate"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.state(); ok=game.set_state(v)", "expect": "ok and game.state()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "serverAuthoritativeChallengeState" }, "field": "value", "op": "exists" } },
+      "doc": "Requests a match state for the challenge to handle on its next update."
+    },
+    {
+      "name": "game_state", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "state", "type": "enum:challengeState_t" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["game.idGameChallenge.OnChallengeStateChanged"],
+      "probe": { "fixture": "arena_player", "lua": "seen=false; old=game.state(); on.game_state('g_state',function(s) if s~=old then seen=s==game.state() end end); assert(game.set_state(old=='CHALLENGE_STATE_IN_PROGRESS_OVERTIME' and 3 or 4))", "expect": "(function() on.game_state('g_state',nil); return seen and game.set_state(old) end)()", "frames": 12, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reports the match state just handled by the challenge."
+    },
+    {
+      "name": "game.end_game", "form": "field", "c": "l_end_game",
+      "args": [
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "failed", "type": "boolean", "doc": "Mark the challenge as failed, default false." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.GameOver"],
+      "probe": { "fixture": "arena_player", "lua": "blocked=not pcall(game.end_game,{failed=1})", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Ends this challenge with the selected result."
+    },
+    {
+      "name": "game.restart_map", "form": "field", "c": "l_restart_map",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["BufferCommandText"],
+      "covers": ["game.Snapmap+.RestartMap"],
+      "probe": { "fixture": "arena_player", "lua": "blocked=not pcall(game.restart_map,'other')", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Queues a restart of this map while its challenge is active."
+    },
+    {
+      "name": "play_state", "form": "method", "on": "player", "c": "l_play_state",
+      "args": [],
+      "returns": [
+        { "type": "enum:challengePlayerState_t|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameChallenge.SetPlayerState.call"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); s=p:play_state()", "expect": "type(s)=='string' and type(p:play_state())=='string'", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the player's match state."
+    },
+    {
+      "name": "set_play_state", "form": "method", "on": "player", "c": "l_set_play_state",
+      "args": [
+        { "name": "state", "type": "enum:challengePlayerState_t" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "duration_ms", "type": "integer", "doc": "Duration in milliseconds, default 0 for no timeout." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge.SetPlayerState.call"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); s=p:play_state(); ok=p:set_play_state(s,{duration_ms=0})", "expect": "ok and p:play_state()==s", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Applies a match state to the player."
+    },
+    {
+      "name": "respawn", "form": "method", "on": "player", "c": "l_respawn",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge.RespawnPlayer"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); seen=false; on.player_state('g_respawn',function(who,s) if who==p and enum('challengePlayerState_t')[s]==15 then seen=true end end); ok=p:respawn()", "expect": "(function() on.player_state('g_respawn',nil); return ok and seen and p:exists() end)()", "frames": 8, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Requests a respawn through the challenge's respawning state."
+    },
+    {
+      "name": "player_state", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "state", "type": "enum:challengePlayerState_t" },
+          { "name": "duration_ms", "type": "integer" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["game.idGameChallenge.SetPlayerState.hook"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); seen=false; on.player_state('g_play',function(who,s,ms) seen=seen or who==p and s==p:play_state() and ms==0 end); assert(p:set_play_state(p:play_state()))", "expect": "(function() on.player_state('g_play',nil); return seen end)()", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reports a player state and timeout after the challenge processes it."
+    },
+    {
+      "name": "match_team", "form": "method", "on": "player", "c": "l_match_team",
+      "args": [],
+      "returns": [
+        { "type": "enum:gameTeam_t|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameChallenge_Coop.SetPlayerTeam"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:match_team()", "expect": "type(v)=='string' and v==p:team()", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the team recorded by the active challenge."
+    },
+    {
+      "name": "set_match_team", "form": "method", "on": "player", "c": "l_set_match_team",
+      "args": [
+        { "name": "team", "type": "enum:gameTeam_t" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.SetPlayerTeam"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:team()=='TEAM_TWO' and 'TEAM_ONE' or 'TEAM_TWO'; ok=p:set_match_team(v)", "expect": "ok and p:match_team()==v and p:team()==v", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Moves the player between challenge teams and updates the entity team."
+    },
+    {
+      "name": "score", "form": "method", "on": "player", "c": "l_score",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameChallenge_Coop.SetPlayerSnapScore"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:score()", "expect": "type(v)=='number' and p:score()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "players[0].snapScore" }, "field": "value", "op": "exists" } },
+      "doc": "Returns the player's current SnapMap score."
+    },
+    {
+      "name": "set_score", "form": "method", "on": "player", "c": "l_set_score",
+      "args": [
+        { "name": "score", "type": "integer" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "Whether the change was applied." },
+        { "type": "integer|nil", "doc": "The resulting score when available." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.SetPlayerSnapScore"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ok,v=p:set_score(23)", "expect": "ok and v==23 and p:score()==23", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "players[0].snapScore" }, "field": "value", "op": "eq", "value": 23 } },
+      "doc": "Replaces the player's SnapMap score."
+    },
+    {
+      "name": "add_score", "form": "method", "on": "player", "c": "l_add_score",
+      "args": [
+        { "name": "delta", "type": "integer" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "Whether the change was applied." },
+        { "type": "integer|nil", "doc": "The resulting score when available." }
+      ],
+      "opts": [
+        { "name": "expected_score", "type": "integer", "doc": "Only award points if the current score equals this value." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.GivePlayerSnapScore.call"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:score(); ok,total=p:add_score(7,{expected_score=v})", "expect": "ok and total==v+7 and p:score()==total", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "players[0].snapScore" }, "field": "value", "op": "exists" } },
+      "doc": "Awards points through the challenge and returns the resulting score."
+    },
+    {
+      "name": "before_score", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "delta", "type": "integer" }
+        ],
+        "returns": [
+          { "type": "integer|boolean|nil", "doc": "Return an integer to replace the award or false to cancel it." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks",
+      "covers": ["game.idGameChallenge_Coop.GivePlayerSnapScore.hook"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:score(); seen=false; on.before_score('g_points',function(who,n) seen=seen or who==p and n==4; return n*2 end); ok=p:add_score(4)", "expect": "(function() on.before_score('g_points',nil); return ok and seen and p:score()==v+8 end)()", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Filters a score award before the challenge applies it."
+    },
+    {
+      "name": "score", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "delta", "type": "integer" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["game.idGameChallenge_Coop.GivePlayerSnapScore.hook"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:score(); seen=false; on.score('g_points',function(who,n) seen=seen or who==p and n==4 end); ok=p:add_score(4)", "expect": "(function() on.score('g_points',nil); return ok and seen and p:score()==v+4 end)()", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reports points awarded by the challenge."
+    },
+    {
+      "name": "game.team_score", "form": "field", "c": "l_team_score",
+      "args": [
+        { "name": "team", "type": "enum:gameTeam_t" }
+      ],
+      "returns": [
+        { "type": "integer|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameChallenge_Coop.SetTeamScore"],
+      "probe": { "fixture": "arena_player", "lua": "v=game.team_score('TEAM_ONE')", "expect": "type(v)=='number' and game.team_score('TEAM_ONE')==v", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns a challenge team's score."
+    },
+    {
+      "name": "game.add_team_score", "form": "field", "c": "l_add_team_score",
+      "args": [
+        { "name": "team", "type": "enum:gameTeam_t" },
+        { "name": "delta", "type": "integer" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "player", "type": "player", "doc": "Optional player credited for the change." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.AddTeamScore"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); team='TEAM_ONE'; v=game.team_score(team); enabled=game.challenge():get('isTeamGame'); ok=game.add_team_score(team,7,{player=p})", "expect": "ok==enabled and game.team_score(team)==(enabled and v+7 or v)", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "isTeamGame" }, "field": "value", "op": "exists" } },
+      "doc": "Awards points to a team in team matches."
+    },
+    {
+      "name": "game.set_team_score", "form": "field", "c": "l_set_team_score",
+      "args": [
+        { "name": "team", "type": "enum:gameTeam_t" },
+        { "name": "score", "type": "integer" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "player", "type": "player", "doc": "Optional player credited for the change." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge_Coop.SetTeamScore"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); team='TEAM_ONE'; v=game.team_score(team); enabled=game.challenge():get('isTeamGame'); ok=game.set_team_score(team,7,{player=p})", "expect": "ok==enabled and game.team_score(team)==(enabled and 7 or v)", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameChallenge_Coop", "path": "isTeamGame" }, "field": "value", "op": "exists" } },
+      "doc": "Replaces a team's score in team matches."
+    },
+    {
+      "name": "loadout", "form": "method", "on": "player", "c": "l_loadout",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["game.idGameChallenge.SetPlayerLoadout"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=p:loadout()", "expect": "(v==nil or type(v)=='string') and p:loadout()==v", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Returns the name of the assigned loadout or nil if none is assigned."
+    },
+    {
+      "name": "set_loadout", "form": "method", "on": "player", "c": "l_set_loadout",
+      "args": [
+        { "name": "loadout", "type": "string" }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity",
+      "covers": ["game.idGameChallenge.SetPlayerLoadout"],
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); v=assert(p:loadout() or decl.list('loadout')[1]); ok=p:set_loadout(native(v))", "expect": "ok and p:loadout()==v", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Assigns a loaded loadout with its inventory selections."
     }
   ]
 }

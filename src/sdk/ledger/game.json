@@ -1122,14 +1122,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "idGameLocal.activeAIList",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "local active = game.get(\"activeAIList.num\")"
+    "example": "local active = #game.world():get(\"activeAIList.list\")"
    }
   },
   {
@@ -2006,14 +2006,14 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "key": "idGameLocal",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "game.get(\"mapName\")"
+    "example": "game.world():get(\"gameTimeManager.framenum\")"
    },
    "set": {
     "selector": "reflected fields of idGameLocal (idGame has none)",
@@ -2729,13 +2729,13 @@
    "disposition": "generic",
    "route": {
     "mechanism": "reflect",
-    "exists": false,
+    "exists": true,
     "table": "fields",
     "policy": {
      "access": "read",
      "realm": "server"
     },
-    "example": "game.get(\"gameTimeManager.inSlowMotion\")"
+    "example": "game.world():get(\"gameTimeManager.inSlowMotion\")"
    },
    "set": {
     "selector": "reflected fields of the game-layer manager classes",
@@ -3245,7 +3245,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_AIResurrectedFromProxy",
     "policy": {
@@ -3266,7 +3266,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_AISummonAborted",
     "policy": {
@@ -3287,7 +3287,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_AISummonInitiated",
     "policy": {
@@ -3308,7 +3308,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_BotRegressionError",
     "policy": {
@@ -3329,7 +3329,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_CaptureFlag",
     "policy": {
@@ -3350,7 +3350,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_CollectedSoulDrop",
     "policy": {
@@ -3371,7 +3371,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_ControlPointEvent",
     "policy": {
@@ -3392,7 +3392,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DamageCoopDamageable",
     "policy": {
@@ -3413,7 +3413,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DemonPlayerGhostSpawned",
     "policy": {
@@ -3434,7 +3434,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DemonPlayerTimeOut",
     "policy": {
@@ -3455,7 +3455,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_DoCheckpoint",
     "policy": {
@@ -3476,7 +3476,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_EV_StartGloryDeath",
     "policy": {
@@ -3497,7 +3497,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_EV_StartGloryKill",
     "policy": {
@@ -3518,7 +3518,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_End_DynamicChallenge",
     "policy": {
@@ -3539,7 +3539,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_End_SnapMapChallenge",
     "policy": {
@@ -3560,7 +3560,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_FrozenPlayerHitKillTrigger",
     "policy": {
@@ -3581,7 +3581,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_FrozenPlayerPropDestroyed",
     "policy": {
@@ -3602,7 +3602,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_GameOver",
     "policy": {
@@ -3623,7 +3623,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_KillingSpree_20",
     "policy": {
@@ -3644,7 +3644,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_KillingSpree_30",
     "policy": {
@@ -3665,7 +3665,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_MedalScoredGeneric",
     "policy": {
@@ -3686,7 +3686,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_PlayAudiolog",
     "policy": {
@@ -3707,7 +3707,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_PlayerKillAssist",
     "policy": {
@@ -3728,7 +3728,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_PlayerPointCaptureAssist",
     "policy": {
@@ -3749,7 +3749,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_PointWarning",
     "policy": {
@@ -3770,7 +3770,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_PropAvailable",
     "policy": {
@@ -3791,7 +3791,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_ReturnFlag",
     "policy": {
@@ -3812,7 +3812,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_SecretFound",
     "policy": {
@@ -3833,7 +3833,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_StealFlag",
     "policy": {
@@ -3854,7 +3854,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_SyncGloryKill",
     "policy": {

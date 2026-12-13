@@ -107,18 +107,6 @@
       "realm": "server", "teardown": "entity",
       "covers": ["snapmap.idSnapMapEntity.FireOutput", "snapmap.snapListenerEvent_t.signals", "entity.idEntity.slot139_ActivateTargets", "entity.idEntity.slot279_Activate"],
       "doc": "Fires a SnapMap event from the entity, so the nodes wired to it run."
-    },
-    {
-      "name": "map_setting", "form": "global", "c": "l_map_setting",
-      "args": [
-        { "name": "id", "type": "string", "doc": "The setting's ID." }
-      ],
-      "returns": [
-        { "type": "boolean", "doc": "the setting's value for this map; false when unknown" }
-      ],
-      "realm": "server", "client_callable": true, "teardown": "none",
-      "covers": ["core.game.map_flag"],
-      "doc": "Reads one of this mod's true-or-false map settings."
     }
   ]
 }

@@ -1,0 +1,72 @@
+{
+  "sites": [
+    {
+      "site": "run_frame",
+      "kind": "inline",
+      "doc": "Start of the game frame before entity simulation.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameLocal*",
+          "void*",
+          "void*"
+        ]
+      },
+      "target": "game_RunFrame",
+      "stolen": 20
+    },
+    {
+      "site": "state",
+      "kind": "inline",
+      "doc": "The challenge handling a change to match state.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameChallenge*",
+          "int"
+        ]
+      },
+      "target": "game_OnChallengeStateChanged",
+      "stolen": 14,
+      "fix": "relative_jcc",
+      "fix_at": 12
+    },
+    {
+      "site": "player_state",
+      "kind": "inline",
+      "doc": "A player state request, including its duration.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameChallenge*",
+          "playerData_t*",
+          "int",
+          "int"
+        ]
+      },
+      "target": "game_SetPlayerState",
+      "stolen": 15
+    },
+    {
+      "site": "score",
+      "kind": "inline",
+      "doc": "Player score awards, including awards initiated by the map.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameChallenge_Coop*",
+          "int",
+          "int"
+        ]
+      },
+      "target": "game_GivePlayerSnapScore",
+      "stolen": 14,
+      "fix": "relative_jcc",
+      "fix_at": 3
+    }
+  ]
+}

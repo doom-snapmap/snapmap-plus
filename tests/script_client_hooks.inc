@@ -5,3 +5,5 @@
 { "engine", "hud_paint", SH_API_REALM_CLIENT },
 { "engine", "camera", SH_API_REALM_CLIENT },
 { "engine", "player_anim", SH_API_REALM_CLIENT },
+{ "engine", "pre_tick", SH_API_REALM_SHARED },
+{ "engine", "tick", SH_API_REALM_SHARED },

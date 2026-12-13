@@ -227,6 +227,7 @@ typedef enum sh_sig_id {
     SH_SIG_FontGetGlyphInfo,
     SH_SIG_Frame,
     SH_SIG_FxSetAnimatorModel,
+    SH_SIG_GameChallengeEntity,
     SH_SIG_GameMgrLea,
     SH_SIG_GameModeBuildChallengeTable,
     SH_SIG_GetDeclsOfType,
@@ -702,6 +703,10 @@ typedef enum sh_sig_id {
     SH_SIG_WireConnectCreator1,
     SH_SIG_WorldAreaCellLoad,
     SH_SIG_WriteLocalSavedMapText,
+    SH_SIG_game_GivePlayerSnapScore,
+    SH_SIG_game_OnChallengeStateChanged,
+    SH_SIG_game_RunFrame,
+    SH_SIG_game_SetPlayerState,
     SH_SIG_COUNT,
     SH_SIG_NONE = -1
 } sh_sig_id;

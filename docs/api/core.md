@@ -116,6 +116,8 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 | `on.signal(event, fn(self, activator))` |  | notify | server | Calls the handler whenever any entity of the map fires that SnapMap event. |
 | `on.map_start(fn())` |  | notify | shared | Calls the handler once, when the map's scripts start. |
 | `on.map_end(fn())` |  | notify | shared | Calls the handler once, when the map ends and before the script is shut down. |
+| `on.tick(key, fn(dt, time) [, opts])` |  | notify | shared | Runs after entity updates while the current map is still active. |
+| `on.pre_tick(key, fn(dt, time) [, opts])` |  | notify | shared | Runs at frame entry before entity updates, when the game may still be publishing its world. |
 
 ## core/store
 
