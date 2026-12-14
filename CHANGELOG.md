@@ -3,6 +3,16 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.13 -- 2026-12-14 (beta)
+
+**Fix stock template map publishing**
+
+Stock starting templates and maps without mods publish normally instead of failing on save because of built-in room decorations.
+
+### Fixed
+- Stock starting templates and maps without mods no longer fail to publish or get flagged as using campaign content from built-in room decorations.
+- Stock particle materials using transparency atlases resolve from SnapMap archives instead of pulling unused campaign image files.
+
 ## v1.0.0-beta.12 -- 2026-12-14 (beta)
 
 **Zero-copy local mod serving and faster cache cleanup**
