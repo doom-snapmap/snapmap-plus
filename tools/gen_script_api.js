@@ -506,7 +506,7 @@ function coverage(t) {
     const mine = t.rows.filter((r) => r.module === lane && isSource(r));
     const row = [...n, mine.filter((r) => r.c !== undefined).length, mine.filter((r) => r.binds !== undefined).length];
     row.forEach((v, i) => { total[i] += v; });
-    out.push([lane + (!t.ledger.lanes.includes(lane) ? ' (no projection)' : !t.ledger.open.has(lane) ? ' (no ratchet yet)' : ''), ...row]);
+    out.push([lane + (!t.ledger.lanes.includes(lane) ? ' (no projection)' : !t.ledger.open.has(lane) && n[2] ? ' (no ratchet yet)' : ''), ...row]);
   }
   out.push(['total', ...total]);
   const width = out[0].map((_, i) => Math.max(...out.map((r) => String(r[i]).length)));
