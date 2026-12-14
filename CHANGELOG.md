@@ -3,6 +3,20 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.12 -- 2026-12-14 (beta)
+
+**Zero-copy local mod serving and faster cache cleanup**
+
+Published maps now read matching mod files directly from your installed mods and active Workshop subscriptions instead of saving duplicate copies in the cache, and Clear cache reclaims unused space right away.
+
+### Improved
+- Published maps read matching files directly from your installed mods and active Workshop releases without downloading or storing duplicate cache copies.
+- Unpublishing a map releases its pending publish claims and cleans up unused cached files immediately, and unfinished publish claims clear after ten minutes instead of seven days.
+- Subscribers keep their active release if a Workshop mod disappears and receive updates normally if the author publishes it again starting at release 1.
+
+### Fixed
+- Clear cache is no longer blocked from freeing disk space by maps you published, old unfinished publishes, or installed Workshop subscriptions.
+
 ## v1.0.0-beta.11 -- 2026-12-14 (beta)
 
 **Complete mod scripting API and vanilla map publishing fix**
