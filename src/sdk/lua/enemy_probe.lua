@@ -3,16 +3,12 @@
 --
 --   sdk.bind("ai/demon/tyrant", require("enemy_probe").wrap(require("tyrant_brain").new(), { tags = { "rocket" } }))
 --
--- A tag the model lacks is reported once as "probe tag <name> MISSING"; a fire state the game cannot be asked for
--- is "probe fire UNAVAILABLE".
+-- A tag the model lacks is reported once as "probe tag <name> MISSING".
 
 local weapon = require("enemy_weapon")
 
 local P = {}
 
-local function sub(a, b) return { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } end
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function len(a) return math.sqrt(dot(a, a)) end
 local function deg(c) return math.deg(math.acos(math.max(-1, math.min(1, c)))) end
 
 local function axes(e)
@@ -23,20 +19,15 @@ end
 -- world position -> fwd, left, up in e's frame
 local function rel(e, p)
   local f, l, u = axes(e)
-  local d = sub(p, e:position())
-  return dot(d, f), dot(d, l), dot(d, u)
+  local d = p - e:position()
+  return d:dot(f), d:dot(l), d:dot(u)
 end
 
 -- degrees between e's forward (flat) and the direction to p; signed, + to the left
 local function bearing(e, p)
   local f, l = axes(e)
-  local d = sub(p, e:position())
-  return math.deg(math.atan(dot(d, l), dot(d, f)))
-end
-
-local function tag_of(e, name)
-  local ok, p, f = pcall(e.tag, e, name)
-  if ok and p then return p, f end
+  local d = p - e:position()
+  return math.deg(math.atan(d:dot(l), d:dot(f)))
 end
 
 local function json_escape(s)
@@ -81,8 +72,7 @@ end
 --- Emit one structured JSONL telemetry line. Shared by live probes and the headless simulator.
 function P.emit(out, kind, fields)
   local rec = { probe = 2, kind = kind }
-  local clock = rawget(_G, "now")
-  if clock then rec.t = clock() end
+  rec.t = now()
   if fields then
     for k, v in pairs(fields) do rec[k] = v end
   end
@@ -103,17 +93,12 @@ function P.wrap(brain, opts)
   local w = setmetatable({}, { __index = brain })
 
   local function enemy_of(e)
-    local ok, en = pcall(e.enemy, e)
-    if ok and en and en:alive() then return en end
-  end
-
-  local function state_of(e)
-    if type(e.state) == "table" then return e.state end
-    return nil
+    local en = e:enemy()
+    if en and en:alive() then return en end
   end
 
   w.spawn = function(e)
-    local st = state_of(e)
+    local st = e:data()
     if st then st.probe_next = 0 end
     if as_json then
       P.emit(out, "spawn", { def = tostring(e:definition()), pos = e:position() })
@@ -125,17 +110,17 @@ function P.wrap(brain, opts)
 
   w.think = function(e, dt)
     local t = now()
-    local st = state_of(e)
+    local st = e:data()
     local next_t = st and st.probe_next or 0
     if t >= next_t then
       if st then st.probe_next = t + period end
       local en = enemy_of(e)
-      local ok, anim = pcall(e.current_animation, e)
-      local fok, fs = pcall(weapon.state, e)
+      local anim = e:current_animation()
+      local fs = weapon.state(e)
       if as_json then
         local tag_map = {}
         for _, name in ipairs(tags) do
-          local p = tag_of(e, name)
+          local p = e:tag(name)
           if p then
             local a, b, c = rel(e, p)
             tag_map[name] = { a, b, c }
@@ -149,25 +134,22 @@ function P.wrap(brain, opts)
           yaw = e:yaw(),
           enemy_bearing = en and bearing(e, en:position()) or nil,
           enemy_dist = en and e:distance(en) or nil,
-          anim = ok and tostring(anim) or "?",
-          fire = (fok and fs) and {
+          anim = anim and tostring(anim) or "?",
+          fire = {
             mode = fs.mode, anim_mode = fs.anim_mode, pulled = fs.pulled,
             ready = fs.ready, focus = fs.focus_valid, muzzle = fs.on_target,
-          } or nil,
+          },
           tags = next(tag_map) and tag_map or nil,
         })
       else
         -- the engine's fire state rides on the pose line
-        local fire = "?"
-        if fok and fs then
-          fire = ("%s/%s/pulled=%s/ready=%s/focus=%s/muzzle=%s"):format(tostring(fs.mode), tostring(fs.anim_mode),
+        local fire = ("%s/%s/pulled=%s/ready=%s/focus=%s/muzzle=%s"):format(tostring(fs.mode), tostring(fs.anim_mode),
             tostring(fs.pulled), tostring(fs.ready), tostring(fs.focus_valid), tostring(fs.on_target))
-        end
         out(("probe pose t=%.2f yaw=%.1f enemy_bearing=%s enemy_dist=%s anim=%s fire=%s"):format(t, e:yaw(),
           en and ("%.1f"):format(bearing(e, en:position())) or "none",
-          en and ("%.0f"):format(e:distance(en)) or "none", ok and tostring(anim) or "?", fire))
+          en and ("%.0f"):format(e:distance(en)) or "none", anim and tostring(anim) or "?", fire))
         for _, name in ipairs(tags) do
-          local p = tag_of(e, name)
+          local p = e:tag(name)
           if p then
             out(("probe tag %s %.1f %.1f %.1f"):format(name, rel(e, p)))
           elseif not missing[name] then
@@ -185,7 +167,7 @@ function P.wrap(brain, opts)
       P.emit(out, "damage", {
         amount = hit and hit.amount or nil,
         decl = hit and hit.damage or nil,
-        joint = hit and hit.joint or nil,
+        joint = hit and hit.location or nil,
       })
       return brain.damage(e, hit)
     end
@@ -193,9 +175,9 @@ function P.wrap(brain, opts)
       P.emit(out, "pain", { reaction = tostring(reaction), damage = damage })
       return brain.pain(e, reaction, damage, attacker)
     end
-    w.death = function(e)
+    w.death = function(e, hit)
       P.emit(out, "death", { def = tostring(e:definition()) })
-      return brain.death(e)
+      return brain.death(e, hit)
     end
   end
 
@@ -203,18 +185,18 @@ function P.wrap(brain, opts)
     local o = origin or p:position()
     local best, best_d
     for _, name in ipairs(tags) do
-      local tp = tag_of(e, name)
+      local tp = e:tag(name)
       if tp then
-        local d = len(sub(tp, o))
+        local d = tp:distance(o)
         if not best_d or d < best_d then best, best_d = name, d end
       end
     end
     local en = enemy_of(e)
     local aim = nil
     if en and dir then
-      local to = sub(en:position(), o)
-      local n = len(to) * len(dir)
-      if n > 0 then aim = deg(dot(to, dir) / n) end
+      local to = en:position() - o
+      local n = to:length() * dir:length()
+      if n > 0 then aim = deg(to:dot(dir) / n) end
     end
     if as_json then
       local a, b, c = rel(e, o)
@@ -223,15 +205,11 @@ function P.wrap(brain, opts)
         aim_error = aim, enemy_bearing = en and bearing(e, en:position()) or nil,
       })
     else
-      local fok, fs = pcall(weapon.state, e)
-      if fok then
-        out(("probe fire %s %s pulled=%s ready=%s focus=%s muzzle=%s radius=%s precision=%s require=%s"):format(
-          tostring(fs.mode), tostring(fs.anim_mode), tostring(fs.pulled), tostring(fs.ready),
-          tostring(fs.focus_valid), tostring(fs.on_target), fs.radius and ("%.1f"):format(fs.radius) or "?",
-          tostring(fs.precision), tostring(fs.require_muzzle)))
-      else
-        out("probe fire UNAVAILABLE")
-      end
+      local fs = weapon.state(e)
+      out(("probe fire %s %s pulled=%s ready=%s focus=%s muzzle=%s radius=%s precision=%s require=%s"):format(
+        tostring(fs.mode), tostring(fs.anim_mode), tostring(fs.pulled), tostring(fs.ready),
+        tostring(fs.focus_valid), tostring(fs.on_target), fs.radius and ("%.1f"):format(fs.radius) or "?",
+        tostring(fs.precision), tostring(fs.require_muzzle)))
       local a, b, c = rel(e, o)
       out(("probe shot %s %.1f %.1f %.1f | nearest %s %.1f | aim_error=%s | enemy_bearing=%s"):format(
         tostring(decl), a, b, c, tostring(best), best_d or -1, aim and ("%.1f"):format(aim) or "none",

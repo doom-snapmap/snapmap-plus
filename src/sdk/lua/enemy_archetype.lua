@@ -8,40 +8,27 @@ local status = require("enemy_status")
 local M = {}
 
 local function dist3(a, b)
-  local dx, dy, dz = a.x - b.x, a.y - b.y, (a.z or 0) - (b.z or 0)
-  return math.sqrt(dx * dx + dy * dy + dz * dz)
+  return physics.vec3(a.x, a.y, a.z or 0):distance(physics.vec3(b.x, b.y, b.z or 0))
 end
 
 local function now_of(A)
-  if A and type(A.now) == "function" then return A.now() end
-  local clock = rawget(_G, "now")
-  return clock and clock() or 0
+  return A and A.now and A.now() or now()
 end
 
 local function anim_of(A, e)
-  if A and type(A.current_animation) == "function" then
-    local ok, v = pcall(A.current_animation, e)
-    if ok then return v end
-  end
-  if type(e.current_animation) == "function" then
-    local ok, v = pcall(e.current_animation, e)
-    if ok then return v end
-  end
-  return nil
+  if A and A.current_animation then return A.current_animation(e) end
+  return e:current_animation()
 end
 
 local function play_anim(A, e, dest, via, blend)
   if not dest then return false end
-  if via and type(e.force_animation_via) == "function" then
+  if via then
     return e:force_animation_via(dest, via, blend or 0)
   end
   if A and type(A.play_anim) == "function" then
     return A.play_anim(e, dest, via, blend)
   end
-  if type(e.force_animation) == "function" then
-    return e:force_animation(dest, blend or 0)
-  end
-  return false
+  return e:force_animation(dest, blend or 0)
 end
 
 --- Create a stationary ambush controller (burrowed/hidden -> emerging -> active -> retracting -> hidden).

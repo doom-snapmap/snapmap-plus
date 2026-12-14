@@ -16,14 +16,19 @@ L.providers = {}
 -- leave takes time and the provider puts the demon back on the ground }.
 function L.register(mode, provider) L.providers[mode] = provider end
 
-local function v(x, y, z) return { x = x, y = y, z = z } end
-local function add(a, b) return v(a.x + b.x, a.y + b.y, a.z + b.z) end
-local function sub(a, b) return v(a.x - b.x, a.y - b.y, a.z - b.z) end
-local function mul(a, k) return v(a.x * k, a.y * k, a.z * k) end
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function cross(a, b) return v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
-local function len(a) return math.sqrt(dot(a, a)) end
-local function unit(a) local n = len(a); if n < 1e-6 then return nil end return mul(a, 1 / n) end
+-- L.vec also accepts plain positions supplied by brain adapters.
+local function v(x, y, z) return physics.vec3(x, y, z) end
+local function vec(a) return a.length and a or v(a.x, a.y, a.z) end
+local function add(a, b) return vec(a) + b end
+local function sub(a, b) return vec(a) - b end
+local function mul(a, k) return vec(a) * k end
+local function dot(a, b) return vec(a):dot(b) end
+local function cross(a, b) return vec(a):cross(b) end
+local function len(a) return vec(a):length() end
+local function unit(a)
+  local d = vec(a)
+  if d:length() >= 1e-6 then return d:normalized() end
+end
 L.vec = { new = v, add = add, sub = sub, mul = mul, dot = dot, cross = cross, len = len, unit = unit }
 
 --- What a surface is, from its normal: floor (up), ceiling (down) or wall.
@@ -43,10 +48,9 @@ function L.surface_angles(normal, toward)
     f = unit(cross(up, v(0, 0, 1))) or v(1, 0, 0)
   end
   local left = cross(up, f)
-  local pitch = -math.deg(math.asin(math.max(-1, math.min(1, f.z))))
-  local yaw = math.deg(math.atan(f.y, f.x))
-  local roll = math.deg(math.atan(left.z, up.z))
-  return { pitch = pitch, yaw = yaw, roll = roll }
+  local angles = physics.to_angles(f)
+  angles.roll = math.deg(math.atan(left.z, up.z))
+  return angles
 end
 
 --- A locomotion object for one brain. A: the adapter. spec: { modes = { "ground", "perch" },
@@ -167,8 +171,7 @@ end
 local function live(A, who)
   if who == nil then return false end
   if not A.alive then return true end
-  local ok, alive = pcall(A.alive, who)
-  return not ok or alive ~= false
+  return A.alive(who) ~= false
 end
 local function holder_of(self, id)
   local h = self.claims[id]
@@ -335,7 +338,7 @@ function L:forget(e)
   local s = self.state[e]
   if not s then return end
   if s.reserved then self.claims[s.reserved.id] = nil end
-  if s.perch and s.perch.phase ~= "approach" and self.A.surface_hold then pcall(self.A.surface_hold, e, false) end
+  if s.perch and s.perch.phase ~= "approach" and self.A.surface_hold then self.A.surface_hold(e, false) end
   self.state[e] = nil
 end
 

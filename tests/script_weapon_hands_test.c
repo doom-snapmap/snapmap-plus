@@ -15,6 +15,8 @@
 #include <math.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/api/physics/physics.h"
+#include "script/api/net/script_api_net.h"
 #include "script/api/player/script_api_player.h"
 #include "script/api/weapon/script_api_weapon.h"
 #include "script/api/ui/script_api_hud.h"
@@ -1053,12 +1055,6 @@ static const char *k_client_realm_weapon_script =
     "})\n"
     "w:unregister()\n";
 
-static int l_fake_is_client_true(lua_State *L)
-{
-    lua_pushboolean(L, sh_script_realm() == SH_API_REALM_CLIENT);
-    return 1;
-}
-
 static void run_seams_tests(const sh_script_source *src)
 {
     sh_script_mod_desc mod = { "weap_seams", "Weapon Seams Test" };
@@ -1215,7 +1211,6 @@ static void run_seams_tests(const sh_script_source *src)
     CHECK(g_ents[0].remove_calls == 1);
 
     /* M1: Client realm guard in weapon.lua must not raise on server-only hooks */
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "is_client", l_fake_is_client_true);
     sh_script_set_realm(SH_API_REALM_CLIENT);
     g_src = k_client_realm_weapon_script;
     {
@@ -2829,6 +2824,8 @@ int main(void)
     sh_script_combat_set_engine(&ceng);
 
     sh_script_api_register();
+    ph_register_math();
+    sh_script_net_register();
     sh_script_player_register();
     sh_script_weapon_register();
     sh_script_hud_register();

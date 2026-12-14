@@ -173,16 +173,16 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 
 The backend embeds 14 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
 
-- `local world = require("world")` - world interaction, light color/intensity/radius/fade helpers (`set_light_color`, `light_on`, `light_off`, `light_toggle`), and physics impulse/velocity helpers (`impulse`, `set_velocity`).
+- `local world = require("world")` - [event-driven volumes](authoring.md#watching-a-volume) (`volume_watcher`), lights (`set_light_color`, `light_on`, `light_off`, `light_toggle`) and physics (`impulse`, `set_velocity`).
 - `local hud = require("hud")` - retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
 - `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
-- `local player = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
+- `local player_kit = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
 - `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`).
 - `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 8 Enemy SDK submodules:
   - `enemy_archetype` (`ground`, `flight`, `ambush_stationary` presence and locomotion lifecycles),
   - `enemy_locomotion` (pluggable ground/perch locomotion driver),
   - `enemy_snapmap` (SnapMap encounter rules, facing, pursuit, Follow Path handoff; `enemy_placement` is an alias for brains requiring it under that name),
-  - `enemy_target` (DOOM 2016 social-relation target selection, aim cones, weapon tags),
+  - `enemy_target` (social relations, team-aware disposition, awareness, aim cones and [weapon tags](authoring.md#using-the-kits-with-the-engine-api)),
   - `enemy_weapon` (engine fire-control wrapper: `equip`, `fire_mode`, `pull`, `release`, `tick`),
   - `enemy_status` (shared status, interrupt, and native pain/sync reaction bus),
   - `enemy_probe` (structured brain telemetry wrapper for `probe` log lines).

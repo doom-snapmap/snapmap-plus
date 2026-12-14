@@ -13,11 +13,14 @@ S.FRAME_EVENTS = { "fsm_interrupt_window", "blackboard", "blackboard_remove", "e
 function S.bind(def, brain)
   -- brain.bind names what the game needs for the entityDef before any demon of it spawns (its breakables)
   if brain.bind then brain.bind(def) end
-  local on = on.enemy and on.enemy(def) or on
+  local on = on.enemy(def)
   local control = setmetatable({}, { __mode = "k" })
-  on.spawn(def, function(self) brain.spawn(self) end)
+  on.spawn(def, function(self)
+    snapmap.spawned(self)
+    brain.spawn(self)
+  end)
   on.think(def, function(self, dt)
-    if control[self] ~= "dead" and self.native_follow_path and self:native_follow_path() then
+    if control[self] ~= "dead" and self:native_follow_path() then
       if control[self] ~= "path" then
         control[self] = "path"
         if brain.suspend then brain.suspend(self, "path") end
@@ -32,8 +35,15 @@ function S.bind(def, brain)
   end)
   on.damage(def, function(self, hit) brain.damage(self, hit) end)
   if brain.hit then on.hit(def, brain.hit) end
-  on.death(def, function(self) control[self] = "dead"; brain.death(self) end)
-  on.remove(def, function(self) control[self] = nil; brain.remove(self) end)
+  on.death(def, function(self, hit)
+    control[self] = "dead"
+    brain.death(self, hit)
+  end)
+  on.remove(def, function(self)
+    control[self] = nil
+    snapmap.forget(self)
+    brain.remove(self)
+  end)
   on.pain(def, function(self, reaction, damage, attacker) brain.pain(self, reaction, damage, attacker) end)
   on.projectile(def, function(self, p, decl, origin, dir) brain.projectile(self, p, decl, origin, dir) end)
   for _, command in ipairs(S.FRAME_EVENTS) do

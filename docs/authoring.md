@@ -159,9 +159,8 @@ its kind>.`
 - Text typed into a map (a subtitle, an objective, a HUD message) can name one of the mod's strings as
   `#str_<key>`, exactly as the key is written here. The map must use the mod: place one of its objects, or turn on
   **Use in this map** for it in the Mods tab. A map carries the strings its text can name with the mod.
-- In a script a call that takes one of your mod's things takes its name without the folder (`play_effect("sparks",
-  pos)` plays `effects/sparks.decl`, `spawn("crate", pos)` places `entities/crate.decl`); `native("...")` names
-  DOOM's.
+- A script names a mod asset without its folder. `render.play_effect("sparks", pos)` plays `effects/sparks.decl`
+  and `entity.spawn("crate", pos)` places `entities/crate.decl`. Use `native("...")` for DOOM's assets.
 - A published map carries the files of your mod that what it places reaches. A script reaches every file it names
   in a call or in any string, written out. When a script builds a name while it runs (`"effects/boss_" .. n`),
   say so once with `uses("effects/boss_")`: the start of a path in your mod's folder. Every file under it then
@@ -172,7 +171,7 @@ its kind>.`
 
 A sound decl is named for the Wwise event it plays: `sounds/hit.decl` plays the event `play_hit`, so in a bank of your
 own name that event `play_hit`. Snapmap+ keeps your mod's events apart from DOOM's and from every other mod's; you never
-write anything for that, in the decl, the bank, a text (`sounds/hit`) or a script (`sound(self, "hit")`,
+write anything for that, in the decl, the bank, a text (`sounds/hit`) or a script (`self:play_sound("hit")`,
 `audio.post_event("play_hit")`). The file's name is the event's, so name it with letters, digits, `_` and `-` only:
 a `.` in it stops the build. Refresh warns when a sound in `sounds/` names an event none of your banks holds, since
 that sound would be silent. To play one
@@ -271,7 +270,7 @@ so the mod carries no binary file.
    api = 1
 
    on.damage("crate", function(crate, hit)
-     play_effect("crate_sparks", crate)   -- the effect plays on the crate and follows it
+     render.play_effect("crate_sparks", crate)   -- the effect plays on the crate and follows it
      crate:glow(1, 0.45, 0.1, 0.3)   -- an orange glow, fading in over 0.3 seconds
    end)
    ```
@@ -407,17 +406,18 @@ Such a mod is all map rules: turn on what you want. **Remove from map** in the s
 out again.
 
 **Which script belongs to which object.** A script belongs to an object when it binds to the object
-(`enemy.bind("<name>")` and the other binds, through a required library too), when it names one of the mod's own
+(`enemy.bind("<name>", brain)` and the other binds, through a required library too), when it names one of the mod's own
 entity or weapon decls in an asset call, or when it says so with `owns("<object>")`:
 
 ```lua
+api = 1
 owns("entities/crate")          -- this script travels with every map that places the crate
 ```
 
 A script that belongs to an object travels with it. A script that belongs to none is the mod's changes for the whole
-map. A script that answers the whole map (`on.map_start`, `on.tick`, `hud_paint` and the other map-wide hooks) also
+map. A script that answers the whole map (`on.map_start`, `on.tick`, `on.hud_paint` and the other map-wide hooks) also
 belongs to the default rule, so it runs when that rule is on even if no owner is placed. A name that merely appears
-in a script's text no longer makes the script an object's: write `owns()`.
+in a script's text no longer makes the script an object's. Use `owns("entities/crate")` to declare the owner.
 
 A mod that has something to place rarely needs a rule: place its objects from the Toybox, and the map carries the
 pieces of the objects you placed, the mod's support, and nothing else.
@@ -544,7 +544,7 @@ You do not need Lua to add new world objects or wire them into SnapMap.
 - **Custom logic nodes (`type logic_node`).** Declare named `inputs`, `outputs`, and typed `properties`
   (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`). The Entities tab and Settings tab share one
   typed inspector for those fields, Timeline tiles target live players dynamically (`player1`..`player8`), and scripts
-  handle pins with `on.node_input`, `node:node_props()`, and `node:fire_output()`.
+  handle pins with `on.node_input`, `node:node_props()`, and `node:fire_output("done", activator)` for an output named `done`.
 - **Plain `.wav` audio and baked speech (`sounds/` and `audio/`).** Drop a `.wav` in `sounds/` or `audio/` and play it
   with `audio.play_wav("line.wav")`. Write a `type speech` decl (`text`, optional `voice`, `rate`, `pitch`, `volume`)
   in `sounds/` or `audio/`; Refresh speaks it once into a cached PCM `.wav` shipped inside the map's slice, and
@@ -555,13 +555,55 @@ You do not need Lua to add new world objects or wire them into SnapMap.
   path **Copy** and built-in single-asset or folder-batch **Export** (raw archive bytes, PNG, GLB, OBJ+MTL, WAV, decl).
 - **Lua Domain Kits (`require`) and Engine API modules.** For gameplay mechanics beyond decls, scripts load the
   bundled Lua kits documented in [engine-api.md](engine-api.md): `world`, `hud` (vector shapes, proportional text,
-  `world_to_screen`, stock HUD hide masks), `combat` (spatial overlaps/sweeps and weapon-agnostic `damage_hit`),
+  `ui.world_to_screen`, stock HUD hide masks), `combat` (spatial overlaps/sweeps and weapon-agnostic `damage_hit`),
   `player` (third-person root-motion clips, decoupled body yaw, omni-roll, lock-on, parry), `weapon` (first-person
   `idHands` actions, submesh toggles, ammo, muzzle position), and `enemy` (with its `enemy_*` submodules), alongside
   built-in Engine API modules such as `net` (realm-gated co-op messages and variables).
 - **Choices between mods.** When two mods in a map claim the same decl field, replaced game file, console setting, or
   exclusive script hook (`camera`, `player_anim`, `player_move`, `weapon_fire`), **Map > Installed Mods -> Choices
   between mods** lists every conflict with its kind badge so the map author pins the winner once.
+
+### Watching a volume
+
+This map rule gives each player a brief glow on entering a box. Its floor is at z = 0 and its ceiling at z = 64.
+The watcher checks for players already inside when it starts. Only the host needs to watch the box.
+
+```lua
+api = 1
+local world = require("world")
+local zone
+
+on.map_start(function()
+  if net.is_client() then return end
+  local center = physics.vec3(0, 0, 32)
+  local half = physics.vec3(64, 64, 32)
+  zone = world.volume_watcher(center, half, {
+    filter = function(e) return e:is_player() end,
+    on_enter = function(ply) ply:glow(0.2, 0.7, 1, 0.5) end,
+  })
+end)
+
+on.map_end(function()
+  if zone then zone:remove() end
+end)
+```
+
+Pass a trigger entity as the center to receive its touch and untouch events. A coordinate box uses spawn and
+movement events to detect crossings. Set `on_exit` to handle departures. An optional `on_stay` runs for known
+occupants every `interval` seconds (default 0.05). Use `zone:pause()` and `zone:resume()` to suspend and recheck
+the box. Calling `zone:remove()` releases the hooks and any stay timer.
+
+### Using the kits with the Engine API
+
+Scripts declaring `api = 1` can use all 13 Engine API modules directly. Give a kit a distinct local name when
+you need both, for example `local player_kit = require("player")` for `player_kit.third_person_camera()` alongside
+`player.local_player()`. The weapon kit registers fire and input handlers on the host and draws the reticle
+for the local player on each machine.
+
+`enemy.bind(def, brain)` tracks the demon's SnapMap encounter through spawn, relinking and removal.
+`enemy_target` checks living actors, team disposition and awareness before choosing a combat target.
+For a custom player weapon, set the pickup's `offensive_capabilities` string in `sh_props` to space-separated
+tags such as `RANGE_SHORT MELEE`. The kit reads it from the player with `ply:weapon_prop("offensive_capabilities")`.
 
 ## What the build checks
 

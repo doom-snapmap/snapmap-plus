@@ -44,15 +44,7 @@ static void combat_hooks(void)
 
 int main(void)
 {
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "add_projectile", t_add_projectile);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "put", t_put);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "post_credited", post_credited);
-    sh_script_api_set_engine(&k_engine);
-    sh_script_api_install(NULL, 0, NULL);
-    sh_script_combat_set_engine(&k_combat);
-    sh_script_combat_register();
-    sh_script_handles_set_resolver(h_resolve);
+    setup_combat_fixture();
     combat_hooks();
     test_damage();
     test_actor_damage();

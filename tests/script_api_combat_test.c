@@ -12,6 +12,7 @@
 #include "script/script_runtime.h"
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
+#include "script/api/physics/physics.h"
 #include "script/api/render/script_api_combat.h"
 
 static int g_fail;
@@ -1880,7 +1881,7 @@ static void test_client_realm_combat_refusals(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
-int main(void)
+static void setup_combat_fixture(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "add_projectile", t_add_projectile);
@@ -1888,11 +1889,16 @@ int main(void)
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "post_credited", post_credited);
     sh_script_api_set_engine(&k_engine);
     sh_script_api_install(NULL, 0, NULL);
+    ph_register_math();
     sh_script_combat_set_engine(&k_combat);
     sh_script_combat_register();
-    sh_script_combat_register();   /* idempotent */
     sh_script_handles_set_resolver(h_resolve);
+}
 
+int main(void)
+{
+    setup_combat_fixture();
+    sh_script_combat_register();   /* idempotent */
     test_damage();
     test_actor_damage();
     test_damage_landed();

@@ -32,15 +32,7 @@ local records = setmetatable({}, { __mode = "k" })
 
 local function now_of(A)
   if A and type(A.now) == "function" then return A.now() end
-  local clock = rawget(_G, "now")
-  return clock and clock() or 0
-end
-
-local function field(e, path)
-  if e == nil or type(e.get) ~= "function" then return nil end
-  local ok, v = pcall(function() return e:get(path) end)
-  if ok then return v end
-  return nil
+  return now()
 end
 
 --- Per-entity status record (created on demand).
@@ -67,8 +59,7 @@ end
 --- True when DOOM's native pain/stagger or sync-kill state owns the actor.
 function M.native_control(A, e)
   if A and type(A.engine_pain) == "function" and A.engine_pain(e) then return true end
-  if field(e, "aiVolatile.playingSync") == true then return true end
-  return false
+  return e:sync_partner() ~= nil
 end
 
 --- SnapMap encounter stagger/glory-kill policy for actor e.

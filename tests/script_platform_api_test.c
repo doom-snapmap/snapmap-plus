@@ -18,6 +18,8 @@
 #include <math.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/api/physics/physics.h"
+#include "script/api/net/script_api_net.h"
 #include "script/api/player/script_api_player.h"
 #include "script/api/player/script_api_camera.h"
 #include "script/api/weapon/script_api_weapon.h"
@@ -74,6 +76,7 @@ static int f_is_class(void *e, const char *cls)
 }
 static const char *f_class_name(void *e) { return ((fake_ent *)e)->cls; }
 static int f_slots(void) { return 6; }
+static void *f_local_player(void) { return &g_ents[0]; }
 static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 6 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
 static int f_game_time_ms(int *ms) { *ms = 5000; return 1; }
@@ -386,6 +389,7 @@ int main(void)
 
     memset(&eng, 0, sizeof eng);
     eng.resolve = f_resolve; eng.spawn_id = f_spawn_id; eng.kind = f_kind;
+    eng.local_player = f_local_player;
     eng.slots = f_slots; eng.slot_spawn_id = f_slot_sid; eng.origin = f_origin;
     eng.game_time_ms = f_game_time_ms; eng.event = f_event;
     eng.is_class = f_is_class; eng.class_name = f_class_name;
@@ -430,6 +434,8 @@ int main(void)
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_register();
+    ph_register_math();
+    sh_script_net_register();
     /* Combat's projectile gravity and the player's are two rows of one name, each on its own handle kind. */
     sh_script_combat_register();
     sh_script_player_set_engine(&peng);  sh_script_player_register();

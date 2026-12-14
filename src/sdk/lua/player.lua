@@ -15,13 +15,8 @@ local function alloc_key(prefix, explicit)
     return prefix .. ":" .. tostring(next_key_id)
 end
 
-local function angles_to_basis(pitch_deg, yaw_deg)
-    local sp, cp = math.sin(pitch_deg * DEG2RAD), math.cos(pitch_deg * DEG2RAD)
-    local sy, cy = math.sin(yaw_deg * DEG2RAD), math.cos(yaw_deg * DEG2RAD)
-    local fwd   = { cp * cy, cp * sy, -sp }
-    local right = { sy, -cy, 0 }
-    local up    = { sp * cy, sp * sy, cp }
-    return fwd, right, up
+local function angles_to_basis(pitch, yaw)
+    return physics.angle_vectors({ pitch = pitch, yaw = yaw, roll = 0 })
 end
 
 local function vx(v) return v.x or v[1] or 0 end
@@ -29,62 +24,23 @@ local function vy(v) return v.y or v[2] or 0 end
 local function vz(v) return v.z or v[3] or 0 end
 
 local function normalize_angle(deg)
-    local a = (deg + 180.0) % 360.0
-    if a < 0 then a = a + 360.0 end
-    return a - 180.0
-end
-
-local function angle_delta(from_deg, to_deg)
-    return normalize_angle(to_deg - from_deg)
-end
-
-local function safe_now()
-    if type(now) == "function" then
-        local t = now()
-        if type(t) == "number" then return t end
-    end
-    return 0.0
+    return (deg + 180) % 360 - 180
 end
 
 local function read_view_yaw(ply)
-    if ply and ply.view_angles then
-        local ok, ang = pcall(function() return ply:view_angles() end)
-        if ok and type(ang) == "table" then
-            return tonumber(ang.yaw or ang[2]) or 0.0
-        end
-    end
-    if ply and ply.yaw then
-        local ok, y = pcall(function() return ply:yaw() end)
-        if ok and type(y) == "number" then return y end
-    end
-    return 0.0
+    local ang = ply:view_angles()
+    return ang and ang.yaw or ply:yaw() or 0
 end
 
-local function read_pos(ent)
-    if not ent then return nil end
-    if type(ent) == "table" and (ent.x ~= nil or ent[1] ~= nil) and type(ent.position) ~= "function" then
-        return { x = vx(ent), y = vy(ent), z = vz(ent) }
+local function camera_position(ply, origin, angles, offset, height, distance, pad)
+    local forward, right, up = physics.angle_vectors(angles)
+    local pivot = origin + right * offset + up * height
+    local desired = pivot - forward * distance
+    local hit = physics.trace(pivot, desired, { ignore = ply })
+    if hit and hit.fraction < 1 then
+        return pivot - forward * math.max(0.25, distance * hit.fraction - pad)
     end
-    if ent.position then
-        local ok, p = pcall(function() return ent:position() end)
-        if ok and type(p) == "table" then
-            return { x = vx(p), y = vy(p), z = vz(p) }
-        end
-    end
-    return nil
-end
-
-local function is_ent_alive(ent)
-    if not ent then return false end
-    if ent.alive then
-        local ok, a = pcall(function() return ent:alive() end)
-        if ok then return a == true end
-    end
-    if ent.health then
-        local ok, hp = pcall(function() return ent:health() end)
-        if ok and type(hp) == "number" then return hp > 0 end
-    end
-    return read_pos(ent) ~= nil
+    return desired
 end
 
 -- Computes a 360-degree / 8-way world yaw in degrees from camera yaw and
@@ -97,12 +53,8 @@ function M.input_dir_yaw(cam_yaw_deg, forward, right)
     if math.abs(f) < 1e-4 and math.abs(r) < 1e-4 then
         return normalize_angle(cy_deg)
     end
-    local rad = cy_deg * DEG2RAD
-    local cy, sy = math.cos(rad), math.sin(rad)
-    -- DOOM basis: forward = (cos yaw, sin yaw), right = (sin yaw, -cos yaw)
-    local dx = f * cy + r * sy
-    local dy = f * sy - r * cy
-    return normalize_angle(math.atan(dy, dx) * RAD2DEG)
+    local ahead, side = angles_to_basis(0, cy_deg)
+    return normalize_angle(physics.to_angles(ahead * f + side * r).yaw)
 end
 
 -- Collision-traced 3rd-person orbit / over-the-shoulder camera (DOOM world units).
@@ -123,29 +75,8 @@ function M.third_person_camera(opts)
     on.camera(key, function(ply, view)
         if not cfg.enabled then return end
         if type(opts.predicate) == "function" and not opts.predicate(ply, view) then return end
-        local ang = view.angles or { 0, 0, 0 }
-        local fwd, right, up = angles_to_basis(ang.pitch or ang[1] or 0, ang.yaw or ang[2] or 0)
-        local ox, oy, oz = vx(view.origin), vy(view.origin), vz(view.origin)
-        local pivot = {
-            x = ox + right[1] * cfg.right + up[1] * cfg.up,
-            y = oy + right[2] * cfg.right + up[2] * cfg.up,
-            z = oz + right[3] * cfg.right + up[3] * cfg.up,
-        }
-        local desired = {
-            x = pivot.x - fwd[1] * cfg.distance,
-            y = pivot.y - fwd[2] * cfg.distance,
-            z = pivot.z - fwd[3] * cfg.distance,
-        }
-        local hit = physics.trace(pivot, desired, { ignore = ply })
-        local final_pos = desired
-        if hit and hit.fraction and hit.fraction < 1.0 then
-            local dist = math.max(0.25, cfg.distance * hit.fraction - cfg.wall_pad)
-            final_pos = {
-                x = pivot.x - fwd[1] * dist,
-                y = pivot.y - fwd[2] * dist,
-                z = pivot.z - fwd[3] * dist,
-            }
-        end
+        local ang = view.angles
+        local final_pos = camera_position(ply, view.origin, ang, cfg.right, cfg.up, cfg.distance, cfg.wall_pad)
         return {
             origin = final_pos,
             angles = ang,
@@ -166,16 +97,7 @@ function M.third_person_camera(opts)
 end
 
 local function resolve_query_player(ply)
-    if ply ~= nil then return ply end
-    if type(player) == "table" and type(player.local_player) == "function" then
-        local lp = player.local_player()
-        if lp then return lp end
-    end
-    if type(player) == "table" and type(player.all) == "function" then
-        local ps = player.all()
-        if ps and ps[1] then return ps[1] end
-    end
-    return nil
+    return ply or player.local_player()
 end
 
 -- Native 3D swimming volume powered by idPhysics_Player::WaterMove.
@@ -185,8 +107,8 @@ function M.water_volume(spec)
     assert(type(spec) == "table" and type(spec.mins) == "table" and type(spec.maxs) == "table",
         "player.water_volume needs mins and maxs vectors")
     local key = tostring(spec.key or "player:water_volume")
-    local minx, miny, minz = vx(spec.mins), vy(spec.mins), vz(spec.mins)
-    local maxx, maxy, maxz = vx(spec.maxs), vy(spec.maxs), vz(spec.maxs)
+    local mins = physics.vec3(vx(spec.mins), vy(spec.mins), vz(spec.mins))
+    local maxs = physics.vec3(vx(spec.maxs), vy(spec.maxs), vz(spec.maxs))
     local band = tonumber(spec.surface_band) or 1.6
     local state = setmetatable({}, { __mode = "k" })
 
@@ -194,12 +116,9 @@ function M.water_volume(spec)
         if not ply then return end
         local pos = ply:position()
         if not pos then return end
-        local px, py, pz = vx(pos), vy(pos), vz(pos)
-        local in_xy = px >= minx and px <= maxx and py >= miny and py <= maxy
-        local in_z  = pz >= minz and pz <= maxz
-        local was_in = (state[ply] == true)
-        if in_xy and in_z then
-            local depth = maxz - pz
+        local was_in = state[ply]
+        if physics.box_contains(mins, maxs, pos) then
+            local depth = maxs.z - pos.z
             local frac = math.max(0.45, math.min(1.0, depth / band))
             ply:set_water_level(frac)
             if not was_in then
@@ -225,16 +144,10 @@ function M.water_volume(spec)
         end,
         remove = function()
             on.unhook("player_move", key)
-            local ps = type(player) == "table" and type(player.all) == "function" and player.all() or nil
-            if ps then
-                for i = 1, #ps do
-                    local ply = ps[i]
-                    if ply and state[ply] then
-                        ply:set_water_level(0.0)
-                    end
-                end
+            for ply, wet in pairs(state) do
+                if wet then ply:set_water_level(0.0) end
+                state[ply] = nil
             end
-            for k in pairs(state) do state[k] = nil end
         end,
     }
 end
@@ -274,17 +187,13 @@ function M.dodge(spec)
             local s = pstate(ply)
             local t = now()
             if (t - s.last_dodge) < cooldown then return false end
-            local dx, dy = 0, 0
+            local dir
             if type(dir_xy) == "table" then
-                dx, dy = tonumber(vx(dir_xy)) or 0, tonumber(vy(dir_xy)) or 0
+                dir = physics.vec3(vx(dir_xy), vy(dir_xy), 0):normalized()
             else
-                local ang = ply:view_angles()
-                local yaw = (ang and (ang.yaw or ang[2]) or 0) * DEG2RAD
-                dx, dy = math.cos(yaw), math.sin(yaw)
+                dir = angles_to_basis(0, read_view_yaw(ply))
             end
-            local len = math.sqrt(dx * dx + dy * dy)
-            if len > 1e-4 then dx, dy = dx / len, dy / len end
-            ply:add_impulse({ x = dx * impulse, y = dy * impulse, z = lift })
+            ply:add_impulse(dir * impulse + physics.vec3(0, 0, lift))
             s.last_dodge = t
             s.iframe_until = t + iframes
             return true
@@ -370,17 +279,15 @@ function M.omni_roll(ply, dir_yaw, opts)
     local blend_in     = tonumber(opts.blend_in) or 0.05
     local blend_out    = tonumber(opts.blend_out) or 0.08
     local rate         = tonumber(opts.rate) or 1.0
-    local start_t      = safe_now()
+    local start_t      = now()
     local active       = true
     local using_rm     = false
     local played_anim  = false
     local end_timer    = nil
 
-    if ply.set_body_yaw then
-        ply:set_body_yaw(roll_yaw)
-    end
+    ply:set_body_yaw(roll_yaw)
 
-    if opts.anim ~= nil and ply.play_third_person_anim then
+    if opts.anim ~= nil then
         local want_rm = (opts.root_motion ~= false)
         played_anim = ply:play_third_person_anim(opts.anim, {
             blend_in    = blend_in,
@@ -393,11 +300,9 @@ function M.omni_roll(ply, dir_yaw, opts)
         using_rm = played_anim and want_rm
     end
 
-    local rad = roll_yaw * DEG2RAD
-    local rdx, rdy = math.cos(rad), math.sin(rad)
-
-    if not using_rm and ply.add_impulse then
-        ply:add_impulse({ x = rdx * speed, y = rdy * speed, z = lift })
+    local travel = angles_to_basis(0, roll_yaw) * speed
+    if not using_rm then
+        ply:add_impulse(travel + physics.vec3(0, 0, lift))
     end
 
     local function finish(cancelled)
@@ -408,10 +313,10 @@ function M.omni_roll(ply, dir_yaw, opts)
         if not using_rm then on.unhook("player_move", key) end
         if end_timer and end_timer.cancel then end_timer:cancel() end
         end_timer = nil
-        if played_anim and ply.stop_third_person_anim then
+        if played_anim then
             ply:stop_third_person_anim(blend_out)
         end
-        if restore_yaw and ply.clear_body_yaw then
+        if restore_yaw then
             ply:clear_body_yaw()
         end
         if type(opts.on_finish) == "function" then
@@ -421,7 +326,7 @@ function M.omni_roll(ply, dir_yaw, opts)
 
     on.before_damage(key, function(victim, hit)
         if not active or victim ~= ply then return end
-        local el = safe_now() - start_t
+        local el = now() - start_t
         if el >= duration then
             finish(false)
             return
@@ -437,18 +342,16 @@ function M.omni_roll(ply, dir_yaw, opts)
     if lock_input then
         on.before_player_input(key, function(p, cmd)
             if not active or p ~= ply then return end
-            local el = safe_now() - start_t
+            local el = now() - start_t
             if el >= duration then
                 finish(false)
                 return
             end
             if el < rec_lock and cmd then
-                if cmd.clear_move then cmd:clear_move() end
-                if cmd.clear_button then
-                    cmd:clear_button("PRIMARY")
-                    cmd:clear_button("SECONDARY")
-                    cmd:clear_button("MELEE")
-                end
+                cmd:clear_move()
+                cmd:clear_button("PRIMARY")
+                cmd:clear_button("SECONDARY")
+                cmd:clear_button("MELEE")
             end
         end)
     end
@@ -456,7 +359,7 @@ function M.omni_roll(ply, dir_yaw, opts)
     if not using_rm then
         on.player_move(key, function(p)
             if not active or p ~= ply then return end
-            local el = safe_now() - start_t
+            local el = now() - start_t
             if el >= duration then
                 finish(false)
                 return
@@ -464,30 +367,25 @@ function M.omni_roll(ply, dir_yaw, opts)
             -- Smooth ease-out horizontal velocity curve during roll travel window.
             local u = math.max(0.0, math.min(1.0, el / duration))
             local falloff = (1.0 - u) * (1.0 - u)
-            if p.velocity and p.set_velocity then
-                local v = p:velocity()
-                local vz_cur = v and vz(v) or 0.0
-                p:set_velocity({ x = rdx * speed * falloff, y = rdy * speed * falloff, z = vz_cur })
-            end
+            local v = p:velocity()
+            p:set_velocity(travel * falloff + physics.vec3(0, 0, v and v.z or 0))
         end)
     end
 
-    if type(after) == "function" then
-        end_timer = after(duration, function() finish(false) end)
-    end
+    end_timer = after(duration, function() finish(false) end)
 
     return {
         active = function()
-            if active and (safe_now() - start_t) >= duration then finish(false) end
+            if active and (now() - start_t) >= duration then finish(false) end
             return active
         end,
         in_iframes = function()
             if not active then return false end
-            local el = safe_now() - start_t
+            local el = now() - start_t
             if el >= duration then finish(false); return false end
             return el >= iframe_start and el <= iframe_end
         end,
-        elapsed = function() return math.max(0.0, safe_now() - start_t) end,
+        elapsed = function() return math.max(0.0, now() - start_t) end,
         yaw = function() return roll_yaw end,
         used_root_motion = function() return using_rm end,
         cancel = function() finish(true) end,
@@ -531,30 +429,17 @@ function M.lock_on(ply, opts)
     local locked       = nil
     local removed      = false
 
-    local function default_predicate(ent)
-        if not ent or ent == ply then return false end
-        if ent.is_player then
-            local ok, is_p = pcall(function() return ent:is_player() end)
-            if ok and is_p then return false end
-        end
-        return is_ent_alive(ent)
-    end
-
     local function valid_target(ent)
         if not ent or ent == ply then return false end
-        if type(opts.predicate) == "function" then
-            if not opts.predicate(ent) then return false end
-        elseif not default_predicate(ent) then
-            return false
-        end
-        return read_pos(ent) ~= nil
+        if opts.predicate then return opts.predicate(ent) end
+        return not ent:is_player() and ent:alive()
     end
 
     local function drop_lock(reason)
         local prev = locked
         if not prev then return end
         locked = nil
-        if face_target and ply.clear_body_yaw then
+        if face_target then
             ply:clear_body_yaw()
         end
         if type(opts.on_unlock) == "function" then
@@ -563,29 +448,28 @@ function M.lock_on(ply, opts)
     end
 
     local function gather_candidates(origin, fwd, right_vec, cone_cos)
-        if type(physics.overlap_sphere) ~= "function" then return {} end
         local raw = physics.overlap_sphere(origin, max_range, { ignore = ply }) or {}
         local out = {}
-        local ox, oy, oz = vx(origin), vy(origin), vz(origin)
+        local offset = physics.vec3(0, 0, target_z)
         for i = 1, #raw do
             local ent = raw[i]
-            if valid_target(ent) then
-                local p = read_pos(ent)
-                local dx, dy, dz = p.x - ox, p.y - oy, (p.z + target_z) - oz
-                local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            local p = valid_target(ent) and ent:position()
+            if p then
+                local aim = p + offset
+                local delta = aim - origin
+                local dist = delta:length()
                 if dist > 1e-4 and dist <= max_range then
-                    local nx, ny, nz = dx / dist, dy / dist, dz / dist
-                    local dot = nx * fwd[1] + ny * fwd[2] + nz * fwd[3]
+                    local dot = delta:dot(fwd) / dist
                     if dot >= cone_cos - 1e-6 then
                         local blocked = false
-                        if want_los and type(physics.trace) == "function" then
-                            local tr = physics.trace(origin, { x = p.x, y = p.y, z = p.z + target_z }, { ignore = ply })
+                        if want_los then
+                            local tr = physics.trace(origin, aim, { ignore = ply })
                             if tr and tr.entity ~= ent and tr.fraction and tr.fraction < 0.98 then
                                 blocked = true
                             end
                         end
                         if not blocked then
-                            local side = nx * right_vec[1] + ny * right_vec[2] + nz * right_vec[3]
+                            local side = delta:dot(right_vec) / dist
                             -- Prefer targets closest to center crosshair, tie-breaking by distance.
                             local score = (1.0 - dot) * 2.0 + (dist / max_range) * 0.5
                             out[#out + 1] = {
@@ -605,16 +489,14 @@ function M.lock_on(ply, opts)
     end
 
     local function current_basis()
-        local ang = (ply.view_angles and ply:view_angles()) or { pitch = 0, yaw = read_view_yaw(ply), roll = 0 }
-        local p = tonumber(ang.pitch or ang[1]) or 0
-        local y = tonumber(ang.yaw or ang[2]) or 0
-        local fwd, right_vec, up_vec = angles_to_basis(p, y)
-        return fwd, right_vec, up_vec, p, y
+        local view = ply:view_angles()
+        if view then return physics.angle_vectors(view) end
+        return angles_to_basis(0, ply:yaw() or 0)
     end
 
     local function acquire()
         if removed then return nil end
-        local origin = read_pos(ply)
+        local origin = ply:position()
         if not origin then return nil end
         local fwd, right_vec = current_basis()
         local cands = gather_candidates(origin, fwd, right_vec, cos_min)
@@ -629,8 +511,8 @@ function M.lock_on(ply, opts)
         if removed then return nil end
         local d = tonumber(dir) or 1
         if not locked then return acquire() end
-        local origin = read_pos(ply)
-        local cur_pos = read_pos(locked)
+        local origin = ply:position()
+        local cur_pos = locked:position()
         if not origin or not cur_pos then return acquire() end
         local dx, dy = cur_pos.x - origin.x, cur_pos.y - origin.y
         local base_yaw = math.atan(dy, dx) * RAD2DEG
@@ -664,55 +546,30 @@ function M.lock_on(ply, opts)
             drop_lock("lost")
             return
         end
-        local ppos = read_pos(ply)
-        local tpos = read_pos(locked)
+        local ppos = ply:position()
+        local tpos = locked:position()
         if not ppos or not tpos then
             drop_lock("lost")
             return
         end
-        local dx = tpos.x - ppos.x
-        local dy = tpos.y - ppos.y
-        local dz = (tpos.z + target_z) - (ppos.z + target_z)
-        local dist_xy = math.sqrt(dx * dx + dy * dy)
-        local dist3 = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if dist3 > break_range then
+        local delta = tpos - ppos
+        local dist = delta:length()
+        if dist > break_range then
             drop_lock("range")
             return
         end
-        local yaw = math.atan(dy, dx) * RAD2DEG
-        local pitch = math.max(-45.0, math.min(45.0, -math.atan(dz, math.max(1.0, dist_xy)) * RAD2DEG + 8.0))
-        local fwd, right_vec, up_vec = angles_to_basis(pitch, yaw)
-        local ox, oy, oz = vx(view.origin), vy(view.origin), vz(view.origin)
-        local pivot = {
-            x = ox + right_vec[1] * cam_right + up_vec[1] * cam_up,
-            y = oy + right_vec[2] * cam_right + up_vec[2] * cam_up,
-            z = oz + right_vec[3] * cam_right + up_vec[3] * cam_up,
-        }
-        local desired = {
-            x = pivot.x - fwd[1] * distance,
-            y = pivot.y - fwd[2] * distance,
-            z = pivot.z - fwd[3] * distance,
-        }
-        local final_pos = desired
-        if type(physics.trace) == "function" then
-            local hit = physics.trace(pivot, desired, { ignore = ply })
-            if hit and hit.fraction and hit.fraction < 1.0 then
-                local d = math.max(0.25, distance * hit.fraction - wall_pad)
-                final_pos = {
-                    x = pivot.x - fwd[1] * d,
-                    y = pivot.y - fwd[2] * d,
-                    z = pivot.z - fwd[3] * d,
-                }
-            end
-        end
-        if face_target and ply.set_body_yaw then
+        if dist < 1e-4 then return end
+        local angles = physics.to_angles(delta)
+        angles.pitch = math.max(-45, math.min(45, angles.pitch + 8))
+        local final_pos = camera_position(ply, view.origin, angles, cam_right, cam_up, distance, wall_pad)
+        if face_target then
             if type(opts.should_face) ~= "function" or opts.should_face(ply, locked) then
-                ply:set_body_yaw(yaw)
+                ply:set_body_yaw(angles.yaw)
             end
         end
         return {
             origin = final_pos,
-            angles = { pitch = pitch, yaw = yaw, roll = 0 },
+            angles = angles,
             fov = fov,
             drawviewer = true,
         }
@@ -720,14 +577,10 @@ function M.lock_on(ply, opts)
 
     if draw_marker then
         on.hud_paint(key, function(h)
-            if removed or not locked or not h or not ui.world_to_screen then return end
-            if type(player) == "table" and type(player.local_player) == "function" then
-                local lp = player.local_player()
-                if lp and lp ~= ply then return end
-            end
-            local tpos = read_pos(locked)
+            if removed or not locked or player.local_player() ~= ply then return end
+            local tpos = locked:position()
             if not tpos then return end
-            local sx, sy, on_screen = ui.world_to_screen({ x = tpos.x, y = tpos.y, z = tpos.z + target_z })
+            local sx, sy, on_screen = ui.world_to_screen(tpos + physics.vec3(0, 0, target_z))
             if not sx or not on_screen then return end
             if h.circle then
                 h.circle(sx, sy, marker_rad, { color = marker_color, filled = false, thickness = 2, segments = 16 })
@@ -773,7 +626,7 @@ function M.parry_window(ply, opts)
     assert(ply ~= nil, "player.parry_window needs a player entity")
     opts = opts or {}
 
-    local combat_ok, combat = pcall(require, "combat")
+    local combat = require("combat")
     local key           = alloc_key("player:parry", opts.key)
     local startup       = math.max(0.0, tonumber(opts.startup) or 0.0)
     local duration      = math.max(0.02, tonumber(opts.duration) or 0.25)
@@ -782,7 +635,7 @@ function M.parry_window(ply, opts)
     local half_angle    = opts.half_angle and tonumber(opts.half_angle) or nil
     local stun_damage   = tonumber(opts.stun_damage) or 0
     local stun_arch     = opts.stun_archetype or "heavy_melee"
-    local start_t       = safe_now()
+    local start_t       = now()
     local end_t         = start_t + startup + duration
     local parried       = false
     local closed        = false
@@ -790,7 +643,7 @@ function M.parry_window(ply, opts)
     local riposte_until = -999
     local end_timer     = nil
 
-    if opts.anim ~= nil and ply.play_third_person_anim then
+    if opts.anim ~= nil then
         ply:play_third_person_anim(opts.anim, {
             blend_in = tonumber(opts.blend_in) or 0.04,
             duration = startup + duration,
@@ -811,7 +664,7 @@ function M.parry_window(ply, opts)
 
     on.before_damage(key, function(victim, hit)
         if closed or parried or victim ~= ply then return end
-        local t = safe_now()
+        local t = now()
         if t > end_t then
             close_window(true)
             return
@@ -821,15 +674,15 @@ function M.parry_window(ply, opts)
 
         local attacker = hit and hit.attacker or nil
         if attacker and (max_range or half_angle) then
-            local ppos = read_pos(ply)
-            local apos = read_pos(attacker)
+            local ppos = ply:position()
+            local apos = attacker:position()
             if ppos and apos then
-                local dx, dy, dz = apos.x - ppos.x, apos.y - ppos.y, apos.z - ppos.z
-                local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local delta = apos - ppos
+                local dist = delta:length()
                 if max_range and dist > max_range then return end
                 if half_angle and dist > 1e-4 then
-                    local yaw = read_view_yaw(ply) * DEG2RAD
-                    local dot = (dx * math.cos(yaw) + dy * math.sin(yaw)) / math.max(1e-4, math.sqrt(dx * dx + dy * dy))
+                    local ahead = angles_to_basis(0, read_view_yaw(ply))
+                    local dot = physics.vec3(delta.x, delta.y, 0):normalized():dot(ahead)
                     if dot < math.cos(half_angle * DEG2RAD) - 1e-6 then return end
                 end
             end
@@ -840,16 +693,10 @@ function M.parry_window(ply, opts)
         riposte_until = t + riposte_dur
         close_window(false)
 
-        if attacker and combat_ok and combat and type(combat.damage_hit) == "function" then
-            pcall(function()
-                combat.damage_hit(attacker, {
-                    amount    = stun_damage,
-                    archetype = stun_arch,
-                    attacker  = ply,
-                    falter    = true,
-                    gore      = false,
-                })
-            end)
+        if attacker then
+            combat.damage_hit(attacker, {
+                amount = stun_damage, archetype = stun_arch, attacker = ply, falter = true, gore = false,
+            })
         end
 
         if type(opts.on_parry) == "function" then
@@ -858,28 +705,26 @@ function M.parry_window(ply, opts)
         return false
     end)
 
-    if type(after) == "function" then
-        end_timer = after(startup + duration, function() close_window(true) end)
-    end
+    end_timer = after(startup + duration, function() close_window(true) end)
 
     return {
         is_active = function()
             if closed then return false end
-            local t = safe_now()
+            local t = now()
             if t > end_t then close_window(true); return false end
             return t >= (start_t + startup)
         end,
         is_parried = function() return parried end,
         can_riposte = function(target)
-            if not parried or safe_now() > riposte_until then return false end
+            if not parried or now() > riposte_until then return false end
             if target ~= nil then return target == riposte_tgt end
             return riposte_tgt ~= nil
         end,
         riposte_target = function()
-            if not parried or safe_now() > riposte_until then return nil end
+            if not parried or now() > riposte_until then return nil end
             return riposte_tgt
         end,
-        elapsed = function() return math.max(0.0, safe_now() - start_t) end,
+        elapsed = function() return math.max(0.0, now() - start_t) end,
         cancel  = function() close_window(false) end,
         remove  = function() close_window(false) end,
     }
@@ -941,7 +786,7 @@ function M.action_controller(ply, spec)
     local sub_handle     = nil
     local buffered       = nil
     local tick_timer     = nil
-    local last_tick_t    = safe_now()
+    local last_tick_t    = now()
     local removed        = false
 
     local function spend_stamina(cost)
@@ -949,7 +794,7 @@ function M.action_controller(ply, spec)
         if cost <= 0 then return true end
         if stamina.current + 1e-6 < cost then return false end
         stamina.current = math.max(0.0, stamina.current - cost)
-        stamina.last_spend = safe_now()
+        stamina.last_spend = now()
         return true
     end
 
@@ -987,7 +832,7 @@ function M.action_controller(ply, spec)
         state_elapsed  = 0.0
         state_duration = math.max(0.01, dur)
         state_cancel   = math.max(0.0, math.min(state_duration, can))
-        state_ctx      = { action = name, payload = payload, started = safe_now() }
+        state_ctx      = { action = name, payload = payload, started = now() }
 
         if type(act.on_enter) == "function" then
             sub_handle = act.on_enter(ply, state_ctx)
@@ -1008,7 +853,7 @@ function M.action_controller(ply, spec)
             end
             parry_opts.duration = parry_opts.window or state_duration
             sub_handle = M.parry_window(ply, parry_opts)
-        elseif act.anim ~= nil and ply.play_third_person_anim then
+        elseif act.anim ~= nil then
             ply:play_third_person_anim(act.anim, {
                 blend_in    = act.blend_in or 0.05,
                 rate        = act.rate or 1.0,
@@ -1034,7 +879,7 @@ function M.action_controller(ply, spec)
 
     local function try_consume_buffer()
         if not buffered then return false end
-        local age = safe_now() - buffered.time
+        local age = now() - buffered.time
         if age > buffer_window then
             buffered = nil
             return false
@@ -1049,7 +894,7 @@ function M.action_controller(ply, spec)
 
     local function update(dt)
         if removed then return end
-        local t = safe_now()
+        local t = now()
         if dt == nil then
             dt = math.max(0.0, t - last_tick_t)
         end
@@ -1080,7 +925,7 @@ function M.action_controller(ply, spec)
         end
     end
 
-    if spec.auto_tick ~= false and type(every) == "function" then
+    if spec.auto_tick ~= false then
         tick_timer = every(0, function() update() end)
     end
 
@@ -1096,7 +941,7 @@ function M.action_controller(ply, spec)
             if can_enter_now(name) then
                 return enter_action(name, payload)
             end
-            buffered = { name = name, payload = payload, time = safe_now() }
+            buffered = { name = name, payload = payload, time = now() }
             return false, "buffered"
         end,
         force_stagger = function(a, b, c)

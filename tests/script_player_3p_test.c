@@ -18,6 +18,7 @@
 #include <math.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/api/physics/physics.h"
 #include "script/api/player/script_api_player.h"
 #include "script/api/player/script_api_camera.h"
 #include "script/api/ui/script_api_hud.h"
@@ -84,6 +85,7 @@ static int f_is_class(void *e, const char *cls)
 }
 static const char *f_class_name(void *e) { return e ? ((fake_ent *)e)->cls : NULL; }
 static int f_slots(void) { return 5; }
+static void *f_local_player(void) { return &g_ents[0]; }
 static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 5 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
 static int f_game_time_ms(int *ms) { *ms = g_now_ms; return 1; }
@@ -552,6 +554,7 @@ int main(void)
 
     memset(&eng, 0, sizeof eng);
     eng.resolve = f_resolve; eng.spawn_id = f_spawn_id; eng.kind = f_kind;
+    eng.local_player = f_local_player;
     eng.slots = f_slots; eng.slot_spawn_id = f_slot_sid; eng.origin = f_origin;
     eng.game_time_ms = f_game_time_ms; eng.ai_health = f_ai_health;
     eng.trace = f_trace; eng.touching_bounds = f_touching_bounds;
@@ -576,6 +579,7 @@ int main(void)
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_register();
+    ph_register_math();
     sh_script_combat_set_engine(&ceng);
     sh_script_combat_register();
     sh_script_player_set_engine(&peng);

@@ -47,36 +47,23 @@ M.gore_presets = {
     bfg           = "gorebehavior/firearm/bfg",
 }
 
-local function vx(v) return v.x or v[1] or 0 end
-local function vy(v) return v.y or v[2] or 0 end
-local function vz(v) return v.z or v[3] or 0 end
+local function vec(v)
+    return physics.vec3(v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0)
+end
 
 local function normalize_vec(v)
-    local x, y, z = vx(v), vy(v), vz(v)
-    local len = math.sqrt(x * x + y * y + z * z)
-    if len <= 1e-6 then return nil end
-    return { x = x / len, y = y / len, z = z / len }, len
+    local dir = vec(v)
+    if dir:length() > 1e-6 then return dir:normalized() end
 end
 
 local function forward_from_entity(ent)
-    if not ent then return { x = 1, y = 0, z = 0 } end
-    if ent.view_angles then
-        local ok, ang = pcall(function() return ent:view_angles() end)
-        if ok and type(ang) == "table" then
-            local p = (ang.pitch or ang[1] or 0) * DEG2RAD
-            local y = (ang.yaw or ang[2] or 0) * DEG2RAD
-            local cp = math.cos(p)
-            return { x = cp * math.cos(y), y = cp * math.sin(y), z = -math.sin(p) }
-        end
+    if ent then
+        local view = ent:is_player() and ent:view_angles()
+        if view then return physics.angle_vectors(view) end
+        local axis = ent:axis()
+        if axis then return axis.forward end
     end
-    if ent.forward then
-        local ok, fwd = pcall(function() return ent:forward() end)
-        if ok and type(fwd) == "table" then
-            local n = normalize_vec(fwd)
-            if n then return n end
-        end
-    end
-    return { x = 1, y = 0, z = 0 }
+    return physics.vec3(1, 0, 0)
 end
 
 local function build_ignore_list(attacker, extra)
@@ -150,7 +137,7 @@ function M.cone_hits(origin, forward, range, half_angle_deg, opts)
         orig = origin:position()
         if not orig then return {} end
     end
-    local ox, oy, oz = vx(orig), vy(orig), vz(orig)
+    orig = vec(orig)
     local cos_min = math.cos(math.min(180, half_angle_deg) * DEG2RAD)
 
     local query_opts = {
@@ -164,14 +151,9 @@ function M.cone_hits(origin, forward, range, half_angle_deg, opts)
         local ent = candidates[i]
         local pos = ent and ent:position()
         if pos then
-            local dx = vx(pos) - ox
-            local dy = vy(pos) - oy
-            local dz = vz(pos) - oz
-            local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-            local dot = 1.0
-            if dist > 1e-6 then
-                dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist
-            end
+            local delta = pos - orig
+            local dist = delta:length()
+            local dot = dist > 1e-6 and delta:dot(fwd) / dist or 1.0
             if dot >= cos_min - 1e-6 then
                 local blocked = false
                 if opts.los then
@@ -223,7 +205,7 @@ function M.swing(attacker, opts)
     elseif opts.half_angle ~= nil then
         local base = opts.origin or (attacker and attacker:position())
         if not base then return {} end
-        local origin = { x = vx(base), y = vy(base), z = vz(base) + (opts.origin and 0 or height) }
+        local origin = vec(base) + physics.vec3(0, 0, opts.origin and 0 or height)
         raw_hits = M.cone_hits(origin, fwd, range, tonumber(opts.half_angle), {
             content_mask = opts.content_mask,
             ignore       = ignore,
@@ -234,18 +216,9 @@ function M.swing(attacker, opts)
     else
         local base = opts.origin or (attacker and attacker:position())
         if not base then return {} end
-        local ox, oy, oz = vx(base), vy(base), vz(base) + (opts.origin and 0 or height)
-        local start_off = tonumber(opts.start_offset) or 12
-        local start_pos = {
-            x = ox + fwd.x * start_off,
-            y = oy + fwd.y * start_off,
-            z = oz + fwd.z * start_off,
-        }
-        local end_pos = {
-            x = ox + fwd.x * range,
-            y = oy + fwd.y * range,
-            z = oz + fwd.z * range,
-        }
+        local origin = vec(base) + physics.vec3(0, 0, opts.origin and 0 or height)
+        local start_pos = origin + fwd * (tonumber(opts.start_offset) or 12)
+        local end_pos = origin + fwd * range
         raw_hits = physics.sweep_capsule(start_pos, end_pos, radius, query_opts)
     end
 
@@ -259,7 +232,7 @@ function M.swing(attacker, opts)
                 if hit_set then hit_set[ent] = true end
                 local landed = M.damage_hit(ent, {
                     amount    = opts.amount,
-                    archetype = opts.archetype or "melee",
+                    archetype = opts.archetype,
                     damage    = opts.damage,
                     attacker  = attacker,
                     inflictor = opts.inflictor or attacker,

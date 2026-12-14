@@ -50,20 +50,22 @@ function T.band(p)
   }
 end
 
-local function is_player(x)
-  local ok, v = pcall(function() return x:is_player() end)
-  return ok and v == true
-end
-
---- The engine's relation rows of demon e, from the adapter's A.relations, else from e:relations(); nil when neither
--- can read them.
 local function rows_of(A, e)
   if A.relations then return A.relations(e) end
-  local ok, has = pcall(function() return e.relations end)
-  if ok and has ~= nil then return e:relations() end
-  return nil
+  return e:relations()
 end
 T.rows_of = rows_of
+
+-- Disposition is defined only for actors. The team test governs team play,
+-- while an unassigned actor also needs the independent hostility test.
+local function admitted(e, x, emotion)
+  local disposition, hostile = e:disposition(x)
+  if not disposition then return false end
+  if emotion < T.EMOTION.destroy_at_all_costs or emotion > T.EMOTION.dislike then return true end
+  if disposition ~= "hostile" then return false end
+  local team = e:team()
+  return (team ~= nil and team ~= "TEAM_NONE") or hostile == true
+end
 
 --- The relations of demon e that condition p admits: { { entity, respect, emotion, awareness, distance }, ... } with
 -- numbers for the words.
@@ -75,12 +77,12 @@ function T.relations(A, e, p)
   for _, r in ipairs(rows_of(A, e) or {}) do
     local x = r.entity
     local respect, emotion = T.RESPECT[r.respect], T.EMOTION[r.emotion]
-    local aware = T.AWARE[r.awareness or "unaware"] or 0
     if x ~= nil and x ~= e and respect and emotion and respect >= b[1] and respect <= b[2]
-        and emotion >= b[3] and emotion <= b[4] and A.alive(x) then
+        and emotion >= b[3] and emotion <= b[4] and x:alive() and admitted(e, x, emotion) then
+      local aware = T.AWARE[r.awareness or e:awareness(x) or "unaware"] or 0
       local d = p.flat and A.flat_distance and A.flat_distance(e, x) or A.distance(e, x)
       local in_range = r.unlimited or (type(d) == "number" and d < (p.range or T.RANGE))
-      local player = is_player(x)
+      local player = x:is_player()
       if in_range and not (p.playersOnly and not player) and not (p.noPlayers and player)
           and ((aware >= b[5] and aware <= b[6]) or (p.sight_confirms and A.can_see and A.can_see(e, x)))
           and not (p.filterOutOffLimits and A.off_limits and A.off_limits(e, x)) then
@@ -122,7 +124,7 @@ end
 --- true when demon e still holds t in condition p's respect and emotion bands (awareness aside: a demon keeps an
 -- enemy it has lost sight of, and DOOM 2016's search takes over from there).
 function T.holds(A, e, t, p)
-  if t == nil or not A.alive(t) then return false end
+  if t == nil or not t:alive() then return false end
   local q = {}
   for k, v in pairs(p or {}) do q[k] = v end
   q.awareness_min, q.awareness_max, q.filterOutOffLimits = nil, nil, nil
@@ -134,42 +136,37 @@ end
 
 local function entity_forward(A, t)
   if A and A.forward then
-    local ok, f = pcall(A.forward, t)
-    if ok and f then return f end
+    local f = A.forward(t)
+    if f then return f end
   end
-  if type(t) == "table" or type(t) == "userdata" then
-    local ok, ax = pcall(function() return t:axis() end)
-    if ok and ax and ax.forward then return ax.forward end
+  if t:is_player() then
+    local view = t:view_angles()
+    if view then return physics.angle_vectors(view) end
   end
-  return nil
+  local axis = t:axis()
+  return axis and axis.forward
 end
 
 local function entity_center(A, e)
-  local ok, pos = pcall(A and A.position or function(x) return x:position() end, e)
-  if not ok or not pos then return nil end
-  local bok, mins, maxs = pcall(function() return e:bounds() end)
-  if bok and mins and maxs then
-    return {
-      x = pos.x + (mins.x + maxs.x) * 0.5,
-      y = pos.y + (mins.y + maxs.y) * 0.5,
-      z = pos.z + (mins.z + maxs.z) * 0.5,
-    }
-  end
-  return pos
+  local pos = A and A.position and A.position(e) or e:position()
+  if not pos then return nil end
+  local mins, maxs = e:bounds()
+  if mins then return pos + (mins + maxs) * 0.5 end
+  return physics.vec3(pos.x, pos.y, pos.z)
 end
 
---- true and angle in degrees when `target` is aiming within `cone_deg` (default 15) of `e`.
+--- true and angle in degrees when target is aiming within cone_deg (default 15) of e.
 function T.aimed_at(A, e, target, cone_deg)
   if not e or not target then return false, nil end
   local f = entity_forward(A, target)
   local tp = entity_center(A, target)
   local ep = entity_center(A, e)
   if not f or not tp or not ep then return false, nil end
-  local dx, dy, dz = ep.x - tp.x, ep.y - tp.y, ep.z - tp.z
-  local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-  local fl = math.sqrt(f.x * f.x + f.y * f.y + f.z * f.z)
+  local delta = ep - tp
+  f = physics.vec3(f.x, f.y, f.z)
+  local d, fl = delta:length(), f:length()
   if d < 1e-4 or fl < 1e-4 then return false, nil end
-  local cos_a = math.max(-1, math.min(1, (dx * f.x + dy * f.y + dz * f.z) / (d * fl)))
+  local cos_a = math.max(-1, math.min(1, delta:dot(f) / (d * fl)))
   local deg = math.deg(math.acos(cos_a))
   return deg <= (cone_deg or 15), deg
 end
@@ -192,44 +189,41 @@ function T.aimed_duration(A, e, target, now, cone_deg)
   return now - st.since
 end
 
-local WEAPON_CAPABILITIES = {
-  { match = "chainsaw",      tags = "RANGE_SHORT MELEE" },
-  { match = "fists",         tags = "RANGE_SHORT MELEE" },
-  { match = "double_barrel", tags = "RANGE_SHORT DPS_HIGH HIGH_SPREAD" },
-  { match = "shotgun",       tags = "RANGE_SHORT DPS_HIGH HIGH_SPREAD" },
-  { match = "pistol",        tags = "RANGE_MID DPS_LOW" },
-  { match = "heavy_ar",      tags = "RANGE_MID RANGE_LONG DPS_MID" },
-  { match = "assault",       tags = "RANGE_MID RANGE_LONG DPS_MID" },
-  { match = "plasma",        tags = "RANGE_MID RANGE_LONG DPS_MID" },
-  { match = "chaingun",      tags = "RANGE_MID RANGE_LONG DPS_HIGH" },
-  { match = "rocket",        tags = "RANGE_MID RANGE_LONG DPS_HIGH SLOW EXPLOSIVE" },
-  { match = "gauss",         tags = "RANGE_LONG DPS_HIGH" },
-  { match = "bfg",           tags = "RANGE_LONG DPS_HIGH SLOW EXPLOSIVE" },
-  { match = "lightning",     tags = "RANGE_SHORT RANGE_MID DPS_MID" },
-  { match = "vortex",        tags = "RANGE_LONG DPS_HIGH" },
-  { match = "static_rifle",  tags = "RANGE_LONG DPS_HIGH" },
-  { match = "hellshot",      tags = "RANGE_MID RANGE_LONG DPS_MID" },
-}
-
-local function read_weapon_name(target)
-  if not target then return nil end
-  local ok, w = pcall(function() return target:get("inventory.currentWeapon") end)
-  if ok and type(w) == "string" and w ~= "" then return w:lower() end
-  if ok and w ~= nil then
-    local dok, def = pcall(function() return w:definition() end)
-    if dok and type(def) == "string" and def ~= "" then return def:lower() end
-  end
-  return nil
+-- Explicit pickup metadata also works for mod weapons. Only exact stock
+-- definitions have built-in tags. A similarly named mod may play differently.
+local stock = {}
+local function loadout(tags, names)
+  for _, name in ipairs(names) do stock["weapon/player/coop/loadout/" .. name] = tags end
 end
+loadout("RANGE_SHORT MELEE", { "fists", "fists_berserk", "chainsaw_mp_base" })
+loadout("RANGE_SHORT DPS_HIGH HIGH_SPREAD", {
+  "combat_shotgun_mp_base", "super_shotgun_mp_base", "combat_shotgun_sp_burst", "combat_shotgun_sp_burst_mastered",
+})
+loadout("RANGE_SHORT DPS_HIGH HIGH_SPREAD EXPLOSIVE", {
+  "combat_shotgun_mp_pop_rockets", "combat_shotgun_mp_pop_rockets_mastered",
+})
+loadout("RANGE_MID DPS_LOW", { "pistol_mp_base" })
+loadout("RANGE_MID RANGE_LONG DPS_MID", {
+  "heavy_assault_rifle_mp_base", "heavy_assault_rifle_mp_zoom", "heavy_assault_rifle_mp_zoom_mastered",
+  "heavy_assault_rifle_sp_detonate", "heavy_assault_rifle_sp_detonate_mastered",
+  "plasma_rifle_mp_base", "plasma_rifle_mp_field", "plasma_rifle_sp_stun", "plasma_rifle_sp_stun_mastered",
+  "flare_rifle_mp_burn",
+})
+loadout("RANGE_MID RANGE_LONG DPS_HIGH", { "chaingun_mp_base", "chaingun_mp_gatling" })
+loadout("RANGE_MID RANGE_LONG DPS_HIGH SLOW EXPLOSIVE", { "rocket_launcher_mp_base", "rocket_launcher_mp_detonate" })
+loadout("RANGE_LONG DPS_HIGH", {
+  "gauss_rifle_mp_base", "gauss_rifle_sp_charged_sniper", "vortex_rifle_mp_charge", "static_cannon_mp_base",
+})
+loadout("RANGE_LONG DPS_HIGH SLOW EXPLOSIVE", { "bfg_mp_base" })
+loadout("RANGE_SHORT RANGE_MID DPS_MID", { "lightning_gun_mp_chain" })
 
---- Space-delimited tactical threat tags for `target`'s currently equipped weapon, or nil if unknown.
 function T.weapon_tags(target)
-  local name = read_weapon_name(target)
+  if not target or not target:is_player() or not target:alive() then return nil end
+  local name = target:active_weapon()
   if not name then return nil end
-  for _, row in ipairs(WEAPON_CAPABILITIES) do
-    if name:find(row.match, 1, true) then return row.tags end
-  end
-  return "RANGE_MID DPS_MID"
+  local tags = target:weapon_prop("offensive_capabilities")
+  if type(tags) == "string" then return tags end
+  return stock[name:lower()]
 end
 
 --- True when `target`'s equipped weapon satisfies all `require_str` tags and none of `exclude_str`.

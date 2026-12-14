@@ -5,20 +5,8 @@
  *      - game.stop_slow_motion() smooth exit & game.stop_slow_motion(true) immediate snap
  *      - argument refusal checks (<= 0, > 10, negative ramps, bad types)
  *      - mandatory map_end teardown (sh_script_map_end() -> sh_script_time_reset())
- *   2. Ergonomic require("world") Lua SDK kit over universal buses:
- *      - Lights: set_light_color, set_light_intensity (reflection + setLightParms),
- *        set_light_radius, light_on/light_off (instant & fade), light_toggle
- *      - Physics & Impulses: impulse (player -> add_impulse, prop -> applyImpulse),
- *        set_velocity, set_angular_velocity, ragdoll (startRagdoll)
- *      - Doors, Movers & Triggers: activate, trigger (activateTargets), open, close,
- *        move_to (instant & timed), set_visible (show/hide)
- *      - Universal K0 event listeners: world.on_activate & world.on_touch (dispatch,
- *        return-false suppression, and :remove())
- *      - Spatial queries & Volumes: world.entities_in_box, world.entities_in_sphere,
- *        world.volume_watcher (enter / stay / exit across ticks + set_bounds + remove)
- *      - Slow-Motion kit: world.slow_mo (native slow-mo + after() auto-restore + overlap
- *        cancel), world.reset_time()
- *      - FX convenience: world.play_fx / world.stop_fx (numeric fxCondition_t) */
+ *   2. The world kit with typed light, body and FX fixtures, native event
+ *      filters and contact handlers, initial overlaps and timer teardown. */
 #include <windows.h>
 #include <math.h>
 #include <stdint.h>
@@ -27,6 +15,7 @@
 #include <string.h>
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
+#include "script/api/physics/physics.h"
 #include "script/script_policy.h"
 #include "script/api/player/script_api_player.h"
 #include "script/script_api_game.h"
@@ -50,7 +39,7 @@ typedef struct fake_ent {
     float       ang_vel[3];
     float       impulse[3];
     float       color[3];
-    float       light_parms[4];
+    float       point[3];
     float       light_intensity;
     uint8_t     start_on;
     float       light_radius[3];
@@ -219,35 +208,10 @@ static int f_event(void *ent, const char *name, const sh_script_earg *args, int 
     fake_ent *f = (fake_ent *)ent;
     (void)post;
     if (!f || !name) return 0;
-    if (!strcmp(name, "setColor") && n == 3) {
-        f->color[0] = args[0].f; f->color[1] = args[1].f; f->color[2] = args[2].f;
-        return 1;
-    }
-    if (!strcmp(name, "getColor") && ret) {
-        ret->type = 'v';
-        memcpy(ret->v, f->color, 12);
-        return 1;
-    }
-    if (!strcmp(name, "setLightParms") && n == 4) {
-        f->light_parms[0] = args[0].f; f->light_parms[1] = args[1].f;
-        f->light_parms[2] = args[2].f; f->light_parms[3] = args[3].f;
-        return 1;
-    }
-    if (!strcmp(name, "setRadius") && n == 1) {
-        f->light_radius[0] = f->light_radius[1] = f->light_radius[2] = args[0].f;
-        return 1;
-    }
-    if (!strcmp(name, "setRadiusXYZ") && n == 3) {
-        f->light_radius[0] = args[0].f; f->light_radius[1] = args[1].f; f->light_radius[2] = args[2].f;
-        return 1;
-    }
-    if (!strcmp(name, "on")) { f->light_on_calls++; return 1; }
-    if (!strcmp(name, "off")) { f->light_off_calls++; return 1; }
+    (void)ret;
     if (!strcmp(name, "fadeInLight") && n == 1) { f->light_on_calls++; f->last_fade_in = args[0].f; return 1; }
     if (!strcmp(name, "fadeOutLight") && n == 1) { f->light_off_calls++; f->last_fade_out = args[0].f; return 1; }
-    if (!strcmp(name, "applyImpulse") && n == 1) { memcpy(f->impulse, args[0].v, 12); return 1; }
     if (!strcmp(name, "setLinearVelocity") && n == 1) { memcpy(f->vel, args[0].v, 12); return 1; }
-    if (!strcmp(name, "setAngularVelocity") && n == 1) { memcpy(f->ang_vel, args[0].v, 12); return 1; }
     if (!strcmp(name, "startRagdoll")) { f->ragdoll_calls++; return 1; }
     if (!strcmp(name, "activate") && n == 1) { f->activate_calls++; f->last_activator = args[0].p; return 1; }
     if (!strcmp(name, "activateTargets") && n == 1) { f->trigger_calls++; f->last_activator = args[0].p; return 1; }
@@ -257,8 +221,6 @@ static int f_event(void *ent, const char *name, const sh_script_earg *args, int 
     if (!strcmp(name, "moveToPosOverTime") && n == 4) { memcpy(f->move_target, args[0].v, 12); f->move_dur = args[1].f; return 1; }
     if (!strcmp(name, "show")) { f->visible = 1; return 1; }
     if (!strcmp(name, "hide")) { f->visible = 0; return 1; }
-    if (!strcmp(name, "startFX") && n == 1) { f->fx_started = args[0].i; return 1; }
-    if (!strcmp(name, "stopFX") && n == 1) { f->fx_stopped = args[0].i; return 1; }
     return 0;
 }
 
@@ -273,44 +235,59 @@ static int p_add_imp(void *e, const float v[3], int body, const float *point)
     return 1;
 }
 
-/* Minimal reflection host exposing idLight.lightIntensity (float) and idLight.startOn (bool) */
-static int rf_class_size(void *c, const char *t, uint32_t *sz)
+/* This host has no renderer or articulated body. Model their typed calls
+ * without allowing the corresponding legacy events in the test policy. */
+static fake_ent *receiver(lua_State *L)
 {
-    (void)c;
-    if (!strcmp(t, "idEntity") || !strcmp(t, "idLight") || !strcmp(t, "idSnapMapGameEntity_Light")) {
-        *sz = (uint32_t)sizeof(fake_ent);
-        return 1;
+    return (fake_ent *)sh_script_api_entity(L, 1, "world", NULL);
+}
+static int success(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+static int l_color(lua_State *L)
+{
+    fake_ent *f = receiver(L);
+    for (int i = 0; i < 3; ++i) {
+        lua_rawgeti(L, 2, i+1);
+        f->color[i] = (float)luaL_checknumber(L, -1);
+        lua_pop(L, 1);
     }
-    return 0;
+    return success(L);
 }
-static const char *rf_class_super(void *c, const char *t)
+static int l_power(lua_State *L)
 {
-    (void)c;
-    if (!strcmp(t, "idSnapMapGameEntity_Light")) return "idLight";
-    if (!strcmp(t, "idLight")) return "idEntity";
-    return NULL;
+    receiver(L)->light_intensity = (float)luaL_checknumber(L, 2);
+    return success(L);
 }
-static int rf_class_field(void *c, const char *t, uint32_t idx, sh_rf_field *out)
+static int l_radius(lua_State *L)
 {
-    (void)c;
-    memset(out, 0, sizeof *out);
-    if (!strcmp(t, "idLight")) {
-        if (idx == 0) {
-            out->type = "float"; out->ops = ""; out->name = "lightIntensity";
-            out->offset = (uint32_t)offsetof(fake_ent, light_intensity); out->size = sizeof(float);
-            return 1;
-        }
-        if (idx == 1) {
-            out->type = "bool"; out->ops = ""; out->name = "startOn";
-            out->offset = (uint32_t)offsetof(fake_ent, start_on); out->size = sizeof(uint8_t);
-            return 1;
-        }
-    }
-    return 0;
+    float *radius = receiver(L)->light_radius;
+    if (lua_istable(L, 2)) sh_script_api_check_vec(L, 2, "set_radius", "radius", radius);
+    else radius[0] = radius[1] = radius[2] = (float)luaL_checknumber(L, 2);
+    return success(L);
 }
-static int rf_read(void *c, const void *addr, void *out, size_t n) { (void)c; memcpy(out, addr, n); return 1; }
-static int rf_write(void *c, void *addr, const void *in, size_t n) { (void)c; memcpy(addr, in, n); return 1; }
-static const char *rf_ent_class(void *c, void *ent) { (void)c; return f_class_name(ent); }
+static int l_is_on(lua_State *L) { lua_pushboolean(L, receiver(L)->start_on); return 1; }
+static int l_on(lua_State *L)
+{
+    fake_ent *f = receiver(L);
+    f->start_on = (uint8_t)lua_toboolean(L, 2);
+    if (f->start_on) f->light_on_calls++;
+    else f->light_off_calls++;
+    return success(L);
+}
+static int l_impulse(lua_State *L)
+{
+    fake_ent *f = receiver(L);
+    sh_script_api_check_vec(L, 2, "apply_impulse", "impulse", f->impulse);
+    sh_script_api_check_vec(L, 3, "apply_impulse", "point", f->point);
+    return success(L);
+}
+static int l_body(lua_State *L) { lua_pushvalue(L, 1); return 1; }
+static int l_spin(lua_State *L)
+{
+    sh_script_api_check_vec(L, 2, "set_angular_velocity", "velocity", receiver(L)->ang_vel);
+    return success(L);
+}
+static int l_start_fx(lua_State *L) { receiver(L)->fx_started = (int)luaL_checkinteger(L, 2); return success(L); }
+static int l_stop_fx(lua_State *L) { receiver(L)->fx_stopped = (int)luaL_checkinteger(L, 2); return success(L); }
 
 static int g_evbus_orig_calls = 0;
 static void *fake_evbus_orig(void *self, void *retbuf, const void *ev, const void *args)
@@ -438,6 +415,7 @@ static void test_world_lua_kit(void)
 
     reset_entities();
     reset_time_fake();
+    set_ent_pos(&g_ents[3], 0, 0, 0, 20);
     g_evbus_orig_calls = 0;
 
     g_src =
@@ -483,23 +461,24 @@ static void test_world_lua_kit(void)
         "local h_touch = world.on_touch(nil, function(ent, toucher, cm_id, name)\n"
         "    assert(ent == door and toucher == ply and cm_id == 7 and name == 'touch')\n"
         "    _G_touch_count = _G_touch_count + 1\n"
-        "    return false\n" /* suppress touch */
+        "    if _G_touch_count == 1 then return false end\n"
         "end)\n"
         "\n"
         "-- 5. Spatial queries & volume_watcher (enter / stay / exit + remove)\n"
         "local in_box = world.entities_in_box({ x = 0, y = 0, z = 0 }, { x = 64, y = 64, z = 64 })\n"
-        "assert(#in_box == 1 and in_box[1] == ply)\n"
+        "assert(#in_box == 2 and in_box[1] == ply)\n"
         "local in_sph = world.entities_in_sphere({ x = 0, y = 0, z = 0 }, 100, { filter = function(e) return e == ply end })\n"
         "assert(#in_sph == 1 and in_sph[1] == ply)\n"
         "\n"
         "_G_enters, _G_stays, _G_exits = 0, 0, 0\n"
-        "_G_vol = world.volume_watcher({ x = 0, y = 0, z = 0 }, { x = 64, y = 64, z = 64 }, {\n"
+        "_G_vol = world.volume_watcher(door, { x = 64, y = 64, z = 64 }, {\n"
         "    interval = 0.05,\n"
         "    on_enter = function(e) assert(e == ply); _G_enters = _G_enters + 1 end,\n"
         "    on_stay  = function(e, dt) assert(e == ply and dt >= 0); _G_stays = _G_stays + 1 end,\n"
         "    on_exit  = function(e) assert(e == ply); _G_exits = _G_exits + 1 end,\n"
         "})\n"
         "\n"
+        "assert(_G_vol:contains(ply) and _G_enters == 1)\n"
         "-- 6. Slow-mo kit with after() auto-restore\n"
         "local sm1 = world.slow_mo(0.25, 0.2, { ease_in = 0.05, ease_out = 0.0 })\n"
         "assert(sm1.started == true)\n"
@@ -511,9 +490,10 @@ static void test_world_lua_kit(void)
         "-- Expose tick verifier via map_end check\n"
         "on.map_end(function()\n"
         "    assert(_G_act_count == 2, 'act=' .. tostring(_G_act_count))\n"
-        "    assert(_G_touch_count == 1, 'touch=' .. tostring(_G_touch_count))\n"
+        "    assert(_G_touch_count == 2, 'touch=' .. tostring(_G_touch_count))\n"
         "    assert(_G_enters == 2, 'enters=' .. tostring(_G_enters))\n"
         "    assert(_G_stays >= 1, 'stays=' .. tostring(_G_stays))\n"
+        "    _G_vol:remove()\n"
         "    assert(_G_exits == 2, 'exits=' .. tostring(_G_exits))\n"
         "    on.unhook('event', 'activate', h_act)\n"
         "    on.unhook('event', 'touch', h_touch)\n"
@@ -530,12 +510,12 @@ static void test_world_lua_kit(void)
     /* Check Light mutations */
     CHECK(fabsf(g_ents[1].color[0] - 1.0f) < 0.01f && fabsf(g_ents[1].color[1] - 0.5f) < 0.01f && fabsf(g_ents[1].color[2] - 0.25f) < 0.01f);
     CHECK(fabsf(g_ents[1].light_intensity - 3.5f) < 0.01f);
-    CHECK(fabsf(g_ents[1].light_parms[0] - 1.0f) < 0.01f && fabsf(g_ents[1].light_parms[3] - 3.5f) < 0.01f);
     CHECK(fabsf(g_ents[1].light_radius[0] - 100.0f) < 0.01f && fabsf(g_ents[1].light_radius[1] - 200.0f) < 0.01f && fabsf(g_ents[1].light_radius[2] - 300.0f) < 0.01f);
     CHECK(g_ents[1].light_on_calls == 2 && g_ents[1].light_off_calls == 2);
     CHECK(fabsf(g_ents[1].last_fade_in - 0.5f) < 0.01f && fabsf(g_ents[1].last_fade_out - 0.25f) < 0.01f);
 
     /* Check Physics & Impulses */
+    CHECK(fabsf(g_ents[2].point[0] - 600.0f) < 0.01f);
     CHECK(fabsf(g_ents[0].impulse[0] - 10.0f) < 0.01f && fabsf(g_ents[0].impulse[2] - 30.0f) < 0.01f);
     CHECK(fabsf(g_ents[2].impulse[0] - 100.0f) < 0.01f && fabsf(g_ents[2].impulse[2] - 450.0f) < 0.01f);
     CHECK(fabsf(g_ents[2].vel[0] - 50.0f) < 0.01f && fabsf(g_ents[2].vel[1] - 60.0f) < 0.01f && fabsf(g_ents[2].vel[2] - 70.0f) < 0.01f);
@@ -564,15 +544,15 @@ static void test_world_lua_kit(void)
 
     /* Check volume_watcher enter -> stay -> exit -> re-enter -> exit, plus slow_mo after() auto-restore */
     CHECK(g_in_slowmo == 1 && fabsf(g_time_scale - 0.25f) < 0.001f);
-    sh_script_tick(0.06, 0.06); /* ply inside: on_enter (#1) */
-    sh_script_tick(0.12, 0.06); /* ply still inside: on_stay (#1) */
+    sh_script_tick(0.06, 0.06); /* stay callback visits the seeded player */
     set_ent_pos(&g_ents[0], 300, 0, 0, 16);
-    sh_script_tick(0.18, 0.06); /* ply left: on_exit (#1) */
+    sh_script_event_bus_intercept(&g_ents[3], &ret, find_evdef("untouch"), args, fake_evbus_orig);
     set_ent_pos(&g_ents[0], 0, 0, 0, 16);
-    sh_script_tick(0.24, 0.06); /* ply re-entered: on_enter (#2), AND slow_mo(0.25, 0.2) after() timer fires! */
-    CHECK(g_slowmo_exit_calls == 1 && g_in_slowmo == 0 && fabsf(g_time_scale - 1.0f) < 0.001f);
+    sh_script_event_bus_intercept(&g_ents[3], &ret, ev_touch, args, fake_evbus_orig);
     set_ent_pos(&g_ents[0], 300, 0, 0, 16);
-    sh_script_tick(0.30, 0.06); /* ply left again: on_exit (#2) */
+    sh_script_event_bus_intercept(&g_ents[3], &ret, find_evdef("untouch"), args, fake_evbus_orig);
+    sh_script_tick(0.24, 0.18);
+    CHECK(g_slowmo_exit_calls == 1 && g_in_slowmo == 0 && fabsf(g_time_scale - 1.0f) < 0.001f);
 
     CHECK(sh_script_status("k1w1") == SH_SCRIPT_RUNNING);
     sh_script_map_end();
@@ -603,6 +583,7 @@ static void test_volume_remove_and_reset_time(void)
         "local vol = world.volume_watcher({ x = 0, y = 0, z = 0 }, { x = 64, y = 64, z = 64 }, {\n"
         "    on_exit = function(e) assert(e == ply); exits = exits + 1 end,\n"
         "})\n"
+        "assert(vol:contains(ply))\n"
         "vol:step()\n"
         "assert(vol:contains(ply) == true and #vol:inside() == 1)\n"
         "vol:remove()\n"
@@ -637,28 +618,18 @@ int main(void)
     static const sh_api_event_policy events[] = {
         { "activate", SH_API_CALL_BOTH, 1, 1 },
         { "activateTargets", SH_API_CALL_BOTH, 1, 1 },
-        { "applyImpulse", SH_API_CALL_BOTH, 1, 1 },
         { "close", SH_API_CALL_BOTH, 1, 1 },
         { "fadeInLight", SH_API_CALL_BOTH, 1, 1 },
         { "fadeOutLight", SH_API_CALL_BOTH, 1, 1 },
-        { "getColor", SH_API_CALL_BOTH, 1, 1 },
         { "hide", SH_API_CALL_BOTH, 1, 1 },
         { "moveToPos", SH_API_CALL_BOTH, 1, 1 },
         { "moveToPosOverTime", SH_API_CALL_BOTH, 1, 1 },
-        { "off", SH_API_CALL_BOTH, 1, 1 },
-        { "on", SH_API_CALL_BOTH, 1, 1 },
         { "open", SH_API_CALL_BOTH, 1, 1 },
-        { "setAngularVelocity", SH_API_CALL_BOTH, 1, 1 },
-        { "setColor", SH_API_CALL_BOTH, 1, 1 },
-        { "setLightParms", SH_API_CALL_BOTH, 1, 1 },
         { "setLinearVelocity", SH_API_CALL_BOTH, 1, 1 },
-        { "setRadius", SH_API_CALL_BOTH, 1, 1 },
-        { "setRadiusXYZ", SH_API_CALL_BOTH, 1, 1 },
         { "show", SH_API_CALL_BOTH, 1, 1 },
-        { "startFX", SH_API_CALL_BOTH, 1, 1 },
         { "startRagdoll", SH_API_CALL_BOTH, 1, 1 },
-        { "stopFX", SH_API_CALL_BOTH, 1, 1 },
         { "touch", SH_API_CALL_BOTH, 1, 1 },
+        { "untouch", SH_API_CALL_NONE, 1, 0 },
     };
     sh_policy_override(SH_POLICY_EVENT, events, sizeof events / sizeof *events);
 
@@ -666,21 +637,10 @@ int main(void)
     sh_script_player_engine peng;
     sh_script_event_bus_ops ebops;
     sh_script_game_ops gops;
-    sh_rf_host rf_host;
-    sh_script_reflect_ops rf_ops;
 
-    add_evdef(10, "setColor", "fff");
-    add_evdef(11, "getColor", "");
-    add_evdef(12, "setLightParms", "ffff");
-    add_evdef(13, "setRadius", "f");
-    add_evdef(14, "setRadiusXYZ", "fff");
-    add_evdef(15, "on", "");
-    add_evdef(16, "off", "");
     add_evdef(17, "fadeInLight", "f");
     add_evdef(18, "fadeOutLight", "f");
-    add_evdef(19, "applyImpulse", "v");
     add_evdef(20, "setLinearVelocity", "v");
-    add_evdef(21, "setAngularVelocity", "v");
     add_evdef(22, "startRagdoll", "");
     add_evdef(23, "activate", "e");
     add_evdef(24, "activateTargets", "e");
@@ -691,8 +651,7 @@ int main(void)
     add_evdef(29, "show", "");
     add_evdef(30, "hide", "");
     add_evdef(31, "touch", "ei");
-    add_evdef(32, "startFX", "i");
-    add_evdef(33, "stopFX", "i");
+    add_evdef(32, "untouch", "ei");
 
     memset(&eng, 0, sizeof eng);
     eng.resolve = f_resolve;
@@ -724,22 +683,22 @@ int main(void)
 
     memset(&gops, 0, sizeof gops);
 
-    memset(&rf_host, 0, sizeof rf_host);
-    rf_host.class_size = rf_class_size;
-    rf_host.class_super = rf_class_super;
-    rf_host.class_field = rf_class_field;
-    rf_host.read = rf_read;
-
-    memset(&rf_ops, 0, sizeof rf_ops);
-    rf_ops.write = rf_write;
-    rf_ops.entity_class = rf_ent_class;
-
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_register();
+    ph_register_math();
     sh_script_player_set_engine(&peng);
     sh_script_player_register();
-    sh_script_api_reflect_set(&rf_host, &rf_ops);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_color", l_color);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_intensity", l_power);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_radius", l_radius);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "is_on", l_is_on);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_on", l_on);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "apply_impulse", l_impulse);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "physics_body", l_body);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_angular_velocity", l_spin);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "start_fx", l_start_fx);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "stop_fx", l_stop_fx);
     sh_script_api_reflect_register();
     sh_script_api_game_set(&gops);
     sh_script_api_game_register();

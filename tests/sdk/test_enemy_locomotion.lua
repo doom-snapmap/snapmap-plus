@@ -3,6 +3,8 @@
 -- repository root; the library is src/sdk/lua, or the folder SNAPMAP_SDK_LUA names.
 local here = (arg and arg[0] or ""):match("^(.*)[/\\][^/\\]*$") or "."
 package.path = (os.getenv("SNAPMAP_SDK_LUA") or (here .. "/../../src/sdk/lua")) .. "/?.lua;" .. package.path
+package.path = here .. "/?.lua;" .. package.path
+physics = require("sdk_physics")
 local L = require("enemy_locomotion")
 local V = L.vec
 

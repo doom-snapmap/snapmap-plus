@@ -25,9 +25,9 @@ local function eval_str(v, fallback)
     return tostring(v)
 end
 
-local function vx(v) return v.x or v[1] or 0 end
-local function vy(v) return v.y or v[2] or 0 end
-local function vz(v) return v.z or v[3] or 0 end
+local function vec(v)
+    return physics.vec3(v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0)
+end
 
 -- Stock idPlayerHud::hudElements_t bitmask constants for ui.set_stock_mask().
 M.WIDGETS = {
@@ -372,11 +372,7 @@ function M.world_marker(spec)
             if not t then return nil end
         end
         if type(t) ~= "table" then return nil end
-        return {
-            x = vx(t) + vx(state.offset),
-            y = vy(t) + vy(state.offset),
-            z = vz(t) + vz(state.offset),
-        }
+        return vec(t) + vec(state.offset)
     end
 
     local handle = {}

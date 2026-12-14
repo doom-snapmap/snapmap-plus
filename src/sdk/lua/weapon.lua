@@ -68,49 +68,7 @@ local function matches_def(actual, wanted)
     return false
 end
 
-local function is_client_realm()
-    if type(is_client) == "function" then return is_client() == true end
-    if type(net) == "table" and type(net.is_client) == "function" then
-        return net.is_client() == true
-    end
-    return false
-end
-
-local function resolve_hud_player()
-    if type(player) == "table" and type(player.local_player) == "function" then
-        local lp = player.local_player()
-        if lp then return lp end
-        if is_client_realm() then return nil end
-    end
-    local ps = (type(player) == "table" and type(player.all) == "function") and player.all() or nil
-    if not ps or #ps == 0 then return nil end
-    if type(net) == "table" and type(net.local_peer) == "function" and type(net.player_peer) == "function" then
-        local lp_idx = net.local_peer()
-        if lp_idx ~= nil then
-            for i = 1, #ps do
-                local ok, peer = pcall(net.player_peer, ps[i])
-                if ok and peer ~= nil and peer == lp_idx then return ps[i] end
-            end
-        end
-        if is_client_realm() then return nil end
-    end
-    if is_client_realm() then return nil end
-    return ps[1]
-end
-
-local function get_combat_kit()
-    local ok, kit = pcall(require, "combat")
-    if ok and type(kit) == "table" then return kit end
-    return nil
-end
-
-local function set_stock_reticle_hidden(hide)
-    if type(ui) == "table" and type(ui.hide_widget) == "function" then
-        ui.hide_widget("reticle", hide == true)
-        return true
-    end
-    return false
-end
+local combat = require("combat")
 
 local function draw_default_reticle(h, cfg, ctx)
     if type(cfg) ~= "table" then cfg = {} end
@@ -126,23 +84,23 @@ local function draw_default_reticle(h, cfg, ctx)
     local len = tonumber(cfg.length) or 10
     local thick = tonumber(cfg.thickness) or 2
 
-    if cfg.material and cfg.material ~= "" and type(h.image_rot) == "function" then
+    if cfg.material and cfg.material ~= "" then
         local sz = tonumber(cfg.size) or 32
         local ang = tonumber(cfg.angle_deg) or 0
         h.image_rot(cx - sz * 0.5, cy - sz * 0.5, sz, sz, ang, cfg.material, color)
     end
-    if len > 0 and type(h.line) == "function" then
+    if len > 0 then
         h.line(cx - gap - len, cy, cx - gap, cy, thick, color)
         h.line(cx + gap, cy, cx + gap + len, cy, thick, color)
         h.line(cx, cy - gap - len, cx, cy - gap, thick, color)
         h.line(cx, cy + gap, cx, cy + gap + len, thick, color)
     end
     local dot_r = tonumber(cfg.dot_radius) or 0
-    if dot_r > 0 and type(h.circle) == "function" then
+    if dot_r > 0 then
         h.circle(cx, cy, dot_r, { color = color, filled = true, thickness = 1, segments = 16 })
     end
     local ring_r = tonumber(cfg.ring_radius) or 0
-    if ring_r > 0 and type(h.circle) == "function" then
+    if ring_r > 0 then
         h.circle(cx, cy, ring_r,
             { color = cfg.ring_color or color, filled = false, thickness = tonumber(cfg.ring_thickness) or 2, segments = tonumber(cfg.ring_segments) or 32 })
     end
@@ -157,7 +115,7 @@ local function draw_default_reticle(h, cfg, ctx)
     if arc_r == 0 and ((ctx.charge or 0) > 0.001 or (ctx.heat or 0) > 0.001) then
         arc_r = math.max(18, gap + len + 4)
     end
-    if arc_r > 0 and arc_val > 0.001 and type(h.arc) == "function" then
+    if arc_r > 0 and arc_val > 0.001 then
         local start_a = tonumber(cfg.arc_start_deg) or -90
         local end_a = start_a + 360.0 * clamp01(arc_val)
         local arc_col = cfg.arc_color or (ctx.overheated and { 1, 0.25, 0.2, 0.95 } or { 0.35, 0.85, 1.0, 0.95 })
@@ -165,30 +123,17 @@ local function draw_default_reticle(h, cfg, ctx)
             { thickness = tonumber(cfg.arc_thickness) or 3, color = arc_col, segments = tonumber(cfg.arc_segments) or 24 })
     end
 
-    if cfg.show_mod_label ~= false and ctx.mod and ctx.mod.name and type(h.text) == "function" then
+    if cfg.show_mod_label ~= false and ctx.mod and ctx.mod.name then
         local label = tostring(ctx.mod.label or ctx.mod.name)
         local scale = tonumber(cfg.label_scale) or 0.9
         local ly = cy + math.max(arc_r, gap + len) + 10
-        local lx = cx - (#label * 4 * scale)
-        if type(ui.measure_text) == "function" then
-            local tw = ui.measure_text(label, { scale = scale, proportional = false })
-            if tw then lx = cx - tw * 0.5 end
-        end
+        local tw = ui.measure_text(label, { scale = scale, proportional = false })
+        local lx = cx - tw * 0.5
         h.text(lx, ly, label, { color = cfg.label_color or color, scale = scale, proportional = false })
     end
 end
 
--- Weapon-agnostic damage helper delegating to K3 combat.damage_hit.
-function M.damage_hit(target, opts)
-    local kit = get_combat_kit()
-    if kit and type(kit.damage_hit) == "function" then
-        return kit.damage_hit(target, opts)
-    end
-    if target and type(target.damage_hit) == "function" then
-        return target:damage_hit(opts)
-    end
-    return false
-end
+M.damage_hit = combat.damage_hit
 
 function M.register(def_name, spec)
     assert(type(def_name) == "string" and def_name ~= "", "weapon.register needs a weapon decl name")
@@ -248,7 +193,7 @@ function M.register(def_name, spec)
     local function state_of(ply)
         local k = ply
         if k == nil then
-            k = resolve_hud_player() or fallback_player_key
+            k = player.local_player() or fallback_player_key
         end
         local s = pstate[k]
         if not s then
@@ -296,18 +241,14 @@ function M.register(def_name, spec)
 
     local function sync_stock_reticle(is_equipped)
         if not want_hide_stock then return end
-        if is_equipped and not hid_stock_reticle then
-            if set_stock_reticle_hidden(true) then
-                hid_stock_reticle = true
-            end
-        elseif not is_equipped and hid_stock_reticle then
-            set_stock_reticle_hidden(false)
-            hid_stock_reticle = false
+        if hid_stock_reticle ~= is_equipped then
+            ui.hide_widget("reticle", is_equipped)
+            hid_stock_reticle = is_equipped
         end
     end
 
     local function apply_submeshes(ply, map)
-        if not ply or type(map) ~= "table" or type(ply.weapon_set_submesh) ~= "function" then return end
+        if not ply or type(map) ~= "table" then return end
         for mesh_name, vis in pairs(map) do
             if type(mesh_name) == "string" and mesh_name ~= "" then
                 ply:weapon_set_submesh(mesh_name, vis ~= false)
@@ -326,7 +267,7 @@ function M.register(def_name, spec)
             s.heat = clamp01(s.heat - heat_decay * dt)
         end
         if s.overheated then
-            local t = (type(now) == "function") and now() or 0
+            local t = now()
             if t >= s.overheat_until and s.heat <= (tonumber(spec.overheat_recover) or 0.25) then
                 s.overheated = false
             end
@@ -339,7 +280,7 @@ function M.register(def_name, spec)
     end
 
     local function tick_meters_from_clock(s, charging)
-        if not s or type(now) ~= "function" then return end
+        if not s then return end
         local t = now()
         if s.last_meter_time == nil then
             s.last_meter_time = t
@@ -361,7 +302,7 @@ function M.register(def_name, spec)
         local thresh = tonumber(spec.overheat_threshold) or 1.0
         if delta > 0 and s.heat >= thresh and not s.overheated then
             s.overheated = true
-            local t = (type(now) == "function") and now() or 0
+            local t = now()
             s.overheat_until = t + (tonumber(spec.overheat_cooldown) or 1.5)
             if type(spec.on_overheat) == "function" then
                 spec.on_overheat(ply, handle)
@@ -401,7 +342,7 @@ function M.register(def_name, spec)
         local s = state_of(ply)
         local mod = current_mod(s)
         local cd = tonumber((mod and mod.cooldown) or base_cooldown) or 0
-        if cd <= 0 or type(now) ~= "function" then return 1.0 end
+        if cd <= 0 then return 1.0 end
         return clamp01((now() - s.last_primary) / cd)
     end
 
@@ -434,8 +375,8 @@ function M.register(def_name, spec)
         if action == nil then action = "mod_swap" end
 
         local swapped_decl = false
-        if ply and new_mod.decl and new_mod.decl ~= "" and type(ply.swap_weapon_variant) == "function" then
-            local cur = type(ply.active_weapon) == "function" and ply:active_weapon() or nil
+        if ply and new_mod.decl and new_mod.decl ~= "" then
+            local cur = ply:active_weapon()
             if not matches_def(cur, new_mod.decl) then
                 local sopts = {}
                 if type(spec.swap_opts) == "table" then
@@ -458,7 +399,7 @@ function M.register(def_name, spec)
 
         if ply and not swapped_decl then
             apply_submeshes(ply, new_mod.submeshes)
-            if action and action ~= false and type(ply.hands_play_action) == "function" then
+            if action and action ~= false then
                 ply:hands_play_action(action)
             end
         end
@@ -494,7 +435,7 @@ function M.register(def_name, spec)
         if merged.gore == nil then
             merged.gore = (mod and mod.gore) or spec.gore
         end
-        if merged.dir == nil and ply and type(ply.weapon_muzzle_pos) == "function" then
+        if merged.dir == nil and ply then
             local _, fwd = ply:weapon_muzzle_pos()
             if fwd then merged.dir = fwd end
         end
@@ -503,24 +444,17 @@ function M.register(def_name, spec)
 
     function handle:hitscan(ply, opts)
         opts = opts or {}
-        if not ply or type(physics.trace) ~= "function" then return nil end
-        local origin, fwd = nil, nil
-        if type(ply.weapon_muzzle_pos) == "function" then
-            origin, fwd = ply:weapon_muzzle_pos(opts.slot)
-        end
+        if not ply then return nil end
+        local origin, fwd = ply:weapon_muzzle_pos(opts.slot)
         if not origin or not fwd then return nil end
-        local range = tonumber(opts.range) or 4096
-        local to = {
-            x = (origin.x or origin[1] or 0) + (fwd.x or fwd[1] or 1) * range,
-            y = (origin.y or origin[2] or 0) + (fwd.y or fwd[2] or 0) * range,
-            z = (origin.z or origin[3] or 0) + (fwd.z or fwd[3] or 0) * range,
-        }
+        local to = origin + fwd * (tonumber(opts.range) or 4096)
         local tr = physics.trace(origin, to, { radius = opts.radius or 0, ignore = opts.ignore or ply })
         if tr and tr.entity then
             local hit_opts = {}
             for k, v in pairs(opts) do hit_opts[k] = v end
+            hit_opts.range, hit_opts.radius, hit_opts.ignore, hit_opts.slot = nil, nil, nil, nil
             hit_opts.dir = hit_opts.dir or fwd
-            hit_opts.point = hit_opts.point or tr.position or tr.point or tr.end_pos
+            hit_opts.point = hit_opts.point or tr.point
             tr.landed = handle:damage_hit(ply, tr.entity, hit_opts)
         end
         tr = tr or {}
@@ -529,14 +463,14 @@ function M.register(def_name, spec)
         return tr
     end
 
-    local client_only = is_client_realm()
+    local client_only = net.is_client()
 
     -- Hooks: deploy & holster (server-only hooks; skipped in co-op client realm)
     local need_deploy = (not client_only) and ((spec.on_deploy ~= nil) or (mods ~= nil) or want_hide_stock)
     if need_deploy then
         on.weapon_deploy(key, function(ply, name)
             local s = state_of(ply)
-            local is_hud_ply = (ply ~= nil and ply == resolve_hud_player())
+            local is_hud_ply = (ply ~= nil and ply == player.local_player())
             if matches_weapon(name) then
                 local was_equipped = s.equipped_state
                 s.equipped_state = true
@@ -587,7 +521,7 @@ function M.register(def_name, spec)
                 if res == false then return false end
                 local s = state_of(ply)
                 s.equipped_state = false
-                if ply ~= nil and ply == resolve_hud_player() then
+                if ply ~= nil and ply == player.local_player() then
                     sync_stock_reticle(false)
                 end
             end
@@ -612,7 +546,7 @@ function M.register(def_name, spec)
             if s.overheated then return false end
             local mod = current_mod(s)
             local cd = tonumber((mod and mod.cooldown) or base_cooldown) or 0
-            local t = (type(now) == "function") and now() or 0
+            local t = now()
             if cd > 0 and (t - s.last_primary) < cd then
                 return false
             end
@@ -652,7 +586,7 @@ function M.register(def_name, spec)
             if mods and swap_button ~= nil then
                 local swap_down = cmd:held(swap_button)
                 if swap_down and not s.prev_swap_down then
-                    local t = (type(now) == "function") and now() or 0
+                    local t = now()
                     if swap_cooldown <= 0 or (t - s.last_mod_swap) >= swap_cooldown then
                         s.last_mod_swap = t
                         handle:next_mod(ply)
@@ -670,7 +604,7 @@ function M.register(def_name, spec)
                            spec.alt_fire or spec.secondary_fire
             if alt_fn and alt_down then
                 local acd = tonumber((mod and mod.alt_cooldown) or base_alt_cooldown) or 0
-                local t = (type(now) == "function") and now() or 0
+                local t = now()
                 if acd <= 0 or (t - s.last_secondary) >= acd then
                     s.last_secondary = t
                     alt_fn(ply, active, cmd, handle)
@@ -686,7 +620,7 @@ function M.register(def_name, spec)
     local need_hud = (spec.draw_hud ~= nil) or has_any_reticle or want_hide_stock
     if need_hud then
         on.hud_paint(key .. ":hud", function(hud)
-            local ply = resolve_hud_player()
+            local ply = player.local_player()
             if not ply then
                 sync_stock_reticle(false)
                 return
@@ -729,13 +663,11 @@ function M.register(def_name, spec)
             s.equipped_state = false
         end
         sync_stock_reticle(false)
-        if not client_only then
-            on.unhook("weapon_deploy", key)
-            on.unhook("before_weapon_holster", key)
-            on.unhook("weapon_fire", key)
-            on.unhook("before_player_input", key .. ":alt")
-        end
-        on.unhook("hud_paint", key .. ":hud")
+        if need_deploy then on.unhook("weapon_deploy", key) end
+        if need_holster then on.unhook("before_weapon_holster", key) end
+        if has_primary then on.unhook("weapon_fire", key) end
+        if has_secondary then on.unhook("before_player_input", key .. ":alt") end
+        if need_hud then on.unhook("hud_paint", key .. ":hud") end
     end
 
     return handle

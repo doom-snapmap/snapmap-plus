@@ -11,7 +11,21 @@ local function check(name, ok, detail)
 end
 
 -- A fake map.
-local world = {}
+package.path = here .. "/?.lua;" .. package.path
+physics = require("sdk_physics")
+local world, hooks, delayed, scans
+local class = "idPlaceableSnapAIEncounter"
+on = {}
+for _, name in ipairs({ "entity_created", "entity_removed", "signal", "wire" }) do
+  on[name] = function(key, fn, opts)
+    assert(not hooks[name])
+    hooks[name] = { key = key, fn = fn, opts = opts }
+  end
+end
+function after(dt, fn)
+  assert(dt == 0 and not delayed)
+  delayed = fn
+end
 local function ent(t)
   t.fields = t.fields or {}
   local e = {}
@@ -22,15 +36,28 @@ local function ent(t)
     return v
   end
   function e:position() return t.pos end
+  function e:snapmap_order() return false end
+  function e:team() return t.fields.team or "TEAM_NONE" end
+  function e:disposition(other)
+    if self:team() ~= "TEAM_NONE" and self:team() == other:team() then return "friendly", true end
+    return "hostile", true
+  end
   function e:is_player() return t.player == true end
   function e:monster_type() return t.demon and "heavy" or nil end
   function e:alive() return t.dead ~= true end
   function e:distance(o) local a, b = t.pos, o:position(); return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end
   e.t = t
   world[#world + 1] = e
+  if e:class() == class then hooks.entity_created.fn(e) end
   return e
 end
-entity = { all = function() return world end }
+entity = { all = function(filter)
+  scans = scans + 1
+  assert(filter == class and scans == 1)
+  local out = {}
+  for _, x in ipairs(world) do if x:class() == filter then out[#out+1] = x end end
+  return out
+end }
 player = {}
 function player.all() error("the SDK chose a target by listing players; the engine's relations decide") end
 
@@ -54,13 +81,15 @@ local function adapter()
     return out
   end
   A.move_to = function(e, pos, flags) moves[#moves + 1] = { e = e, pos = pos } end
-    A.move_to_entity = function(e, t, radius, flags, arrival) moves[#moves + 1] = { e = e, target = t, arrival = arrival } end
+  A.move_to_entity = function(e, t, radius, flags, arrival) moves[#moves + 1] = { e = e, target = t, arrival = arrival } end
   A.encounter_role = function() return "ROLE_NONE" end
   return A
 end
 
 local function fresh()
   package.loaded["enemy_placement"] = nil
+  package.loaded["enemy_snapmap"] = nil
+  hooks, delayed, scans = {}, nil, 0
   world, rel, enemy, moves = {}, {}, {}, {}
   return require("enemy_placement")
 end
@@ -105,24 +134,73 @@ do
   end
 end
 
--- The engine links the placed object after the spawn.
+-- A placeable can precede, follow or outlive a spawned demon.
 do
   local P = fresh()
-  local t = 10
-  now = function() return t end
-  local demon = ent({ class = "idAI2", demon = true, pos = { x = 0, y = 0, z = 0 }, fields = { team = "TEAM_NONE" } })
-  local s = P.of(demon)
-  check("at spawn, before the engine linked it, the demon reads as default", s.behavior == "default" and s.placeable == nil)
-  ent({ class = "idPlaceableSnapAIEncounter", pos = { x = 0, y = 0, z = 0 }, fields = {
-    entity = demon, spawnBehavior = "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH" } })
-  check("it is not looked for again within a quarter second", P.of(demon).behavior == "default")
-  t = 10.3
-  check("once linked, the next look finds its placed object", P.of(demon).behavior == "ambush" and P.of(demon) == s)
-  local lone = ent({ class = "idAI2", demon = true, pos = { x = 5, y = 5, z = 0 }, fields = { team = "TEAM_NONE" } })
-  local l = P.of(lone)
-  t = 14
-  check("a demon nothing placed is settled after three seconds", P.of(lone).settled == true and l.behavior == "default")
-  now = nil
+  check("the two kit names share one index", require("enemy_snapmap") == P)
+  check("only encounter creations and AI spawn wires are watched", hooks.entity_created.opts.class == class
+        and hooks.signal.key == "ai_spawned" and hooks.wire.opts.def == "snapmaps/listener/encounter/ai_spawned")
+  local d = ent({ demon = true })
+  local s = P.of(d)
+  local p = ent({ class = class, fields = { spawnBehavior = "SNAP_AI_SPAWN_BEHAVIOR_AMBUSH" } })
+  check("an unlinked spawn keeps defaults", not s.placeable and s.behavior == "default")
+  p.t.fields.entity = d
+  hooks.signal.fn(p, d)
+  check("ai_spawned updates the original record", P.of(d) == s and s.behavior == "ambush" and P.placeable(d) == p)
+  local other = ent({ demon = true })
+  local o = P.of(other)
+  p.t.fields.entity = other
+  p.t.fields.staggerEnabled = false
+  hooks.wire.fn({}, other)
+  check("relink drops the previous actor and preserves false settings", not s.placeable and s.behavior == "default"
+        and o.placeable == p and o.stagger == false)
+  hooks.entity_removed.fn(other)
+  check("actor removal forgets its link", P.placeable(other) == nil)
+  p.t.fields.entity = d
+  delayed()
+  check("one deferred read catches a link written after spawn", s.placeable == p)
+  hooks.entity_removed.fn(p)
+  check("placeable removal clears its modifiers", not s.placeable and s.behavior == "default" and s.health_mod == 1)
+  for i = 1, 1000 do P.of(d) end
+  check("no scans during think or relink", scans == 1)
+end
+
+-- The bound brain and status policy must see the same encounter through a late link.
+do
+  local P, bound, events = fresh(), {}, {}
+  local p = ent({ class = class, fields = { staggerEnabled = false, onlyDieFromGK = true } })
+  local d = ent({ demon = true })
+  local record, removed, death_hit
+  local def = "ai/brute"
+  function on.enemy(name) assert(name == def); return bound, true end
+  for _, hook in ipairs({ "spawn", "think", "damage", "death", "remove", "pain", "projectile" }) do
+    bound[hook] = function(name, fn) assert(name == def); events[hook] = fn end
+  end
+  function bound.frame_event(name, command, fn) assert(name == def and type(fn) == "function") end
+  local status = require("enemy_status")
+  local brain = {
+    spawn = function(e) record = P.of(e) end,
+    death = function(e, hit) assert(e == d); death_hit = hit end,
+    remove = function(e) removed = e end,
+  }
+  check("bind preserves the brain", require("enemy").bind(def, brain) == brain)
+  events.spawn(d)
+  check("one deferred link across spawn and brain setup", delayed and not record.placeable)
+  p.t.fields.entity = d
+  delayed()
+  local policy = status.policy(d)
+  check("late linked policy reaches the running brain", record.placeable == p and not policy.stagger_enabled
+        and policy.glory_kill_only and scans == 1)
+  function d:sync_partner() return self.partner end
+  d.partner = ent({})
+  check("native sync takes control", status.native_control(nil, d))
+  d.partner = nil
+  check("native sync releases control", not status.native_control(nil, d))
+  local hit = { amount = 9 }
+  events.death(d, hit)
+  check("death forwards the hit record", death_hit == hit)
+  events.remove(d)
+  check("bound removal drops the encounter link", removed == d and P.placeable(d) == nil)
 end
 
 -- A relation row as the engine keeps it: hostile rows carry an emotion of the combat band.
@@ -286,26 +364,11 @@ do
   check("default: no role", A.encounter_role(d) == "ROLE_NONE")
 end
 
--- A Snapmap+ without the general calls.
+-- An adapter can return nil when the senses table is unavailable.
 do
-  local P = fresh()
-  local A = adapter()
-  local save = entity
-  entity = nil
-  local d = ent({ demon = true, pos = { x = 0, y = 0, z = 0 } })
-  d.get = nil; d.class = nil
-  local player = ent({ player = true, pos = { x = 100, y = 0, z = 0 } })
-  player.get = nil
-  rel[d] = { row(player) }
-  local s = P.of(d)
-  P.acquire(A, d)
-  check("without e:get and entity.all() the demon is default and still takes the engine's enemy",
-        s.behavior == "default" and enemy[d] == player)
-  A.relations = nil
-  enemy[d] = nil
-  P.acquire(A, d)
-  check("without ai:relations, in the adapter or on the entity, it finds no enemy", enemy[d] == nil)
-  entity = save
+  local P, A, d = scene("DEFAULT")
+  A.relations = function() return nil end
+  check("a missing senses table supplies no enemy", P.acquire(A, d) == nil)
 end
 
 print(string.format("%d cases, %d passed, %d failed", cases, cases - failed, failed))

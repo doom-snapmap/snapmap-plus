@@ -10,7 +10,7 @@ local W = {}
 W.MODES = { "HOLDFIRE", "WEAPON_EXPLICIT_RELEASE", "WEAPON", "FIREWHENREADY", "SPRAYWHENREADY" }
 
 local function memory(e)
-  local s = e.state
+  local s = e:data()
   s.weapon = s.weapon or {}
   return s.weapon
 end
@@ -104,8 +104,8 @@ end
 -- demon's enemy changes the focus follows it (unless the script gave a fixed point). Everything else
 -- a frame brings (the pull, the burst, the release, the shots) is the engine's.
 function W.tick(e, dt)
-  local ok, enemy = pcall(e.enemy, e)
-  if not ok or not enemy then return end
+  local enemy = e:enemy()
+  if not enemy then return end
   local m = memory(e)
   if not m.fixed and m.focus ~= enemy then
     if m.aim_point ~= nil then e:focus(enemy, m.aim_point) else e:focus(enemy) end

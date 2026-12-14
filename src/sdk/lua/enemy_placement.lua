@@ -1,2 +1,2 @@
--- enemy_placement.lua: alias of enemy_snapmap.lua for brains that require it under this name.
+-- Both public entry points share the map's encounter index and lifecycle hooks.
 return require("enemy_snapmap")

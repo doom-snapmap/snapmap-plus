@@ -534,8 +534,11 @@ foreach ($test in $tests) {
         }
     }
     if ($test.src -match '\\script_api_weapon\.c(?: |$)') {
-        $path = '..\src\backend\script\api\weapon\script_weapon_hooks.c'
-        if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
+        # The weapon kit registers its gameplay handlers according to net.is_client().
+        foreach ($unit in 'weapon\script_weapon_hooks', 'net\script_api_net', 'net\script_api_net_peer') {
+            $path = "..\src\backend\script\api\$unit.c"
+            if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
+        }
     }
     if ($test.src -match '\\script_api_render_combat\.c(?: |$)') {
         $path = '..\src\backend\script\api\entity\script_api_entity_combat.c'
@@ -544,7 +547,7 @@ foreach ($test in $tests) {
     if ($test.src -match '\\script_api_entity\.c(?: |$)' -and $test.src -notmatch '\\script_api_render_environment\.c(?: |$)') { $test.src += ' ..\src\backend\script\api\render\script_api_render_environment.c' }
     if ($test.src -match '\\script_api_physics_bind\.c(?: |$)' -and $test.src -notmatch '\\script_api_render_bind\.c(?: |$)') { $test.src += ' ..\src\backend\script\api\render\script_api_render_bind.c' }
     if ($test.src -match '\\script_api_physics_world\.c(?: |$)') {
-        foreach ($unit in 'api\game\script_api_game_rules', 'api\game\script_api_game_time', 'api\game\script_game_hooks', 'script_api_game') {
+        foreach ($unit in 'api\physics\script_api_physics_math', 'api\game\script_api_game_rules', 'api\game\script_api_game_time', 'api\game\script_game_hooks', 'script_api_game') {
             $source = "..\src\backend\script\$unit.c"
             if ($source -notin ($test.src -split ' ')) { $test.src += " $source" }
         }
