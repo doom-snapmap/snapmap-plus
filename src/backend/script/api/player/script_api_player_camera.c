@@ -171,10 +171,18 @@ static int l_set_fp_hands(lua_State *L)
     return 1;
 }
 
+/* Both camera families supply GetCameraView at slot 13, but the SnapMap
+ * class derives directly from idEntity in the engine. */
+static int is_camera(void *cam)
+{
+    int kind = sh_script_api_handle_kind(cam);
+    return kind == SH_API_KIND_CAMERA || kind == SH_API_KIND_SNAPMAP_CAMERA;
+}
+
 static void *control_camera(void *ply)
 {
     void *cam = local_viewer(ply) && g_ce_cam->camera ? g_ce_cam->camera(ply) : NULL;
-    return cam && sh_script_api_handle_kind(cam) == SH_API_KIND_CAMERA ? cam : NULL;
+    return cam && is_camera(cam) ? cam : NULL;
 }
 
 static int l_camera(lua_State *L)
@@ -192,7 +200,7 @@ static int change_camera(void *ply, void *cam, int release)
         if (ok) g_view.camera = 0;
         return ok;
     }
-    if (sh_script_api_handle_kind(cam) != SH_API_KIND_CAMERA) return 0;
+    if (!is_camera(cam)) return 0;
     if (release) {
         ok = g_ce_cam->release_camera && g_ce_cam->release_camera(ply, cam);
         if (ok && g_view.camera == sh_script_api_handle_of(cam)) g_view.camera = 0;
@@ -232,7 +240,9 @@ static int camera_control(lua_State *L, int release)
 }
 
 static int l_camera_activate(lua_State *L) { return camera_control(L, 0); }
+static int l_snapmap_camera_activate(lua_State *L) { return camera_control(L, 0); }
 static int l_camera_deactivate(lua_State *L) { return camera_control(L, 1); }
+static int l_snapmap_camera_deactivate(lua_State *L) { return camera_control(L, 1); }
 
 /* GetCameraView can advance a camera. Read the finished local frame instead
  * of asking slot 13 to evaluate the camera a second time. */
@@ -265,7 +275,9 @@ static int camera_frame(lua_State *L, int fov_only)
 }
 
 static int l_camera_view(lua_State *L) { return camera_frame(L, 0); }
+static int l_snapmap_camera_view(lua_State *L) { return camera_frame(L, 0); }
 static int l_camera_fov(lua_State *L) { return camera_frame(L, 1); }
+static int l_snapmap_camera_fov(lua_State *L) { return camera_frame(L, 1); }
 
 static void fade_color(lua_State *L, const char *key, float out[4])
 {

@@ -21,6 +21,7 @@ enum sh_api_kind {
     SH_API_KIND_CAMERA,
     SH_API_KIND_EFFECT,
     SH_API_KIND_LIGHT,
+    SH_API_KIND_SNAPMAP_CAMERA,
     SH_API_KIND_SPEAKER,
     SH_API_KIND_TIMELINE,
     SH_API_KIND_TRIGGER,
@@ -597,8 +598,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   758
-#define SH_API_PLACE_COUNT 54
+#define SH_API_ROW_COUNT   762
+#define SH_API_PLACE_COUNT 55
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

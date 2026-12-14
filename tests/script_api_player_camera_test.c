@@ -33,6 +33,12 @@ static int letterbox(void *p, float dur, float from, float to)
     return dur == .5f && from == 1 && to == 2;
 }
 
+static int placed_class(void *ent, const char *cls)
+{
+    if (ent != objects + 2) return is_class(ent, cls);
+    return !strcmp(cls, "idEntity") || !strcmp(cls, "idSnapMapGameEntity_Camera");
+}
+
 int main(void)
 {
     sh_script_engine e = { 0 };
@@ -82,6 +88,20 @@ int main(void)
     running();
     sh_script_map_end();
     CHECK(resets == 1 && !active);
+    camera_present = 1;
+    start("api=1\nlocal p=player.local_player()\n"
+          "after(.5,function() local cam=assert(entity.all('camera')[1])\n"
+          " assert(#entity.all('idCamera')==0 and cam==entity.all('idSnapMapGameEntity_Camera')[1])\n"
+          " assert(cam==entity.all('snapmap_camera')[1] and cam:activate(p) and p:camera()==cam)\n"
+          " local v=assert(cam:view()); local x,y=cam:fov()\n"
+          " assert(v.fov==90 and x==90 and y==75 and cam:deactivate(p)) end)\n", &e);
+    e.is_class = placed_class;
+    sh_script_api_set_engine(&e);
+    sh_script_camera_publish(&snap);
+    sh_script_tick(2.6, 0.016);
+    running();
+    CHECK(pushes == 4 && !active);
+    sh_script_map_end();
     CHECK(!sh_script_bytes_in_use());
     return failures != 0;
 }

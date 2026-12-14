@@ -293,7 +293,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:apply_impulse(u*45000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); assert(e:wake_physics()) end; ok=e:apply_impulse({0,0,45000},p); local function sample() speed=e:velocity().z; height=e:position().z; if (speed<=0 or height<=p.z) and tries<10 then tries=tries+1; after(0,sample) end end; tries=0; sample()", "expect": "ok and speed and speed>0 and height and height>p.z", "frames": 2, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "gt", "value": -1 } },
       "doc": "Applies an instantaneous impulse at a world point."
     },
     {
@@ -307,7 +307,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["physics.idPhysics.ApplyImpulse", "physics.idPhysicsCallbacks.ApplyImpulse"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:apply_impulse(u*45000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); assert(e:wake_physics()) end; b=assert(e:physics_body(0)); ok=b:apply_impulse({0,0,45000},p); local function sample() speed=b:velocity().z; height=e:position().z; if (speed<=0 or height<=p.z) and tries<10 then tries=tries+1; after(0,sample) end end; tries=0; sample()", "expect": "ok and speed and speed>0 and height and height>p.z", "frames": 2, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "gt", "value": -1 } },
       "doc": "Applies an instantaneous impulse at a world point."
     },
     {
@@ -321,7 +321,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; b=assert(e:physics_body(0)); r=b:add_force(u*3000000,p)", "expect": "r", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.at_rest", "op": "lt", "value": 0 } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); assert(e:wake_physics()) end; b=assert(e:physics_body(0)); ok=b:add_force({0,0,3000000},p); local function sample() speed=b:velocity().z; height=e:position().z; if (speed<=0 or height<=p.z) and tries<10 then tries=tries+1; after(0,sample) end end; tries=0; sample()", "expect": "ok and speed and speed>0 and height and height>p.z", "frames": 2, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "gt", "value": -1 } },
       "doc": "Applies a force for one simulation step at a world point."
     },
     {
@@ -371,7 +371,7 @@
       "realm": "server", "client_callable": true, "teardown": "none",
       "needs": ["ClipTranslationModel"],
       "covers": ["physics.idPhysics.ClipTranslation", "physics.idClip.TranslationModel"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sweep(-u*120)", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})) end; v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=e:sweep(-u*math.max(160,e:position().z+128))", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
       "doc": "Tests a displacement against the world or just one other clip model."
     },
     {
@@ -701,7 +701,7 @@
       "site": "physics:collide",
       "realm": "server", "teardown": "hooks",
       "covers": ["physics.idPhysicsCallbacks.Collide"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); hits=0; on.collide('physics_probe',function(x,id,h,v) if x==e then hits=hits+1 end end); e:wake_physics(); e:apply_impulse(physics.vec3(0,0,-5000))", "expect": "hits>0", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.contacts", "op": "exists" } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); hits=0; on.collide('physics_probe',function(x,id,h,v) if x==e then hits=hits+1 end end); assert(e:wake_physics()); assert(e:set_velocity({0,0,-540}))", "expect": "(function() on.collide('physics_probe',nil); return hits>0 end)()", "frames": 40, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.contacts", "op": "exists" } },
       "doc": "Reports an entity collision, its physics id, hit and incoming velocity before the engine responds."
     },
     {

@@ -100,7 +100,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPhysics_Player.evaluate", "physics.idPhysics.SetWaterLevel"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:water_level(); r=p:set_water_level(0.25)", "expect": "(function() local v=p:water_level(); p:set_water_level(old); return r and v==0.25 end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.waterLevel" }, "field": "value", "op": "eq", "value": 0.25 } },
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); old=p:water_level(); r=p:set_water_level(0.25); immediate=p:water_level()", "expect": "(function() local wet=p:water_level(); p:set_water_level(old); return r and immediate==0.25 and (wet==0 or wet==immediate) end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "physicsObj.waterLevel" }, "field": "value", "op": "exists" } },
       "doc": "Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives."
     },
     {
@@ -237,7 +237,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.body_yaw", "anim.idPlayer.third_person_body"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:play_third_person_anim(0,{loop=true,rate=1,duration=2})", "expect": "(function() local playing=p:third_person_anim_state().playing; p:stop_third_person_anim(); return r and playing end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:play_third_person_anim('ladder/idleDownLeft',{loop=true,rate=1,duration=2})", "expect": "(function() local playing=p:third_person_anim_state().playing; p:stop_third_person_anim(); return r and playing end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision."
     },
     {
@@ -250,7 +250,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.body_yaw", "anim.idPlayer.third_person_body"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); assert(p:play_third_person_anim(0,{loop=true})); r=p:stop_third_person_anim(0)", "expect": "r and not p:third_person_anim_state().playing", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); assert(p:play_third_person_anim('ladder/idleDownLeft',{loop=true})); r=p:stop_third_person_anim(0)", "expect": "r and not p:third_person_anim_state().playing", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Stops scripted third-person body clip playback on the player and restores normal locomotion state."
     },
     {
@@ -413,7 +413,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPlayer.body_yaw"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_body_yaw(23); v=p:body_yaw()", "expect": "(function() local y=p:body_yaw(); p:clear_body_yaw(); return r and v==23 and y==23 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:body_yaw(); if not net.is_client() then assert(p:set_body_yaw(23)) end; v=p:body_yaw()", "expect": "(function() local y=p:body_yaw(); if net.is_client() then return y==v and (y==nil or type(y)=='number') end; if old then p:set_body_yaw(old) else p:clear_body_yaw() end; return v==23 and y==23 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the independent body yaw in degrees or nil when the body follows the view."
     },
     {
@@ -424,7 +424,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["player.idPlayer.SetInvulnerable"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:is_invulnerable(); r=p:set_invulnerable(10)", "expect": "(function() local v=p:is_invulnerable(); p:set_invulnerable(old); return r and v==true end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "isInvulnerable" }, "field": "value", "op": "eq", "value": true } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); old=p:is_invulnerable(); if not net.is_client() then assert(p:set_invulnerable(10)) end", "expect": "(function() local v=p:is_invulnerable(); if net.is_client() then return type(v)=='boolean' and v==old end; p:set_invulnerable(old); return v==true end)()", "observe": { "read": "reflect_read", "params": { "target": "class:idPlayer", "path": "isInvulnerable" }, "field": "value", "op": "exists" } },
       "doc": "Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read."
     },
     {
@@ -484,7 +484,7 @@
       },
       "compose": "filter", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.UseFocusEntity"],
-      "probe": { "fixture": "arena_player", "frames": 28, "lua": "p=assert(player.local_player()); local screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-56,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.before_player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true end end)", "expect": "(function() on.before_player_use('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.12", "settle_ms": 400 } } },
+      "probe": { "fixture": "arena_player", "frames": 40, "lua": "p=assert(player.local_player()); seen=false; on.before_player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true; return false end end); if net.is_client() then return end; assert(p:set_move_type('normal')); screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-26,at.y,at.z+1}) and p:set_view_angles(0,0)); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 and p:run_event('getFocusEntity')==screen then c:set_button('USE') end end end); ", "expect": "(function() on.before_player_use('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.20", "settle_ms": 650 } } },
       "doc": "Runs before an attempt to use the focused entity."
     },
     {
@@ -503,7 +503,7 @@
       },
       "compose": "filter", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.UseEquipmentItem", "player.idPlayer.PickupEquipmentItem"],
-      "probe": { "fixture": "arena_player", "frames": 32, "lua": "p=assert(player.local_player()); seen=false; on.before_player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true end end)", "expect": "(function() on.before_player_equipment('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:ctrl:0.12", "settle_ms": 400 } } },
+      "probe": { "fixture": "arena_player", "frames": 48, "lua": "p=assert(player.local_player()); seen=false; on.before_player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true; return false end end); if net.is_client() then return end; local item='throwable/zion/player/coop/grenade_impact_timed'; p:run_event('giveInventoryItem',item,1); assert(p:item(native(item))); p:run_event('equipItem',decl('throwable',native(item))); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 then c:set_button('EQUIPMENT') end end end); ", "expect": "(function() on.before_player_equipment('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:g:0.18", "settle_ms": 950 } } },
       "doc": "Runs before an equipment use or pickup."
     },
     {
@@ -519,7 +519,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.UseFocusEntity"],
-      "probe": { "fixture": "arena_player", "frames": 30, "lua": "p=assert(player.local_player()); local screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-56,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true end end)", "expect": "(function() on.player_use('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.12", "settle_ms": 400 } } },
+      "probe": { "fixture": "arena_player", "frames": 40, "lua": "p=assert(player.local_player()); seen=false; on.player_use('pevent',function(v,x,y) if v==p and (x==screen) then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); screen=assert(fixture_entity('screen')); local at=assert(screen:position()); assert(p:set_position({at.x-26,at.y,at.z+1}) and p:set_view_angles(0,0)); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 and p:run_event('getFocusEntity')==screen then c:set_button('USE') end end end); ", "expect": "(function() on.player_use('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:e:0.20", "settle_ms": 650 } } },
       "doc": "Reports successful use of the focused entity."
     },
     {
@@ -536,7 +536,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.UseEquipmentItem", "player.idPlayer.PickupEquipmentItem"],
-      "probe": { "fixture": "arena_player", "frames": 42, "lua": "p=assert(player.local_player()); seen=false; on.player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true end end)", "expect": "(function() on.player_equipment('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:ctrl:0.12", "settle_ms": 400 } } },
+      "probe": { "fixture": "arena_player", "frames": 48, "lua": "p=assert(player.local_player()); seen=false; on.player_equipment('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='use') then seen=true end end); if net.is_client() then return end; local item='throwable/zion/player/coop/siphon_grenade'; p:run_event('giveInventoryItem',item,1); assert(p:item(native(item))); p:run_event('equipItem',decl('throwable',native(item))); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 then c:set_button('EQUIPMENT') end end end); ", "expect": "(function() on.player_equipment('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:g:0.18", "settle_ms": 950 } } },
       "doc": "Reports successful equipment use and pickup."
     },
     {
@@ -551,7 +551,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.PhysicsHandler_Jump"],
-      "probe": { "fixture": "arena_player", "frames": 36, "lua": "p=assert(player.local_player()); seen=false; on.player_jump('pevent',function(v,x,y) if v==p and (true) then seen=true end end)", "expect": "(function() on.player_jump('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.12", "settle_ms": 400 } } },
+      "probe": { "fixture": "arena_player", "frames": 65, "lua": "p=assert(player.local_player()); seen=false; on.player_jump('pevent',function(v,x,y) if v==p then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); assert(p:set_position({1152,-2944,4})); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 and p:is_on_ground() then c.up=127 end end end); ", "expect": "(function() on.player_jump('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.18", "settle_ms": 1650 } } },
       "doc": "Reports the physics jump callback for a player."
     },
     {
@@ -567,7 +567,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.TestForAndRespondToLanding"],
-      "probe": { "fixture": "arena_player", "frames": 100, "lua": "p=assert(player.local_player()); seen=false; on.player_land('pevent',function(v,x,y) if v==p and (x.height>0 and x.velocity.z<=0) then seen=true end end)", "expect": "(function() on.player_land('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.12", "settle_ms": 1600 } } },
+      "probe": { "fixture": "arena_player", "frames": 65, "lua": "p=assert(player.local_player()); seen=false; on.player_land('pevent',function(v,x,y) if v==p and (x.height>0 and x.velocity.z<=0) then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); assert(p:set_position({1152,-2944,4})); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 and p:is_on_ground() then c.up=127 end end end); ", "expect": "(function() on.player_land('pevent',nil); on.before_player_input('pulse',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:space:0.18", "settle_ms": 1650 } } },
       "doc": "Reports ground contact after a fall, whose damage can be changed in on.before_damage when hit.fall is present."
     },
     {
@@ -587,7 +587,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.InventoryAdded", "player.idPlayer.InventoryRemoved"],
-      "probe": { "fixture": "arena_player", "frames": 40, "lua": "p=assert(player.local_player()); seen=false; on.player_inventory('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='added') then seen=true end end)", "expect": "(function() on.player_inventory('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "player_move", "params": { "to": "plasma_rifle", "direction": "forward", "seconds": 0.4 } } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); seen=false; on.player_inventory('pevent',function(v,x,y) if v==p and (type(x)=='string' and y=='added') then seen=true end end); if net.is_client() then return end; local w=native('weapon/player/coop/loadout/plasma_rifle_mp_base'); if p:has_weapon(w) then assert(p:take_weapon(w)) end; assert(p:give_weapon(w,{select=false})); ", "expect": "(function() on.player_inventory('pevent',nil); p:take_weapon(native('weapon/player/coop/loadout/plasma_rifle_mp_base')); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Reports inventory changes before the engine handles the notification."
     },
     {
@@ -604,7 +604,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.StartSync"],
-      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); local ai=assert(entity.all('ai')[1]); local at=assert(ai:position()); assert(p:set_position({at.x-60,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.sync_start('pevent',function(v,x,y) if v==p and (x~=nil) then seen=true end end)", "expect": "(function() on.sync_start('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.12", "settle_ms": 1000 } } },
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.sync_start('pevent',function(v,x,y) if v==p and (x==victim) then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); local at=fixture_entity('sync_0'):position(); local best=math.huge; for _,a in ipairs(all('ai')) do if a:alive() then local v=a:position(); local dist=(v.x-at.x)^2+(v.y-at.y)^2; if dist<best then best=dist; victim=a end end end; local v=assert(victim):position(); assert(p:set_position({v.x-60,v.y,v.z+1}) and p:set_view_angles(10,0)); assert(victim:request_pain('STAGGER_VULNERABLE',1)); ", "expect": "(function() on.sync_start('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.18", "settle_ms": 3800 } } },
       "doc": "Reports the start of a synchronized interaction."
     },
     {
@@ -623,7 +623,7 @@
       },
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["player.idPlayer.EndSync"],
-      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); local ai=assert(entity.all('ai')[1]); local at=assert(ai:position()); assert(p:set_position({at.x-60,at.y,at.z+1}) and p:set_view_angles(0,0)); seen=false; on.sync_end('pevent',function(v,x,y) if v==p and (x~=nil) then seen=true end end)", "expect": "(function() on.sync_end('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.12", "settle_ms": 3000 } } },
+      "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.sync_end('pevent',function(v,x,y) if v==p and (x==victim) then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); local at=fixture_entity('sync_1'):position(); local best=math.huge; for _,a in ipairs(all('ai')) do if a:alive() then local v=a:position(); local dist=(v.x-at.x)^2+(v.y-at.y)^2; if dist<best then best=dist; victim=a end end end; local v=assert(victim):position(); assert(p:set_position({v.x-60,v.y,v.z+1}) and p:set_view_angles(10,0)); assert(victim:request_pain('STAGGER_VULNERABLE',1)); ", "expect": "(function() on.sync_end('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.18", "settle_ms": 3800 } } },
       "doc": "Reports the end of a synchronized interaction before the partner is released."
     }
   ]

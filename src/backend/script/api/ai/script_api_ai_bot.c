@@ -34,19 +34,27 @@ static int snapshot(roster *r)
     void *session = host.session ? *host.session : NULL;
     status_fn status = session ? (status_fn)sh_ai_vfn(session, 0x58) : NULL;
     lobby_fn current = session ? (lobby_fn)sh_ai_vfn(session, 0x340) : NULL;
-    uint8_t *lobby, **users;
+    typedef int (*count_fn)(void *);
+    typedef uint64_t *(*id_fn)(void *, uint64_t *, int);
+    count_fn count;
+    id_fn read_id;
+    uint8_t *lobby;
     int n;
     if (!status || !current || status(session) != 6 || !(lobby = current(session))) return 0;
-    users = *(uint8_t ***)(lobby + 0x4e20);
-    n = *(int *)(lobby + 0x4e28);
-    if (n < 0 || n > CLIENTS || (n && !users)) return 0;
+    /* BotAdd uses the lobby's user-ID accessor. A valid entry can have
+     * its first byte clear, including a locally admitted session user. */
+    count = (count_fn)sh_ai_vfn(lobby, 0x30);
+    read_id = (id_fn)sh_ai_vfn(lobby, 0x40);
+    if (!count || !read_id) return 0;
+    n = count(lobby);
+    if (n < 0 || n > CLIENTS) return 0;
     r->lobby = lobby;
     r->count = 0;
     for (int i = 0; i < n; i++) {
-        if (users[i] && users[i][0]) {
-            uint64_t id = user_id(users[i] + 0x14);
-            if (id) r->ids[r->count++] = id;
-        }
+        uint64_t raw = 0, id;
+        read_id(lobby, &raw, i);
+        id = user_id((const uint8_t *)&raw);
+        if (id) r->ids[r->count++] = id;
     }
     return 1;
 }

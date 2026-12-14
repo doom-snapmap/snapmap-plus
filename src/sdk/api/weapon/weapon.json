@@ -525,8 +525,8 @@
       "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); r=p:weapon_set_submesh('body',true,'right')",
-        "expect": "r and p:weapon():exists()",
+        "lua": "p=assert(first('player')); r=p:weapon_set_submesh('barrel_base',true,'right')",
+        "expect": "r and p:weapon():exists() and p:weapon_set_submesh('barrel_base',false,'right')",
         "frames": 3,
         "observe": {
           "read": "player_state",
@@ -619,8 +619,8 @@
       "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); a,b,c=p:weapon_magazine()",
-        "expect": "a and b and a<=b and c>=0",
+        "lua": "p=assert(player.local_player()); if not net.is_client() then if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); end; w=assert(p:weapon()); a,b,c=p:weapon_magazine()",
+        "expect": "w==p:weapon() and p:weapon_ammo()~=nil and ((a==nil and b==nil and c==nil and p:weapon_magazine()==nil) or (a and a>=0 and a<=b and c>=0 and a==p:weapon_ammo('clip')))",
         "frames": 3
       }
     },
@@ -733,8 +733,8 @@
       ],
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); r=p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{instant=true,give=true})",
-        "expect": "r and p:weapon()==p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base'))",
+        "lua": "p=assert(player.local_player()); if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/plasma_rifle_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); ",
+        "expect": "(function() local ok=p:weapon()~=nil and p:weapon()==p:weapon(native('weapon/player/coop/loadout/plasma_rifle_mp_base')); assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); return ok end)()",
         "frames": 25,
         "observe": {
           "read": "player_state",
@@ -775,13 +775,20 @@
       "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); r=p:retime_weapon_zoom(125,150)",
-        "expect": "r and p:weapon_state()~=nil",
-        "frames": 3,
+        "lua": "p=assert(player.local_player()); retimed=false; on.camera('retime',function(v) if v==p then local s=p:weapon_state(); if s and s.zoom_fraction>0 and s.zoom_fraction<1 then retimed=p:retime_weapon_zoom(125,150) or retimed end end end)",
+        "expect": "(function() on.camera('retime',nil); return retimed and p:weapon_state()~=nil end)()",
+        "frames": 20,
         "observe": {
           "read": "player_state",
           "field": "weapon",
           "op": "exists"
+        },
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "seq": "right_down, wait:0.65, right_up",
+            "settle_ms": 500
+          }
         }
       }
     },
@@ -1010,7 +1017,7 @@
       ],
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); r=p:weapon_set_render_parm(native('color'),{1,1,1,1},{slot='right'})",
+        "lua": "p=assert(first('player')); r=p:weapon_set_render_parm('color',{1,1,1,1},{slot='right'})",
         "expect": "r and p:weapon():exists()",
         "frames": 3,
         "observe": {
@@ -1142,14 +1149,14 @@
       "doc": "Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.weapon_fire('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.weapon_fire('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); ",
+        "expect": "(function() on.weapon_fire('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "left"
+            "seq": "wait:0.4, left_hold:0.35",
+            "settle_ms": 900
           }
         }
       }
@@ -1360,9 +1367,19 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); f=p:add_status_effect(native('statuseffect/haste'),{refresh=true})",
-        "expect": "f and #p:status_effects()>0",
-        "frames": 3
+        "lua": "p=assert(player.local_player()); if net.is_client() then key=1352 else key=1152; f=assert(p:add_status_effect(native('haste/coop_haste'),{refresh=true})) end",
+        "expect": "(function() for _,h in ipairs(p:status_effects()) do if h:exists() and h:owner()==p and (not f or h==f) then return true end end; return false end)()",
+        "frames": 5,
+        "provoke": {
+          "step": "player_teleport",
+          "params": {
+            "x": "$key",
+            "y": -1744,
+            "z": 2,
+            "floor": true
+          }
+        },
+        "key": "pickup_x"
       }
     },
     {
@@ -1464,9 +1481,19 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
-        "expect": "h:owner()==p",
-        "frames": 3
+        "lua": "p=assert(player.local_player()); if net.is_client() then key=1352 else key=1152; f=assert(p:add_status_effect(native('haste/coop_haste'),{refresh=true})) end",
+        "expect": "(function() for _,h in ipairs(p:status_effects()) do if h:owner()==p then return true end end; return false end)()",
+        "frames": 5,
+        "provoke": {
+          "step": "player_teleport",
+          "params": {
+            "x": "$key",
+            "y": -1744,
+            "z": 2,
+            "floor": true
+          }
+        },
+        "key": "pickup_x"
       }
     },
     {
@@ -1489,9 +1516,19 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
-        "expect": "type(h:decl())=='string'",
-        "frames": 3
+        "lua": "p=assert(player.local_player()); if net.is_client() then key=1352 else key=1152; f=assert(p:add_status_effect(native('haste/coop_haste'),{refresh=true})) end",
+        "expect": "(function() for _,h in ipairs(p:status_effects()) do if h:decl()=='haste/coop_haste' then return true end end; return false end)()",
+        "frames": 5,
+        "provoke": {
+          "step": "player_teleport",
+          "params": {
+            "x": "$key",
+            "y": -1744,
+            "z": 2,
+            "floor": true
+          }
+        },
+        "key": "pickup_x"
       }
     },
     {
@@ -1514,8 +1551,8 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); e:set_burn(true,{intensity=0.75,rate=0})",
-        "expect": "e:burn() and e:burn().intensity>0",
+        "lua": "e=assert(first('ai')); if not net.is_client() then assert(e:set_burn(true,{intensity=0.75,rate=0})) end; tracked=e:is_burning(); b=e:burn()",
+        "expect": "type(tracked)=='boolean' and tracked==e:is_burning() and ((not tracked and net.is_client() and b==nil) or (tracked and b and b.intensity>0 and b.rate~=nil))",
         "frames": 3
       }
     },
@@ -1539,8 +1576,8 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); e:set_burn(true)",
-        "expect": "e:is_burning()",
+        "lua": "e=assert(first('ai')); if not net.is_client() then assert(e:set_burn(true,{intensity=0.75,rate=0})) end; tracked=e:is_burning(); b=e:burn()",
+        "expect": "type(tracked)=='boolean' and tracked==e:is_burning() and ((not tracked and net.is_client() and b==nil) or (tracked and b and b.intensity>0 and b.rate~=nil))",
         "frames": 3
       }
     },
@@ -1595,8 +1632,8 @@
       ],
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); f=p:add_status_effect(native('statuseffect/haste'))",
-        "expect": "f and f:exists() and f:owner()==p",
+        "lua": "p=assert(player.local_player()); f=assert(p:add_status_effect(native('haste/coop_haste'),{refresh=true}))",
+        "expect": "f:exists() and f:owner()==p and f:decl()=='haste/coop_haste'",
         "frames": 3,
         "observe": {
           "read": "player_state",
@@ -1624,8 +1661,8 @@
       "doc": "Removes this effect through its native override.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); h=assert(p:add_status_effect(native('statuseffect/haste'))); ",
-        "expect": "type(h:decl())=='string'",
+        "lua": "p=assert(player.local_player()); h=assert(p:add_status_effect(native('haste/coop_haste'),{refresh=true})); removed=h:remove()",
+        "expect": "removed and not h:exists()",
         "frames": 3,
         "observe": {
           "read": "player_state",
@@ -1764,9 +1801,9 @@
       ],
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); h=p; r=h:set_weapon_charge(0.5)",
-        "expect": "r and math.abs(h:weapon_charge()-0.5)<0.05",
-        "frames": 3,
+        "lua": "p=assert(player.local_player()); if not net.is_client() then if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)) end; h=p; r=h:set_weapon_charge(0.5); initial=h:weapon_charge()",
+        "expect": "r and math.abs(initial-0.5)<0.05 and h:weapon_charge()==0",
+        "frames": 8,
         "observe": {
           "read": "player_state",
           "field": "weapon",
@@ -2044,9 +2081,9 @@
       ],
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); h=assert(p:weapon()); r=h:set_weapon_charge(0.5)",
-        "expect": "r and math.abs(h:weapon_charge()-0.5)<0.05",
-        "frames": 3,
+        "lua": "p=assert(player.local_player()); if not net.is_client() then if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)) end; h=assert(p:weapon()); r=h:set_weapon_charge(0.5); initial=h:weapon_charge()",
+        "expect": "r and math.abs(initial-0.5)<0.05 and h:weapon_charge()==0",
+        "frames": 8,
         "observe": {
           "read": "player_state",
           "field": "weapon",
@@ -2268,14 +2305,14 @@
       "doc": "Filters an alternate trigger action with its fire mode and force flag.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_weapon_alt_fire('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_weapon_alt_fire('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_pop_rockets')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_pop_rockets'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); assert(p:set_weapon_fire_mode(1,{force=true})); ",
+        "expect": "(function() on.before_weapon_alt_fire('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "right"
+            "seq": "wait:0.4, right_down, wait:0.45, left_hold:0.25, right_up",
+            "settle_ms": 900
           }
         }
       }
@@ -2313,13 +2350,16 @@
       "doc": "Filters pickup use before the native checks.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_pickup('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_pickup('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; p:set_invulnerable(false); p:damage_hit({amount=20,archetype='shotgun'}); ",
+        "expect": "(function() on.before_pickup('probe',nil); return seen>0 end)()",
+        "frames": 12,
         "provoke": {
           "step": "player_teleport",
           "params": {
-            "entity": "health_50"
+            "x": 1032,
+            "y": -1744,
+            "z": 2,
+            "floor": true
           }
         }
       }
@@ -2365,14 +2405,14 @@
       "doc": "Filters a shot before tracing its pellets, accepting a table with start, direction, range, scale and spread or false to cancel.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_hitscan('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_hitscan('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); ",
+        "expect": "(function() on.before_hitscan('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "left"
+            "seq": "wait:0.4, left_hold:0.35",
+            "settle_ms": 900
           }
         }
       }
@@ -2413,14 +2453,14 @@
       "doc": "Reports an alternate trigger action with its fire mode and force flag.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.weapon_alt_fire('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.weapon_alt_fire('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_pop_rockets')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_pop_rockets'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); assert(p:set_weapon_fire_mode(1,{force=true})); ",
+        "expect": "(function() on.weapon_alt_fire('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "right"
+            "seq": "wait:0.4, right_down, wait:0.45, left_hold:0.25, right_up",
+            "settle_ms": 900
           }
         }
       }
@@ -2453,13 +2493,16 @@
       "doc": "Reports a successful pickup.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.pickup('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.pickup('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; p:set_invulnerable(false); p:damage_hit({amount=20,archetype='shotgun'}); ",
+        "expect": "(function() on.pickup('probe',nil); return seen>0 end)()",
+        "frames": 12,
         "provoke": {
           "step": "player_teleport",
           "params": {
-            "entity": "health_50"
+            "x": 712,
+            "y": -1744,
+            "z": 2,
+            "floor": true
           }
         }
       }
@@ -2500,14 +2543,14 @@
       "doc": "Reports a traced shot with its origin, direction, range, scale, spread and pellet count.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.hitscan_shot('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.hitscan_shot('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); ",
+        "expect": "(function() on.hitscan_shot('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "left"
+            "seq": "wait:0.4, left_hold:0.35",
+            "settle_ms": 900
           }
         }
       }
@@ -2548,13 +2591,14 @@
       "doc": "Reports the start and finish of a native reload as phases start and finish.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); started=false; finished=false; on.weapon_reload('probe',function(_,_,_,phase) if phase=='start' then started=true elseif phase=='finish' and started then finished=true end end); p:set_weapon_ammo(1)",
-        "expect": "started and finished",
-        "frames": 180,
+        "lua": "p=assert(player.local_player()); started=false; finished=false; on.weapon_reload('probe',function(v,w,_,phase) if v~=p or w~=p:weapon('probe_reload') then return end; if phase=='start' then started=true elseif phase=='finish' and started then finished=true end end); if net.is_client() then return end; created_decl('weapon','probe_reload'); local w=create_decl('weapon','probe_reload','{ inherit = \"weapon/player/coop/loadout/combat_shotgun_mp_base\"; edit = { noAmmoCache = false; validAmmoClips = { num = 1; item[0] = { validAmmoDecl = \"ammo/player/coop/loadout/combat_shotgun_mp_base\"; clipSize = 6; ammoPerReload = 6; } } } }'); assert(w:exists()); assert(p:swap_weapon_variant('probe_reload',{give=true,instant=true,preserve_ammo=false,take_old=true})); assert(p:set_weapon_ammo(18,'reserve') and p:set_weapon_ammo(1,'clip')); loaded,cap,stock=p:weapon_magazine(); assert(loaded==1 and cap>1 and stock>0); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 then c:set_button('RELOAD') end end end); ",
+        "expect": "(function() on.weapon_reload('probe',nil); on.before_player_input('pulse',nil); local n,m,s=p:weapon_magazine(); assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_pop_rockets'),{give=true,instant=true,preserve_ammo=false,take_old=true})); assert(p:set_weapon_ammo(24)); return started and finished and n>loaded and n<=m and s<stock end)()",
+        "frames": 60,
         "provoke": {
           "step": "keys",
           "params": {
-            "keys": "r"
+            "seq": "hold:r:0.20",
+            "settle_ms": 2600
           }
         }
       }
@@ -2591,9 +2635,9 @@
       "doc": "Reports apply and remove transitions while the status slot is available.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.status_effect('probe',function() seen=seen+1 end); p:add_status_effect(native('statuseffect/haste'))",
-        "expect": "seen>0",
-        "frames": 30
+        "lua": "p=assert(player.local_player()); seen=0; on.status_effect('probe',function(v,h,phase) if v==p and phase=='apply' and h and h:decl()=='haste/coop_haste' then seen=seen+1 end end); if net.is_client() then return end; for _,h in ipairs(p:status_effects()) do if h:decl()=='haste/coop_haste' then h:remove() end end; f=assert(p:add_status_effect(native('haste/coop_haste')))",
+        "expect": "(function() on.status_effect('probe',nil); return seen>0 and f:exists() end)()",
+        "frames": 5
       }
     },
     {
@@ -2633,8 +2677,8 @@
       "doc": "Filters a loot drop before the engine selects items.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "p=assert(first('player')); seen=0; on.before_loot_drop('probe',function() seen=seen+1 end); first('ai'):damage_hit({amount=100000,archetype='shotgun'})",
-        "expect": "seen>0",
+        "lua": "p=assert(player.local_player()); seen=0; on.before_loot_drop('probe',function(v) if v==e then seen=seen+1 end end); if net.is_client() then return end; local base=assert(first('ai')); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); e:damage_hit({amount=100000,archetype='shotgun'})",
+        "expect": "(function() on.before_loot_drop('probe',nil); if e:exists() then e:remove() end; return seen>0 end)()",
         "frames": 30
       }
     },
@@ -2666,9 +2710,9 @@
       "doc": "Reports a projectile explosion and the entity struck, if any.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "p=assert(first('player')); seen=0; on.projectile_explode('probe',function() seen=seen+1 end); e=first('ai'); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:explode()",
-        "expect": "seen>0",
-        "frames": 30
+        "lua": "p=assert(player.local_player()); seen=0; on.projectile_explode('probe',function(v) if v==q then seen=seen+1 end end); if net.is_client() then return end; e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); assert(q:explode())",
+        "expect": "(function() on.projectile_explode('probe',nil); return seen>0 end)()",
+        "frames": 8
       }
     },
     {
@@ -2704,13 +2748,14 @@
       "doc": "Filters a first-person melee action.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_melee('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_melee('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 then c:set_button('MELEE') end end end); ",
+        "expect": "(function() on.before_melee('probe',nil); on.before_player_input('pulse',nil); return seen>0 end)()",
+        "frames": 48,
         "provoke": {
           "step": "keys",
           "params": {
-            "keys": "f"
+            "seq": "hold:f:0.18",
+            "settle_ms": 900
           }
         }
       }
@@ -2756,13 +2801,14 @@
       "doc": "Filters an equipment throw with its hand slot and speed.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_throw_item('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_throw_item('probe',function(v) if v==p then seen=seen+1 end end); if net.is_client() then return end; if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); local item='throwable/zion/player/coop/tesla_rocket'; p:run_event('giveInventoryItem',item,1); assert(p:item(native(item))); p:run_event('equipItem',decl('throwable',native(item))); local tick=0; on.before_player_input('pulse',function(v,c) if v==p then tick=tick+1; if tick>=18 and tick<=23 then c:set_button('EQUIPMENT') end end end); ",
+        "expect": "(function() on.before_throw_item('probe',nil); on.before_player_input('pulse',nil); return seen>0 end)()",
+        "frames": 48,
         "provoke": {
           "step": "keys",
           "params": {
-            "keys": "g"
+            "seq": "hold:g:0.18",
+            "settle_ms": 1250
           }
         }
       }
@@ -2804,14 +2850,14 @@
       "doc": "Filters a local weapon sound, returning a sound declaration name to replace it or false to silence it.",
       "probe": {
         "fixture": "arena_player",
-        "lua": "p=assert(first('player')); seen=0; on.before_weapon_sound('probe',function() seen=seen+1 end); ",
-        "expect": "seen>0",
-        "frames": 30,
+        "lua": "p=assert(player.local_player()); seen=0; on.before_weapon_sound('probe',function(v) if v==p then seen=seen+1 end end); if not net.is_client() then if p:weapon()~=p:weapon(native('weapon/player/coop/loadout/combat_shotgun_mp_base')) then assert(p:swap_weapon_variant(native('weapon/player/coop/loadout/combat_shotgun_mp_base'),{give=true,instant=true,preserve_ammo=false,take_old=true})); end; assert(p:set_weapon_ammo(24)); end; ",
+        "expect": "(function() on.before_weapon_sound('probe',nil); return seen>0 end)()",
+        "frames": 55,
         "provoke": {
           "step": "mouse",
           "params": {
-            "op": "click",
-            "button": "left"
+            "seq": "wait:0.4, left_hold:0.35",
+            "settle_ms": 900
           }
         }
       }
@@ -2836,8 +2882,8 @@
       "client_callable": true,
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); seen=false; on.before_damage('probe',function(v,h) if h.parms then local id=h.parms:location(); seen=(id==nil or type(id)=='number') and h.parms:get('damageTypes')~=nil end end); e:damage_hit({amount=1,archetype='shotgun'})",
-        "expect": "seen",
+        "lua": "e=assert(first('ai')); seen=false; n=#on.list(); on.before_damage('probe',function(v,h) if h.parms then local id=h.parms:location(); seen=(id==nil or type(id)=='number') and h.parms:get('damageTypes')~=nil end end); if not net.is_client() then e:damage_hit({amount=1,archetype='shotgun'}) end",
+        "expect": "(function() local inert=#on.list()==n; on.before_damage('probe',nil); if net.is_client() then return inert and not seen end; return seen end)()",
         "frames": 3
       }
     }

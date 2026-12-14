@@ -20,13 +20,13 @@ function Player:set_fp_hands(enable, opts) end
 
 ---Makes the player's view come from a camera entity, or back from the player's own eyes when given none.
 ---Realm: client. Leaves behind: camera.
----@param camera? Camera A camera entity; nil or left out returns the view to the player.
+---@param camera? Camera|SnapMapCamera A camera entity; nil or left out returns the view to the player.
 ---@return boolean # True when the view was changed.
 function Player:set_camera(camera) end
 
 ---Releases a camera entity so the player's view comes from the player again.
 ---Realm: client. Leaves behind: camera.
----@param camera? Camera The camera to release; nil or left out returns the view to the player whatever camera is active.
+---@param camera? Camera|SnapMapCamera The camera to release; nil or left out returns the view to the player whatever camera is active.
 ---@return boolean # True when the view was changed.
 function Player:release_camera(camera) end
 
@@ -53,7 +53,7 @@ function Player:fp_hands() end
 
 ---Returns the camera controlling this local player or nil for the normal view.
 ---Realm: client. Leaves behind: none.
----@return Camera|nil
+---@return Camera|SnapMapCamera|nil
 function Player:camera() end
 
 ---Pushes the player with a one-off impulse, changing its velocity.
@@ -202,6 +202,33 @@ function Camera:activate(viewer) end
 ---@param viewer? Player
 ---@return boolean
 function Camera:deactivate(viewer) end
+
+---A placed SnapMap camera that supplies its own view.
+---@class SnapMapCamera : Entity
+local SnapMapCamera = {}
+
+---Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders.
+---Realm: client. Leaves behind: none.
+---@return table|nil
+function SnapMapCamera:view() end
+
+---Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally.
+---Realm: client. Leaves behind: none.
+---@return number|nil
+---@return number
+function SnapMapCamera:fov() end
+
+---Switches the specified local player or this machine's player to this camera.
+---Realm: client. Leaves behind: camera.
+---@param viewer? Player
+---@return boolean
+function SnapMapCamera:activate(viewer) end
+
+---Releases this camera for the specified local player or this machine's player.
+---Realm: client. Leaves behind: camera.
+---@param viewer? Player
+---@return boolean
+function SnapMapCamera:deactivate(viewer) end
 
 ---The player's input record for one frame, passed to on.before_player_input handlers; changes to it are applied to the player's input.
 ---@class UserCmd

@@ -986,6 +986,9 @@ static void carried_reset(void);
 
 void sh_script_weapon_reset(void)
 {
+#ifndef SH_SCRIPT_PURE
+    sh_weap_restore_pickup_slots();
+#endif
     carried_reset();
     sh_weapon_clear_tracer_visibility(NULL);
     sh_weap_clear_spread_responses(NULL);

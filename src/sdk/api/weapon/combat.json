@@ -38,9 +38,9 @@
       "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); h=e:health(); r=weapon.radius_damage(e,native('damage/code_referenced/telefrag'))",
-        "expect": "r and (not e:exists() or e:health()<h)",
-        "frames": 3
+        "lua": "local base=assert(first('ai')); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); h=e:health(); r=weapon.radius_damage(e:position()+physics.vec3(0,0,32),native('damage/player/mp/loadout/rocket_launcher_splash'))",
+        "expect": "(function() local hit=r and (not e:exists() or e:health()<h); if e:exists() then e:remove() end; return hit end)()",
+        "frames": 10
       }
     },
     {
@@ -85,9 +85,9 @@
       "doc": "Deals area damage at a point and optionally spawns an effect entity there.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); h=e:health(); weapon.explode(e:position(),native('damage/code_referenced/telefrag'))",
-        "expect": "not e:exists() or e:health()<h",
-        "frames": 3
+        "lua": "local base=assert(first('ai')); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); h=e:health(); weapon.explode(e:position()+physics.vec3(0,0,32),native('damage/player/mp/loadout/rocket_launcher_splash'))",
+        "expect": "(function() local hit=not e:exists() or e:health()<h; if e:exists() then e:remove() end; return hit end)()",
+        "frames": 10
       }
     },
     {
@@ -233,8 +233,8 @@
       "doc": "Launches a projectile from a demon toward an entity or a position at the projectile's own speed.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=e:fire(native('projectile/rocket'),e:position()+vec(0,0,100),first('player'))",
-        "expect": "q and q:exists()",
+        "lua": "e=assert(first('ai')); q=e:fire(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),first('player'))",
+        "expect": "(function() local ok=q and q:exists(); if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     },
@@ -276,8 +276,8 @@
       "doc": "Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); ",
-        "expect": "q:exists()",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); ",
+        "expect": "(function() local ok=q:exists(); if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     },
@@ -309,7 +309,7 @@
       "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); r=e:incoming_projectiles(1000)",
+        "lua": "e=assert(first('ai')); r=e:incoming_projectiles({1000,1000,1000})",
         "expect": "type(r)=='table'",
         "frames": 3
       }
@@ -347,8 +347,8 @@
       "doc": "Turns a projectile this mod launched to fly toward a target.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:steer(first('player'),120)",
-        "expect": "r and q:exists()",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:steer(first('player'),120)",
+        "expect": "(function() local ok=r and q:exists(); if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     },
@@ -373,7 +373,7 @@
       "doc": "Detonates a projectile this mod launched at once.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:explode()",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:explode()",
         "expect": "r and not q:alive()",
         "frames": 3
       }
@@ -397,8 +397,8 @@
       "doc": "Returns the last gravity set on this projectile in game units per second squared, or nil if unset.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:set_gravity(32)",
-        "expect": "q:gravity()==32",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); q:set_gravity(32)",
+        "expect": "(function() local ok=q:gravity()==32; if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     },
@@ -432,9 +432,9 @@
       "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); seen=false; on.projectile_impact('probe',function() seen=true end); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); q:steer(e,5000)",
-        "expect": "seen",
-        "frames": 3
+        "lua": "p=assert(player.local_player()); seen=0; on.projectile_impact('probe',function(v) if v==q then seen=seen+1 end end); if net.is_client() then return end; e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,-1500))); ",
+        "expect": "(function() on.projectile_impact('probe',nil); return seen>0 end)()",
+        "frames": 90
       }
     },
     {
@@ -462,8 +462,8 @@
       "doc": "Sets the downward acceleration of a projectile this mod launched.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/rocket'),e:position()+vec(0,0,100),vec(0,0,20))); r=q:set_gravity(64)",
-        "expect": "r and q:gravity()==64",
+        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:set_gravity(64)",
+        "expect": "(function() local ok=r and q:gravity()==64; if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     }

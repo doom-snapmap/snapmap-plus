@@ -21,7 +21,7 @@ static const sh_script_api_row k_api_game_rules[] = {
     { "set_team_score", l_set_team_score, SH_SCRIPT_API_FIELD, SH_API_NS_GAME, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
     { "loadout", l_loadout, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 0 },
     { "set_loadout", l_set_loadout, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, SH_API_NO_UPVALUE, 0 },
-    { "world", sh_script_singleton_get, SH_SCRIPT_API_FIELD, SH_API_NS_GAME, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 14, 0 },
+    { "world", sh_script_singleton_get, SH_SCRIPT_API_FIELD, SH_API_NS_GAME, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 15, 0 },
 };
 #define K_API_GAME_RULES_COUNT (sizeof k_api_game_rules / sizeof k_api_game_rules[0])
 #define K_API_GAME_RULES_PART  SH_API_PART_GAME_RULES

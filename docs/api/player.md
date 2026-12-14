@@ -17,11 +17,15 @@ The player's view: camera override, third-person body and animation, first-perso
 | `ply:fade_screen(duration [, opts])` | `boolean` | client | camera | Fades the player's screen from one colour to another over a number of seconds. Options: `from` (color) Starting RGBA, opaque black by default; `to` (color) Ending RGBA, opaque black by default; `hold` (number) Seconds to hold the end color, zero by default; `priority` (integer) Native fade priority, zero by default. |
 | `ply:fade_letterbox(duration, from_ratio, to_ratio)` | `boolean` | client | camera | Fades the cinematic letterbox bars from one size to another over a number of seconds. |
 | `ply:fp_hands()` | `boolean\|nil, integer` | client | none | Returns whether first-person hands are enabled and the active disable mask, or nil without a local player. |
-| `ply:camera()` | `camera\|nil` | client | none | Returns the camera controlling this local player or nil for the normal view. |
+| `ply:camera()` | `camera\|snapmap_camera\|nil` | client | none | Returns the camera controlling this local player or nil for the normal view. |
 | `cam:view()` | `table\|nil` | client | none | Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders. |
 | `cam:fov()` | `number\|nil, number` | client | none | Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally. |
 | `cam:activate([viewer])` | `boolean` | client | camera | Switches the specified local player or this machine's player to this camera. |
 | `cam:deactivate([viewer])` | `boolean` | client | camera | Releases this camera for the specified local player or this machine's player. |
+| `snapcam:view()` | `table\|nil` | client | none | Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders. |
+| `snapcam:fov()` | `number\|nil, number` | client | none | Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally. |
+| `snapcam:activate([viewer])` | `boolean` | client | camera | Switches the specified local player or this machine's player to this camera. |
+| `snapcam:deactivate([viewer])` | `boolean` | client | camera | Releases this camera for the specified local player or this machine's player. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

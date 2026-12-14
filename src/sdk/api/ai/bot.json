@@ -22,7 +22,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idGameLocal.AddBot"],
-      "probe": { "fixture": "arena_ai", "lua": "r,c=bot.add()", "expect": "r and (c==nil or c>=0)", "frames": 60, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
+      "probe": { "fixture": "arena_ai", "lua": "before=#player.all(); r,c=bot.add('bots/bounty_hunter',{team=1})", "expect": "(function() local joined=#player.all()>before; local removed=r and bot.remove(); return removed and ((c==nil and #player.all()>=before) or (c and c>=0 and joined)) end)()", "frames": 120, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
       "doc": "Adds a bot to a session that accepts bots and releases the bot at map end."
     },
     {
@@ -35,7 +35,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idGameLocal.RemoveBot"],
-      "probe": { "fixture": "arena_ai", "lua": "r=bot.add(); gone=bot.remove()", "expect": "r and gone", "frames": 60, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
+      "probe": { "fixture": "arena_ai", "lua": "before=#player.all(); r,c=bot.add('bots/bounty_hunter',{team=1}); if r then after(0,function() gone=bot.remove() end) end", "expect": "r and gone and #player.all()==before and not bot.remove()", "frames": 90, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "lobbyUserIDs[0]" }, "field": "value", "op": "exists" } },
       "doc": "Removes a bot added by this mod."
     }
   ]

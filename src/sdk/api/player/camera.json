@@ -33,27 +33,27 @@
     {
       "name": "set_camera", "form": "method", "on": "player", "c": "l_set_camera",
       "args": [
-        { "name": "camera", "type": "camera", "optional": true, "doc": "A camera entity; nil or left out returns the view to the player." }
+        { "name": "camera", "type": "camera|snapmap_camera", "optional": true, "doc": "A camera entity; nil or left out returns the view to the player." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.camera.view", "entity.idEntity.slot013_GetCameraView", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "render.snapmap.idSnapMapGameEntity_Camera", "render.snapmap.idSnapMapGameEntity_PlayerCamera", "snapmap.system.camera"],
-      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Makes the player's view come from a camera entity, or back from the player's own eyes when given none."
     },
     {
       "name": "release_camera", "form": "method", "on": "player", "c": "l_release_camera",
       "args": [
-        { "name": "camera", "type": "camera", "optional": true, "doc": "The camera to release; nil or left out returns the view to the player whatever camera is active." }
+        { "name": "camera", "type": "camera|snapmap_camera", "optional": true, "doc": "The camera to release; nil or left out returns the view to the player whatever camera is active." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the view was changed." }
       ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.camera.view", "game.Snapmap+.CameraControl", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c); r=r and p:release_camera(c)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c); r=r and p:release_camera(c)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Releases a camera entity so the player's view comes from the player again."
     },
     {
@@ -143,11 +143,11 @@
       "name": "camera", "form": "method", "on": "player", "c": "l_camera",
       "args": [],
       "returns": [
-        { "type": "camera|nil" }
+        { "type": "camera|snapmap_camera|nil" }
       ],
       "realm": "client", "teardown": "none",
       "covers": ["player.camera.view"],
-      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the camera controlling this local player or nil for the normal view."
     },
     {
@@ -158,7 +158,7 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["player.camera.view"],
-      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders."
     },
     {
@@ -170,7 +170,7 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["player.camera.view"],
-      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally."
     },
     {
@@ -183,7 +183,7 @@
       ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.camera.view"],
-      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=c:activate(p)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 10, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=c:activate(p)", "expect": "(function() local v=c:view(); local x,y=c:fov(); local a=p:camera(); c:deactivate(p); return r and a==c and v and v.fov==x and v.fov_y==y and x>0 and y>0 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Switches the specified local player or this machine's player to this camera."
     },
     {
@@ -196,7 +196,56 @@
       ],
       "realm": "client", "teardown": "camera",
       "covers": ["player.camera.view"],
-      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(entity.all('camera')[1]); r=p:set_camera(c); r=r and c:deactivate(p)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); c=assert(fixture_entity('view')); r=p:set_camera(c); r=r and c:deactivate(p)", "expect": "r and p:camera()~=c", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Releases this camera for the specified local player or this machine's player."
+    },
+    {
+      "name": "view", "form": "method", "on": "snapmap_camera", "c": "l_snapmap_camera_view",
+      "args": [],
+      "returns": [
+        { "type": "table|nil" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.camera.view"],
+      "probe": "via camera:view",
+      "doc": "Returns the last local frame with origin, forward, left, up, fov and fov_y, or nil until this camera renders."
+    },
+    {
+      "name": "fov", "form": "method", "on": "snapmap_camera", "c": "l_snapmap_camera_fov",
+      "args": [],
+      "returns": [
+        { "type": "number|nil" },
+        { "type": "number" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["player.camera.view"],
+      "probe": "via camera:fov",
+      "doc": "Returns horizontal and vertical fields of view in degrees, or nil until this camera renders locally."
+    },
+    {
+      "name": "activate", "form": "method", "on": "snapmap_camera", "c": "l_snapmap_camera_activate",
+      "args": [
+        { "name": "viewer", "type": "player", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "camera",
+      "covers": ["player.camera.view"],
+      "probe": "via camera:activate",
+      "doc": "Switches the specified local player or this machine's player to this camera."
+    },
+    {
+      "name": "deactivate", "form": "method", "on": "snapmap_camera", "c": "l_snapmap_camera_deactivate",
+      "args": [
+        { "name": "viewer", "type": "player", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "client", "teardown": "camera",
+      "covers": ["player.camera.view"],
+      "probe": "via camera:deactivate",
       "doc": "Releases this camera for the specified local player or this machine's player."
     }
   ]

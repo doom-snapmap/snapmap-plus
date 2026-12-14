@@ -1166,10 +1166,10 @@ static void test_m2_client_realm_enforcement(void)
         "})\n"
         "on.input('node', function() end)\n"
         "on.signal('ai_killed', function() end)\n"
-        "fsm.condition('C', function() return true end)\n"
-        "fsm.snippet('SN', function() end)\n"
-        "fsm.transition('TR', function() return false end)\n"
-        "fsm.state('ST', { enter = function() end, update = function() end, exit = function() end })\n"
+        "expect_host_only('fsm.condition', function() fsm.condition('C', function() return true end) end)\n"
+        "expect_host_only('fsm.snippet', function() fsm.snippet('SN', function() end) end)\n"
+        "expect_host_only('fsm.transition', function() fsm.transition('TR', function() return false end) end)\n"
+        "expect_host_only('fsm.state', function() fsm.state('ST', { enter = function() end, update = function() end, exit = function() end }) end)\n"
     ));
     CHECK(sh_script_status("nettest") == SH_SCRIPT_RUNNING);
     CHECK(strstr(g_trace_buf, "EBIND:ai/imp|") != NULL);
@@ -1424,7 +1424,8 @@ static void test_coop_local_player_and_input_mods(void)
         "on.spawn('ai/imp', function() end)\n"
         "on.before_weapon_holster('wh', function() return false end)\n"
         "on.enemy('ai/imp').think('ai/imp', function() end)\n"
-        "fsm.state('S', { enter = function() end })\n"
+        "local ok,why=pcall(function() fsm.state('S', { enter = function() end }) end)\n"
+        "assert(not ok and why:find('\"fsm.state\" runs on the host; this peer is a client', 1, true))\n"
         "local ps = player.all()\n"
         "assert(#ps == 2)\n"
         "assert(player.local_player() == ps[2])\n"
