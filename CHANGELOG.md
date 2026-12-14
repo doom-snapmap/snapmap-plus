@@ -3,6 +3,31 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.11 -- 2026-12-14 (beta)
+
+**Complete mod scripting API and vanilla map publishing fix**
+
+Completes the mod scripting surface across gameplay, AI, animation, weapons, physics, rendering, audio, HUD, co-op, and SnapMap logic so scripted mods work consistently on Vulkan and OpenGL. Also fixes publishing maps that have no mods.
+
+### New
+- **Scripting:** Scripted mods can inspect and control entities, triggers, movers, rigid bodies, lights, effects, cameras, sound speakers, and SnapMap logic objects on Vulkan and OpenGL.
+- **AI:** Scripted demons and bots can query navigation meshes, sense combat stimuli, link into SnapMap encounters, and react to faction hostility and state transitions.
+- **Animation:** Scripted models can query skeleton joints, change surface visibility and materials, apply damage skins, and blend animation channels smoothly across frame-rate changes.
+- **Weapons:** Custom weapon scripts can manage player inventory, status effects, reloads, melee swings, thrown equipment, hitscan shots, and projectile impacts.
+- **Audio and HUD:** Scripted mods can drive spatial 3D sound, room reverb, custom HUD elements, fonts, notifications, and input or sound filters that restore cleanly when a match ends.
+- **Gameplay:** Match scripts can adjust time scale, slow motion, difficulty, scores, teams, loadouts, respawns, and game notices within the open map.
+
+### Improved
+- **Co-op:** Players joining a co-op match in progress receive current synced variables and entity state before join scripts run, along with team, ping, and disconnect details.
+- **Editor:** Custom melee and ranged spawn-behavior choices defined by installed mods appear directly in SnapMap AI spawn pickers.
+
+### Fixed
+- **Publishing:** Maps without mods publish to Bethesda.net normally even when they carry Snapmap+ map settings or navigation data.
+- **AI:** Scripted demons that are not assigned to a player team detect and attack hostile targets instead of ignoring them.
+- **Weapons:** Rocket and explosive projectile impact scripts fire reliably on direct hits, and stopped spatial sounds cut off cleanly instead of pausing.
+
+_Plus 41 smaller fixes and internal changes._
+
 ## v1.0.0-beta.10 -- 2026-12-13 (beta)
 
 **Surface map exports, co-op weapon reloads, and lobby fixes**
