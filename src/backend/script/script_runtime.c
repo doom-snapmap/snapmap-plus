@@ -2358,9 +2358,34 @@ typedef struct shs_hook_req {
     int band;             /* the priority whose handlers this pass runs */
     void *subject;        /* the engine entity the dispatch is about, or NULL */
     uint64_t subject_handle;   /* its handle (entity keys), 0 when none */
+    int subject_probed;   /* 1 once subject was supplied or inferred from arg 1 */
 } shs_hook_req;
 
 static __declspec(thread) int t_hook_depth;
+
+/* When a site or manual entity-first hook calls sh_script_hook_dispatch (subject == NULL),
+ * infer the dispatch subject once from argument 1 if it is a live entity userdata. Non-entity
+ * hooks (tick, hud_paint, before_input_event) leave subject NULL cleanly. */
+static void ensure_hook_subject(lua_State *L, shs_hook_req *rq)
+{
+    int top, n;
+    shs_entity_ud *ud;
+    if (rq->subject_probed) return;
+    rq->subject_probed = 1;
+    if (!rq->push_args) return;
+    top = lua_gettop(L);
+    n = rq->push_args(L, rq->ctx);
+    if (n >= 1 && (ud = (shs_entity_ud *)luaL_testudata(L, top + 1, SHS_MT_ENTITY)) != NULL &&
+        !ud->dead && ud->handle) {
+        void *ent = g_subject.entity_of ? g_subject.entity_of(ud->handle)
+                                        : sh_script_handle_entity((sh_script_handle)ud->handle);
+        if (ent) {
+            rq->subject = ent;
+            rq->subject_handle = ud->handle;
+        }
+    }
+    lua_settop(L, top);
+}
 
 /* 1 when the registration with these filters runs for this dispatch. */
 static int hook_filter_match(shs_mod *m, const shs_hook_req *rq, const char *cls, const char *def)
@@ -2439,6 +2464,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
                 continue;
             }
             /* about one entity: an entity key answers for that entity only */
+            ensure_hook_subject(L, rq);
             if (rq->subject && ent_key->handle != rq->subject_handle) { lua_pop(L, 2); continue; }
             is_ent = 1;
         }
@@ -2451,6 +2477,7 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
             lua_rawget(L, t_def);
             cls = lua_tostring(L, -2);
             def = lua_tostring(L, -1);
+            if (cls || def) ensure_hook_subject(L, rq);
             keep = hook_filter_match(m, rq, cls, def);
             lua_pop(L, 2);
             if (!keep) { lua_pop(L, 2); continue; }
@@ -2597,6 +2624,7 @@ int sh_script_hook_dispatch_on(int kind, void *subject, sh_script_hook_push_fn p
     req.handled = 0;
     req.subject = subject;
     req.subject_handle = subject && g_subject.handle_of ? g_subject.handle_of(subject) : 0;
+    req.subject_probed = (subject != NULL);
     hook_choices_read();
     first = g_hook_first[kind] < g_nmods ? g_hook_first[kind] : -1;
     nbands = hook_bands(kind, bands);

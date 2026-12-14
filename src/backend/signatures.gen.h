@@ -26,6 +26,7 @@ typedef enum sh_sig_id {
     SH_SIG_AiEventById,
     SH_SIG_AiEventCreate,
     SH_SIG_AiEventRemove,
+    SH_SIG_AiFactionRelation,
     SH_SIG_AiFireThink,
     SH_SIG_AiFkReference,
     SH_SIG_AiFootTable,

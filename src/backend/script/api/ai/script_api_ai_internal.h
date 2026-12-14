@@ -32,6 +32,7 @@ typedef struct {
     int *(*create)(void *, int *, void *, int, void *, void *, const float *, int);
     uint8_t *(*resolve)(void *, const int *);
     void (*remove)(void *, const int *);
+    int (*faction_relation)(void *, void *);
 } sh_ai_event_host;
 #ifdef SH_SCRIPT_PURE
 void sh_ai_bot_set_host(const sh_ai_bot_host *ops);

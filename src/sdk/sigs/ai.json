@@ -693,6 +693,13 @@
       "pattern": "48 8B C1 83 FA 0B 77 10 48 63 CA 48 8B 8C C8 F8 53 04 00",
       "rva_vk": "0x393720",
       "rva_gl": "0x392F60"
+    },
+    {
+      "name": "AiFactionRelation",
+      "doc": "idFaction::GetRelationship(self_faction, other_faction)",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 48 8B DA 48 8B F9 48 85 D2 74 71",
+      "rva_vk": "0x6E7560",
+      "rva_gl": "0x6E6980"
     }
   ]
 }

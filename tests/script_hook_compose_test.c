@@ -16,9 +16,64 @@
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
-static void *f_resolve(uint32_t id) { (void)id; return NULL; }
-static uint32_t f_spawn_id(void *ent) { (void)ent; return SH_SCRIPT_SPAWN_ID_NONE; }
-static int f_kind(void *ent) { (void)ent; return SH_SCRIPT_KIND_GONE; }
+typedef struct fake_ent { uint32_t id; int kind; const char *cls; const char *def; } fake_ent;
+static fake_ent g_fe[3] = {
+    { 10, SH_SCRIPT_KIND_PLAYER, "idPlayer", "player/sp" },
+    { 11, SH_SCRIPT_KIND_AI,     "idAI2",    "ai/demon/imp" },
+    { 12, SH_SCRIPT_KIND_OTHER,  "idProp2",  "mods/modfilt1/props/beacon" },
+};
+static int g_fe_live;
+static void *f_resolve(uint32_t id)
+{
+    int i;
+    if (g_fe_live) for (i = 0; i < 3; i++) if (g_fe[i].id == id) return &g_fe[i];
+    return NULL;
+}
+static uint32_t f_spawn_id(void *ent)
+{
+    int i;
+    if (g_fe_live) for (i = 0; i < 3; i++) if (ent == &g_fe[i]) return g_fe[i].id;
+    return SH_SCRIPT_SPAWN_ID_NONE;
+}
+static int f_kind(void *ent)
+{
+    int i;
+    if (g_fe_live) for (i = 0; i < 3; i++) if (ent == &g_fe[i]) return g_fe[i].kind;
+    return SH_SCRIPT_KIND_GONE;
+}
+static int f_is_class(void *ent, const char *cls)
+{
+    int i;
+    if (!g_fe_live || !ent || !cls) return 0;
+    for (i = 0; i < 3; i++) if (ent == &g_fe[i]) return !strcmp(g_fe[i].cls, cls) || !strcmp(cls, "idEntity");
+    return 0;
+}
+static int f_def_name(void *ent, char *buf, size_t cap)
+{
+    int i;
+    if (!g_fe_live || !ent || !buf || !cap) return 0;
+    for (i = 0; i < 3; i++) if (ent == &g_fe[i]) { strncpy_s(buf, cap, g_fe[i].def, _TRUNCATE); return 1; }
+    return 0;
+}
+static int l_fe(lua_State *L)
+{
+    int idx = (int)luaL_checkinteger(L, 1);
+    sh_script_api_push_engine_entity(L, (idx >= 0 && idx < 3) ? &g_fe[idx] : NULL);
+    return 1;
+}
+static int g_filter_hits[5];
+static int l_hit(lua_State *L)
+{
+    int slot = (int)luaL_checkinteger(L, 1);
+    if (slot >= 0 && slot < 5) g_filter_hits[slot]++;
+    return 0;
+}
+static int push_subj(lua_State *L, void *raw)
+{
+    sh_script_api_push_engine_entity(L, raw);
+    lua_pushboolean(L, 1);
+    return 2;
+}
 static int f_slots(void) { return 0; }
 static uint32_t f_slot_sid(int n) { (void)n; return SH_SCRIPT_SPAWN_ID_NONE; }
 
@@ -137,8 +192,13 @@ int main(void)
     eng.kind = f_kind;
     eng.slots = f_slots;
     eng.slot_spawn_id = f_slot_sid;
+    eng.is_class = f_is_class;
+    eng.def_name = f_def_name;
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
+    sh_script_api_register();
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "fe", l_fe);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "hit", l_hit);
 
     CHECK(sh_script_map_start(mods, 3, &src, 42, 0.0) == 3);
     sh_script_tick(0.016, 0.016);
@@ -261,6 +321,40 @@ int main(void)
         sh_script_set_hook_place(SH_SCRIPT_HOOK_HUD_PAINT, NULL);
         sh_script_set_hook_place(SH_SCRIPT_HOOK_CAMERA, NULL);
         sh_script_set_hook_idle(SH_SCRIPT_HOOK_CAMERA, NULL);
+    }
+
+    /* Generated site hooks and manual entity-first hooks call sh_script_hook_dispatch (subject == NULL);
+     * class, def, and entity-key filters infer the subject from argument 1, while non-entity hooks keep
+     * subject == NULL (filtered handlers skipped, entity-keyed handlers run with entity prepended). */
+    {
+        sh_script_mod_desc one[1] = { { "modfilt1", "Filt" } };
+        static const char FILT_LUA[] =
+            "api = 1\n"
+            "local beacon = fe(2)\n"
+            "on.physics_update('ply_only', function(e, ok) assert(e == fe(0) and ok); hit(0) end, {class = 'idPlayer'})\n"
+            "on.physics_update('ai_kind', function(e, ok) assert(e == fe(1) and ok); hit(1) end, {class = 'ai'})\n"
+            "on.physics_update('beacon_def', function(e, ok) assert(e == fe(2) and ok); hit(2) end, {def = 'props/beacon'})\n"
+            "on.physics_update(beacon, function(me, e, ok) assert(me == beacon and e == beacon and ok); hit(3) end)\n"
+            "on.hud_paint('bad_cls', function() hit(4) end, {class = 'idPlayer'})\n"
+            "on.hud_paint(beacon, function(me, v) assert(me == beacon and v == 77); hit(4) end)\n";
+        sh_script_source fsrc = { (void *)FILT_LUA, src_list, src_read_literal, src_release };
+        g_fe_live = 1;
+        memset(g_filter_hits, 0, sizeof g_filter_hits);
+        CHECK(sh_script_map_start(one, 1, &fsrc, 45, 0.0) == 1);
+        sh_script_tick(0.016, 0.016);
+        CHECK(sh_script_status("modfilt1") == SH_SCRIPT_RUNNING);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_PHYSICS_UPDATE, push_subj, NULL, &g_fe[0]) == 0);
+        CHECK(g_filter_hits[0] == 1 && g_filter_hits[1] == 0 && g_filter_hits[2] == 0 && g_filter_hits[3] == 0);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_PHYSICS_UPDATE, push_subj, NULL, &g_fe[1]) == 0);
+        CHECK(g_filter_hits[0] == 1 && g_filter_hits[1] == 1 && g_filter_hits[2] == 0 && g_filter_hits[3] == 0);
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_PHYSICS_UPDATE, push_subj, NULL, &g_fe[2]) == 0);
+        CHECK(g_filter_hits[0] == 1 && g_filter_hits[1] == 1 && g_filter_hits[2] == 1 && g_filter_hits[3] == 1);
+        memset(&p, 0, sizeof p);
+        p.value = 77;
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_value, NULL, &p) == 0);
+        CHECK(g_filter_hits[4] == 1);
+        sh_script_map_end();
+        g_fe_live = 0;
     }
     if (g_fail) return 1;
     printf("script_hook_compose_test: ok\n");

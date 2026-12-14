@@ -77,6 +77,13 @@ const char *sh_sig_name(sh_sig_id id) { (void)id; return "(stub)"; }
 uintptr_t glb_resolve(const uint8_t *base, const char *name, glb_status *status)
 { (void)base; (void)name; if (status) *status = GLB_UNKNOWN_NAME; return 0; }
 void sh_feature_off(const char *feature, const char *why) { (void)feature; (void)why; }
+int sh_rtti_build(const uint8_t *image, uintptr_t pointer_base) { (void)image; (void)pointer_base; return 0; }
+const void *const *sh_rtti_vtable(const char *cls) { (void)cls; return NULL; }
+int sh_site_patch_vslot(sh_site_patch *p, const char *cls, unsigned slot, int subtree, const char *const *except,
+                        void *trampoline)
+{ (void)p; (void)cls; (void)slot; (void)subtree; (void)except; (void)trampoline; return 0; }
+void sh_site_patch_restore(sh_site_patch *p) { (void)p; }
+void *sh_site_patch_original(const sh_site_patch *p, const void *object) { (void)p; (void)object; return NULL; }
 
 /* ---- the rest of the engine side the gates never reach -------------------- */
 

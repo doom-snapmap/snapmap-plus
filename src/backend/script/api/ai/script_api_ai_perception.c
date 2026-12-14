@@ -39,19 +39,24 @@ static int l_eye_position(lua_State *L)
 static int l_disposition(lua_State *L)
 {
     typedef uint8_t (*test_fn)(void *, void *);
+    typedef void *(*faction_fn)(void *);
     void *d = demon(L, "disposition"), *other = sh_script_api_entity(L, 2, "disposition", NULL);
     const sh_script_engine *e = sh_script_api_engine();
     int enemy, hostile;
-    test_fn faction, team;
+    test_fn team;
+    faction_fn df, of;
     if (!d || !other) return none(L);
     if (sh_script_api_kind(other) != SH_SCRIPT_KIND_PLAYER && sh_script_api_kind(other) != SH_SCRIPT_KIND_AI &&
         !(e && e->is_class && e->is_class(other, "idActor"))) return none(L);
-    faction = (test_fn)sh_ai_vfn(d, 180 * 8);
+    df = (faction_fn)sh_ai_vfn(d, 222 * 8);
+    of = (faction_fn)sh_ai_vfn(other, 222 * 8);
     team = (test_fn)sh_ai_vfn(d, 189 * 8);
-    if (!faction || !team) return none(L);
+    if (!events.faction_relation || !df || !of || !team) return none(L);
     __try {
+        void *f1 = df(d), *f2 = of(other);
+        int rel = (f1 && f2) ? events.faction_relation(f1, f2) : -1;
         enemy = team(d, other);
-        hostile = faction(d, other);
+        hostile = (rel >= 0 && rel < 3);
     } __except (sh_ai_av_only(GetExceptionCode())) { return none(L); }
     lua_pushstring(L, enemy ? "hostile" : "friendly");
     lua_pushboolean(L, hostile);
@@ -257,6 +262,7 @@ int sh_ai_perception_register(const uint8_t *base)
     if (sh_sig_resolve_id(base, SH_SIG_AiEventCreate, &r) == SIG_OK) events.create = (void *)r.addr;
     if (sh_sig_resolve_id(base, SH_SIG_AiEventById, &r) == SIG_OK) events.resolve = (void *)r.addr;
     if (sh_sig_resolve_id(base, SH_SIG_AiEventRemove, &r) == SIG_OK) events.remove = (void *)r.addr;
+    if (sh_sig_resolve_id(base, SH_SIG_AiFactionRelation, &r) == SIG_OK) events.faction_relation = (void *)r.addr;
 #else
     (void)base;
 #endif

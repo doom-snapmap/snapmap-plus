@@ -12,7 +12,7 @@
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.slot180_IsHostileTo", "ai.idAI2.slot189_IsEnemyInTeamMode"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,b=d:disposition(p)", "expect": "(r=='hostile' or r=='friendly') and type(b)=='boolean'", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r,b=d:disposition(p)", "expect": "(r=='hostile' or r=='friendly') and b==true", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "exists" } },
       "doc": "Checks the targeting relation and the separate hostility test."
     },
     {

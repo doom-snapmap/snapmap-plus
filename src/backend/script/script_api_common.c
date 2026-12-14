@@ -87,7 +87,8 @@ static const char *handle_class(uint64_t handle);
 static int subject_is_a(void *ent, const char *engine_class);
 static int subject_def_is(void *ent, const char *def);
 static uint64_t subject_handle_of(void *ent);
-static const sh_script_subject_ops k_subject_ops = { subject_is_a, subject_def_is, subject_handle_of };
+static void *subject_entity_of(uint64_t handle);
+static const sh_script_subject_ops k_subject_ops = { subject_is_a, subject_def_is, subject_handle_of, subject_entity_of };
 
 void sh_script_api_register(void)
 {
@@ -309,6 +310,11 @@ static uint64_t subject_handle_of(void *ent)
     id = g_engine.spawn_id(ent);
     if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) return 0;
     return sh_script_handles_find(id, NULL);
+}
+
+static void *subject_entity_of(uint64_t handle)
+{
+    return handle && handle <= 0xFFFFFFFFull ? resolve_handle((sh_script_handle)handle) : NULL;
 }
 
 /* The runtime's typed-handle questions (sh_script_set_kind_ops), answered from the handle's entity. */

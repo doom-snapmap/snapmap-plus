@@ -347,6 +347,7 @@ typedef struct sh_script_subject_ops {
     int      (*is_a)(void *ent, const char *engine_class);   /* 1 when its class is engine_class or descends from it */
     int      (*def_is)(void *ent, const char *def);          /* 1 when its entityDef is def or inherits it */
     uint64_t (*handle_of)(void *ent);                        /* its handle when it has one (records none), else 0 */
+    void    *(*entity_of)(uint64_t handle);                  /* the live or same-frame entity of a handle, else NULL */
 } sh_script_subject_ops;
 void sh_script_set_subject_ops(const sh_script_subject_ops *ops);
 
