@@ -1,4 +1,5 @@
 /* Non-server hook contracts, reviewed independently of the generated table.
+ * The SnapMap action filter and wire, variable, save, restore and node input notifications are server-only.
  * Keyed input filters run on both sides. View and HUD work is local. */
 { "engine", "before_entity_sound", SH_API_REALM_CLIENT },
 { "engine", "before_weapon_sound", SH_API_REALM_SHARED },

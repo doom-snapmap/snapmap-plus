@@ -64,6 +64,7 @@ enum sh_api_namespace {
     SH_API_NS_ENV_AREA,
     SH_API_NS_DRAW3D,
     SH_API_NS_RENDER,
+    SH_API_NS_SNAPMAP,
     SH_API_NS_VARS,
     SH_API_NS_NODE,
     SH_API_NS_HUD,
@@ -143,7 +144,11 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_SYNC_START,
     SH_SCRIPT_HOOK_SYNC_END,
     SH_SCRIPT_HOOK_HUD_PAINT,
-    SH_SCRIPT_HOOK_SNAPMAP_ACTION,
+    SH_SCRIPT_HOOK_VARIABLE,
+    SH_SCRIPT_HOOK_BEFORE_SNAPMAP_ACTION,
+    SH_SCRIPT_HOOK_WIRE,
+    SH_SCRIPT_HOOK_SAVE,
+    SH_SCRIPT_HOOK_RESTORE,
     SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT,
     SH_SCRIPT_HOOK_PROJECTILE_IMPACT,
     SH_SCRIPT_HOOK_WEAPON_DEPLOY,
@@ -251,6 +256,21 @@ typedef struct site_physics_physics_update {
     unsigned char ret;
     int skip;
 } site_physics_physics_update;
+
+typedef struct site_snapmap_resource {
+    void *p0;
+    int p1;
+    int p2;
+    int p3;
+    int skip;
+} site_snapmap_resource;
+
+typedef struct site_snapmap_variable {
+    void *p0;
+    int p1;
+    int p2;
+    int skip;
+} site_snapmap_variable;
 
 typedef struct site_ui_input_event {
     void *p0;
@@ -380,6 +400,15 @@ enum sh_api_site {
     SH_API_SITE_PLAYER_RESPAWN,
     SH_API_SITE_PLAYER_START_SYNC,
     SH_API_SITE_PLAYER_USE,
+    SH_API_SITE_SNAPMAP_ACTIVATOR,
+    SH_API_SITE_SNAPMAP_AI_KILLED,
+    SH_API_SITE_SNAPMAP_DROPPABLE,
+    SH_API_SITE_SNAPMAP_INCAPACITATED,
+    SH_API_SITE_SNAPMAP_RESOURCE,
+    SH_API_SITE_SNAPMAP_RESTORE,
+    SH_API_SITE_SNAPMAP_SAVE,
+    SH_API_SITE_SNAPMAP_VARIABLE,
+    SH_API_SITE_SNAPMAP_WIRE,
     SH_API_SITE_UI_INPUT_EVENT,
     SH_API_SITE_WEAPON_APPLY_EFFECT,
     SH_API_SITE_WEAPON_DAMAGE_IDAFENTITY_CORPSE,
@@ -510,8 +539,8 @@ typedef struct sh_api_decl_policy {
 #define SH_API_COMMAND_POLICY_COUNT    286
 #define SH_API_DECL_POLICY_COUNT       374
 #define SH_API_ENUM_COUNT              1677
-#define SH_API_NODE_POLICY_COUNT       245
-#define SH_API_SIGNAL_POLICY_COUNT     67
+#define SH_API_NODE_POLICY_COUNT       277
+#define SH_API_SIGNAL_POLICY_COUNT     76
 
 /* Each table ends with an entry whose key is NULL, past its count, so an empty table is still an array. */
 extern const sh_api_event_policy   SH_API_EVENT_POLICY[];
@@ -568,8 +597,8 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   756
-#define SH_API_PLACE_COUNT 53
+#define SH_API_ROW_COUNT   758
+#define SH_API_PLACE_COUNT 54
 
 /* Sorted by form, place and name in byte order. */
 extern const sh_api_row_info       SH_API_ROWS[SH_API_ROW_COUNT];

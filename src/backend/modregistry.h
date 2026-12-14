@@ -67,6 +67,15 @@ typedef struct sh_mr_ammo_item {
 #define SH_MR_DECL_WEAPON      2
 #define SH_MR_DECL_WEAPON_INSP 3
 #define SH_MR_DECL_AMMO        4
+#define SH_MR_DECL_SPAWN_INSP  5
+
+/* In an installed mod, a snapPropertyInspector_Enum named
+ * mods/<salt>/spawn_behaviors/melee or mods/<salt>/spawn_behaviors/ranged
+ * contributes its edit/localizedEnumStrings to the matching editor list.
+ * enumString identifies a choice. Existing entries always keep their index. */
+#define SH_MR_SPAWN_MELEE "generated/decls/snappropertyinspector_enum/snap_ai_spawn_behavior_enum_inspector_melee.decl"
+#define SH_MR_SPAWN_RANGED "generated/decls/snappropertyinspector_enum/snap_ai_spawn_behavior_enum_inspector_ranged.decl"
+const char *sh_modregistry_spawn_picker(const char *name);
 
 #define SH_MR_CLASH_SOURCES 8
 
@@ -95,7 +104,7 @@ typedef struct sh_mr_decl {
     const char *name;          /* its decl name */
     const char *text;
     size_t len;
-    int score;                 /* 1 snapAiScore, 0 snapAiEncounter */
+    int score;                 /* SH_MR_DECL_* */
     int id;                    /* the caller's file id, echoed in sh_mr_rewrite */
 } sh_mr_decl;
 

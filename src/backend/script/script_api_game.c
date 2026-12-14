@@ -770,10 +770,21 @@ char *sh_script_signal_key(const char *s)
     return out;
 }
 
+#ifndef SH_SCRIPT_PURE
+static int place_signal(int number, const char **why);
+#endif
+
 static int signal_known(const char *event, const char **why)
 {
+    int number;
     if (!sh_policy_signal_allows(event, SH_POLICY_WANT_OBSERVE, why)) return 0;
-    return !OP(signal_number) || g_ops.signal_number(event) >= 0;
+    if (!OP(signal_number)) return 1;
+    number = g_ops.signal_number(event);
+    if (number < 0) return 0;
+#ifndef SH_SCRIPT_PURE
+    if (!place_signal(number, why)) return 0;
+#endif
+    return 1;
 }
 
 void sh_script_game_signal_seen(void *ent, const char *event, void *activator)
@@ -1253,6 +1264,7 @@ void sh_script_api_game_register(void)
 #include "script_source.h"
 #include "../typeinfo.h"
 #include "script_walk.h"
+#include "script_hook_sites.h"
 #include <shlobj.h>
 #include "../../common/profile_dir.h"
 #include "../../common/wide_path.h"
@@ -1328,6 +1340,71 @@ static void walk_detour(void *ent, int *event, void **activator)
         }
     }
     g_walk_orig(ent, event, activator);
+}
+
+/* Unlike the simple walker these take two candidate activators.
+ * Observe one raise per source even with no wires. on.wire reports the
+ * actual activator chosen by each listener, including the alternate. */
+typedef void (*pair_walk)(void *, int *, void **, void **);
+typedef void (*kill_walk)(void *, void **, void **, int *);
+typedef void (*incap_walk)(void *, void **, void **);
+
+static void typed_seen(void *source, int number, void **activator)
+{
+    if (g_signals_wanted && number > 0 && number < SIGNALS_MAX && g_signal_names[number])
+        sh_script_game_signal_seen(source, g_signal_names[number], activator ? *activator : NULL);
+}
+
+static void activator_walk(void *source, int *event, void **first, void **second)
+{
+    pair_walk orig = (pair_walk)sh_hook_site_original(SH_API_SITE_SNAPMAP_ACTIVATOR, source);
+    if (event) typed_seen(source, *event, first);
+    orig(source, event, first, second);
+}
+
+static void droppable_walk(void *source, int *event, void **first, void **second)
+{
+    pair_walk orig = (pair_walk)sh_hook_site_original(SH_API_SITE_SNAPMAP_DROPPABLE, source);
+    if (event) typed_seen(source, *event, second);
+    orig(source, event, first, second);
+}
+
+static void killed_walk(void *source, void **first, void **second, int *cause)
+{
+    kill_walk orig = (kill_walk)sh_hook_site_original(SH_API_SITE_SNAPMAP_AI_KILLED, source);
+    typed_seen(source, 2, first);
+    orig(source, first, second, cause);
+}
+
+static void incapacitated_walk(void *source, void **first, void **second)
+{
+    incap_walk orig = (incap_walk)sh_hook_site_original(SH_API_SITE_SNAPMAP_INCAPACITATED, source);
+    typed_seen(source, 21, first);
+    orig(source, first, second);
+}
+
+static int need_walk(unsigned site, void *trampoline, const char **why)
+{
+    if (sh_hook_site_place_with(site, trampoline)) return 1;
+    if (why) *why = sh_hook_site_why(site);
+    return 0;
+}
+
+static int place_signal(int number, const char **why)
+{
+    switch (number) {
+    case 2: /* AI killed also has a cause-of-death walker. */
+        if (!need_walk(SH_API_SITE_SNAPMAP_AI_KILLED, killed_walk, why)) return 0;
+        /* fall through */
+    case 3: case 18: case 20: case 25: case 28:
+        return need_walk(SH_API_SITE_SNAPMAP_ACTIVATOR, activator_walk, why);
+    case 37: case 38:
+        return need_walk(SH_API_SITE_SNAPMAP_DROPPABLE, droppable_walk, why);
+    case 21:
+        return need_walk(SH_API_SITE_SNAPMAP_INCAPACITATED, incapacitated_walk, why);
+    default:
+        return 1;
+    }
 }
 
 /* Where the game walks an entity's listeners: the call inside FireOutput (script_walk.h). */

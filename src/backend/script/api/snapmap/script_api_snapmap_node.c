@@ -6,6 +6,7 @@
 #include <string.h>
 #include <math.h>
 #include <limits.h>
+#include <float.h>
 #include "../../../../common/text.h"
 #include "script_node.h"
 #include "../../script_runtime.h"
@@ -478,6 +479,9 @@ int sh_script_node_map_load(const char *json, size_t len, char *err, size_t err_
     static const struct { const char *key; int type; } kinds[] = {
         { "integer", SH_SCRIPT_VAR_INTEGER }, { "number", SH_SCRIPT_VAR_NUMBER },
         { "boolean", SH_SCRIPT_VAR_BOOLEAN }, { "string", SH_SCRIPT_VAR_STRING },
+        { "color", SH_SCRIPT_VAR_COLOR }, { "playerResource", SH_SCRIPT_VAR_PLAYER },
+        { "teamResource", SH_SCRIPT_VAR_TEAM }, { "cachedEntity", SH_SCRIPT_VAR_CACHED },
+        { "customEvent", SH_SCRIPT_VAR_EVENT }, { "persistentInteger", SH_SCRIPT_VAR_PERSIST },
     };
     mpj *root, *ents, *vars;
     node_name *nodes = NULL;
@@ -688,6 +692,12 @@ static const char *var_type_name(int type)
     case SH_SCRIPT_VAR_NUMBER:  return "a Number";
     case SH_SCRIPT_VAR_BOOLEAN: return "a Boolean";
     case SH_SCRIPT_VAR_STRING:  return "a String";
+    case SH_SCRIPT_VAR_COLOR:   return "a Color";
+    case SH_SCRIPT_VAR_PLAYER:  return "a Player Resource";
+    case SH_SCRIPT_VAR_TEAM:    return "a Team Resource";
+    case SH_SCRIPT_VAR_CACHED:  return "a Cached Entity";
+    case SH_SCRIPT_VAR_EVENT:   return "a Custom Event";
+    case SH_SCRIPT_VAR_PERSIST: return "a Persistent Integer";
     default:                    return "a";
     }
 }
@@ -735,7 +745,7 @@ static int node_fire(lua_State *L)
     sh_script_handle act = 0, *nodes = NULL;
     int mod, n = 0, i, fired = 0, cap = SH_SCRIPT_NODE_FIRST;
     if (!self)
-        return sh_script_refuse(L, "\"fire\" is called on a Script node, as node(\"name\"):fire(); it was called on %s",
+        return sh_script_refuse(L, "\"fire\" is called on a Script node, as snapmap.node(\"name\"):fire(); it was called on %s",
                                 lua_isnoneornil(L, 1) ? "nothing" : luaL_typename(L, 1));
     if (!lua_isnoneornil(L, 2)) act = (sh_script_handle)sh_script_check_entity(L, 2, "fire");
     /* every check is done: from here on nothing raises */
@@ -765,14 +775,15 @@ static int node_fire(lua_State *L)
         luaL_buffinit(L, &key);
         for (p = self->name; *p; p++) luaL_addchar(&key, fold(*p));
         luaL_pushresult(&key);
-        lua_pushfstring(L, "node(\"%s\"):fire() found no Script node of %s named \"%s\" in this map, so nothing fired. "
+        lua_pushfstring(L, "snapmap.node(\"%s\"):fire() found no Script node of %s named \"%s\" in this map, so nothing fired. "
                            "Place a Script node from %s and name it \"%s\".",
                         self->name, sh_script_mod_name(L), self->name, sh_script_mod_name(L), self->name);
         warn_once(L, REG_MISSED, lua_tostring(L, top + 1), lua_tostring(L, top + 2));
         lua_settop(L, top);
     }
+    lua_pushboolean(L, fired > 0);
     lua_pushinteger(L, fired);
-    return 1;
+    return 2;
 }
 
 static int node_tostring(lua_State *L)
@@ -794,13 +805,13 @@ static int node_index(lua_State *L)
 
 static int node_newindex(lua_State *L)
 {
-    return sh_script_refuse(L, "a Script node from node(\"name\") cannot be changed; keep your own values in a table");
+    return sh_script_refuse(L, "a Script node from snapmap.node(\"name\") cannot be changed; keep your own values in a table");
 }
 
 int sh_script_node_lua_node(lua_State *L)
 {
     size_t n = 0;
-    const char *name = check_node_name(L, 1, "node", &n);
+    const char *name = check_node_name(L, 1, "snapmap.node", &n);
     node_ud *ud = (node_ud *)lua_newuserdatauv(L, sizeof *ud + n, 0);
     memcpy(ud->name, name, n + 1);
     if (luaL_newmetatable(L, MT_NODE)) {
@@ -824,9 +835,10 @@ static const char *check_var(lua_State *L, const char *call, int *type, int *ind
     if (!s || !n)
         sh_script_refuse(L, "\"%s\" needs the name of a map variable, got %s", call,
                          lua_isnoneornil(L, 1) ? "nothing" : (s ? "an empty name" : luaL_typename(L, 1)));
+    if (strlen(s) != n) sh_script_refuse(L, "\"%s\" needs a variable name without zero bytes", call);
     found = sh_script_node_var_find(s, type, index, &other);
     if (found == 0)
-        sh_script_refuse(L, "\"%s\": this map has no Integer, Number, Boolean or String variable named \"%s\"; "
+        sh_script_refuse(L, "\"%s\": this map has no variable named \"%s\"; "
                          "check the name in the map's variables", call, s);
     if (found < 0)
         sh_script_refuse(L, "\"%s\": this map has more than one variable named \"%s\" (%s and %s variable); "
@@ -847,9 +859,52 @@ static int var_ready(lua_State *L, int type, int index, const char *name)
     return 0;
 }
 
+static const char *const components[] = { "r", "g", "b", "a" };
+
+static int resource_slot(lua_State *L, int type, int arg, const char *call)
+{
+    lua_Integer slot = -1;
+    if (type == SH_SCRIPT_VAR_EVENT)
+        return sh_script_refuse(L, "Use vars.fire(name, activator) for a Custom Event");
+    if (type != SH_SCRIPT_VAR_PLAYER && type != SH_SCRIPT_VAR_TEAM) {
+        if (!lua_isnoneornil(L, arg)) return sh_script_refuse(L, "%s only takes a slot for a resource", call);
+        return 0;
+    }
+    if (lua_isinteger(L, arg)) slot = lua_tointeger(L, arg);
+    else if (type == SH_SCRIPT_VAR_PLAYER && lua_isuserdata(L, arg) && g_ops.player_slot)
+        slot = g_ops.player_slot(g_ops.context, (sh_script_handle)sh_script_check_entity(L, arg, call));
+    if (slot < 0 || slot >= (type == SH_SCRIPT_VAR_PLAYER ? 4 : 5))
+        return sh_script_refuse(L, "%s needs %s", call, type == SH_SCRIPT_VAR_PLAYER ?
+                                "a live player or a player slot from 0 to 3" : "a team slot from 0 to 4");
+    return (int)slot;
+}
+
+static int l_vars_fire(lua_State *L)
+{
+    int type, index;
+    const char *name = check_var(L, "vars.fire", &type, &index);
+    sh_script_handle by = 0;
+    if (type != SH_SCRIPT_VAR_EVENT) return sh_script_refuse(L, "vars.fire needs a Custom Event. %s is %s variable", name, var_type_name(type));
+    if (!lua_isnoneornil(L, 2)) by = (sh_script_handle)sh_script_check_entity(L, 2, "vars.fire");
+    lua_pushboolean(L, g_ops.event && g_ops.event(g_ops.context, index, by));
+    return 1;
+}
+
 static void push_value(lua_State *L, const sh_script_node_value *v)
 {
     switch (v->type) {
+    case SH_SCRIPT_VAR_COLOR: {
+        int i;
+        lua_createtable(L, 0, 4);
+        for (i = 0; i < 4; ++i) { lua_pushnumber(L, v->rgba[i]); lua_setfield(L, -2, components[i]); }
+        break;
+    }
+    case SH_SCRIPT_VAR_CACHED:
+        if (v->cached) sh_script_push_entity(L, v->cached); else lua_pushnil(L);
+        break;
+    case SH_SCRIPT_VAR_PLAYER:
+    case SH_SCRIPT_VAR_TEAM:
+    case SH_SCRIPT_VAR_PERSIST:
     case SH_SCRIPT_VAR_INTEGER: lua_pushinteger(L, (lua_Integer)v->i); break;
     case SH_SCRIPT_VAR_NUMBER:  lua_pushnumber(L, (lua_Number)v->n); break;
     case SH_SCRIPT_VAR_BOOLEAN: lua_pushboolean(L, v->b); break;
@@ -863,10 +918,13 @@ int sh_script_node_lua_vars_get(lua_State *L)
     const char *name;
     int type, index;
     sh_script_node_value *v;
+    int slot;
     name = check_var(L, "vars.get", &type, &index);
+    slot = resource_slot(L, type, 2, "vars.get");
     if (!var_ready(L, type, index, name) || !g_ops.var_get) { lua_pushnil(L); return 1; }
     v = (sh_script_node_value *)calloc(1, sizeof *v);
     if (!v) return luaL_error(L, "not enough memory");
+    v->slot = slot;
     if (g_ops.var_get(g_ops.context, type, index, v) && v->type == type) push_value(L, v);
     else lua_pushnil(L);
     free(v->s);
@@ -882,7 +940,28 @@ int sh_script_node_lua_vars_set(lua_State *L)
     name = check_var(L, "vars.set", &type, &index);
     memset(&in, 0, sizeof in);
     in.type = type;
+    in.slot = resource_slot(L, type, 3, "vars.set");
     switch (type) {
+    case SH_SCRIPT_VAR_CACHED:
+        if (!lua_isnil(L, 2)) in.cached = (sh_script_handle)sh_script_check_entity(L, 2, "vars.set");
+        break;
+    case SH_SCRIPT_VAR_COLOR: {
+        int i;
+        if (!lua_istable(L, 2)) return sh_script_refuse(L, "vars.set needs a Color with r, g, b and a fields");
+        for (i = 0; i < 4; ++i) {
+            double component;
+            lua_getfield(L, 2, components[i]);
+            component = lua_tonumber(L, -1);
+            if (lua_type(L, -1) != LUA_TNUMBER || !isfinite(component) || fabs(component) > FLT_MAX)
+                return sh_script_refuse(L, "vars.set needs a finite Color component for %s", components[i]);
+            in.rgba[i] = (float)component;
+            lua_pop(L, 1);
+        }
+        break;
+    }
+    case SH_SCRIPT_VAR_PLAYER:
+    case SH_SCRIPT_VAR_TEAM:
+    case SH_SCRIPT_VAR_PERSIST:
     case SH_SCRIPT_VAR_INTEGER:
         if (lua_isinteger(L, 2)) in.i = (long long)lua_tointeger(L, 2);
         else {
@@ -929,15 +1008,50 @@ int sh_script_node_lua_vars_set(lua_State *L)
         return sh_script_refuse(L, "\"vars.set\" cannot write \"%s\"", name);
     }
     /* every check is done: from here on nothing raises but memory */
-    if (!var_ready(L, type, index, name) || !g_ops.var_set) { lua_pushnil(L); return 1; }
+    if (!var_ready(L, type, index, name) || !g_ops.var_set) { lua_pushboolean(L, 0); lua_pushnil(L); return 2; }
     stored = (sh_script_node_value *)calloc(1, sizeof *stored);
     if (!stored) return luaL_error(L, "not enough memory");
     ok = g_ops.var_set(g_ops.context, type, index, &in, stored);
-    if (ok && stored->type == type) push_value(L, stored);
+    ok = ok && stored->type == type;
+    lua_pushboolean(L, ok);
+    if (ok) push_value(L, stored);
     else lua_pushnil(L);
     free(stored->s);
     free(stored);
-    return 1;
+    return 2;
+}
+
+/* Copy the name under the map lock. Lua allocation and user callbacks may
+ * re-enter the runtime, so neither is allowed under this lock. */
+static int push_change(lua_State *L, int type, int index, int slot)
+{
+    char *name = NULL;
+    int i;
+    sh_script_node_value v = {0};
+    AcquireSRWLockShared(&g_map_lock);
+    for (i = 0; i < g_nvars; ++i)
+        if (g_vars[i].type == type && g_vars[i].index == index) { name = _strdup(g_vars[i].name); break; }
+    ReleaseSRWLockShared(&g_map_lock);
+    lua_pushstring(L, name);
+    free(name);
+    v.slot = slot < 0 ? 0 : slot;
+    if (g_ops.var_get && g_ops.var_get(g_ops.context, type, index, &v)) push_value(L, &v);
+    else lua_pushnil(L);
+    free(v.s);
+    if (slot >= 0) lua_pushinteger(L, slot); else lua_pushnil(L);
+    return 3;
+}
+
+int sh_snap_push_variable(lua_State *L, void *raw)
+{
+    const site_snapmap_variable *f = raw;
+    return push_change(L, f->p1, f->p2, -1);
+}
+
+int sh_snap_push_resource(lua_State *L, void *raw)
+{
+    const site_snapmap_resource *f = raw;
+    return push_change(L, f->p1, f->p2, f->p3);
 }
 
 /* ---- custom multi-pin logic node APIs & dispatch ------------------------ */
@@ -1027,6 +1141,7 @@ static void ensure_node_input_gc(lua_State *L)
 void sh_script_node_reset(void)
 {
     int i;
+    if (g_ops.reset) g_ops.reset(g_ops.context);
     for (i = 0; i < g_nin_listeners; i++) {
         free(g_in_listeners[i].target);
         free(g_in_listeners[i].pin);
@@ -1133,7 +1248,7 @@ static int l_on_node_input(lua_State *L)
     if (!target || !tn)
         return sh_script_refuse(L, "\"on.node_input\" needs a node type or name as its first argument, got %s",
                                 lua_isnoneornil(L, 1) ? "nothing" : (target ? "an empty name" : luaL_typename(L, 1)));
-    if (!pin || !pn)
+    if (!pin || !pn || strlen(pin) != pn)
         return sh_script_refuse(L, "\"on.node_input\" needs an input pin name as its second argument, got %s",
                                 lua_isnoneornil(L, 2) ? "nothing" : (pin ? "an empty name" : luaL_typename(L, 2)));
     if (lua_type(L, 3) != LUA_TFUNCTION)
@@ -1186,7 +1301,7 @@ static int l_fire_output(lua_State *L)
     const char *pin = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &pn) : NULL;
     sh_script_handle act = 0;
     int fired = 0;
-    if (!pin || !pn)
+    if (!pin || !pn || strlen(pin) != pn)
         return sh_script_refuse(L, "\"fire_output\" needs an output pin name, got %s",
                                 lua_isnoneornil(L, 2) ? "nothing" : (pin ? "an empty name" : luaL_typename(L, 2)));
     if (!lua_isnoneornil(L, 3))
@@ -1346,12 +1461,14 @@ const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN] = {
 #include "../../../companion_engine.h"
 #include "../../../sdk_logic_node.h"
 #include "script_api_snapmap.h"
+#include "../../script_api_common.h"
 
 #define ENT_NAME_DATA_OFF     0x388u      /* idEntity: name idStr +0x378, its char data */
 #define ENT_TARGETS_DATA_OFF  0x3F0u      /* idEntity: targets idList<idManagedClassPtr<idEntity>> */
 #define ENT_TARGETS_COUNT_OFF 0x3F8u
 #define ENT_TARGET_STRIDE     0x20u
 #define ENT_DECL_OFF          0x6D0u      /* idEntity: idDeclEntityDef* entityDef */
+#define DECL_NAME_OFF         0x08u      /* idDecl: atomic name */
 #define DECL_TEXT_OFF         0x38u       /* idDecl: char* textSource */
 #define DECL_TEXT_LEN_OFF     0x40u       /* idDecl: int textLength */
 #define DECL_INHERIT_OFF      0x58u       /* idDeclEntityDef: idAtomicString inherit */
@@ -1363,7 +1480,16 @@ const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN] = {
 #define VARS_NUM_OFF          0x168u
 #define VARS_NUM_BOUNDS_OFF   0x180u
 #define VARS_STR_OFF          0x198u
+#define VARS_COLOR_OFF        0x1B0u
 #define VARS_BOOL_OFF         0x1C8u
+#define VARS_PLAYER_OFF       0x1E0u
+#define VARS_TEAM_OFF         0x210u
+#define VARS_PERSIST_OFF      0x240u
+#define VARS_PERSIST_BOUNDS   0x298u
+#define VARS_MODEL_OFF        0x7E80u  /* rules entity, variableDataModel */
+#define VARS_CACHE_OFF        0xC88u   /* model, cachedEntities */
+#define EVENT_VAR_OFF         0xC88u   /* idSnapMapCustomEvent.varInfo */
+#define PERSIST_SLOTS         16       /* idStaticList<int,16> */
 #define IDSTR_SIZE            0x30u
 #define IDSTR_LEN_OFF         0x08u
 #define IDSTR_DATA_OFF        0x10u
@@ -1386,6 +1512,16 @@ static relay_fn        g_orig_logic_fire;
 static listener_fire_fn g_listener_fire;
 static fire_fn         g_fire;
 static var_changed_fn  g_var_changed;
+static void (*g_resource_changed)(void *logic, int type, int index, int slot);
+static void (*g_cache_set)(void *logic, int index, void *entity);
+static void (*g_cache_clear)(void *logic, int index);
+static void (*g_custom_event)(void *event, void *activator);
+static struct {
+    void *logic;
+    uint8_t *data;
+    unsigned mask;
+    int32_t original[PERSIST_SLOTS];
+} g_persistent;
 static idstr_assign_fn g_idstr_assign;
 static const uint8_t  *g_decl_anchor;
 static decl_type_fn    g_decl_type;
@@ -1557,6 +1693,8 @@ static int op_fire(void *context, sh_script_handle node, sh_script_handle activa
     return 1;
 }
 
+static void *resolve_target_ref(const uint8_t *ref);
+
 /* The variables block, the logic manager, and the list of `type`. */
 static int vars_of(int type, uint8_t **vars, void **logic, uint8_t **data, uint32_t *count)
 {
@@ -1564,6 +1702,11 @@ static int vars_of(int type, uint8_t **vars, void **logic, uint8_t **data, uint3
     size_t off;
     *vars = NULL; *logic = NULL; *data = NULL; *count = 0;
     switch (type) {
+    case SH_SCRIPT_VAR_COLOR: off = VARS_COLOR_OFF; break;
+    case SH_SCRIPT_VAR_PLAYER: off = VARS_PLAYER_OFF; break;
+    case SH_SCRIPT_VAR_TEAM: off = VARS_TEAM_OFF; break;
+    case SH_SCRIPT_VAR_CACHED: off = VARS_CACHE_OFF; break;
+    case SH_SCRIPT_VAR_PERSIST: off = VARS_PERSIST_OFF; break;
     case SH_SCRIPT_VAR_INTEGER: off = VARS_INT_OFF; break;
     case SH_SCRIPT_VAR_NUMBER:  off = VARS_NUM_OFF; break;
     case SH_SCRIPT_VAR_BOOLEAN: off = VARS_BOOL_OFF; break;
@@ -1575,8 +1718,11 @@ static int vars_of(int type, uint8_t **vars, void **logic, uint8_t **data, uint3
     if (!rd_ptr(gm, (void **)&vt) || !vt || !rd_ptr((const uint8_t *)vt + GAME_VARS_SLOT, &fn) || !fn) return 0;
     __try { *vars = (uint8_t *)((vars_fn)fn)(gm); }
     __except (av_only(GetExceptionCode())) { *vars = NULL; }
+    if (type == SH_SCRIPT_VAR_CACHED)
+        *vars = resolve_target_ref((const uint8_t *)*logic + VARS_MODEL_OFF);
     if (!*vars || !rd_ptr(*vars + off, (void **)data) || !rd_u32(*vars + off + 8, count) ||
         *count > VARS_MAX || (*count && !*data)) return 0;
+    if (type == SH_SCRIPT_VAR_PERSIST && *count > PERSIST_SLOTS) return 0;
     return 1;
 }
 
@@ -1594,6 +1740,22 @@ static int read_value(int type, const uint8_t *data, int index, sh_script_node_v
     out->type = type;
     __try {
         switch (type) {
+        case SH_SCRIPT_VAR_CACHED: {
+            void *ent = resolve_target_ref(data + (size_t)index * ENT_TARGET_STRIDE);
+            out->cached = ent ? sh_script_api_handle_of(ent) : 0;
+            break;
+        }
+        case SH_SCRIPT_VAR_COLOR:
+            memcpy(out->rgba, data + (size_t)index * sizeof out->rgba, sizeof out->rgba);
+            break;
+        case SH_SCRIPT_VAR_PLAYER:
+        case SH_SCRIPT_VAR_TEAM: {
+            int owners = type == SH_SCRIPT_VAR_PLAYER ? 4 : 5;
+            if (out->slot < 0 || out->slot >= owners) return 0;
+            out->i = ((const int32_t *)data)[index * (owners + 2) + out->slot];
+            break;
+        }
+        case SH_SCRIPT_VAR_PERSIST:
         case SH_SCRIPT_VAR_INTEGER: out->i = ((const int32_t *)data)[index]; break;
         case SH_SCRIPT_VAR_NUMBER:  out->n = ((const float *)data)[index]; break;
         case SH_SCRIPT_VAR_BOOLEAN: out->b = data[index] != 0; break;
@@ -1633,18 +1795,71 @@ static int op_var_set(void *context, int type, int index, const sh_script_node_v
     (void)context;
     if (!vars_of(type, &vars, &logic, &data, &count) || index < 0 || (uint32_t)index >= count) return 0;
     if (type == SH_SCRIPT_VAR_STRING && !g_idstr_assign) return 0;
-    if ((type == SH_SCRIPT_VAR_INTEGER || type == SH_SCRIPT_VAR_NUMBER) &&
-        !rd_ptr(vars + (type == SH_SCRIPT_VAR_INTEGER ? VARS_INT_BOUNDS_OFF : VARS_NUM_BOUNDS_OFF), (void **)&bounds))
-        return 0;
+    if (type == SH_SCRIPT_VAR_INTEGER || type == SH_SCRIPT_VAR_NUMBER || type == SH_SCRIPT_VAR_PERSIST) {
+        size_t off = type == SH_SCRIPT_VAR_INTEGER ? VARS_INT_BOUNDS_OFF :
+                     type == SH_SCRIPT_VAR_NUMBER ? VARS_NUM_BOUNDS_OFF : VARS_PERSIST_BOUNDS;
+        uint32_t n;
+        if (!rd_ptr(vars + off, (void **)&bounds) || !rd_u32(vars + off + 8, &n) || (uint32_t)index >= n)
+            return 0;
+    }
+    stored->slot = in->slot;
     __try {
         switch (type) {
+        case SH_SCRIPT_VAR_CACHED: {
+            uint8_t *ref = data + (size_t)index * ENT_TARGET_STRIDE;
+            void *before = resolve_target_ref(ref);
+            void *after = in->cached ? entity_of(in->cached) : NULL;
+            if (!g_cache_set || !g_cache_clear || (in->cached && !after)) return 0;
+            if (after) g_cache_set(logic, index, after);
+            else g_cache_clear(logic, index);
+            changed = before != resolve_target_ref(ref);
+            break;
+        }
+        case SH_SCRIPT_VAR_COLOR: {
+            float *slot = (float *)data + index * 4;
+            if (memcmp(slot, in->rgba, sizeof in->rgba)) {
+                memcpy(slot, in->rgba, sizeof in->rgba);
+                changed = 1;
+            }
+            break;
+        }
+        case SH_SCRIPT_VAR_PLAYER:
+        case SH_SCRIPT_VAR_TEAM: {
+            /* value[owners] is followed by the row's own min and max. */
+            int owners = type == SH_SCRIPT_VAR_PLAYER ? 4 : 5;
+            int32_t *row = (int32_t *)data + index * (owners + 2);
+            int32_t v = (int32_t)in->i;
+            if (!g_resource_changed || in->slot < 0 || in->slot >= owners) return 0;
+            if (v < row[owners]) v = row[owners];
+            if (v > row[owners + 1]) v = row[owners + 1];
+            if (row[in->slot] != v) {
+                row[in->slot] = v;
+                g_resource_changed(logic, type, index, in->slot);
+            }
+            break;
+        }
+        case SH_SCRIPT_VAR_PERSIST:
         case SH_SCRIPT_VAR_INTEGER: {
             int32_t *slot = (int32_t *)data + index;
             long long v = in->i, lo = LLONG_MIN, hi = LLONG_MAX;
             if (bounds) { lo = ((const int32_t *)bounds)[index * 2]; hi = ((const int32_t *)bounds)[index * 2 + 1]; }
             if (v < lo) v = lo;              /* the stock Operation's order: the minimum, then the maximum */
             if (v > hi) v = hi;
-            if (*slot != (int32_t)v) { *slot = (int32_t)v; changed = 1; }
+            if (*slot != (int32_t)v) {
+                if (type == SH_SCRIPT_VAR_PERSIST) {
+                    if (g_persistent.logic != logic || g_persistent.data != data) {
+                        g_persistent.logic = logic;
+                        g_persistent.data = data;
+                        g_persistent.mask = 0;
+                    }
+                    if (!(g_persistent.mask & (1u << index))) {
+                        g_persistent.original[index] = *slot;
+                        g_persistent.mask |= 1u << index;
+                    }
+                }
+                *slot = (int32_t)v;
+                changed = 1;
+            }
             break;
         }
         case SH_SCRIPT_VAR_NUMBER: {
@@ -1683,11 +1898,60 @@ static int op_var_set(void *context, int type, int index, const sh_script_node_v
         if (!InterlockedExchange(&g_fault_logged, 1)) node_log("SCRIPTS: writing a map variable faulted");
         return 0;
     }
-    return read_value(type, data, index, stored);
+    return op_var_get(context, type, index, stored);
+}
+
+static void reset_persistent(void *ctx)
+{
+    uint8_t *vars, *data;
+    void *logic;
+    uint32_t count, i;
+    (void)ctx;
+    /* Do not notify scripts or write a replacement map during shutdown. */
+    if (g_persistent.mask && vars_of(SH_SCRIPT_VAR_PERSIST, &vars, &logic, &data, &count) &&
+        logic == g_persistent.logic && data == g_persistent.data) {
+        for (i = 0; i < count; ++i)
+            if (g_persistent.mask & (1u << i)) ((int32_t *)data)[i] = g_persistent.original[i];
+    }
+    memset(&g_persistent, 0, sizeof g_persistent);
+}
+
+static int op_player_slot(void *ctx, sh_script_handle player)
+{
+    void *ent = entity_of(player);
+    uint32_t number;
+    (void)ctx;
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER ||
+        !rd_u32((const uint8_t *)ent + SH_SCRIPT_ENT_NUMBER, &number) || number >= 4) return -1;
+    return (int)number;
+}
+
+static int op_custom_event(void *ctx, int index, sh_script_handle by)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *act = by ? entity_of(by) : NULL;
+    int i, count;
+    (void)ctx;
+    if (!e || !e->resolve || !e->slots || !e->slot_spawn_id || !e->is_class ||
+        !g_custom_event || (by && !act)) return 0;
+    count = e->slots();
+    for (i = 0; i < count; ++i) {
+        uint32_t id = e->slot_spawn_id(i), type, var;
+        void *ent = id != SH_SCRIPT_SPAWN_ID_NONE ? e->resolve(id) : NULL;
+        if (ent && e->is_class(ent, "idSnapMapCustomEvent") == 1 &&
+            rd_u32((const uint8_t *)ent + EVENT_VAR_OFF, &type) && type == SH_SCRIPT_VAR_EVENT &&
+            rd_u32((const uint8_t *)ent + EVENT_VAR_OFF + 4, &var) && var == (uint32_t)index) {
+            /* Fire broadcasts the index to every copy of the event. */
+            g_custom_event(ent, act);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static const sh_script_node_ops k_engine_ops = {
-    NULL, op_nodes, op_node_uid, op_fire, op_var_count, op_var_get, op_var_set
+    NULL, op_nodes, op_node_uid, op_fire, op_var_count, op_var_get, op_var_set,
+    op_custom_event, op_player_slot, reset_persistent
 };
 
 /* ---- engine-side custom multi-pin logic nodes --------------------------- */
@@ -1707,6 +1971,28 @@ static void *find_entitydef_decl(const char *name)
         decl = g_decl_find(mgr, name, 0);
     } __except (av_only(GetExceptionCode())) { decl = NULL; }
     return decl;
+}
+
+/* Companion chains deliberately stop outside mods/. Stock palette entities
+ * are either the pin decl itself or map instances inheriting it. Match the
+ * first stock pin, never a more general action farther up the hierarchy. */
+int sh_script_snapmap_matches(void *entity, const char *def)
+{
+    const char *family = !_strnicmp(def, "snapmaps/action/", 16) ? "snapmaps/action/" : "snapmaps/listener/";
+    size_t len = strlen(family);
+    void *decl = NULL;
+    if (!entity || !rd_ptr((const uint8_t *)entity + ENT_DECL_OFF, &decl)) return 0;
+    __try {
+        for (int depth = 0; decl && depth < 16; ++depth) {
+            const char *name = *(const char *const *)((const uint8_t *)decl + DECL_NAME_OFF);
+            const char *parent = *(const char *const *)((const uint8_t *)decl + DECL_INHERIT_OFF);
+            if (name && !_strnicmp(name, family, len)) return !_stricmp(name, def);
+            if (!parent || !*parent) return 0;
+            if (!_strnicmp(parent, family, len)) return !_stricmp(parent, def);
+            decl = find_entitydef_decl(parent);
+        }
+    } __except (av_only(GetExceptionCode())) {}
+    return 0;
 }
 
 static void read_decl_text_safe(const void *decl, const char **out_text, size_t *out_len)
@@ -1842,25 +2128,41 @@ static int eng_ln_fire_output(void *ctx, sh_script_handle node_h, const char *ou
     void *tdata = NULL;
     uint32_t tcount = 0, i;
     int fired = 0;
+    uint32_t *ids, matched = 0;
     (void)ctx;
-    if (!ent || !output_pin || !output_pin[0] || !g_listener_fire) return 0;
+    const sh_script_engine *e = sh_script_api_engine();
+    char def[256];
+    int stock = sh_script_snapmap_pin(output_pin, def, sizeof def) && !_strnicmp(def, "snapmaps/listener/", 18);
+    if (!ent || !output_pin || !output_pin[0] || !g_listener_fire || (act_h && !act)) return 0;
     if (!rd_ptr((const uint8_t *)ent + ENT_TARGETS_DATA_OFF, &tdata) || !tdata ||
         !rd_u32((const uint8_t *)ent + ENT_TARGETS_COUNT_OFF, &tcount) || tcount == 0 || tcount >= 4096)
         return 0;
+    /* A listener may change this wire list or remove another listener.
+     * Resolve the matched spawns again after each user callback. */
+    if (!e || !e->resolve || !(ids = malloc(tcount * sizeof *ids))) return 0;
     for (i = 0; i < tcount; i++) {
         void *tgt = resolve_target_ref((const uint8_t *)tdata + (size_t)i * ENT_TARGET_STRIDE);
         char nt[160] = { 0 }, pn[64] = { 0 };
         if (!tgt) continue;
-        if (!identify_pin_entity(tgt, 1, nt, sizeof nt, pn, sizeof pn)) continue;
-        if (_stricmp(pn, output_pin)) continue;
+        if (!identify_pin_entity(tgt, 1, nt, sizeof nt, pn, sizeof pn) || _stricmp(pn, output_pin)) {
+            if (!stock || !e->is_class || e->is_class(tgt, "idSnapMapListener") != 1 ||
+                !sh_script_snapmap_matches(tgt, def)) continue;
+        }
+        ids[matched++] = spawn_id_of(tgt);
+    }
+    for (i = 0; i < matched; ++i) {
+        void *tgt = ids[i] != SH_SCRIPT_SPAWN_ID_NONE ? e->resolve(ids[i]) : NULL;
+        if (!tgt) continue;
+        if (act_h && !(act = entity_of(act_h))) break;
         __try {
             g_listener_fire(tgt, act);
             fired++;
         } __except (av_only(GetExceptionCode())) {
             if (!InterlockedExchange(&g_fault_logged, 1))
-                node_log("SCRIPTS: firing a custom logic node's output pin faulted");
+                node_log("SCRIPTS: firing the node's output pin faulted");
         }
     }
+    free(ids);
     return fired > 0;
 }
 
@@ -2022,6 +2324,18 @@ int sh_script_node_install(const sig_result *results, size_t count, const uint8_
         }
         if (i == SH_SCRIPT_NODE_SIG_FIRE_OUTPUT) g_fire = (fire_fn)r.addr;
         else g_var_changed = (var_changed_fn)r.addr;
+    }
+    if (sh_sig_resolve_id(module_base, SH_SIG_NodeResourceChanged, &r) == SIG_OK)
+        g_resource_changed = (void (*)(void *, int, int, int))r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_NodeCustomEventFire, &r) == SIG_OK)
+        g_custom_event = (void (*)(void *, void *))r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_NodeCachedEntitySet, &r) == SIG_OK)
+        g_cache_set = (void (*)(void *, int, void *))r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_NodeCachedEntityClearCall, &r) == SIG_OK) {
+        const uint8_t *call = (const uint8_t *)r.addr;
+        int32_t disp;
+        memcpy(&disp, call + 1, sizeof disp);
+        g_cache_clear = (void (*)(void *, int))(call + 5 + disp);
     }
     if (sh_sig_resolve_id(module_base, SH_SIG_LogicFireDoAction, &r) == SIG_OK)
         g_logic_fire_target = (void *)r.addr;

@@ -1,5 +1,5 @@
 /* script_api_snapmap.h -- Universal SnapMap Action interception
- * (on.snapmap_action), Timeline playback control (play/stop/pause/resume/
+ * (on.before_snapmap_action), Timeline playback control (play/stop/pause/resume/
  * seek/elapsed), and Encounter Manager linking (link_encounter) for Pillar 10.
  * Pure half builds standalone under SH_SCRIPT_PURE.
  *
@@ -13,7 +13,7 @@
  *   e:timeline_elapsed()           -> integer ms (-1 when stopped)
  *
  * Hook:
- *   on.snapmap_action(key, fn(action, activator, info))
+ *   on.before_snapmap_action(key, fn(action, activator, info))
  *     info = { def = ..., class = ... }
  *     Return false to suppress the SnapMap action's native execution.
  */
@@ -36,8 +36,13 @@ typedef struct sh_script_snapmap_engine {
     int (*timeline_resume)(void *ent);
     int (*timeline_seek)(void *ent, int ms);
     int (*timeline_elapsed)(void *ent);
+    int (*wired)(void *action, const char *def, void *target);
+    void (*add_target)(void *action, void *target);
+    void (*action_slot)(void *action, void *activator);
 } sh_script_snapmap_engine;
 
+int sh_script_snapmap_pin(const char *pin, char *def, size_t cap);
+void sh_script_snapmap_wire(void *listener, void *activator);
 void sh_script_snapmap_set_engine(const sh_script_snapmap_engine *engine);
 void sh_script_snapmap_register(void);
 void sh_script_snapmap_reset(void);
@@ -48,6 +53,7 @@ int  sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
                                     const char *text);
 
 #ifndef SH_SCRIPT_PURE
+int sh_script_snapmap_matches(void *entity, const char *def);
 int sh_script_snapmap_install(const uint8_t *module_base);
 #endif
 

@@ -1,0 +1,199 @@
+{
+  "sites": [
+    {
+      "site": "save",
+      "kind": "inline",
+      "target": "SnapRestorePointSave",
+      "stolen": 14,
+      "after_call": true,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idSnapMapAction_Player_SaveApplyRestorePoint*",
+          "idEntity*"
+        ]
+      },
+      "args": [
+        {
+          "name": "player",
+          "type": "player",
+          "from": 1
+        }
+      ],
+      "doc": "Runs after SnapMap saves a player's restore point.",
+      "fix": "relative_call",
+      "fix_at": 9
+    },
+    {
+      "site": "restore",
+      "kind": "inline",
+      "target": "SnapRestorePointApply",
+      "stolen": 19,
+      "after_call": true,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idSnapMapGameEntity_Player*",
+          "idEntity*"
+        ]
+      },
+      "args": [
+        {
+          "name": "player",
+          "type": "player",
+          "from": 1
+        }
+      ],
+      "doc": "Runs after SnapMap applies a player's restore point."
+    },
+    {
+      "site": "variable",
+      "kind": "inline",
+      "target": "NodeVarChanged",
+      "stolen": 15,
+      "after_call": true,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameChallenge_Coop*",
+          "int",
+          "int"
+        ]
+      },
+      "args": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "integer|number|boolean|string|table|entity|nil"
+        },
+        {
+          "name": "who",
+          "type": "integer|nil"
+        }
+      ],
+      "push": "sh_snap_push_variable",
+      "doc": "Runs after map logic processes a change, including changes to resources."
+    },
+    {
+      "site": "resource",
+      "kind": "inline",
+      "target": "NodeResourceChanged",
+      "stolen": 15,
+      "after_call": true,
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameChallenge_Coop*",
+          "int",
+          "int",
+          "int"
+        ]
+      },
+      "args": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "integer|number|boolean|string|table|entity|nil"
+        },
+        {
+          "name": "who",
+          "type": "integer|nil"
+        }
+      ],
+      "push": "sh_snap_push_resource",
+      "doc": "Runs after map logic processes a change, including changes to resources.",
+      "feeds": [
+        "variable"
+      ]
+    },
+    {
+      "site": "wire",
+      "target": "ListenerSimpleFire",
+      "stolen": 19,
+      "kind": "inline",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idSnapMapListener*",
+          "idEntity*"
+        ]
+      },
+      "doc": "SnapMap wire listener dispatch."
+    },
+    {
+      "site": "activator",
+      "target": "SnapActivatorWalk",
+      "stolen": 14,
+      "kind": "inline",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*",
+          "int*",
+          "void*",
+          "void*"
+        ]
+      },
+      "doc": "SnapMap activator listener dispatch."
+    },
+    {
+      "site": "droppable",
+      "target": "SnapDroppableWalk",
+      "stolen": 14,
+      "kind": "inline",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*",
+          "int*",
+          "void*",
+          "void*"
+        ]
+      },
+      "doc": "SnapMap droppable listener dispatch."
+    },
+    {
+      "site": "ai_killed",
+      "target": "SnapAIKilledWalk",
+      "stolen": 14,
+      "kind": "inline",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*",
+          "void*",
+          "void*",
+          "int*"
+        ]
+      },
+      "doc": "SnapMap ai_killed listener dispatch."
+    },
+    {
+      "site": "incapacitated",
+      "target": "SnapIncapacitatedWalk",
+      "stolen": 14,
+      "kind": "inline",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idEntity*",
+          "void*",
+          "void*"
+        ]
+      },
+      "doc": "SnapMap incapacitated listener dispatch."
+    }
+  ]
+}
+

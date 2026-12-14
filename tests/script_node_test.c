@@ -463,7 +463,7 @@ static void test_door(void)
     g_folder_salt = NULL;
 }
 
-/* node() and vars */
+/* snapmap.node() and vars */
 
 static void test_api(void)
 {
@@ -472,7 +472,7 @@ static void test_api(void)
     int mod;
     static const struct { const char *salt, *text, *want; } refusals[] = {
         { "refuse01", "api = 1\n\nvars.get(\"nope\")\n",
-          "scripts\\main.lua line 3: \"vars.get\": this map has no Integer, Number, Boolean or String variable named \"nope\"" },
+          "scripts\\main.lua line 3: \"vars.get\": this map has no variable named \"nope\"" },
         { "refuse02", "api = 1\n\nvars.set(\"Score\", 2.5)\n",
           "scripts\\main.lua line 3: \"vars.set\": \"Score\" is an Integer variable, so it needs a whole number, got 2.5" },
         { "refuse03", "api = 1\n\nvars.get(\"dup\")\n",
@@ -481,9 +481,9 @@ static void test_api(void)
           "\"Door Open\" is a Boolean variable, so it needs true or false, got number" },
         { "refuse05", "api = 1\n\nvars.set(\"speed\", \"fast\")\n",
           "\"speed\" is a Number variable, so it needs a number, got string" },
-        { "refuse06", "api = 1\nnode()\n", "\"node\" needs the name of a Script node, got nothing" },
-        { "refuse07", "api = 1\nnode(\"x\").fire()\n", "\"fire\" is called on a Script node, as node(\"name\"):fire(); it was called on nothing" },
-        { "refuse08", "api = 1\nnode(\"x\"):fire(5)\n", "\"fire\" needs an entity here, got number" },
+        { "refuse06", "api = 1\nsnapmap.node()\n", "\"snapmap.node\" needs the name of a Script node, got nothing" },
+        { "refuse07", "api = 1\nsnapmap.node(\"x\").fire()\n", "\"fire\" is called on a Script node, as snapmap.node(\"name\"):fire(); it was called on nothing" },
+        { "refuse08", "api = 1\nsnapmap.node(\"x\"):fire(5)\n", "\"fire\" needs an entity here, got number" },
         { "refuse09", "api = 1\n\nvars.get = nil\n", "it cannot be changed" },
         { "refuse10", "api = 1\n\nvars.set(\"Score\", 2^40)\n", "is too large for it" },
     };
@@ -499,18 +499,18 @@ static void test_api(void)
         "  print('score', vars.get('Score'), math.type(vars.get('Score')))\n"
         "  print('set score', vars.set('score', 150))\n"           /* clamped to 100 */
         "  print('set lives', vars.set('Lives', 3))\n"             /* unchanged: no notification */
-        "  print('speed', vars.set('speed', 2.5), vars.get('Gravity'))\n"
-        "  print('flag', vars.set('Door Open', true), vars.get('door open'))\n"
+        "  print('speed', select(2, vars.set('speed', 2.5)), vars.get('Gravity'))\n"
+        "  print('flag', select(2, vars.set('Door Open', true)), vars.get('door open'))\n"
         "  print('text', vars.set('label', 'hello'), vars.set('label', 'hello'))\n"
-        "  print('long', #vars.set('label', string.rep('w', 50000)), #vars.get('label'))\n"
+        "  print('long', #select(2, vars.set('label', string.rep('w', 50000))), #vars.get('label'))\n"
         "  vars.set('label', 'hello')\n"
-        "  print('n', tostring(node('open_door')), node('open_door').name)\n"
-        "  print('fired', node('OPEN_DOOR'):fire(), node('open_door'):fire(nil))\n"
-        "  print('missing', node('no_such_node'):fire(), node('no_such_node'):fire())\n"
+        "  print('n', tostring(snapmap.node('open_door')), snapmap.node('open_door').name)\n"
+        "  print('fired', snapmap.node('OPEN_DOOR'):fire(), snapmap.node('open_door'):fire(nil))\n"
+        "  print('missing', snapmap.node('no_such_node'):fire(), snapmap.node('no_such_node'):fire())\n"
         "  local nm = string.rep('n', 300)\n"
-        "  print('longnode', #node(nm).name, tostring(node(nm)) == 'Script node \"' .. nm .. '\"')\n"
+        "  print('longnode', #snapmap.node(nm).name, tostring(snapmap.node(nm)) == 'Script node \"' .. nm .. '\"')\n"
         "  on.input(string.rep('i', 300), function() end)\n"
-        "  test_many(300) print('many', node('open_door'):fire()) test_many(0)\n"
+        "  test_many(300) print('many', snapmap.node('open_door'):fire()) test_many(0)\n"
         "end)\n";
     g_nmem++;
     CHECK(sh_script_map_open() == 1);
@@ -524,19 +524,19 @@ static void test_api(void)
     log_of("varsmod1");
     printf("%s", g_out);
     CHECK(strstr(g_out, "score\t10\tinteger\n") != NULL);
-    CHECK(strstr(g_out, "set score\t100\n") != NULL && g_int[1] == 100);
-    CHECK(strstr(g_out, "set lives\t3\n") != NULL);
+    CHECK(strstr(g_out, "set score\ttrue\t100\n") != NULL && g_int[1] == 100);
+    CHECK(strstr(g_out, "set lives\ttrue\t3\n") != NULL);
     CHECK(g_notified[SH_SCRIPT_VAR_INTEGER] == 1);
     CHECK(strstr(g_out, "speed\t2.5\t9.8") != NULL && g_notified[SH_SCRIPT_VAR_NUMBER] == 1);
     CHECK(strstr(g_out, "flag\ttrue\ttrue\n") != NULL && g_bool[0] == 1 && g_notified[SH_SCRIPT_VAR_BOOLEAN] == 1);
-    CHECK(strstr(g_out, "text\thello\thello\n") != NULL && g_notified[SH_SCRIPT_VAR_STRING] == 3);
+    CHECK(strstr(g_out, "text\ttrue\ttrue\thello\n") != NULL && g_notified[SH_SCRIPT_VAR_STRING] == 3);
     CHECK(strstr(g_out, "long\t50000\t50000\n") != NULL);   /* a String variable's text of any length */
     CHECK(strstr(g_out, "n\tScript node \"open_door\"\topen_door\n") != NULL);
-    CHECK(strstr(g_out, "fired\t1\t1\n") != NULL && g_nfired >= 2 && g_fired[0].activator == 0);   /* the 300 fired below count too */
-    CHECK(strstr(g_out, "missing\t0\t0\n") != NULL);
-    CHECK(strstr(g_out, "many\t300\n") != NULL);   /* every node of the mod fires: no count is the limit */
+    CHECK(strstr(g_out, "fired\ttrue\ttrue\t1\n") != NULL && g_nfired >= 2 && g_fired[0].activator == 0);   /* the 300 fired below count too */
+    CHECK(strstr(g_out, "missing\tfalse\tfalse\t0\n") != NULL);
+    CHECK(strstr(g_out, "many\ttrue\t300\n") != NULL);   /* every node of the mod fires: no count is the limit */
     CHECK(strstr(g_out, "longnode\t300\ttrue\n") != NULL);   /* a node name of any length */
-    CHECK(strstr(g_out, "Warning: scripts\\main.lua line 14: node(\"no_such_node\"):fire() found no Script node of Vars Mod "
+    CHECK(strstr(g_out, "Warning: scripts\\main.lua line 14: snapmap.node(\"no_such_node\"):fire() found no Script node of Vars Mod "
                         "named \"no_such_node\" in this map, so nothing fired. Place a Script node from Vars Mod and name it "
                         "\"no_such_node\".\n") != NULL);
     {
@@ -555,7 +555,7 @@ static void test_api(void)
     CHECK(sh_script_map_open() == 1);
     sh_script_tick(0.0, 0.0);
     log_of("varsoff1");
-    CHECK(strstr(g_out, "off\tnil\tnil\tnil\n") != NULL);
+    CHECK(strstr(g_out, "off\tnil\tfalse\tnil\n") != NULL);
     CHECK(strstr(g_out, "the map's variable \"Score\" could not be read here, so vars left it alone.") != NULL);
     CHECK(sh_script_status("varsoff1") == SH_SCRIPT_RUNNING);
     sh_script_map_close(1);

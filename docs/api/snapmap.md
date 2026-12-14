@@ -8,22 +8,26 @@ How to read a call, the handle kinds, realms, teardown classes and how hooks com
 
 Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.
 
-`vars`: The map's Integer, Number, Boolean and String variables, by name.
+`snapmap`: The map's Script nodes.
 
-`node`: A Script node of the map, as returned by node(name); it only holds the name, so it can be made before the node exists. It carries `node.name` (string: The name the node was asked for, as written).
+`vars`: Named map variables, player and team resources, cached entities and custom events.
+
+`node`: A handle from snapmap.node(name). It looks up matching nodes when fired. It carries `node.name` (string: The name the node was asked for, as written).
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `node(name)` | `node` | shared | none | Returns a handle for the Script nodes of the map that have this name, so the script can fire them. |
-| `vars.get(name)` | `integer\|number\|boolean\|string\|nil` | server | none | Reads a map variable. |
-| `vars.set(name, value)` | `integer\|number\|boolean\|string\|nil` | server | entity | Writes a map variable, which the map's own logic sees at once. |
-| `node:fire([activator])` | `integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
-| `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires a named output pin on a custom logic node entity so downstream wires activate. |
+| `snapmap.node(name)` | `node` | shared | none | Returns a handle for the Script nodes of the map that have this name, so the script can fire them. |
+| `vars.get(name [, who])` | `integer\|number\|boolean\|string\|table\|entity\|nil` | server | none | Reads a map variable. |
+| `vars.set(name, value [, who])` | `boolean, integer\|number\|boolean\|string\|table\|entity\|nil` | server | entity | Applies the variable bounds, notifies map logic on change and restores Persistent Integer writes at map end. |
+| `node:fire([activator])` | `boolean, integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
+| `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires matching stock or custom outputs wired from this entity with each listener's configured delay. |
 | `e:node_props()` | `table` | server | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
+| `vars.fire(name [, activator])` | `boolean` | server | entity | Fires a placed Custom Event by name, once, with the optional activator. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.node_input(node_type, input_pin, fn(node_ent, activator, props))` |  | notify | server | Calls the handler when a custom logic node's named input pin is triggered. |
+| `on.variable(key, fn(name, value, who) [, opts])` |  | notify | server | Runs after map logic processes a change, including changes to resources. |
 
 ## snapmap/snapmap
 
@@ -38,8 +42,12 @@ SnapMap's own logic: intercepting action nodes, controlling Timelines and linkin
 | `tl:timeline_resume()` | `boolean` | server | entity | Continues a Timeline that timeline_pause paused. |
 | `tl:timeline_seek(ms)` | `boolean` | server | entity | Moves a Timeline to a point in time so playback continues from there. |
 | `tl:timeline_elapsed()` | `integer` | server | none | Returns how many milliseconds a Timeline has been playing. |
-| `e:signal(event [, activator])` | `boolean\|nil` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
+| `e:signal(event [, activator])` | `boolean` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
+| `e:input(pin [, activator [, props]])` | `boolean` | server | entity | Sends an input through the stock action slot, preserving the settings and delay of an existing single-target wire when no properties are supplied. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.snapmap_action(key, fn(node, activator, info) [, opts])` | `boolean\|nil` false stops the node from running and stops later handlers; anything else lets it run. | filter | server | Calls the handler before every SnapMap action node runs; returning false suppresses the node. |
+| `on.before_snapmap_action(key, fn(node, activator, info) [, opts])` | `boolean\|nil` false stops the node from running and stops later handlers; anything else lets it run. | filter | server | Calls the handler before every SnapMap action node runs; returning false suppresses the node. |
+| `on.wire(key, fn(listener, activator) [, opts])` |  | notify | server | Observes each listener before it forwards an activation, optionally filtering by class or entityDef. |
+| `on.save(key, fn(player) [, opts])` |  | notify | server | Runs after SnapMap saves a player's restore point. |
+| `on.restore(key, fn(player) [, opts])` |  | notify | server | Runs after SnapMap applies a player's restore point. |

@@ -10,6 +10,6 @@ local on_count = 0
 on.input("switch_used", function(switch_node, activator)
   on_count = on_count + 1
   if on_count == 3 then
-    node("open_door"):fire(activator)
+    snapmap.node("open_door"):fire(activator)
   end
 end)

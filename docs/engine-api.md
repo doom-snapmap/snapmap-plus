@@ -136,7 +136,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
-| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 14 | 2 |
+| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 16 | 6 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 18 |
 

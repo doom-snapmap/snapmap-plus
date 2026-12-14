@@ -510,7 +510,7 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 
 /* The static pass over one script's text, without running it: Lua's own tokens are read (comments, strings and
  * numbers stepped over), so a call is found where it is a call and never inside a string or a comment. A literal
- * call of on.<event>("<name>", ...) is BIND, on.input("<node>", ...) INPUT, node("<node>") OUTPUT and
+ * call of on.<event>("<name>", ...) is BIND, on.input("<node>", ...) INPUT, snapmap.node("<node>") OUTPUT and
  * require("<module>") REQUIRE, with SH_MB_SCRIPT_DYNAMIC or'ed in (name NULL) when the argument is not a string
  * literal. `event` is the word after "on." ("input" for inputs, "" otherwise), `line` 1-based; on.map_start and
  * on.map_end are not reported. Pure. */

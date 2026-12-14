@@ -185,6 +185,7 @@ typedef struct ms_bundle {
     int workshop;                         /* a Workshop release folder (modworkshop.h): read-only, outside mods\; `folder`
                                            * is its absolute path; a mods\ folder of the same salt serves instead */
     int reg_relevant;                     /* registries: it states intent, carries a registry file, encounter or weapon */
+    int has_spawn_choices;
     int has_weapon_decls;                 /* carries weapon or weaponComponentFromEntity inspector decls */
     const char *registries;               /* the product block's "registries" object (JSON), or NULL */
     const char *edits;                    /* the product block's "edits" array (JSON, derived edits), or NULL */
@@ -286,6 +287,7 @@ typedef struct ms_index {
     int ngrown;
     sh_mr_weapon *grown_weapons;          /* the installed mods' Toybox weapons the inspectors offer (index arena) */
     int ngrown_weapons;
+    int has_spawn_choices;
     int has_weapon_decls;                 /* at least one admitted bundle carries weapon/weapon-inspector decls */
 } ms_index;
 

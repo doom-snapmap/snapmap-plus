@@ -725,7 +725,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "event_hook",
-    "exists": false,
+    "exists": true,
     "table": "events",
     "key": "notice_CancelSpawnRequest",
     "policy": {
@@ -1393,7 +1393,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "obj:input('action/objective/show', player)",
     "table": "nodes",
     "policy": {
@@ -1414,7 +1414,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "on.wire('idSnapMapListener_OnSnapScoreReached', function(l, p) end)",
     "table": "nodes",
     "policy": {
@@ -1435,7 +1435,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "if vars.get('coins', p) >= 10 then shop:input('action/resource/spend', p) end",
     "table": "nodes",
     "policy": {
@@ -1456,7 +1456,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "loadout:input('action/player/give_loadout', player)",
     "table": "nodes",
     "policy": {
@@ -1477,7 +1477,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "on.wire('idSnapMapListener_PlayerInput', function(l, p) end)",
     "table": "nodes",
     "policy": {
@@ -1498,7 +1498,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "msg:input('action/message/show', player)",
     "table": "nodes",
     "policy": {
@@ -1519,7 +1519,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "team:input('action/team/assign', player)",
     "table": "nodes",
     "policy": {
@@ -1540,7 +1540,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "cam:input('action/camera/activate', player)",
     "table": "nodes",
     "policy": {
@@ -1561,7 +1561,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "enc:input('action/encounter/spawn')",
     "table": "nodes",
     "policy": {
@@ -1582,7 +1582,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "for _, p in ipairs(entity.players()) do ... end",
     "table": "nodes",
     "policy": {
@@ -1603,7 +1603,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "counter:input('action/counter/modify')",
     "table": "nodes",
     "policy": {
@@ -1624,7 +1624,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "endgame:input('action/end_game', player)",
     "table": "nodes",
     "policy": {
@@ -1645,7 +1645,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "for _, e in ipairs(game.entities()) do if e:class() == 'idSnapMapGameEntity_Module' then print(e:get('moduleIndex')) end end",
     "table": "nodes",
     "policy": {
@@ -1666,7 +1666,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "door:input('action/door/open')",
     "table": "nodes",
     "policy": {
@@ -1687,7 +1687,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "trigger:input('action/trigger/set_activatable')",
     "table": "nodes",
     "policy": {
@@ -1708,7 +1708,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "on.wire('idSnapMapListener_DroppableActivator', function(l, who) end)",
     "table": "nodes",
     "policy": {
@@ -1729,7 +1729,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "music:input('action/music/play')",
     "table": "nodes",
     "policy": {
@@ -1750,7 +1750,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "player_node:input('action/player/heal', p)",
     "table": "nodes",
     "policy": {
@@ -3010,7 +3010,7 @@
    "disposition": "generic",
    "route": {
     "mechanism": "node",
-    "exists": false,
+    "exists": true,
     "example": "door:input('action/door/open')",
     "table": "nodes",
     "policy": {
@@ -3022,8 +3022,8 @@
     }
    },
    "set": {
-    "selector": "snapEditorEntityDef rows with flags.isInput true and an entityDef",
-    "count": 187,
+    "selector": "Stock inputs with a concrete entityDef, including audio and render actions with their own wrappers",
+    "count": 219,
     "members": [
      "snapmaps/action/ai/apply_buff",
      "snapmaps/action/ai/heal",
@@ -3031,12 +3031,28 @@
      "snapmaps/action/ai/remove",
      "snapmaps/action/ai/set_stagger_disabled",
      "snapmaps/action/ai/set_stagger_enabled",
-     "snapmaps/action/ai_conductor/clear_queued_spawns",
      "snapmaps/action/ai_conductor/ai_difficulty_modifier",
-     "snapmaps/action/ai_conductor/pause_encounter_manager",
      "snapmaps/action/ai_conductor/ai_difficulty_modifier_reset",
+     "snapmaps/action/ai_conductor/clear_queued_spawns",
+     "snapmaps/action/ai_conductor/pause_encounter_manager",
      "snapmaps/action/ai_conductor/unpause_encounter_manager",
      "snapmaps/action/ai_path/follow_path",
+     "snapmaps/action/audio/play",
+     "snapmaps/action/audio/play_music",
+     "snapmaps/action/audio/stop",
+     "snapmaps/action/audio/stop_music",
+     "snapmaps/action/audio/update",
+     "snapmaps/action/callout/play",
+     "snapmaps/action/camera/activate",
+     "snapmaps/action/camera/deactivate",
+     "snapmaps/action/camera/fade",
+     "snapmaps/action/camera/fade_from_to",
+     "snapmaps/action/camera/player_fade",
+     "snapmaps/action/camera/player_fade_from_to",
+     "snapmaps/action/camera/player_set_environment",
+     "snapmaps/action/camera/player_shake",
+     "snapmaps/action/camera/set_environment",
+     "snapmaps/action/camera/shake",
      "snapmaps/action/count/decrement",
      "snapmaps/action/count/increment",
      "snapmaps/action/count/reset",
@@ -3087,6 +3103,10 @@
      "snapmaps/action/interactable/disable",
      "snapmaps/action/interactable/enable",
      "snapmaps/action/iterators/start",
+     "snapmaps/action/light/set_color",
+     "snapmaps/action/light/set_intensity",
+     "snapmaps/action/light/turn_off",
+     "snapmaps/action/light/turn_on",
      "snapmaps/action/logic/finish_countdown",
      "snapmaps/action/logic/fire",
      "snapmaps/action/logic/fire_switch",
@@ -3115,6 +3135,7 @@
      "snapmaps/action/module/end_lockdown",
      "snapmaps/action/module/inhibit_aic_spawning",
      "snapmaps/action/module/reset_aic_cooldown",
+     "snapmaps/action/module/set_environment",
      "snapmaps/action/module/start_lockdown",
      "snapmaps/action/movement/disable_teleporter",
      "snapmaps/action/movement/enable_teleporter",
@@ -3122,6 +3143,7 @@
      "snapmaps/action/movement/set_bounce_pad_speed",
      "snapmaps/action/movement/teleport",
      "snapmaps/action/mover/start_move",
+     "snapmaps/action/player/apply_buff",
      "snapmaps/action/player/apply_restore_point",
      "snapmaps/action/player/change_race",
      "snapmaps/action/player/drop_current_weapon",
@@ -3147,7 +3169,6 @@
      "snapmaps/action/player/respawn",
      "snapmaps/action/player/revive",
      "snapmaps/action/player/save_restore_point",
-     "snapmaps/action/player/apply_buff",
      "snapmaps/action/player/set_score",
      "snapmaps/action/player/take_ammo",
      "snapmaps/action/player/take_droppable",
@@ -3155,13 +3176,14 @@
      "snapmaps/action/player/take_inventory_item",
      "snapmaps/action/player/take_weapon",
      "snapmaps/action/power_core_receptacle/respawn_cell",
+     "snapmaps/action/power_core_receptacle/set_core_color",
+     "snapmaps/action/prop/hide_fx",
+     "snapmaps/action/prop/show_fx",
      "snapmaps/action/secret/secret",
      "snapmaps/action/settings/set_active",
      "snapmaps/action/settings/set_inactive",
      "snapmaps/action/spawn_inhibit/disable",
      "snapmaps/action/spawn_inhibit/enable",
-     "snapmaps/action/utils/pickup_spawner_remove",
-     "snapmaps/action/utils/pickup_spawner_remove_all",
      "snapmaps/action/spawner/spawn_item",
      "snapmaps/action/spawner/spawn_item_with_poi",
      "snapmaps/action/start/disable",
@@ -3171,9 +3193,15 @@
      "snapmaps/action/team/set_score",
      "snapmaps/action/trigger/disable",
      "snapmaps/action/trigger/enable",
+     "snapmaps/action/trigger/make_invisible",
+     "snapmaps/action/trigger/make_visible",
      "snapmaps/action/utils/hide",
+     "snapmaps/action/utils/pickup_spawner_remove",
+     "snapmaps/action/utils/pickup_spawner_remove_all",
      "snapmaps/action/utils/remove",
+     "snapmaps/action/utils/remove_poi",
      "snapmaps/action/utils/respawn",
+     "snapmaps/action/utils/set_poi",
      "snapmaps/action/utils/show",
      "snapmaps/action/variable/boolean/set",
      "snapmaps/action/variable/boolean/set_false",
@@ -3183,6 +3211,10 @@
      "snapmaps/action/variable/cached_entity/clear",
      "snapmaps/action/variable/cached_entity/get",
      "snapmaps/action/variable/cached_entity/set",
+     "snapmaps/action/variable/color/set",
+     "snapmaps/action/variable/color/set_b",
+     "snapmaps/action/variable/color/set_g",
+     "snapmaps/action/variable/color/set_r",
      "snapmaps/action/variable/custom_event/fire",
      "snapmaps/action/variable/integer/add",
      "snapmaps/action/variable/integer/divide",
@@ -4247,51 +4279,32 @@
    "id": "snapmap.snapListenerEvent_t.typed_raise",
    "kind": "system",
    "owner": "snapListenerEvent_t",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "snapmap",
-    "name": "signal",
-    "form": "hook",
-    "on": null,
-    "args": [
-     {
-      "name": "source",
-      "type": "entity"
-     },
-     {
-      "name": "event",
-      "type": "enum:snapListenerEvent_t"
-     }
-    ],
-    "returns": [],
-    "realm": "server",
-    "teardown": "hooks",
-    "compose": "notify",
-    "doc": "Extends the existing on.signal to the typed raise paths, so on.signal fires for these signals as it does for FireOutput's.",
-    "needs": [
-     "SnapActivatorWalk",
-     "SnapDroppableWalk",
-     "SnapAIKilledWalk"
-    ],
-    "probe": {
-     "fixture": "snapmap_logic",
-     "lua": "n = 0; on.signal('ai_killed', function() n = n + 1 end)",
-     "expect": "n > 0",
-     "frames": 300
-    }
+    "mechanism": "signal",
+    "exists": true,
+    "table": "signals",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.signal('ai_killed', fn)"
    },
    "set": {
     "selector": "members of snapListenerEvent_t a typed walker raises",
     "count": 8,
     "members": [
-     "snapListenerEvent_t::SNAP_EVENT_AI_KILLED",
-     "snapListenerEvent_t::SNAP_EVENT_AI_HURT",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_KILLED",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_REVIVED",
-     "snapListenerEvent_t::SNAP_EVENT_PLAYER_HURT",
-     "snapListenerEvent_t::SNAP_EVENT_DEMON_PLAYER_KILLED",
-     "snapListenerEvent_t::SNAP_EVENT_DROPPABLE_PICKUP",
-     "snapListenerEvent_t::SNAP_EVENT_DROPPABLE_DROP"
+     "ai_killed",
+     "ai_hurt",
+     "player_killed",
+     "player_revived",
+     "player_hurt",
+     "demon_player_killed",
+     "droppable_pickup",
+     "droppable_drop"
     ]
    }
   },
@@ -4300,41 +4313,20 @@
    "kind": "system",
    "owner": "snapListenerEvent_t",
    "name": "SNAP_EVENT_PLAYER_INCAPACITATED",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "snapmap",
-    "name": "wire",
-    "form": "hook",
-    "on": null,
-    "args": [
-     {
-      "name": "listener",
-      "type": "entity",
-      "doc": "the listener entity at the output end of the wire"
-     },
-     {
-      "name": "activator",
-      "type": "entity|nil",
-      "doc": "the activator the wire passes on"
-     }
-    ],
-    "returns": [],
-    "realm": "server",
-    "teardown": "hooks",
-    "compose": "notify",
-    "doc": "Called when a SnapMap wire fires, before its inputs run; opts.class filters by listener class (idSnapMapListener_PlayerInput) and a key that is a listener entity watches that listener only.",
-    "opts": [
-     {
-      "name": "class",
-      "type": "string",
-      "doc": "a listener class, matched with is-a"
-     }
-    ],
-    "site": "snapmap_wire",
-    "needs": [
-     "ListenerSimpleFire"
-    ],
-    "probe": "via snapmap:wire"
+    "mechanism": "signal",
+    "exists": true,
+    "table": "signals",
+    "policy": {
+     "call": "none",
+     "observe": true,
+     "cancel": false,
+     "realm": "server",
+     "teardown": "hooks"
+    },
+    "example": "on.signal('player_incapacitated', fn)",
+    "key": "player_incapacitated"
    }
   },
   {
