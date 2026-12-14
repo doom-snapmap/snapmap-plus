@@ -372,6 +372,7 @@ int main(void)
     sh_modpin_set_game(game_where, NULL);
     sh_cache_set_resolver(&g_game);
     sh_cache_set_mods_root(g_root);
+    sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
     sh_modui_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
 
     /* the mod: a crate and a barrel, and a material nothing names */
@@ -487,12 +488,16 @@ int main(void)
             int folders = 0;
             memset(&hit, 0, sizeof hit);
             _snprintf_s(cache_files, sizeof cache_files, _TRUNCATE, "%s\\content\\files\\", mt_cache_dir(g_root));
-            /* (the unit's files were found in the local mod: the cache keeps its own copy of each) */
-            CHECK(sh_modserve_lookup(CRATE_REQUEST, &hit) && hit.disk_path &&
-                  !_strnicmp(hit.disk_path, cache_files, strlen(cache_files)));
+            CHECK(sh_modserve_lookup(CRATE_REQUEST, &hit) && hit.disk_path && hit.file_hash);
+            if (hit.disk_path && hit.file_hash) {
+                char *source = sh_cache_file_source(hit.file_hash, hit.size);
+                CHECK(source && !_stricmp(hit.disk_path, source));
+                CHECK(strstr(hit.disk_path, folder) && !strstr(hit.disk_path, cache_files));
+                free(source);
+            }
             CHECK(opens(CRATE_REQUEST));
             _snprintf_s(served_dir, sizeof served_dir, _TRUNCATE, "%s\\content\\served", mt_cache_dir(g_root));
-            CHECK(_strnicmp(hit.disk_path, served_dir, strlen(served_dir)) != 0);
+            CHECK(hit.disk_path && _strnicmp(hit.disk_path, served_dir, strlen(served_dir)) != 0);
             _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\*", served_dir);
             h = FindFirstFileA(pattern, &fd);
             while (h != INVALID_HANDLE_VALUE) {
@@ -510,15 +515,21 @@ int main(void)
             }
         }
         CHECK(differ == 0);
-        /* the author changes the mod's file: the pinned row still serves the bytes it was published with */
+        /* An edit cannot satisfy the pin. Restoring the one missing blob recovers published bytes. */
         {
             unsigned char *before = NULL, *after = NULL;
             size_t nb = 0, na = 0;
-            char *own;
+            char *own, sha[65];
+            int damaged = 0;
             CHECK(sh_modserve_open(CRATE_REQUEST, &before, &nb) == 1 && nb > 0);
             own = before ? (char *)calloc(nb + 1, 1) : NULL;
             if (own) memcpy(own, before, nb);
             mt_write(folder, "entities\\crate.decl", "{\n\tinherit = \"snapmaps/props/barrel\";\n}\n");
+            CHECK(sh_cache_composed(pin.rows[0].build, &complete) && !complete);
+            CHECK(sh_modserve_open_disk(CRATE_REQUEST, &after, &na) == -1 && !after && !na);
+            sh_mb_sha256_hex(before, nb, sha);
+            CHECK(before && sh_cache_import_blob(sha, before, nb, &damaged) && !damaged);
+            CHECK(sh_cache_composed(pin.rows[0].build, &complete) && complete);
             CHECK(sh_modserve_index_build(g_root) >= 0);
             (void)sh_modserve_scope_set(hashes, 1, 1);
             (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);

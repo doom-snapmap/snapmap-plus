@@ -3,6 +3,7 @@
  * upload with progress, the pins of the resumed save, the refusals, S8, the feed post's claim and the launch step.
  */
 #include "heap_out.h"
+#include <time.h>
 #include "saved_map_fixture.h"
 #include "../src/backend/modpublish.h"
 #include "../src/backend/modmanifest.h"
@@ -387,6 +388,9 @@ static void publish(int answer)
         sh_modpublish_poll(); sh_modpublish_editor_tick(EDITOR); Sleep(5);        \
     }                                                                             \
 } while (0)
+
+static int sweeps;
+static void schedule_sweep(void) { sweeps++; }
 
 int main(int argc, char **argv)
 {
@@ -960,6 +964,7 @@ int main(int argc, char **argv)
         CHECK(HO2(key, cause, sh_ms_install_from_folder(src, NULL, HO_P(0), &st, &b, HO_P(1))));
         CHECK(sh_modserve_index_build(store) >= 1);
         sh_cache_set_mods_root(store);      /* the content cache the units go to */
+        sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
         sh_modpin_set_folder(NULL, NULL);   /* the folder the serving index names, as the game's publish uses */
         sh_modpin_set_game(t_game, NULL);
         /* the author's map: a local row of the installed folder */
@@ -1051,6 +1056,39 @@ int main(int argc, char **argv)
             sh_ms_list_free(&l);
         }
         CHECK(folder[0] != 0);
+        {
+            sh_modmanifest_list wire = {0};
+            sh_modserve_hit hit = {0};
+            const char *req = "generated/decls/entitydef/mods/repubm01/tyrant.decl";
+            unsigned char *buf = NULL;
+            size_t len = 0;
+            char sha[65], *blob;
+            int complete = 0;
+            CHECK(modnet_bg_wait(10000));
+            CHECK(sh_modmanifest_read(g_uploaded, strlen(g_uploaded), &wire, NULL) == 1);
+            sh_mb_sha256_hex(V1, strlen(V1), sha);
+            blob = sh_cache_blob_path(sha);
+            CHECK(!blob);
+            free(blob);
+            if (wire.count) {
+                const char *pins[] = {wire.rows[0].build};
+                CHECK(sh_cache_composed(pins[0], &complete) && complete);
+                sh_modserve_scope_enable(1);
+                CHECK(sh_modserve_index_build(store) >= 1);
+                (void)sh_modserve_scope_set(pins, 1, 1);
+                (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+                CHECK(sh_modserve_lookup(req, &hit) && !strcmp(hit.bundle_hash, pins[0]) && strstr(hit.disk_path, folder));
+                CHECK(sh_modserve_open(req, &buf, &len) == 1 && len == strlen(V1) && !memcmp(buf, V1, len));
+                if (buf) HeapFree(GetProcessHeap(), 0, buf);
+                mt_write(folder, "entities\\tyrant.decl", "{\r\n\tvalue = \"other\";\r\n}");
+                CHECK(sh_modserve_open_disk(req, &buf, &len) == -1 && !buf && !len);
+                CHECK(sh_cache_composed(pins[0], &complete) && !complete);
+                (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+                (void)sh_modserve_scope_set(NULL, 0, 0);
+                sh_modserve_scope_enable(0);
+            }
+            sh_modmanifest_list_free(&wire);
+        }
         mt_write(folder, "entities\\tyrant.decl", V2);
         CHECK(sh_ms_sync(NULL, NULL));
         CHECK(sh_modserve_index_build(store) >= 1);
@@ -1145,6 +1183,7 @@ int main(int argc, char **argv)
             sh_modmanifest_row_free(&local);
         }
         sh_modpin_set_folder(no_folder, NULL);
+        sh_modserve_set_blob_source(NULL, NULL);
         sh_cache_set_mods_root(NULL);
         rows_pinned(1);
     }
@@ -1256,7 +1295,7 @@ int main(int argc, char **argv)
         sh_modpublish_deleted("local-g", "cloud-g");
         sh_modpublish_poll();
         CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 0);
-        CHECK(strstr(g_log, "published less than 60 minute(s) ago") != NULL);
+        CHECK(strstr(g_log, "published less than 10 minute(s) ago") != NULL);
         /* the young link keeps the delete's mark in the record, to be asked about at a later delete */
         CHECK(section_contains(store, "links", "\"deleted\":\"cloud-g\""));
         sh_modpublish_deleted("local-x", "cloud-x");
@@ -1521,6 +1560,7 @@ int main(int argc, char **argv)
         ops.finish_can_ask = f_finish_can_ask; ops.finish_ask = f_finish_ask; ops.finish_poll = f_finish_poll;
         ops.finish_close = f_finish_close; ops.finish_clear = f_finish_clear; ops.finish_done = f_finish_done;
         ops.cloud_ready = f_cloud_ready;
+        ops.sweep = schedule_sweep;
         sh_modpublish_test_set_ops(&ops);
         g_fc.nprov = 0;
         rows_pinned(1);
@@ -1569,6 +1609,22 @@ int main(int argc, char **argv)
         CHECK(!strcmp(g_fc.claim_ref, "cfcfcfcfcfcfcfcfcfcfcf01") && g_fc.claim_n == 2 && fc_prov(prov) < 0);
         CHECK(!sh_modpublish_test_provisional()[0]);
 
+        /* The item is linked but its store claim is still pending when Unpublish completes. */
+        publish(0);
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        CHECK(engine_save() == 1);
+        g_fc.claim_code = MODNET_E_UNAVAILABLE;
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "cfcfcfcfcfcfcfcfcfcfcf04", "rev1");
+        PUMP_UNTIL(idle_all());
+        CHECK(fc_prov(prov) >= 0 && modclaim_known("cfcfcfcfcfcfcfcfcfcfcf04"));
+        {
+            int before = sweeps, abandons_before = g_fc.abandons;
+            sh_modpublish_unpublished("cfcfcfcfcfcfcfcfcfcfcf04");
+            CHECK(sweeps == before + 1);
+            PUMP_UNTIL(idle_all());
+            CHECK(!modclaim_known("cfcfcfcfcfcfcfcfcfcfcf04") && fc_prov(prov) < 0 && g_fc.abandons == abandons_before + 1);
+        }
+
         /* the promote's record cannot be written: the claim is still sent; the provisional claim stays for the
          * next start (more kept, never less) */
         publish(0);
@@ -1579,7 +1635,14 @@ int main(int argc, char **argv)
         PUMP_UNTIL(idle_all());
         CHECK(!strcmp(g_fc.claim_ref, "cfcfcfcfcfcfcfcfcfcfcf02") && fc_prov(prov) >= 0);
         CHECK(strstr(g_log, "could not be recorded; it is sent now only") != NULL);
-        g_fc.nprov = 0;
+        /* The saved slot is the fallback when promotion failed. No worker tick is needed for local cleanup. */
+        {
+            int before = sweeps;
+            sh_modpublish_unpublished("cfcfcfcfcfcfcfcfcfcfcf02");
+            CHECK(sweeps == before + 1);
+            PUMP_UNTIL(idle_all());
+            CHECK(!modclaim_known("cfcfcfcfcfcfcfcfcfcfcf02") && fc_prov(prov) < 0);
+        }
 
         /* the session's context is gone before the feed post (the editor left during a long publish): the durable
          * record of the provisional claim names the units (defect 8) */
@@ -1606,6 +1669,15 @@ int main(int argc, char **argv)
         CHECK(g_fc.nprov == 1);
         strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
         reconciles = g_fc.reconciles;
+        CHECK(modclaim_active(prov));
+        {
+            int queries = F.queries;
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries && fc_prov(prov) >= 0);
+        }
+        sh_modpublish_test_reset();   /* restart leaves the durable record, but no publish in flight */
+        CHECK(!modclaim_active(prov));
         {
             const char *page1[2] = { "cfcfcfcfcfcfcfcfcfcfcf04", "cfcfcfcfcfcfcfcfcfcfcf05" };
             const char *page2[1] = { "cfcfcfcfcfcfcfcfcfcfcf06" };
@@ -1615,6 +1687,11 @@ int main(int argc, char **argv)
             sh_modpublish_poll();
             CHECK(F.queries == queries && sh_modpublish_test_reconcile_wanted());
             strcpy_s(g_account, sizeof g_account, "Author");
+            g_fc.prov[0].created = (long long)time(NULL);
+            sh_modpublish_test_reset_reconcile_wait();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries && sh_modpublish_test_reconcile_wanted());
+            g_fc.prov[0].created -= MODCLAIM_MARGIN_SECONDS;
             sh_modpublish_test_reset_reconcile_wait();
             sh_modpublish_poll();
             CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-cf") && !F.query_cursor[0]);
@@ -1705,7 +1782,7 @@ int main(int argc, char **argv)
             PUMP_UNTIL(idle_all());
             CHECK(strstr(g_log + mark, "'cloud-cf' has 2 published item(s) now") != NULL);
             CHECK(g_fc.releases > releases);
-            sh_modpublish_test_set_link_min_age(3600);
+            sh_modpublish_test_set_link_min_age(MODCLAIM_MARGIN_SECONDS);
         }
         set_ops();
     }

@@ -27,6 +27,11 @@ int sh_modserve_index_boot(void);
  * modserve_palette_rebuild_requested. */
 int sh_modserve_index_rescan(void);
 
+/* Bound before boot. A composition can read an exact hash from a local folder. Return a malloc'd path or NULL
+ * to use the view's cache path. The second callback invalidates the folder index before each serving scan. */
+typedef char *(*sh_modserve_blob_fn)(const char *sha, uint64_t size);
+void sh_modserve_set_blob_source(sh_modserve_blob_fn source, void (*rescan)(void));
+
 /* Free the tables two or more builds behind the published one, when no provider call is in flight on any thread
  * and no plan is alive. Every string the index hands out stays valid until the second table built after its own is
  * published and this runs; a consumer that keeps one longer copies it. Main thread, at the start of a registration

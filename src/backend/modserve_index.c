@@ -256,6 +256,15 @@ static char *ms_pkey_heap(const char *type, const char *name)
     return k;
 }
 
+sh_modserve_blob_fn g_blob_source;
+void (*g_blob_rescan)(void);
+
+void sh_modserve_set_blob_source(sh_modserve_blob_fn source, void (*rescan)(void))
+{
+    g_blob_source = source;
+    g_blob_rescan = rescan;
+}
+
 /* ------------------------------------------------------------------ files */
 
 /* The whole file, of any size, read in pieces (one ReadFile moves at most
@@ -536,8 +545,17 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
         }
     }
     {
-        /* a composition's file is its blob in the content cache; a mod folder's is in the folder */
-        char *disk = b->view ? sh_composition_view_file(b->dir, blob) : sh_mb_payload_path(b->dir, path), *p;
+        char *disk, *p;
+        if (b->view) {
+            char *cache = sh_composition_view_file(b->dir, blob);
+            if (!cache) { ms_fail(b, MS_DAMAGED, path); return; }
+            f->view_file = !stock;
+            disk = f->view_file && g_blob_source ? g_blob_source(blob, f->size) : NULL;
+            if (disk) {
+                f->external = _stricmp(disk, cache) != 0;
+                free(cache);
+            } else disk = cache;   /* keep the usual missing-file diagnostic */
+        } else disk = sh_mb_payload_path(b->dir, path);
         for (p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
         f->disk = disk ? ms_strdup(x, disk) : NULL;
         free(disk);
@@ -942,7 +960,7 @@ static void ms_row_category(const ms_index *x, const ms_bundle *b, char *out, si
         size_t len = 0;
         const char *p, *q;
         if (!f->is_sedef || f->is_shadow || f->stock) continue;
-        text = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+        text = ms_file_raw(f, &len);
         if (!text) continue;
         p = strstr((const char *)text, "categoryNameTag");
         if (p) p = strchr(p, '"');
@@ -1234,7 +1252,7 @@ static void ms_sdk_entity_rows(ms_index *x, ms_bundle *b)
         unsigned char *raw;
         size_t len = 0;
         if (skip) continue;
-        raw = ms_read_whole(disk, 512 * 1024, &len);
+        raw = ms_file_raw(&x->files[i], &len);
         if (!raw || !len) {
             if (raw) HeapFree(GetProcessHeap(), 0, raw);
             continue;

@@ -37,7 +37,8 @@
 static void mp_link_record(const char *item, const char *cloud, const char *local);
 static void mp_link_forget(const char *item);
 static void mp_purge_cloud_cache(int published, const char *item_id);
-static void mp_sweep_if_live(void);
+static mpj *mp_links_load(void);
+static void mp_poll_background(void);
 
 enum { MP_DIALOG_PENDING = 0, MP_DIALOG_ACCEPTED = 1 };
 /* HOLD_RESUME: a publish held at FINISH is ready; the EditorFrame detour closes the screens and starts it. */
@@ -862,6 +863,12 @@ static void mp_precompose_published(const char *pinned_json, size_t pinned_len)
     sh_modmanifest_list_free(&rows);
 }
 
+static void mp_drop_published(const char *ref)
+{
+    mp_purge_cloud_cache(1, ref);
+    if (g_ops.sweep) g_ops.sweep();
+}
+
 static int mp_queue_release(const char *ref, const char *why)
 {
     mp_job *job;
@@ -869,6 +876,7 @@ static int mp_queue_release(const char *ref, const char *why)
     /* Recorded before it is sent, so a release this session decided outlives the process (defect 7). */
     if (!modclaim_queue(ref, NULL, 0))
         mp_logf("MODS: publish: the release of '%s' could not be recorded; it is sent now only", ref);
+    mp_drop_published(ref);   /* local cleanup does not depend on the server acknowledging the release */
     if (!(job = mp_job_new(JOB_RELEASE, ref, NULL, 0))) {
         mp_logf("MODS: publish: no memory to send the release of '%s'; it is sent at the next start", ref);
         return 0;
@@ -948,8 +956,6 @@ static void mp_job_report(mp_job *job)
     case JOB_RELEASE:
         if (job->code == MODNET_OK) {
             mp_link_forget(job->ref);
-            mp_purge_cloud_cache(1, job->ref);
-            mp_sweep_if_live();
         } else mp_logf("MODS: publish: the release of '%s' failed: %s%s", job->ref, cause,
                        modnet_transient(job->code) ? " (queued; retried at the next start)" : "");
         break;
@@ -1025,6 +1031,7 @@ static struct { char prov[MODCLAIM_PROVISIONAL_CAP]; char (*units)[MODNET_HASH_H
 
 static void mp_flight_clear(void)
 {
+    if (g_flight.prov[0]) modclaim_set_active(NULL);
     free(g_flight.units);
     memset(&g_flight, 0, sizeof g_flight);
 }
@@ -1056,8 +1063,11 @@ static void mp_hold_free(void)
 {
     mp_hold *h = &g_hold;
     if (h->job) {
-        if (!h->started || InterlockedCompareExchange(&h->job->done, 0, 0)) mp_job_free(h->job);
-        else {
+        if (!h->started || InterlockedCompareExchange(&h->job->done, 0, 0)) {
+            if (h->started && h->job->kind == JOB_PROTECT && h->job->code == MODNET_OK)
+                mp_abandon_prov(h->job->ref, "the editor left before the publish started");
+            mp_job_free(h->job);
+        } else {
             if (g_running == h->job) (void)modnet_job_cancel();
             h->job->next = g_orphans;
             g_orphans = h->job;
@@ -1068,6 +1078,7 @@ static void mp_hold_free(void)
     free(h->after);
     /* an acknowledged provisional claim whose publish never reached the engine (the editor left, a refusal) */
     if (h->prov[0]) mp_abandon_prov(h->prov, "the held publish did not start");
+    if (!g_flight.prov[0]) modclaim_set_active(NULL);
     free(h->prot);
     memset(h, 0, sizeof(*h));
 }
@@ -1587,13 +1598,35 @@ void sh_modpublish_unpublished(const char *item_id)
         mp_logf("MODS: unpublish: the item id '%s' is not a usable claim ref", item_id ? item_id : "");
         return;
     }
-    mp_purge_cloud_cache(1, item_id);
-    if (!modclaim_known(item_id)) {
-        mp_logf("MODS: unpublish: item '%s' has no claim of this computer; nothing to release", item_id);
-        mp_sweep_if_live();
-        return;
+    /* Snapshot before queueing: replacing a pending item claim also marks its provisional for release.
+     * An explicit item link wins. If promotion lost its write, use the same saved map, never a different
+     * item from that slot, a newer publish, or a publish the game is still completing. */
+    modclaim_provisional *v = NULL;
+    size_t n = modclaim_provisionals(&v);
+    mpj *doc = mp_links_load();
+    const mpj *link = mpj_get(mpj_get(doc, "links"), item_id);
+    const mpj *cloud = mpj_get(link, "cloud"), *at = mpj_get(link, "at");
+    char account[MODCLAIM_ACCOUNT_CAP] = "";
+    if (g_ops.account_name) (void)g_ops.account_name(g_ops.context, account, sizeof account);
+    if (modclaim_known(item_id)) (void)mp_queue_release(item_id, "the map was unpublished");
+    else mp_drop_published(item_id);
+    for (size_t i = 0; i < n; i++) {
+        const modclaim_provisional *p = &v[i];
+        if (modclaim_active(p->ref)) continue;
+        if (p->item[0]) {
+            if (strcmp(p->item, item_id)) continue;
+        } else {
+            if (!link || (at && p->created > mpj_int(at)) ||
+                (p->account[0] && strcmp(p->account, account))) continue;
+            if (cloud && p->cloud[0]) {
+                if (!mpj_str_is(cloud, p->cloud)) continue;
+            } else if (!p->local[0] || !mpj_str_is(mpj_get(link, "local"), p->local)) continue;
+        }
+        mp_abandon_prov(p->ref, "the map was unpublished");
     }
-    (void)mp_queue_release(item_id, "the map was unpublished");
+    free(v);
+    mpj_free(doc);
+    mp_poll_background();
 }
 
 /* The "links" section of mods\snapmap-plus.json, {"<item>":{"cloud":"..","local":"..","at":..[,"deleted":".."]}}
@@ -1687,7 +1720,7 @@ static void mp_link_forget(const char *item)
 
 /* A link younger than this is not judged at delete: a fresh item may not be
  * in the search yet. */
-static long long g_link_min_age = 3600;
+static long long g_link_min_age = MODCLAIM_MARGIN_SECONDS;
 
 /* The member a delete writes into each claimed link of the deleted map (the
  * links record, mods\snapmap-plus.json): the cloud-saved id to ask about.
@@ -2052,7 +2085,7 @@ static void mp_reconcile_poll(void)
     for (i = 0; i < n; i++) {
         mp_check *check;
         char cloud[MP_ID_CAP];
-        if (!v[i].claimed || mp_check_reconciling(v[i].ref)) continue;
+        if (!v[i].claimed || modclaim_active(v[i].ref) || mp_check_reconciling(v[i].ref)) continue;
         if (v[i].item[0] && modclaim_known(v[i].item)) continue;
         if (strcmp(v[i].account, name)) {
             /* another account's publish: this account's listing cannot account for its items */
@@ -2068,6 +2101,14 @@ static void mp_reconcile_poll(void)
         if (!cloud[0]) {
             mp_logf("MODS: launch: provisional claim %.16s...: its map has no cloud-saved id to list; it is kept",
                     v[i].ref);
+            continue;
+        }
+        /* A quick restart must not require another start to get a listing after the indexing margin. */
+        long long age = (long long)time(NULL) - v[i].created;
+        if (age < MODCLAIM_MARGIN_SECONDS) {
+            ULONGLONG due = GetTickCount64() + (MODCLAIM_MARGIN_SECONDS - age) * 1000ull;
+            if (!g_recon.wanted || due < g_recon.next) g_recon.next = due;
+            g_recon.wanted = 1;
             continue;
         }
         if (!(check = calloc(1, sizeof *check))) break;
@@ -2384,6 +2425,7 @@ static void mp_protect(void)
                                                sizeof job->local))
         job->cloud[0] = job->local[0] = 0;
     strcpy_s(job->account, sizeof job->account, h->account);
+    modclaim_set_active(prov);
     h->job = job;
     h->state = HOLD_PROTECTING;
     h->started = 0;
@@ -2728,9 +2770,7 @@ void sh_modpublish_test_set_saved_root(const char *root)
 
 /* Everything below binds the seam to DOOM build 13954591 (both renderers; the offsets are equal, the addresses are not).
  * Every engine read and call is SEH-guarded; a failed bind installs nothing; the byte checks are in modpub_sites.c. */
-#ifdef SH_MODPUBLISH_PURE
-static void mp_sweep_if_live(void) {}
-#else
+#ifndef SH_MODPUBLISH_PURE
 #include "signatures.h"
 #include "hook.h"
 #include "patch.h"
@@ -3590,17 +3630,12 @@ static const sh_modpublish_ops ENG_OPS = {
     .window_open = eng_window_open,
     .finish_can_ask = eng_finish_can_ask, .finish_ask = eng_finish_ask, .finish_poll = eng_finish_poll,
     .finish_close = eng_finish_close, .finish_clear = eng_finish_clear, .finish_done = eng_finish_done,
-    .cloud_ready = eng_cloud_ready
+    .cloud_ready = eng_cloud_ready, .sweep = sh_cache_sweep_async
 };
 
 static int eng_live(void)
 {
     return InterlockedCompareExchange(&g_eng.ready, 0, 0) != 0;
-}
-
-static void mp_sweep_if_live(void)
-{
-    if (eng_live()) sh_cache_sweep_async();
 }
 
 static unsigned char eng_cloud_changed_detour(void *edit, const void *cloud)
@@ -3968,7 +4003,6 @@ int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t
     sh_modmanifest_set_pin(sh_modpublish_pin_save);
     sh_modmanifest_set_version_notices(eng_version_moved, eng_version_kept);
     sh_modmanifest_set_carries(sh_modserve_root_carries);
-    sh_cache_set_held(modclaim_held);   /* the sweep keeps what this computer's published maps claim */
     sh_modscope_set_key(modclaim_key_action, modclaim_key_status_json);   /* Settings: the key's backup and restore */
     /* The upload question at FINISH, the only shape: the gate call is relayed now; without it no map with mods is
      * published */

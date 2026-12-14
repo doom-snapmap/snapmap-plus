@@ -182,6 +182,10 @@ int modclaim_queue_failed(const char *ref, const char *const *units, size_t n, i
     return modclaim_queue(ref, units, n);
 }
 
+static char active_ref[MODCLAIM_PROVISIONAL_CAP];
+void modclaim_set_active(const char *ref) { strcpy_s(active_ref, sizeof active_ref, ref ? ref : ""); }
+int modclaim_active(const char *ref) { return ref && active_ref[0] && !strcmp(active_ref, ref); }
+
 int modclaim_provisional_ref(char out[MODCLAIM_PROVISIONAL_CAP])
 {
     static unsigned serial;

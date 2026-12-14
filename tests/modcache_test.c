@@ -1627,7 +1627,7 @@ static void test_stock_content(const char *top)
     sh_mb_set_stock_ops(NULL);
 }
 
-/* What this computer's published maps claim is kept by the sweep through a bound provider; a composition
+/* An unbuilt Workshop release is kept by the sweep through a bound provider; a composition
  * folder still being built ("<chash>.staging-...") is removed only when nothing wrote it for an hour. */
 static char g_held_hash[SH_CACHE_HASH_HEX + 1];
 static size_t held_provider(char (**out)[SH_CACHE_HASH_HEX + 1])
@@ -1656,7 +1656,7 @@ static void test_sweep_held(const char *top)
     sh_mb_bundle b;
     sh_unit crate;
     sh_cache_sweep_stats st;
-    printf("-- the sweep keeps what this computer's published maps claim; a composition being built is kept for an hour\n");
+    printf("-- the sweep keeps an unbuilt release; a composition being built is kept for an hour\n");
     _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\author_held\\crates", top);
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\player_held\\mods", top);
     _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\player_held\\saved-maps", top);
@@ -1675,9 +1675,9 @@ static void test_sweep_held(const char *top)
     download(&crate, &b, pack, 1);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
 
-    /* No kept map names it, but a held claim does: the sweep through the provider keeps it. */
+    /* No kept map names it, but an unbuilt release does: the sweep through the provider keeps it. */
     strcpy_s(g_held_hash, sizeof g_held_hash, crate.hash);
-    sh_cache_set_held(held_provider);
+    sh_cache_set_held_releases(held_provider);
     CHECK(sh_cache_sweep_kept(0, &st) && st.units_removed == 0);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_sweep_kept(1, &st) && st.units_removed == 0 && sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
@@ -1700,7 +1700,7 @@ static void test_sweep_held(const char *top)
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
 
     /* Without the provider the same sweep removes the unit nothing else names. */
-    sh_cache_set_held(NULL);
+    sh_cache_set_held_releases(NULL);
     CHECK(sh_cache_sweep_kept(0, &st) && st.units_removed == 1);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == -1);
     CHECK(GetFileAttributesA(fresh) != INVALID_FILE_ATTRIBUTES);   /* still being built */
@@ -3402,6 +3402,41 @@ static void test_dedup_and_resilience(const char *top)
         sh_modmanifest_list_free(&list);
     }
 
+    {
+        char files[MAX_PATH * 3];
+        _snprintf_s(files, sizeof files, _TRUNCATE, "%s\\content\\files", mt_cache_dir(mods));
+        CHECK(count_files(files) == 0);
+    }
+
+    /* 1c. A publisher serialized a unit differently, so this subscriber needs its manifest
+     * even though the active release has every file. Only metadata crosses the wire. */
+    {
+        sh_modmanifest_row remote = {0};
+        dedup_unit *du = &g_dstore.units[0];
+        char *original = du->manifest;
+        const char *hash = du->hash;
+        char files[MAX_PATH * 3];
+        du->manifest = sh_textf("%s\n", original);
+        du->manifest_len = strlen(du->manifest);
+        sh_mb_sha256_hex(du->manifest, du->manifest_len, du->hash);
+        strcpy_s(remote.salt, sizeof remote.salt, SALT);
+        CHECK(sh_modmanifest_row_pin(&remote, roots, &hash, 1));
+        CHECK(sh_modmanifest_list_add(&list, &remote));
+        sh_cache_note_rows(&list, (char *const *)placed, 1);
+        dedup_reset_counters();
+        CHECK(sh_cache_prepare(remote.build, &io) == 0);
+        CHECK(sh_cache_composed(remote.build, &complete) && complete);
+        CHECK(g_dstore.manifest_batch_reqs == 1 && !g_dstore.archive_reqs && !g_dstore.blob_reqs && !g_dstore.wire_payload_bytes);
+        _snprintf_s(files, sizeof files, _TRUNCATE, "%s\\content\\files", mt_cache_dir(mods));
+        CHECK(count_files(files) == 0);
+        sh_modmanifest_list_free(&list);
+        sh_modmanifest_row_free(&remote);
+        free(du->manifest);
+        du->manifest = original;
+        du->manifest_len = map_units[0].manifest_len;
+        strcpy_s(du->hash, sizeof du->hash, map_units[0].hash);
+    }
+
     /* 2. Cross-unit + intra-unit blob dedup (cold cache) + >16-unit monotonic progress (24 units). */
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\cold\\mods", top);
     mt_mkdirs_for(mods);
@@ -3539,6 +3574,57 @@ static void test_dedup_and_resilience(const char *top)
         for (u = 0; u < DEDUP_NUNITS; u++) CHECK(sh_cache_unit_state(map_units[u].hash, NULL, NULL, NULL) == 1);
         CHECK(g_dstore.manifest_batch_reqs == 0 && g_dstore.archive_reqs == 0 && g_dstore.blob_reqs == 0);
         sh_modmanifest_list_free(&list);
+
+        /* A same-size edit invalidates the existing complete view. Repair only that file, then
+         * remove cache duplicates without orphaning the repaired pin. */
+        {
+            char files[MAX_PATH * 3], target[MAX_PATH * 3], *found;
+            sh_cache_sweep_stats preview, swept;
+            dedup_unit *du = &g_dstore.units[3];
+            dedup_file *decl = NULL;
+            size_t k;
+            _snprintf_s(files, sizeof files, _TRUNCATE, "%s\\content\\files", mt_cache_dir(author_mods));
+            CHECK(count_files(files) == 0);
+            _snprintf_s(target, sizeof target, _TRUNCATE, "%s\\entities\\obj03.decl", author_mod_dir);
+            for (k = 0; k < du->nfiles; k++)
+                if (!strcmp(du->files[k].path, "entities/obj03.decl")) decl = &du->files[k];
+            CHECK(decl && decl->len);
+            if (decl && decl->len) {
+                char *edit = sh_textn((const char *)decl->bytes, decl->len);
+                edit[0] ^= 1;
+                CHECK(SetFileAttributesA(target, FILE_ATTRIBUTE_NORMAL) && DeleteFileA(target));
+                CHECK(sh_cache_composed(row.build, &complete) && !complete);
+                mt_put_file(target, edit, decl->len);
+                free(edit);
+                CHECK(sh_cache_composed(row.build, &complete) && !complete);
+                CHECK(modnet_set_base_url(url));
+                dedup_reset_counters();
+                CHECK(sh_cache_prepare(row.build, &io) == 0);
+                CHECK(sh_cache_composed(row.build, &complete) && complete);
+                CHECK(g_dstore.wire_payload_bytes == decl->len && dedup_sha_served(decl->sha) == 1);
+                CHECK(count_files(files) == 1);
+                found = sh_cache_file_source(shared_big_sha, shared_big_size);
+                CHECK(found && strstr(found, author_mod_dir));
+                free(found);
+
+                download(&map_units[0], &b, pack, 1);
+                CHECK(count_files(files) > 1);
+                sh_cache_set_map_folders(author_mods, author_mods);
+                sh_modmanifest_reset();
+                CHECK(sh_modmanifest_current_add_row(&row) == 1);
+                sh_cache_preview_clear(&preview);
+                CHECK(preview.bytes_kept == decl->len && preview.bytes_removed > 0 && !preview.unreadable);
+                CHECK(sh_cache_sweep_kept(1, &swept) && swept.bytes_kept == decl->len &&
+                      swept.bytes_removed == preview.bytes_removed && count_files(files) == 1);
+                CHECK(sh_cache_composed(row.build, &complete) && complete);
+                mt_put_file(target, decl->bytes, decl->len);
+                sh_cache_local_changed();
+                CHECK(sh_cache_sweep_kept(1, &swept) && !swept.bytes_kept && swept.bytes_removed == decl->len);
+                CHECK(count_files(files) == 0 && sh_cache_composed(row.build, &complete) && complete);
+                sh_modmanifest_reset();
+                sh_cache_set_map_folders(NULL, NULL);
+            }
+        }
 
         /* 6b. Drift obj03 in a fresh mods\ folder: 23 unchanged units derive locally via Tier 0B, and ONLY the 1 drifted
          *     unit (obj03) falls through to Tier 1 HTTP manifest fetch + 1 masked archive download! */

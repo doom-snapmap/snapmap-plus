@@ -11,6 +11,7 @@
 #include "../src/backend/modlibrary.h"
 #include "../src/backend/modmanifest.h"
 #include "../src/backend/modpin.h"
+#include "../src/backend/modserve.h"
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modsalt.h"
 #include "../src/backend/saved_maps.h"
@@ -718,6 +719,57 @@ static void test_subscribe_and_sync(void)
     CHECK(sh_ws_each_active(NULL, NULL) == 1);
 }
 
+/* A subscriber has cleared the entire content cache after installing release 1. */
+static void test_workshop_pin(void)
+{
+    char d[MAX_PATH * 2], path[MAX_PATH * 2];
+    sh_modmanifest_row row = {0};
+    sh_modmanifest_list list = {0};
+    sh_modpin_row_result pr = {0};
+    sh_modserve_hit hit = {0};
+    sh_cache_sweep_stats preview;
+    const char *req = "generated/decls/entitydef/mods/" SALT "/crate.decl";
+    const char *pins[] = {row.build};
+    unsigned char *buf = NULL, *expected;
+    size_t len = 0, n = 0;
+    int complete = 0, gets = g_blob_gets, ranges = g_range_gets;
+    CHECK(dir_of(0, d, sizeof d));
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", d);
+    expected = sh_mb_read_file(path, 1u << 20, &n);
+    sh_modserve_set_workshop_source(sh_ws_each_active);
+    sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(g_mods) >= 1);
+    sh_modpin_set_game(game_where, NULL);
+    strcpy_s(row.salt, sizeof row.salt, SALT);
+    strcpy_s(row.build, sizeof row.build, SH_MODMANIFEST_LOCAL_BUILD);
+    CHECK(sh_modmanifest_row_add_name(&row, "mods/" SALT "/crate"));
+    CHECK(sh_modpin_publish_row(&row, &pr) == SH_MODPIN_PINNED);
+    CHECK(sh_modmanifest_list_add(&list, &row));
+    sh_cache_note_rows(&list, NULL, 0);
+    CHECK(sh_cache_prepare(row.build, NULL) == 0);
+    CHECK(sh_cache_composed(row.build, &complete) && complete);
+    CHECK(g_blob_gets == gets && g_range_gets == ranges);
+    sh_cache_preview_clear(&preview);
+    CHECK(!preview.bytes_removed && !preview.bytes_kept);
+    CHECK(sh_modserve_index_build(g_mods) >= 1);
+    (void)sh_modserve_scope_set(pins, 1, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(sh_modserve_lookup(req, &hit) && !strcmp(hit.bundle_hash, row.build) && strstr(hit.disk_path, d));
+    CHECK(sh_modserve_open(req, &buf, &len) == 1 && expected && n && len == n && !memcmp(buf, expected, n));
+    if (buf) HeapFree(GetProcessHeap(), 0, buf);
+    free(expected);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    sh_modserve_set_workshop_source(NULL);
+    sh_modserve_set_blob_source(NULL, NULL);
+    sh_modpin_set_game(NULL, NULL);
+    sh_modmanifest_row_free(&row);
+    sh_modmanifest_list_free(&list);
+    free(pr.why);
+}
+
 static void test_recovery(void)
 {
     char d[MAX_PATH * 2], part[MAX_PATH * 2];
@@ -750,17 +802,19 @@ static void test_recovery(void)
     g_blob_gets = 0;
     CHECK(sync_now(&st) == MODNET_OK && g_blob_gets >= 3);
     CHECK(folder_built(0));
-    /* the sweep keeps every release this computer keeps */
+    /* A complete folder owns its links. Clear cache can remove the other names and the manifest. */
     sh_cache_set_held_releases(sh_ws_held);
     {
         sh_cache_sweep_stats sw;
-        char *m;
-        size_t kept = 0;
-        memset(&sw, 0, sizeof sw);
-        CHECK(sh_cache_sweep_kept(1, &sw));
-        m = sh_cache_manifest(g_rel[0].unit, &kept);
-        CHECK(m != NULL);
-        free(m);
+        sh_cache_sweep_stats preview;
+        char p[MAX_PATH * 2];
+        sh_cache_preview_clear(&preview);
+        CHECK(!preview.unreadable && preview.bytes_removed > 0 && preview.bytes_kept == 0);
+        CHECK(sh_cache_sweep_kept(1, &sw) && sw.bytes_removed == preview.bytes_removed && !sw.bytes_kept);
+        CHECK(!sh_cache_manifest_exists(g_rel[0].unit) && folder_built(0));
+        CHECK(dir_of(0, d, sizeof d));
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\entities\\crate.decl", d);
+        CHECK(mt_exists(p) && (GetFileAttributesA(p) & FILE_ATTRIBUTE_READONLY));
     }
 }
 
@@ -895,17 +949,13 @@ static void test_brake(void)
         CHECK(sh_ws_maps_placing(SALT, NULL, 0, NULL, 0, &im) == 1 && !im.maps[0].removed);
         sh_ws_impacts_free(&im);
     }
-    /* held: active, previous and staged */
+    /* Active, previous and staged are all built. Only a missing folder needs its unit held. */
     {
         char (*held)[MODNET_HASH_HEX + 1] = NULL;
-        size_t n = sh_ws_held(&held), i;
-        int a = 0, b = 0, c = 0;
-        for (i = 0; i < n; i++) {
-            if (!strcmp(held[i], g_rel[0].unit)) a = 1;
-            if (!strcmp(held[i], g_rel[1].unit)) b = 1;
-            if (!strcmp(held[i], g_rel[2].unit)) c = 1;
-        }
-        CHECK(n == 3 && a && b && c);
+        CHECK(sh_ws_held(&held) == 0);
+        free(held);
+        remove_release(0);
+        CHECK(sh_ws_held(&held) == 1 && held && !strcmp(held[0], g_rel[0].unit));
         free(held);
     }
     /* Update (the Mods tab's): the staged release becomes active; what it removed stands in */
@@ -1042,6 +1092,50 @@ static void test_guards_and_takedowns(void)
     CHECK(t && strstr(t, "Crates is no longer on the Workshop. You keep release 4."));
     free(t);
     CHECK(sh_ws_each_active(NULL, NULL) == 1);
+    /* The same disappearance reported as missing is not another notice. */
+    g_head = -1;
+    CHECK(sync_now(&st) == MODNET_OK && st.unpublished == 1 && !notices());
+    CHECK(load() && !g_sub.turn_off && g_sub.active.seq == 4 && g_sub.listing == SH_WS_MISSING);
+    {
+        const char *state = NULL;
+        char *why = NULL;
+        t = sh_ws_state_sentence(&g_sub, &state);
+        CHECK(t && !strcmp(state, "unpublished") && strstr(t, "You keep release 4."));
+        free(t);
+        /* Rollback, a fresh disappearance, then a new v1 with the same salt. */
+        g_state = "listed";
+        g_head = 3;
+        CHECK(sync_now(&st) == MODNET_OK && !st.staged);
+        CHECK(sh_ws_roll_back(SALT, &why) == 1 && load() && g_sub.paused_seq == 4);
+        g_head = -1;
+        CHECK(sync_now(&st) == MODNET_OK && st.unpublished == 1);
+        CHECK(load() && !g_sub.paused_seq && !g_sub.turn_off && g_sub.active.seq == 2);
+        t = notices();
+        CHECK(t && strstr(t, "You keep release 2."));
+        free(t);
+        CHECK(sync_now(&st) == MODNET_OK && !notices());
+        g_head = r5;
+        g_rel[r5].seq = 1;
+        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+        CHECK(sh_ws_update_now(SALT, &why) == 1 && load() && g_sub.active.seq == 1 &&
+              !strcmp(g_sub.active.unit, g_rel[r5].unit));
+        /* If the listing vanished between polls, a lower sequence with a new unit also resumes updates. */
+        g_rel[r5].seq = 5;
+        g_head = 3;
+        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+        CHECK(sh_ws_update_now(SALT, &why) == 1 && sh_ws_roll_back(SALT, &why) == 1);
+        CHECK(load() && g_sub.paused_seq == 4);
+        g_head = r5;
+        g_rel[r5].seq = 1;
+        CHECK(sync_now(&st) == MODNET_OK && !st.staged && load() && g_sub.paused_seq == 4);
+        g_head = 0;
+        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && !g_sub.paused_seq);
+        CHECK(sh_ws_update_now(SALT, &why) == 1 && load() && !strcmp(g_sub.active.unit, g_rel[0].unit));
+        g_rel[r5].seq = 5;
+        g_head = 3;
+        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && sh_ws_update_now(SALT, &why) == 1);
+        free(why);
+    }
     /* removed: off at the next safe point, folders gone */
     g_state = "removed";
     CHECK(sync_on_lane());
@@ -1233,6 +1327,19 @@ static void test_publish(void)
     sh_ws_list_free(&l);
     free(why);
     why = NULL;
+    /* An author's local folder is owned but unsubscribed. Missing heads remove its update action. */
+    {
+        sh_ws_sync_stats sync;
+        char *msg = NULL, *mem = NULL;
+        int before = g_heads_requests;
+        CHECK(sync_now(&sync) == MODNET_OK && g_heads_requests > before);
+        CHECK(sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, res.id)) && !s->owned && !s->head_seq &&
+              !s->subscribed && s->listing == SH_WS_MISSING);
+        sh_ws_list_free(&l);
+        CHECK(ui(SH_WS_UI_READ, "list", &msg, &mem, NULL) == 1 && mem && !strstr(mem, res.id));
+        free(msg);
+        free(mem);
+    }
     /* the store's code for a key no account holds is said in words */
     g_unlinked = 1;
     CHECK(sh_ws_publish(folder, NULL, NULL, NULL, &res, &why) == 0 && why &&
@@ -1772,6 +1879,7 @@ int main(void)
     test_record_words();
     test_subscribe_and_sync();
     test_recovery();
+    test_workshop_pin();
     test_harmless_update();
     test_brake();
     test_guards_and_takedowns();

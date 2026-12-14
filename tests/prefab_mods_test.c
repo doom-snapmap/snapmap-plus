@@ -1278,7 +1278,7 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     CHECK(cur.count && sh_modpin_row_differs(&cur.rows[0]) == 0);
 
     /* The Tyrant changes in the folder and Refresh builds it again: the open pinned map differs (Update), with no reload,
-     * and is still served by its composition. */
+     * and is still served by its composition (the installed testdoor has the same DOOR_DECL). */
     mt_write(folder, "entities\\tyrant.decl", TYRANT_V2);
     CHECK(sh_ms_sync(NULL, NULL));
     CHECK(sh_modserve_index_rescan() >= 1);
@@ -1302,7 +1302,7 @@ done:
     (void)sh_modserve_scope_set(NULL, 0, 0);
     sh_modserve_scope_enable(scoped);
     sh_modmanifest_reset();
-    sh_cache_local_changed();   /* the local folders' snapshot is read again, as the next map load reads it */
+    sh_cache_local_changed();
 }
 
 /* A unit pinned from a folder built after the content cache first listed the local folders is here whole, so a publish
@@ -2642,6 +2642,7 @@ int main(int argc, char **argv)
     sh_modpin_set_game(fixture_game, NULL);
     sh_modpin_set_read(no_read, NULL);
     sh_cache_set_mods_root(storeA);
+    sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
     reset_fakes();
 
     names();
@@ -2662,6 +2663,7 @@ int main(int argc, char **argv)
     copy_a_demon_whose_binary_spells(tmp, storeA);
     campaign_content(tmp, libA, storeA);
 
+    sh_modserve_set_blob_source(NULL, NULL);
     sh_cache_set_mods_root(NULL);
     sh_ms_set_root(NULL);
     mt_remove_tree(tmp);

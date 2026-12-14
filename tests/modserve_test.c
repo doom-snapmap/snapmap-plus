@@ -8779,6 +8779,72 @@ static void test_render_reload_batch(void)
     CHECK(sh_render_reload_ready(&pass, 1, &slot) && render_joins == 2);
 }
 
+static const char *pin_source;
+static char pin_sha[65];
+static int pin_scans;
+
+static char *resolve_pin(const char *sha, uint64_t size)
+{
+    CHECK(!strcmp(sha, pin_sha) && size == 2);
+    return pin_source ? _strdup(pin_source) : NULL;
+}
+
+static void rescan_pin(void) { pin_scans++; }
+
+static void test_pinned_source(void)
+{
+    static const fx_file view[] = {
+        {"generated/decls/entitydef/mods/view0000/box.decl", "{}", -1,
+         "entityDef", "mods/view0000/box", NULL, '2'}
+    };
+    char root[MAX_PATH], top[MAX_PATH], content[MAX_PATH], hash[65], local[MAX_PATH], blob[HO_TEXT];
+    const char *pins[] = {hash}, *req = view[0].path;
+    unsigned char *buf;
+    size_t len;
+    sh_modserve_hit hit;
+    strcpy_s(top, sizeof top, g_root);
+    *strrchr(top, '\\') = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\pinview\\mods", top);
+    _snprintf_s(local, sizeof local, _TRUNCATE, "%s\\pinview\\external.decl", top);
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
+    mkdirs(root);
+    hash64('c', hash);
+    sh_mb_sha256_hex("{}", 2, pin_sha);
+    g_fx_sha = pin_sha;
+    make_bundle(content, hash, "view0000", 'c', NULL, view, 1, NULL);
+    g_fx_sha = NULL;
+    strcpy_s(blob, sizeof blob, mt_composed(root, hash, "entities\\box.decl"));
+    sh_modserve_scope_enable(1);
+    sh_modserve_test_cache(0);
+    sh_modserve_set_blob_source(resolve_pin, rescan_pin);
+    pin_source = NULL; /* A miss uses the normal cache path. */
+    CHECK(sh_modserve_index_build(root) == 1 && pin_scans);
+    (void)sh_modserve_scope_set(pins, 1, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(sh_modserve_lookup(req, &hit) && !_stricmp(hit.disk_path, blob));
+    CHECK(DeleteFileA(blob));
+    write_file(local, "{}", 2);
+    pin_source = local; /* A sweep removed the link after the index was built. */
+    CHECK(sh_modserve_open(req, &buf, &len) == 1 && len == 2 && !memcmp(buf, "{}", 2));
+    if (buf) HeapFree(GetProcessHeap(), 0, buf);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_lookup(req, &hit) && !_stricmp(hit.disk_path, local));
+    write_file(local, "[]", 2);
+    CHECK(sh_modserve_open(req, &buf, &len) == -1 && !buf && !len);
+    CHECK(DeleteFileA(local));
+    CHECK(sh_modserve_open(req, &buf, &len) == -1 && !buf && !len);
+    write_file(blob, "{}", 2);
+    pin_source = blob; /* The repair arrived without another index build. */
+    CHECK(sh_modserve_open(req, &buf, &len) == 1 && len == 2 && !memcmp(buf, "{}", 2));
+    if (buf) HeapFree(GetProcessHeap(), 0, buf);
+    pin_source = NULL;
+    sh_modserve_set_blob_source(NULL, NULL);
+    sh_modserve_test_cache(1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+}
+
 static void test_play_cache_toybox(void)
 {
     static const fx_file view[] = {
@@ -8927,6 +8993,7 @@ int main(void)
     test_campaign_map_entitydef_and_animweb_planned();
     test_campaign_parent_of_any_type_planned();
     test_editor_blacklist_preview_permissions();
+    test_pinned_source();
     test_play_cache_toybox();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');

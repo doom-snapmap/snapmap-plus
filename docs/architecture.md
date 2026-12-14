@@ -6222,9 +6222,9 @@ checks, a save that names a unit the publish did not protect) releases the
 provisional claim in the session, or records the release for the next start
 when the store does not answer (`modclaim_abandon`). A native publish that
 fails after the engine contacted Bethesda is left to the launch's reconcile
-(below), since an item may exist. A provisional claim is never listed as a
-published map: it lives in `map-pending`, not `map-claims`, and the sweep keeps
-its units (`modclaim_held`).
+(below), since an item may exist. A provisional claim lives in `map-pending`.
+Only a live upload plan holds its units against local collection, through
+confirmation and transfer. The store's claim survives Clear cache.
 
 The claim and its secret (`modclaim.c`). The item's claim is made at
 `PublishFeedPost`, the one function both success paths reach, which carries the
@@ -6272,10 +6272,11 @@ publish's own. All of them live in `mods\snapmap-plus.json`. Nothing here
 touches a map other people published.
 
 Release: the MapInfo screen's unpublish completion (`(screen, ctx, const
-idStr &id)`, bound by the unpublish confirm) releases the item's claim on the
-worker (`sh_modpublish_unpublished`, only when this computer holds a claim of
-the item; the release goes to the store alone, `modclaim_release`, which counts
-a claim neither side has as released). Deleting a map from My Maps removes the local slot and the cloud-saved
+idStr &id)`, bound by the unpublish confirm) calls `sh_modpublish_unpublished`.
+It queues the item's recorded claim and matching provisional claims for release,
+starts the worker and drops the local published copy immediately. A failed
+promotion can still match by saved slot, account and publish time. A newer
+or active publish keeps its protection. Deleting a map from My Maps removes the local slot and the cloud-saved
 item; the published item stays playable for everyone, so its claim normally
 stays. The delete completion (`(screen, ctx, const idStr &localId, const idStr
 &cloudItemId)`) releases a claim only when its item is no longer published,
@@ -6294,7 +6295,7 @@ carries a `ResultCursor` token (an idStr, read inside the callback) that the
 next page passes back; every page is followed (`mp_check`, at most 64, a
 repeated token ending it). The listing is complete only when the last page's
 token is empty and the page is shorter than the page size. No link, no stored
-claim, no cloud-saved id, a link younger than an hour (a fresh item may not be
+claim, no cloud-saved id, a link younger than ten minutes (a fresh item may not be
 searchable yet), an incomplete listing, a failed page or none within 60
 seconds keeps every claim. The delete marks
 each claimed link of the deleted map with the cloud-saved id to ask about
@@ -6338,16 +6339,23 @@ listed item is accounted for: recorded here with every provisional unit, read
 back from the store with them (and recorded now), or claimed now with them
 (the union with any set the store names). The provisional claim is released
 only when the listing is complete, no listed item is left unaccounted, and it
-is older than seven days (`MODCLAIM_MARGIN_SECONDS`); otherwise it stays, and
-so does one of another signed-in account or with no cloud-saved id. The same
-pass then repairs
+is at least ten minutes old (`MODCLAIM_MARGIN_SECONDS`). An early restart
+schedules the listing for the end of that interval. Active publishes, claims
+from another account and those without a cloud-saved id stay protected.
+The startup pass also repairs
 (`modclaim_launch`, 5.21): for every claim this computer made, the units the
 store lost are uploaded again from this computer's files and the claim is made
-again. A unit whose files this computer no longer holds is not repaired. The
-sweep keeps the units of every claim and queued claim this computer holds
-(`modclaim_held`), so that repair has its files. A store answer that names a
+again. If the required files have since been cleared, the pass logs the missing
+source and skips that repair. A store answer that names a
 newer minimum version raises one notice, "A newer Snapmap+ is available; run
 the Snapmap+ installer to update." (`modnet_newer_needed`), after the job.
+
+Workshop sync checks the heads of subscriptions and locally owned listings.
+A missing or unpublished listing clears ownership and the rollback pause,
+leaves the active release installed and tells the subscriber once. A lower
+release number with a different unit from both the active and previous
+release also clears the pause, so a new listing can start at release 1 between
+syncs. Update comparisons can fetch an evicted active manifest from the store.
 
 ### Units
 
@@ -6502,11 +6510,14 @@ version did (a sound decl, for one), so it is not this version's composition
 (`sh_composition_current`): the index serves nothing of it, and the row's next
 load composes it again from its units, offline. A sidecar that names no view
 is no composition at all, and is treated the same way.
-Every file the manifest lists is read from its blob. To make a composition the
-row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
-builder runs over it, the view is written and the folder is removed; a unit's
-file found in a local mod's folder is copied into the blob store, checked by
-its SHA-256, so a composition never changes when its author's folder does.
+For each unit file, `sh_cache_file_source` checks the cache, then installed
+mods and active Workshop folders by SHA-256 and size. Building a view borrows
+those paths directly. Generated stand-in texts get their own cached blobs
+and a `T` entry in the view. A complete sidecar is reusable only while its
+units remain available. The local index rechecks a hash when size or write
+time changes, and each external read verifies the actual buffer before use.
+If a link disappears or a file changes, the reader tries the resolver again.
+Preparation fetches only the missing pinned bytes.
 A view is never changed: replacing the small sidecar publishes a
 new composition while readers keep the view and blobs they have. Nothing
 reads a folder of files under `served\`: one found there (a composition being
@@ -6565,11 +6576,13 @@ since a map saved offline exists only there; the cloud copies in the game's
 `saved-maps` whose item id does not already have a signed local `savegame.user`
 slot; `rawmaps\` and `.local` JSON maps; and, unless the player chose Clear
 cache, `published-maps`), the open map's, the units and compositions named by
-prefabs in the library, and the units of every claim, queued claim, and active
-Workshop subscription this computer holds (`sh_cache_sweep_kept`,
-`modclaim_held`, `sh_ws_held`), and removes the rest, then the files no
-remaining manifest names, then the compositions no kept map or library prefab
-uses (one being made or replaced is left alone unless nothing has written it
+prefabs in the library, in-flight units and unbuilt Workshop releases
+(`sh_cache_sweep_kept`, `sh_ws_held`). A built release has its own read-only
+links. Only the active release can supply a pinned map. If a saved unit has
+a verified installed source, the sweep can unlink its redundant cache copy.
+It preserves stand-in texts, files without another source and physical blobs
+needed by transfers or unbuilt releases. The sweep removes compositions no
+kept map or library prefab uses (one being made or replaced is left alone unless nothing has written it
 for an hour, and so is a partial download that long), then partial downloads
 whose unit or file nothing names. The sweep also runs, off the calling thread
 (`sh_cache_sweep_async`), after a map is unpublished (purging its

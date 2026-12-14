@@ -58,6 +58,7 @@ typedef struct ms_need {
 typedef struct ms_file {
     int bundle;
     const char *request, *disk, *blob;
+    int view_file, external;              /* a pinned file, and whether its indexed path is outside the blob store */
     const char *path;                     /* its path in the mod folder, as the author names it (modauthor.h) */
     uint64_t size;
     const char *ptype, *pname, *reg;
@@ -407,6 +408,8 @@ int ms_serve_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size
 
 /* Internal functions from modserve.c */
 const ms_file *ms_lookup_file(const ms_index **out_index, const char *request);
+extern sh_modserve_blob_fn g_blob_source;
+extern void (*g_blob_rescan)(void);
 unsigned char *ms_file_raw(const ms_file *f, size_t *len);
 int ms_product_request(const char *request);
 int ms_open(const char *request, unsigned char **bytes, size_t *length);

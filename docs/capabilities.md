@@ -382,12 +382,13 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   storage on the store, is asked again a day later and said once. A start also settles any
   provisional claim a publish left (a crash, or a publish the game did not finish): it reads your
   published maps, claims any that lacks its content, and releases the provisional claim only when
-  the whole list was read, every map in it is accounted for, and the claim is more than seven days
-  old. A start also sends again any unit of a claim of yours that the store lost, from the files on
-  this computer. Unpublishing a map releases its claim
-  on the store; deleting a map from My Maps does not while its published copy stays available, and
-  releases it only when the game reports that copy is no longer published (for example after an
-  unpublish from another machine). Console: `sh_mods release "<published item id>"` releases the
+  the whole list was read, every map in it is accounted for, and the claim is at least ten minutes
+  old. A publish still in progress keeps its claim. If the store lost a unit, Snapmap+ can send
+  it again when this computer still has its files. Unpublishing in the game queues the release
+  of both the map's claim and any matching provisional claim immediately. Deleting a map from
+  My Maps leaves its published copy available. Snapmap+ can release that copy's claim only
+  once the publish is ten minutes old and the game's full listing confirms it is gone.
+  The console command `sh_mods release "<published item id>"` releases the
   claim stored for that map and `sh_mods retry` retries the claims and releases that were queued.
   A published map over the limit cannot be copied to My Maps. A published map you copy to My Maps
   fetches its content in the background, so the kept map opens offline.
@@ -405,8 +406,13 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   content of a map that came from elsewhere (a published map, a map or prefab ZIP) does not: its
   units are kept in the content cache (`cache\content\`), which **Settings -> Mods** summarizes and
   clears via **Clear cache** (keeping content pinned by My Maps, Downloaded Maps, rawmaps, and Prefabs).
-  Unpublishing a map automatically purges its cached published-map entry and sweeps unused content;
-  deleting a map from My Maps or Downloaded Maps unpins its saved copy while keeping its played online
+  Snapmap+ reads matching files directly from installed mods and active Workshop releases.
+  Clear cache removes redundant copies and keeps the files saved maps and prefabs still need.
+  Publishing a map does not reserve local cache space. If a Workshop listing disappears, subscribers
+  keep their active release. A republished mod can start again at release 1. Unsubscribing removes
+  the subscription's folders and checks for unused cached files.
+  Unpublishing a map automatically purges its cached published-map entry and sweeps unused content.
+  Deleting a map from My Maps or Downloaded Maps unpins its saved copy while keeping its played online
   cache warm until **Clear cache** runs. Nothing reads or writes `mods\maps\`, where earlier versions
   kept the mods of downloaded maps; "maps" stays a reserved name at the top of `mods\`, and a mod
   folder given by hand inside it is refused with "This folder is in the "maps" folder of your mods, where earlier

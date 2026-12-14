@@ -814,6 +814,7 @@ typedef struct ws_src {
     ws_src_entry *entries;
     size_t count;
     size_t cursor;
+    int missing;
 } ws_src;
 
 static int ws_src_cmp(const void *a, const void *b)
@@ -857,16 +858,17 @@ static char *ws_source(void *context, const char *path)
     ws_src *s = (ws_src *)context;
     const ws_src_entry *hit;
     if (!s || !path || !s->entries || !s->count) return NULL;
-    if (s->cursor < s->count && !strcmp(s->entries[s->cursor].path, path)) {
-        const char *sha = s->entries[s->cursor].sha256;
-        s->cursor++;
-        return sh_cache_blob_path(sha);
+    if (s->cursor < s->count && !strcmp(s->entries[s->cursor].path, path)) hit = &s->entries[s->cursor++];
+    else {
+        hit = (const ws_src_entry *)bsearch(path, s->entries, s->count, sizeof *s->entries, ws_src_key_cmp);
+        if (!hit) return NULL;
+        while (hit > s->entries && !strcmp(hit[-1].path, path)) hit--;
+        s->cursor = (size_t)(hit - s->entries) + 1;
     }
-    hit = (const ws_src_entry *)bsearch(path, s->entries, s->count, sizeof *s->entries, ws_src_key_cmp);
-    if (!hit) return NULL;
-    while (hit > s->entries && !strcmp(hit[-1].path, path)) hit--;
-    s->cursor = (size_t)(hit - s->entries) + 1;
-    return sh_cache_blob_path(hit->sha256);
+    /* Unit state includes installed files. Hard links need physical blobs, imported by sh_cache_fetch_unit. */
+    char *blob = sh_cache_blob_path(hit->sha256);
+    if (!blob) s->missing = 1;
+    return blob;
 }
 
 static int ws_move_dir(const wchar_t *src, const wchar_t *dst, DWORD *err_out)
@@ -940,6 +942,10 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     rc = 1;
 done:
     if (rc < 0 && tmp) ws_rmtree(tmp);
+    if (rc < 0 && src.missing) {
+        if (why) { free(*why); *why = NULL; }
+        rc = 0;
+    }
     free(src.entries);
     mpj_free(src.m);
     free(manifest);
@@ -1059,6 +1065,7 @@ int sh_ws_unsubscribe(const char *id)
     r = ws_edit(ws_subscribe_edit, &c);
     if (r > 0) {
         ws_known_drop(id);
+        sh_cache_local_changed();
         /* Rescan before pruning so live g_index never points at a deleted folder; off-main calls defer
          * pruning to sh_ws_poll at the next safe menu point. */
         if (!g_rescan || g_rescan() >= 0) ws_prune(id, NULL, 0);
@@ -1066,6 +1073,7 @@ int sh_ws_unsubscribe(const char *id)
             InterlockedExchange(&g_sync_rescan, 1);
             InterlockedExchange(&g_sync_done, 1);
         }
+        sh_cache_sweep_async();
     }
     return r;
 }
@@ -1476,6 +1484,7 @@ int sh_ws_boot(void)
     sh_ws_list l;
     size_t i;
     int r = ws_edit(ws_boot_edit, NULL);
+    sh_cache_local_changed();
     /* Folders of what is no longer kept go (unsubscribed, rolled past, taken down). */
     if (sh_ws_read(&l) >= 0) {
         for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]);
@@ -1512,10 +1521,16 @@ size_t sh_ws_held(char (**out)[MODNET_HASH_HEX + 1])
     if ((*out = calloc(l.count * 3 + 1, sizeof **out)) != NULL)
         for (i = 0; i < l.count; i++) {
             const sh_ws_sub *s = &l.subs[i];
+            const sh_ws_release *releases[] = { &s->active, &s->previous, &s->staged };
             if (!s->subscribed) continue;
-            if (s->active.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->active.unit);
-            if (s->previous.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->previous.unit);
-            if (s->staged.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->staged.unit);
+            for (size_t k = 0; k < sizeof releases / sizeof releases[0]; k++) {
+                const sh_ws_release *r = releases[k];
+                char *dir;
+                if (!r->seq) continue;
+                dir = sh_ws_release_dir(s->id, r->unit);
+                if (!dir || !ws_built(dir)) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, r->unit);
+                free(dir);
+            }
         }
     sh_ws_list_free(&l);
     return n;
@@ -1801,6 +1816,7 @@ static int ws_sync_account(const modnet_io *io, sh_ws_sync_stats *st)
     }
     if (changed && !ws_save_locked(mods, &l)) rc = MODNET_E_LOCAL;
     sh_mb_record_unlock();
+    if (changed) sh_cache_local_changed();
     /* what this computer knows newer than the account */
     for (k = 0; rc == MODNET_OK && k < l.count;) {
         sh_text_buf b = { NULL, 0, 0, 0 };
@@ -1887,6 +1903,16 @@ static int ws_stage_edit(sh_ws_list *l, void *context)
 
 typedef struct ws_heads_ctx { ws_head *heads; size_t n; } ws_heads_ctx;
 
+static int ws_unpublished(int listing)
+{
+    return listing == SH_WS_UNPUBLISHED || listing == SH_WS_MISSING;
+}
+
+static char *ws_kept_notice(const sh_ws_sub *s)
+{
+    return sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+}
+
 /* The heads' facts that need no download: names, listings, product_min, takedowns. */
 static int ws_heads_edit(sh_ws_list *l, void *context)
 {
@@ -1896,28 +1922,40 @@ static int ws_heads_edit(sh_ws_list *l, void *context)
     for (i = 0; i < c->n; i++) {
         const ws_head *h = &c->heads[i];
         sh_ws_sub *s = ws_find(l, h->id);
-        if (!s || !s->subscribed) continue;
+        int gone = ws_unpublished(h->listing);
+        if (!s || (!s->subscribed && !s->owned)) continue;
         if (h->name && h->name[0] && strcmp(s->name ? s->name : "", h->name)) {
             char *n = sh_text(h->name);
             if (n) { free(s->name); s->name = n; changed++; }
         }
         if (s->listing != h->listing) {
-            s->listing = h->listing;
-            changed++;
-            if (h->listing == SH_WS_UNPUBLISHED && s->active.seq) {
-                char *line = sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+            if (gone && !ws_unpublished(s->listing) && s->subscribed && s->active.seq) {
+                char *line = ws_kept_notice(s);
                 ws_notice(line);
                 free(line);
             }
+            s->listing = h->listing;
+            changed++;
+        }
+        if (gone) {
+            if (s->owned) { s->owned = 0; changed++; }
+            if (!s->subscribed && s->head_seq) { s->head_seq = 0; changed++; }
+        }
+        /* A listing can disappear and restart at release 1 entirely between syncs. A familiar rollback
+         * target is still paused. A different unit in a new sequence must be allowed through the brake. */
+        if (s->paused_seq && (gone || (h->seq > 0 && h->seq < s->paused_seq && h->unit[0] &&
+            strcmp(h->unit, s->active.unit) && strcmp(h->unit, s->previous.unit)))) {
+            s->paused_seq = 0;
+            changed++;
         }
         if (h->listing == SH_WS_REMOVED && (s->active.seq || s->staged.seq || s->previous.seq) && !s->turn_off) {
             s->turn_off = 1;
             changed++;
-        } else if (h->listing != SH_WS_REMOVED && s->turn_off) {
+        } else if (s->subscribed && h->listing != SH_WS_REMOVED && s->turn_off) {
             s->turn_off = 0;
             changed++;
         }
-        if (h->seq && s->head_seq != h->seq) { s->head_seq = h->seq; changed++; }
+        if (!gone && h->seq && s->head_seq != h->seq) { s->head_seq = h->seq; changed++; }
         if (strcmp(s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min)) {
             strcpy_s(s->product_min, sizeof s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min);
             changed++;
@@ -2066,9 +2104,8 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
         int oom = 0;
         for (k = 0; k < h->nremoved; k++) ws_roots_add(&c.removed, &c.nremoved, h->removed_roots[k], &oom);
         for (k = 0; k < h->nchanged; k++) ws_roots_add(&c.changed, &c.nchanged, h->changed_roots[k], &oom);
-        /* Multi-release jump with unavailable active manifest: /workshop/heads only diffs against head_seq - 1,
-         * so conservatively trip the brake if any local map places any object from this mod. */
-        if (h->seq > s->active.seq + 1) {
+        /* The server diff only covers the preceding release. A sequence restart also has no usable base. */
+        if (h->seq != s->active.seq + 1) {
             sh_ws_impacts im;
             if (sh_ws_maps_placing(s->id, NULL, 0, NULL, 0, &im) > 0) {
                 c.breaking = 1;
@@ -2120,7 +2157,8 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
     }
     if (sh_ws_read(&l) < 0) return MODNET_E_LOCAL;
     ids = (const char **)calloc(l.count + 1, sizeof *ids);
-    for (i = 0; ids && i < l.count; i++) if (l.subs[i].subscribed) ids[n++] = l.subs[i].id;
+    for (i = 0; ids && i < l.count; i++)
+        if (l.subs[i].subscribed || l.subs[i].owned) ids[n++] = l.subs[i].id;
     for (at = 0; ids && at < n;) {
         ws_head *heads = NULL;
         size_t count = 0, chunk = n - at > SH_WS_HEADS_MAX ? SH_WS_HEADS_MAX : n - at, k;
@@ -2145,15 +2183,14 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
             /* Re-read current state before each head so concurrent user choices (Update, Roll back, Unsubscribe)
              * are respected instead of using the pre-sync snapshot. */
             if (sh_ws_read(&cur) >= 0) s = sh_ws_find(&cur, hd->id);
-            if (!s || !s->subscribed || s->turn_off || s->listing == SH_WS_REMOVED) {
-                if (hd->listing == SH_WS_UNPUBLISHED) st->unpublished++;
-                if (hd->listing == SH_WS_REMOVED) st->removed++;
+            if (hd->listing == SH_WS_UNPUBLISHED ||
+                (hd->listing == SH_WS_MISSING && s && s->subscribed && s->active.seq)) st->unpublished++;
+            if (hd->listing == SH_WS_REMOVED) st->removed++;
+            if (!s || !s->subscribed || s->turn_off || s->listing == SH_WS_REMOVED ||
+                ws_unpublished(hd->listing) || !hd->unit[0]) {
                 sh_ws_list_free(&cur);
                 continue;
             }
-            if (hd->listing == SH_WS_UNPUBLISHED) st->unpublished++;
-            if (hd->listing == SH_WS_REMOVED) st->removed++;
-            if (!hd->unit[0] || hd->listing == SH_WS_REMOVED) { sh_ws_list_free(&cur); continue; }
             if (!strcmp(hd->unit, s->active.unit) || !strcmp(hd->unit, s->staged.unit)) { sh_ws_list_free(&cur); continue; }
             if (s->paused_seq && hd->seq <= s->paused_seq) { sh_ws_list_free(&cur); continue; }   /* rolled back: wait for a newer release */
             if (!sh_ws_product_ok(hd->product_min)) {
@@ -2165,7 +2202,11 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
                 continue;
             }
             {
-                int one = ws_stage_head(s, hd, io, st, &transient_fail);
+                int one;
+                /* The download's own hold ends before materialization and the record write. */
+                sh_cache_hold_unit(hd->unit);
+                one = ws_stage_head(s, hd, io, st, &transient_fail);
+                sh_cache_release_unit(hd->unit);
                 sh_ws_list_free(&cur);
                 if (one == MODNET_E_CANCELLED) { rc = one; break; }
                 if (one != MODNET_OK && rc == MODNET_OK) rc = one;
@@ -2187,10 +2228,13 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
                 char *why = NULL;
                 if (!s->subscribed || !s->active.seq || s->turn_off || s->listing == SH_WS_REMOVED ||
                     ws_materialize(s->id, s->active.unit, &why) != 0) { free(why); continue; }
+                sh_cache_hold_unit(s->active.unit);
                 if (sh_cache_fetch_unit(s->active.unit, io, NULL) == 0 && ws_materialize(s->id, s->active.unit, &why) > 0) {
+                    sh_cache_local_changed();
                     InterlockedExchange(&g_sync_rescan, 1);
                     ws_logf("MODS: workshop: %s release %lld was downloaded again", s->id, s->active.seq);
                 }
+                sh_cache_release_unit(s->active.unit);
                 free(why);
             }
             /* Record exactly the subscriptions this sync processed that are still subscribed, so website-merged
@@ -2483,6 +2527,7 @@ int sh_ws_poll(void)
         if (need_rescan) {
             sh_ws_list l;
             size_t i;
+            sh_cache_local_changed();
             if (g_rescan) (void)g_rescan();
             if (sh_ws_read(&l) >= 0) { for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]); sh_ws_list_free(&l); }
         }
@@ -2557,7 +2602,10 @@ static int ws_choice(const char *id, int kind, char **why)
     if (r < 0 && !c.why) c.why = sh_text("Snapmap+ could not write its record of your mods.");
     if (why) *why = c.why;
     else free(c.why);
-    if (r > 0 && g_rescan) (void)g_rescan();
+    if (r > 0) {
+        sh_cache_local_changed();
+        if (g_rescan) (void)g_rescan();
+    }
     return r;
 }
 
@@ -3096,7 +3144,7 @@ static int ws_owned_edit(sh_ws_list *l, void *context)
         changed = 1;
     }
     if (!s->owned) { s->owned = 1; changed = 1; }
-    if (c->seq > s->head_seq) { s->head_seq = c->seq; changed = 1; }
+    if (c->seq && c->seq != s->head_seq) { s->head_seq = c->seq; changed = 1; }
     if (c->name && c->name[0] && (!s->name || strcmp(s->name, c->name))) {
         char *n = sh_text(c->name);
         if (n) { free(s->name); s->name = n; changed = 1; }
@@ -3385,6 +3433,9 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
         st = "downloading";
         out = total ? sh_textf("Getting %s release %lld: %llu of %llu MB.", s->name, dl_seq, ws_mb(done), ws_mb(total))
                     : sh_textf("Getting %s release %lld.", s->name, dl_seq);
+    } else if (ws_unpublished(s->listing) && s->active.seq) {
+        st = "unpublished";
+        out = ws_kept_notice(s);
     } else if (s->product_min[0] && s->head_seq > s->active.seq) {
         st = "newer";
         out = sh_textf("%s release %lld needs a newer Snapmap+. Run the installer to update.", s->name, s->head_seq);
@@ -3406,9 +3457,7 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
         out = s->ask ? sh_textf("%s release %lld is ready. Press Update now to use it.", s->name, s->staged.seq)
                      : sh_textf("%s release %lld is ready. It is used when you return to the menus or restart DOOM.",
                                 s->name, s->staged.seq);
-    } else if (s->listing == SH_WS_UNPUBLISHED && s->active.seq) {
-        st = "unpublished";
-        out = sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+
     } else if (s->paused_seq && s->active.seq) {
         st = "paused";
         out = sh_textf("%s is rolled back to release %lld. Automatic updates wait for a newer release.", s->name,
@@ -3418,7 +3467,7 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
         out = sh_textf("%s is up to date (release %lld).", s->name, s->active.seq);
     } else {
         st = "waiting";
-        out = s->listing == SH_WS_UNPUBLISHED || s->listing == SH_WS_MISSING
+        out = ws_unpublished(s->listing)
             ? sh_textf("%s is no longer on the Workshop.", s->name)
             : sh_textf("%s downloads the next time Snapmap+ reaches the Workshop.", s->name);
     }

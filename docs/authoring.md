@@ -95,9 +95,10 @@ snapmap-plus/
 
 The shared `mods/snapmap-plus.json` records local mod identities and publishing history. Snapmap+ maintains it.
 Snapmap+ writes prepared local files into `cache/served/` when the game needs them.
-Opening a published map or importing a rawmap or prefab ZIP puts its verified units and files in `cache/content/`.
-Each unit lists the files its map needs. Their contents are stored once by hash under `files/`.
-`content/served/` records which of those files each map's mods use; the game reads the files themselves from `files/`. Interrupted downloads can resume from `partial/`.
+A pinned mod in a published map, rawmap or prefab ZIP names the exact versions of the files it needs.
+Snapmap+ records these lists in `cache/content/units/` and each map's selection in `cache/content/served/`.
+It can read matching files directly from `mods/` or your active Workshop releases. The cache stores downloaded files once by hash under `content/files/`. Interrupted downloads can resume from `content/partial/`.
+If you edit a mod or switch releases, Snapmap+ can fetch just the missing files for the original version when you next open the map.
 Opening another published map reuses files already present and fetches any missing ones. Playing a map leaves the author's `mods/` folder alone.
 When you upgrade, the installer keeps the exact units used by your older maps and prefabs. For a separate old export, supply its original mod build or a self-contained export.
 

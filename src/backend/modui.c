@@ -2655,7 +2655,6 @@ static void mu_put_refresh(mu_buf *b, const sh_modserve_refresh *rf)
  * which runs the game's part (mu_apply) and finishes it; on the main thread both run in one call. */
 static int  g_owed_action;
 static int  g_owed_ok;
-static int  g_owed_sweep;
 static char *g_owed_msg;     /* malloc'd, or NULL */
 static char *g_owed_extra;
 
@@ -2780,17 +2779,13 @@ static int mu_workshop(int action, const char *arg)
     if (members) mu_puts(&extra, members);
     free(members);
     {
-        int unsub_sweep = (action == SH_MODS_ACT_WORKSHOP && ok == 1 && arg &&
-                           (!strncmp(arg, "unsubscribe\t", 12) || !strcmp(arg, "unsubscribe")));
         if (action == SH_MODS_ACT_WORKSHOP_MAP && ok == 1 && changed) {
             (void)sh_modscope_apply_current("workshop keep");
             sh_modscope_note_changed();
             mu_mark_modified("Keep Workshop Release");
             changed = 0;   /* applied on main thread directly; no deferred apply pass needed */
         } else if (changed) sh_modscope_note_changed();
-        if (unsub_sweep && changed && !mu_on_main()) g_owed_sweep = 1;
         ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
-        if (unsub_sweep && (!changed || mu_on_main())) sh_cache_sweep_async();
     }
     free(message);
     return ok;
@@ -2810,11 +2805,9 @@ static int mu_apply_owed(void)
 {
     sh_modserve_refresh rf;
     char why[200] = "";
-    int r, ok = g_owed_ok, sweep = g_owed_sweep;
-    g_owed_sweep = 0;
+    int r, ok = g_owed_ok;
     if (!g_owed_action) return mu_simple_result(SH_MODS_ACT_APPLY, 1, "");
     if (mu_apply(&rf, why, sizeof why) < 0 && g_owed_action == SH_MODS_ACT_RESCAN) ok = 0;
-    if (sweep) sh_cache_sweep_async();
     r = mu_finish(g_owed_action, ok, g_owed_msg, g_owed_extra, &rf, why);
     g_owed_action = 0;
     free(g_owed_extra);

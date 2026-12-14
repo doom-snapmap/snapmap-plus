@@ -2982,6 +2982,7 @@ int ms_serve_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size
     free(path);
     f->blob = ms_strdup(x, blob);
     f->size = (uint64_t)len;
+    f->view_file = f->external = 0;   /* this derived file now has its own hash and lifetime */
     ms_record_parent(f, bytes, len);
     return f->disk && f->blob;
 }
@@ -3129,7 +3130,7 @@ static int ms_engine_names(ms_index *x)
             size_t len = 0, tl = 0;
             if (f->stock || !f->disk || (!f->is_decl && _strnicmp(f->request, "maps/modules/", 13) &&
                 (!f->ptype || _stricmp(f->ptype, "handsSubweb")))) continue;
-            bytes = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+            bytes = ms_file_raw(f, &len);
             if (!bytes) continue;
             if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&
                 !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) ok = 0;
@@ -3201,7 +3202,7 @@ static void ms_respelled(ms_index *x)
             unsigned char *bytes;
             size_t len = 0;
             if (f->stock || !f->disk) continue;
-            bytes = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+            bytes = ms_file_raw(f, &len);
             if (!bytes) continue;
             if (sh_modserve_respell(bytes, len, b->spelled, b->id)) {
                 if (ms_serve_rewritten(x, f, bytes, len, NULL)) changed++;
@@ -3242,7 +3243,7 @@ static void ms_bank_stems(ms_index *x)
                 ms_log("bundle '%s': %s has no recorded hash; it keeps its name", b->id, f->request);
                 continue;
             }
-            bytes = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+            bytes = ms_file_raw(f, &len);
             /* The bank's own hash names it, so two builds with one bank's bytes share it and Wwise loads it
              * once. Its events take the mod's namespace first, every one of them (modbundle.h, the sound
              * rules: the served bytes depend on the bank and the salt alone), and the hash is of those bytes. */
@@ -3291,7 +3292,7 @@ static void ms_bank_stems(ms_index *x)
             size_t len = 0, tl = 0;
             int changed = 0;
             if (!f->is_decl || f->stock) continue;
-            bytes = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+            bytes = ms_file_raw(f, &len);
             if (!bytes) continue;
             text = (char *)malloc(len + 1);
             if (text) { memcpy(text, bytes, len); text[len] = 0; tl = len; }
@@ -3451,6 +3452,7 @@ int sh_modserve_index_build(const char *mods_root)
     if (!x) { ms_log("index refused: out of memory"); return -1; }
     AcquireSRWLockExclusive(&g_build_lock);
     __try {
+        if (g_blob_rescan) g_blob_rescan();
         built = ms_build_index_locked(x, mods_root);
         if (built) {
             admitted = x->admitted;

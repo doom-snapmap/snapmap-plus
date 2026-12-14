@@ -426,6 +426,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_modui_set_workshop(sh_ws_ui);
         sh_modpublish_set_published_listener(sh_ws_note_published);
         sh_modserve_set_workshop_source(boot_ws_source);
+        sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
         sh_cache_set_held_releases(sh_ws_held);
         (void)sh_ws_boot();
     }

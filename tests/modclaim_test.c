@@ -2,7 +2,7 @@
  * loopback (mod_store_stub.h): the provisional claim's whole life, a crash at every step and what the next start does
  * about it, a cancel and a failed publish, recovery from a stale revision through GET /mods/map/claim, the quota
  * refusal (403) against the rate limit (429), a record that cannot be written, and the launch's reconcile against a
- * listing (the 7-day margin and the incomplete-listing hold). Offline: nothing leaves 127.0.0.1.
+ * listing (the 10-minute margin and the incomplete-listing hold). Offline: nothing leaves 127.0.0.1.
  *
  *   modclaim_test.exe
  */
@@ -419,7 +419,7 @@ int main(void)
         CHECK(modclaim_provisional_find("CLOUD-1", NULL, found) && !strcmp(found, ref));
         CHECK(modclaim_provisional_find(NULL, "LOCAL-1", found) && !strcmp(found, ref));
         CHECK(!modclaim_provisional_find("OTHER", "OTHER", found));
-        /* the sweep keeps what a provisional claim names */
+        /* A provisional is visible in the claim inventory. */
         n = modclaim_held(&held);
         CHECK(n == 2);
         free(held);
@@ -477,11 +477,18 @@ int main(void)
         protect(ref, "C3");
         st = launch();
         CHECK(st.provisional == 1 && st.released == 0 && s_find(ref)->active);
+        CHECK(MODCLAIM_MARGIN_SECONDS == 600);
+        modclaim_set_active(ref);
         CHECK(modclaim_reconcile(ref, NULL, 0, 1, g_now + DAY, NULL, &rs, &why) == MODNET_OK);
+        CHECK(rs.held && !rs.released && s_find(ref)->active);
+        st = launch();
+        CHECK(!st.provisional && !st.released && s_find(ref)->active);
+        modclaim_set_active(NULL);
+        CHECK(modclaim_reconcile(ref, NULL, 0, 1, g_now + 599, NULL, &rs, &why) == MODNET_OK);
         CHECK(rs.held && !rs.released && s_find(ref)->active && has(MODCLAIM_PENDING_SECTION, ref));
         CHECK(modclaim_reconcile(ref, NULL, 0, 0, g_now + 8 * DAY, NULL, &rs, &why) == MODNET_OK);
         CHECK(rs.held && !rs.released && s_find(ref)->active);   /* an incomplete listing holds it, however old */
-        CHECK(modclaim_reconcile(ref, NULL, 0, 1, g_now + 8 * DAY, NULL, &rs, &why) == MODNET_OK);
+        CHECK(modclaim_reconcile(ref, NULL, 0, 1, g_now + 600, NULL, &rs, &why) == MODNET_OK);
         CHECK(rs.released && !s_find(ref)->active && pending_count() == 0);
 
         /* (4) Bethesda accepted, then the crash before the feed post: the listing names the item, which is claimed
@@ -489,7 +496,7 @@ int main(void)
         fresh();
         protect(ref, "C4");
         items[0] = "item4";
-        CHECK(modclaim_reconcile(ref, items, 1, 1, g_now + DAY, NULL, &rs, &why) == MODNET_OK);
+        CHECK(modclaim_reconcile(ref, items, 1, 1, g_now + 599, NULL, &rs, &why) == MODNET_OK);
         CHECK(rs.listed == 1 && rs.claimed == 1 && rs.accounted == 1 && rs.held && s_find(ref)->active);
         CHECK(s_find("item4") && s_find("item4")->active && s_has(s_find("item4"), U1) && s_has(s_find("item4"), U2));
         CHECK(has(MODCLAIM_CLAIMS_SECTION, "item4"));
@@ -764,6 +771,11 @@ int main(void)
         /* Queuing a release over a queued claim carrying a provisional converts the provisional to release. */
         CHECK(modclaim_queue("item52", NULL, 0));
         CHECK(str_is(MODCLAIM_PENDING_SECTION, ref, "do", "release"));
+        /* Responses to an older worker request cannot erase a release queued by Unpublish. */
+        CHECK(modclaim_queue_failed("item52", BOTH, 2, MODNET_E_UNAVAILABLE));
+        CHECK(str_is(MODCLAIM_PENDING_SECTION, "item52", "do", "release"));
+        CHECK(modclaim_claim("item52", BOTH, 2, NULL, NULL, NULL, &why) == MODNET_OK);
+        CHECK(str_is(MODCLAIM_PENDING_SECTION, "item52", "do", "release"));
         free(why); why = NULL;
     }
 
@@ -792,7 +804,8 @@ int main(void)
         _snprintf_s(cmods, sizeof cmods, _TRUNCATE, "%s\\batch_claim_mods", g_top);
         CreateDirectoryA(cmods, NULL);
         sh_cache_set_mods_root(cmods);
-        modclaim_set_root(cmods);
+        strcpy_s(g_root, sizeof g_root, cmods);
+        modclaim_set_root(g_root);
         CHECK(sh_cache_import_blob(g_bp.shared_sha, shared_bytes, 32768, &damaged) && !damaged);
         CHECK(sh_cache_import_blob(g_bp.u0_sha, b0_bytes, 4096, &damaged) && !damaged);
         CHECK(sh_cache_import_blob(g_bp.u1_sha, b1_bytes, 4096, &damaged) && !damaged);
@@ -829,6 +842,12 @@ int main(void)
         CHECK(plan.missing == 3 && plan.absent == 0 && plan.removed == 0);
         /* Exact deduplicated missing bytes: 32768 + 4096 + 4096 = 40960 (NOT 3*32768 + 8192 = 106496!). */
         CHECK(plan.missing_bytes == 40960ull);
+        sh_cache_set_map_folders(cmods, cmods);
+        {
+            sh_cache_sweep_stats preview;
+            sh_cache_preview_clear(&preview);
+            CHECK(!preview.unreadable && preview.bytes_kept == 40960ull && !preview.bytes_removed);
+        }
         CHECK(plan.bytes[0] == 36864ull && plan.bytes[1] == 4096ull && plan.bytes[2] == 0ull);
         CHECK(modclaim_upload(&plan, NULL, &why) == MODNET_OK);
         /* Upload skipped 2nd begin completely, uploaded 2 archives (units 0 & 1), sent shared.bimage ONCE, completed all 3! */
@@ -851,6 +870,29 @@ int main(void)
         free(b0_bytes);
         free(b1_bytes);
         g_stub.route = prev_route;
+        {
+            modclaim_map map = {"CLOUD-2", "LOCAL-2", "Author"};
+            char ref[MODCLAIM_PROVISIONAL_CAP], (*held)[MODNET_HASH_HEX + 1] = NULL;
+            sh_cache_sweep_stats preview, swept;
+            modclaim_launch_stats st;
+            int claims;
+            memset(&S, 0, sizeof S);
+            S.send_units = 1;
+            CHECK(modclaim_claim("item60", u_list, 3, NULL, NULL, NULL, &why) == MODNET_OK);
+            CHECK(modclaim_provisional_ref(ref));
+            CHECK(modclaim_protect(ref, u_list, 3, &map, NULL, NULL, NULL, &why) == MODNET_OK);
+            sh_cache_preview_clear(&preview);
+            CHECK(!preview.unreadable && !preview.bytes_kept && preview.bytes_removed == 40960ull);
+            CHECK(sh_cache_sweep_kept(1, &swept) && swept.bytes_removed == preview.bytes_removed && !swept.bytes_kept);
+            CHECK(modclaim_held(&held) == 3);
+            CHECK(has(MODCLAIM_CLAIMS_SECTION, "item60") && has(MODCLAIM_PENDING_SECTION, ref));
+            free(held);
+            S.missing_409 = 1;
+            claims = S.claims;
+            CHECK(modclaim_launch(NULL, &st) == MODNET_OK && !st.uploaded && !st.repaired && S.claims == claims);
+            free(why); why = NULL;
+        }
+        sh_cache_set_map_folders(NULL, NULL);
         sh_cache_set_mods_root(NULL);
     }
 

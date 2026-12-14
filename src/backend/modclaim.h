@@ -27,7 +27,7 @@
 #define MODCLAIM_PROVISIONAL_CAP    48            /* "pending:" + 32 hex + NUL, rounded */
 #define MODCLAIM_ID_CAP             64            /* a cloud or local id kept with a provisional claim */
 #define MODCLAIM_ACCOUNT_CAP        128
-#define MODCLAIM_MARGIN_SECONDS     (7LL * 86400) /* L1: a provisional claim outlives its publish this long at least */
+#define MODCLAIM_MARGIN_SECONDS     (10LL * 60)   /* allow the published-items listing to catch up after a crash */
 #define MODCLAIM_RETRY_SECONDS      86400LL       /* a refused queued claim or release is asked again after this */
 
 /* What the store answered for each unit of a publish. */
@@ -60,7 +60,8 @@ void modclaim_set_root(const char *mods_root);
 /* Bound the waits for a busy store (Retry-After) of the calls below, from now: `ms` in all (0: no waiting). */
 void modclaim_set_budget(unsigned long long ms);
 
-/* Ask the store about `units` and size what it lacks (see above). MODNET_OK with *plan filled; a MODNET_E_ code when the
+/* Ask the store about `units` and size what it lacks. The plan holds the inputs until modclaim_plan_free.
+ * MODNET_OK with *plan filled; a MODNET_E_ code when the
  * store could not be asked (the plan's states are then unknown). */
 int  modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan, const modnet_io *io, char **why);
 /* Upload the plan's missing units. MODNET_OK when all are held now. */
@@ -120,6 +121,10 @@ int  modclaim_abandon_record(const char *provisional);
 int  modclaim_provisional_set_cloud(const char *provisional, const char *cloud);
 /* The units a provisional claim names (*out malloc'd). 1 when it is recorded as provisional. */
 int  modclaim_provisional_units(const char *provisional, char (**out)[MODNET_HASH_HEX + 1], size_t *n);
+/* The one publish still waiting for the store or the game. Set before protect, clear on termination or handoff
+ * to the durable item claim. Startup work can overlap it on another thread. */
+void modclaim_set_active(const char *provisional);
+int  modclaim_active(const char *provisional);
 /* The provisional claims recorded now (*out malloc'd; the count). */
 typedef struct modclaim_provisional {
     char ref[MODCLAIM_PROVISIONAL_CAP];
@@ -149,7 +154,7 @@ void modclaim_set_mods(const char *ref, const char *const *salts, size_t n);
 
 /* 1 when this computer holds a claim (or queued claim) of `ref`. */
 int  modclaim_known(const char *ref);
-/* The units this computer's claims and queued claims name (the sweep keeps them). The count; *out malloc'd. */
+/* Inventory of server claim references for diagnostics. Independent of local retention. *out malloc'd. */
 size_t modclaim_held(char (**out)[MODNET_HASH_HEX + 1]);
 
 /* The signed-in account name the key's requests present (UTF-8; "" signed out). Any thread. */

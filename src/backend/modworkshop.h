@@ -117,8 +117,8 @@ void sh_ws_list_free(sh_ws_list *l);
 int  sh_ws_read(sh_ws_list *out);
 const sh_ws_sub *sh_ws_find(const sh_ws_list *l, const char *id);
 
-/* Subscribe (from the Workshop view) or unsubscribe. Unsubscribing removes the release folders; the cache keeps
- * the bytes until a sweep. 1 changed, 0 already so, -1 the record could not be written. */
+/* Subscribe (from the Workshop view) or unsubscribe. Unsubscribing prunes the release folders and
+ * schedules a sweep of unused bytes. 1 changed, 0 already so, -1 the record could not be written. */
 int  sh_ws_subscribe(const char *id, const char *name);
 int  sh_ws_unsubscribe(const char *id);
 /* Updates: 1 ask before each one, 0 automatic. */
@@ -193,7 +193,7 @@ int  sh_ws_make_copy(const char *id, char **name_out, char **why);
  * mods\ with the same salt, which then serves before the Workshop's (resolution: mods\ > workshop > stand-in). */
 int  sh_ws_edit_here(const char *id, char **name_out, char **why);
 
-/* The release units this computer keeps (active, previous, staged of every subscription), for the cache sweep
+/* Only releases still awaiting a built folder require cache holds during the sweep
  * (modcache.h sh_cache_set_held_releases). */
 size_t sh_ws_held(char (**out)[MODNET_HASH_HEX + 1]);
 

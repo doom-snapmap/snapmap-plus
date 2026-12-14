@@ -4,10 +4,9 @@
  *                          "generation" with "virtual": true naming the view in force, and "rules", the builder's
  *                          rules number (SH_MB_RULES) the view's build manifest was written under
  *   <chash>.v-<generation> the view: the composition's mod.json and build manifest, and where its files are
- * A composition holds no file of its own. Each file the build manifest lists is the blob of its SHA-256
- * (cache\content\files\<2 hex>\<sha256>): a unit's file as it was downloaded, or copied there from the local mod
- * it was found in, so a composition never changes when its author's folder does. A view is written once and never
- * changed; a new composition of the row gets a new generation.
+ * A view pins hashes, never mutable paths. A unit file can come from cache\content\files\<2 hex>\<sha256>
+ * or a verified installed mod or active Workshop release. Stand-in texts always live in the cache.
+ * A view is written once. A new composition of the row gets a new generation.
  *
  * The view's text: a first line "snapmap-plus view 1", then records, each on its own line:
  *   M <length>   then that many bytes: mod.json            B <length>   then that many bytes: the build manifest
@@ -120,7 +119,7 @@ bad:
     return 0;
 }
 
-/* The file that serves a view's file of hash `sha` (malloc'd): its blob in the content cache whose served folder
+/* The fallback path for a view file of hash `sha` (malloc'd) in the cache whose served folder
  * holds the composition `base`. */
 static __inline char *sh_composition_view_file(const char *base, const char *sha)
 {

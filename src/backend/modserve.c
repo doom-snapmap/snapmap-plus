@@ -165,6 +165,20 @@ char *sh_modserve_mod_inherits(void)
     return names.p;
 }
 
+/* Check the buffer actually read. A writer can replace a local file between resolving its path and opening it. */
+static unsigned char *ms_read_payload(const ms_file *f, const char *path, int verify, size_t *len)
+{
+    unsigned char *buf = ms_read_whole(path, (size_t)f->size, len);
+    if (buf) {
+        char hex[SH_MB_HASH_HEX + 1];
+        if (verify) sh_mb_sha256_hex(buf, *len, hex);
+        if (*len == f->size && (!verify || !strcmp(hex, f->blob))) return buf;
+        HeapFree(GetProcessHeap(), 0, buf);
+        *len = 0;
+    }
+    return NULL;
+}
+
 /* The bytes of one indexed file (process heap), or NULL: a stock pointer's installed bytes, else the file at
  * its indexed size. A pointer the reader cannot answer falls back to a same-hash copy in the bundle folder. */
 unsigned char *ms_file_raw(const ms_file *f, size_t *len)
@@ -181,8 +195,13 @@ unsigned char *ms_file_raw(const ms_file *f, size_t *len)
         }
         return buf;
     }
-    buf = ms_read_whole(f->disk, MS_ANY_SIZE, len);
-    if (buf && (uint64_t)*len != f->size) { HeapFree(GetProcessHeap(), 0, buf); buf = NULL; *len = 0; }
+    buf = ms_read_payload(f, f->disk, f->external, len);
+    if (!buf && f->view_file && g_blob_source) {
+        /* The pin can outlive either path: Clear cache may unlink a duplicate, or a fetch may replace an edit. */
+        char *path = g_blob_source(f->blob, f->size);
+        if (path && _stricmp(path, f->disk)) buf = ms_read_payload(f, path, 1, len);
+        free(path);
+    }
     return buf;
 }
 
@@ -501,6 +520,9 @@ int ms_open(const char *request, unsigned char **bytes, size_t *length)
                 if (f->stock)
                     ms_log("'%s' from %s points at installed content '%s' (sha256 %.16s), which could not be read "
                            "with that hash; the engine's own resolution is used", f->request, ms_label(&x->bundles[f->bundle]), f->stock, f->blob);
+                else if (f->view_file)
+                    ms_log("'%s' from %s no longer matches its published files. Load the map again while online.",
+                           f->request, ms_label(&x->bundles[f->bundle]));
                 else
                     ms_log("'%s' from %s could not be read at its indexed size (%llu bytes) from '%s'; "
                            "the engine's own resolution is used", f->request, ms_label(&x->bundles[f->bundle]), (unsigned long long)f->size, f->disk);
@@ -1185,7 +1207,7 @@ int sh_modserve_open_disk(const char *request, unsigned char **bytes, size_t *le
     InterlockedIncrement(&g_readers);
     f = ms_lookup_file(&x, request);
     if (f && !f->stock && f->disk && !ms_body_of(f, &len) && !ms_look_of(f, &len)) {
-        buf = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
+        buf = f->view_file ? ms_file_raw(f, &len) : ms_read_whole(f->disk, MS_ANY_SIZE, &len);
         if (buf) { *bytes = buf; *length = len; r = 1; }
         else r = -1;
     }

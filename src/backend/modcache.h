@@ -129,7 +129,7 @@ int   sh_cache_pointer_checked(const char *source);
  * busy: 429, 5xx) is tried again, resumed from what arrived, after a pause that doubles: the milliseconds to wait
  * before try ATTEMPT + 1 (ATTEMPT counts from 0), or -1 when CODE is not such a failure or the tries are spent. */
 int   sh_cache_net_retry_ms(int code, int attempt);
-/* 1 when the composition `chash` is on disk and complete (every unit present when it was made). */
+/* 1 when the view exists. *complete additionally requires all its units and their sources to be here now. */
 int   sh_cache_composed(const char *chash, int *complete);
 /* 1 when the composition `chash` is on disk, with *mask the causes its absent units recorded (bit 1 << cause,
  * SH_CACHE_ABSENT_*; bit 0 when one stood in with no cause known; 0 when it is complete). 0 when it is not on disk. */
@@ -213,7 +213,7 @@ typedef struct sh_cache_sweep_stats {
 void  sh_cache_set_map_folders(const char *saved, const char *published);
 /* References: every unit a kept map names (local saves, cloud copies, published-map texts unless
  * `drop_played`), the open map's rows, library prefabs, and `held` (uploads in progress). Removes manifests no reference names,
- * then blobs no remaining manifest names, then compositions no kept map or library prefab uses, then partial downloads no
+ * then unneeded blobs (including verified local duplicates), then unused compositions, then partial downloads no
  * reference names that nothing wrote for an hour. A kept map whose text does not read, or a folder that cannot
  * be listed, may use anything, so the sweep then removes nothing. Never touches a local mod's files, never runs
  * on a timer. 1 done. */
@@ -233,14 +233,10 @@ int   sh_cache_report(sh_cache_line_fn fn, void *context);
 /* The storage line alone (malloc'd). */
 char *sh_cache_storage_line(void);
 
-/* The units this computer's published maps claim (modclaim.h modclaim_held: the count, *out malloc'd), which
- * the sweep at start keeps as `held`. NULL: none. */
+/* Workshop releases awaiting materialization (count, *out malloc'd). Server claims are independent of local GC. */
 typedef size_t (*sh_cache_held_fn)(char (**out)[SH_CACHE_HASH_HEX + 1]);
-void  sh_cache_set_held(sh_cache_held_fn fn);
-/* The units of the Workshop releases this computer keeps (modworkshop.h: each subscription's active, previous and
- * staged release), which the sweep at start keeps beside what published maps claim. NULL: none. */
 void  sh_cache_set_held_releases(sh_cache_held_fn fn);
-/* sh_cache_sweep with what this computer's published maps claim kept (sh_cache_set_held). */
+/* sh_cache_sweep with the Workshop provider. */
 int   sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out);
 /* Read-only Clear cache plan. bytes_removed and bytes_kept count each payload blob once.
  * If unreadable is nonzero the split is unknown and clearing is unavailable. */

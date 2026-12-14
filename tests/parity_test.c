@@ -1409,6 +1409,7 @@ int main(int argc, char **argv)
     sh_mb_set_script_check(sh_script_compile_check);
     sh_mb_set_look_compiler(sh_look_compile_notes);
     /* the product's own files, as dllmain.c wires them */
+    sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
     sh_modserve_set_product_owner(sh_modprog_owns);
     sh_modserve_set_product_reader(sh_modprog_read);
     sh_cache_set_resolver(&g_resolver);

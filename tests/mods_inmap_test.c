@@ -575,6 +575,7 @@ int main(int argc, char **argv)
     sh_modpin_set_game(fixture_game, NULL);
     sh_cache_set_resolver(&g_resolver);
     sh_cache_set_mods_root(g_root);
+    sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
     CHECK(sh_modserve_index_build(g_root) == 0);
     g_cases = mpj_new(MPJ_ARR);
 

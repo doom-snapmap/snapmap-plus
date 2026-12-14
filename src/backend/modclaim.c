@@ -193,6 +193,25 @@ static int mc_provisional(const char *ref)
     return ref && !strncmp(ref, MODCLAIM_PROVISIONAL_PREFIX, sizeof MODCLAIM_PROVISIONAL_PREFIX - 1);
 }
 
+static SRWLOCK g_active_lock = SRWLOCK_INIT;
+static char g_active[MODCLAIM_PROVISIONAL_CAP];
+
+void modclaim_set_active(const char *ref)
+{
+    AcquireSRWLockExclusive(&g_active_lock);
+    strcpy_s(g_active, sizeof g_active, ref ? ref : "");
+    ReleaseSRWLockExclusive(&g_active_lock);
+}
+
+int modclaim_active(const char *ref)
+{
+    int active;
+    AcquireSRWLockShared(&g_active_lock);
+    active = ref && g_active[0] && !strcmp(g_active, ref);
+    ReleaseSRWLockShared(&g_active_lock);
+    return active;
+}
+
 static const char *mc_record_section(const char *ref)
 {
     return mc_provisional(ref) ? MODCLAIM_PENDING_SECTION : MODCLAIM_CLAIMS_SECTION;
@@ -491,6 +510,8 @@ typedef struct mc_queue_args {
 static int mc_queue_fn(mpj **e, void *context)
 {
     mc_queue_args *a = (mc_queue_args *)context;
+    /* A late claim failure must not replace an explicit release recorded during the request. */
+    if (a->code && a->units && mpj_str_is(mpj_get(*e, "do"), "release")) return 0;
     mpj *old = *e, *n = mpj_new(MPJ_OBJ);
     const mpj *prov = old ? mpj_get(old, "provisional") : NULL;
     int ok = n && mpj_set(n, "do", mpj_new_str(a->units ? "claim" : "release")) &&
@@ -630,6 +651,7 @@ void modclaim_plan_free(modclaim_plan *plan)
     }
     free(plan->unit_nmissing);
     free(plan->unit_begun);
+    for (i = 0; i < plan->n; i++) sh_cache_release_unit(plan->units[i]);
     free(plan->units);
     free(plan->state);
     free(plan->bytes);
@@ -826,7 +848,10 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
         return MODNET_E_NOMEM;
     }
     plan->n = n;
-    for (i = 0; i < n; i++) strcpy_s(plan->units[i], MODNET_HASH_HEX + 1, units[i]);
+    for (i = 0; i < n; i++) {
+        strcpy_s(plan->units[i], MODNET_HASH_HEX + 1, units[i]);
+        sh_cache_hold_unit(units[i]);
+    }
     if (!modclaim_signer(&signer, NULL, why)) { free(states); modclaim_plan_free(plan); return MODNET_E_KEY; }
     do code = modnet_unit_status(units, n, states, io, &r);
     while (code != MODNET_OK && mc_wait(&r, code, attempt++, io));
@@ -848,8 +873,7 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
         size_t missing = 0, mlen = 0;
         unsigned long long mbytes = 0;
         char *manifest;
-        /* Held at the store: nothing to send. The provisional claim taken before the native publish starts makes
-         * it active at once, so no 24-hour hold is left to expire (defect 5). */
+        /* Already held at the store: no local files are needed. */
         if (states[i] == MODNET_UNIT_HELD) { plan->state[i] = MODCLAIM_HELD; continue; }
         if (states[i] == MODNET_UNIT_REMOVED) { plan->state[i] = MODCLAIM_REMOVED; plan->removed++; continue; }
         /* Missing at the store: here whole (its manifest and every file in the cache or a local mod)? */
@@ -1388,22 +1412,26 @@ static int mc_claim(const char *ref, const char *const *units, size_t n, int mer
  * while it was queued is released (queued as a release when the store cannot take it now). */
 static void mc_settle(const char *item, const modnet_io *io)
 {
+    char pref[MODCLAIM_PROVISIONAL_CAP] = "";
+    /* Serialize the check and drop with Unpublish. Its newer release must survive a late claim response. */
+    mc_rec_lock();
     mpj *e = mc_entry(item);
-    const mpj *prov = e && mpj_str_is(mpj_get(e, "do"), "claim") ? mpj_get(e, "provisional") : NULL;
-    char *pref = prov && prov->type == MPJ_STR ? sh_text(prov->text) : NULL;
-    mpj_free(e);
-    if (e && !pref) (void)mc_pending_drop(item);
-    else if (pref) {
-        char *why = NULL;
-        /* record the provisional release before dropping the item's pending entry: the item's claim is already in
-         * map-claims, so even if the release request fails now, the next start releases it immediately */
-        (void)modclaim_abandon_record(pref);
+    if (mpj_str_is(mpj_get(e, "do"), "claim")) {
+        const mpj *prov = mpj_get(e, "provisional");
+        if (prov && prov->type == MPJ_STR && mc_provisional(prov->text) && strlen(prov->text) < sizeof pref) {
+            strcpy_s(pref, sizeof pref, prov->text);
+            (void)modclaim_abandon_record(pref);
+        }
         (void)mc_pending_drop(item);
+    }
+    mpj_free(e);
+    mc_rec_unlock();
+    if (pref[0]) {
+        char *why = NULL;
         if (modclaim_release(pref, io, &why) != MODNET_OK)
             mc_logf("MODS: publish: the provisional claim of item '%s' stays queued for release: %s", item,
                     why ? why : "the store did not answer");
         free(why);
-        free(pref);
     }
 }
 
@@ -1720,6 +1748,10 @@ int modclaim_reconcile(const char *provisional, const char *const *items, size_t
     memset(&st, 0, sizeof st);
     if (out) *out = st;
     if (!mc_provisional(provisional)) return MODNET_E_ARG;
+    if (modclaim_active(provisional)) {
+        if (out) out->held = 1;
+        return MODNET_OK;
+    }
     e = mc_entry(provisional);
     if (!e || !mpj_str_is(mpj_get(e, "do"), "provisional")) { mpj_free(e); return MODNET_OK; }   /* settled meanwhile */
     np = mc_units_of(e, &punits);
@@ -1843,10 +1875,10 @@ int modclaim_reconcile(const char *provisional, const char *const *items, size_t
         free(rwhy);
     } else {
         st.held = 1;
-        mc_logf("MODS: launch: provisional claim %.16s... kept (%s; %u listed item(s), %u unaccounted, %lld day(s) old)",
+        mc_logf("MODS: launch: provisional claim %.16s... kept (%s; %u listed item(s), %u unaccounted, %lld minute(s) old)",
                 provisional, !complete ? "the listing was not complete" : st.unaccounted ? "an item is unaccounted"
                 : stop ? "the store did not answer" : "younger than the margin", st.listed, st.unaccounted,
-                (now - created) / 86400);
+                (now - created) / 60);
     }
     free((void *)punits);
     mpj_free(e);
@@ -1905,6 +1937,7 @@ int modclaim_launch(const modnet_io *io, modclaim_launch_stats *out)
         char *why = NULL;
         int code = MODNET_OK;
         if (!e) continue;
+        if (modclaim_active(ref)) { mpj_free(e); continue; }
         if (mpj_str_is(mpj_get(e, "do"), "provisional")) {
             const mpj *item = mpj_get(e, "item");
             if (!mc_int_of(e, "claimed")) {
@@ -1967,8 +2000,11 @@ int modclaim_launch(const modnet_io *io, modclaim_launch_stats *out)
         const mpj *rec = c ? mpj_get(c, ref) : NULL;
         size_t n = rec && !q ? mc_units_of(rec, &units) : 0;   /* a queued release or claim of it wins */
         modclaim_plan plan;
-        if (n && modclaim_plan_units(units, n, &plan, io, &why) == MODNET_OK && plan.missing) {
-            if (modclaim_upload(&plan, io, &why) == MODNET_OK &&
+        if (n && modclaim_plan_units(units, n, &plan, io, &why) == MODNET_OK) {
+            if (plan.absent)
+                mc_logf("MODS: launch: item '%s' needs %zu unit(s) no longer on this computer. Its claim was left alone.",
+                        ref, plan.absent);
+            else if (plan.missing && modclaim_upload(&plan, io, &why) == MODNET_OK &&
                 mc_claim(ref, units, n, 1, mc_int_of(rec, "rev"), NULL, NULL, io, &why) == MODNET_OK) {
                 st.repaired++;
                 st.uploaded += (unsigned)plan.missing;

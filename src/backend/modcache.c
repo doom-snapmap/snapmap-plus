@@ -640,15 +640,20 @@ void sh_cache_set_local(sh_cache_local_fn fn, void *context)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-void sh_cache_local_changed(void)
+static void mc_local_clear_locked(void)
 {
     size_t i;
-    AcquireSRWLockExclusive(&g_lock);
     for (i = 0; i < g_nlocal; i++) free(g_local[i].path);
     free(g_local);
     g_local = NULL;
     g_nlocal = 0;
     g_local_ready = 0;
+}
+
+void sh_cache_local_changed(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    mc_local_clear_locked();
     ReleaseSRWLockExclusive(&g_lock);
 }
 
@@ -749,8 +754,7 @@ static char *mc_workshop_dir_from_mods(const char *mods_root)
 }
 
 /* Visit active Workshop release folders (<data>\workshop\<id>\r-<unit16>\) as a read-only local fallback.
- * Reads the "subscriptions" section of snapmap-plus.json when present so only active subscribed releases are indexed;
- * falls back to walking workshop\ when no subscriptions section exists. Safe to call with g_lock held. */
+ * Orphaned, staged, rolled-back and disabled folders cannot back a pin. */
 static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const char *folder, void *ctx), void *ctx)
 {
     char *ws = mc_workshop_dir_from_mods(mods_root);
@@ -768,9 +772,11 @@ static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const ch
                 const mpj *st = sub && sub->type == MPJ_OBJ ? mpj_get(sub, "state") : NULL;
                 const mpj *act = sub && sub->type == MPJ_OBJ ? mpj_get(sub, "active") : NULL;
                 const mpj *unit = act && act->type == MPJ_OBJ ? mpj_get(act, "unit") : NULL;
+                const mpj *off = sub ? mpj_get(sub, "turn_off") : NULL;
                 char *folder;
                 int stop = 0;
-                if (!id || !id[0] || !st || !mpj_str_is(st, "subscribed") || !unit || unit->type != MPJ_STR ||
+                if (!id || !id[0] || !st || !mpj_str_is(st, "subscribed") || (off && mpj_int(off)) ||
+                    !unit || unit->type != MPJ_STR ||
                     !mc_hex64(unit->text))
                     continue;
                 folder = sh_textf("%s\\%s\\r-%.16s", ws, id, unit->text);
@@ -781,17 +787,14 @@ static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const ch
         }
         mpj_free(doc);
         free(json);
-    } else if (rc == 0) {
-        mc_walk_mods(ws, 0, 0, visit, ctx);
     }
     free(ws);
 }
 
 /* Every built mod folder under the mods root (including organizing subfolders; never a dot folder or mods\maps\) plus
  * active Workshop release folders as a read-only local fallback: their carried files, by SHA-256. Lock held exclusively. */
-static void mc_local_build_locked(void)
+static void mc_local_build_locked(const char *root)
 {
-    char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
     mc_local_build_ctx ctx = { 0 };
     g_local_ready = 1;
     GetSystemTimeAsFileTime(&g_local_built_at);
@@ -800,7 +803,6 @@ static void mc_local_build_locked(void)
         mc_walk_workshop_active(root, mc_local_build_visit, &ctx);
     }
     if (g_nlocal) qsort(g_local, g_nlocal, sizeof *g_local, mc_local_cmp);
-    free(root);
 }
 
 /* A local mod's file serves a unit only with the exact SHA-256 the unit names, checked again whenever its size or
@@ -837,15 +839,13 @@ static int mc_local_stale_visit(const char *folder, void *context)
 }
 
 /* A new build manifest can make more local files available by hash. Lock held exclusively. */
-static int mc_local_stale_locked(void)
+static int mc_local_stale_locked(const char *root)
 {
-    char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
     int stale = 0;
     if (root) {
         mc_walk_mods(root, 1, 0, mc_local_stale_visit, &stale);
         if (!stale) mc_walk_workshop_active(root, mc_local_stale_visit, &stale);
     }
-    free(root);
     return stale;
 }
 
@@ -867,9 +867,10 @@ static char *mc_local_lookup_locked(const char *sha, unsigned long long size)
     return NULL;
 }
 
-static char *mc_local_find(const char *sha, unsigned long long size)
+static char *mc_local_lookup(const char *sha, unsigned long long size, int refresh)
 {
-    char *out = NULL;
+    char *out = NULL, *root;
+    int ready;
     sh_cache_local_fn fn;
     void *ctx;
     AcquireSRWLockShared(&g_lock);
@@ -878,21 +879,29 @@ static char *mc_local_find(const char *sha, unsigned long long size)
     ReleaseSRWLockShared(&g_lock);
     if (fn) return fn(ctx, sha, size);
     AcquireSRWLockExclusive(&g_lock);
-    if (!g_local_ready) mc_local_build_locked();
-    out = mc_local_lookup_locked(sha, size);
-    if (!out && mc_local_stale_locked()) {
-        /* a folder built since the list was made (a Refresh or `sh_mods rescan` after boot) carries files
-         * the list does not know: read the folders again once, then look again */
-        size_t i;
-        for (i = 0; i < g_nlocal; i++) free(g_local[i].path);
-        free(g_local);
-        g_local = NULL;
-        g_nlocal = 0;
-        mc_local_build_locked();
-        out = mc_local_lookup_locked(sha, size);
-    }
+    ready = g_local_ready;
+    if (ready) out = mc_local_lookup_locked(sha, size);
     ReleaseSRWLockExclusive(&g_lock);
+    if (ready && (out || !refresh)) return out;
+
+    /* Workshop edits can query the cache while holding the record. Always take it first on the scan path. */
+    root = mc_mods_root();
+    if (root) sh_mb_record_lock(root);
+    AcquireSRWLockExclusive(&g_lock);
+    if (!g_local_ready || (refresh && mc_local_stale_locked(root))) {
+        mc_local_clear_locked();
+        mc_local_build_locked(root);
+    }
+    out = mc_local_lookup_locked(sha, size);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (root) sh_mb_record_unlock();
+    free(root);
     return out;
+}
+
+static char *mc_local_find(const char *sha, unsigned long long size)
+{
+    return mc_local_lookup(sha, size, 1);
 }
 
 /* Where a file's bytes are here: a blob of the right size, else a local mod's file (malloc'd), else NULL. */
@@ -972,6 +981,15 @@ done:
     return ok;
 }
 
+/* Only cache paths are eligible for corrupt-blob eviction. A local file always belongs to its owner. */
+static int mc_file_resolve(mc_file *f)
+{
+    f->source = mc_blob_sized_path(f->sha, f->size);
+    f->cached = f->source != NULL;
+    if (!f->cached) f->source = mc_local_find(f->sha, f->size);
+    return f->source != NULL;
+}
+
 /* The unit's manifest and whether each file is here. */
 static void mc_unit_load(mc_unit *u, const char *hash)
 {
@@ -984,10 +1002,7 @@ static void mc_unit_load(mc_unit *u, const char *hash)
     u->state = 1;
     for (i = 0; i < u->nfiles; i++) {
         mc_file *f = &u->files[i];
-        f->source = mc_blob_sized_path(f->sha, f->size);
-        f->cached = f->source != NULL;
-        if (!f->cached) f->source = mc_local_find(f->sha, f->size);
-        if (!f->source) { u->state = 0; u->nmissing++; u->bytes_missing += f->size; }
+        if (!mc_file_resolve(f)) { u->state = 0; u->nmissing++; u->bytes_missing += f->size; }
     }
 }
 
@@ -1322,11 +1337,23 @@ int sh_cache_absent_causes(const char *chash, unsigned *mask)
     return here;
 }
 
+/* A view records what was present at composition time. Its inputs can move or change without a new view. */
+static int mc_side_available(const mpj *side)
+{
+    const mpj *units = mpj_get(side, "units");
+    if (!units || units->type != MPJ_ARR) return 0;
+    for (int i = 0; i < units->n; i++) {
+        const mpj *u = units->items[i];
+        if (u->type != MPJ_STR || sh_cache_unit_state(u->text, NULL, NULL, NULL) != 1) return 0;
+    }
+    return 1;
+}
+
 int sh_cache_composed(const char *chash, int *complete)
 {
     mpj *side = mc_composition_info(chash);
     int here = side != NULL;
-    if (complete) *complete = here && mpj_get(side, "complete")->b;
+    if (complete) *complete = here && mpj_get(side, "complete")->b && mc_side_available(side);
     mpj_free(side);
     return here;
 }
@@ -2364,11 +2391,6 @@ static void mc_generation(char out[33])
              (DWORD)InterlockedIncrement(&serial));
 }
 
-/* Write the view <chash>.v-<generation> (composition_path.h) of the composition whose folder of files is `folder`
- * and whose build is `b` (both NULL: a row with nothing here). Every file is the blob of its hash: one that is no
- * blob yet is copied into the blob store, from the local mod's file the unit was found in (`src`) or from `folder`
- * (a stand-in's text, a file only the folder has). No file of `folder` or of a mod is moved or changed. 1 written;
- * 0 with *why. */
 /* Single-pass streaming copy + SHA-256 verification (no FlushFileBuffers, no second disk read). */
 static int mc_copy_verify_to(const wchar_t *wf, const wchar_t *wt, const char *expect_sha,
                              unsigned long long expect_size, unsigned char *buf, size_t buf_cap)
@@ -2435,13 +2457,12 @@ static int mc_view_write(const char *chash, const char *generation, const char *
             const char *source;
             int have;
             if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
-            blob = mc_blob_sized_path(f->blob, f->size);
+            source = src ? mc_src_peek(src, f->path) : NULL;
+            /* Only a unit can borrow installed bytes. A generated text must survive the staging folder. */
+            blob = source ? mc_source_of(f->blob, f->size) : mc_blob_sized_path(f->blob, f->size);
             have = blob != NULL;
             free(blob);
-            source = src ? mc_src_peek(src, f->path) : NULL;
             if (!have) {
-                /* A unit's file found in a local mod's folder, or a file only this folder has: a copy of its bytes
-                 * goes into the blob store, checked against the hash in a single streaming pass. */
                 char *from = source ? sh_text(source) : sh_textf("%s\\%s", folder, f->path), *p;
                 char *tmp = mc_path("partial\\%s.copy-%lu", f->blob, GetCurrentThreadId());
                 wchar_t *wf, *wt;
@@ -2635,8 +2656,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     had_complete = here && mpj_get(initial, "complete")->b;
     int check_modules = snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]");
     stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
-    if (here && had_complete && !check_modules && !stock) { ok = 1; goto record; }
-    if (here && !had_complete && mode == MC_PUBLISHED_PROBE &&
+    if (here && !had_complete && mode == MC_PUBLISHED_PROBE && mc_side_available(initial) &&
         (!(snapshot.n || snapshot.unavailable) || mc_view_has_bundle(chash, initial))) {
         if ((!snapshot.unavailable && !check_modules) || mc_side_shapes_same(initial, &snapshot)) {
             if (check_modules) {
@@ -2702,7 +2722,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
      * stands in. */
     if (!snapshot.n || snapshot.unavailable) complete = 0;
     if (mode != MC_PREFAB) mc_module_marks(units, snapshot.n, snapshot.salt, snapshot.modules);
-    if (here && had_complete && (complete || !stock)) { complete = ok = 1; goto record; }
+    if (had_complete && complete) { ok = 1; goto record; }
     if (mode == MC_PREFAB && !complete) {
         /* A prefab is placed whole or not at all: no stand-ins. The cause is the fetch's (sh_cache_prepare_prefab). */
         for (i = 0; i < snapshot.n; i++) if (units[i].state != 1) {
@@ -2851,7 +2871,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         }
         goto done;
     }
-    /* The composition is its view: the build just made, over the cache's own files. The laid-out copy goes. */
+    /* The view keeps hashes and generated texts. No staging path escapes. */
     AcquireSRWLockShared(&g_disk);
     viewed = mc_view_write(chash, generation, staging, &out, &src, &reason);
     ReleaseSRWLockShared(&g_disk);
@@ -2863,11 +2883,10 @@ publish:
     mc_logf("MODS: content: prepared %s.v-%s", chash, generation);
     AcquireSRWLockExclusive(&g_disk);
     current = mc_composition_info(chash);
-    /* Another writer wins. A stale stock view we just checked may be replaced with its actual state. */
-    int stale_stock = stock && had_complete && !complete && current &&
-                      mpj_get(initial, "generation") && mpj_get(initial, "generation")->type == MPJ_STR &&
-                      mpj_str_is(mpj_get(current, "generation"), mpj_get(initial, "generation")->text);
-    if (current && !stale_stock && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
+    /* Only replace the stale generation we inspected. A newer publication still wins. */
+    int same = current && initial && mpj_get(initial, "generation") &&
+               mpj_str_is(mpj_get(current, "generation"), mpj_get(initial, "generation")->text);
+    if (current && !same && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
         ReleaseSRWLockExclusive(&g_disk);
         mc_view_drop(chash, generation);
         viewed = 0;
@@ -4359,12 +4378,7 @@ static void mc_unit_refresh_sources(mc_unit *u)
     if (!u || u->state != 0) return;
     for (f = 0; f < u->nfiles; f++) {
         mc_file *mf = &u->files[f];
-        if (!mf->source) {
-            mf->source = mc_blob_sized_path(mf->sha, mf->size);
-            mf->cached = mf->source != NULL;
-            if (!mf->cached) mf->source = mc_local_find(mf->sha, mf->size);
-        }
-        if (!mf->source) {
+        if (!mf->source && !mc_file_resolve(mf)) {
             nmiss++;
             bmiss += mf->size;
         }
@@ -4656,15 +4670,9 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
             size_t f;
             if (causes[i] || all_units[i].state != 0) continue;
             for (f = 0; f < all_units[i].nfiles; f++) {
-                char *src;
                 int added;
                 if (all_units[i].files[f].source) continue;
-                src = mc_source_of(all_units[i].files[f].sha, all_units[i].files[f].size);
-                if (src) {
-                    all_units[i].files[f].source = src;
-                    all_units[i].files[f].cached = 1;
-                    continue;
-                }
+                if (mc_file_resolve(&all_units[i].files[f])) continue;
                 added = mc_sha_set_add(&repair_set, all_units[i].files[f].sha);
                 if (added < 0) { mc_sha_set_free(&repair_set); code = MODNET_E_NOMEM; goto done; }
                 if (!added) continue;
@@ -4704,14 +4712,8 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
             size_t f, j;
             if (causes[i] || all_units[i].state != 0) continue;
             for (f = 0; f < all_units[i].nfiles; f++) {
-                char *src;
                 if (all_units[i].files[f].source) continue;
-                src = mc_source_of(all_units[i].files[f].sha, all_units[i].files[f].size);
-                if (src) {
-                    all_units[i].files[f].source = src;
-                    all_units[i].files[f].cached = 1;
-                    continue;
-                }
+                if (mc_file_resolve(&all_units[i].files[f])) continue;
                 causes[i] = SH_CACHE_ABSENT_UNREACHABLE;
                 for (j = 0; j < nrepairs; j++) {
                     if (!strcmp(repairs[j].sha, all_units[i].files[f].sha) && repairs[j].cause) {
@@ -4758,22 +4760,12 @@ int sh_cache_prepare(const char *chash, const modnet_io *io)
     mc_unit *preloaded = NULL;
     size_t preloaded_n = 0;
     int *causes = NULL;
-    int code = MODNET_OK, ok, check_modules = 0;
+    int code = MODNET_OK, ok;
     char *why = NULL;
 
     if (!mc_row_snapshot_units(chash, &snapshot)) return -1;
     preloaded_n = snapshot.n;
-    AcquireSRWLockShared(&g_lock);
-    {
-        const mc_row *row = mc_row_find_locked(chash);
-        check_modules = row && row->modules && strcmp(row->modules, "[]");
-    }
-    ReleaseSRWLockShared(&g_lock);
-    if (!check_modules && sh_cache_composed(chash, &ok) && ok) {
-        ok = mc_compose(chash, NULL, SH_CACHE_ABSENT_OFFLINE, &why, NULL, MC_LOAD);
-        code = ok ? MODNET_OK : -1;
-        goto done;
-    }
+    /* Fetch checks every source once and hands the inspected units to compose, even on a warm hit. */
     causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
     if (snapshot.n && !causes) { code = MODNET_E_NOMEM; goto done; }
     if ((code = mc_fetch_row(&snapshot, io, causes, &preloaded)) != MODNET_OK) goto done;
@@ -4799,7 +4791,6 @@ void sh_cache_on_load(const sh_modmanifest_list *rows, char *const *placed, size
     sh_cache_standin_modules_clear();
     sh_cache_notice_drop();   /* only this load's rows say what it plays without */
     if (!rows || !rows->count) return;
-    sh_cache_local_changed(); /* the local mods' files as they are now (a Refresh may have rebuilt them) */
     sh_cache_note_rows(rows, placed, count);
     for (i = 0; i < rows->count; i++) {
         char *why = NULL;
@@ -5323,13 +5314,13 @@ static void mc_kept_read(mc_kept *k, int drop_played)
 
 #define MC_PARTIAL_IDLE_S 3600ull   /* a partial download nobody wrote for this long is not running */
 
-static sh_cache_held_fn g_held, g_held_releases;
+static sh_cache_held_fn g_held_releases;
 
 static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int include_providers,
                         int preview, sh_cache_sweep_stats *out)
 {
     mc_kept kept;
-    mc_set blobs = { 0 };
+    mc_set blobs = { 0 }, required = { 0 };
     char *udir = mc_path("units"), *sdir = mc_path("served"), *fdir = mc_path("files"), *pdir = mc_path("partial");
     char **names;
     size_t n, i;
@@ -5357,7 +5348,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         }
     }
     sh_modmanifest_list_free(&cur);
-    for (i = 0; held && i < held_count; i++) mc_set_add(&kept.units, held[i]);
+    for (i = 0; held && i < held_count; i++) mc_set_add(&required, held[i]);
     st.maps = kept.maps;
     if (kept.unreadable) {
         /* A kept map that does not read may use any unit here: nothing is removed until it reads. */
@@ -5371,15 +5362,13 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
     /* Re-read held providers and union in-flight units/compositions under g_disk so concurrent downloads, publishes,
      * and Workshop syncs never have manifests or blobs swept mid-flight. */
     if (include_providers) {
-        char (*pheld)[SH_CACHE_HASH_HEX + 1] = NULL, (*prel)[SH_CACHE_HASH_HEX + 1] = NULL;
-        size_t nh = g_held ? g_held(&pheld) : 0, nr = g_held_releases ? g_held_releases(&prel) : 0;
-        for (i = 0; pheld && i < nh; i++) mc_set_add(&kept.units, pheld[i]);
-        for (i = 0; prel && i < nr; i++) mc_set_add(&kept.units, prel[i]);
-        free(pheld);
+        char (*prel)[SH_CACHE_HASH_HEX + 1] = NULL;
+        size_t nr = g_held_releases ? g_held_releases(&prel) : 0;
+        for (i = 0; prel && i < nr; i++) mc_set_add(&required, prel[i]);
         free(prel);
     }
     AcquireSRWLockShared(&g_lock);
-    for (i = 0; i < g_ninflight_units; i++) mc_set_add(&kept.units, g_inflight_units[i].hash);
+    for (i = 0; i < g_ninflight_units; i++) mc_set_add(&required, g_inflight_units[i].hash);
     for (i = 0; i < g_ninflight_comps; i++) mc_set_add(&kept.comps, g_inflight_comps[i].hash);
     ReleaseSRWLockShared(&g_lock);
     /* The files no unit carries that a kept composition's view names (a stand-in's text) stay in the blob store. */
@@ -5430,7 +5419,8 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         if (len != 69 || strcmp(names[i] + 64, ".json")) { free(path); continue; }
         memcpy(hash, names[i], 64);
         hash[64] = 0;
-        if (!mc_set_has(&kept.units, hash)) {
+        int must_keep = mc_set_has(&required, hash);
+        if (!must_keep && !mc_set_has(&kept.units, hash)) {
             int held_now = 0;
             size_t j;
             AcquireSRWLockShared(&g_lock);
@@ -5442,7 +5432,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
                 free(path);
                 continue;
             }
-            mc_set_add(&kept.units, hash);
+            must_keep = 1;
         }
         st.units_kept++;
         {
@@ -5450,7 +5440,14 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
             size_t f;
             memset(&u, 0, sizeof u);
             if ((u.bytes = sh_cache_manifest(hash, &u.len)) != NULL && mc_unit_parse(&u))
-                for (f = 0; f < u.nfiles; f++) mc_set_add(&blobs, u.files[f].sha);
+                for (f = 0; f < u.nfiles; f++) {
+                    /* A transfer or an unbuilt release needs the physical blob. Saved rows need the bytes
+                     * only once. Never drop a stand-in or a blob already marked by another unit. */
+                    const mc_file *file = &u.files[f];
+                    char *local = must_keep ? NULL : mc_local_lookup(file->sha, file->size, 0);
+                    if (!local) mc_set_add(&blobs, file->sha);
+                    free(local);
+                }
             mc_unit_free(&u);
         }
         free(path);
@@ -5540,7 +5537,7 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
         if (strlen(names[i]) < 64) continue;
         memcpy(key, names[i], 64);
         key[64] = 0;
-        if (!mc_hex64(key) || mc_set_has(&kept.units, key) || mc_set_has(&blobs, key)) continue;
+        if (!mc_hex64(key) || mc_set_has(&kept.units, key) || mc_set_has(&required, key) || mc_set_has(&blobs, key)) continue;
         path = sh_textf("%s\\%s", pdir, names[i]);
         if (path && mc_untouched_for(path, MC_PARTIAL_IDLE_S) && mc_delete(path)) st.partials_removed++;
         free(path);
@@ -5559,6 +5556,7 @@ done:
     free(kept.units.v);
     free(kept.comps.v);
     free(blobs.v);
+    free(required.v);
     free(udir);
     free(sdir);
     free(fdir);
@@ -5840,9 +5838,7 @@ int sh_cache_report(sh_cache_line_fn fn, void *context)
     return lines;
 }
 
-/* The units this computer's published maps claim (modclaim.h modclaim_held), kept by every sweep: a claim's
- * units serve its self-repair after its map left this computer. Bound at install. */
-void sh_cache_set_held(sh_cache_held_fn fn) { g_held = fn; }
+/* An unbuilt Workshop release needs physical blobs until its own links exist. */
 void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
 
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
