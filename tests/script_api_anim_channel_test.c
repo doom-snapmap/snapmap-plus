@@ -4,11 +4,11 @@
 static uint8_t stack[0x29e0], game_vt[0x200], mgr_vt[0x140], actor_vt[0x298];
 static uint8_t asset[0x60], raw[0x20], alias[40], leaf[0x50], branch[0x50];
 static void *slot, *game_table = game_vt, *mgr_table = mgr_vt, *channel_table[1];
-static int added, removed, destroyed, fail_play, fade, blend, group, filter, op, root;
+static int added, removed, destroyed, fail_play, fade, blend, group, filter, op, root, cur_hz = 1000;
 static float goal;
 static void *get_game(void) { return &game_table; }
 static void *mgr(void *p) { CHECK(p == get_game()); return &mgr_table; }
-static int hz(void *p) { CHECK(p == &mgr_table); return 1000; }
+static int hz(void *p) { CHECK(p == &mgr_table); return cur_hz; }
 static void *get_stack(void *p) { CHECK(p == actor); return stack; }
 static const void *find_clip(const char *s) { return !strcmp(s, "idle.md6anim") ? asset : NULL; }
 static void delta(const void *p, float *xyz, float *rotation)
@@ -75,10 +75,11 @@ static unsigned char play(void *p, void *t, const void *a, int time, float rate,
 }
 static void seek(void *p, int time, int freq, float phase)
 {
-    CHECK(p == leaf && freq == 1000);
-    ANIM_AT(int, leaf, 0x28) = time - (int)ceil(phase * 2000.0 / ANIM_AT(float, leaf, 0x30));
+    CHECK(p == leaf && freq == cur_hz);
+    ANIM_AT(int, leaf, 0x28) = time - (int)ceil(phase * (2.0 * freq) / ANIM_AT(float, leaf, 0x30));
 }
 static void active(void *p, unsigned mask) { CHECK(p == actor && mask == 4); }
+static int set_hz(lua_State *L) { cur_hz = (int)luaL_checkinteger(L, 1); return 0; }
 
 int main(void)
 {
@@ -86,6 +87,7 @@ int main(void)
     host.game = get_game;
     host.clip = find_clip;
     setup();
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "set_hz", set_hz);
     ANIM_PTR(md6, 0x2a8) = alias;
     ANIM_AT(int, md6, 0x2b0) = 1;
     ANIM_PTR(alias, 0) = "idle";
@@ -179,6 +181,16 @@ int main(void)
         sh_script_map_end();
         ANIM_PTR(stack, 0x29d0) = NULL;
     }
+    /* Dynamic timebase shift (e.g. 960 -> 1024 Hz) before leaf enters cached stack+0x29d0
+     * must rescale startTime instead of jumping backwards by 960/1024 (0.25 -> 0.234375). */
+    cur_hz = 960;
+    run("api = 1\nlocal e=ent(); assert(e:play_animation('idle',{loop=true,rate=0.25,start_phase=0.25}))\n"
+        "assert(math.abs(e:animation_phase()-0.25)<0.001)\n"
+        "set_hz(1024)\n"
+        "local p=e:animation_phase(); assert(p and math.abs(p-0.25)<0.001)\n"
+        "assert(e:stop_animation({blend_out=0}))\n");
+    cur_hz = 1000;
+    sh_script_map_end();
     ANIM_PTR(asset, 0x50) = "different.skel";
     run("api = 1\nlocal e=ent(); assert(not e:clip_info('idle') and not e:play_animation('idle'))\n");
     ANIM_PTR(asset, 0x50) = "test.skel";

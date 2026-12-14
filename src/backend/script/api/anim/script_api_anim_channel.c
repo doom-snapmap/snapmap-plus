@@ -33,7 +33,7 @@ typedef struct layer {
     unsigned journal;
     uint32_t spawn;
     void *stack, *leaf;
-    int fade_ms, stopping, deadline;
+    int fade_ms, stopping, deadline, hz, in_graph;
     /* Caller-owned idAnimator_Channel. The stack's allocator owns the nodes. */
     uint64_t native[0xf8/8];
 } layer;
@@ -122,8 +122,23 @@ static int has_leaf(void *node, const void *leaf, int depth)
     if (!node || depth >= 128) return 0;
     if (node == leaf) return 1;
     int type = ANIM_AT(uint8_t, node, 8);
-    if (type == 0 || type == 3 || type == 4)
+    if (type == 0)
         return has_leaf(ANIM_PTR(node, 0x10), leaf, depth+1) || has_leaf(ANIM_PTR(node, 0x18), leaf, depth+1);
+    if (type == 3 || type == 4) {
+        if (has_leaf(ANIM_PTR(node, 0x10), leaf, depth+1) || has_leaf(ANIM_PTR(node, 0x18), leaf, depth+1))
+            return 1;
+        if (type == 4 && has_leaf(ANIM_PTR(node, 0x78), leaf, depth+1)) return 1;
+        void **children = ANIM_PTR(node, 0x58);
+        int n = ANIM_AT(int, node, 0x60);
+        for (int i = 0; children && i < n && i < 256; i++)
+            if (has_leaf(children[i], leaf, depth+1)) return 1;
+        return 0;
+    }
+    if (type == 5) {
+        int i = ANIM_AT(uint16_t, node, 0x94);
+        void **children = ANIM_PTR(node, 0x10);
+        return children && i < ANIM_AT(int, node, 0x18) && has_leaf(children[i], leaf, depth+1);
+    }
     return 0;
 }
 
@@ -233,6 +248,9 @@ static int playing(layer *l)
     } __except (ANIM_AV) { return 0; }
 }
 
+static int timebase(layer *l);
+static void sync_timebase(layer *l, int now);
+
 static void channel_frame(void)
 {
     int now = 0;
@@ -243,6 +261,8 @@ static void channel_frame(void)
         if (must_stop(l->spawn) || !playing(l) ||
             (l->stopping && timed && (int32_t)((unsigned)now - (unsigned)l->deadline) >= 0))
             discard(l);
+        else if (timed)
+            sync_timebase(l, now);
     }
 }
 
@@ -339,6 +359,8 @@ static int start(layer *l, const options *o, int now)
         ANIM_AT(uint8_t, l->leaf, 0x40) = 0;
         ANIM_AT(uint8_t, l->leaf, 0x41) = 0;
         if (o->phase > 0) ANIM_FN(SetNormalizedPhase, seek_fn)(l->leaf, now, hz, o->phase);
+        l->hz = hz;
+        l->in_graph = has_leaf(ANIM_PTR(l->stack, 0x29d0), l->leaf, 0);
         ANIM_FN(EntityBecomeActive, active_fn)(l->model.entity, 4);
         return 1;
     } __except (ANIM_AV) { return 0; }
@@ -412,6 +434,38 @@ static int l_stop_animation(lua_State *L)
     return discard(l) ? sh_anim_ok(L) : sh_anim_fail(L, 1, "the animation could not be removed from the stack");
 }
 
+static int leaf_phase(const layer *l, int now, int hz, double *value)
+{
+    /* Inverse of SetNormalizedPhase. Negative startTimeFraction
+     * selects integer ticks, rounded up when seeking. */
+    float fraction = ANIM_AT(float, l->leaf, 0x2c);
+    float speed = ANIM_AT(float, l->leaf, 0x30);
+    int elapsed = (int)((unsigned)now - ANIM_AT(unsigned, l->leaf, 0x28));
+    double t;
+    if (hz <= 0 || l->asset.frames <= 0) return 0;
+    t = (elapsed + (fraction > 0 ? (double)fraction : 0)) * speed * l->asset.fps /
+        ((double)hz * l->asset.frames);
+    if (!isfinite(t)) return 0;
+    if (ANIM_AT(uint8_t, l->leaf, 0x1d)) t -= floor(t);
+    *value = t < 0 ? 0 : t > 1 ? 1 : t;
+    return 1;
+}
+
+static void sync_timebase(layer *l, int now)
+{
+    __try {
+        int cur_hz = timebase(l);
+        if (cur_hz <= 0) return;
+        if (l->hz > 0 && cur_hz != l->hz && !l->in_graph) {
+            double t = 0;
+            if (leaf_phase(l, now, l->hz, &t))
+                ANIM_FN(SetNormalizedPhase, seek_fn)(l->leaf, now, cur_hz, (float)t);
+        }
+        l->hz = cur_hz;
+        l->in_graph = has_leaf(ANIM_PTR(l->stack, 0x29d0), l->leaf, 0);
+    } __except (ANIM_AV) {}
+}
+
 static int phase(layer *l, int now, int write, double *value)
 {
     __try {
@@ -419,17 +473,12 @@ static int phase(layer *l, int now, int write, double *value)
         if (hz <= 0) return 0;
         if (write) {
             ANIM_FN(SetNormalizedPhase, seek_fn)(l->leaf, now, hz, (float)*value);
+            l->hz = hz;
+            l->in_graph = has_leaf(ANIM_PTR(l->stack, 0x29d0), l->leaf, 0);
         } else {
-            /* Inverse of SetNormalizedPhase. Negative startTimeFraction
-             * selects integer ticks, rounded up when seeking. */
-            float fraction = ANIM_AT(float, l->leaf, 0x2c);
-            float speed = ANIM_AT(float, l->leaf, 0x30);
-            int elapsed = (int)((unsigned)now - ANIM_AT(unsigned, l->leaf, 0x28));
-            double t = (elapsed + (fraction > 0 ? (double)fraction : 0)) * speed * l->asset.fps /
-                       ((double)hz * l->asset.frames);
-            if (!isfinite(t)) return 0;
-            if (ANIM_AT(uint8_t, l->leaf, 0x1d)) t -= floor(t);
-            *value = t < 0 ? 0 : t > 1 ? 1 : t;
+            sync_timebase(l, now);
+            hz = l->hz > 0 ? l->hz : hz;
+            if (!leaf_phase(l, now, hz, value)) return 0;
         }
         return 1;
     } __except (ANIM_AV) { return 0; }
