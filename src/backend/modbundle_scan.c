@@ -1728,6 +1728,12 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
                                                                   : mb_binary_name("generated", "decalatlas", name, "bimage"));
         return k;
     }
+    if (mb_ieq_n(type, tl, "transsortatlas")) {
+        const char *slash = strrchr(name, '/');
+        mb_put_req(out, &k, max, strchr(slash ? slash : name, '$') ? mb_image_variant("transsortatlas", name)
+                                                                  : mb_binary_name("generated", "transsortatlas", name, "bimage"));
+        return k;
+    }
     if (mb_ieq_n(type, tl, "lightatlas")) {
         mb_put_req(out, &k, max, mb_binary_name("generated", "lightatlas", name, "bimage"));
         return k;
@@ -2161,6 +2167,10 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
     if (sc->is_material && (quoted || val->kind == TK_WORD) &&
         (mb_ieq_n(k, kn, "decaldiffusemap") || mb_ieq_n(k, kn, "decalspecularmap") || mb_ieq_n(k, kn, "decalbumpmap"))) {
         sc->fn(sc->ctx, "decalatlas", v, vn);
+        return;
+    }
+    if (sc->is_material && (quoted || val->kind == TK_WORD) && mb_ieq_n(k, kn, "transatlasmap")) {
+        sc->fn(sc->ctx, "transsortatlas", v, vn);
         return;
     }
     if (sc->is_material && (quoted || val->kind == TK_WORD) &&

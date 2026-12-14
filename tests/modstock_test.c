@@ -785,9 +785,17 @@ static void test_closure_recomputed(const char *tmp)
 #define E_VT2     "generated/decls/material/k/vtmat2.decl"
 #define E_VT2IMG  "generated/image/k/vtimg2.bimage"
 #define E_SNAPPRT "generated/decls/particle/k/snapsparks.decl"
+#define E_DUST    "generated/decls/particle/k/dust_motes_a.decl"
+#define E_BOKEHM  "generated/decls/material/k/bokeh.decl"
+#define E_BOKEHTA "generated/transsortatlas/k/bokeh.bimage"
+#define E_BOKEHIM "generated/image/k/bokeh.bimage"
 static const char E_PRT_TEXT[] = "{\r\n\tedit = {\r\n\t\tstages = {\r\n\t\t\tnum = 1;\r\n\t\t\titem[0] = {\r\n"
                                  "\t\t\t\tsystemProperties = {\r\n\t\t\t\t\tmaterial = \"k/glow\";\r\n\t\t\t\t}\r\n"
                                  "\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n";
+static const char E_DUST_TEXT[] = "{\r\n\tedit = {\r\n\t\tstages = {\r\n\t\t\tnum = 1;\r\n\t\t\titem[0] = {\r\n"
+                                  "\t\t\t\tsystemProperties = {\r\n\t\t\t\t\tmaterial = \"k/bokeh\";\r\n\t\t\t\t}\r\n"
+                                  "\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n";
+static const char E_BOKEH_TEXT[] = "{\r\nstageprogram\ttranssortblend\r\ntransatlasmap\t\"k/bokeh\"\r\ntransmap\t_transsortimageatlas\r\n}\r\n";
 static const char E_RIB_TEXT[] = "{\r\n\tedit = {\r\n\t\tmaterial = \"k/trailmat\";\r\n\t\tduration = 1000;\r\n\t}\r\n}\r\n";
 static const char E_GLOW_TEXT[] = "{\r\nstageprogram\ttranssortblend\r\ntransatlasmap\t\"k/beam.tga\"\r\n}\r\n";
 static const char E_TRAIL_TEXT[] = "{\r\nstageprogram\tca_ribbonblend\r\n}\r\n";
@@ -820,10 +828,19 @@ static void make_install5(const char *d5)
             { E_VTIMG,  E_VTIMG_B, sizeof E_VTIMG_B, 0, 0 },
             { E_VT2,    (const unsigned char *)E_VT2_TEXT, sizeof E_VT2_TEXT - 1, 0, 0 },
             { E_VT2IMG, E_VT2IMG_B, sizeof E_VT2IMG_B, 0, 0 },
+            { E_DUST,   (const unsigned char *)E_DUST_TEXT, sizeof E_DUST_TEXT - 1, 0, 0 },
+            { E_BOKEHM, (const unsigned char *)E_BOKEH_TEXT, sizeof E_BOKEH_TEXT - 1, 0, 0 },
+            { E_BOKEHTA, E_ATLAS_B, sizeof E_ATLAS_B, 0, 0 },
+            { E_BOKEHIM, E_VTIMG_B, sizeof E_VTIMG_B, 0, 0 },
         };
-        entry s[] = { { E_SNAPPRT, (const unsigned char *)E_PRT_TEXT, sizeof E_PRT_TEXT - 1, 0, 0 } };
+        entry s[] = {
+            { E_SNAPPRT, (const unsigned char *)E_PRT_TEXT, sizeof E_PRT_TEXT - 1, 0, 0 },
+            { E_DUST,    (const unsigned char *)E_DUST_TEXT, sizeof E_DUST_TEXT - 1, 0, 0 },
+            { E_BOKEHM,  (const unsigned char *)E_BOKEH_TEXT, sizeof E_BOKEH_TEXT - 1, 0, 0 },
+            { E_BOKEHTA, E_ATLAS_B, sizeof E_ATLAS_B, 0, 0 },
+        };
         write_container(d5, "gameresources", g, (int)(sizeof g / sizeof g[0]));
-        write_container(d5, "snap_gameresources", s, 1);
+        write_container(d5, "snap_gameresources", s, (int)(sizeof s / sizeof s[0]));
     }
     put_rel(d5, "virtualtextures\\_vmtr.vmtr", E_VMTR, sizeof E_VMTR - 1);
 }
@@ -891,6 +908,18 @@ static void test_closure_effects(const char *tmp)
     CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.errors == 0 && b.warnings == 1 && b.stock_count == 0);
     CHECK(strstr(b.first_warning, "names particle k/none, which no archive holds") != NULL);
     sh_mb_free(&b);
+
+    /* A SnapMap particle whose material uses transatlasmap (like env/misc/dust_motes_a -> bokeh) resolves its
+     * generated/transsortatlas/*.bimage in snap_gameresources without borrowing an unrelated generated/image/*.bimage
+     * of the same stem from gameresources. */
+    {
+        sh_mb_stock_ptr *ptrs = NULL;
+        size_t pcount = 99;
+        char *why = NULL;
+        CHECK(sh_mb_stock_closure("k/dust_motes_a", &ptrs, &pcount, &why) && pcount == 0 && !why);
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+        free(why);
+    }
 }
 
 /* A sixth install (D6). SnapMap's archive holds a mesh whose cooked header names its skeleton, the skeleton
@@ -2036,6 +2065,14 @@ static void native_catalog(const char *exe)
         size_t count = 0;
         CHECK(sh_modstock_list(prefixes[i], native_placement, &count) == SH_MB_STOCK_OK && count);
         printf("installed native placements: %s %zu rows\n", prefixes[i], count);
+    }
+    {
+        sh_mb_stock_ptr *ptrs = NULL;
+        size_t count = 99;
+        char *why = NULL;
+        CHECK(sh_mb_stock_closure("env/misc/dust_motes_a", &ptrs, &count, &why) && count == 0 && !why);
+        sh_mb_stock_ptrs_free(ptrs, count);
+        free(why);
     }
     sh_modstock_reset();
     free(dir);

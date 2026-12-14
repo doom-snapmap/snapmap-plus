@@ -2136,8 +2136,8 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
             /* Stock materials name virtual-texture source images that have no
              * standalone image resource, so an unresolved image is reported,
              * not refused. */
-            if (strcmp(f->needs[k].type, "image") == 0)
-                mb_warn(b, "%s needs image %s, which resolves to nothing", f->path, f->needs[k].name);
+            if (strcmp(f->needs[k].type, "image") == 0 || strcmp(f->needs[k].type, "transsortatlas") == 0)
+                mb_warn(b, "%s needs %s %s, which resolves to nothing", f->path, f->needs[k].type, f->needs[k].name);
             /* A shadow replaces a stock file whose own text may name content the game ships without (the
              * stock hands model names six animations no archive holds); the engine already tolerates those
              * names, so a replacement that keeps them is reported, not refused. */

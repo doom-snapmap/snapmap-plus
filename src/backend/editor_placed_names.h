@@ -10,7 +10,12 @@
 #define MOD_STRIDE             0x98         /* module-table entry stride */
 #define MOD_NAME_OFF           0x48         /* module entry+0x48 -> module name char* */
 #define LM_INSTANCES_CNT_OFF   0x758        /* loaded-map+0x758 -> instances(modules) COUNT (== the no-module sentinel) */
-#define ENT_VALID_OFF          0x8          /* entity[id]+8 != 0 => valid (the +0x28 rule) */
+#define LM_ENTINST_ARR_OFF     0x6f0        /* loaded-map+0x6f0 -> int32_t module/bucket index per entity (-1 unassigned) */
+#define LM_ENTINST_CNT_OFF     0x6f8        /* loaded-map+0x6f8 -> per-entity bucket array count (u32) */
+#define ENT_VALID_OFF          0x8          /* entity[id]+8 -> const idDeclSnapEditorEntity * (NULL on empty sentinel) */
+#define ENT_SERIALIZED_FIRST   56u          /* slots 0..55 (0x1c0/8) are global filters stripped before SerializeToJson */
+#define SEDEF_AUTO_OFF         0x3c8        /* idDeclSnapEditorEntity::moduleAutomation (snapModuleAutomation_t) */
+#define SNAP_MODULE_AUTO_VIEW  3            /* module-baked view decoration stripped before SerializeToJson */
 #define ENT_DEFSUB_OFF         0x158        /* entity[id]+0x158 -> def sub-object */
 #define DECL_BLOB_B_OFF        0x38         /* Resolved source text pointer. */
 #define DEFSUB_INHERIT_OFF      0x58       /* Interned inherit pointer slot. */

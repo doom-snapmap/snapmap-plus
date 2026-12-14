@@ -32,6 +32,30 @@ static int placed_copy(placed_text *text, const char *source)
     return 1;
 }
 
+/* 1 when `ent` is an editor entity that EditorMapToJson keeps (non-null idDeclSnapEditorEntity at +0x8 whose
+ * moduleAutomation at +0x3c8 is not SNAP_MODULE_AUTO_VIEW; VK 0x141200ff0 / GL 0x1412003c0), 0 when empty or
+ * module-baked view decoration, -1 when unreadable. */
+static int placed_serialized_ent(const void *ent)
+{
+    void *sedef = NULL;
+    int32_t automation = 0;
+    if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &sedef)) return -1;
+    if (!sedef) return 0;
+    if (!sh_read_i32((const uint8_t *)sedef + SEDEF_AUTO_OFF, &automation)) return -1;
+    return automation != SNAP_MODULE_AUTO_VIEW;
+}
+
+/* 1 when `map` keeps entity `id` in an active partition (or leaves the partition table unset), 0 when unassigned
+ * (-1), -1 when the present partition entry cannot be read. */
+static int placed_partitioned_id(const void *inst, uint32_t inst_count, uint32_t id)
+{
+    int32_t bucket = 0;
+    if (!inst || !inst_count) return 1;
+    if (id >= inst_count) return 0;
+    if (!sh_read_i32((const uint8_t *)inst + (size_t)id * sizeof bucket, &bucket)) return -1;
+    return bucket >= 0;
+}
+
 /* One entity's names: its inherit, then every string value of its declaration text. 1 read, 0 when it has no
  * definition, -1 unreadable. */
 static int placed_entity(const void *ent, placed_text *text, sh_modscope_name_fn emit, void *context)
@@ -93,27 +117,34 @@ int sh_editor_history_names(const uint8_t *editor, sh_modscope_name_fn emit, voi
         !sh_read_u32(committed + ARR_ENT_COUNT_OFF, &held_count) || held_count > ENT_COUNT_CAP ||
         (held_count && !held)) return -1;
     for (i = 0; i < entries; i++) {
-        void *snapshot = NULL, *array = NULL;
-        uint32_t count = 0;
+        void *snapshot = NULL, *array = NULL, *inst = NULL;
+        uint32_t count = 0, inst_count = 0;
         if (!sh_read_ptr((const uint8_t *)data + (size_t)i * sizeof snapshot, &snapshot)) goto failed;
         if (!snapshot || snapshot == (const void *)committed) continue;
         if (!sh_read_ptr((const uint8_t *)snapshot + ARR_ENT_ARRAY_OFF, &array) ||
             !sh_read_u32((const uint8_t *)snapshot + ARR_ENT_COUNT_OFF, &count) || count > ENT_COUNT_CAP ||
-            (count && !array)) goto failed;
+            (count && !array) ||
+            !sh_read_ptr((const uint8_t *)snapshot + LM_ENTINST_ARR_OFF, &inst) ||
+            !sh_read_u32((const uint8_t *)snapshot + LM_ENTINST_CNT_OFF, &inst_count) ||
+            inst_count > ENT_COUNT_CAP || (inst_count && !inst)) goto failed;
         if (!placed_modules((const uint8_t *)snapshot, &text, emit, context)) goto failed;
-        for (id = 0; id < count; id++) {
-            void *ent = NULL, *same = NULL, *valid = NULL;
-            int r;
+        for (id = ENT_SERIALIZED_FIRST; id < count; id++) {
+            void *ent = NULL, *same = NULL;
+            int p, s, r;
             if (!sh_read_ptr((const uint8_t *)array + (size_t)id * sizeof ent, &ent)) goto failed;
             if (!ent) continue;
+            p = placed_partitioned_id(inst, inst_count, id);
+            if (p < 0) goto failed;
+            if (!p) continue;
             /* Snapshots share an entity until an edit copies it: one the committed map or the snapshot before
              * holds at this id has been read. */
             if (id < held_count && sh_read_ptr((const uint8_t *)held + (size_t)id * sizeof same, &same) && same == ent)
                 continue;
             if (id < prev_count && sh_read_ptr((const uint8_t *)prev + (size_t)id * sizeof same, &same) && same == ent)
                 continue;
-            if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &valid)) goto failed;
-            if (!valid) continue;
+            s = placed_serialized_ent(ent);
+            if (s < 0) goto failed;
+            if (!s) continue;
             r = placed_entity(ent, &text, emit, context);
             if (r < 0) goto failed;
             read += r;
@@ -132,12 +163,14 @@ failed:
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context)
 {
     const uint8_t *map = (const uint8_t *)sh_editor_committed_map(editor);
-    void *array = NULL, *modules = NULL, *live_map = NULL, *live_array = NULL;
-    uint32_t count = 0, live_count = 0, id;
+    void *array = NULL, *modules = NULL, *inst = NULL, *live_map = NULL, *live_array = NULL;
+    uint32_t count = 0, inst_count = 0, live_count = 0, id;
     int read = 0, mod_count = 0;
     placed_text text = {0};
     if (!map || !emit || !sh_read_ptr(map + ARR_ENT_ARRAY_OFF, &array) ||
         !sh_read_u32(map + ARR_ENT_COUNT_OFF, &count) || count > ENT_COUNT_CAP || (count && !array) ||
+        !sh_read_ptr(map + LM_ENTINST_ARR_OFF, &inst) ||
+        !sh_read_u32(map + LM_ENTINST_CNT_OFF, &inst_count) || inst_count > ENT_COUNT_CAP || (inst_count && !inst) ||
         !sh_read_i32(map + LM_INSTANCES_CNT_OFF, &mod_count) || mod_count < 0 || mod_count > 8192 ||
         (mod_count && (!sh_read_ptr(map + LM_MODTABLE_OFF, &modules) || !modules))) return -1;
     if (!editor || !sh_read_ptr(editor + ED_LIVE_MAP_OFF, &live_map) || live_map == map ||
@@ -148,20 +181,23 @@ int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void
         live_count = 0;
     }
     if (!placed_modules(map, &text, emit, context)) goto failed;
-    for (id = 0; id < count; id++) {
-        void *ent = NULL, *valid = NULL;
-        int r;
+    for (id = ENT_SERIALIZED_FIRST; id < count; id++) {
+        void *ent = NULL;
+        int p, s, r;
         if (!sh_read_ptr((const uint8_t *)array + (size_t)id * sizeof ent, &ent)) goto failed;
         if (!ent) continue;
-        if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &valid)) goto failed;
-        if (!valid) continue;
+        p = placed_partitioned_id(inst, inst_count, id);
+        if (p < 0) goto failed;
+        if (!p) continue;
+        s = placed_serialized_ent(ent);
+        if (s < 0) goto failed;
+        if (!s) continue;
         /* Copy-on-write deshare replaces a committed entity's holder in the live map before an undo step is pushed
          * (or when ModuleMode cannot push one). Uncommitted Toybox previews allocate new or empty slots and stay out. */
         if (live_array && id < live_count) {
-            void *lent = NULL, *lvalid = NULL;
+            void *lent = NULL;
             if (sh_read_ptr((const uint8_t *)live_array + (size_t)id * sizeof lent, &lent) &&
-                lent && lent != ent &&
-                sh_read_ptr((const uint8_t *)lent + ENT_VALID_OFF, &lvalid) && lvalid)
+                lent && lent != ent && placed_serialized_ent(lent) > 0)
                 ent = lent;
         }
         r = placed_entity(ent, &text, emit, context);

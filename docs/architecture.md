@@ -870,7 +870,9 @@ These backend files share the work:
   entityDef names movies (any `.swf` value, `guiData` `swfFile` and
   `guiFile`), a movie `swf/<stem>.swf` being `generated/swf/<stem>.bswf`
   and its atlas `generated/swf/<stem>.bimage` coming along with it. A
-  material's image is added only where SnapMap would not serve it: an image
+  material's image is added only where SnapMap would not serve it: `transatlasmap`
+  names `generated/transsortatlas/<stem>.bimage` directly (never an unrelated
+  standalone `generated/image/<stem>.bimage` in the campaign archive), an image
   no archive holds standalone may be a transparency or decal atlas of that
   name (`generated/transsortatlas/` or `generated/decalatlas/`, nothing
   when SnapMap mounts it), and an image a virtual-textured material
@@ -1308,8 +1310,12 @@ else the salt; "prefab" for a prefab). The scope listing is keyed by hash
 ([Map scope](#map-scope)); a hash held in several areas names the root's
 folder first, then the composition (`ms_bundle_by_hash`).
 What a placed entity depends on. The save closure and the map listing resolve
-each placed name (`sh_modmanifest_placed_names`: the `inherit` and
-`moduleName` values and every string in an entity's `edit` state) through
+each placed name (`sh_modmanifest_placed_names` on saved JSON, and
+`sh_editor_placed_names` / `sh_editor_history_names` on the live `idSnapMapEdit`
+walk, which match `EditorMapToJson` by skipping built-in filter slots `0..55`,
+room-module `SNAP_MODULE_AUTO_VIEW` visual clutter, and unpartitioned `-1`
+slots: the `inherit` and `moduleName` values and every string in an entity's
+`edit` state) through
 `ms_name_file`: an entityDef provider, else any served decl or snapModule of
 that name, else, for a model reference (`renderModelInfo.model` and the like:
 a `.lwo`, `.ase`, `.ma`, `.obj`, `.fbx` or `.bmodel` path), the file that
