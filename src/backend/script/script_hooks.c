@@ -407,6 +407,9 @@ static double        g_time;             /* seconds of script frames this Play *
 static LARGE_INTEGER g_last_frame;       /* the previous script frame's game milliseconds + 1 */
 
 static void commit_combat_hooks(void);
+static const uint8_t *g_proj_module;
+static void          *g_proj_collide_base;
+static sh_site_patch  g_proj_collide_site;
 
 static void hooks_log(const char *fmt, ...)
 {
@@ -557,6 +560,7 @@ static void map_close(int run_end_handlers)
     if (!g_open) return;
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(run_end_handlers);
+    sh_site_patch_restore(&g_proj_collide_site);
     reset_presentation();
     sh_script_set_realm(SH_API_REALM_SERVER);
     mods_clear();
@@ -769,6 +773,7 @@ int sh_script_hooks_reload(void)
     if (!g_resolved || !g_open || g_in_tick || on_main() != 1) return 0;
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(g_started);
+    sh_site_patch_restore(&g_proj_collide_site);
     mods_clear();
     sh_script_combat_reset();     /* restore live actors before releasing their handles */
     sh_script_handles_reset();
@@ -915,7 +920,7 @@ typedef struct combat_hook {
     void       *tramp;
 } combat_hook;
 
-enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_DEMON_DAMAGE, CH_PLAYER_DEATH, CH_DEMON_DEATH, CH_LANDING, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_PROJ_COLLIDE, CH_AF_START, CH_COUNT };
+enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_DEMON_DAMAGE, CH_PLAYER_DEATH, CH_DEMON_DEATH, CH_LANDING, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_AF_START, CH_COUNT };
 static combat_hook g_ch[CH_COUNT];
 static void (*g_ai_self_event)(void *ai, void *receiver, void *event_def);
 static void *g_start_ragdoll;
@@ -1643,12 +1648,34 @@ static int proj_collide_detour(void *projectile, int body_id_flags, const uint8_
             }
         }
     }
-    ret = ((proj_collide_fn)g_ch[CH_PROJ_COLLIDE].tramp)(projectile, body_id_flags, collision, velocity);
+    proj_collide_fn orig = (proj_collide_fn)sh_site_patch_original(&g_proj_collide_site, projectile);
+    ret = orig ? orig(projectile, body_id_flags, collision, velocity) : 1;
     if (want && proj_h) {
         (void)sh_script_combat_post_proj_impact(proj_h, decl_str, owner_h, victim_h, &col);
     }
     free(decl);
     return ret;
+}
+
+static const char *proj_collide_place(int kind)
+{
+    const void *const *vt;
+    (void)kind;
+    if (g_proj_collide_site.placed) return NULL;
+    if (!g_proj_module || !sh_rtti_build(g_proj_module, (uintptr_t)g_proj_module))
+        return "the game's RTTI could not be read";
+    vt = sh_rtti_vtable("idProjectile");
+    if (!vt || !g_proj_collide_base || vt[113] != g_proj_collide_base)
+        return "the projectile collision slot did not match this executable";
+    if (!sh_site_patch_vslot(&g_proj_collide_site, "idProjectile", 113, 1, NULL, (void *)proj_collide_detour))
+        return g_proj_collide_site.why;
+    return NULL;
+}
+
+static void proj_collide_idle(void)
+{
+    if (g_proj_collide_site.placed && !sh_script_hook_active(SH_SCRIPT_HOOK_PROJECTILE_IMPACT))
+        sh_site_patch_restore(&g_proj_collide_site);
 }
 
 /* Record a resolved target and its window bytes (install, main thread). */
@@ -1781,9 +1808,12 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
                     sh_sig_resolve_id(module_base, SH_SIG_CombatProjLaunch, &s) == SIG_OK ? s.addr : 0,
                     (void *)launch_detour, SH_COMBAT_LAUNCH_STOLEN);
     s.addr = 0;
-    combat_hook_set_rip_load(CH_PROJ_COLLIDE, "projectile impact",
-                             sh_sig_resolve_id(module_base, SH_SIG_CombatProjCollide, &s) == SIG_OK ? s.addr : 0,
-                             (void *)proj_collide_detour, SH_COMBAT_COLLIDE_STOLEN, SH_COMBAT_COLLIDE_RIP_LOAD);
+    g_proj_module = module_base;
+    g_proj_collide_base = sh_sig_resolve_id(module_base, SH_SIG_CombatProjCollide, &s) == SIG_OK ? (void *)s.addr : NULL;
+    if (!g_proj_collide_base) {
+        sh_feature_off(SH_FEATURE_SCRIPT_EVENTS,
+                       "the game functions for projectile impact were not found in this executable");
+    }
     /* The boot check: a target missing by signature on this executable becomes a feature-registry row. */
     {
         char missing[160], why[220];
@@ -1862,6 +1892,8 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
      * first registration. */
     sh_hook_sites_bind(module_base, sh_sig_results(), SH_SIG_COUNT);
     sh_api_sites_register();
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_PROJECTILE_IMPACT, proj_collide_place);
+    sh_script_set_hook_idle(SH_SCRIPT_HOOK_PROJECTILE_IMPACT, proj_collide_idle);
     /* Spawns during Play reach scripts through the companions' CallSpawn
      * detour, resolved and checked at their install (before this one). */
     if (!sh_companions_spawn_ready())

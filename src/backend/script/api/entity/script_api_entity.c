@@ -271,7 +271,11 @@ static int projectile_exploded(const sh_script_engine *e, void *ent)
     int exploded = 0;
 #ifdef _WIN32
     if (!ent || !e || !e->is_class || e->is_class(ent, "idProjectile") != 1) return 0;
-    __try { exploded = *(const int *)((const uint8_t *)ent + 0x4860u) == 3; }
+    __try {
+        int st = *(const int *)((const uint8_t *)ent + 0x4860u);
+        uint8_t exp_flag = *((const uint8_t *)ent + 0x4842u);
+        exploded = (st == 6 || st == 3 || exp_flag != 0);
+    }
     __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
                   ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { exploded = 0; }
 #else
