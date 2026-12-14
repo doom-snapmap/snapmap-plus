@@ -190,7 +190,7 @@
         { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
       ],
       "realm": "client", "teardown": "hud",
-      "needs": ["ResourceLookup", "ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
+      "needs": ["ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
       "covers": ["ui.idRenderModelGui.text", "net.system.client_presentation", "snapmap.system.hud", "ui.idFont.families"],
       "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.text(120,80,'Probe',{font='korataki_rg',align='center'}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Writes text on the view."
@@ -213,7 +213,7 @@
         { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
       ],
       "realm": "client", "teardown": "none",
-      "needs": ["ResourceLookup", "ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
+      "needs": ["ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
       "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases", "ui.idFont.families"],
       "probe": { "fixture": "arena_player", "lua": "w,h=ui.measure_text('Probe',{font='korataki_rg'})", "expect": "w>0 and h>0", "frames": 3 },
       "doc": "Measures the rendered width and height of a string in HUD pixels."
@@ -232,7 +232,7 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.CalcRenderView", "ui.product.hud_ui_aliases"],
-      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); x,y,v=ui.world_to_screen({0,0,0})", "expect": "type(v)=='boolean'", "frames": 3 },
+      "probe": { "fixture": "arena_player", "lua": "ui.world_to_screen({0,0,0})", "expect": "select(3, ui.world_to_screen({0,0,0})) ~= nil", "frames": 3 },
       "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
     },
     {

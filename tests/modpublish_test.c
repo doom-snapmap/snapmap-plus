@@ -226,6 +226,7 @@ static int t_rows_for(const char *const *names, size_t count, sh_modmanifest_lis
     size_t i;
     (void)names; (void)count;
     memset(out, 0, sizeof *out);
+    out->uses = g_rows.uses;
     for (i = 0; i < g_rows.count; i++) if (!sh_modmanifest_list_add(out, &g_rows.rows[i])) return -1;
     return (int)out->count;
 }
@@ -314,12 +315,19 @@ static int engine_save(void)
     memset(&rows, 0, sizeof rows);
     memset(&copy, 0, sizeof copy);
     (void)t_rows_for(NULL, 0, &rows);
+    copy.uses = rows.uses;
     /* As the save writes them: the stock row is left out, the product's entry says "stock-content". */
     for (i = 0; i < rows.count; i++) {
         if (sh_modmanifest_row_is_stock(&rows.rows[i])) { copy.uses |= SH_MODMANIFEST_USES_STOCK_CONTENT; continue; }
         (void)sh_modmanifest_list_add(&copy, &rows.rows[i]);
     }
-    text = rows_text(&copy, &len);
+    if (copy.count || copy.uses) text = rows_text(&copy, &len);
+    else {
+        /* With no carrier to edit, the engine keeps its original text. */
+        len = strlen(EMPTY_MAP);
+        text = HeapAlloc(GetProcessHeap(), 0, len + 1);
+        if (text) memcpy(text, EMPTY_MAP, len + 1);
+    }
     (void)sh_modpublish_pin_save(&copy, text, len);   /* the slot keeps the rows as they are */
     sh_modmanifest_list_free(&copy);
     sh_modpublish_save_seen(text, len);
@@ -529,6 +537,46 @@ int main(int argc, char **argv)
         CHECK(g_menu_notice[0] == 0);
         /* only the resumed publish's save pins: a later plain save does not */
         CHECK(sh_modpublish_pin_save(&g_rows, EMPTY_MAP, strlen(EMPTY_MAP)) == 0);
+    }
+
+    printf("-- vanilla and feature-only maps keep native cloud text and checksums\n");
+    {
+        const void *edit = (void *)(uintptr_t)F.token;
+        int plans = g_fc.plans, claims = g_fc.claims, signers = g_fc.signers;
+        sh_modmanifest_list_free(&g_rows);
+        g_cloud_unhooked = 1;   /* no pin, no dependency on the cloud relay */
+        for (int existing = 0; existing <= 1; existing++) {
+            strcpy_s(F.cloud, sizeof F.cloud, existing ? "saved-cloud" : "");
+            for (int feature = 0; feature <= 1; feature++) {
+                size_t length = 1;
+                unsigned sum = 0;
+                g_rows.uses = feature ? SH_MODMANIFEST_USES_MODULE_SIZES : 0;
+                strcpy_s(g_description, sizeof g_description, "Map.");
+                F.tags_present = !feature;
+                sh_modpublish_cloud_sum_note(LOCAL_ID, 123);
+                CHECK(!sh_modpublish_finish_gate(EDITOR, existing));
+                CHECK(sh_modpublish_publish_start(EDITOR, existing));
+                CHECK(!sh_modpublish_holding() && !sh_modpublish_test_pin_armed());
+                CHECK(!sh_modpublish_cloud_sum_take(LOCAL_ID, &sum));
+                sh_modpublish_publish_started(LOCAL_ID);
+                CHECK(engine_save() && !sh_modpublish_test_context_units());
+                CHECK(feature || !strcmp(g_slot, EMPTY_MAP));
+                CHECK(F.tags_present == feature && !strcmp(g_slot, g_uploaded));
+                CHECK(!!strstr(g_description, SH_MODPUBLISH_NOTICE_LINE) == feature);
+                CHECK(!!strstr(g_slot, "module-sizes") == feature && !strstr(g_slot, "\"units\""));
+                CHECK(!sh_modpublish_cloud_changed(edit, 0) && sh_modpublish_cloud_changed(edit, 1));
+                sh_modpublish_cloud_sum_note(LOCAL_ID, 456);
+                char *copy = sh_modpublish_cloud_text(LOCAL_ID, g_slot, strlen(g_slot), &length);
+                CHECK(!copy && !length && !sh_modpublish_cloud_sum_take(LOCAL_ID, &sum));
+                if (copy) HeapFree(GetProcessHeap(), 0, copy);
+                sh_modpublish_feed_post((void *)edit, "aaaaaaaaaaaaaaaaaaaaaaa4", "rev4");
+                PUMP_UNTIL(idle_all());
+            }
+        }
+        CHECK(g_fc.plans == plans && g_fc.claims == claims && g_fc.signers == signers);
+        g_cloud_unhooked = 0;
+        F.cloud[0] = 0;
+        g_rows.uses = 0;
     }
 
     printf("-- stock content: its units are claimed first and named by the published copy alone\n");

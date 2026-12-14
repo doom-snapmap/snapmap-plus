@@ -1,7 +1,7 @@
 {
  "name": "logic",
  "needs": [],
- "notes": "Level start fires a relay, delay and counter. The runner binds the Script relay to its mod.",
+ "notes": "Relay, timer, counter, Script node, encounter, player, variables, custom event, custom pin, timeline, repeater and door for the SnapMap probes.",
  "entities": {
   "level": {
    "class": "idSnapMapGameEntity_Level",
@@ -197,6 +197,149 @@
    "uid": 79,
    "at": [
     -620,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_color": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/color",
+   "uid": 80,
+   "at": [
+    -580,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_coins": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/player_resource",
+   "uid": 81,
+   "at": [
+    -540,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_team": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/team_resource",
+   "uid": 82,
+   "at": [
+    -500,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_cached": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/cached_entity",
+   "uid": 83,
+   "at": [
+    -460,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_event": {
+   "class": "idSnapMapCustomEvent",
+   "inherit": "snapmaps/variable/custom_event",
+   "uid": 84,
+   "at": [
+    -420,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_persistent": {
+   "class": "idSnapMapVariable",
+   "inherit": "snapmaps/variable/persistent_integer",
+   "uid": 85,
+   "at": [
+    -380,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "custom_fired": {
+   "class": "idSnapMapListener_Simple",
+   "inherit": "snapmaps/listener/variable/custom_event/on_fired",
+   "uid": 86,
+   "at": [
+    -340,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_player": {
+   "class": "idSnapMapGameEntity_Player",
+   "inherit": "snapmaps/player/player",
+   "uid": 87,
+   "at": [
+    -300,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "repeater": {
+   "class": "idSnapMapLogic_Repeater",
+   "inherit": "snapmaps/logic/repeater",
+   "uid": 88,
+   "at": [
+    -260,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "door": {
+   "class": "idInteractable_Obstacle_SnapDoor",
+   "inherit": "snapmaps/doors/industrial_door_horizontal_split",
+   "uid": 89,
+   "at": [
+    -500,
+    600,
+    0.25
+   ],
+   "doc": ""
+  },
+  "probe_timeline": {
+   "class": "idTarget_Timeline",
+   "inherit": "snapmaps/unknown",
+   "uid": 90,
+   "at": [
+    -180,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "test_input": {
+   "class": "idSnapMapAction_Logic_Fire",
+   "inherit": "snapmaps/action/logic/fire",
+   "uid": 91,
+   "at": [
+    -140,
+    400,
+    64
+   ],
+   "doc": ""
+  },
+  "probe_custom": {
+   "class": "idSnapMapLogic_Relay",
+   "inherit": "snapmaps/logic/relay",
+   "uid": 92,
+   "at": [
+    -100,
     400,
     64
    ],

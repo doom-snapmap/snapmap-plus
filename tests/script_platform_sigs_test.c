@@ -59,7 +59,7 @@ static const sh_sig_id k_hud[] = {
     SH_SIG_RenderOverlays, SH_SIG_DebugHudRender, SH_SIG_GuiDrawStretchPic, SH_SIG_GuiDrawSmallStringExt,
     SH_SIG_GuiDrawStretchPicQuad, SH_SIG_GuiAllocTris, SH_SIG_GuiDrawSmallChar, SH_SIG_FontGetGlyphInfo,
     SH_SIG_PlayerHudInternalUpdate, SH_SIG_PlayerHudRestoreState, SH_SIG_PlayerIsInGameMenuActive,
-    SH_SIG_PlayerShouldShowCursor
+    SH_SIG_PlayerShouldShowCursor, SH_SIG_UiFontList, SH_SIG_ResourceMaterialize
 };
 static const sh_sig_id k_audio[] = {
     SH_SIG_AkGetIDFromString, SH_SIG_AkPostEvent, SH_SIG_AkStopPlayingID, SH_SIG_AkStopAll, SH_SIG_AkSetRTPCValue,
@@ -246,6 +246,7 @@ static void check_image(const char *path)
             CHECK(cast_rva == (vk ? 0x142C870u : 0x142C7D0u));
         }
     }
+    CHECK(sh_hud_font_loader(base + g_rva[SH_SIG_UiFontList]) == base + g_rva[SH_SIG_ResourceMaterialize]);
     check_clean_detour(base, g_rva[SH_SIG_PlayerHudInternalUpdate], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, g_rva[SH_SIG_PlayerIsInGameMenuActive], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, g_rva[SH_SIG_PlayerShouldShowCursor], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");

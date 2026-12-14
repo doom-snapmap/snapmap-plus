@@ -284,7 +284,7 @@
    "kind": "method",
    "owner": "idCmdSystemLocal",
    "name": "BufferCommandText",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "console.run",
@@ -324,7 +324,7 @@
    "kind": "system",
    "owner": "idCmdSystemLocal",
    "name": "AddCommand",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "console.command",
@@ -4646,7 +4646,7 @@
    "kind": "method",
    "owner": "idCVarSystemLocal",
    "name": "Find",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "console.get",
@@ -4683,7 +4683,7 @@
    "kind": "method",
    "owner": "idCVar",
    "name": "Set",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "console.set",
@@ -4734,7 +4734,7 @@
    "kind": "system",
    "owner": "idCVarSystemLocal",
    "name": "RegisterStaticVars",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "console.variable",
@@ -4785,7 +4785,7 @@
    "kind": "system",
    "owner": "product",
    "name": "store.mod",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "store.mod",
@@ -4816,7 +4816,7 @@
    "kind": "system",
    "owner": "product",
    "name": "store.map",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "store.map",
@@ -4847,7 +4847,7 @@
    "kind": "system",
    "owner": "product",
    "name": "store.player",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "store.player",
@@ -5223,7 +5223,7 @@
    "kind": "method",
    "owner": "idDeclManagerLocal",
    "name": "DeclTypeByName",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "decl",
@@ -5273,7 +5273,7 @@
    "kind": "field",
    "owner": "idResourceList",
    "name": "resourceList",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "decl.list",
@@ -5318,7 +5318,7 @@
    "kind": "method",
    "owner": "idDeclManagerLocal",
    "name": "CreateNewDecl",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "decl.create",
@@ -5824,7 +5824,7 @@
    "kind": "method",
    "owner": "idResourceList",
    "name": "ResourceMaterialize",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "decl.precache",
@@ -5876,7 +5876,7 @@
    "kind": "system",
    "owner": "product",
    "name": "sh_script_source",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "read_data",
@@ -5912,7 +5912,7 @@
    "kind": "system",
    "owner": "idLangDict",
    "name": "dictionary",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "text",
@@ -13449,7 +13449,7 @@
    "kind": "system",
    "owner": "product",
    "name": "sh_rf_resolve_anchored",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "reflect",
     "name": "set",
@@ -13498,7 +13498,7 @@
    "kind": "system",
    "owner": "product",
    "name": "sh_script_hooks",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "runtime",
     "name": "on.list",
@@ -13528,7 +13528,7 @@
    "kind": "system",
    "owner": "product",
    "name": "sh_script_handles",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "runtime",
     "name": "exists",
@@ -13559,7 +13559,7 @@
    "kind": "system",
    "owner": "product",
    "name": "sh_script_handles_on_gone",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "runtime",
     "name": "data",
@@ -13590,7 +13590,7 @@
    "kind": "system",
    "owner": "product",
    "name": "QueryPerformanceCounter",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "clock",
@@ -13636,7 +13636,7 @@
    "kind": "method",
    "owner": "idCommon",
    "name": "Printf",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "base",
     "name": "print",
@@ -13675,7 +13675,7 @@
    "kind": "system",
    "owner": "idCVarSystemLocal",
    "name": "sys_lang",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "platform",

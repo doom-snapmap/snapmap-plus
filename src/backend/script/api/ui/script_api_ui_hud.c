@@ -43,11 +43,10 @@ typedef struct sh_draw3d_line {
 static sh_hud_op      g_stage[SH_HUD_OP_MAX];
 static int            g_nstage;
 static int            g_painting;
-#ifndef SH_SCRIPT_PURE
 static void *g_font_list;
-static void *(*g_lookup_font)(void *, const char *, uint64_t);
-static void *(*g_load_font)(void *, const char *, int, int);
-#endif
+static sh_hud_load_font_fn g_load_font;
+typedef void (*player_hud_restore_fn)(void *hud);
+static player_hud_restore_fn g_fn_hud_restore_state;
 static sh_hud_op      g_front[SH_HUD_OP_MAX];
 static int            g_nfront;
 static sh_draw3d_line g_d3d_stage[SH_DRAW3D_MAX];
@@ -79,13 +78,85 @@ static uint32_t       g_stock_hide_mask;
 static uint32_t       g_stock_show_mask;
 static uint32_t       g_stock_special_hide;
 static uint32_t       g_stock_special_show;
-static uint32_t       g_stock_saved_el;
-static uint32_t       g_stock_saved_sp;
-static uint32_t       g_stock_unhide_el;
-static uint32_t       g_stock_unhide_sp;
-static int            g_stock_ever_modified;
-static int            g_stock_suppressed;
 static volatile LONG  g_stock_restore_pending;
+
+/* Only the game thread touches the applied override. Keep the original
+ * values for both forced-on and forced-off bits, scoped to one spawn. */
+static struct {
+    uint32_t spawn, elements, special, mask, special_mask;
+} g_applied;
+
+static void *local_hud(uint32_t *spawn)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *player = sh_script_api_local_player();
+    if (!player || !e || !e->spawn_id) return NULL;
+    *spawn = e->spawn_id(player);
+    return *spawn == SH_SCRIPT_SPAWN_ID_NONE ? NULL : (uint8_t *)player + SH_HUD_PLAYER_HUD_OFF;
+}
+
+static void apply_live_masks(void *hud)
+{
+    uint32_t hide, show, sp_hide, sp_show, spawn;
+    sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    if (!(hide | show | sp_hide | sp_show)) return;
+    __try {
+        if (!hud || hud != local_hud(&spawn)) return;
+        uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
+        uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+        if (spawn != g_applied.spawn) memset(&g_applied, 0, sizeof g_applied);
+        g_applied.spawn = spawn;
+        g_applied.elements = (g_applied.elements & g_applied.mask) | (*el & ~g_applied.mask);
+        g_applied.special = (g_applied.special & g_applied.special_mask) | (*sp & ~g_applied.special_mask);
+        g_applied.mask |= hide | show;
+        g_applied.special_mask |= sp_hide | sp_show;
+        *el = (*el & ~hide) | show;
+        *sp = (*sp & ~sp_hide) | sp_show;
+    } __except (UI_FAULT) { }
+}
+
+/* Reacquire the embedded HUD on teardown. Never carry a pointer across
+ * Play sessions or restore a previous player's bits into a new spawn. */
+static void restore_live_masks(void *updating, int suppressed)
+{
+    uint32_t spawn;
+    if (!InterlockedExchange(&g_stock_restore_pending, 0) && !suppressed) return;
+    if (!(g_applied.mask | g_applied.special_mask)) return;
+    __try {
+        void *hud = local_hud(&spawn);
+        if (!hud || (updating && hud != updating)) {
+            InterlockedExchange(&g_stock_restore_pending, 1);
+            return;
+        }
+        if (spawn == g_applied.spawn) {
+            uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
+            uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+            if (g_fn_hud_restore_state) g_fn_hud_restore_state(hud);
+            *el = (*el & ~g_applied.mask) | (g_applied.elements & g_applied.mask);
+            *sp = (*sp & ~g_applied.special_mask) | (g_applied.special & g_applied.special_mask);
+        }
+        memset(&g_applied, 0, sizeof g_applied);
+        /* No update follows a synchronous owner removal. Other mods keep their masks. */
+        if (!updating) apply_live_masks(hud);
+    } __except (UI_FAULT) {
+        InterlockedExchange(&g_stock_restore_pending, 1);
+    }
+}
+
+#ifdef SH_SCRIPT_PURE
+void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppressed)
+{
+    g_fn_hud_restore_state = restore;
+    restore_live_masks(hud, suppressed);
+    if (!suppressed) apply_live_masks(hud);
+}
+
+void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load)
+{
+    g_font_list = list;
+    g_load_font = load;
+}
+#endif
 
 static const char *hud_owner_key(lua_State *L)
 {
@@ -143,15 +214,10 @@ static int hud_recompute_stock_masks_locked(void)
               ((prev_show & ~show) != 0) ||
               ((prev_sp_hide & ~sp_hide) != 0) ||
               ((prev_sp_show & ~sp_show) != 0);
-    g_stock_unhide_el |= (prev_hide & ~hide);
-    g_stock_unhide_sp |= (prev_sp_hide & ~sp_hide);
-    g_stock_unhide_el &= ~hide;
-    g_stock_unhide_sp &= ~sp_hide;
     g_stock_hide_mask = hide;
     g_stock_show_mask = show;
     g_stock_special_hide = sp_hide;
     g_stock_special_show = sp_show;
-    if (hide || show || sp_hide || sp_show) g_stock_ever_modified = 1;
     if (cleared) InterlockedExchange(&g_stock_restore_pending, 1);
     return cleared;
 }
@@ -168,7 +234,7 @@ void sh_script_hud_clear_owner(const char *salt)
         }
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
-    (void)cleared;
+    if (cleared) restore_live_masks(NULL, 0);
 }
 
 /* Play-mode interactive cursor state (zero DirectInput mutation; reset on map_end). */
@@ -250,19 +316,12 @@ void sh_script_hud_reset(void)
     free(g_stock_owners);
     g_stock_owners = NULL;
     g_stock_capacity = 0;
-    if (g_stock_ever_modified || g_stock_hide_mask || g_stock_show_mask ||
-        g_stock_special_hide || g_stock_special_show) {
-        g_stock_unhide_el |= g_stock_hide_mask;
-        g_stock_unhide_sp |= g_stock_special_hide;
-        g_stock_hide_mask = 0;
-        g_stock_show_mask = 0;
-        g_stock_special_hide = 0;
-        g_stock_special_show = 0;
-        g_stock_ever_modified = 0;
-        g_stock_suppressed = 0;
-        InterlockedExchange(&g_stock_restore_pending, 1);
-    }
+    (void)hud_recompute_stock_masks_locked();
     ReleaseSRWLockExclusive(&g_hud_lock);
+    restore_live_masks(NULL, 0);
+    /* If the player already left there is no live HUD to restore. */
+    memset(&g_applied, 0, sizeof g_applied);
+    InterlockedExchange(&g_stock_restore_pending, 0);
 #ifndef SH_SCRIPT_PURE
     sh_nav_preview_play_clear();
 #endif
@@ -957,14 +1016,12 @@ static int text_options(lua_State *L, int i, sh_hud_op *op)
     while (n < _countof(families) && _stricmp(family, families[n])) ++n;
     if (n == _countof(families)) return sh_script_refuse(L, "Unknown font %s, use a shipped family", family);
 #ifdef SH_SCRIPT_PURE
-    op->font = (void *)families[n];
-#else
-    if (!g_font_list || !g_lookup_font) return 0;
-    __try {
-        op->font = g_lookup_font(g_font_list, families[n], 1);
-        if (!op->font && g_load_font) op->font = g_load_font(g_font_list, families[n], 0, 1);
-    } __except (UI_FAULT) { return 0; }
+    if (!g_load_font) { op->font = (void *)families[n]; return 1; }
 #endif
+    if (!g_font_list || !g_load_font) return 0;
+    __try {
+        op->font = g_load_font(g_font_list, families[n], 1, 0);
+    } __except (UI_FAULT) { return 0; }
     return op->font != NULL;
 }
 
@@ -1497,7 +1554,6 @@ typedef void (*draw_small_str_fn)(void *gui, float x, float y, const char *text,
                                   const float rgba[4], unsigned char force_color, float scale);
 typedef const sh_hud_glyph_info *(*font_get_glyph_fn)(void *font, uint32_t ch);
 typedef void (*player_hud_update_fn)(void *hud, void *render_state);
-typedef void (*player_hud_restore_fn)(void *hud);
 typedef unsigned char (*player_bool_fn)(void *player);
 
 static debug_hud_render_fn      g_orig_hud_render;
@@ -1507,7 +1563,6 @@ static alloc_tris_fn            g_fn_alloc_tris;
 static draw_small_str_fn        g_fn_small_str;
 static font_get_glyph_fn        g_fn_get_glyph;
 static player_hud_update_fn     g_fn_hud_internal_update;
-static player_hud_restore_fn    g_fn_hud_restore_state;
 static player_bool_fn           g_fn_is_in_game_menu;
 static player_bool_fn           g_fn_should_show_cursor;
 
@@ -1997,88 +2052,11 @@ static int hud_local_player_dead_or_incap(void)
 
 static void detour_player_hud_internal_update(void *hud, void *render_state)
 {
-    uint32_t unhide_el = 0, unhide_sp = 0;
-    int suppress_masks = hud_suppressed_by_menu_or_pause();
-    if (!suppress_masks && sh_script_hud_op_count() == 0 && hud_local_player_dead_or_incap()) {
-        suppress_masks = 1;
-    }
-    if (hud) {
-        AcquireSRWLockExclusive(&g_hud_lock);
-        unhide_el = g_stock_unhide_el;
-        unhide_sp = g_stock_unhide_sp;
-        g_stock_unhide_el = 0;
-        g_stock_unhide_sp = 0;
-        ReleaseSRWLockExclusive(&g_hud_lock);
-    }
-    if (hud && suppress_masks) {
-        uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
-        int need_restore = (InterlockedExchange(&g_stock_restore_pending, 0) != 0);
-        sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
-        if (!g_stock_suppressed && (hide || show || sp_hide || sp_show || g_stock_saved_el || g_stock_saved_sp)) {
-            g_stock_suppressed = 1;
-            need_restore = 1;
-        }
-        if (need_restore && g_fn_hud_restore_state) {
-            __try {
-                g_fn_hud_restore_state(hud);
-            } __except (av_only(GetExceptionCode())) {
-                /* ignore */
-            }
-        }
-        if (unhide_el || unhide_sp || hide || sp_hide) {
-            __try {
-                uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
-                uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
-                uint32_t restore_el = unhide_el | hide;
-                uint32_t restore_sp = unhide_sp | sp_hide;
-                if (restore_el) *el |= (restore_el & g_stock_saved_el);
-                if (restore_sp) *sp |= (restore_sp & g_stock_saved_sp);
-                g_stock_saved_el &= ~unhide_el;
-                g_stock_saved_sp &= ~unhide_sp;
-            } __except (av_only(GetExceptionCode())) {
-                /* ignore */
-            }
-        }
-        ((player_hud_update_fn)g_tramp_hud_update)(hud, render_state);
-        return;
-    }
-    g_stock_suppressed = 0;
-    if (hud && g_fn_hud_restore_state && InterlockedExchange(&g_stock_restore_pending, 0) != 0) {
-        __try {
-            g_fn_hud_restore_state(hud);
-        } __except (av_only(GetExceptionCode())) {
-            /* ignore */
-        }
-    }
-    if (hud && (unhide_el || unhide_sp)) {
-        __try {
-            uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
-            uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
-            if (unhide_el) *el |= (unhide_el & g_stock_saved_el);
-            if (unhide_sp) *sp |= (unhide_sp & g_stock_saved_sp);
-            g_stock_saved_el &= ~unhide_el;
-            g_stock_saved_sp &= ~unhide_sp;
-        } __except (av_only(GetExceptionCode())) {
-            /* ignore */
-        }
-    }
+    int suppress = hud_suppressed_by_menu_or_pause() ||
+                   (sh_script_hud_op_count() == 0 && hud_local_player_dead_or_incap());
+    if (hud) restore_live_masks(hud, suppress);
     ((player_hud_update_fn)g_tramp_hud_update)(hud, render_state);
-    if (hud) {
-        uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
-        sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
-        if (hide || show || sp_hide || sp_show) {
-            __try {
-                uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
-                uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
-                if (hide)    g_stock_saved_el |= (*el & hide);
-                if (sp_hide) g_stock_saved_sp |= (*sp & sp_hide);
-                if (hide || show)       *el = (*el & ~hide) | show;
-                if (sp_hide || sp_show) *sp = (*sp & ~sp_hide) | sp_show;
-            } __except (av_only(GetExceptionCode())) {
-                /* ignore */
-            }
-        }
-    }
+    if (hud && !suppress) apply_live_masks(hud);
 }
 
 static unsigned char detour_player_is_in_game_menu(void *player)
@@ -2219,8 +2197,9 @@ int sh_script_hud_install(const uint8_t *module_base)
     }
     const uint8_t *font = ui_sig(module_base, SH_SIG_UiFontList);
     g_font_list = font ? ui_relative(font + 7) : NULL;
-    g_lookup_font = (void *(*)(void *, const char *, uint64_t))ui_sig(module_base, SH_SIG_ResourceLookup);
-    g_load_font = (void *(*)(void *, const char *, int, int))ui_sig(module_base, SH_SIG_ResourceMaterialize);
+    const uint8_t *loader = sh_hud_font_loader(font);
+    g_load_font = loader && loader == ui_sig(module_base, SH_SIG_ResourceMaterialize)
+                ? (sh_hud_load_font_fn)loader : NULL;
     sh_script_hud_register();
     sh_ui_player_register(module_base);
     sh_ui_input_register(module_base);

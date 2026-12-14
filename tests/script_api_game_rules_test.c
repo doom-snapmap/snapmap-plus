@@ -10,8 +10,8 @@
 #define PTR_AT(p,n) (*(void **)((unsigned char *)(p) + (n)))
 static unsigned char world[0x520000], challenge[0x8600], record[0x2f0], teams[6][0x58], kit[0x100];
 static unsigned char pawn[0x1000];
-static void *cv[526], *pv[47], *tv[50];
-static int available = 1, profile = 2, accesses, restarts, results, paused, live = 1;
+static void *cv[526], *pv[47];
+static int available = 1, profile = 2, accesses, restarts, results, live = 1;
 
 static void *singleton(const sh_script_singleton *s, const char **name)
 {
@@ -129,16 +129,7 @@ static const char *setting(const char *salt, const char *key)
 }
 static int drop_player(lua_State *L) { (void)L; live = 0; return 0; }
 static int vanish(lua_State *L) { (void)L; available = 0; return 0; }
-static int emit_state(lua_State *L) { (void)L; sh_game_state_changed(INT_AT(world, 0x2980e8)); return 0; }
-static void pause_world(void *m) { CHECK(m == world + 0x49d210); paused = 1; }
-static void resume_world(void *m) { CHECK(m == world + 0x49d210); paused = 0; }
-static unsigned char is_paused(void *m) { (void)m; return (unsigned char)paused; }
-static int frame(void *m) { (void)m; return 73; }
-static int rate(void *m) { (void)m; return 60; }
-static float elapsed(void *m, int group) { (void)m; CHECK(group == 1); return 5.5f; }
-static float step(void *m, int group) { (void)m; CHECK(group == 1); return 0.125f; }
-static float real(void *m) { (void)m; return 9.5f; }
-
+static int emit_state(lua_State *L) { (void)L; sh_game_poll_state(world); return 0; }
 static void setup(void)
 {
     sh_rf_host host = H;
@@ -170,9 +161,6 @@ static void setup(void)
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "drop_player", drop_player);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "vanish", vanish);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "emit_state", emit_state);
-    PTR_AT(world, 0x49d210) = tv;
-    tv[5] = pause_world; tv[6] = resume_world; tv[7] = is_paused;
-    tv[24] = frame; tv[28] = elapsed; tv[33] = step; tv[35] = real; tv[39] = rate;
     PTR_AT(world, 0xb4bd0) = challenge;
     INT_AT(world, 0xb4bc8) = INT_AT(world, 0xb4bcc) = ID_OTHER;
     INT_AT(world, 0x2980e8) = 3;
@@ -230,6 +218,36 @@ static void test_rules(void)
     INT_AT(world, 0xb4bcc) = ID_OTHER;
 }
 
+static void test_host_state(void)
+{
+    INT_AT(world, 0x2980e8) = 3;
+    exercise("api=1\non.game_state('host',function(s) assert(s==game.state()); print('transition',s) end)\n"
+             "assert(game.set_state(4))\n");
+    sh_script_tick(5.1, .1);   /* No on.tick registration or native notification. */
+    sh_game_poll_state(world);
+    sh_script_tick(5.2, .1);
+    const char *line = strstr(log_now(), "transition\tCHALLENGE_STATE_IN_PROGRESS_OVERTIME");
+    CHECK(line && !strstr(line + 1, "transition"));
+    INT_AT(world, 0x2980e8) = 3;
+    sh_game_poll_state(world);  /* Native notification before the next tick. */
+    sh_script_tick(5.3, .1);
+    line = strstr(log_now(), "transition");
+    line = line ? strstr(line + 1, "transition\tCHALLENGE_STATE_IN_PROGRESS\n") : NULL;
+    CHECK(line && !strstr(line + 1, "transition"));
+    INT_AT(world, 0xb4bcc) = -1;
+    sh_script_tick(5.4, .1);
+    INT_AT(world, 0x2980e8) = 4;
+    INT_AT(world, 0xb4bcc) = ID_OTHER;
+    sh_script_tick(5.5, .1);
+    line = strstr(log_now(), "transition\tCHALLENGE_STATE_IN_PROGRESS\n");
+    CHECK(line && !strstr(line + 1, "transition"));
+    sh_script_map_end();
+    INT_AT(world, 0x2980e8) = 3;
+    exercise("api=1\non.game_state('reload',function() print('unexpected') end)\n");
+    sh_script_tick(5.1, .1);
+    CHECK(!strstr(log_now(), "unexpected"));
+}
+
 static void test_match(void)
 {
     exercise("api = 1\n"
@@ -260,28 +278,6 @@ static void test_match(void)
     INT_AT(challenge, 0x11a8) = 13;
     exercise("api = 1\nassert(not ent(0):respawn() and ent(0):score()==nil)\n");
     INT_AT(challenge, 0x11a8) = 1;
-}
-
-static void test_clock(void)
-{
-    exercise("api = 1\n"
-        "assert(game.frame()==73 and game.frame_time()==0.125 and game.real_time()==9.5 and game.tick_rate()==60)\n"
-        "assert(not game.is_paused() and game.set_paused(true) and game.is_paused())\n"
-        "assert(not pcall(game.frame,1) and not pcall(game.set_paused,1))\n"
-        "assert(game.set_paused(false) and not game.is_paused() and game.set_paused(true))\n"
-        "local n=0; on.pre_tick('pre',function(dt,t) assert(dt==0.125 and t==5.5); n=n+1 end)\n"
-        "on.tick('post',function(dt,t) if n==0 then return end; assert(n==1 and dt==0.125 and t==5.5); print('ticked') end)\n");
-    sh_game_tick(world, SH_SCRIPT_HOOK_PRE_TICK);
-    sh_script_tick(5.125, 0.125);
-    CHECK(paused && has(log_now(), "ticked"));
-    sh_script_map_end();
-    CHECK(!paused);
-    sh_script_set_remote_peers(one_remote);
-    exercise("api = 1\nassert(not game.set_paused(true))\n");
-    sh_script_set_remote_peers(NULL);
-    available = 0;
-    exercise("api = 1\nassert(game.frame()==nil and game.is_paused()==nil and not game.set_paused(true))\n");
-    available = 1;
 }
 
 static const char *const notices[] = {
@@ -328,8 +324,13 @@ static int lookup_notice(const char *name, uint32_t *number, const char **canoni
     return 0;
 }
 
+static float notice_time(void *m, int group) { (void)m; (void)group; return 0.125f; }
+
 static void test_notices(void)
 {
+    static void *clock_slots[34];
+    PTR_AT(world, 0x49d210) = clock_slots;
+    clock_slots[28] = clock_slots[33] = notice_time;
     sh_script_event_bus_ops ops = {0};
     char body[8192] = "api = 1\nlocal count=0\n";
     sh_evbus_def def = { "notice", "r", "idEntity*;", "self;", NULL, 0, {0}, 1 };
@@ -366,8 +367,8 @@ int main(void)
 {
     setup();
     test_rules();
+    test_host_state();
     test_match();
-    test_clock();
     test_notices();
     sh_script_map_end();
     CHECK(!sh_script_bytes_in_use());

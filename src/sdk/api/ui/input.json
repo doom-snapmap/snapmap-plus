@@ -18,7 +18,7 @@
       "realm": "client", "teardown": "hooks",
       "needs": ["UiInputCall", "UiCursorEvent"],
       "covers": ["ui.idCommonLocal.ProcessEvent"],
-      "probe": { "fixture": "arena_player", "lua": "seen=false; on.before_input_event('probe_input',function(ev) if ev.kind=='key' then seen=true; return false end end)", "expect": "seen", "frames": 3, "provoke": { "step": "keys", "params": { "keys": "r" } } },
+      "probe": { "fixture": "arena_player", "lua": "seen=false; on.before_input_event('probe_input',function(ev) if ev.kind=='key' then seen=true; return false end end)", "expect": "seen", "frames": 3, "provoke": { "step": "keys", "params": { "seq": ["r"] } } },
       "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them."
     },
     {
@@ -84,7 +84,7 @@
       "realm": "client", "teardown": "hud",
       "needs": ["AddDialogWrapper", "ClearDialogWrapper", "DialogAction"],
       "covers": ["ui.idMenuManager_Dialog.dialog"],
-      "probe": { "fixture": "arena_player", "lua": "ok=ui.ask('Probe','Close this dialog',{callback=function(v) answer=v end})", "expect": "ok and type(answer)=='boolean'", "frames": 3, "provoke": { "step": "keys", "params": { "keys": "ENTER" } } },
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.ask('Probe','Close this dialog',{callback=function(v) answer=v end})", "expect": "ok and type(answer)=='boolean'", "frames": 3, "provoke": { "step": "keys", "params": { "seq": ["enter"] } } },
       "doc": "Shows one local shell question and calls the optional callback with the answer."
     },
     {

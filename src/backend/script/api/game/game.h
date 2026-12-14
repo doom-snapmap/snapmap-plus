@@ -33,7 +33,8 @@ typedef struct game_award {
 } game_award;
 
 void sh_game_tick(unsigned char *world, int kind);
-void sh_game_state_changed(int state);
+unsigned sh_game_match_state(unsigned char *world, int *state);
+void sh_game_poll_state(unsigned char *world);
 void sh_game_player_state(void *player, int state, int duration_ms);
 void sh_game_score_event(game_award *award, int kind);
 int sh_game_has_player(unsigned char *challenge, void *player);

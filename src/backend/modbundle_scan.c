@@ -1681,7 +1681,11 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
     if (!type || !name || !name[0] || !out || max <= 0) return 0;
     tl = strlen(type);
     nl = strlen(name);
-    if (name[0] == '_') { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
+    /* Only images have built-in names. A material like _white is a decl. */
+    if (name[0] == '_' && mb_ieq_n(type, tl, "image")) {
+        mb_put_req(out, &k, max, mb_own_name(name));
+        return k;
+    }
     if (mb_ieq_n(type, tl, "handsSubweb")) {
         mb_put_req(out, &k, max, mb_own_name(name));
         return k;

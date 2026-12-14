@@ -32,11 +32,30 @@ static int watching(int kind)
            sh_script_realm() != SH_API_REALM_CLIENT;
 }
 
-void sh_game_state_changed(int state)
+/* ServerThink does not call the ClientThink notification. Both paths
+ * sample the same value and advance the baseline before entering Lua. */
+static unsigned match_id = SH_SCRIPT_SPAWN_ID_NONE;
+static int match_state;
+
+static void reset_match(void)
 {
-    transition t = { NULL, state, 0 };
-    if (watching(SH_SCRIPT_HOOK_GAME_STATE))
-        sh_script_hook_dispatch(SH_SCRIPT_HOOK_GAME_STATE, push_state, NULL, &t);
+    match_id = SH_SCRIPT_SPAWN_ID_NONE;
+}
+
+void sh_game_poll_state(unsigned char *world)
+{
+    transition t = {0};
+    unsigned id;
+    if (!watching(SH_SCRIPT_HOOK_GAME_STATE)) return;
+    id = sh_game_match_state(world, &t.state);
+    if (id != match_id) {
+        match_id = id;
+        match_state = t.state;
+        return;
+    }
+    if (id == SH_SCRIPT_SPAWN_ID_NONE || t.state == match_state) return;
+    match_state = t.state;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_GAME_STATE, push_state, NULL, &t);
 }
 
 void sh_game_player_state(void *player, int state, int duration_ms)
@@ -85,7 +104,7 @@ static void state_changed(void *challenge, int state)
     typedef void (*fn)(void *, int);
     ((fn)sh_hook_site_original(SH_API_SITE_GAME_STATE, challenge))(challenge, state);
     if (watching(SH_SCRIPT_HOOK_GAME_STATE) && sh_game_challenge_active(challenge))
-        sh_game_state_changed(state);
+        sh_game_poll_state(game_local());
 }
 
 static void player_state(void *challenge, unsigned char *data, int state, int ms)
@@ -126,18 +145,28 @@ static const struct { int kind; unsigned site; void *callback; } sites[] = {
     { SH_SCRIPT_HOOK_SCORE, SH_API_SITE_GAME_SCORE, award_score }
 };
 
+#endif
+
 static const char *place(int kind)
 {
+    /* The first subscriber can request a transition in this very frame. */
+    if (kind == SH_SCRIPT_HOOK_GAME_STATE && !sh_script_hook_active(kind) &&
+        sh_script_on_owner_thread() && sh_script_realm() != SH_API_REALM_CLIENT)
+        match_id = sh_game_match_state(game_local(), &match_state);
+#ifndef SH_SCRIPT_PURE
     for (size_t i = 0; i < sizeof sites / sizeof *sites; i++)
         if (sites[i].kind == kind && !sh_hook_site_place_with(sites[i].site, sites[i].callback))
             return sh_hook_site_why(sites[i].site);
+#endif
     return NULL;
 }
-#endif
 
 void sh_game_hooks_register(void)
 {
-#ifndef SH_SCRIPT_PURE
+    sh_script_api_add_closer(reset_match);
+#ifdef SH_SCRIPT_PURE
+    sh_script_set_hook_place(SH_SCRIPT_HOOK_GAME_STATE, place);
+#else
     for (size_t i = 0; i < sizeof sites / sizeof *sites; i++)
         sh_script_set_hook_place(sites[i].kind, place);
 #endif

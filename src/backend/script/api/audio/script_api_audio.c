@@ -1118,7 +1118,9 @@ static int area_id(lua_State *L, sound_world w)
 {
     float p[3];
     sh_script_api_check_vec(L, 1, "area_environment", "position", p);
-    return w ? SLOT(w, 41, area_fn)(w, p) : -1;
+    /* Slot 35 selects a reverb area (BSP type 0). Slot 41 searches
+     * nearby points for a sound door (type 2), a separate index space. */
+    return w ? SLOT(w, 35, area_fn)(w, p) : -1;
 }
 
 static int l_audio_area_environment(lua_State *L)
@@ -1227,7 +1229,7 @@ typedef struct event_info {
     float min_duration, max_duration, max_attenuation;
     int priority, limit;
 } event_info;
-typedef const event_info *(*find_fn)(void *, const char *);
+typedef char event_info_stride[sizeof(event_info) == 0x48 ? 1 : -1];
 
 static int l_audio_event_info(lua_State *L)
 {
@@ -1237,11 +1239,8 @@ static int l_audio_event_info(lua_State *L)
     if (sys && id) {
         int i, n = AT(int, sys, 0x390);
         const event_info *all = AT(const event_info *, sys, 0x388);
-        if (lua_type(L, 1) == LUA_TSTRING) e = SLOT(sys, 21, find_fn)(sys, lua_tostring(L, 1));
-        if (!e || e->id != id) {
-            e = NULL;
-            for (i = 0; i < n; i++) if (all[i].id == id) { e = all + i; break; }
-        }
+        /* Slot 21 requires an idStr. Both Lua forms already give us the Wwise ID. */
+        for (i = 0; all && i < n; i++) if (all[i].id == id) { e = all + i; break; }
     }
     if (!e) return sh_script_gone(L, SH_SCRIPT_GONE_QUERY);
     lua_createtable(L, 0, 15);

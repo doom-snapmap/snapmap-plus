@@ -32,7 +32,7 @@
       "realm": "shared", "teardown": "none",
       "covers": ["game.idGameTimeManagerLocal.GetTickRate"],
       "probe": { "fixture": "arena_player", "lua": "v=game.tick_rate()", "expect": "v>0 and game.tick_rate()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
-      "doc": "Returns the frame clock frequency in ticks per second."
+      "doc": "Returns the simulation frequency of the game time group in ticks per second."
     },
     {
       "name": "game.real_time", "form": "field", "c": "l_real_time",

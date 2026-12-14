@@ -80,7 +80,7 @@
       "compose": "notify", "realm": "server", "teardown": "hooks",
       "covers": ["game.idGameChallenge.OnChallengeStateChanged"],
       "probe": { "fixture": "arena_player", "lua": "seen=false; old=game.state(); on.game_state('g_state',function(s) if s~=old then seen=s==game.state() end end); assert(game.set_state(old=='CHALLENGE_STATE_IN_PROGRESS_OVERTIME' and 3 or 4))", "expect": "(function() on.game_state('g_state',nil); return seen and game.set_state(old) end)()", "frames": 12, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
-      "doc": "Reports the match state just handled by the challenge."
+      "doc": "Reports changes to the authoritative match state on the host."
     },
     {
       "name": "game.end_game", "form": "field", "c": "l_end_game",
@@ -95,7 +95,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["game.idGameChallenge_Coop.GameOver"],
-      "probe": { "fixture": "arena_player", "lua": "blocked=not pcall(game.end_game,{failed=1})", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "lua": "local ok,e=pcall(game.end_game,{failed=1}); if not ok and tostring(e):find('this peer is a client',1,true) then error(e,0) end; blocked=not ok", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Ends this challenge with the selected result."
     },
     {
@@ -107,7 +107,7 @@
       "realm": "server", "teardown": "entity",
       "needs": ["BufferCommandText"],
       "covers": ["game.Snapmap+.RestartMap"],
-      "probe": { "fixture": "arena_player", "lua": "blocked=not pcall(game.restart_map,'other')", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "lua": "local ok,e=pcall(game.restart_map,'other'); if not ok and tostring(e):find('this peer is a client',1,true) then error(e,0) end; blocked=not ok", "expect": "blocked and game.challenge()~=nil", "frames": 4, "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Queues a restart of this map while its challenge is active."
     },
     {

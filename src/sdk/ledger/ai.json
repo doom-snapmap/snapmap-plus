@@ -8,7 +8,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "PointAreaNum",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_area",
@@ -77,7 +77,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "RouteToGoalArea",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_route",
@@ -170,7 +170,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "NavTraceFraction",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_trace_fraction",
@@ -248,7 +248,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "NumAreas",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_areas",
@@ -321,7 +321,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "TraceFloor",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_trace_to_area",
@@ -420,7 +420,7 @@
    "kind": "method",
    "owner": "idAAS2Local",
    "name": "TraceFloorToPoint",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "nav_trace",
@@ -1078,7 +1078,7 @@
    "kind": "method",
    "owner": "idAI2",
    "name": "IsHostileTo",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "disposition",
@@ -1151,7 +1151,7 @@
    "kind": "method",
    "owner": "idAI2",
    "name": "IsEnemyInTeamMode",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "disposition",
@@ -1246,7 +1246,7 @@
    "kind": "method",
    "owner": "idAI2",
    "name": "ReceiveAIEvent",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "send_stimulus",
@@ -1608,7 +1608,7 @@
    "kind": "method",
    "owner": "idAI2",
    "name": "GetEyePosition",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "eye_position",
@@ -5498,7 +5498,7 @@
    "kind": "event",
    "owner": "idAI2",
    "name": "SetEnemyInternal",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "ai_enemy_changed",
@@ -5610,7 +5610,7 @@
    "kind": "event",
    "owner": "idAI2",
    "name": "ReceiveAIEvent",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "ai_stimulus",
@@ -5719,7 +5719,7 @@
    "kind": "event",
    "owner": "idAIFSM",
    "name": "AiFsmMove",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "ai_state",
@@ -11569,7 +11569,7 @@
    "kind": "field",
    "owner": "idAI2",
    "name": "aiVolatile.fsms.fsmManager",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "state",
@@ -17415,7 +17415,7 @@
    "kind": "system",
    "owner": "idGameLocal",
    "name": "bot_add",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "bot.add",
@@ -17481,7 +17481,7 @@
    "kind": "system",
    "owner": "idGameLocal",
    "name": "bot_remove",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "ai",
     "name": "bot.remove",

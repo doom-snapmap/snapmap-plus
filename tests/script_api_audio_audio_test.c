@@ -15,12 +15,12 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "audio line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define AT(t, a, n) (*(t *)((unsigned char *)(a) + (n)))
 typedef unsigned char byte_t;
-static byte_t spk[3300], ai[3300], shader[256], alternate[256], sys[0x400], w[0xa100], info[72];
+static byte_t spk[3300], ai[3300], sound_door[3300], shader[256], alternate[256], sys[0x400], w[0xa100], info[2][72];
 static void *sv[22], *wv[53];
 static int alive = 1, played, sent, cancelled, delivered, released, ready, stops, now, next_sound;
 static uint32_t mix_state = 13, pid = 100;
 static int state_reads, rtpc_reads, state_writes, rtpc_writes, registered, dsp;
-static float mix_value = 2.5f, door = 0.75f;
+static float mix_value = 2.5f, doors[] = { 0.75f, 1.0f };
 static volatile long *end_token;
 static struct {
     const char *bus, *gun;
@@ -30,11 +30,12 @@ static struct {
 static byte_t sounds[16], emitter[0x2110];
 static byte_t *emitters[1] = { emitter };
 
-static void *resolve(uint32_t id) { return id == 41 && alive ? spk : id == 42 ? ai : NULL; }
-static uint32_t spawn(void *e) { return e == spk ? 41u : 42u; }
-static const char *cls(void *e) { return e == spk ? "idSpeaker" : "idAI2"; }
+static void *resolve(uint32_t id) { return id == 41 && alive ? spk : id == 42 ? ai : id == 43 ? sound_door : NULL; }
+static uint32_t spawn(void *e) { return e == spk ? 41u : e == sound_door ? 43u : 42u; }
+static const char *cls(void *e) { return e == spk ? "idSpeaker" : e == sound_door ? "idSoundDoor" : "idAI2"; }
 static int isa(void *e, const char *name) { return !strcmp(cls(e), name) || !strcmp(name, "idEntity"); }
 static int entity(lua_State *L) { sh_script_api_push_engine_entity(L, lua_toboolean(L, 1) ? ai : spk); return 1; }
+static int gate(lua_State *L) { sh_script_api_push_engine_entity(L, sound_door); return 1; }
 static int mark(lua_State *L) { (void)L; delivered++; return 0; }
 static int retire(lua_State *L)
 {
@@ -119,7 +120,6 @@ static int action(uint32_t ev, int a, uint64_t o, int ms, int curve, uint32_t id
 
 static void *system_ptr(void) { return sys; }
 static byte_t *sound_world(void *s) { CHECK(s == sys); return w; }
-static void *find_event(void *s, const char *name) { CHECK(s == sys && *name == 'b'); return info; }
 static uint64_t *start(byte_t *world, uint64_t *out, const char *salt, const void *d, const float *p,
                        const float *axis, int listener, const int *emitter_number, const void *parms)
 {
@@ -157,7 +157,7 @@ static byte_t set_env(byte_t *world, int id, const char **b, const char *g, floa
     env.bus = *b; env.gun = !strcmp(g, "small") ? "small" : "large";
     env.transition = *t; env.aux = *a; env.dry = *d; env.override_listener = over; return 1;
 }
-static void portal(byte_t *world, int id, float v) { CHECK(world == w && !id); door = v; }
+static void portal(byte_t *world, int id, float v) { CHECK(world == w && (id == 0 || id == 1)); doors[id] = v; }
 static uint64_t *query(byte_t *world, uint64_t *out, int l, const float *p)
 {
     CHECK(world == w && l == 9 && p[1] == 2 && !AT(uint64_t,w,0x9ff0));
@@ -197,6 +197,7 @@ static const char first[] =
     "  assert(audio.play_ai_sound('local', source(true), 'bell', 7))\n"
     "  assert(not audio.play_ai_sound('local',e,'bell'))\n"
     "  assert(audio.id('bell') == 98 and audio.event_info('bell').name == 'bell')\n"
+    "  assert(audio.event_info(98).id==98 and audio.event_info('missing')==nil and audio.event_info(99)==nil)\n"
     "  assert(audio.state('group') == 13 and audio.rtpc('level') == 2.5)\n"
     "  assert(not audio.set_state('missing', 7) and not audio.set_rtpc('missing', 2))\n"
     "  assert(audio.set_state('group', 81) and audio.set_rtpc('level', 30))\n"
@@ -217,7 +218,10 @@ static const char first[] =
     "  assert(audio.area_environment(p).bus=='cave' and audio.portal_openness(0)==.75)\n"
     "  assert(audio.set_area_environment(p,'room',{gun_environment='large',aux=1,transition=4,override_listener=false}))\n"
     "  assert(audio.area_environment(p).aux==1 and audio.set_portal_openness(0,.5))\n"
-    "  assert(not audio.set_portal_openness(1,.5) and not audio.set_area_environment({0,0,0},'room'))\n"
+    "  assert(audio.portal_openness(0)==.5 and audio.portal_openness(2)==nil)\n"
+    "  assert(audio.portal_openness(gate())==1 and audio.set_portal_openness(gate(),.25))\n"
+    "  assert(audio.portal_openness(1)==.25 and audio.portal_openness(e)==nil and not audio.set_portal_openness(e,.5))\n"
+    "  assert(not audio.set_portal_openness(2,.5) and not audio.set_area_environment({0,0,0},'room'))\n"
     "  assert(audio.occluded_distance(p,function(d)\n"
     "    assert(d==321) mark()\n"
     "    assert(audio.occluded_distance(p,function() error('late query') end))\n"
@@ -285,19 +289,22 @@ int main(void)
     sh_script_api_register();
     sh_script_handles_set_resolver(resolve);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "source", entity);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "gate", gate);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "mark", mark);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "retire", retire);
     AT(void **,sys,0) = sv; AT(void **,w,0) = wv;
     AT(uint32_t,shader,32) = 12345;
-    AT(uint32_t,info,0) = 'b'; AT(const char *,info,8) = "bell";
+    AT(void *,sys,0x388) = info; AT(int,sys,0x390) = 2;
+    AT(uint32_t,info[1],0) = 'b'; AT(const char *,info[1],8) = "bell";
     AT(void *,w,0x110) = &env; AT(int,w,0x118) = 1;
-    AT(float *,w,0x128) = &door; AT(int,w,0x130) = 1;
+    AT(float *,w,0x128) = doors; AT(int,w,0x130) = 2;
+    AT(int,sound_door,3224) = 1;
     AT(byte_t **,w,0x1f70) = emitters; AT(int,w,0x1f78) = 1;
     w[0x140] = 1; AT(int,w,0x180) = 9; AT(int,w,0x1f60) = 1;
-    sv[7] = sound_world; sv[21] = find_event;
+    sv[7] = sound_world;   /* No slot 21. */
     wv[7] = start; wv[11] = move; wv[12] = wv[13] = fade;
     wv[14] = wv[15] = valid; wv[19] = stop_sound; wv[22] = level;
-    wv[36] = set_env; wv[37] = bus; wv[39] = audible; wv[41] = area; wv[42] = portal;
+    wv[36] = set_env; wv[37] = bus; wv[39] = audible; wv[35] = area; wv[42] = portal;
     wv[43] = query; wv[44] = distance; wv[45] = complete; wv[46] = release; wv[52] = sound_time;
     a.id_from_string = hash; a.post_event = post; a.post_end = post_end; a.cancel_end = cancel;
     a.stop_playing = stop; a.action = action; a.pcm_available = pcm;
@@ -315,7 +322,7 @@ int main(void)
     running("audio1"); running("audio2");
     CHECK(played == 2 && sent == 1 && dsp == 4 && stops == 1 && !delivered);
     CHECK(state_reads == 2 && rtpc_reads == 2 && mix_state == 82 && mix_value == 31);
-    CHECK(door == .125f && env.dry == 1 && sh_audio_mixer_active_count() == 1);
+    CHECK(doors[0] == .125f && doors[1] == .25f && env.dry == 1 && sh_audio_mixer_active_count() == 1);
     f.p0 = spk; f.p1 = &out; f.p3 = shader;
     sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_ENTITY_SOUND, sh_audio_push_sound, sh_audio_filter_sound, &f);
     CHECK(!f.skip && f.p3 == alternate && out == 71);
@@ -335,9 +342,17 @@ int main(void)
     CHECK(released == 2 && cancelled == 2 && delivered == 2 && stops == 3 && !registered);
     CHECK(!AT(uint64_t,w,0x9ff0) && sh_audio_mixer_active_count() == 0);
     CHECK(state_writes == 3 && rtpc_writes == 3 && mix_state == 13 && mix_value == 2.5f);
-    CHECK(door == .75f && !strcmp(env.bus,"cave") && !strcmp(env.gun,"small"));
+    CHECK(doors[0] == .75f && doors[1] == 1 && !strcmp(env.bus,"cave") && !strcmp(env.gun,"small"));
     CHECK(env.override_listener && env.aux == .5f && env.dry == .25f && env.transition == 2);
     alive = 1;
+    /* Stock SnapMap modules have reverb areas but no sound doors. */
+    AT(float *,w,0x128) = NULL; AT(int,w,0x130) = 0;
+    program = RUN("assert(audio.area_environment({1,2,3}) and audio.portal_openness(0)==nil)\n"
+                  "assert(audio.set_portal_openness(0,.5)==false and audio.portal_openness(gate())==nil)");
+    (void)sh_script_map_start(mods, 1, &src, 42, 0);
+    running("audio1");
+    sh_script_map_end();
+    CHECK(doors[0] == .75f && doors[1] == 1);
     refused(RUN("audio.set_aux_sends(source(),{})"), "entity emitters");
     refused(RUN("audio.set_dry_level(source(),1)"), "entity emitters");
     refused(RUN("audio.set_occlusion(source(),0,0)"), "entity emitters");

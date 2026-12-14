@@ -37,7 +37,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "SetMass",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_mass",
@@ -80,7 +80,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetMass",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "mass",
@@ -162,7 +162,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "SetAxis",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_angles",
@@ -207,7 +207,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "Rotate",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_angles",
@@ -351,7 +351,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetImpactInfo",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "impact_info",
@@ -394,7 +394,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "ApplyImpulse",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "apply_impulse",
@@ -442,7 +442,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "AddForce",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "add_force",
@@ -489,7 +489,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "Activate",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "wake",
@@ -521,7 +521,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "PutToRest",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "sleep",
@@ -560,7 +560,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "IsPushable",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "is_pushable",
@@ -624,7 +624,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "ClipTranslation",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "sweep",
@@ -669,7 +669,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "ClipRotation",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "sweep_rotation",
@@ -714,7 +714,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "ClipContents",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "touching_contents",
@@ -752,7 +752,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "DisableClip",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_solid",
@@ -790,7 +790,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "EnableClip",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_solid",
@@ -866,7 +866,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetNumContacts",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "contacts",
@@ -901,7 +901,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetContact",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "contacts",
@@ -960,7 +960,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetNumContactEntities",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "resting_on_me",
@@ -993,7 +993,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetContactEntity",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "resting_on_me",
@@ -1026,7 +1026,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "ActivateContactEntities",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "wake_resting",
@@ -1057,7 +1057,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "HasGroundContacts",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "is_on_ground",
@@ -1098,7 +1098,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "IsGroundEntity",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "is_on_ground",
@@ -1139,7 +1139,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "IsGroundClipModel",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "is_on_ground",
@@ -1231,7 +1231,7 @@
    "kind": "method",
    "owner": "idPhysics",
    "name": "GetBlockingEntity",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "blocked_by",
@@ -1314,7 +1314,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "SetFriction",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_friction",
@@ -1359,7 +1359,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "SetBouncyness",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_bounce",
@@ -1396,7 +1396,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "SetInertiaScale",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_inertia_scale",
@@ -1440,7 +1440,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "SetNoImpact",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_no_impact",
@@ -1477,7 +1477,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "DropToFloor",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "drop_to_floor",
@@ -1508,7 +1508,7 @@
    "kind": "method",
    "owner": "idPhysics_DynamicBase",
    "name": "IsOutsideWorld",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "is_outside_world",
@@ -1682,7 +1682,7 @@
    "kind": "method",
    "owner": "idPhysicsCallbacks",
    "name": "Collide",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "collide",
@@ -1773,7 +1773,7 @@
    "kind": "method",
    "owner": "idPhysicsCallbacks",
    "name": "ApplyImpulse",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "apply_impulse",
@@ -1820,7 +1820,7 @@
    "kind": "method",
    "owner": "idPhysicsCallbacks",
    "name": "AddForce",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "add_force",
@@ -1882,7 +1882,7 @@
    "kind": "method",
    "owner": "idPhysicsCallbacks",
    "name": "ActivatePhysics",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "wake",
@@ -1914,7 +1914,7 @@
    "kind": "method",
    "owner": "idPhysicsCallbacks",
    "name": "PutPhysicsToRest",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "sleep",
@@ -1977,7 +1977,7 @@
    "kind": "event",
    "owner": "idPhysics",
    "name": "Evaluate",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "physics_update",
@@ -2055,7 +2055,7 @@
    "kind": "method",
    "owner": "idClip",
    "name": "Translation",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "trace",
@@ -2106,7 +2106,7 @@
    "kind": "method",
    "owner": "idClip",
    "name": "TranslationModel",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "trace_box",
@@ -2164,7 +2164,7 @@
    "kind": "method",
    "owner": "idClip",
    "name": "Rotation",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "sweep_rotation",
@@ -2209,7 +2209,7 @@
    "kind": "method",
    "owner": "idClip",
    "name": "Contents",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "point_contents",
@@ -2253,7 +2253,7 @@
    "kind": "method",
    "owner": "idClip",
    "name": "ContentsModel",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "box_contents",
@@ -2338,7 +2338,7 @@
    "kind": "method",
    "owner": "idGameLocal",
    "name": "InPlayerPVS",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "in_pvs",
@@ -2384,7 +2384,7 @@
    "kind": "method",
    "owner": "idPVS",
    "name": "InCurrentPVS",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "in_pvs",
@@ -2429,7 +2429,7 @@
    "id": "physics.idCollisionModel.info",
    "kind": "method",
    "owner": "idCollisionModelLocal",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "collision_model",
@@ -2475,7 +2475,7 @@
    "id": "physics.idCollisionModel.feature_queries",
    "kind": "method",
    "owner": "idCollisionModelLocal",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "trace",
@@ -2595,7 +2595,7 @@
    "kind": "method",
    "owner": "idAFConstraint",
    "name": "SetBody1",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_joint_bodies",
@@ -2643,7 +2643,7 @@
    "kind": "method",
    "owner": "idAFConstraint",
    "name": "SetBody2",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "set_joint_bodies",
@@ -2691,7 +2691,7 @@
    "kind": "method",
    "owner": "idAFConstraint",
    "name": "GetCenter",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "joints",
@@ -3636,7 +3636,7 @@
    "id": "physics.idlib.collision_constants",
    "kind": "system",
    "owner": "idlib",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "MASK_SOLID",
@@ -3903,7 +3903,7 @@
    "kind": "system",
    "owner": "idVec3",
    "name": "Cross",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "vec3",
@@ -3946,7 +3946,7 @@
    "kind": "system",
    "owner": "idAngles",
    "name": "ToVectors",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "angle_vectors",
@@ -3990,7 +3990,7 @@
    "kind": "system",
    "owner": "idVec3",
    "name": "ToAngles",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "to_angles",
@@ -4025,7 +4025,7 @@
    "kind": "system",
    "owner": "idMat3",
    "name": "operator*",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "to_world",
@@ -4068,7 +4068,7 @@
    "kind": "system",
    "owner": "idQuat",
    "name": "Slerp",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "slerp",
@@ -4111,7 +4111,7 @@
    "kind": "system",
    "owner": "idBounds",
    "name": "ContainsPoint",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "box_contains",
@@ -4577,7 +4577,7 @@
    "kind": "decl_field",
    "owner": "material",
    "name": "contentflags",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "material_surface",
@@ -4617,7 +4617,7 @@
    "kind": "decl_field",
    "owner": "material",
    "name": "surfaceflags",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "material_surface",
@@ -4657,7 +4657,7 @@
    "kind": "decl_field",
    "owner": "material",
    "name": "surfacetype",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "physics",
     "name": "material_surface",

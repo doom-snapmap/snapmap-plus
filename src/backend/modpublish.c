@@ -635,7 +635,9 @@ static int mp_prepare(mp_job *job, const modnet_io *io)
         sh_modmanifest_row *row = &job->rows.rows[i];
         sh_modpin_row_result r;
         memset(&r, 0, sizeof r);
-        if (!row->pinned && _stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) {
+        /* Feature words travel with the map and have no unit to pin. */
+        if (!_stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) continue;
+        if (!row->pinned) {
             int state = sh_modpin_publish_row(row, &r);
             free(r.why);
             if (state < 0) { free(units); return MODNET_E_NOMEM; }

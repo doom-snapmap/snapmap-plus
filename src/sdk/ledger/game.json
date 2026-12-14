@@ -8,7 +8,7 @@
    "kind": "event",
    "owner": "idGameLocal",
    "name": "RunFrame",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "runtime",
     "name": "tick",
@@ -96,7 +96,7 @@
    "kind": "method",
    "owner": "idGameLocal",
    "name": "ChallengeEntity",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "challenge",
@@ -118,7 +118,7 @@
    "kind": "event",
    "owner": "idGameChallenge",
    "name": "OnChallengeStateChanged",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "game_state",
@@ -184,7 +184,7 @@
    "kind": "method",
    "owner": "idTarget_GameChallengeSetState",
    "name": "Activate",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_state",
@@ -216,7 +216,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "GameOver",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "end_game",
@@ -250,7 +250,7 @@
    "kind": "event",
    "owner": "idGameChallenge",
    "name": "SetPlayerState",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "player_state",
@@ -336,7 +336,7 @@
    "kind": "method",
    "owner": "idGameChallenge",
    "name": "SetPlayerState",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_play_state",
@@ -372,7 +372,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "RespawnPlayer",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "respawn",
@@ -395,7 +395,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "SetPlayerTeam",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_team",
@@ -424,7 +424,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "GivePlayerSnapScore",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "add_score",
@@ -454,7 +454,7 @@
    "kind": "event",
    "owner": "idGameChallenge_Coop",
    "name": "GivePlayerSnapScore",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "score",
@@ -530,7 +530,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "SetPlayerSnapScore",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_score",
@@ -559,7 +559,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "AddTeamScore",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "add_team_score",
@@ -592,7 +592,7 @@
    "kind": "method",
    "owner": "idGameChallenge_Coop",
    "name": "SetTeamScore",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_team_score",
@@ -625,7 +625,7 @@
    "kind": "method",
    "owner": "idGameChallenge",
    "name": "SetPlayerLoadout",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "set_loadout",
@@ -654,7 +654,7 @@
    "kind": "system",
    "owner": "idEventReceiver",
    "name": "PostNotice",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "event_bus",
     "name": "event",
@@ -758,7 +758,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "SetPaused",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "set_paused",
@@ -786,7 +786,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "Unpause",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "set_paused",
@@ -814,7 +814,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "IsPaused",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "paused",
@@ -863,7 +863,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "GetGameFrame",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "frame",
@@ -892,7 +892,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "GetFrameTimeSeconds",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "frame_time",
@@ -914,7 +914,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "GetRealTimeSeconds",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "clock",
@@ -944,7 +944,7 @@
    "kind": "method",
    "owner": "idGameTimeManagerLocal",
    "name": "GetTickRate",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "tick_rate",
@@ -1006,7 +1006,7 @@
    "kind": "system",
    "owner": "Snapmap+ runtime",
    "name": "RestartMap",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "restart_map",
@@ -1044,7 +1044,7 @@
    "kind": "system",
    "owner": "Snapmap+ runtime",
    "name": "Store",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "store",
     "name": "store",
@@ -1078,7 +1078,7 @@
    "kind": "system",
    "owner": "Snapmap+ runtime",
    "name": "ModSettings",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "map_setting",
@@ -1137,7 +1137,7 @@
    "kind": "system",
    "owner": "idGameLocal",
    "name": "game_manager_slot",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "get",

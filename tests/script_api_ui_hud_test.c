@@ -43,7 +43,8 @@ static const sh_script_source g_src = { NULL, src_list, src_read, src_release };
 static unsigned char g_own[0x48000], g_other[0x48000];
 static char g_events[8192];
 static sh_script_engine g_engine_fake;
-static void *f_player(void) { return g_own; }
+static void *local = g_own;
+static void *f_player(void) { return local; }
 static void *f_resolve(uint32_t id) { return id == ID_OWN ? (void *)&g_own : id == ID_OTHER ? (void *)&g_other : NULL; }
 static uint32_t f_spawn_id(void *ent) { return ent == &g_own ? ID_OWN : ent == &g_other ? ID_OTHER : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_slots(void) { return 2; }
@@ -187,10 +188,69 @@ static void test_hud_text(void)
 }
 
 
+static int loads, restores;
+
+static void *load_font(void *list, const char *family, int make_default, int quiet)
+{
+    CHECK(list == &loads && !strcmp(family, "korataki_rg") && make_default == 1 && quiet == 0);
+    ++loads;
+    return (void *)family;
+}
+
+static void restore(void *hud)
+{
+    CHECK(hud == g_own + SH_HUD_PLAYER_HUD_OFF);
+    ++restores;
+}
+
+static void test_stock_restore(void)
+{
+    unsigned char *hud = g_own + SH_HUD_PLAYER_HUD_OFF;
+    uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
+    uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+    const char *body = "api=1\nassert(ui.set_stock_mask({hide_mask=9,show_mask=2,special_hide=4,special_show=8}))";
+    run(body);
+    *el = 1; *sp = 4;
+    sh_script_hud_test_update(hud, restore, 0);
+    sh_script_hud_test_update(hud, restore, 0);
+    CHECK(*el == 2 && *sp == 8);
+    *el |= 16;
+    sh_script_hud_clear_owner(SALT);
+    CHECK(restores == 1 && *el == 17 && *sp == 4);
+    sh_script_hud_reset();
+    CHECK(restores == 1);
+    run(body);
+    *el = 9; *sp = 4;
+    sh_script_hud_test_update(hud, restore, 0);
+    sh_script_hud_test_update(hud, restore, 1);
+    CHECK(restores == 2 && *el == 9 && *sp == 4);
+    sh_script_hud_test_update(hud, restore, 0);
+    sh_script_hud_reset();
+    CHECK(restores == 3 && *el == 9 && *sp == 4);
+    run(body);
+    *el = 9;
+    sh_script_hud_test_update(hud, restore, 0);
+    local = NULL;
+    sh_script_hud_clear_owner(SALT);
+    CHECK(*el == 2 && restores == 3);
+    local = g_own;
+    sh_script_hud_test_update(hud, restore, 0);
+    CHECK(*el == 9 && restores == 4);
+    run(body);
+    sh_script_hud_test_update(hud, restore, 0);
+    local = g_other;
+    sh_script_hud_reset();
+    CHECK(!UI_FIELD(g_other + SH_HUD_PLAYER_HUD_OFF, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t));
+    CHECK(restores == 4);
+    local = g_own;
+}
+
 int main(void)
 {
     setup_ui();
     test_hud_text();
+    test_stock_restore();
+    sh_script_hud_test_font(&loads, load_font);
     refused("api=1\nui.measure_text('x',{font='unknown'})", "Unknown font");
     refused("api=1\nui.measure_text('x',2,true)", "options");
     run("api=1\n"
@@ -209,7 +269,7 @@ int main(void)
         " saved=hud; print('paint ok') end)\n"
         "after(0.05,function() if saved then assert(not saved.rect(1,1,1,1)) end end)");
     sh_script_tick(5.1, 0.1);
-    CHECK(has(log_now(), "paint ok"));
+    CHECK(has(log_now(), "paint ok") && loads >= 2);
     sh_hud_op ops[64];
     int count = sh_script_hud_copy_ops(ops, 64);
     CHECK(count >= 9);

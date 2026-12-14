@@ -4973,7 +4973,7 @@
    "kind": "method",
    "owner": "idRenderDebugLocal",
    "name": "DebugBoxList",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "hud",
     "name": "draw3d.box",
@@ -5016,7 +5016,7 @@
    "kind": "method",
    "owner": "idRenderDebugLocal",
    "name": "DebugPolygon",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "hud",
     "name": "draw3d.polygon",
@@ -5055,7 +5055,7 @@
    "kind": "method",
    "owner": "idRenderDebugLocal",
    "name": "DebugText",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "hud",
     "name": "draw3d.text",
@@ -5091,7 +5091,7 @@
    "kind": "method",
    "owner": "idRenderDebugLocal",
    "name": "DebugTextOverload",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "hud",
     "name": "draw3d.text",
@@ -5127,7 +5127,7 @@
    "kind": "method",
    "owner": "idRenderDebugLocal",
    "name": "DebugTextVariant",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "hud",
     "name": "draw3d.text",
@@ -5559,7 +5559,7 @@
    "kind": "method",
    "owner": "idRenderWorldLocal",
    "name": "FindPortal",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "find_portal",
@@ -5604,7 +5604,7 @@
    "kind": "method",
    "owner": "idRenderWorldLocal",
    "name": "PointInArea",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "area_at",
@@ -5631,7 +5631,7 @@
    "kind": "method",
    "owner": "idRenderWorldLocal",
    "name": "SetPortalState",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "portal_state",
@@ -5664,7 +5664,7 @@
    "kind": "method",
    "owner": "idRenderWorldLocal",
    "name": "Trace",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "world",
     "name": "trace_visible",
@@ -5854,7 +5854,7 @@
    "kind": "message",
    "owner": "idClientGameMsg_Poi",
    "name": "RELIABLE_CLIENTGAMEMSG_POI",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "entity",
     "name": "set_poi",
@@ -6154,107 +6154,230 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_ActivateCamera",
    "name": "snapmaps/action/camera/activate",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/activate",
+    "example": "ent:input('action/camera/activate')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Camera_DeactivateCamera",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_DeactivateCamera",
    "name": "snapmaps/action/camera/deactivate",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/deactivate",
+    "example": "ent:input('action/camera/deactivate')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Camera_FadeCamera",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_FadeCamera",
    "name": "snapmaps/action/camera/fade",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/fade",
+    "example": "ent:input('action/camera/fade')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Camera_FadeFromToCamera",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_FadeFromToCamera",
    "name": "snapmaps/action/camera/fade_from_to",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/fade_from_to",
+    "example": "ent:input('action/camera/fade_from_to')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Camera_SetEnvironment",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_SetEnvironment",
    "name": "snapmaps/action/camera/set_environment",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/set_environment",
+    "example": "ent:input('action/camera/set_environment')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Camera_Shake",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Camera_Shake",
    "name": "snapmaps/action/camera/shake",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/shake",
+    "example": "ent:input('action/camera/shake')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_ColorVar_Channel_Operation",
    "name": "snapmaps/action/variable/color/set_b",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/variable/color/set_b",
+    "example": "ent:input('action/variable/color/set_b')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_ColorVar_Channel_Operation",
    "name": "snapmaps/action/variable/color/set_g",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/variable/color/set_g",
+    "example": "ent:input('action/variable/color/set_g')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_ColorVar_Channel_Operation",
    "name": "snapmaps/action/variable/color/set_r",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/variable/color/set_r",
+    "example": "ent:input('action/variable/color/set_r')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_ColorVar_Operation",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_ColorVar_Operation",
    "name": "snapmaps/action/variable/color/set",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/variable/color/set",
+    "example": "ent:input('action/variable/color/set')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Light_SetIntensity",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Light_SetIntensity",
    "name": "snapmaps/action/light/set_intensity",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "entity",
-    "name": "light_state",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "on",
-      "type": "boolean|nil",
-      "doc": "true turns the light on, false off, nil leaves it"
-     },
-     {
-      "name": "intensity",
-      "type": "number|nil",
-      "doc": "the new intensity, nil leaves it"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "false when the entity is not a SnapMap light"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
-    "needs": [
-     "snapmap_light_set_on",
-     "snapmap_light_set_intensity"
-    ]
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/light/set_intensity",
+    "example": "ent:input('action/light/set_intensity')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    }
   },
   {
@@ -6262,37 +6385,20 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Light_SetOn",
    "name": "snapmaps/action/light/turn_off",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "entity",
-    "name": "light_state",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "on",
-      "type": "boolean|nil",
-      "doc": "true turns the light on, false off, nil leaves it"
-     },
-     {
-      "name": "intensity",
-      "type": "number|nil",
-      "doc": "the new intensity, nil leaves it"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "false when the entity is not a SnapMap light"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
-    "needs": [
-     "snapmap_light_set_on",
-     "snapmap_light_set_intensity"
-    ]
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/light/turn_off",
+    "example": "ent:input('action/light/turn_off')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    }
   },
   {
@@ -6300,37 +6406,20 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Light_SetOn",
    "name": "snapmaps/action/light/turn_on",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "entity",
-    "name": "light_state",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "on",
-      "type": "boolean|nil",
-      "doc": "true turns the light on, false off, nil leaves it"
-     },
-     {
-      "name": "intensity",
-      "type": "number|nil",
-      "doc": "the new intensity, nil leaves it"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean",
-      "doc": "false when the entity is not a SnapMap light"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Sets a SnapMap light's on state and intensity through the light's own setters, which the light's network state carries to every peer.",
-    "needs": [
-     "snapmap_light_set_on",
-     "snapmap_light_set_intensity"
-    ]
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/light/turn_on",
+    "example": "ent:input('action/light/turn_on')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    }
   },
   {
@@ -6338,86 +6427,188 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Module_SetEnvironment",
    "name": "snapmaps/action/module/set_environment",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/module/set_environment",
+    "example": "ent:input('action/module/set_environment')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_PlayerCamera_FadeCamera",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayerCamera_FadeCamera",
    "name": "snapmaps/action/camera/player_fade",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/player_fade",
+    "example": "ent:input('action/camera/player_fade')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_PlayerCamera_FadeFromToCamera",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayerCamera_FadeFromToCamera",
    "name": "snapmaps/action/camera/player_fade_from_to",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/player_fade_from_to",
+    "example": "ent:input('action/camera/player_fade_from_to')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_PlayerCamera_SetEnvironment",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayerCamera_SetEnvironment",
    "name": "snapmaps/action/camera/player_set_environment",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/player_set_environment",
+    "example": "ent:input('action/camera/player_set_environment')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_PlayerCamera_Shake",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayerCamera_Shake",
    "name": "snapmaps/action/camera/player_shake",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/camera/player_shake",
+    "example": "ent:input('action/camera/player_shake')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_PowerCoreReceptacle_SetCoreColor",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PowerCoreReceptacle_SetCoreColor",
    "name": "snapmaps/action/power_core_receptacle/set_core_color",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/power_core_receptacle/set_core_color",
+    "example": "ent:input('action/power_core_receptacle/set_core_color')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Prop_EnableFX.hide_fx",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Prop_EnableFX",
    "name": "snapmaps/action/prop/hide_fx",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/prop/hide_fx",
+    "example": "ent:input('action/prop/hide_fx')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_Prop_EnableFX.show_fx",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_Prop_EnableFX",
    "name": "snapmaps/action/prop/show_fx",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/prop/show_fx",
+    "example": "ent:input('action/prop/show_fx')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_RemovePOI",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_RemovePOI",
    "name": "snapmaps/action/utils/remove_poi",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "entity",
-    "name": "set_poi",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "element",
-      "type": "integer",
-      "doc": "1 to 5: which of the map's POI looks (snapPoiElement_t SNAP_POI_1..5) to use; nil removes it"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
-    "needs": [
-     "poi_manager_set"
-    ]
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/utils/remove_poi",
+    "example": "ent:input('action/utils/remove_poi')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    }
   },
   {
@@ -6425,37 +6616,41 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_SetColor",
    "name": "snapmaps/action/light/set_color",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/light/set_color",
+    "example": "ent:input('action/light/set_color')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_SetPOI",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_SetPOI",
    "name": "snapmaps/action/utils/set_poi",
-   "disposition": "wrap",
+   "disposition": "generic",
    "route": {
-    "module": "entity",
-    "name": "set_poi",
-    "form": "method",
-    "on": "entity",
-    "args": [
-     {
-      "name": "element",
-      "type": "integer",
-      "doc": "1 to 5: which of the map's POI looks (snapPoiElement_t SNAP_POI_1..5) to use; nil removes it"
-     }
-    ],
-    "returns": [
-     {
-      "type": "boolean"
-     }
-    ],
-    "realm": "server",
-    "teardown": "entity",
-    "doc": "Marks the entity with one of the map's five POI looks, or removes the mark. Each look marks one entity at a time: giving a look to a second entity takes it off the first.",
-    "needs": [
-     "poi_manager_set"
-    ]
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/utils/set_poi",
+    "example": "ent:input('action/utils/set_poi')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
    }
   },
   {
@@ -6463,14 +6658,42 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_SetTriggerVisible",
    "name": "snapmaps/action/trigger/make_invisible",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/trigger/make_invisible",
+    "example": "ent:input('action/trigger/make_invisible')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapAction_SetTriggerVisible.make_visible",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_SetTriggerVisible",
    "name": "snapmaps/action/trigger/make_visible",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/trigger/make_visible",
+    "example": "ent:input('action/trigger/make_visible')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "render.snapmap.idSnapMapGameEntity_Camera",
@@ -6547,7 +6770,7 @@
    "kind": "system",
    "owner": "idCVarSystem",
    "name": "render cvars on co-op clients",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "game",
     "name": "console_variable",
@@ -6592,7 +6815,7 @@
    "kind": "system",
    "owner": "idEntity::BecomeActive (think flag 8)",
    "name": "refresh the render entity after a field write",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "reflect",
     "name": "set",
@@ -6626,7 +6849,7 @@
    "kind": "system",
    "owner": "global render parm store",
    "name": "global render parms",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "camera",
     "name": "render_parm",
@@ -6675,7 +6898,7 @@
    "kind": "system",
    "owner": "POI manager (game_manager +0x298128 -> +0x48)",
    "name": "points of interest",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "entity",
     "name": "set_poi",
@@ -6727,7 +6950,7 @@
    "kind": "system",
    "owner": "idSnapMapGameEntity_Light SetOn / SetIntensity",
    "name": "SnapMap light on, off and intensity",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "entity",
     "name": "light_state",

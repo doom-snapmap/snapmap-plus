@@ -50,7 +50,7 @@ Controls sound events, spatial playback and the software mixer for the current m
 | `snd:amplitude()` | `number\|nil` | client | none | Returns amplitude feedback for a sound that requested it. |
 | `snd:is_audible()` | `boolean` | client | none | True when the sound's area is audible from the listener's area. |
 | `audio.set_area_environment(position, environment [, opts])` | `boolean` | client | audio | Sets the reverb environment of the sound area that contains a point. Options: `dry` (number) Direct gain from 0 to 1, default unchanged; `aux` (number) Auxiliary gain from 0 to 1, default unchanged; `transition` (number) Transition in seconds, default unchanged; `override_listener` (boolean) Override the listener environment, default unchanged; `gun_environment` (string) Environment switch, default unchanged. |
-| `audio.set_portal_openness(door, openness)` | `boolean` | client | audio | Sets how far a sound portal is open. |
+| `audio.set_portal_openness(door, openness)` | `boolean` | client | audio | Sets how far a sound portal is open, returning false if no such portal exists. |
 | `audio.occluded_distance(position, callback [, listener])` | `boolean` | client | audio | Asks for the sound-path distance from a point to the listener; the answer arrives in a later frame. |
 | `audio.event_info(event)` | `table\|nil` | client | none | Describes a Wwise event from the game's event table. |
 | `audio.play_ai_sound(target, ai, shader [, channel])` | `boolean` | server | net | Sends the selected clients a stock AI sound message for a networked AI and sound declaration. |
@@ -61,7 +61,7 @@ Controls sound events, spatial playback and the software mixer for the current m
 | `spk:sound()` | `string\|nil` | server | none | Returns the current sound shader name of this speaker. |
 | `spk:is_playing()` | `boolean` | server | none | Reports whether this speaker is playing on its voice channel. |
 | `audio.area_environment(position)` | `table\|nil` | client | none | Reads the bus, gun environment, transition, gains and listener override at a point. |
-| `audio.portal_openness(door)` | `number\|nil` | client | none | Reads how far a sound portal is open, from zero to one. |
+| `audio.portal_openness(door)` | `number\|nil` | client | none | Reads how far a sound portal is open, from zero to one, or nil for a missing portal. |
 | `audio.voice_volume(voice_id)` | `number\|nil` | client | none | Reads the current mixer volume multiplier or nil for an inactive voice. |
 | `audio.voice_pitch(voice_id)` | `number\|nil` | client | none | Reads the current mixer pitch multiplier or nil for an inactive voice. |
 

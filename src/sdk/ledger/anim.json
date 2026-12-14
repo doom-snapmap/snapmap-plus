@@ -8,7 +8,7 @@
    "kind": "method",
    "owner": "idDeclMD6",
    "name": "GetJointName / idTreeAnimator joint handle by name / idMD6SkelData parent table",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "joints",
@@ -50,7 +50,7 @@
    "kind": "method",
    "owner": "idAnimatedEntity",
    "name": "GetJointLocalTransform / GetWorldSpaceJointTransform",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "joint_transform",
@@ -117,7 +117,7 @@
    "kind": "method",
    "owner": "idMD6Model / idTreeAnimator",
    "name": "meshes list, mesh bounds, mesh index by name, visibility mask",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "surfaces",
@@ -156,7 +156,7 @@
    "kind": "method",
    "owner": "idTreeAnimator",
    "name": "meshVisibilityMask set / clear (hideShowMesh handler)",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "set_surface_visible",
@@ -204,7 +204,7 @@
    "kind": "method",
    "owner": "idTreeAnimator",
    "name": "SetMeshMaterial (meshMaterialOverrides @0xED0)",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "set_surface_material",
@@ -256,7 +256,7 @@
    "kind": "method",
    "owner": "idTreeAnimator",
    "name": "SetDamageSkin / morph skin by name",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "set_damage_skin",
@@ -316,7 +316,7 @@
    "kind": "method",
    "owner": "idAnimStack / idAnimator_Channel",
    "name": "idAnimator_Base register, idAnimStack add, channel PlayAnim",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "play_animation",
@@ -425,7 +425,7 @@
    "kind": "method",
    "owner": "idAnimStack",
    "name": "remove animator",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "stop_animation",
@@ -478,7 +478,7 @@
    "kind": "method",
    "owner": "idMD6LeafPlay",
    "name": "SetNormalizedPhase",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "set_animation_phase",
@@ -524,7 +524,7 @@
    "kind": "method",
    "owner": "idMD6Anim / idMD6AnimData",
    "name": "alias lookup and clip header",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "anim",
     "name": "clip_info",
@@ -572,7 +572,7 @@
    "kind": "system",
    "owner": "idClass",
    "name": "ProcessEventArgPtr argument kind '4' (idMD6Anim*)",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "core",
     "name": "event",
@@ -15204,9 +15204,9 @@
   {
    "id": "anim.idSyncEntity.sync_partner",
    "kind": "system",
-   "disposition": "wrapped",
    "owner": "idSyncEntity",
-   "name": "activeParticipants"
+   "name": "activeParticipants",
+   "disposition": "wrapped"
   }
  ]
 }

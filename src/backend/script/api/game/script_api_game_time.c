@@ -5,9 +5,10 @@
 #include "game.h"
 
 enum { PAUSE = 5, RESUME = 6, PAUSED = 7, FRAME = 24, SECONDS = 28,
-       FRAME_TIME = 33, REAL_TIME = 35, TICK_RATE = 39, GAME_GROUP = 1 };
+       FRAME_TIME = 33, REAL_TIME = 35, TICK_RATE = 23, GAME_GROUP = 1 };
 
 typedef int (*counter_fn)(void *);
+typedef int (*frequency_fn)(void *, int);
 typedef unsigned char (*paused_fn)(void *);
 typedef void (*pause_fn)(void *);
 typedef float (*seconds_fn)(void *, int);
@@ -29,7 +30,10 @@ static int clock_value(unsigned char *world, unsigned slot, double *value)
         void *fn = game_slot(m, slot);
         if (!fn) return 0;
         switch (slot) {
-        case FRAME: case TICK_RATE: *value = ((counter_fn)fn)(m); break;
+        case FRAME: *value = ((counter_fn)fn)(m); break;
+        /* Slot 23 reads the group's simulation Hz. Slots 39/40 return
+         * the changing conversion factor for milliseconds and ticks. */
+        case TICK_RATE: *value = ((frequency_fn)fn)(m, GAME_GROUP); break;
         case PAUSED: *value = ((paused_fn)fn)(m) != 0; break;
         case REAL_TIME: *value = ((real_time_fn)fn)(m); break;
         case SECONDS: case FRAME_TIME: *value = ((seconds_fn)fn)(m, GAME_GROUP); break;
@@ -67,6 +71,7 @@ static int push_tick(lua_State *L, void *ctx)
 void sh_game_tick(unsigned char *world, int kind)
 {
     double sample[2];
+    if (kind == SH_SCRIPT_HOOK_TICK) sh_game_poll_state(world);
     if (sh_script_hook_active(kind) && sh_script_on_owner_thread() &&
         clock_value(world, FRAME_TIME, &sample[0]) && clock_value(world, SECONDS, &sample[1]))
         sh_script_hook_dispatch(kind, push_tick, NULL, sample);
@@ -76,7 +81,8 @@ void sh_game_tick(unsigned char *world, int kind)
  * while the game still publishes the current world for singleton lookups. */
 static void post_tick(void)
 {
-    if (sh_script_hook_active(SH_SCRIPT_HOOK_TICK)) sh_game_tick(game_local(), SH_SCRIPT_HOOK_TICK);
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_TICK) || sh_script_hook_active(SH_SCRIPT_HOOK_GAME_STATE))
+        sh_game_tick(game_local(), SH_SCRIPT_HOOK_TICK);
 }
 
 static int change_pause(int paused)

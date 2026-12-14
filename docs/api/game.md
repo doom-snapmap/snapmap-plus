@@ -36,7 +36,7 @@ Map rules, player state and scoring.
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.game_state(key, fn(state) [, opts])` |  | notify | server | Reports the match state just handled by the challenge. |
+| `on.game_state(key, fn(state) [, opts])` |  | notify | server | Reports changes to the authoritative match state on the host. |
 | `on.player_state(key, fn(player, state, duration_ms) [, opts])` |  | notify | server | Reports a player state and timeout after the challenge processes it. |
 | `on.before_score(key, fn(player, delta) [, opts])` | `integer\|boolean\|nil` Return an integer to replace the award or false to cancel it. | filter | server | Filters a score award before the challenge applies it. |
 | `on.score(key, fn(player, delta) [, opts])` |  | notify | server | Reports points awarded by the challenge. |
@@ -49,7 +49,7 @@ Simulation clocks, pause and speed.
 |---|---|---|---|---|
 | `game.frame()` | `integer\|nil` | shared | none | Returns the current simulation frame number. |
 | `game.frame_time()` | `number\|nil` | shared | none | Returns the duration of the game frame in seconds. |
-| `game.tick_rate()` | `integer\|nil` | shared | none | Returns the frame clock frequency in ticks per second. |
+| `game.tick_rate()` | `integer\|nil` | shared | none | Returns the simulation frequency of the game time group in ticks per second. |
 | `game.real_time()` | `number\|nil` | shared | none | Returns unscaled real time in seconds from the game clock. |
 | `game.is_paused()` | `boolean\|nil` | shared | none | Reports whether the game time manager is paused. |
 | `game.set_paused(paused)` | `boolean` | server | time | Pauses or resumes solo simulation, releasing a script pause at map end. |

@@ -13,6 +13,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "../../../signatures.h"
 #include "../player/script_api_camera.h"
 
@@ -123,7 +124,21 @@ void sh_script_hud_set_cursor_pos(float x, float y);
 void sh_script_hud_set_test_camera(const sh_camera_snapshot *cam);
 void sh_script_hud_set_glyph_provider(sh_hud_glyph_advance_fn fn, float line_h);
 
-#ifndef SH_SCRIPT_PURE
+/* UiFontList starts at the list LEA. Its E8 at +10 calls the resource
+ * loader even when the loader's internal name lookup has been hooked. */
+static inline const uint8_t *sh_hud_font_loader(const uint8_t *site)
+{
+    int32_t displacement;
+    if (!site || site[10] != 0xe8) return NULL;
+    memcpy(&displacement, site + 11, sizeof displacement);
+    return site + 15 + displacement;
+}
+
+typedef void *(*sh_hud_load_font_fn)(void *, const char *, int, int);
+#ifdef SH_SCRIPT_PURE
+void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load);
+void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppressed);
+#else
 int sh_script_hud_install(const uint8_t *module_base);
 #endif
 
@@ -150,7 +165,8 @@ int sh_script_hud_install(const uint8_t *module_base);
 #define SH_HUD_GUI_FLAGS_OFF          0x4EC8u /* uint8 flags (bit 0 = virtual scaled bounds) */
 #define SH_HUD_GUI_VIRT_OFF           0x4ECCu /* float virtualW (+0x4ECC), virtualH (+0x4ED0) */
 
-/* Verified build 13954591 idPlayerHud offsets (identical VK & GL). */
+/* idPlayer embeds its HUD in both images (build 13954591). */
+#define SH_HUD_PLAYER_HUD_OFF         0xE768u
 #define SH_HUD_PLAYER_ELEMENTS_OFF    0x340u  /* uint32 hudElements */
 #define SH_HUD_PLAYER_SPECIAL_OFF     0x344u  /* uint32 specialHudElements */
 

@@ -281,6 +281,10 @@ static void test_need_requests(void)
     nr("material", "maps/game/sp/intro/intro/mega.decl", 1, "maps/game/sp/intro/intro/mega.decl", NULL);
     nr("material", "MAPS/GAME/SP/INTRO/INTRO/MEGAFOLIAGETRANS.DECL", 1,
        "maps/game/sp/intro/intro/megafoliagetrans.decl", NULL);
+    nr("image", "_white", 1, "_white", NULL);
+    nr("IMAGE", "_black", 1, "_black", NULL);
+    nr("material", "_white", 1, "generated/decls/material/_white.decl", NULL);
+    nr("material", "_pointLight", 1, "generated/decls/material/_pointlight.decl", NULL);
     nr("material", "textures/rock", 1, "generated/decls/material/textures/rock.decl", NULL);
     nr("nosuchtype", "x", 0, NULL, NULL);
 }

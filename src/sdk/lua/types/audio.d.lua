@@ -305,7 +305,7 @@ function audio.play_at(shader, position, opts) end
 ---@return boolean
 function audio.set_area_environment(position, environment, opts) end
 
----Sets how far a sound portal is open.
+---Sets how far a sound portal is open, returning false if no such portal exists.
 ---Realm: client. Leaves behind: audio.
 ---@param door Entity|integer An idSoundDoor entity (its doorNum) or a portal number.
 ---@param openness number 0 closed .. 1 open
@@ -357,7 +357,7 @@ function audio.voice_state(voice_id, seek) end
 ---@return table|nil
 function audio.area_environment(position) end
 
----Reads how far a sound portal is open, from zero to one.
+---Reads how far a sound portal is open, from zero to one, or nil for a missing portal.
 ---Realm: client. Leaves behind: none.
 ---@param door Entity|integer An idSoundDoor entity (its doorNum) or a portal number.
 ---@return number|nil

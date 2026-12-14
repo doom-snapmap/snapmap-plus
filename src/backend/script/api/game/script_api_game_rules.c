@@ -173,12 +173,21 @@ static int flag(lua_State *L, int index, const char *name)
     return value;
 }
 
+/* The authoritative value belongs to idGameLocal. A resolved challenge
+ * reference identifies its lifetime even if the next one reuses its address. */
+unsigned sh_game_match_state(byte_t *world, int *state)
+{
+    if (!challenge(world)) return SH_SCRIPT_SPAWN_ID_NONE;
+    *state = *(int *)(world + WORLD_STATE);
+    return ((const managed_ref *)(world + WORLD_CHALLENGE))->id;
+}
+
 static int l_state(lua_State *L)
 {
-    byte_t *world = game_local();
+    int state;
     if (lua_gettop(L)) return sh_script_refuse(L, "game.state takes no arguments");
-    lua_pushstring(L, challenge(world) ?
-        sh_script_enum_member_name("challengeState_t", *(int *)(world + WORLD_STATE)) : NULL);
+    lua_pushstring(L, sh_game_match_state(game_local(), &state) != SH_SCRIPT_SPAWN_ID_NONE ?
+        sh_script_enum_member_name("challengeState_t", state) : NULL);
     return 1;
 }
 

@@ -149,7 +149,7 @@ function game.frame() end
 ---@return number|nil
 function game.frame_time() end
 
----Returns the frame clock frequency in ticks per second.
+---Returns the simulation frequency of the game time group in ticks per second.
 ---Realm: shared. Leaves behind: none.
 ---@return integer|nil
 function game.tick_rate() end
@@ -194,7 +194,7 @@ function game.start_slow_motion(scale, opts) end
 ---@return boolean
 function game.stop_slow_motion(immediate) end
 
----Reports the match state just handled by the challenge.
+---Reports changes to the authoritative match state on the host.
 ---Realm: server. Handlers combine: notify.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(state: challengeState_t)

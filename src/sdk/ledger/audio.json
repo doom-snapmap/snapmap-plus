@@ -172,7 +172,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetRTPCValue",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_rtpc",
@@ -224,7 +224,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetState",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_state",
@@ -329,7 +329,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "ExecuteActionOnEvent",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.event_action",
@@ -376,7 +376,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetGameObjectAuxSendValues",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_aux_sends",
@@ -417,7 +417,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetGameObjectOutputBusVolume",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_dry_level",
@@ -458,7 +458,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetObjectObstructionAndOcclusion",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_occlusion",
@@ -504,7 +504,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "SetAttenuationScalingFactor",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_attenuation_scale",
@@ -545,7 +545,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine::Query",
    "name": "GetRTPCValue",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.get_rtpc",
@@ -587,7 +587,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine::Query",
    "name": "GetState",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.get_state",
@@ -618,7 +618,7 @@
    "kind": "method",
    "owner": "AK::SoundEngine",
    "name": "PostEvent_end_callback",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.post_event",
@@ -1021,7 +1021,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_7",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.play_at",
@@ -1062,7 +1062,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_18",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.stop",
@@ -1093,7 +1093,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_12",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.set_volume",
@@ -1128,7 +1128,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_13",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.set_pitch",
@@ -1163,7 +1163,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_11",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.set_position",
@@ -1193,7 +1193,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_15",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.is_playing",
@@ -1218,7 +1218,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_22",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.amplitude",
@@ -1243,7 +1243,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_39",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "sound.is_audible",
@@ -1268,7 +1268,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_36",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_area_environment",
@@ -1309,7 +1309,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_42",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.set_portal_openness",
@@ -1344,7 +1344,7 @@
    "kind": "method",
    "owner": "idSoundWorldLocal",
    "name": "slot_43",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.occluded_distance",
@@ -1393,7 +1393,7 @@
    "kind": "method",
    "owner": "idSoundSystemLocal",
    "name": "slot_21",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.event_info",
@@ -1424,7 +1424,7 @@
    "kind": "event",
    "owner": "idEntity",
    "name": "StartSoundShader",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "entity_sound",
@@ -1503,7 +1503,7 @@
    "kind": "message",
    "owner": "idClientGameMsg_PlayAISound",
    "name": "RELIABLE_CLIENTGAMEMSG_PLAY_AI_SOUND",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "net",
     "name": "net.play_ai_sound",
@@ -1658,42 +1658,126 @@
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlaySpeaker",
    "name": "snapmaps/action/audio/play",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/audio/play",
+    "example": "ent:input('action/audio/play')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.action.audio.stop",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_StopSpeaker",
    "name": "snapmaps/action/audio/stop",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/audio/stop",
+    "example": "ent:input('action/audio/stop')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.action.audio.update",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_UpdateSpeaker",
    "name": "snapmaps/action/audio/update",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/audio/update",
+    "example": "ent:input('action/audio/update')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.action.audio.play_music",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayMusic",
    "name": "snapmaps/action/audio/play_music",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/audio/play_music",
+    "example": "ent:input('action/audio/play_music')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.action.audio.stop_music",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_StopMusic",
    "name": "snapmaps/action/audio/stop_music",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/audio/stop_music",
+    "example": "ent:input('action/audio/stop_music')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.action.callout.play",
    "kind": "snapmap_node",
    "owner": "idSnapMapAction_PlayCallout",
    "name": "snapmaps/action/callout/play",
-   "disposition": "wrapped"
+   "disposition": "generic",
+   "route": {
+    "mechanism": "node",
+    "exists": true,
+    "key": "snapmaps/action/callout/play",
+    "example": "ent:input('action/callout/play')",
+    "table": "nodes",
+    "policy": {
+     "call": "both",
+     "observe": true,
+     "cancel": true,
+     "realm": "server",
+     "teardown": "entity"
+    }
+   }
   },
   {
    "id": "audio.node.snapmaps.callout.callout",
@@ -1756,7 +1840,7 @@
    "kind": "system",
    "owner": "AkAudioInput",
    "name": "play_pcm",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.play_pcm",
@@ -1804,7 +1888,7 @@
    "kind": "system",
    "owner": "AkAudioInput",
    "name": "voice_state",
-   "disposition": "wrap",
+   "disposition": "wrapped",
    "route": {
     "module": "audio",
     "name": "audio.voice_state",
