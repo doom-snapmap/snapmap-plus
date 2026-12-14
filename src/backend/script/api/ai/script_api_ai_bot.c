@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #ifndef SH_SCRIPT_PURE
-#include "../../../engine_globals.h"
+#include "../net/script_api_net.h"
 #include "../../../entity.h"
 #endif
 
@@ -190,8 +190,8 @@ int sh_ai_bot_register(const uint8_t *base)
 {
 #ifndef SH_SCRIPT_PURE
     sig_result r;
-    glb_status status;
-    host.session = (void **)glb_resolve(base, "publication_session_slot", &status);
+    /* BotAdd reads the same session as GetPeerMask. Net installs first. */
+    host.session = sh_script_net_session_slot();
     host.game = sh_entity_gamemgr;
     if (sh_sig_resolve_id(base, SH_SIG_BotAdd, &r) == SIG_OK) host.add = (void *)r.addr;
     if (sh_sig_resolve_id(base, SH_SIG_BotRemove, &r) == SIG_OK) host.remove = (void *)r.addr;

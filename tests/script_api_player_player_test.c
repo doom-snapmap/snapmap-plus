@@ -108,6 +108,20 @@ int main(void)
     running();
     sh_script_map_end();
     CHECK(enabled && expiry == 4100);
+    start("api=1\nlocal p=assert(player.local_player()); local uses=0\n"
+          "on.before_player_equipment('quick',function(v,item,action)\n"
+          " assert(v==p and item=='tesla' and action=='use'); uses=uses+1; if uses==1 then return false end end)\n"
+          "on.player_equipment('quick',function(v,item,action)\n"
+          " assert(uses==2 and v==p and item=='tesla' and action=='use'); uses=uses+1 end)\n"
+          "after(.1,function() assert(uses==3) end)\n", &e);
+    CHECK(!sh_script_player_throw_event(objects, "indexed", 3, 1));
+    CHECK(!sh_script_player_throw_event(objects, NULL, 0, 1));
+    CHECK(sh_script_player_throw_event(objects, "tesla", 0, 1));
+    CHECK(!sh_script_player_throw_event(objects, "tesla", 0, 1));
+    sh_script_player_throw_event(objects, "tesla", 0, 0);
+    sh_script_tick(2.2, .016);
+    running();
+    sh_script_map_end();
     start("api=1\nlocal p=assert(player.local_player()); assert(p:set_invulnerable(true))\n"
           "after(.5,function() assert(player.local_player()==nil and #player.all()==0)\n"
           " assert(p:is_invulnerable()==false and not p:set_invulnerable(1) and p:gravity()==nil)\n"

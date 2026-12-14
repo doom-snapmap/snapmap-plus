@@ -242,9 +242,9 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
         }
         {   /* as the launch hook does: a launch ai:fire asked to start on a tag starts there */
             float o[3], ax[9];
-            if (sh_script_combat_launch_from(owner, o, ax)) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
+            if (sh_script_combat_launch_from(owner, &mod, o, ax)) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
         }
-        sh_script_combat_launch(p->id, owner, mod);
+        if (owner && mod >= 0) sh_script_combat_launch(p->id, owner, mod);
     }
     return 1;
 }
@@ -1085,6 +1085,27 @@ static void test_tags(void)
     CHECK(g_launch_from == 2);
 }
 
+static void test_stock_launch(void)
+{
+    sh_script_handle owner, stock;
+    int mod = -1;
+    float pos[3], axis[9];
+    run("api = 1\non.spawn('ai/brute', function()\n"
+        "  local actor = ent(1)\n"
+        "  assert(actor:fire('rocket', 'muzzle', ent(2)))\n"
+        "  assert(actor:launch('rocket', {10,20,30}, {0,0,450}))\n"
+        "end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    stock = sh_script_handles_find(g_ents[E_STOCK_AI].id, &mod);
+    CHECK(stock && mod < 0);
+    CHECK(!sh_script_combat_launch_from(stock, &mod, pos, axis) && mod < 0);
+    for (int i = g_nents - 2; i < g_nents; ++i) {
+        CHECK(sh_script_combat_launched(g_ents[i].id, &mod, &owner));
+        CHECK(owner == stock && mod == sh_script_hooks_mod_find(SALT));
+    }
+    CHECK(g_ents[g_nents-1].pos[2] == 30);
+}
+
 static void test_fire(void)
 {
     run("api = 1\n"
@@ -1918,6 +1939,7 @@ int main(void)
     test_summons();
     test_fire();
     test_launch();
+    test_stock_launch();
     test_gravity();
     test_incoming();
     test_refusals();

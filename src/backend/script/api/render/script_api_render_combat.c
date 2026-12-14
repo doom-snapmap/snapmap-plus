@@ -154,6 +154,8 @@ static rec_map g_hits = { NULL, NULL, sizeof(hit_val), 0, 0 };
 static volatile LONG g_armed_ragdolls;
 static rec_map g_dead = { NULL, NULL, 1, 0, 0 };
 static sh_script_handle g_fire_owner;    /* ai:fire waiting for its own launch, 0 none */
+static int g_fire_mod;
+static DWORD g_fire_thread;
 static uint32_t g_fire_id = SH_SCRIPT_SPAWN_ID_NONE;
 static int   g_fire_from;                /* 1: that launch starts at g_fire_origin, heading along g_fire_axis */
 static float g_fire_origin[3], g_fire_axis[9];
@@ -329,7 +331,8 @@ void sh_script_combat_note_launch(uint32_t spawn_id, sh_script_handle owner, int
     AcquireSRWLockExclusive(&g_rec_lock);
     v = (launch_val *)rec_put(&g_launch, spawn_id);
     if (v) { v->mod = mod; v->owner = owner; }
-    if (owner && owner == g_fire_owner) g_fire_id = spawn_id;
+    if (owner && owner == g_fire_owner && GetCurrentThreadId() == g_fire_thread && mod == g_fire_mod)
+        g_fire_id = spawn_id;
     ReleaseSRWLockExclusive(&g_rec_lock);
 }
 
@@ -372,11 +375,14 @@ int sh_script_combat_launches(void)
 /* The launch hook asks before it lets the engine launch: 1 with the place and
  * axis ai:fire wants its own launch to start from (a tag of the model; the
  * engine's event knows joints only and would start at the demon's origin). */
-int sh_script_combat_launch_from(sh_script_handle owner, float origin[3], float axis[9])
+int sh_script_combat_launch_from(sh_script_handle owner, int *mod, float origin[3], float axis[9])
 {
     int have;
     AcquireSRWLockExclusive(&g_rec_lock);
-    have = owner && owner == g_fire_owner && g_fire_from == 1;
+    /* Native AI jobs may launch for the same actor on a worker thread. */
+    have = owner && owner == g_fire_owner && g_fire_thread == GetCurrentThreadId();
+    if (have) *mod = g_fire_mod;
+    have = have && g_fire_from == 1;
     if (have) {
         memcpy(origin, g_fire_origin, sizeof g_fire_origin);
         memcpy(axis, g_fire_axis, sizeof g_fire_axis);
@@ -388,10 +394,12 @@ int sh_script_combat_launch_from(sh_script_handle owner, float origin[3], float 
 
 /* ai:fire: catch the launch its own event makes (the event runs at once on
  * this thread, and the launch hook reports it before the event returns). */
-static void fire_begin(sh_script_handle owner, const float *origin, const float *axis)
+static void fire_begin(sh_script_handle owner, int mod, const float *origin, const float *axis)
 {
     AcquireSRWLockExclusive(&g_rec_lock);
     g_fire_owner = owner;
+    g_fire_mod = mod;
+    g_fire_thread = GetCurrentThreadId();
     g_fire_id = SH_SCRIPT_SPAWN_ID_NONE;
     g_fire_from = origin && axis;
     if (g_fire_from) {
@@ -2205,7 +2213,7 @@ static int launch_from(lua_State *L, const char *call, void *self, sh_script_han
     memset(&a[2], 0, sizeof a[2]); a[2].type = '2'; a[2].s = joint ? joint : "origin";
     a[3] = sh_script_earg_text('s', name);
     a[4] = sh_script_earg_int(0);
-    fire_begin(self_h, from_tag ? tag_pos : NULL, from_tag ? tag_axis : NULL);
+    fire_begin(self_h, sh_script_hooks_mod_find(sh_script_salt(L)), from_tag ? tag_pos : NULL, from_tag ? tag_axis : NULL);
     if (!sh_script_api_event(self, "ae_launchProjectileAtTarget", a, 5, NULL)) { (void)fire_end(NULL); return nil1(L); }
     id = fire_end(&started_there);
     if (id == SH_SCRIPT_SPAWN_ID_NONE || !e || !e->resolve) return nil1(L);

@@ -1,4 +1,6 @@
+// run-tests: ..\src\backend\script\api\ui\script_api_ui_hud.c
 #include "script_api_player_test.h"
+#include "script/api/ui/script_api_hud.h"
 
 static void *active;
 static uint32_t mask = 2;
@@ -48,6 +50,7 @@ int main(void)
     c.camera = camera; c.set_camera = set_camera; c.release_camera = release_camera; c.reset_camera = reset_camera;
     c.fade_screen = fade; c.fade_letterbox = letterbox;
     sh_script_camera_set_engine(&c);
+    sh_script_hud_register();
     start("api=1\nlocal p=assert(player.local_player())\n"
           "local cam=assert(entity.all('camera')[1]); assert(p:camera()==nil)\n"
           "assert(p:third_person_body() and not p:set_camera(p:third_person_body()))\n"
@@ -93,14 +96,37 @@ int main(void)
           "after(.5,function() local cam=assert(entity.all('camera')[1])\n"
           " assert(#entity.all('idCamera')==0 and cam==entity.all('idSnapMapGameEntity_Camera')[1])\n"
           " assert(cam==entity.all('snapmap_camera')[1] and cam:activate(p) and p:camera()==cam)\n"
+          " assert(cam:view()==nil and ui.world_to_screen({100,0,0})==nil) end)\n"
+          "after(1,function() local cam=assert(p:camera())\n"
           " local v=assert(cam:view()); local x,y=cam:fov()\n"
-          " assert(v.fov==90 and x==90 and y==75 and cam:deactivate(p)) end)\n", &e);
+          " assert(v.fov==90 and x==90 and y==75 and cam:deactivate(p))\n"
+          " assert(not p:camera() and cam:view()==nil and select(3,ui.world_to_screen({100,0,0}))) end)\n", &e);
     e.is_class = placed_class;
     sh_script_api_set_engine(&e);
+    sh_camera_snapshot normal = { {0}, {1,0,0, 0,1,0, 0,0,1}, 90, 75, 1, SH_SCRIPT_SPAWN_ID_NONE };
+    sh_script_camera_publish(&normal);
+    sh_script_tick(2.6, 0.016);
+    running();
+    CHECK(pushes == 4 && active);
+    snap.origin[0] = 200;
+    sh_script_camera_publish(&snap);
+    sh_script_tick(3.1, 0.016);
+    running();
+    CHECK(!active && sh_script_camera_snapshot(&snap) && snap.camera_id == SH_SCRIPT_SPAWN_ID_NONE);
+    sh_script_map_end();
+    CHECK(!sh_script_camera_snapshot(&snap));
+    /* A camera activated by the map has no script-owned stack entry. */
+    start("api=1\nafter(.5,function() local p=player.local_player()\n"
+          " assert(p:camera():deactivate(p) and select(3,ui.world_to_screen({100,0,0}))) end)\n", &e);
+    sh_script_camera_publish(&normal);
+    active = objects+2;
+    snap = normal;
+    snap.camera_id = 3;
+    snap.origin[0] = 200;
     sh_script_camera_publish(&snap);
     sh_script_tick(2.6, 0.016);
     running();
-    CHECK(pushes == 4 && !active);
+    CHECK(!active && sh_script_camera_snapshot(&snap) && snap.camera_id == SH_SCRIPT_SPAWN_ID_NONE);
     sh_script_map_end();
     CHECK(!sh_script_bytes_in_use());
     return failures != 0;

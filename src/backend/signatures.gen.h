@@ -454,6 +454,7 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerClearZoom,
     SH_SIG_PlayerEnableFPHands,
     SH_SIG_PlayerFilterUserCmd,
+    SH_SIG_PlayerGetCameraView,
     SH_SIG_PlayerGetZoomFraction,
     SH_SIG_PlayerHudInternalUpdate,
     SH_SIG_PlayerHudRestoreState,
@@ -851,6 +852,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_ParticleContext 15
 #define SH_SIG_STEAL_ParticleWriteVerts 19
 #define SH_SIG_STEAL_PlayerApplyWeaponCustomization 15
+#define SH_SIG_STEAL_PlayerGetCameraView 16
 #define SH_SIG_STEAL_PlayerHudUpdateHudInfo 14
 #define SH_SIG_STEAL_PlayerJump 19
 #define SH_SIG_STEAL_PlayerKilled 15

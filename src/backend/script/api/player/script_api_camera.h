@@ -43,10 +43,12 @@ int  sh_script_camera_snapshot(sh_camera_snapshot *out);
 #ifndef SH_SCRIPT_PURE
 int  sh_script_camera_install(const uint8_t *module_base);
 int sh_script_camera_want_view(void);
+int sh_script_camera_local(uint32_t spawn_id, int activate);
 void *sh_script_camera_first_person_player(void);
 #endif
 
 /* Verified build 13954591 detour windows (both renderers). */
+#define SH_CAM_GET_VIEW_STOLEN      16
 #define SH_CAM_CALC_RV_STOLEN       16
 #define SH_CAM_CALC_RV_RIP_LOAD     9
 #define SH_CAM_PRESENT_3P_STOLEN    14

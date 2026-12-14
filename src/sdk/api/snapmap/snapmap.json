@@ -192,8 +192,8 @@
       "doc": "Returns how many milliseconds a Timeline has been playing.",
       "probe": {
         "fixture": "logic",
-        "lua": "tl=first('idTarget_Timeline') ok=tl:timeline_play(first('player')) initial=tl:timeline_elapsed()",
-        "expect": "ok and tl:timeline_elapsed()>initial",
+        "lua": "tl=assert(first('idTarget_Timeline')); if not net.is_client() then assert(tl:timeline_play(first('player'))) end; initial=tl:timeline_elapsed()",
+        "expect": "(function() local ms=tl:timeline_elapsed(); if net.is_client() then return math.type(ms)=='integer' and (ms==-1 or ms>=math.max(0,initial)) end; return initial>=0 and ms>initial end)()",
         "frames": 3
       }
     },

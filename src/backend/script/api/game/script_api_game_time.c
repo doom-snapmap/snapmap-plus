@@ -5,7 +5,7 @@
 #include "game.h"
 
 enum { PAUSE = 5, RESUME = 6, PAUSED = 7, FRAME = 24, SECONDS = 28,
-       FRAME_TIME = 33, REAL_TIME = 35, TICK_RATE = 23, GAME_GROUP = 1 };
+       FRAME_TIME = 33, REAL_TIME = 35, TICK_RATE = 23, GAME_GROUP = 1, FIXED_GROUP = 2 };
 
 typedef int (*counter_fn)(void *);
 typedef int (*frequency_fn)(void *, int);
@@ -31,9 +31,9 @@ static int clock_value(unsigned char *world, unsigned slot, double *value)
         if (!fn) return 0;
         switch (slot) {
         case FRAME: *value = ((counter_fn)fn)(m); break;
-        /* Slot 23 reads the group's simulation Hz. Slots 39/40 return
-         * the changing conversion factor for milliseconds and ticks. */
-        case TICK_RATE: *value = ((frequency_fn)fn)(m, GAME_GROUP); break;
+        /* Only group 2 keeps its fixed frequency when com_fixedTic is off.
+         * Elapsed time and the frame step still follow the game group. */
+        case TICK_RATE: *value = ((frequency_fn)fn)(m, FIXED_GROUP); break;
         case PAUSED: *value = ((paused_fn)fn)(m) != 0; break;
         case REAL_TIME: *value = ((real_time_fn)fn)(m); break;
         case SECONDS: case FRAME_TIME: *value = ((seconds_fn)fn)(m, GAME_GROUP); break;

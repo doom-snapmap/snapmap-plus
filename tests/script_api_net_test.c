@@ -566,6 +566,15 @@ static void setup_fake_env(void)
     sh_script_api_add_rows(k_test_rows, sizeof k_test_rows / sizeof k_test_rows[0]);
 }
 
+static int local_camera_calls;
+static int f_local_camera(uint32_t spawn_id, int activate)
+{
+    CHECK(spawn_id == 0x0100ABCDu);
+    CHECK(activate == (local_camera_calls == 0));
+    local_camera_calls++;
+    return 1;
+}
+
 static void test_solo_and_coop_routing(void)
 {
     setup_fake_env();
@@ -592,6 +601,23 @@ static void test_solo_and_coop_routing(void)
     CHECK(g_sends[0].msg_id == SH_NET_MSG_SNAP_MESSAGE && g_sends[0].also_local == 1 && g_sends[0].peer_mask == 0);
     CHECK(g_sends[1].msg_id == SH_NET_MSG_PLAY_SOUND   && g_sends[1].also_local == 1 && g_sends[1].peer_mask == 0);
     sh_script_map_end();
+
+    /* A local camera keeps its full spawn ID and must not be delivered twice. */
+    {
+        sh_script_net_engine engine = g_fake_net_eng;
+        engine.local_camera = f_local_camera;
+        sh_script_net_set_engine(&engine);
+        clear_sends();
+        CHECK(run_lua("api = 1\nassert(net.activate_camera('local',0x0100ABCD))\n"));
+        CHECK(local_camera_calls == 1 && g_nsends == 0);
+        sh_script_map_end();
+        g_fake_is_mp = 1;
+        CHECK(run_lua("api = 1\nassert(net.deactivate_camera('all',0x0100ABCD))\n"));
+        CHECK(local_camera_calls == 2 && g_nsends == 1);
+        CHECK(!g_sends[0].also_local && g_sends[0].peer_mask == 0xFFFFu);
+        sh_script_map_end();
+        sh_script_net_set_engine(&g_fake_net_eng);
+    }
 
     /* ---- Co-op Host mode: host=1, mp=1, peers=3 ---- */
     g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;

@@ -249,6 +249,7 @@ typedef struct sh_script_net_engine {
     unsigned  (*chat_groups)(int team_only);
     int       (*say)(const char *text, unsigned groups);
     int       (*print_chat)(const char *text, const char *speaker);
+    int       (*local_camera)(uint32_t spawn_id, int activate);
 } sh_script_net_engine;
 
 /* Sets the engine seam, and tells the runtime how many other machines the session has (sh_script_set_remote_peers:
@@ -358,6 +359,8 @@ int sh_script_net_broadcast_hide_show(uint16_t peer_mask, int also_local, const 
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_net_install(const uint8_t *module_base);
+/* Session global decoded from GetPeerMask during net installation. */
+void **sh_script_net_session_slot(void);
 /* The lobby's transport, bound when the co-op lobby binds (not when a script first calls net.*): resolves the
  * reliable queue and installs the HandleReliableMsg detour. Idempotent; 1 when the detour is in. */
 int sh_script_net_bind_lobby_transport(const uint8_t *module_base);

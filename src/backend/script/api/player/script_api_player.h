@@ -106,6 +106,7 @@ typedef struct sh_player_event {
     void *sync;
 } sh_player_event;
 int sh_script_player_event(int kind, const sh_player_event *event);
+int sh_script_player_throw_event(void *player, const char *item, int indexed_count, int before);
 
 void sh_script_player_register(void);
 void sh_script_player_reset(void);

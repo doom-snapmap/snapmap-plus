@@ -64,7 +64,7 @@ function Peer:slot() end
 ---@return integer|nil
 function Peer:team() end
 
----Returns the round trip to the host in milliseconds, or nil without a lobby user.
+---Returns the round trip to the host in milliseconds, zero for the host or nil without a lobby user or measurement.
 ---Realm: shared. Leaves behind: none.
 ---@return integer|nil
 function Peer:ping() end

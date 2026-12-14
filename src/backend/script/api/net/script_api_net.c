@@ -23,6 +23,7 @@
 #include "../../../hook.h"
 #include "../../script_store.h"
 #include "../weapon/script_api_weapon.h"
+#include "../player/script_api_camera.h"
 #endif
 
 /* Verify exact 48-byte DOOM 2016 idBitMsg binary layout at compile time. */
@@ -747,8 +748,12 @@ int sh_script_net_broadcast_camera(uint16_t peer_mask, int also_local, uint32_t 
     uint8_t buf[8];
     size_t len = 0;
     if (!sh_net_encode_spawn_id24(buf, sizeof buf, spawn_id, &len)) return 0;
-    return net_send_verified(activate ? SH_NET_MSG_ACTIVATE_CAMERA : SH_NET_MSG_DEACTIVATE_CAMERA,
-                             buf, len, also_local, peer_mask);
+    /* Deliver to the host through the local control stack. The stock
+     * message is for remote clients and does not own local teardown. */
+    int direct = also_local && g_ne && g_ne->local_camera;
+    if (!net_send_verified(activate ? SH_NET_MSG_ACTIVATE_CAMERA : SH_NET_MSG_DEACTIVATE_CAMERA,
+                           buf, len, also_local && !direct, peer_mask)) return 0;
+    return !direct || g_ne->local_camera(spawn_id, activate);
 }
 
 int sh_script_net_broadcast_hide_show(uint16_t peer_mask, int also_local, const int32_t *hide_ids, int hide_count,
@@ -3744,6 +3749,8 @@ static int                     g_handle_reliable_failed;
 static void                  **g_session_slot;
 static void                  **g_common_slot;
 
+void **sh_script_net_session_slot(void) { return g_session_slot; }
+
 static int av_only(unsigned long code)
 {
     return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
@@ -4210,7 +4217,8 @@ static const sh_script_net_engine k_net_engine = {
     sh_net_native_voice,
     sh_net_native_groups,
     sh_net_native_say,
-    sh_net_native_print
+    sh_net_native_print,
+    sh_script_camera_local
 };
 
 static void **decode_rip_slot(const uint8_t *site)

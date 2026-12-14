@@ -212,16 +212,30 @@ static int push_throw(lua_State *L, void *raw)
     return 4;
 }
 
-static void we_throw(void *hands, int slot, float speed)
+void sh_script_weapon_throw(void *hands, int slot, float speed)
 {
     typedef void (*fn)(void *, int, float);
+    void *held = hands_item_ptr(hands, slot);
+    void *player = we_field(hands, SH_HANDS_OWNER_OFF);
+    const char *item = NULL;
+    int indexed = 0;
+    if (WACTIVE(BEFORE_PLAYER_EQUIPMENT) || WACTIVE(PLAYER_EQUIPMENT)) {
+        /* PickupEquipmentItem walks playerProps->validEquipmentList. */
+        uint8_t *props = we_field(player, 0x3db50);
+        if (props) {
+            indexed = *(int *)(props + 0x648);
+            item = we_field(we_field(held, 8), 8);
+            if (sh_script_player_throw_event(player, item, indexed, 1)) return;
+        }
+    }
     if (WACTIVE(BEFORE_THROW_ITEM)) {
-        void *held = hands_item_ptr(hands, slot);
-        weapon_notice ev = {we_field(hands, 0x2b0), we_field(held, 0x38), NULL, slot, 0, speed};
+        weapon_notice ev = {player, we_field(held, 0x38), NULL, slot, 0, speed};
         sh_script_hook_dispatch_on(WH(BEFORE_THROW_ITEM), ev.actor, push_throw, we_cancel, &ev);
         if (ev.cancel) return;
     }
     ((fn)sh_hook_site_original(WSITE(THROW_ITEM), NULL))(hands, slot, speed);
+    /* ThrowItem returns void and clears the hand only on completion. */
+    if (item && !we_field(held, 8)) sh_script_player_throw_event(player, item, indexed, 0);
 }
 
 
@@ -447,7 +461,7 @@ static const weapon_site we_sites[] = {
     BIND(LOOT_DROP, BEFORE_LOOT_DROP, we_loot),
     BIND(PROJECTILE_EXPLODE, PROJECTILE_EXPLODE, we_explode),
     BIND(MELEE, BEFORE_MELEE, we_melee),
-    BIND(THROW_ITEM, BEFORE_THROW_ITEM, we_throw),
+    BIND(THROW_ITEM, BEFORE_THROW_ITEM, sh_script_weapon_throw),
     BIND(HITSCAN, BEFORE_HITSCAN, we_hitscan),
     BIND(HITSCAN, HITSCAN_SHOT, we_hitscan),
     BIND(WEAPON_SOUND, BEFORE_WEAPON_SOUND, we_sound)

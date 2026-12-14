@@ -69,5 +69,5 @@ The session's people as peer handles, their players, and the player slots every 
 | `peer:index()` | `integer\|nil` | shared | none | Returns the person's peer index, the number net.send and net.on use for their machine. |
 | `peer:slot()` | `integer\|nil` | shared | none | Returns the player slot assigned to this lobby user, or nil before assignment. |
 | `peer:team()` | `integer\|nil` | shared | none | Returns the team assigned by the lobby, or nil without a lobby user. |
-| `peer:ping()` | `integer\|nil` | shared | none | Returns the round trip to the host in milliseconds, or nil without a lobby user. |
+| `peer:ping()` | `integer\|nil` | shared | none | Returns the round trip to the host in milliseconds, zero for the host or nil without a lobby user or measurement. |
 | `peer:voice_state()` | `enum:voiceState_t\|nil` | shared | none | Returns the local voice manager state for this talker, or nil for an unknown talker. |

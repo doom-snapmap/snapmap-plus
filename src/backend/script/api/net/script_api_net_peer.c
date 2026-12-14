@@ -130,8 +130,11 @@ static int l_peer_team(lua_State *L)
 static int l_peer_ping(lua_State *L)
 {
     sh_net_user u;
-    if (sh_script_net_check_peer(L, 1, "ping", &u) && u.key) lua_pushinteger(L, u.ping);
-    else lua_pushnil(L);
+    /* The lobby initializes and resets unmeasured samples to 9999. */
+    if (!sh_script_net_check_peer(L, 1, "ping", &u) || !u.key) lua_pushnil(L);
+    else if (u.peer < 0) lua_pushinteger(L, 0);
+    else if (u.ping >= 9999 || u.ping < 0) lua_pushnil(L);
+    else lua_pushinteger(L, u.ping);
     return 1;
 }
 

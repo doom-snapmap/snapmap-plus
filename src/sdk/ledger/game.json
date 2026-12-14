@@ -958,7 +958,7 @@
     ],
     "realm": "shared",
     "teardown": "none",
-    "doc": "Returns the number of game ticks per second."
+    "doc": "Returns the fixed simulation frequency in ticks per second."
    }
   },
   {

@@ -232,7 +232,7 @@
       ],
       "realm": "client", "teardown": "none",
       "covers": ["ui.idPlayer.CalcRenderView", "ui.product.hud_ui_aliases"],
-      "probe": { "fixture": "arena_player", "lua": "ui.world_to_screen({0,0,0})", "expect": "select(3, ui.world_to_screen({0,0,0})) ~= nil", "frames": 3 },
+      "probe": { "fixture": "arena_player", "lua": "p=assert(player.local_player()); ui.world_to_screen(p:position())", "expect": "(function() local f=physics.angle_vectors(p:view_angles()); local x,y,visible=ui.world_to_screen(p:position()+f*512); return type(x)=='number' and type(y)=='number' and visible==true end)()", "frames": 10 },
       "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
     },
     {

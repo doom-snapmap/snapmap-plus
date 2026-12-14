@@ -21,7 +21,7 @@ static int g_cam_registered;
 static void *volatile g_drawviewer_player;
 static void *volatile g_first_person_local_player;
 static SRWLOCK g_cam_snap_lock = SRWLOCK_INIT;
-static sh_camera_snapshot g_cam_snap;
+static sh_camera_snapshot g_cam_snap, g_player_snap;
 static struct {
     sh_script_handle owner, camera;
     uint32_t saved, touched;
@@ -58,6 +58,7 @@ void sh_script_camera_reset(void)
     InterlockedExchangePointer(&g_first_person_local_player, NULL);
     AcquireSRWLockExclusive(&g_cam_snap_lock);
     memset(&g_cam_snap, 0, sizeof g_cam_snap);
+    memset(&g_player_snap, 0, sizeof g_player_snap);
     ReleaseSRWLockExclusive(&g_cam_snap_lock);
 }
 
@@ -65,6 +66,7 @@ void sh_script_camera_publish(const sh_camera_snapshot *snap)
 {
     AcquireSRWLockExclusive(&g_cam_snap_lock);
     g_cam_snap = *snap;
+    if (snap->camera_id == SH_SCRIPT_SPAWN_ID_NONE) g_player_snap = *snap;
     ReleaseSRWLockExclusive(&g_cam_snap_lock);
 }
 
@@ -191,19 +193,34 @@ static int l_camera(lua_State *L)
     return 1;
 }
 
+/* The next script can project a point before the next render. Restore the
+ * last normal view only when the control stack is empty. A previous camera
+ * underneath this one must supply its own frame. */
+static void camera_transition(void *ply)
+{
+    void *active = g_ce_cam->camera ? g_ce_cam->camera(ply) : NULL;
+    AcquireSRWLockExclusive(&g_cam_snap_lock);
+    if (active) memset(&g_cam_snap, 0, sizeof g_cam_snap);
+    else g_cam_snap = g_player_snap;
+    ReleaseSRWLockExclusive(&g_cam_snap_lock);
+}
+
 static int change_camera(void *ply, void *cam, int release)
 {
     int ok;
     if (!view_owner(ply)) return 0;
     if (!cam) {
         ok = g_ce_cam->reset_camera && g_ce_cam->reset_camera(ply);
-        if (ok) g_view.camera = 0;
+        if (ok) { g_view.camera = 0; camera_transition(ply); }
         return ok;
     }
     if (!is_camera(cam)) return 0;
     if (release) {
+        int current = control_camera(ply) == cam;
         ok = g_ce_cam->release_camera && g_ce_cam->release_camera(ply, cam);
         if (ok && g_view.camera == sh_script_api_handle_of(cam)) g_view.camera = 0;
+        /* Map logic can have activated this camera before the script. */
+        if (ok && current) camera_transition(ply);
         return ok;
     }
     if (control_camera(ply) == cam) return 1;
@@ -211,9 +228,13 @@ static int change_camera(void *ply, void *cam, int release)
         void *old = sh_script_handle_entity(g_view.camera);
         if (old && (!g_ce_cam->release_camera || !g_ce_cam->release_camera(ply, old))) return 0;
         g_view.camera = 0;
+        camera_transition(ply);
     }
     ok = g_ce_cam->set_camera && g_ce_cam->set_camera(ply, cam);
-    if (ok) g_view.camera = sh_script_api_handle_of(cam);
+    if (ok) {
+        g_view.camera = sh_script_api_handle_of(cam);
+        camera_transition(ply);
+    }
     return ok;
 }
 
@@ -337,6 +358,14 @@ void sh_script_camera_register(void)
 /* ============================================================ engine side */
 #ifndef SH_SCRIPT_PURE
 
+int sh_script_camera_local(uint32_t spawn_id, int activate)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *cam = e && e->resolve ? e->resolve(spawn_id) : NULL;
+    return cam && change_camera(sh_script_api_local_player(), cam, !activate);
+}
+
+typedef unsigned char (*get_view_fn)(void *, void *, void *);
 typedef void *(*calc_rv_fn)(void *player);
 typedef void  (*set_fov_fn)(void *rv, float fov);
 typedef void  (*present_3p_fn)(void *player);
@@ -363,6 +392,7 @@ static fade_to_fn        g_fn_fade_to;
 static fade_lb_fn        g_fn_fade_lb;
 static get_pv_fn         g_fn_get_pv;
 
+static void *g_fn_get_view, *g_tramp_get_view;
 static void *g_tramp_calc_rv;
 static void *g_tramp_present_3p;
 static void *g_tramp_update_3p;
@@ -438,7 +468,7 @@ static int ce_set_fp_hands(void *player, int enable, int transition, uint32_t re
 static int ce_set_camera(void *player, void *cam_ent)
 {
     if (!player || !cam_ent || !g_fn_set_ctrl) return 0;
-    sh_script_camera_want_view();
+    if (!sh_script_camera_want_view() || !g_tramp_get_view) return 0;
     __try { g_fn_set_ctrl(player, cam_ent); return ce_camera(player) == cam_ent; }
     __except (av_only(GetExceptionCode())) { return 0; }
 }
@@ -446,7 +476,7 @@ static int ce_set_camera(void *player, void *cam_ent)
 static int ce_release_camera(void *player, void *cam_ent)
 {
     if (!player || !cam_ent || !g_fn_rel_ctrl) return 0;
-    __try { g_fn_rel_ctrl(player, cam_ent); return 1; }
+    __try { g_fn_rel_ctrl(player, cam_ent); return ce_camera(player) != cam_ent; }
     __except (av_only(GetExceptionCode())) { return 0; }
 }
 
@@ -722,6 +752,16 @@ static void apply_hands_axis(void *player, const cam_hook_ctx *ctx)
     g_hands_owner = ctx->ply_h;
 }
 
+/* Player slot 13 delegates to the external controller's GetCameraView.
+ * On success the engine skips CalculateRenderView. Sample the actual
+ * output once, after the controller and the player finish processing it. */
+static unsigned char detour_get_view(void *player, void *viewer, void *rv)
+{
+    unsigned char ok = ((get_view_fn)g_tramp_get_view)(player, viewer, rv);
+    if (ok && player && rv && ce_camera(player)) capture_render_view(player, rv);
+    return ok;
+}
+
 static void *detour_calc_rv(void *player)
 {
     void *rv = ((calc_rv_fn)g_tramp_calc_rv)(player);
@@ -840,6 +880,13 @@ static void want_cam_hooks(void)
         if (g_tramp_calc_rv) { hook_unpatch(g_tramp_calc_rv); g_tramp_calc_rv = NULL; }
         return;
     }
+    if (g_fn_get_view) {
+        g_tramp_get_view = hook_prepare(g_fn_get_view, (void *)detour_get_view, SH_CAM_GET_VIEW_STOLEN);
+        if (g_tramp_get_view && hook_commit(g_tramp_get_view) != B2_PATCH_OK) {
+            hook_unpatch(g_tramp_get_view);
+            g_tramp_get_view = NULL;
+        }
+    }
     if (g_fn_present_3p) {
         g_tramp_present_3p = hook_prepare((void *)g_fn_present_3p, (void *)detour_present_3p, SH_CAM_PRESENT_3P_STOLEN);
         if (g_tramp_present_3p && hook_commit(g_tramp_present_3p) != B2_PATCH_OK) {
@@ -848,7 +895,7 @@ static void want_cam_hooks(void)
         }
     }
     g_cam_hooked = 1;
-    backend_log("SCRIPTS: camera (CalculateRenderView) and 3P body hooks installed");
+    backend_log("SCRIPTS: camera and 3P body hooks installed");
 }
 
 int sh_script_camera_want_view(void) { want_cam_hooks(); return g_cam_hooked; }
@@ -880,6 +927,8 @@ int sh_script_camera_install(const uint8_t *module_base)
 {
     sig_result r;
     if (!module_base) return 0;
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerGetCameraView, &r) == SIG_OK)
+        g_fn_get_view = (void *)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_PlayerCalcRenderView, &r) == SIG_OK)
         g_fn_calc_rv = (calc_rv_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_RenderViewSetFOV, &r) == SIG_OK)
@@ -906,7 +955,7 @@ int sh_script_camera_install(const uint8_t *module_base)
     sh_script_camera_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_CAMERA, want_cam_hooks);
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_ANIM, want_anim_hook);
-    return (g_fn_calc_rv && g_fn_present_3p && g_fn_update_3p) ? 1 : 0;
+    return (g_fn_get_view && g_fn_calc_rv && g_fn_present_3p && g_fn_update_3p) ? 1 : 0;
 }
 
 #endif /* SH_SCRIPT_PURE */

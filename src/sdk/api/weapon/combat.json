@@ -38,9 +38,9 @@
       "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "local base=assert(first('ai')); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); h=e:health(); r=weapon.radius_damage(e:position()+physics.vec3(0,0,32),native('damage/player/mp/loadout/rocket_launcher_splash'))",
-        "expect": "(function() local hit=r and (not e:exists() or e:health()<h); if e:exists() then e:remove() end; return hit end)()",
-        "frames": 10
+        "lua": "local base=assert(first('ai')); p=assert(player.local_player()); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); after(0.05,function() if done or not e:exists() then return end; h=e:health(); r=weapon.radius_damage(e:position()+physics.vec3(80,0,48),native('damage/zion/firearm/sp/rocket_launcher_splash'),p) end)",
+        "expect": "(function() done=true; local hit=r and h>0 and (not e:exists() or e:health()<h); if e:exists() then e:remove() end; return hit end)()",
+        "frames": 36
       }
     },
     {
@@ -85,9 +85,9 @@
       "doc": "Deals area damage at a point and optionally spawns an effect entity there.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "local base=assert(first('ai')); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); h=e:health(); weapon.explode(e:position()+physics.vec3(0,0,32),native('damage/player/mp/loadout/rocket_launcher_splash'))",
-        "expect": "(function() local hit=not e:exists() or e:health()<h; if e:exists() then e:remove() end; return hit end)()",
-        "frames": 10
+        "lua": "local base=assert(first('ai')); p=assert(player.local_player()); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(0,-900,8))); after(0.05,function() if done or not e:exists() then return end; h=e:health(); weapon.explode(e:position()+physics.vec3(80,0,48),native('damage/zion/firearm/sp/rocket_launcher_splash'),nil,p); r=true end)",
+        "expect": "(function() done=true; local hit=r and h>0 and (not e:exists() or e:health()<h); if e:exists() then e:remove() end; return hit end)()",
+        "frames": 36
       }
     },
     {

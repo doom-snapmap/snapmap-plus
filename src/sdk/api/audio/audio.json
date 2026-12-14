@@ -474,7 +474,7 @@
       "realm": "client", "teardown": "audio",
       "needs": ["SoundWorldGetSoundTime", "SoundWorldStartSoundParms"],
       "covers": ["audio.idSoundWorldLocal.StartSoundParms"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true}));", "expect": "(function() local pass=s:exists() and s:is_playing(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true}));", "expect": "(function() local pass=s:exists() and s:is_playing(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Plays a sound decl at a world position and returns a handle to it."
     },
     {
@@ -488,7 +488,7 @@
       "realm": "client", "teardown": "audio",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.stop"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:stop(1)", "expect": "r and (not s:exists() or not s:is_playing())", "frames": 10 },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:stop(1)", "expect": "r and (not s:exists() or not s:is_playing())", "frames": 10 },
       "doc": "Stops the sound, fading out over fade_ms."
     },
     {
@@ -503,7 +503,7 @@
       "realm": "client", "teardown": "audio",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_volume"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_volume(-6,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:volume()+6)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_volume(-6,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:volume()+6)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Fades the sound to a gain in decibels."
     },
     {
@@ -515,7 +515,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_volume"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_volume(-6,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:volume()+6)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_volume(-6,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:volume()+6)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Reads the current volume fade in decibels, or nil after the sound ends."
     },
     {
@@ -530,7 +530,7 @@
       "realm": "client", "teardown": "audio",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_pitch"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_pitch(1,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:pitch()-1)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_pitch(1,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:pitch()-1)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Fades the sound to a pitch in semitones over the specified number of milliseconds."
     },
     {
@@ -542,7 +542,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_pitch"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_pitch(1,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:pitch()-1)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:set_pitch(1,1)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:pitch()-1)<0.001; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Reads the current pitch fade in semitones, or nil after the sound ends."
     },
     {
@@ -556,7 +556,7 @@
       "realm": "client", "teardown": "audio",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_position"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:position().x-p.x)<0.01; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:position().x-p.x)<0.01; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Moves the sound."
     },
     {
@@ -568,7 +568,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.set_position"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:position().x-p.x)<0.01; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); p.x=p.x+32; r=s:set_position(p)", "expect": "(function() local pass=s:is_playing() and r and math.abs(s:position().x-p.x)<0.01; return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Returns the emitter's world position, or nil after the sound ends."
     },
     {
@@ -580,7 +580,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.is_playing"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:is_playing()", "expect": "(function() local pass=s:is_playing() and s:exists(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:is_playing()", "expect": "(function() local pass=s:is_playing() and s:exists(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Reports whether the sound world is playing this handle."
     },
     {
@@ -592,7 +592,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.amplitude"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:amplitude()", "expect": "(function() local pass=s:is_playing() and r and (type(s:amplitude())=='number'); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:amplitude()", "expect": "(function() local pass=s:is_playing() and r and (type(s:amplitude())=='number'); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Returns amplitude feedback for a sound that requested it."
     },
     {
@@ -604,7 +604,7 @@
       "realm": "client", "teardown": "none",
       "needs": ["SoundWorldGetSoundTime"],
       "covers": ["audio.sound.is_audible"],
-      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_amb_3d_electrical_01'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:is_audible()", "expect": "(function() local pass=s:is_playing() and s:is_audible() and s:exists(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "empty", "lua": "p=assert(first('player')):position(); s=assert(audio.play_at(native('play_sfx_powercell_hum'),p,{amplitude=true,looping=true,no_virtualize=true})); r=s:is_audible()", "expect": "(function() local pass=s:is_playing() and s:is_audible() and s:exists(); return s:stop() and pass end)()", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "True when the sound's area is audible from the listener's area."
     },
     {
@@ -688,7 +688,7 @@
       ],
       "realm": "server", "teardown": "net",
       "covers": ["audio.idClientGameMsg_PlayAISound.message"],
-      "probe": { "fixture": "arena_ai", "lua": "ai_source=assert(first('ai')); ok=audio.play_ai_sound('local',ai_source,native('play_amb_3d_electrical_01'),'body_loop')", "expect": "ok and ai_source:run_event('stopSound',6)", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "arena_ai", "lua": "ai_source=assert(first('ai')); ok=audio.play_ai_sound('local',ai_source,native('play_sfx_powercell_hum'),'body_loop')", "expect": "ok and ai_source:run_event('stopSound',6)", "frames": 3, "observe": { "read": "audio_playing", "field": "playing_count", "op": "gt", "value": 0 } },
       "doc": "Sends the selected clients a stock AI sound message for a networked AI and sound declaration."
     },
     {
@@ -745,7 +745,7 @@
       ],
       "realm": "client", "teardown": "audio",
       "covers": ["audio.idEntity.StartSoundShader", "ai.idAI2.slot093_StartSoundShaderThreaded", "entity.idEntity.slot093_StartSoundShader"],
-      "probe": { "fixture": "room_entities", "lua": "source=assert(first('player')); ok=source:play_sound(native('play_amb_3d_electrical_01'),'body_loop')", "expect": "source:play_sound(native('play_sfx_ben_hihat_closed_01'),'body_loop') and ok", "frames": 3, "observe": { "read": "audio_playing", "field": "sounding_entities", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "room_entities", "lua": "source=assert(first('player')); ok=source:play_sound(native('play_sfx_powercell_hum'),'body_loop')", "expect": "source:play_sound(native('play_sfx_ben_hihat_closed_01'),'body_loop') and ok", "frames": 3, "observe": { "read": "audio_playing", "field": "sounding_entities", "op": "gt", "value": 0 } },
       "doc": "Starts a sound on this entity on the calling machine."
     },
     {

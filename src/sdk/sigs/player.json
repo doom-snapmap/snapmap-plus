@@ -10,6 +10,15 @@
   ],
   "signatures": [
     {
+      "name": "PlayerGetCameraView",
+      "pattern": "48 89 5C 24 10 56 48 83 EC 30 48 8B 01 49 8B F0",
+      "rva_vk": "0xDC80D0",
+      "rva_gl": "0xDC7780",
+      "detours": [
+        { "in": "backend/script/api/player/script_api_player_camera.c", "steal": 16 }
+      ]
+    },
+    {
       "name": "PlayerCalcRenderView",
       "pattern": "40 56 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ??",
       "rva_vk": "0xE3F710",

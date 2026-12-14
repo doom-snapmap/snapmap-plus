@@ -257,6 +257,8 @@ void                    sh_script_weapon_clear_props(void);
 
 #ifndef SH_SCRIPT_PURE
 int  sh_script_weapon_install(const uint8_t *module_base);
+/* Shared by before_throw_item and the player's equipment lifecycle. */
+void sh_script_weapon_throw(void *hands, int slot, float speed);
 int  sh_script_weapon_install_cook_duration(const uint8_t *module_base);
 /* Called at every Play begin (scripted or unscripted) to clear stale intro overrides
  * and lazily install the pickup/GiveWeapon/intro bringup detours. */

@@ -80,9 +80,9 @@ Player physics, movement mode, view angles and the input record that on.before_p
 | `on.player_move(key, fn(player, move) [, opts])` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
 | `on.player_spawn(key, fn(player, info) [, opts])` |  | notify | server | Reports each player at first observation and after each completed respawn. |
 | `on.before_player_use(key, fn(player, target) [, opts])` | `boolean\|nil` Return false to cancel the action. | filter | server | Runs before an attempt to use the focused entity. |
-| `on.before_player_equipment(key, fn(player, item, action) [, opts])` | `boolean\|nil` Return false to cancel the action. | filter | server | Runs before an equipment use or pickup. |
+| `on.before_player_equipment(key, fn(player, item, action) [, opts])` | `boolean\|nil` Return false to cancel the action. | filter | server | Runs before an equipment use, including a SnapMap quick-item throw, or a pickup. |
 | `on.player_use(key, fn(player, target) [, opts])` |  | notify | server | Reports successful use of the focused entity. |
-| `on.player_equipment(key, fn(player, item, action) [, opts])` |  | notify | server | Reports successful equipment use and pickup. |
+| `on.player_equipment(key, fn(player, item, action) [, opts])` |  | notify | server | Reports successful equipment use, including a SnapMap quick-item throw, and pickup. |
 | `on.player_jump(key, fn(player) [, opts])` |  | notify | server | Reports the physics jump callback for a player. |
 | `on.player_land(key, fn(player, fall) [, opts])` |  | notify | server | Reports ground contact after a fall, whose damage can be changed in on.before_damage when hit.fall is present. |
 | `on.player_inventory(key, fn(player, item, action, count, flag_a, flag_b) [, opts])` |  | notify | server | Reports inventory changes before the engine handles the notification. |

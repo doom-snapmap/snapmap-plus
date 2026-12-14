@@ -346,7 +346,7 @@ function on.player_spawn(key, handler, opts) end
 ---@param opts? table Priority, class or entityDef filter.
 function on.before_player_use(key, handler, opts) end
 
----Runs before an equipment use or pickup.
+---Runs before an equipment use, including a SnapMap quick-item throw, or a pickup.
 ---Realm: server. Handlers combine: filter.
 ---The handler may return boolean|nil: Return false to cancel the action.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
@@ -361,7 +361,7 @@ function on.before_player_equipment(key, handler, opts) end
 ---@param opts? table Priority, class or entityDef filter.
 function on.player_use(key, handler, opts) end
 
----Reports successful equipment use and pickup.
+---Reports successful equipment use, including a SnapMap quick-item throw, and pickup.
 ---Realm: server. Handlers combine: notify.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, item: string|nil, action: string)

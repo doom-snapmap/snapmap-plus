@@ -20,7 +20,7 @@ static void pause_world(void *m) { CHECK(m == world + 0x49d210); paused = 1; }
 static void resume_world(void *m) { CHECK(m == world + 0x49d210); paused = 0; }
 static unsigned char is_paused(void *m) { (void)m; return (unsigned char)paused; }
 static int frame(void *m) { (void)m; return 73; }
-static int rate(void *m, int group) { CHECK(m == world + 0x49d210 && group == 1); return hz; }
+static int rate(void *m, int group) { CHECK(m == world + 0x49d210 && group == 2); return group == 2 ? hz : 208; }
 static float elapsed(void *m, int group) { (void)m; CHECK(group == 1); return 5.5f; }
 static float step(void *m, int group) { (void)m; CHECK(group == 1); return 0.125f; }
 static float real(void *m) { (void)m; return 9.5f; }

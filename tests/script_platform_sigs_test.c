@@ -35,7 +35,7 @@ static const sh_sig_id k_player[] = {
     SH_SIG_PlayerUpdateWeaponKick
 };
 static const sh_sig_id k_camera[] = {
-    SH_SIG_PlayerCalcRenderView, SH_SIG_RenderViewSetFOV, SH_SIG_PlayerPresent3PBody, SH_SIG_AnimatedEntityPresent,
+    SH_SIG_PlayerGetCameraView, SH_SIG_PlayerCalcRenderView, SH_SIG_RenderViewSetFOV, SH_SIG_PlayerPresent3PBody, SH_SIG_AnimatedEntityPresent,
     SH_SIG_PlayerUpdate3PAnim, SH_SIG_PlayerEnableFPHands, SH_SIG_PlayerSetControl, SH_SIG_PlayerReleaseControl,
     SH_SIG_PlayerResetControl, SH_SIG_PlayerViewFadeTo, SH_SIG_PlayerViewFadeLetterbox
 };
@@ -171,6 +171,7 @@ static void check_image(const char *path)
         CHECK(st[0x24] == 0x0F && st[0x25] == 0xB7 && st[0x26] == 0x81 &&
               *(const uint32_t *)(st + 0x27) == SH_ALIGNED_BASE_ANIM_OFF);
     }
+    check_clean_detour(base, g_rva[SH_SIG_PlayerGetCameraView],       SH_CAM_GET_VIEW_STOLEN,      "GetCameraView");
     check_rip_load_detour(base, g_rva[SH_SIG_PlayerCalcRenderView],    SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD, "CalculateRenderView");
     check_clean_detour(base, g_rva[SH_SIG_PlayerPresent3PBody],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
     check_clean_detour(base, g_rva[SH_SIG_PlayerUpdate3PAnim],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");

@@ -2,6 +2,7 @@
  * Keep the exact native signatures here and the placement data in hooks/player.json. */
 #ifndef SH_SCRIPT_PLAYER_LIFECYCLE_H
 #define SH_SCRIPT_PLAYER_LIFECYCLE_H
+#include "../weapon/script_api_weapon.h"
 
 static struct {
     uint32_t id;
@@ -194,6 +195,8 @@ static const struct {
     { SH_SCRIPT_HOOK_BEFORE_PLAYER_USE, SH_API_SITE_PLAYER_USE, use_focus },
     { SH_SCRIPT_HOOK_PLAYER_USE, SH_API_SITE_PLAYER_USE, use_focus },
     { SH_SCRIPT_HOOK_PLAYER_JUMP, SH_API_SITE_PLAYER_JUMP, player_jump },
+    { SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT, SH_API_SITE_WEAPON_THROW_ITEM, sh_script_weapon_throw },
+    { SH_SCRIPT_HOOK_PLAYER_EQUIPMENT, SH_API_SITE_WEAPON_THROW_ITEM, sh_script_weapon_throw },
     { SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT, SH_API_SITE_PLAYER_EQUIP, use_equipment },
     { SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT, SH_API_SITE_PLAYER_PICKUP, pickup_equipment },
     { SH_SCRIPT_HOOK_PLAYER_EQUIPMENT, SH_API_SITE_PLAYER_EQUIP, use_equipment },

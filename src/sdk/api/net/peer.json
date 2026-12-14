@@ -178,7 +178,7 @@
         "frames": 3,
         "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
       },
-      "doc": "Returns the round trip to the host in milliseconds, or nil without a lobby user."
+      "doc": "Returns the round trip to the host in milliseconds, zero for the host or nil without a lobby user or measurement."
     },
     {
       "name": "voice_state", "form": "method", "on": "peer", "c": "l_peer_voice_state",

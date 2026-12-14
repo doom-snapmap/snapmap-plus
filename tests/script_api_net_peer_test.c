@@ -506,6 +506,7 @@ static void test_presence(void)
     as_host();
     g_voice = 0;
     g_users[1].team = 3;
+    g_users[0].ping = g_users[2].ping = 9999;
     g_users[1].ping = 91;
     g_trace[0] = 0;
     CHECK(run_lua(
@@ -513,6 +514,7 @@ static void test_presence(void)
         EXPECT_ERR_LUA
         STEP_LUA
         "local a=net.peer(0); local b=net.peer(1)\n"
+        "assert(net.peer(-1):ping()==0 and b:ping()==nil)\n"
         "assert(a:slot()==1 and a:player():slot()==1 and a:team()==3 and a:ping()==91)\n"
         "assert(a:voice_state()=='VOICECHAT_STATE_NO_MIC' and b:voice_state()==nil)\n"
         "expect_err(function() a.team(1) end, 'needs a peer')\n"

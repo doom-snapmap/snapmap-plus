@@ -84,7 +84,7 @@
       "realm": "client", "teardown": "hud",
       "needs": ["AddDialogWrapper", "ClearDialogWrapper", "DialogAction"],
       "covers": ["ui.idMenuManager_Dialog.dialog"],
-      "probe": { "fixture": "arena_player", "lua": "ok=ui.ask('Probe','Close this dialog',{callback=function(v) answer=v end})", "expect": "ok and type(answer)=='boolean'", "frames": 3, "provoke": { "step": "keys", "params": { "seq": ["enter"] } } },
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.ask('Probe','Close this dialog',{callback=function(v) answer=v end})", "expect": "ok and type(answer)=='boolean'", "frames": 30, "provoke": { "step": "keys", "params": { "seq": ["wait:0.45", "enter"], "settle_ms": 400 } } },
       "doc": "Shows one local shell question and calls the optional callback with the answer."
     },
     {

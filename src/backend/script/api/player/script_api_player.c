@@ -1314,6 +1314,16 @@ int sh_script_player_event(int kind, const sh_player_event *event)
     return d.cancel;
 }
 
+/* A loadout with an indexed list already emits use events from
+ * UseEquipmentItem. SnapMap instead commits quick items in ThrowItem. */
+int sh_script_player_throw_event(void *player, const char *item, int indexed_count, int before)
+{
+    sh_player_event ev = {player, NULL, item, "use"};
+    if (!item || indexed_count != 0) return 0;
+    return sh_script_player_event(before ? SH_SCRIPT_HOOK_BEFORE_PLAYER_EQUIPMENT :
+                                  SH_SCRIPT_HOOK_PLAYER_EQUIPMENT, &ev);
+}
+
 #ifndef SH_SCRIPT_PURE
 #include "script_player_lifecycle.h"
 #endif

@@ -149,7 +149,7 @@ function game.frame() end
 ---@return number|nil
 function game.frame_time() end
 
----Returns the simulation frequency of the game time group in ticks per second.
+---Returns the fixed simulation frequency in ticks per second.
 ---Realm: shared. Leaves behind: none.
 ---@return integer|nil
 function game.tick_rate() end

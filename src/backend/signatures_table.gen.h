@@ -1995,6 +1995,9 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "PlayerFilterUserCmd",
       "48 8B C4 53 41 54 41 57 48 81 EC D0 00 00 00",
       0xE2C880u, 0xE2BD70u },
+    { "PlayerGetCameraView",
+      "48 89 5C 24 10 56 48 83 EC 30 48 8B 01 49 8B F0",
+      0xDC80D0u, 0xDC7780u },
     { "PlayerGetZoomFraction",
       "48 89 5C 24 10 57 48 83 EC 40 48 8B 01 BA 02 00 00 00 48 8B F9 FF 90 78 06 00 00 48 8B C8 E8 ?? "
       "?? ?? ?? 48 8B D8 48 85 C0 0F 84 C1 00 00 00 48 8B C8 E8 ?? ?? ?? ?? 85 C0 0F 84 B1 00 00 00",
@@ -3375,20 +3378,20 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     8, 8, 8, 8, 8, 8, 29, 24, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
     8, 8, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 8, 27,
     27, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 24, 19, 8, 8, 8, 13, 13, 13, 8, 25, 24, 24,
-    24, 25, 24, 25, 25, 24, 24, 8, 8, 8, 25, 29, 25, 29, 25, 25, 29, 28, 28, 29, 28, 25, 25, 25,
-    29, 25, 25, 25, 25, 25, 29, 29, 25, 28, 25, 29, 25, 29, 25, 25, 25, 25, 29, 20, 8, 8, 8, 8,
-    8, 20, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 26, 26,
-    26, 26, 26, 26, 8, 29, 28, 8, 26, 8, 8, 8, 8, 8, 8, 25, 8, 8, 8, 8, 8, 8, 8, 9,
-    8, 8, 16, 16, 16, 16, 16, 12, 12, 8, 12, 20, 20, 26, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
-    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 8, 8, 8, 8, 8, 8, 8, 25, 15, 8, 8, 8, 8,
-    8, 27, 10, 27, 27, 8, 27, 9, 8, 8, 8, 27, 8, 8, 8, 8, 8, 8, 8, 8, 27, 8, 8, 8,
-    8, 8, 8, 8, 10, 27, 27, 27, 8, 8, 8, 8, 11, 11, 8, 8, 2, 2, 8, 2, 8, 8, 8, 8,
-    8, 8, 8, 8, 23, 8, 8, 29, 29, 29, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 4, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28, 28, 28,
-    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29, 29, 29,
-    18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29, 8, 8,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
+    24, 25, 24, 25, 25, 24, 24, 8, 8, 8, 25, 29, 25, 29, 25, 25, 25, 29, 28, 28, 29, 28, 25, 25,
+    25, 29, 25, 25, 25, 25, 25, 29, 29, 25, 28, 25, 29, 25, 29, 25, 25, 25, 25, 29, 20, 8, 8, 8,
+    8, 8, 20, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 26,
+    26, 26, 26, 26, 26, 8, 29, 28, 8, 26, 8, 8, 8, 8, 8, 8, 25, 8, 8, 8, 8, 8, 8, 8,
+    9, 8, 8, 16, 16, 16, 16, 16, 12, 12, 8, 12, 20, 20, 26, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 8, 8, 8, 8, 8, 8, 8, 25, 15, 8, 8, 8,
+    8, 8, 27, 10, 27, 27, 8, 27, 9, 8, 8, 8, 27, 8, 8, 8, 8, 8, 8, 8, 8, 27, 8, 8,
+    8, 8, 8, 8, 8, 10, 27, 27, 27, 8, 8, 8, 8, 11, 11, 8, 8, 2, 2, 8, 2, 8, 8, 8,
+    8, 8, 8, 8, 8, 23, 8, 8, 29, 29, 29, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 4, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29, 29,
+    29, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
+    18, 18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29, 8,
+    8, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
@@ -3400,7 +3403,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 5;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[177] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[178] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3484,6 +3487,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[177] = {
     { SH_SIG_ParticleContext, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/particlemotion.c" },
     { SH_SIG_ParticleWriteVerts, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/particlemotion.c" },
     { SH_SIG_PlayerApplyWeaponCustomization, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
+    { SH_SIG_PlayerGetCameraView, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/script/api/player/script_api_player_camera.c" },
     { SH_SIG_PlayerHudUpdateHudInfo, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_PlayerJump, 0x0u, -1, 19, SH_SIG_RELOCATES, 0xCu, "backend/script/api/player/script_api_player.c" },
     { SH_SIG_PlayerKilled, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/script_hooks.c" },
@@ -3579,4 +3583,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[177] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 177;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 178;
