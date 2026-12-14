@@ -123,6 +123,18 @@
 ---| "HUDSTATE_ALL"
 ---| "HUDSTATE_CINEMATIC"
 
+---The engine enum voiceState_t: one of its member names.
+---@alias voiceState_t
+---| "VOICECHAT_STATE_NO_MIC"
+---| "VOICECHAT_STATE_MUTED_LOCAL"
+---| "VOICECHAT_STATE_MUTED_REMOTE"
+---| "VOICECHAT_STATE_MUTED_ALL"
+---| "VOICECHAT_STATE_NOT_TALKING"
+---| "VOICECHAT_STATE_TALKING"
+---| "VOICECHAT_STATE_TALKING_GLOBAL"
+---| "VOICECHAT_STATE_INVALID"
+---| "NUM_VOICECHAT_STATE"
+
 ---Every handle, whatever its kind: each kind with no parent inherits these calls, and so every kind does.
 ---@class Handle
 local Handle = {}

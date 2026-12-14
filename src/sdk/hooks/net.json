@@ -1,0 +1,88 @@
+{
+  "sites": [
+    {
+      "site": "add_users",
+      "kind": "inline",
+      "doc": "AddUsers returns the accepted lobby users in the last argument.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idLobby*",
+          "idBitMsg*",
+          "int",
+          "void*",
+          "int*",
+          "void*"
+        ]
+      },
+      "target": "NetLobbyAddUsers",
+      "stolen": 20
+    },
+    {
+      "site": "remove_users",
+      "kind": "inline",
+      "doc": "RemoveUsers receives a list of lobby user IDs before compaction.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idLobby*",
+          "void*"
+        ]
+      },
+      "target": "NetLobbyRemoveUsers",
+      "stolen": 20
+    },
+    {
+      "site": "player_join",
+      "kind": "inline",
+      "doc": "The co-op challenge calls this base join implementation at slot +0xA28.",
+      "args": [],
+      "call": {
+        "returns": "bool",
+        "params": [
+          "idGameChallenge*",
+          "void*",
+          "idPlayer*",
+          "bool"
+        ]
+      },
+      "target": "NetChallengeJoin",
+      "stolen": 14
+    },
+    {
+      "site": "chat",
+      "kind": "inline",
+      "doc": "Process a received BroadcastTextChat on this machine.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "void*"
+        ]
+      },
+      "target": "NetChatProcess",
+      "stolen": 15
+    },
+    {
+      "site": "before_chat",
+      "kind": "inline",
+      "doc": "QueueReliableClientGameMsg reads the message before relaying it to the other peers.",
+      "args": [],
+      "call": {
+        "returns": "void",
+        "params": [
+          "idGameLocal*",
+          "void*",
+          "idBitMsg*",
+          "int"
+        ]
+      },
+      "target": "NetQueueClientMessage",
+      "stolen": 15,
+      "fix": "relative_jcc",
+      "fix_at": 3
+    }
+  ]
+}

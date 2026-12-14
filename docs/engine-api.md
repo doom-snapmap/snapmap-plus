@@ -78,7 +78,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `item` | `i` | `idInventoryItem` | An item in the live inventory of its owner. |
 | `weapon` | `w` | `idWeapon` | An inventory weapon, including its inherited item methods. |
 | `movie` | `mv` | `idSWF` | A private ActionScript movie loaded for this mod. |
-| `peer` | `peer` | `lobbyUser_t` | A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil. |
+| `peer` | `peer` | `lobbyUser_t` | A person tracked by lobby user ID for one stay in the session, with a new handle on each return even if the connection or player slot is reused. |
 | `physics_body` | `body` | `idPhysics` | A zero-based body of an entity, valid while the owner and index still exist. |
 | `sound` | `snd` | `idSoundWorld_SoundHandle` | One spatial sound started by audio.play_at, valid while the sound world owns its emitter. |
 | `status_effect` | `fx` | `idStatusEffect` | A condition in the active effect list of a player. |
@@ -132,7 +132,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 19 |
 | [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 39 | 9 |
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
-| [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
+| [`net`](api/net.md) | `net`, `peer` | 41 | 6 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |

@@ -9,3 +9,6 @@
 { "engine", "before_input_event", SH_API_REALM_CLIENT },
 { "engine", "pre_tick", SH_API_REALM_SHARED },
 { "engine", "tick", SH_API_REALM_SHARED },
+{ "engine", "peer_join", SH_API_REALM_SHARED },
+{ "engine", "peer_leave", SH_API_REALM_SHARED },
+{ "engine", "chat", SH_API_REALM_SHARED },

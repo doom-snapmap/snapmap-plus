@@ -96,6 +96,99 @@
       ],
       "rva_vk": "0x1886230",
       "rva_gl": "0x1884360"
+    },
+    {
+      "name": "NetLobbyAddUsers",
+      "doc": "AddUsers returns the accepted lobby users in the last argument.",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 C0 B5 FF FF",
+      "rva_vk": "0x197E5C0",
+      "rva_gl": "0x1972C90"
+    },
+    {
+      "name": "NetLobbyRemoveUsers",
+      "doc": "RemoveUsers receives a list of lobby user IDs before compaction.",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 10 DC FF FF",
+      "rva_vk": "0x19850C0",
+      "rva_gl": "0x1979790"
+    },
+    {
+      "name": "NetChallengeJoin",
+      "doc": "The co-op challenge calls this base join implementation at slot +0xA28.",
+      "pattern": "40 53 56 57 41 56 48 83 EC 58 41 0F B6 F1 4D 8B F0",
+      "rva_vk": "0x859470",
+      "rva_gl": "0x858300"
+    },
+    {
+      "name": "NetChatProcess",
+      "doc": "Process a received BroadcastTextChat on this machine.",
+      "pattern": [
+        "48 8B C4 57 41 56 41 57 48 81 EC 10 01 00 00 48 C7 44 24 30 FE FF FF FF",
+        "48 89 58 10 48 89 68 18"
+      ],
+      "rva_vk": "0xB29410",
+      "rva_gl": "0xB28AB0"
+    },
+    {
+      "name": "NetQueueClientMessage",
+      "doc": "QueueReliableClientGameMsg reads the message before relaying it to the other peers.",
+      "pattern": "48 85 D2 0F 84 C8 05 00 00 55 53 56 57 41 54 41 55",
+      "rva_vk": "0xB3AB90",
+      "rva_gl": "0xB3A260"
+    },
+    {
+      "name": "NetChatMembership",
+      "doc": "Local recipient group bits used by chat Process and the HUD.",
+      "pattern": [
+        "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ??",
+        "?? 84 C0 74 0E"
+      ],
+      "rva_vk": "0xDBEC90",
+      "rva_gl": "0xDBE2E0"
+    },
+    {
+      "name": "NetChatRecipients",
+      "doc": "Stock outgoing chat groups for this player and game mode.",
+      "pattern": "40 56 57 48 83 EC 28 48 8B F1 48 8B 0D",
+      "rva_vk": "0xDBEE30",
+      "rva_gl": "0xDBE480"
+    },
+    {
+      "name": "NetLocalHud",
+      "doc": "Get the local HUD for a player slot.",
+      "pattern": "48 83 EC 28 48 8B C1 83 FA FF 74 19 33 C9 48 05 F4 D4 49 00",
+      "rva_vk": "0x3931C0",
+      "rva_gl": "0x392A90"
+    },
+    {
+      "name": "NetSendChatText",
+      "doc": "SendChatText constructs BroadcastTextChat as the local user and calls SendReliable.",
+      "pattern": [
+        "40 55 56 57 48 81 EC D0 00 00 00 48 C7 44 24 28 FE FF FF FF 48 89 9C 24",
+        "F0 00 00 00"
+      ],
+      "rva_vk": "0x3B4DC0",
+      "rva_gl": "0x3B44E0"
+    },
+    {
+      "name": "NetBackendPump",
+      "doc": "Identify idLobbyBackendWin by slot +0x58 before reading its Steam lobby.",
+      "pattern": "40 55 41 54 41 55 41 56 41 57 48 8D AC 24 70 BB FF FF",
+      "rva_vk": "0x197AE80",
+      "rva_gl": "0x196F730"
+    },
+    {
+      "name": "NetDisconnectReason",
+      "doc": "Read the Steam lobby disconnect reason name.",
+      "pattern": "83 79 08 00 74 13 B8 01 00 00 00 48 8D 0D",
+      "rva_vk": "0x1AB94C0",
+      "rva_gl": "0x1AD3400"
+    },
+    {
+      "name": "NetChatAppend",
+      "doc": "Append to the HUD chat list. The pattern extends past this short thunk to distinguish it from four others.",
+      "pattern": "48 8B 49 18 48 85 C9 0F 85 ?? ?? ?? ?? C3 CC CC 40 53 B8 40 40 00 00",
+      "rva_vk": "0xE767B0",
+      "rva_gl": "0xE75CA0"
     }
   ]
 }

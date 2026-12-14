@@ -232,6 +232,9 @@
 "script_api_game_rules.gen.h difficulty l_difficulty SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* net */
+"script_api_net.gen.h is_admin l_net_is_admin SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_net.gen.h say l_net_say SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_net.gen.h print_chat l_net_print_chat SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_net.gen.h realm l_net_realm SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_net.gen.h is_client l_net_is_client SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_net.gen.h is_host l_net_is_host SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
@@ -249,6 +252,10 @@
 "script_api_net.gen.h net_var l_on_net_var SH_SCRIPT_API_FIELD SH_API_NS_ON SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 
 /* net peer */
+"script_api_net_peer.gen.h slot l_peer_slot SH_SCRIPT_API_METHOD SH_API_KIND_PEER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_net_peer.gen.h team l_peer_team SH_SCRIPT_API_METHOD SH_API_KIND_PEER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_net_peer.gen.h ping l_peer_ping SH_SCRIPT_API_METHOD SH_API_KIND_PEER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
+"script_api_net_peer.gen.h voice_state l_peer_voice_state SH_SCRIPT_API_METHOD SH_API_KIND_PEER SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_net_peer.gen.h peers l_net_peers SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_net_peer.gen.h peer l_net_peer SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_net_peer.gen.h slot_player l_net_slot_player SH_SCRIPT_API_FIELD SH_API_NS_NET SH_API_REALM_SHARED SH_API_NO_UPVALUE",

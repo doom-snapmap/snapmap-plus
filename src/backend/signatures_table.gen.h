@@ -1737,6 +1737,34 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 5C 24 08 48 89 74 24 18 48 89 7C 24 20 4D 8B 08 33 C9 44 0F B7 1A 49 8B D8 48 8B FA 66 41 "
       "39 49 04",
       0x496790u, 0x494E90u },
+    /* Identify idLobbyBackendWin by slot +0x58 before reading its Steam lobby. */
+    { "NetBackendPump",
+      "40 55 41 54 41 55 41 56 41 57 48 8D AC 24 70 BB FF FF",
+      0x197AE80u, 0x196F730u },
+    /* The co-op challenge calls this base join implementation at slot +0xA28. */
+    { "NetChallengeJoin",
+      "40 53 56 57 41 56 48 83 EC 58 41 0F B6 F1 4D 8B F0",
+      0x859470u, 0x858300u },
+    /* Append to the HUD chat list. The pattern extends past this short thunk to distinguish it from four others. */
+    { "NetChatAppend",
+      "48 8B 49 18 48 85 C9 0F 85 ?? ?? ?? ?? C3 CC CC 40 53 B8 40 40 00 00",
+      0xE767B0u, 0xE75CA0u },
+    /* Local recipient group bits used by chat Process and the HUD. */
+    { "NetChatMembership",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 0E",
+      0xDBEC90u, 0xDBE2E0u },
+    /* Process a received BroadcastTextChat on this machine. */
+    { "NetChatProcess",
+      "48 8B C4 57 41 56 41 57 48 81 EC 10 01 00 00 48 C7 44 24 30 FE FF FF FF 48 89 58 10 48 89 68 18",
+      0xB29410u, 0xB28AB0u },
+    /* Stock outgoing chat groups for this player and game mode. */
+    { "NetChatRecipients",
+      "40 56 57 48 83 EC 28 48 8B F1 48 8B 0D",
+      0xDBEE30u, 0xDBE480u },
+    /* Read the Steam lobby disconnect reason name. */
+    { "NetDisconnectReason",
+      "83 79 08 00 74 13 B8 01 00 00 00 48 8D 0D",
+      0x1AB94C0u, 0x1AD3400u },
     /* idGameLocal::IsServer: authoritative server/host check matching SendReliable. */
     { "NetGameIsServer",
       "40 55 48 83 EC 40 83 3D ?? ?? ?? ?? 00 48 8B E9 0F 84 33 01 00 00 48 8B 0D ?? ?? ?? ?? 48 89 5C "
@@ -1752,6 +1780,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 5C 24 18 56 57 41 56 48 83 EC 70 83 3D ?? ?? ?? ?? 00 4C 8B F2 48 8B F1 74 36 48 8B 0D ?? "
       "?? ?? ?? 48 8D 94 24 98 00 00 00 48 8B 01 FF 90",
       0xB36280u, 0xB35950u },
+    /* AddUsers returns the accepted lobby users in the last argument. */
+    { "NetLobbyAddUsers",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 C0 B5 FF FF",
+      0x197E5C0u, 0x1972C90u },
     /* idLobby::HandleReliableMsg: handles 0x00..0x31 and >0x32 (game_id = wire - 0x33); wire byte 0x32 is unhandled and silently ignored by vanilla DOOM 2016 peers. First 20 bytes are clean position-independent pushes + lea rbp,[rsp-0x8080]. */
     { "NetLobbyHandleReliable",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 80 7F FF FF B8 80 81 00 00 E8 ?? ?? ?? ?? 48 2B "
@@ -1763,6 +1795,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "85 D2 0F 88 9A 06 00 00 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 A8 B9 FF FF B8 58 47 00 "
       "00 E8 ?? ?? ?? ?? 48 2B E0",
       0x18093E0u, 0x180A070u },
+    /* RemoveUsers receives a list of lobby user IDs before compaction. */
+    { "NetLobbyRemoveUsers",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 10 DC FF FF",
+      0x19850C0u, 0x1979790u },
     /* idLobby::SendToPeers (vtable +0x50): sends gameMsgId + 0x33 to connected peers in peerMask, and when alsoLocal != 0 forwards locally to validator_manager->vtbl[+0x3D8]. */
     { "NetLobbySendToPeers",
       "40 55 57 41 55 41 56 41 57 48 83 EC 30 4D 8B F8 44 8B EA 48 8B F9 45 84 C9 74 14 48 8B 0D ?? ?? "
@@ -1773,12 +1809,24 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B 01 49 8B D9 41 8B F8 48 8B F1 FF 90 70 02 00 "
       "00 85 C0 78 3A 48 63 53 1C 44 8D 47 33",
       0x180CEE0u, 0x180DCD0u },
+    /* Get the local HUD for a player slot. */
+    { "NetLocalHud",
+      "48 83 EC 28 48 8B C1 83 FA FF 74 19 33 C9 48 05 F4 D4 49 00",
+      0x3931C0u, 0x392A90u },
     /* idPlayer::GetPeerMask: loads publication_session_slot at +0x0D and game_manager_slot at +0x26, calls session->GetActingGameStateLobby (+0x340) and returns 1 << peerIndex (0 for local host). */
     { "NetPlayerPeerMask",
       "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 40 03 00 00 44 8B 43 "
       "08 48 8D 54 24 30 48 8B 0D ?? ?? ?? ?? 48 8B F8 E8 ?? ?? 5C FF 4C 8B 07 48 8B CF 48 8B 54 24 30 "
       "41 FF 90 70 02 00 00 8B C8 33 C0 85 C9 78 08 B8 01 00 00 00 66 D3 E0",
       0xDD2180u, 0xDD17C0u },
+    /* QueueReliableClientGameMsg reads the message before relaying it to the other peers. */
+    { "NetQueueClientMessage",
+      "48 85 D2 0F 84 C8 05 00 00 55 53 56 57 41 54 41 55",
+      0xB3AB90u, 0xB3A260u },
+    /* SendChatText constructs BroadcastTextChat as the local user and calls SendReliable. */
+    { "NetSendChatText",
+      "40 55 56 57 48 81 EC D0 00 00 00 48 C7 44 24 28 FE FF FF FF 48 89 9C 24 F0 00 00 00",
+      0x3B4DC0u, 0x3B44E0u },
     /* CreateLocalSavedMapInternal: model.declChecksum (+0xB8) = id's hash of the map text; read for that hash function and the field, never hooked. */
     { "NewSavedMapDeclChecksumCall",
       "E8 ?? ?? ?? ?? 89 87 B8 00 00 00 E8",
@@ -3277,21 +3325,22 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     8, 8, 8, 24, 8, 8, 8, 29, 29, 8, 8, 8, 8, 29, 8, 8, 27, 19, 19, 8, 8, 8, 8, 8,
     8, 8, 8, 8, 8, 27, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 6, 6, 6, 6, 6, 6, 25, 8,
     8, 8, 8, 8, 8, 8, 29, 24, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 23, 23, 23, 23, 23, 23, 23, 23, 8, 27, 27, 8, 8, 8, 8, 8, 8, 8, 24, 19, 8, 8,
-    8, 13, 13, 13, 8, 25, 24, 24, 24, 25, 24, 25, 25, 24, 24, 8, 8, 8, 25, 29, 25, 29, 25, 25,
-    29, 28, 28, 29, 28, 25, 25, 25, 29, 25, 25, 25, 25, 25, 29, 29, 25, 28, 25, 29, 25, 29, 25, 25,
-    25, 25, 29, 20, 8, 8, 8, 8, 8, 20, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 26, 26, 26, 26, 26, 26, 8, 29, 28, 8, 26, 8, 8, 8, 8, 8, 8, 25,
-    8, 8, 8, 8, 8, 8, 8, 9, 8, 8, 16, 16, 16, 16, 16, 12, 12, 8, 12, 20, 20, 26, 20, 20,
-    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 8, 8, 8, 8, 8,
-    8, 8, 25, 15, 8, 8, 8, 8, 8, 10, 8, 9, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 27,
-    8, 8, 8, 8, 8, 8, 8, 10, 27, 8, 8, 8, 8, 11, 11, 8, 8, 2, 2, 8, 2, 8, 8, 8,
-    8, 8, 8, 8, 8, 23, 8, 8, 29, 29, 29, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 4, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28, 28,
-    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29, 29,
-    29, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29, 8,
-    8, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
+    8, 8, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 8, 27,
+    27, 8, 8, 8, 8, 8, 8, 8, 24, 19, 8, 8, 8, 13, 13, 13, 8, 25, 24, 24, 24, 25, 24, 25,
+    25, 24, 24, 8, 8, 8, 25, 29, 25, 29, 25, 25, 29, 28, 28, 29, 28, 25, 25, 25, 29, 25, 25, 25,
+    25, 25, 29, 29, 25, 28, 25, 29, 25, 29, 25, 25, 25, 25, 29, 20, 8, 8, 8, 8, 8, 20, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 26, 26, 26, 26, 26, 26,
+    8, 29, 28, 8, 26, 8, 8, 8, 8, 8, 8, 25, 8, 8, 8, 8, 8, 8, 8, 9, 8, 8, 16, 16,
+    16, 16, 16, 12, 12, 8, 12, 20, 20, 26, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 8, 8, 8, 8, 8, 8, 8, 25, 15, 8, 8, 8, 8, 8, 10, 8, 9,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 27, 8, 8, 8, 8, 8, 8, 8, 10, 27, 8, 8, 8,
+    8, 11, 11, 8, 8, 2, 2, 8, 2, 8, 8, 8, 8, 8, 8, 8, 8, 23, 8, 8, 29, 29, 29, 29,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 27, 27, 27, 27,
+    8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29, 29, 29, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
+    18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29, 8, 8, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8,
+    8, 8, 22, 22, 22, 22,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {

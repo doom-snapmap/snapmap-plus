@@ -29,7 +29,7 @@ local Player = {}
 ---@return integer|nil # The player's slot, 0 to 11, or nil when the player is gone.
 function Player:slot() end
 
----A person in the session (a lobby user) while they stay: a person who leaves and comes back is a new peer, and the old handle answers nil.
+---A person tracked by lobby user ID for one stay in the session, with a new handle on each return even if the connection or player slot is reused.
 ---@class Peer : Handle
 ---@field state table Your own values for this entity; they last as long as it does.
 local Peer = {}
@@ -53,6 +53,26 @@ function Peer:is_host() end
 ---Realm: shared. Leaves behind: none.
 ---@return integer|nil # -1 for the host's people, the client's peer index otherwise, or nil once the person left.
 function Peer:index() end
+
+---Returns the player slot assigned to this lobby user, or nil before assignment.
+---Realm: shared. Leaves behind: none.
+---@return integer|nil
+function Peer:slot() end
+
+---Returns the team assigned by the lobby, or nil without a lobby user.
+---Realm: shared. Leaves behind: none.
+---@return integer|nil
+function Peer:team() end
+
+---Returns the round trip to the host in milliseconds, or nil without a lobby user.
+---Realm: shared. Leaves behind: none.
+---@return integer|nil
+function Peer:ping() end
+
+---Returns the local voice manager state for this talker, or nil for an unknown talker.
+---Realm: shared. Leaves behind: none.
+---@return voiceState_t|nil
+function Peer:voice_state() end
 
 ---Co-op realm inspection, the session's people (net.peers), stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.var, net.on_var, e:set_net_var) over wire byte 0x32.
 ---@class Net
@@ -96,7 +116,7 @@ function net.player_peer(player) end
 
 ---Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index (0..15 or -1).
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index (0..15 or -1).
 ---@param text string Message text to show on the stock SnapMap Coop HUD.
 ---@param style? integer Stock SnapMap message style value; 0 when left out.
 ---@return boolean # True when delivered locally or queued for target peers.
@@ -104,21 +124,21 @@ function net.show_message(target, text, style) end
 
 ---Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param entity Entity|integer Networked SnapMap transmission entity handle or its spawn id.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.send_transmission(target, entity) end
 
 ---Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param entity Entity|integer Networked SnapMap codex entity handle or its spawn id.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.send_codex(target, entity) end
 
 ---Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param speaker_id integer SnapMap speaker id (first argument of notice_PlaySnapSpeaker).
 ---@param sound_id integer SnapMap sound id (second argument of notice_PlaySnapSpeaker).
 ---@param flags? integer Optional third integer argument of notice_PlaySnapSpeaker; 0 when left out.
@@ -127,14 +147,14 @@ function net.play_sound(target, speaker_id, sound_id, flags) end
 
 ---Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param speaker_id integer SnapMap speaker id to stop.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.stop_sound(target, speaker_id) end
 
 ---Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param music_id integer SnapMap music id.
 ---@param music_type? integer snapMusicType_t value (0..3); 0 when left out.
 ---@return boolean # True when delivered locally or queued for target peers.
@@ -142,28 +162,28 @@ function net.play_music(target, music_id, music_type) end
 
 ---Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param music_id integer SnapMap music id to stop.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.stop_music(target, music_id) end
 
 ---Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param camera Entity|integer Networked SnapMap camera entity handle or its spawn id.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.activate_camera(target, camera) end
 
 ---Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param camera Entity|integer Networked SnapMap camera entity handle or its spawn id.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.deactivate_camera(target, camera) end
 
 ---Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers.
 ---Realm: server. Leaves behind: net.
----@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param target Player|Peer|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
 ---@param hide_ids? integer[]|nil Array of integer SnapMap ids to hide on the target client.
 ---@param show_ids? integer[]|nil Array of integer SnapMap ids to show on the target client.
 ---@return boolean # True when delivered locally or queued for target peers.
@@ -210,6 +230,25 @@ function net.on_var(key, handler) end
 ---@return table # packet (1024 bytes a frame), values (16 a message), string (512 bytes), table_depth (4), table_entries (128), name (64 bytes a channel or key), unacked (4000 bytes in flight a peer), engine_queue (8000, the engine's drop point), held (16384 bytes held a peer), receive (16384 bytes a second a sender), peers (16), players (12), map_vars (512) and entity_vars (1024).
 function net.limits() end
 
+---Reports whether the acting lobby considers this machine its administrator.
+---Realm: shared. Leaves behind: none.
+---@return boolean
+function net.is_admin() end
+
+---Sends a line as the local player (HUD only in solo without a lobby user), returning false when blocked or unavailable.
+---Realm: shared. Leaves behind: net.
+---@param text string A nonempty line of at most 256 bytes.
+---@param team_only? boolean Restrict the game's normal recipients to your team when true, refusing if there is no team.
+---@return boolean
+function net.say(text, team_only) end
+
+---Adds a line to this machine's HUD chat feed without sending it to other players.
+---Realm: client. Leaves behind: hud.
+---@param text string A nonempty line of at most 256 bytes.
+---@param opts? { speaker?: string }
+---@return boolean
+function net.print_chat(text, opts) end
+
 ---Returns the people in the session as peer handles.
 ---Realm: shared. Leaves behind: none.
 ---@return Peer[] # One handle per person in the session, the local one included, in the lobby's order; solo play has one.
@@ -243,3 +282,39 @@ function NetHook:remove() end
 ---@param handler fun(entity: Entity, value: any, key: string)
 ---@return NetHook|nil # A handle whose :remove() method unregisters the listener, or nil when the entity is gone.
 function on.net_var(entity, key, handler) end
+
+---Reports each accepted user in the acting lobby.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(peer: Peer)
+---@param opts? table Priority, class or entityDef filter.
+function on.peer_join(key, handler, opts) end
+
+---Reports a player entering the map after the host submits the initial replicated variables.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_join(key, handler, opts) end
+
+---Reports a departing peer while the handle still resolves, with the local lobby's reason (possibly LOBBY_NOT_DISCONNECTED when a guest leaves).
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(peer: Peer, reason: string)
+---@param opts? table Priority, class or entityDef filter.
+function on.peer_leave(key, handler, opts) end
+
+---Reports a line addressed to the local player when the game processes it.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(peer: Peer|nil, text: string, team_only: boolean)
+---@param opts? table Priority, class or entityDef filter.
+function on.chat(key, handler, opts) end
+
+---Lets the host change or block incoming chat before relay and its own scripted lines before sending.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|string|nil: false blocks the line, a string replaces the text, and nil or true leaves it unchanged
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(peer: Peer|nil, text: string, team_only: boolean): boolean|string|nil
+---@param opts? table Priority, class or entityDef filter.
+function on.before_chat(key, handler, opts) end
