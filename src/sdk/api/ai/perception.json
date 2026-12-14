@@ -120,7 +120,7 @@
       "site": "ai:alert",
       "realm": "server", "teardown": "hooks",
       "covers": ["ai.idAIFSM.on_state"],
-      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); hits=0; on.ai_state(\"probe\",function(x,y,z) if x==d and y~=nil and z~=nil then hits=hits+1 end end); d:set_enemy(p)", "expect": "hits>0", "frames": 30, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "eq", "value": "ALERTCYCLE_COMBAT" } },
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); hits=0; on.ai_state(\"probe\",function(x,y,z) if x==d and y~=nil and z~=nil then hits=hits+1 end end); d:set_enemy(p)", "expect": "hits>0", "frames": 30, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.fsms.alertCycle" }, "field": "value", "op": "eq", "value": 3 } },
       "doc": "Reports alert cycle requests and state machine entries with their previous state."
     }
   ]

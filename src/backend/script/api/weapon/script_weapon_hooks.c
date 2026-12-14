@@ -16,6 +16,7 @@
 
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
+#include "../../script_hook_sites.h"
 #include "../../../entity.h"
 #include "../player/script_api_camera.h"
 #include "../player/script_api_player.h"
@@ -2932,11 +2933,16 @@ void sh_weapon_receive_magazine(int sender, const sh_mag_message *m)
     } __except (av_only(GetExceptionCode())) { /* A map transition invalidated the live item. */ }
 }
 
-enum { PICKUP_AVAILABLE = 14, PICKUP_PROMPT = 15, PICKUP_USE = 17, PICKUP_ACTIVATE = 19 };
 typedef unsigned char (*pickup_use_fn)(void *, void *, int);
+static const uint8_t *g_pickup_image;
 static void **g_pickup_vtable;
-static sh_weapon_pickup_gate_fn g_pickup_available, g_pickup_prompt, g_pickup_activate;
-static pickup_use_fn g_pickup_use;
+static sh_site_patch g_pickup_available, g_pickup_prompt, g_pickup_use, g_pickup_activate;
+static unsigned char we_pickup(void *component, void *actor);
+
+static sh_weapon_pickup_gate_fn pickup_gate(const sh_site_patch *patch, void *component)
+{
+    return (sh_weapon_pickup_gate_fn)sh_site_patch_original(patch, component);
+}
 
 static int pickup_alternate(void *component, void *actor, sh_weapon_pickup_entry *row)
 {
@@ -2959,7 +2965,7 @@ static unsigned char pickup_available(void *component, void *actor)
     sh_weapon_pickup_entry row;
     if (!pickup_component_ok(component)) return 0;
     return sh_weapon_pickup_gate(component, actor, pickup_alternate(component, actor, &row) ? &row : NULL,
-                                 g_pickup_available);
+                                 pickup_gate(&g_pickup_available, component));
 }
 
 static unsigned char pickup_prompt(void *component, void *actor)
@@ -2967,15 +2973,15 @@ static unsigned char pickup_prompt(void *component, void *actor)
     sh_weapon_pickup_entry row;
     if (!pickup_component_ok(component)) return 0;
     return sh_weapon_pickup_gate(component, actor, pickup_alternate(component, actor, &row) ? &row : NULL,
-                                 g_pickup_prompt);
+                                 pickup_gate(&g_pickup_prompt, component));
 }
 
 static unsigned char give_pickup_alternate(void *component, void *actor, const sh_weapon_pickup_entry *row)
 {
     useable_item_give_fn give = (useable_item_give_fn)g_tramp_useable_wep_give;
     if (!give) give = g_fn_useable_item_give;
-    if (!sh_weapon_pickup_gate(component, actor, row, g_pickup_prompt) ||
-        !sh_weapon_pickup_gate(component, actor, row, g_pickup_available) ||
+    if (!sh_weapon_pickup_gate(component, actor, row, pickup_gate(&g_pickup_prompt, component)) ||
+        !sh_weapon_pickup_gate(component, actor, row, pickup_gate(&g_pickup_available, component)) ||
         !give(component, actor, row)) return 0;
     ((uint8_t *)component)[0x120] = 1; /* alternateGiven, consumed by idProp2 */
     return 1;
@@ -2986,7 +2992,7 @@ static unsigned char pickup_use(void *component, void *actor, int mode)
     sh_weapon_pickup_entry row;
     if (!pickup_component_ok(component)) return 0;
     if (pickup_alternate(component, actor, &row)) return give_pickup_alternate(component, actor, &row);
-    return g_pickup_use(component, actor, mode);
+    return ((pickup_use_fn)sh_site_patch_original(&g_pickup_use, component))(component, actor, mode);
 }
 
 static unsigned char pickup_activate(void *component, void *actor)
@@ -2994,26 +3000,46 @@ static unsigned char pickup_activate(void *component, void *actor)
     sh_weapon_pickup_entry row;
     if (!pickup_component_ok(component)) return 0;
     if (pickup_alternate(component, actor, &row)) return give_pickup_alternate(component, actor, &row);
-    return g_pickup_activate(component, actor);
+    return pickup_gate(&g_pickup_activate, component)(component, actor);
 }
 
-static void install_pickup_slots(void)
+/* The common pickup site excludes this leaf. Both paths dispatch through
+ * we_pickup, with one saved stock continuation per primary table. Keep
+ * the leaf installed for scripted pickups even with no Lua listeners. */
+void sh_weap_restore_pickup_slots(void)
 {
-    void **vt = g_pickup_vtable;
-    const size_t span = (PICKUP_ACTIVATE - PICKUP_AVAILABLE + 1) * sizeof(void *);
-    DWORD protect;
-    if (g_pickup_activate || !vt || !g_fn_inv_find_by_decl || !g_fn_clip_size || !g_fn_useable_item_give) return;
-    if (!VirtualProtect(vt + PICKUP_AVAILABLE, span, PAGE_READWRITE, &protect)) return;
-    g_pickup_available = (sh_weapon_pickup_gate_fn)vt[PICKUP_AVAILABLE];
-    g_pickup_prompt = (sh_weapon_pickup_gate_fn)vt[PICKUP_PROMPT];
-    g_pickup_use = (pickup_use_fn)vt[PICKUP_USE];
-    g_pickup_activate = (sh_weapon_pickup_gate_fn)vt[PICKUP_ACTIVATE];
-    InterlockedExchangePointer(&vt[PICKUP_AVAILABLE], (void *)pickup_available);
-    InterlockedExchangePointer(&vt[PICKUP_PROMPT], (void *)pickup_prompt);
-    InterlockedExchangePointer(&vt[PICKUP_USE], (void *)pickup_use);
-    InterlockedExchangePointer(&vt[PICKUP_ACTIVATE], (void *)pickup_activate);
-    VirtualProtect(vt + PICKUP_AVAILABLE, span, protect, &protect);
-    backend_log("SCRIPTS: weapon pickup alternate reserve slots installed");
+    sh_site_patch_restore(&g_pickup_activate);
+    sh_site_patch_restore(&g_pickup_use);
+    sh_site_patch_restore(&g_pickup_prompt);
+    sh_site_patch_restore(&g_pickup_available);
+}
+
+static void install_pickup_slots(lua_State *L)
+{
+    static const char cls[] = "idUseableWeaponComponent";
+    static const struct { sh_site_patch *patch; unsigned slot; void *fn; } sites[] = {
+        { &g_pickup_available, 14, (void *)pickup_available },
+        { &g_pickup_prompt,    15, (void *)pickup_prompt },
+        { &g_pickup_use,       17, (void *)pickup_use },
+        { &g_pickup_activate,  19, (void *)we_pickup }
+    };
+    (void)L;
+    if (g_pickup_activate.placed || !g_pickup_vtable || !g_fn_inv_find_by_decl ||
+        !g_fn_clip_size || !g_fn_useable_item_give) return;
+    if (!sh_rtti_build(g_pickup_image, (uintptr_t)g_pickup_image) ||
+        sh_rtti_vtable(cls) != (const void *const *)g_pickup_vtable) {
+        backend_log("SCRIPTS: weapon pickup signature and RTTI disagree");
+        return;
+    }
+    for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; ++i) {
+        if (!sh_site_patch_vslot(sites[i].patch, cls, sites[i].slot, 0, NULL, sites[i].fn)) {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: weapon pickup slot %u: %s", sites[i].slot, sites[i].patch->why);
+            backend_log(msg);
+            sh_weap_restore_pickup_slots();
+            return;
+        }
+    }
 }
 
 /* Resolve from the running image; declaration offsets from earlier builds differ. */
@@ -3348,7 +3374,6 @@ void sh_script_weapon_play_begin(void)
 
     if (g_intro_hooks_attempted) return;
     g_intro_hooks_attempted = 1;
-    install_pickup_slots();
 
     we_install_reload();
 
@@ -3809,6 +3834,8 @@ int sh_script_weapon_install(const uint8_t *module_base)
         }
     }
     sh_script_weapon_set_engine(&k_weap_engine);
+    g_pickup_image = module_base;
+    sh_script_api_add_opener(install_pickup_slots);
     we_install(module_base);
     sh_script_weapon_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_DEPLOY, want_select_hook);

@@ -68,6 +68,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 | `camera` | `cam` | `idCamera` | A map camera that can take control of the local view. |
 | `effect` | `fx` | `idEntityFx` | A native effect entity identified by its spawn ID. |
 | `light` | `lt` | `idLight` | A map light, including a SnapMap dynamic point or spot light. |
+| `snapmap_camera` | `snapcam` | `idSnapMapGameEntity_Camera` | A placed SnapMap camera that supplies its own view. |
 | `speaker` | `spk` | `idSpeaker` | An entity that plays a sound shader on its voice channel. |
 | `timeline` | `tl` | `idTarget_Timeline` | A SnapMap Timeline. |
 | `trigger` | `trig` | `idTrigger` | A trigger that can be enabled or disabled. |
@@ -134,7 +135,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
 | [`net`](api/net.md) | `net`, `peer` | 34 | 1 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
-| [`player`](api/player.md) | `camera`, `player` | 43 | 14 |
+| [`player`](api/player.md) | `camera`, `player` | 47 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 14 | 2 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |

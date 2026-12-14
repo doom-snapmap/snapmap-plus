@@ -21,7 +21,7 @@
       "realm": "server", "client_callable": true, "teardown": "none",
       "needs": ["PhysicsSetupBox", "PhysicsContentsImmediate", "ClipTranslationModel", "PhysicsTranslate"],
       "covers": ["physics.idClip.Translation"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.trace_box(p+u*100,p-u*200,-v,v,{ignore=e})", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})) end; v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.trace_box(p+u*100,p-u*200,-v,v,{ignore=e})", "expect": "r and r.fraction<1", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
       "doc": "Sweeps a box with local bounds and optional initial angles."
     },
     {

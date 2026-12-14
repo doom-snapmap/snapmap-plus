@@ -124,7 +124,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["entity.classes.base", "physics.idPhysics.SetLinearVelocity"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); ok=e:set_velocity({0,0,350})", "expect": "ok and e:position().z>p.z and e:velocity().z>0", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); assert(e:wake_physics()) end; ok=e:set_velocity({0,0,350}); local function sample() speed=e:velocity().z; height=e:position().z; if (speed<=0 or height<=p.z) and tries<10 then tries=tries+1; after(0,sample) end end; tries=0; sample()", "expect": "ok and speed and speed>0 and height and height>p.z", "frames": 2, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "gt", "value": -1 } },
       "doc": "Sets the entity's velocity."
     },
     {
@@ -421,7 +421,7 @@
       ],
       "realm": "server", "teardown": "none",
       "covers": ["entity.idEntity.slot117_AddForce", "physics.idPhysics.AddForce", "physics.idPhysicsCallbacks.AddForce"],
-      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); e:wake_physics(); ok=e:add_force({0,0,900000},p,{body=0})", "expect": "ok and e:position().z>p.z", "frames": 3 },
+      "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=assert(fixture_entity('gravity_volume')):position(); p.y=p.y-300; p.z=48; if not net.is_client() then assert(e:set_position(p)); assert(e:set_velocity({0,0,0})); assert(e:wake_physics()) end; ok=e:add_force({0,0,3000000},p); local function sample() speed=e:velocity().z; height=e:position().z; if (speed<=0 or height<=p.z) and tries<10 then tries=tries+1; after(0,sample) end end; tries=0; sample()", "expect": "ok and speed and speed>0 and height and height>p.z", "frames": 2, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics.origin.2", "op": "gt", "value": -1 } },
       "doc": "Applies a world-space force at the given point or at the entity origin."
     },
     {

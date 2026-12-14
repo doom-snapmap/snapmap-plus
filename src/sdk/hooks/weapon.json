@@ -195,6 +195,7 @@
         "evidence": ".local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3420.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b37c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b38c0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3910.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3c20.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3d80.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3ec0.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b3f90.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_1409b4560.json; .local/shared-ghidra/engine-api-complete/weapon/xr_idUseableComponent_19_141451370.json"
       },
       "class": "idUseableComponent",
+      "except_subtrees": ["idUseableWeaponComponent"],
       "call": {
         "returns": "bool",
         "params": [

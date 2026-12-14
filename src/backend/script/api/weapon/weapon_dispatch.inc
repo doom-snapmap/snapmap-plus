@@ -103,7 +103,8 @@ static int push_pair(lua_State *L, void *raw)
 static unsigned char we_pickup(void *component, void *actor)
 {
     typedef unsigned char (*fn)(void *, void *);
-    fn original = (fn)sh_hook_site_original(WSITE(PICKUP), component);
+    fn original = *(void ***)component == g_pickup_vtable ? pickup_activate :
+                  (fn)sh_hook_site_original(WSITE(PICKUP), component);
     if ((!WACTIVE(BEFORE_PICKUP) && !WACTIVE(PICKUP)) || !actor ||
         sh_script_api_kind(actor) != SH_SCRIPT_KIND_PLAYER) return original(component, actor);
     weapon_notice ev = {actor, we_field(component, 0x10)};
@@ -466,8 +467,8 @@ static const char *we_place(int kind)
         we_install_reload();
         if (!g_tramp_reload) return "reload completion is unavailable";
     }
-    /* The existing alternate-ammo shim must sit below the common Use slot. */
-    if (kind == WH(BEFORE_PICKUP) || kind == WH(PICKUP)) install_pickup_slots();
+    if ((kind == WH(BEFORE_PICKUP) || kind == WH(PICKUP)) && !g_pickup_activate.placed)
+        return "the weapon pickup adapter is unavailable";
     for (unsigned i = 0; i < sizeof we_sites / sizeof *we_sites; ++i) {
         const weapon_site *s = &we_sites[i];
         if (s->hook != kind) continue;

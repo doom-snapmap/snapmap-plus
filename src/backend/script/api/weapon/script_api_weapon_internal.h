@@ -37,6 +37,7 @@ void     sh_weap_reset_diag_tracer_log(void);
 #endif
 
 #ifndef SH_SCRIPT_PURE
+void     sh_weap_restore_pickup_slots(void);
 int      sh_weap_want_tracer_hooks(void);
 void    *sh_weap_player_equipped(void *player);
 #endif

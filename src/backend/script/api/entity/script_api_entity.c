@@ -834,7 +834,7 @@ static int l_on_activate(lua_State *L) { return contact_register(L, "activate", 
 static int l_entities(lua_State *L)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    int num, n = 0, slots;
+    int num, n = 0, slots, filter_kind = -1;
     char own[SH_SCRIPT_SALT_CAP + 8], *name = NULL;
     size_t prefix = 0, size = 0;
     const char *cls = NULL, *def = NULL, *tag = NULL;
@@ -847,8 +847,11 @@ static int l_entities(lua_State *L)
         cls = sh_script_api_check_text(L, 1, "entity.all", "the class", SH_SCRIPT_TEXT_ANY);
     }
     for (int k = 0; cls && k < SH_API_KIND_COUNT; k++)
-        if (!strcmp(SH_API_KINDS[k].name, cls) && SH_API_KINDS[k].engine_class)
+        if (!strcmp(SH_API_KINDS[k].name, cls) && SH_API_KINDS[k].engine_class) {
+            filter_kind = k;
             cls = SH_API_KINDS[k].engine_class;
+            break;
+        }
     lua_newtable(L);
     if (!e || !e->slot_spawn_id || !e->resolve || !e->slots) return 1;
     if (def) {
@@ -866,7 +869,12 @@ static int l_entities(lua_State *L)
         if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
         ent = e->resolve(id);
         if (!ent) continue;
-        if (cls && (!e->is_class || e->is_class(ent, cls) != 1)) continue;
+        if (cls && (!e->is_class || e->is_class(ent, cls) != 1)) {
+            /* Both camera kinds implement the camera interface. A literal
+             * idCamera filter still selects only native idCamera instances. */
+            if (filter_kind != SH_API_KIND_CAMERA || sh_script_api_handle_kind(ent) != SH_API_KIND_SNAPMAP_CAMERA)
+                continue;
+        }
         if (def) {
             if (!e->def_name || !e->def_name(ent, name, size)) continue;
             if (_stricmp(name, def) && (_strnicmp(name, own, prefix) || _stricmp(name + prefix, def))) continue;

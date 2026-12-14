@@ -28,5 +28,12 @@ int main(void)
         "assert(fsm.transition('Next',function() return false end))\n"
         "assert(fsm.state('Idle',{enter=function() end}))\n"
         "assert(not pcall(fsm.state,'Idle',{})); print('passed')\n");
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    exercise(&e, "api = 1\n"
+        "for _,k in ipairs({'condition','snippet','transition','state'}) do\n"
+        " local ok,why=pcall(fsm[k],'Ready',function() end)\n"
+        " assert(not ok and why:find('\"fsm.'..k..'\" runs on the host; this peer is a client',1,true))\n"
+        "end; print('passed')\n");
+    sh_script_set_realm(SH_API_REALM_SERVER);
     return g_fail;
 }

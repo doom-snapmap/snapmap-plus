@@ -381,6 +381,29 @@ static void site_table(uint8_t *code)
         sh_hook_sites_idle();
         CHECK(ai && ai[2] == orig);
         CHECK(sh_hook_site_placed(S_ENTRY));                         /* an inline site stays */
+
+        /* The scripted pickup adapter owns four slots of an excluded leaf.
+         * An earlier trampoline must not truncate the table. Exercise both
+         * teardown orders, then reopen with the cached stock pointers. */
+        {
+            static sh_site_patch leaf[4];
+            const void *saved[SLOTS], *item = pl;
+            for (unsigned i = 0; i < SLOTS; ++i) saved[i] = pl[i];
+            for (int map = 0; map < 2; ++map) {
+                for (unsigned i = 0; i < 4; ++i) {
+                    CHECK(sh_site_patch_vslot(&leaf[i], "idPlayer", i, 0, NULL, g_vslot_marker));
+                    CHECK(sh_site_patch_original(&leaf[i], &item) == saved[i]);
+                }
+                CHECK(sh_rtti_slots(pl) == SLOTS);
+                CHECK(sh_hook_site_place(S_SLOT) && sh_hook_site_original(S_SLOT, &object) == orig);
+                CHECK(ai[2] == g_vslot_marker && pl[2] == g_vslot_marker);
+                if (!map) sh_hook_sites_idle();
+                CHECK(pl[2] == g_vslot_marker);
+                for (unsigned i = 4; i; --i) sh_site_patch_restore(&leaf[i-1]);
+                if (map) sh_hook_sites_idle();
+                CHECK(!memcmp(saved, pl, sizeof saved) && ai[2] == orig);
+            }
+        }
     }
 
     /* the listing sh_scripts hooks prints */

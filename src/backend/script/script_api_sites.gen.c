@@ -262,6 +262,7 @@ static const char *const k_except_weapon_damage_idinteractable[] = { "idInteract
 static const char *const k_except_weapon_damage_idjostleanimated[] = { "idJostleSwivel", NULL };
 static const char *const k_except_weapon_damage_idprojectile[] = { "idProjectile_StrikerGrenade", NULL };
 static const char *const k_except_weapon_damage_idprop_moveable[] = { "idProp_Breakable", "idProp_Explosive", "idProp_FlagMode_Flag", NULL };
+static const char *const k_except_weapon_pickup[] = { "idUseableWeaponComponent", NULL };
 
 const sh_api_site_info SH_API_SITES[] = {
     { "ai:alert", SH_API_SITE_KIND_INLINE, 0, 0, 4, 16, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_AiAlert, SH_API_TRAMPOLINE(tramp_ai_alert) },
@@ -331,7 +332,7 @@ const sh_api_site_info SH_API_SITES[] = {
     { "weapon:hitscan", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponHitscanBody, NULL },
     { "weapon:loot_drop", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_LootDropComponentDropLoot, NULL },
     { "weapon:melee", SH_API_SITE_KIND_INLINE, 0, 0, 0, 17, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_HandsPerformMelee, NULL },
-    { "weapon:pickup", SH_API_SITE_KIND_VSLOT, 1, 0, 0, 0, SH_SITE_FIX_NONE, 0, 19, NULL, "idUseableComponent", NULL, SH_SIG_NONE, NULL },
+    { "weapon:pickup", SH_API_SITE_KIND_VSLOT, 1, 0, 0, 0, SH_SITE_FIX_NONE, 0, 19, NULL, "idUseableComponent", k_except_weapon_pickup, SH_SIG_NONE, NULL },
     { "weapon:projectile_explode", SH_API_SITE_KIND_INLINE, 0, 0, 0, 14, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_WeaponProjectileExplode, NULL },
     { "weapon:remove_effect", SH_API_SITE_KIND_INLINE, 0, 0, 0, 19, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_StatusEffectRemoveEffect, NULL },
     { "weapon:throw_item", SH_API_SITE_KIND_INLINE, 0, 0, 0, 18, SH_SITE_FIX_NONE, 0, -1, NULL, NULL, NULL, SH_SIG_HandsThrowItem, NULL },

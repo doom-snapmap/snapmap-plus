@@ -298,6 +298,10 @@
 "script_api_player_camera.gen.h fov l_camera_fov SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_player_camera.gen.h activate l_camera_activate SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_player_camera.gen.h deactivate l_camera_deactivate SH_SCRIPT_API_METHOD SH_API_KIND_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h view l_snapmap_camera_view SH_SCRIPT_API_METHOD SH_API_KIND_SNAPMAP_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h fov l_snapmap_camera_fov SH_SCRIPT_API_METHOD SH_API_KIND_SNAPMAP_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h activate l_snapmap_camera_activate SH_SCRIPT_API_METHOD SH_API_KIND_SNAPMAP_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_player_camera.gen.h deactivate l_snapmap_camera_deactivate SH_SCRIPT_API_METHOD SH_API_KIND_SNAPMAP_CAMERA SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 
 /* render bind */
 "script_api_render_bind.gen.h set_opacity l_set_opacity SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",

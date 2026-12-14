@@ -22,6 +22,13 @@ static void exercise(sh_script_engine *e, const char *source)
 static uint8_t game_mem[0x49d500], session[8], lobby[0x4e40], user[64], player[0x4300];
 static void *session_vt[105], *lobby_vt[82], *users[12], *active = session;
 static int drops;
+static int count_users(void *l) { return *(int *)((uint8_t *)l + 0x4e28); }
+static uint64_t *read_id(void *l, uint64_t *id, int i)
+{
+    CHECK(l == lobby && i == 0);
+    memcpy(id, (uint8_t *)users[i] + 0x14, sizeof *id);
+    return id;
+}
 static void *game_ptr(void) { return game_mem; }
 static int playing(void *s) { return s == session ? 6 : 0; }
 static void *current(void *s) { return s == session ? lobby : NULL; }
@@ -30,7 +37,7 @@ static void add_cmd(const sh_ai_command *c)
 {
     CHECK(c->argc == 2 && !strcmp(c->argv[1], "2"));
     users[0] = user;
-    user[0] = 1;
+    user[0] = 0;  /* Only the lobby accessor decides which IDs are valid. */
     user[0x14] = 88;
     user[0x18] = 2;
     *(int *)(lobby + 0x4e28) = 1;
@@ -58,6 +65,8 @@ int main(void)
     *(void ***)(lobby + 0x4e20) = users;
     session_vt[11] = playing;
     session_vt[104] = current;
+    lobby_vt[6] = count_users;
+    lobby_vt[8] = read_id;
     lobby_vt[81] = drop_user;
     sh_ai_bot_set_host(&ops);
     sh_ai_bot_register(NULL);
