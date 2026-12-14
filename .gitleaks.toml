@@ -1,0 +1,14 @@
+title = "Snapmap+ gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "DOOM 2016 animation frame-command policy keys (such as ae_soundVoice2) in the SDK ledger are engine event names, not credentials."
+paths = [
+  '''src/sdk/ledger/.*\.json$''',
+]
+regexTarget = "line"
+regexes = [
+  '''"key":\s*"ae_[A-Za-z0-9_]+"''',
+]
