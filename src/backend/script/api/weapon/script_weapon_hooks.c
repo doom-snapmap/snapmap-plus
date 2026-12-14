@@ -1790,10 +1790,15 @@ static int we_weapons(void *player, char out[][256], int max_weapons)
             item = NULL;
         }
         if (!item) continue;
-        if (e && e->is_class) {
-            int r = e->is_class(item, "idWeapon");
-            if (r == 1) is_wep = 1;
-            else if (r == 0) continue;
+        if (g_fn_cast_weapon) {
+            void *wep = NULL;
+            __try {
+                wep = g_fn_cast_weapon(item);
+            } __except (av_only(GetExceptionCode())) {
+                wep = NULL;
+            }
+            if (wep != item) continue;
+            is_wep = 1;
         }
         if (!weapon_decl_name(item, wname, sizeof wname) || !wname[0]) continue;
         if (!is_wep && e && e->decl) {

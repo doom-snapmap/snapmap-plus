@@ -63,7 +63,7 @@
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPhysics_Player.impulse"],
-      "probe": { "fixture": "arena_player", "frames": 5, "lua": "p=assert(player.local_player()); z=p:position().z; r=p:add_impulse({0,0,12000},{body=0,point=p:position()})", "expect": "r and p:position().z>z", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "probe": { "fixture": "arena_player", "frames": 5, "lua": "p=assert(player.local_player()); z=p:position().z; peak=z; done=false; r=p:add_impulse({0,0,18000},{body=0,point=p:position()}); local function sample() if done then return end; local cz=p:position().z; if cz>peak then peak=cz end; after(0,sample) end; after(0,sample)", "expect": "(function() done=true; return r and peak>z+2 end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
       "doc": "Pushes the player with a one-off impulse, changing its velocity."
     },
     {

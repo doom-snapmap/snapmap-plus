@@ -427,9 +427,57 @@ static int av_only(unsigned long code)
 
 static int eng_link_encounter(void *ai, void *enc)
 {
-    if (!g_fn_link_enc || !ai || !enc) return 0;
-    __try { g_fn_link_enc(ai, enc); return 1; }
-    __except (av_only(GetExceptionCode())) { return 0; }
+    const char *enc_cls, *ai_cls;
+    const sh_script_engine *e;
+    if (!ai || !enc) return 0;
+    enc_cls = sh_script_reflect_class_of(enc);
+    ai_cls = sh_script_reflect_class_of(ai);
+    if (!enc_cls || !ai_cls || !sh_script_reflect_is_a(ai_cls, "idAI2")) return 0;
+    if (sh_script_reflect_is_a(enc_cls, "idEncounterManager")) {
+        if (!g_fn_link_enc) return 0;
+        __try { g_fn_link_enc(ai, enc); return 1; }
+        __except (av_only(GetExceptionCode())) { return 0; }
+    }
+    e = sh_script_api_engine();
+    if (!e || !e->event) return 0;
+    if (sh_script_reflect_is_a(enc_cls, "idPlaceableSnapAIEncounter")) {
+        uint32_t ent_num = 0x4000u;
+        sh_script_earg args[4] = {{0}}, ret = {0};
+        __try {
+            if (*(void *const *)((const uint8_t *)enc + 0xC98u) == ai) return 1;
+            ent_num = *(const uint32_t *)((const uint8_t *)ai + 8u);
+        } __except (av_only(GetExceptionCode())) { return 0; }
+        if (ent_num >= 0x3FFEu) return 0;
+        args[0].type = 'r'; args[0].p = enc;
+        args[1].type = 'i'; args[1].i = (int)ent_num;
+        args[2].type = 'i'; args[2].i = 0;
+        args[3].type = 'i'; args[3].i = 0;
+        if (!e->event(enc, "notice_EncounterAISpawned", args, 4, &ret, 0)) return 0;
+        __try { return *(void *const *)((const uint8_t *)enc + 0xC98u) == ai; }
+        __except (av_only(GetExceptionCode())) { return 0; }
+    }
+    if (sh_script_reflect_is_a(enc_cls, "idSnapMapGameEntity_Encounter")) {
+        uint32_t ent_num = 0x4000u;
+        sh_script_earg args[4] = {{0}}, ret = {0};
+        __try {
+            const uint8_t *list = *(const uint8_t *const *)((const uint8_t *)enc + 0xD08u);
+            int num = *(const int *)((const uint8_t *)enc + 0xD10u);
+            int i;
+            if (list && num > 0 && num <= 256) {
+                for (i = 0; i < num; i++) {
+                    if (*(void *const *)(list + (size_t)i * 0x20u + 8u) == ai) return 1;
+                }
+            }
+            ent_num = *(const uint32_t *)((const uint8_t *)ai + 8u);
+        } __except (av_only(GetExceptionCode())) { return 0; }
+        if (ent_num >= 0x3FFEu) return 0;
+        args[0].type = 'r'; args[0].p = enc;
+        args[1].type = 'i'; args[1].i = (int)ent_num;
+        args[2].type = 'i'; args[2].i = 0;
+        args[3].type = 'i'; args[3].i = 0;
+        return e->event(enc, "notice_EncounterAISpawned", args, 4, &ret, 0) != 0;
+    }
+    return 0;
 }
 
 /* Only a Timeline has the component these calls reach into; any other entity is refused before its memory is

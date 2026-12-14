@@ -18,7 +18,7 @@
       "realm": "client", "teardown": "hooks",
       "needs": ["UiInputCall", "UiCursorEvent"],
       "covers": ["ui.idCommonLocal.ProcessEvent"],
-      "probe": { "fixture": "arena_player", "lua": "seen=false; on.before_input_event('probe_input',function(ev) if ev.kind=='key' then seen=true; return false end end)", "expect": "seen", "frames": 3, "provoke": { "step": "keys", "params": { "seq": ["r"] } } },
+      "probe": { "fixture": "arena_player", "lua": "seen=false; on.before_input_event('probe_input',function(ev) if ev.kind=='key' then seen=true; return false end end)", "expect": "(function() on.before_input_event('probe_input',nil); return seen end)()", "frames": 3, "provoke": { "step": "keys", "params": { "seq": ["r"] } } },
       "doc": "Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them."
     },
     {

@@ -801,7 +801,7 @@
       "site": "audio:entity_sound",
       "realm": "client", "teardown": "hooks",
       "covers": ["audio.idEntity.StartSoundShader"],
-      "probe": { "fixture": "empty", "lua": "seen=false; on.before_entity_sound('audio_probe',function(e,name,ch) seen=name and name:lower()=='play_pianoc4'; return false end); first('player'):play_sound(native('play_pianoc4'),'body')", "expect": "seen", "frames": 3 },
+      "probe": { "fixture": "empty", "lua": "seen=false; on.before_entity_sound('audio_probe',function(e,name,ch) seen=name and name:lower()=='play_pianoc4'; return false end); first('player'):play_sound(native('play_pianoc4'),'body')", "expect": "(function() on.before_entity_sound('audio_probe',nil); return seen end)()", "frames": 3 },
       "doc": "Return false to silence an entity or return a sound name or decl to replace its shader before playback."
     },
     {
