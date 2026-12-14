@@ -373,8 +373,8 @@
       "doc": "Detonates a projectile this mod launched at once.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:explode()",
-        "expect": "r and not q:alive()",
+        "lua": "exploded=false; on.projectile_explode('probe_exp',function(p) if p==q then exploded=true end end); e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:explode()",
+        "expect": "(function() local ok=r and exploded and not q:alive(); on.projectile_explode('probe_exp',nil); if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
       }
     },
@@ -432,7 +432,7 @@
       "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.",
       "probe": {
         "fixture": "arena_ai",
-        "lua": "p=assert(player.local_player()); seen=0; on.projectile_impact('probe',function(v) if v==q then seen=seen+1 end end); if net.is_client() then return end; e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,-1500))); ",
+        "lua": "p=assert(player.local_player()); seen=0; on.projectile_impact('probe',function(v) if v==q then seen=seen+1 end end); if net.is_client() then return end; e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),p:position()+physics.vec3(128,0,96),physics.vec3(0,0,-1500))); ",
         "expect": "(function() on.projectile_impact('probe',nil); return seen>0 end)()",
         "frames": 90
       }

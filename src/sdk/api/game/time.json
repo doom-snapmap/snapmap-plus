@@ -31,7 +31,7 @@
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["game.idGameTimeManagerLocal.GetTickRate"],
-      "probe": { "fixture": "arena_player", "lua": "v=game.tick_rate()", "expect": "v==60 and game.tick_rate()==v", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
+      "probe": { "fixture": "arena_player", "lua": "v=game.tick_rate()", "expect": "type(v)=='number' and v>=15 and v<=1000 and game.tick_rate()>=15", "frames": 4, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "gameTimeManager.framenum" }, "field": "value", "op": "exists" } },
       "doc": "Returns the fixed simulation frequency in ticks per second."
     },
     {

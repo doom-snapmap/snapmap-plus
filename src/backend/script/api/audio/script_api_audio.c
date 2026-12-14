@@ -961,7 +961,7 @@ static int l_sound_stop(lua_State *L)
         if (!SLOT(s->world, 12, fade_fn)(s->world, s->handle, -60.0f, ms / 1000.f)) return result(L, 0);
         s->stop_at = (unsigned)SLOT(s->world, 52, clock_fn)(s->world) + (unsigned)ms;
         s->fading = 1;
-    } else SLOT(s->world, 19, stop_fn)(s->world, s->handle);
+    } else SLOT(s->world, 18, stop_fn)(s->world, s->handle);
     return result(L, 1);
 }
 
@@ -1043,7 +1043,8 @@ static int l_sound_pitch(lua_State *L)
 static int l_sound_is_playing(lua_State *L)
 {
     sound_instance *s = sound_arg(L, "is_playing");
-    return result(L, s && SLOT(s->world, 15, valid_fn)(s->world, s->handle));
+    return result(L, s && SLOT(s->world, 14, valid_fn)(s->world, s->handle) &&
+                     !SLOT(s->world, 15, valid_fn)(s->world, s->handle));
 }
 
 static int l_sound_amplitude(lua_State *L)
@@ -1645,7 +1646,7 @@ static void update_world(const char *closing)
             at = &s->next;
             continue;
         }
-        if (alive) SLOT(w, 19, stop_fn)(w, s->handle);
+        if (alive) SLOT(w, 18, stop_fn)(w, s->handle);
         *at = s->next;
         free(s);
     }
@@ -1732,7 +1733,7 @@ void sh_script_audio_reset(void)
     memset(&g_query, 0, sizeof g_query);
     while (g_sounds) {
         sound_instance *s = g_sounds;
-        if (sound_valid(s, w)) SLOT(w, 19, stop_fn)(w, s->handle);
+        if (sound_valid(s, w)) SLOT(w, 18, stop_fn)(w, s->handle);
         g_sounds = s->next;
         free(s);
     }

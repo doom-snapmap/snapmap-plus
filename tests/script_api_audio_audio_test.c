@@ -130,6 +130,7 @@ static uint64_t *start(byte_t *world, uint64_t *out, const char *salt, const voi
     *out = ++next_sound; sounds[*out] = 1; return out;
 }
 static byte_t valid(byte_t *world, uint64_t h) { return world == w && h < 16 && sounds[h]; }
+static byte_t paused(byte_t *world, uint64_t h) { (void)world; (void)h; return 0; }
 static byte_t move(byte_t *world, uint64_t h, const float *p, const float *axis, int listener)
 {
     return valid(world, h) && p[1] == 2 && axis[0] == 1 && listener == -1;
@@ -303,7 +304,7 @@ int main(void)
     w[0x140] = 1; AT(int,w,0x180) = 9; AT(int,w,0x1f60) = 1;
     sv[7] = sound_world;   /* No slot 21. */
     wv[7] = start; wv[11] = move; wv[12] = wv[13] = fade;
-    wv[14] = wv[15] = valid; wv[19] = stop_sound; wv[22] = level;
+    wv[14] = valid; wv[15] = paused; wv[18] = stop_sound; wv[22] = level;
     wv[36] = set_env; wv[37] = bus; wv[39] = audible; wv[35] = area; wv[42] = portal;
     wv[43] = query; wv[44] = distance; wv[45] = complete; wv[46] = release; wv[52] = sound_time;
     a.id_from_string = hash; a.post_event = post; a.post_end = post_end; a.cancel_end = cancel;

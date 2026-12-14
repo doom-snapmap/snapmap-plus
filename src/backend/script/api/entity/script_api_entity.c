@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "../../../../common/text.h"
 #include "../../script_api_common.h"
 #include "../game/game.h"
@@ -263,6 +266,20 @@ static int l_set_health(lua_State *L)
     return answer(L, 1);
 }
 
+static int projectile_exploded(const sh_script_engine *e, void *ent)
+{
+    int exploded = 0;
+#ifdef _WIN32
+    if (!ent || !e || !e->is_class || e->is_class(ent, "idProjectile") != 1) return 0;
+    __try { exploded = *(const int *)((const uint8_t *)ent + 0x4860u) == 3; }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+                  ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { exploded = 0; }
+#else
+    (void)e; (void)ent;
+#endif
+    return exploded;
+}
+
 static int l_alive(lua_State *L)
 {
     float cur, max;
@@ -271,7 +288,7 @@ static int l_alive(lua_State *L)
     if (kind == SH_SCRIPT_KIND_GONE) lua_pushboolean(L, 0);
     else if (kind == SH_SCRIPT_KIND_AI || kind == SH_SCRIPT_KIND_PLAYER)
         lua_pushboolean(L, health_of(ent, &cur, &max) ? cur > 0 : 1);
-    else lua_pushboolean(L, 1);
+    else lua_pushboolean(L, !projectile_exploded(eng(), ent));
     return 1;
 }
 
