@@ -74,6 +74,8 @@ typedef int spk_filter(const uint8_t *src, uint8_t *dst, size_t n, int inverse, 
 spk_filter spk_bimage, spk_geom, spk_anim, spk_audio;
 size_t spk_bimage_plan(const uint8_t *file, size_t size, spk_span **out);
 void spk_transpose(const uint8_t *src, uint8_t *dst, size_t count, size_t stride, int inverse);
+uint32_t spk_crc(const uint8_t *p, size_t n);
+int spk_header_valid(const uint8_t *src, size_t stored, size_t raw);
 size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out);
 size_t spk_mega_encode(spk_workspace *work, const uint8_t *file, size_t size, const spk_span *span, uint8_t *dst, size_t cap,
                        unsigned *streams, unsigned *meta);

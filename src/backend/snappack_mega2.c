@@ -1,38 +1,66 @@
 /* A frame owns whole pages, optionally the file header and/or directory.
  * Neither the VLC model nor the entropy models cross a frame boundary. */
 #include "snappack_internal.h"
-#include "snappack_vlc.h"
+#include "snappack_pyramid.h"
 #include <intrin.h>
 
-#define HEADER 368
-#define CELLS 349527
+#define HEADER SPK_HEADER_BYTES
+#define CELLS SPK_CELLS
 #define TARGET (7u<<18)  /* 1.75 MiB */
 #define SINGLE (16u<<20)
 #define OPAQUE UINT32_MAX
 #define STANDARD_PAGE 8u
 #define COEFF_CODED(k) (1u<<(k))
 
-typedef struct {
-    size_t table, index;
-    unsigned count;
-} directory;
+typedef spk_directory directory;
 
-static int locate(directory *d, const uint8_t *file, size_t n)
+/* Split before the first mip. Full-resolution pages keep the normal
+ * independent coding. Leave room for the largest legal directory. */
+static size_t mip_plan(const uint8_t *file, size_t size, spk_span **out)
 {
-    if (n < HEADER || spk_u32(file+76) != CELLS) return 0;
-    d->index = spk_u64(file+64);
-    d->table = spk_u64(file+56);
-    d->count = spk_u32(file+72);
-    return d->index >= HEADER && d->index <= n && n-d->index >= CELLS*4 &&
-           d->table == d->index + CELLS*4 && d->count <= CELLS && n-d->table == 16ull*d->count;
+    spk_board b;
+    if (!spk_board_open(&b,file,size)) return 0;
+    unsigned base = b.start[1], count = b.start[12];
+    size_t capacity = 3+size/TARGET;
+    spk_span *list = calloc(1,capacity*sizeof *list+count);
+    if (!list) return 0;
+    uint8_t *matches = (uint8_t *)(list+capacity);
+    if (!spk_pyramid_match(&b,matches) || !memchr(matches+base,1,count-base)) {
+        free(list);
+        return 0;
+    }
+    size_t n = 0;
+    if (size < SPK_SLICE) {
+        list[0].size = size;
+        list[0].first = base;
+        list[0].pages = count-base;
+        list[0].synth = matches;
+    } else {
+        for (unsigned i = 0; i < count; i++) {
+            size_t pos = spk_u64(b.table+16*i);
+            if (i == base || pos-list[n].offset >= (i < base ? TARGET : (20u<<20))) {
+                list[n].size = pos-list[n].offset;
+                n++;
+                list[n].offset = pos;
+                list[n].first = i;
+                if (i >= base) list[n].synth = matches;
+            }
+            list[n].pages++;
+        }
+        list[n].size = size-list[n].offset;
+    }
+    *out = list;
+    return n+1;
 }
 
 size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out)
 {
     directory d;
-    if (!locate(&d,file,size) || spk_u32(file+12) != 12 ||
+    if (!spk_locate(&d,file,size) || spk_u32(file+12) != 12 ||
         spk_u32(file+16) != 245760 || spk_u32(file+20) != 245760 ||
         spk_u32(file+40) != 512 || spk_u32(file+44) != 512) return 0;
+    size_t mips = mip_plan(file,size,out);
+    if (mips) return mips;
     spk_span *list = calloc((size_t)d.count+1,sizeof *list);
     if (!list) return 0;
     /* Round to full batches for a ten-slot publisher. Balance on page
@@ -454,13 +482,168 @@ static void delta_rows(uint8_t *file, size_t size, unsigned rows, int encode)
     }
 }
 
+/* Recipes have one bit per mip and only the unmarked pages as literals.
+ * The final directory carries sizes as well as the cell permutation. */
+#define SYNTH_MIP 8u
+#define RECIPE 24u
+
+static size_t encode_recipe(spk_workspace *w, const uint8_t *file, size_t size, directory d,
+                            const spk_span *span, uint8_t *dst, size_t cap)
+{
+    unsigned first = span->first, count = span->pages;
+    if (!first || !count || first >= d.count || count > d.count-first || cap <= RECIPE) return 0;
+    size_t base = spk_u64(file+d.table+16*first);
+    if (base >= d.index || (span->offset && span->offset != base)) return 0;
+    unsigned flags = SYNTH_MIP;
+    bytes out = {dst,RECIPE,cap};
+    size_t mask_bytes = (count+7)/8;
+    uint8_t *mask = take(&out,mask_bytes);
+    if (!mask) return 0;
+    memset(mask,0,mask_bytes);
+    size_t nested = 0, directory_bytes = 0;
+    if (!span->offset) {
+        if (span->size != size || size > SPK_SLICE) return 0;
+        flags |= PREFIX;
+        spk_span prefix = {0,base,0,first,SPK_MOD_MEGA2};
+        nested = spk_encode_ctx(w,file,size,&prefix,dst+out.pos,cap-out.pos);
+        if (!nested) return 0;
+        out.pos += nested;
+    }
+    size_t pos = base;
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *row = file+d.table+16*(first+i);
+        size_t len = spk_u64(row+8);
+        if (spk_u64(row) != pos || len > d.index-pos) return 0;
+        if (span->synth[first+i]) mask[i>>3] |= (uint8_t)(1u<<(i&7));
+        else if (!append(&out,file+pos,len)) return 0;
+        pos += len;
+    }
+    if (first+count == d.count) {
+        if (pos != d.index || span->offset+span->size != size) return 0;
+        flags |= TRAILER;
+        bytes idx = {NULL,0,BITMAP+12*CELLS};
+        idx.ptr = malloc(idx.size);
+        if (!idx.ptr) return 0;
+        if (encode_index(&idx,file,d,d.count))
+            directory_bytes = spk_zpack(w,idx.ptr,idx.pos,dst+out.pos,cap-out.pos);
+        free(idx.ptr);
+        if (!directory_bytes) return 0;
+        out.pos += directory_bytes;
+    } else if (pos != span->offset+span->size) return 0;
+    spk_put32(dst,flags);
+    spk_put32(dst+4,first);
+    spk_put32(dst+8,count);
+    spk_put32(dst+12,(unsigned)nested);
+    spk_put32(dst+16,nested ? (unsigned)base : 0);
+    spk_put32(dst+20,(unsigned)directory_bytes);
+    return out.pos;
+}
+
+int spk_is_mip(const uint8_t *src, size_t stored)
+{
+    return stored >= 44 && src[5] == SPK_MOD_MEGA2 && (spk_u32(src+40)&SYNTH_MIP);
+}
+
+/* Park literal exceptions contiguously at the end of the span, before
+ * the directory. This also works when the directory arrives last. No
+ * decoded bytes are trusted until the complete recipe passes finish. */
+spk_mip_part *spk_mip_stage(spk_workspace *w, const uint8_t *src, size_t stored,
+                            uint8_t *dst, size_t raw, size_t offset)
+{
+    if (offset > SIZE_MAX-raw || !dst || !spk_header_valid(src,stored,raw) || !spk_is_mip(src,stored) ||
+        stored <= 40+RECIPE || spk_u16(src+24) != 1 || spk_u16(src+26) != RECIPE+8) return NULL;
+    unsigned flags = spk_u32(src+40), first = spk_u32(src+44), count = spk_u32(src+48);
+    size_t nested = spk_u32(src+52), base = spk_u32(src+56), idx = spk_u32(src+60);
+    if (flags > (SYNTH_MIP|PREFIX|TRAILER) || !first || first >= CELLS || !count ||
+        count > CELLS-first || count > raw/16 || !!(flags&PREFIX) != !offset ||
+        !!idx != !!(flags&TRAILER) || !!base != !offset || !!nested != !offset) return NULL;
+    size_t n = (count+7)/8, pos = 40+RECIPE+n;
+    const uint8_t *mask = src+40+RECIPE;
+    if (pos > stored || nested > stored-pos || idx > stored-pos-nested ||
+        ((count&7) && mask[n-1]>>(count&7))) return NULL;
+    size_t trail = idx ? 4*CELLS+16*(first+count) : 0;
+    size_t literal = stored-pos-nested-idx;
+    if (base > raw || trail > raw-base || literal > raw-base-trail) return NULL;
+    if (nested && (!(flags&TRAILER) || nested <= 40 || src[pos+5] != SPK_MOD_MEGA2 ||
+                   spk_is_mip(src+pos,nested) || !spk_decode_ctx(w,src+pos,nested,dst,base))) return NULL;
+    if (idx) {
+        bytes index = {0};
+        uint64_t end;
+        index.ptr = spk_zopen(w,src+stored-idx,idx,BITMAP+12*CELLS,&index.size);
+        if (!index.ptr) return NULL;
+        int ok = decode_index(&index,dst+raw-trail,first+count,&end) &&
+                 index.pos == index.size && end == offset+raw-trail;
+        free(index.ptr);
+        if (!ok) return NULL;
+    }
+    spk_mip_part *part = calloc(1,sizeof *part+n);
+    if (part) {
+        part->offset = offset;
+        part->base = base;
+        part->raw = raw;
+        part->skip = raw-trail-literal;
+        part->first = first;
+        part->count = count;
+        part->flags = flags;
+        part->crc = spk_u32(src+36);
+        memcpy(part->mask,mask,n);
+        memcpy(dst+part->skip,src+pos+nested,literal);
+    }
+    return part;
+}
+
+int spk_mip_finish(uint8_t *file, size_t size, const spk_mip_part *parts)
+{
+    spk_board b;
+    if (!parts || !spk_board_open(&b,file,size)) return 0;
+    unsigned first = b.start[1], count = b.start[12];
+    uint8_t *matches = calloc(count,1);
+    if (!matches) return 0;
+    int ok = 0;
+    for (const spk_mip_part *p = parts; p; p = p->next) {
+        if (first != p->first || !p->count || p->count > count-first || p->offset >= size ||
+            p->raw > size-p->offset || p->skip > p->raw) goto done;
+        size_t start = spk_u64(b.table+16*first), at = p->offset+p->skip;
+        if (p->base > p->skip || start != p->offset+p->base) goto done;
+        unsigned next = first+p->count;
+        int last = next == count;
+        size_t end = last ? (size_t)(b.index-file) : spk_u64(b.table+16*next);
+        if (last != !!(p->flags&TRAILER) || last != !p->next ||
+            p->offset+p->raw != (last ? size : end) || at > end) goto done;
+        for (unsigned i = first; i < next; i++) {
+            unsigned j = i-first;
+            matches[i] = (p->mask[j>>3]>>(j&7))&1;
+            if (!matches[i]) {
+                size_t dest = spk_u64(b.table+16*i), len = spk_u64(b.table+16*i+8);
+                if (dest > at || len > end-at) goto done;
+                memmove(file+dest,file+at,len);
+                at += len;
+            }
+        }
+        if (at != end) goto done;
+        first = next;
+    }
+    if (!spk_pyramid_restore(&b,file,matches)) goto done;
+    for (const spk_mip_part *p = parts; p; p = p->next)
+        if (spk_crc(file+p->offset,p->raw) != p->crc) goto done;
+    ok = 1;
+done:
+    free(matches);
+    return ok;
+}
+
 size_t spk_mega_encode(spk_workspace *work, const uint8_t *file, size_t size, const spk_span *span, uint8_t *dst, size_t cap,
                        unsigned *streams, unsigned *meta)
 {
     directory d;
     unsigned first = span->first, count = span->pages;
     size_t len = span->size, result = 0;
-    if (cap <= META || !locate(&d,file,size)) return 0;
+    if (cap <= META || !spk_locate(&d,file,size)) return 0;
+    if (span->synth) {
+        *streams = 1;
+        *meta = RECIPE;
+        return encode_recipe(work,file,size,d,span,dst,cap);
+    }
     if (first != OPAQUE && (first > d.count || count > d.count-first)) return 0;
     if (first == OPAQUE && (span->offset || len != size)) return 0;
     unsigned flags = (!span->offset ? PREFIX : 0) | (span->offset+len == size ? TRAILER : 0);

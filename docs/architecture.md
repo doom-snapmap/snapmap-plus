@@ -6779,6 +6779,12 @@ output path or changes the bytes used to derive a unit hash.
   SnapPack frame in each range. Each compressed span has a
   stored digest and the reconstructed file has a raw digest. Workers write
   stripes at their final offsets in a preallocated file with overlapped I/O.
+  For [canonical MEGA2 boards](snappack.md#canonical-mega2-mip-recipes)
+  each range can stage its verified recipe and literal exceptions even
+  before L0 arrives. Once all writes finish, the client reconstructs
+  omitted pages from stored children in a writable view of the staging
+  file and checks the raw CRC of each span. The publisher recognizes
+  exact matches only. Converting a board is an explicit authoring step.
   A sequential SHA-256 check covers each reconstructed file before atomic
   promotion to `cache/content/files`. No temporary ZIP is needed.
 - Workshop materialization can reuse a verified digest for a read-only

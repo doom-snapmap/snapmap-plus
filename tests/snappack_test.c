@@ -276,8 +276,80 @@ static void check_division(void)
     }
 }
 
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "pyramid_fixture.h"
+
+static void check_pyramid(void)
+{
+    mip_fixture f = mip_board(0);
+    spk_span *sp = NULL;
+    uint8_t *out = malloc(f.size), *frame = malloc(f.size);
+    CHECK(out && frame && spk_plan(f.file,f.size,&sp)==1 && sp->synth);
+    CHECK(sp->pages == 3 && sp->synth[3] && sp->synth[4] && sp->synth[5]);
+    size_t n = spk_encode(f.file,f.size,sp,frame,f.size);
+    CHECK(n && spk_is_mip(frame,n) && frame[64]==7);
+    CHECK(spk_decode(frame,n,out,f.size) && !memcmp(out,f.file,f.size));
+    free(sp);
+
+    /* A literal L1 with different cover header must survive. The next
+     * level still matches and must be restored after the exception. */
+    f.file[spk_u64(f.table+16*4)+15] ^= 1;
+    CHECK(spk_plan(f.file,f.size,&sp)==1 && sp->synth);
+    n = spk_encode(f.file,f.size,sp,frame,f.size);
+    CHECK(n && frame[64]==5);
+    CHECK(spk_decode(frame,n,out,f.size) && !memcmp(out,f.file,f.size));
+    free(sp);
+    unsigned offsets[] = {36,40,44,48,52,56,60,64};
+    for (unsigned i=0; i<sizeof offsets/sizeof offsets[0]; i++) {
+        size_t pos = offsets[i];
+        frame[pos] ^= 1;
+        spk_put32(frame+32,checksum(frame+36,n-36));
+        CHECK(!spk_decode(frame,n,out,f.size));
+        frame[pos] ^= 1;
+    }
+    f.file[f.prefix+15] ^= 1; /* same albedo, no complete L1 hit */
+    CHECK(spk_plan(f.file,f.size,&sp)==1 && !sp->synth);
+    free(sp);
+    for (unsigned i=3; i<=4; i++) f.file[spk_u64(f.table+16*i)+20] ^= 1;
+    LARGE_INTEGER rate, start, stop;
+    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&start);
+    for (unsigned i=0; i<20; i++) {
+        CHECK(spk_plan(f.file,f.size,&sp)==1 && !sp->synth);
+        free(sp);
+    }
+    QueryPerformanceCounter(&stop);
+    printf("Legacy probe and plan (20 calls): %lld us mean\n",
+           (stop.QuadPart-start.QuadPart)*50000/rate.QuadPart);
+    free(frame); free(out); free(f.file);
+
+    f = mip_board(1);
+    size_t count = spk_plan(f.file,f.size,&sp);
+    CHECK(count>2 && f.size>SPK_SLICE && sp[count-1].synth);
+    frame = malloc(SPK_SLICE);
+    out = malloc(f.size);
+    CHECK(frame && out);
+    spk_workspace w = {0};
+    spk_mip_part *part = NULL;
+    for (size_t i=count; i-->0;) {
+        n = spk_encode_ctx(&w,f.file,f.size,sp+i,frame,SPK_SLICE);
+        CHECK(n && n<=SPK_SLICE && sp[i].size<=SPK_SLICE);
+        if (i==count-1) {
+            part = spk_mip_stage(&w,frame,n,out+sp[i].offset,sp[i].size,sp[i].offset);
+            CHECK(part && !spk_decode(frame,n,out+sp[i].offset,sp[i].size));
+        } else CHECK(spk_decode_ctx(&w,frame,n,out+sp[i].offset,sp[i].size));
+    }
+    CHECK(spk_mip_finish(out,f.size,part) && !memcmp(out,f.file,f.size));
+    part->crc ^= 1;
+    CHECK(!spk_mip_finish(out,f.size,part));
+    free(part); free(sp); free(out); free(frame); free(f.file);
+    spk_release(&w);
+}
+
 int main(void)
 {
+    check_pyramid();
     check_division();
     test_filters();
     uint8_t *file = calloc(1,CAP), *stored = malloc(CAP), *out = malloc(CAP);

@@ -46,7 +46,7 @@ uint32_t spk_quotient(uint32_t state, unsigned frequency)
     return divide(state,divisors[frequency]);
 }
 
-static uint32_t crc(const uint8_t *p, size_t n)
+uint32_t spk_crc(const uint8_t *p, size_t n)
 {
     uint32_t c = ~0u;
     while (n >= 4) {
@@ -155,19 +155,31 @@ size_t spk_encode_ctx(spk_workspace *work, const uint8_t *file, size_t size, con
     spk_put64(dst+16,n+8);
     spk_put16(dst+24,streams);
     spk_put16(dst+26,meta+8);
-    spk_put32(dst+28,crc(dst,28));
-    spk_put32(dst+36,crc(file+span->offset,span->size));
-    spk_put32(dst+32,crc(dst+36,n+4));
+    spk_put32(dst+28,spk_crc(dst,28));
+    spk_put32(dst+36,spk_crc(file+span->offset,span->size));
+    spk_put32(dst+32,spk_crc(dst+36,n+4));
     return n+40;
+}
+
+int spk_header_valid(const uint8_t *src, size_t stored, size_t raw)
+{
+    InitOnceExecuteOnce(&once,init_tables,NULL,NULL);
+    if (!src || stored <= 40 || stored > SPK_SLICE || !raw || raw > SPK_SLICE ||
+        memcmp(src,"SPK1",4) || src[4] != 1 || spk_u16(src+6) || spk_u64(src+8) != raw ||
+        spk_u64(src+16) != stored-32 || spk_u32(src+28) != spk_crc(src,28) ||
+        spk_u32(src+32) != spk_crc(src+36,stored-36)) return 0;
+    return 1;
 }
 
 int spk_decode_ctx(spk_workspace *work, const uint8_t *src, size_t stored, uint8_t *dst, size_t raw)
 {
-    InitOnceExecuteOnce(&once,init_tables,NULL,NULL);
-    if (!src || !dst || stored <= 40 || stored > SPK_SLICE || !raw || raw > SPK_SLICE ||
-        memcmp(src,"SPK1",4) || src[4] != 1 || spk_u16(src+6) || spk_u64(src+8) != raw ||
-        spk_u64(src+16) != stored-32 || spk_u32(src+28) != crc(src,28) ||
-        spk_u32(src+32) != crc(src+36,stored-36)) return 0;
+    if (!dst || !spk_header_valid(src,stored,raw)) return 0;
+    if (spk_is_mip(src,stored)) {
+        spk_mip_part *part = spk_mip_stage(work,src,stored,dst,raw,0);
+        int ok = part && spk_mip_finish(dst,raw,part);
+        free(part);
+        return ok;
+    }
     unsigned m = src[5], streams = spk_u16(src+24), meta = spk_u16(src+26)-8;
     if (meta >= stored-40) return 0;
     if (m == SPK_MOD_MEGA2) {
@@ -186,7 +198,7 @@ int spk_decode_ctx(spk_workspace *work, const uint8_t *src, size_t stored, uint8
         memcpy(dst,work->temp,raw);
         if (!filters[m](work->temp,dst,raw,1,&span)) return 0;
     }
-    return spk_u32(src+36) == crc(dst,raw);
+    return spk_u32(src+36) == spk_crc(dst,raw);
 }
 
 size_t spk_encode(const uint8_t *file, size_t size, const spk_span *span, uint8_t *dst, size_t cap)

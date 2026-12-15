@@ -2,7 +2,7 @@
 
 SnapPack is a stored representation for [mod transfers](architecture.md).
 Neither the file identity in the manifest nor the unit hash changes. A file
-is one frame or an ordered sequence of independent frames. An upload part
+is one frame or an ordered sequence of bounded frames. An upload part
 may contain only part of a frame. Download spans cover whole frames and
 give the stored SHA-256 and the decoded offset and size. The protocol
 limits both sides to 32 MiB. The encoder groups adjacent pages around
@@ -68,7 +68,7 @@ In stream 7 a zero mode copies the entire page literally. Otherwise bit 3
 marks the standard page header and bits 0 through 2 select coefficient
 coding independently for each plane. Only an exact byte match after VLC
 re-encoding enables a plane bit. The decoder derives the big-endian plane
-lengths from the bytes written. No pixel transform runs. Unsupported plane
+lengths from the bytes written. This form runs no pixel transform. Unsupported plane
 profiles, extra channels and unusual cover fields survive literally.
 
 The final frame rebuilds the canonical directory without consulting any
@@ -81,6 +81,64 @@ words at byte 40 are 4, the number of trailing delta-coded table rows and a
 Zstandard selector (0 or 1). This preserves exceptional layouts including
 gaps. A zero row count leaves the decoded stream unchanged. Each delta
 restores the row offset relative to the previous page end, initially 368.
+
+### Canonical MEGA2 mip recipes
+
+The author can run `tools/build_mega2.ps1` and then
+`build/mega2_canonicalize.exe input.mega2 new-output.mega2`. The output
+must be new. Baking changes the file digest. Publish the new file as its
+own revision. Upload never rebakes an existing file. Ordinary textures
+and older boards retain their exact bytes. Use readers with recipe support
+before enabling this representation for a release.
+
+A board has the 12-level square geometry, a bijective cell index and a
+contiguous page table in level order. Within a level use the actual cell
+mapping, including non-raster L0 page IDs. The baker copies the stored
+L0 pages verbatim and emits higher levels in raster order. Starting at
+level one, decode the previous stored level. Average each channel over
+2 by 2 samples with `(sum+2)>>2`. Use the 120 by 120 interiors and a
+one-cell ring for the four-texel border. Clamp source coordinates at
+the square edge before averaging. At L10 and L11 respect the square's
+subrectangle of the global page. Empty cells extend the nearest present
+cell edge in the ring by squared cell distance with raster tie breaks.
+OR coverage over each box and use the little-endian bitmap or constant
+byte. Encode three spatial 4:4:4 planes with interleaved alpha at QP 30,
+increasing by two for all planes until all lengths fit in 16 bits.
+`snappack_hdp.c` and `snappack_pyramid.c` define the integer transform
+and the recursive rule. Changing those bytes requires a new wire rule.
+
+Probe up to four L1 pages. A mismatch in the first 48 low-frequency
+plane-zero coefficients proves inequality. Confirm any possible hit
+against the entire page. With no hits, use ordinary
+module 1. Otherwise compare every higher page with a reconstruction from
+its actual stored children. A mismatch carries its literal bytes, which
+also become the input to the next level. L0 remains independently framed.
+A recipe uses one stream and 32 bytes of metadata including the CRCs.
+
+| Byte | 32-bit word |
+| ---: | --- |
+| 40 | Flags, 8 plus 1 for a nested L0 prefix and 2 for the directory |
+| 44 | First higher-level page ID |
+| 48 | Number of pages in this span |
+| 52 | Stored byte count of nested L0 frame or zero |
+| 56 | Raw byte count of nested L0 frame or zero |
+| 60 | Stored directory byte count or zero |
+
+Starting at byte 64, read one bit per page in increasing page-ID order,
+low bit first. A set bit consumes zero page bytes. Unused bits are zero.
+Next come the optional complete ordinary L0 frame (single-frame boards
+under 32 MiB), unmarked literal pages and optional Zstandard directory.
+The final directory uses the usual cell bitmap and ID deltas followed
+by the lengths of **all** pages. Large boards split at L0 and then near
+20 MiB of raw mip data per recipe. Every frame respects both 32 MiB limits.
+
+The receiver verifies each stored frame and stages the literals against
+the end of the span before its directory. It retains a mask per span.
+After range workers join, check table and span bounds, move literals to
+their final offsets, and reconstruct marked pages through the mapped
+staging file with a barrier per level. Ten workers share at most 640
+filtered child tiles (28.16 MiB including clamped endpoints). Verify the
+decoded CRC of each recipe, then the entire file SHA-256 before promotion.
 
 ## Modules 2 through 5
 

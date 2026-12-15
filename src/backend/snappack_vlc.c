@@ -23,11 +23,8 @@ typedef struct {
     int lo, hi, idx, last;
 } huff;
 typedef struct {
-    int bits, state;
-} model;
-typedef struct {
     huff h[23];
-    model dc[3], lp[3];
+    spk_model dc[3], lp[3];
     int zero, full;
     unsigned order[16], total[16];
     int count0[3], count1[3], mode[3];
@@ -125,24 +122,6 @@ static void adapt(context *c)
 
 /* Per-channel id model. HP has no refinement bits in this profile, so
  * its model scale never changes the transmitted quantized integers. */
-SPK_INLINE void update(model *m, int weighted)
-{
-    int d = (weighted - 70) >> 2;
-    if (d <= -8) {
-        m->state += clamp(d+4, -16, 0);
-        if (m->state < -8) {
-            if (m->bits) { m->bits--; m->state = 0; }
-            else m->state = -8;
-        }
-    } else if (d >= 8) {
-        m->state += clamp(d-4, 0, 15);
-        if (m->state > 8) {
-            if (m->bits < 15) { m->bits++; m->state = 0; }
-            else m->state = 8;
-        }
-    }
-}
-
 SPK_INLINE unsigned peek(bitio *b)
 {
     uint32_t w;
@@ -327,7 +306,7 @@ SPK_INLINE int lowpass(bitio *b, context *c, int16_t a[][16], int channels, int 
             if (x > 32767) return 0;
             a[k][0] = (int16_t)(x && get(b,1) ? -(int)x : (int)x);
         }
-        update(&c->dc[k], high*240);
+        spk_model_update(&c->dc[k], high*240);
     }
     if (write) {
         for (int k = 0; k < channels; k++) {
@@ -396,7 +375,7 @@ SPK_INLINE int lowpass(bitio *b, context *c, int16_t a[][16], int channels, int 
                 a[k][i] = (int16_t)(x+r);
             }
         }
-        update(&c->lp[k],12*counts[k]);
+        spk_model_update(&c->lp[k],12*counts[k]);
     }
     return 1;
 }
@@ -541,20 +520,63 @@ SPK_INLINE unsigned plane(spk_vlc *v, spk_plane *p, unsigned len, int write)
     return n;
 }
 
-int spk_unpack(spk_vlc *v, spk_plane *p, const uint8_t *src, size_t len)
+/* Uniform frame quantizers, explicit Y/U/V for all three bands. */
+static void profile_q(uint8_t *buf, unsigned q)
 {
-    if (len <= sizeof profile || len > 65535 || memcmp(src,profile,sizeof profile)) return 0;
+    static const uint8_t bits[] = {19,27,35,47,55,63,75,83,91,113,123,133};
+    memcpy(buf,profile,sizeof profile);
+    if (q == 30) return;
+    for (unsigned i = 0; i < 12; i++) {
+        unsigned x = i >= 9 || i%3 == 0 ? q : spk_uv(q);
+        unsigned at = bits[i]/8, shift = bits[i]%8;
+        buf[at] = (uint8_t)((buf[at] & (255u << (8-shift))) | (x >> shift));
+        buf[at+1] = (uint8_t)((buf[at+1] & (255u >> shift)) | (x << (8-shift)));
+    }
+}
+
+static unsigned load_plane(spk_vlc *v, const uint8_t *src, size_t len, unsigned q)
+{
+    uint8_t expected[sizeof profile];
+    profile_q(expected,q);
+    if (len <= sizeof profile || len > 65535 || memcmp(src,expected,sizeof profile)) return 0;
     len -= sizeof profile;
     memcpy(v->buf,src+sizeof profile,len);
     memset(v->buf+len,0,4);
-    return plane(v,p,(unsigned)len,0) != 0;
+    return (unsigned)len;
+}
+
+int spk_first_lp(spk_vlc *v, const uint8_t *src, size_t len, unsigned q, int16_t low[3][16])
+{
+    unsigned bytes = load_plane(v,src,len,q);
+    if (!bytes) return 0;
+    context c = v->init[0];
+    bitio b = {v->buf};
+    c.total[0] = 65535;
+    for (int i = 1; i < 16; i++) c.total[i] = 34-2*i;
+    return lowpass(&b,&c,low,3,0) && b.pos <= 8*bytes;
+}
+
+int spk_unpack_q(spk_vlc *v, spk_plane *p, const uint8_t *src, size_t len, unsigned q)
+{
+    unsigned bytes = load_plane(v,src,len,q);
+    return bytes && plane(v,p,bytes,0) != 0;
+}
+
+int spk_unpack(spk_vlc *v, spk_plane *p, const uint8_t *src, size_t len)
+{
+    return spk_unpack_q(v,p,src,len,30);
 }
 
 size_t spk_repack(spk_vlc *v, spk_plane *p, uint8_t *dst, size_t cap)
 {
+    return spk_repack_q(v,p,dst,cap,30);
+}
+
+size_t spk_repack_q(spk_vlc *v, spk_plane *p, uint8_t *dst, size_t cap, unsigned q)
+{
     unsigned n = plane(v,p,0,1);
     if (!n || n + sizeof profile > cap || n + sizeof profile > 65535) return 0;
-    memcpy(dst,profile,sizeof profile);
+    profile_q(dst,q);
     memcpy(dst+sizeof profile,v->buf,n);
     return n + sizeof profile;
 }

@@ -1,4 +1,4 @@
-/* Independent storage frames. File identity always refers to the original bytes. */
+/* Bounded storage frames. File identity always refers to the original bytes. */
 #ifndef SH_SNAPPACK_H
 #define SH_SNAPPACK_H
 #include <stddef.h>
@@ -12,6 +12,7 @@ typedef struct spk_span {
     unsigned first, pages;  /* MEGA2 page range */
     unsigned module;
     unsigned format, prefix, columns; /* split BIM mip */
+    const uint8_t *synth; /* per-page equality flags owned by the plan */
 } spk_span;
 
 /* One zero-initialized workspace per concurrent job. Reuse it for a pack,
@@ -42,4 +43,18 @@ size_t spk_plan(const unsigned char *file, size_t size, spk_span **out);
 size_t spk_encode(const unsigned char *file, size_t size, const spk_span *span, unsigned char *dst, size_t cap);
 /* raw is the trusted size of this slice, from the gap-free plan. */
 int spk_decode(const unsigned char *src, size_t stored, unsigned char *dst, size_t raw);
+
+/* Striped MEGA2 recipe. Stage each verified span independently, then
+ * link the parts in raw offset order and finish after all I/O completes.
+ * Free each part, including on retries. */
+typedef struct spk_mip_part {
+    struct spk_mip_part *next;
+    size_t offset, raw, skip, base;
+    unsigned first, count, flags, crc;
+    uint8_t mask[1];
+} spk_mip_part;
+int spk_is_mip(const uint8_t *src, size_t stored);
+spk_mip_part *spk_mip_stage(spk_workspace *w, const uint8_t *src, size_t stored,
+                            uint8_t *dst, size_t raw, size_t offset);
+int spk_mip_finish(uint8_t *file, size_t size, const spk_mip_part *parts);
 #endif

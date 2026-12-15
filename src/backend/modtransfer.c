@@ -922,6 +922,7 @@ typedef struct mt_target {
     char sha[65];
     sh_transfer_file *file;
     HANDLE handle;
+    spk_mip_part *head, *tail;
     mt_size covered;
     int striped;
 } mt_target;
@@ -932,6 +933,7 @@ typedef struct mt_slice {
     mt_size start, end;      /* offsets within one range */
     mt_size dst, decoded;    /* exactly this span of its raw file */
     mt_codec codec;
+    spk_mip_part *recipe;
 } mt_slice;
 
 typedef struct mt_range {
@@ -961,7 +963,7 @@ static int mt_create(mt_target *t)
 {
     wchar_t *path = sh_mb_wpath(t->file->stage);
     if (!path) return MODNET_E_NOMEM;
-    HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_FLAG_OVERLAPPED, NULL);
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_FLAG_OVERLAPPED, NULL);
     free(path);
     if (h == INVALID_HANDLE_VALUE) return MODNET_E_LOCAL;
     t->handle = h;
@@ -1003,7 +1005,7 @@ static int mt_consume(void *ctx, const unsigned char *buf, size_t size)
     const mt_range *range = r->range;
     if (range->sha && !sh_file_digest_update(&r->slice, buf, (DWORD)size)) return MODNET_E_LOCAL;
     while (size && r->index < range->n) {
-        const mt_slice *s = &range->slices[r->index];
+        mt_slice *s = &range->slices[r->index];
         mt_target *t = s->target;
         if (r->at < s->start) {
             size_t skip = min(size, s->start - r->at);
@@ -1050,8 +1052,16 @@ static int mt_consume(void *ctx, const unsigned char *buf, size_t size)
                 char sha[65];
                 sh_mb_sha256_hex(r->spk, stored, sha);
                 if (strcmp(sha, s->stored)) return MODNET_E_HASH;
-                if (!spk_decode_ctx(&r->work, r->spk, stored, r->decoded, (size_t)s->decoded)) return MODNET_E_HASH;
-                int code = mt_write(r, s, r->decoded, (DWORD)s->decoded);
+                /* The range owns this slot across retries. A verified tail
+                 * may precede every L0 range. Only write its literal suffix. */
+                free(s->recipe);
+                s->recipe = NULL;
+                if (s->dst && spk_is_mip(r->spk, stored)) {
+                    s->recipe = spk_mip_stage(&r->work, r->spk, stored, r->decoded, s->decoded, s->dst);
+                    if (!s->recipe) return MODNET_E_HASH;
+                    r->written = s->recipe->skip;
+                } else if (!spk_decode_ctx(&r->work, r->spk, stored, r->decoded, s->decoded)) return MODNET_E_HASH;
+                int code = mt_write(r, s, r->decoded + r->written, (DWORD)(s->decoded - r->written));
                 if (code) return code;
             }
             if (r->written != s->decoded) return MODNET_E_HASH;
@@ -1172,6 +1182,35 @@ static int mt_verify(void *ctx, size_t index, const modnet_io *io)
     return MODNET_OK;
 }
 
+/* Link recipes in plan order only after the range workers have joined.
+ * A writable view of the staging handle avoids another file-sized buffer.
+ * All views are gone before the ordinary file digest and cache promotion. */
+static int mt_reconstruct(mt_download *d, size_t ranges, mt_target *targets, size_t n, const modnet_io *io)
+{
+    for (size_t i = 0; i < ranges; i++) for (size_t j = 0; j < d->ranges[i].n; j++) {
+        mt_slice *s = d->ranges[i].slices + j;
+        mt_target *t = s->target;
+        if (!s->recipe) continue;
+        if (t->tail) t->tail->next = s->recipe;
+        else t->head = s->recipe;
+        t->tail = s->recipe;
+    }
+    for (size_t i = 0; i < n; i++) {
+        mt_target *t = targets + i;
+        if (!t->head) continue;
+        if (mt_cancelled(io)) return MODNET_E_CANCELLED;
+        HANDLE map = CreateFileMappingW(t->handle, NULL, PAGE_READWRITE, 0, 0, NULL);
+        if (!map) return MODNET_E_LOCAL;
+        unsigned char *view = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+        CloseHandle(map);
+        if (!view) return MODNET_E_LOCAL;
+        int ok = spk_mip_finish(view, t->file->size, t->head);
+        UnmapViewOfFile(view);
+        if (!ok) return MODNET_E_HASH;
+    }
+    return MODNET_OK;
+}
+
 int sh_transfer_get(const mpj *plan, sh_transfer_file *files, size_t n, const modnet_io *io)
 {
     const mpj *ranges = mpj_get(plan, "ranges");
@@ -1198,10 +1237,14 @@ int sh_transfer_get(const mpj *plan, sh_transfer_file *files, size_t n, const mo
         if ((code = mt_create(&targets[i])) != 0) goto done;
     }
     code = sh_transfer_parallel((size_t)ranges->n, mt_get, &d, io);
+    if (!code) code = mt_reconstruct(&d, (size_t)ranges->n, targets, n, io);
 done:
     for (size_t i = 0; i < n; i++) if (targets[i].handle) CloseHandle(targets[i].handle);
     if (!code) code = sh_transfer_parallel(n, mt_verify, targets, io);
-    for (int i = 0; d.ranges && i < ranges->n; i++) free(d.ranges[i].slices);
+    for (int i = 0; d.ranges && i < ranges->n; i++) {
+        for (size_t j = 0; j < d.ranges[i].n; j++) free(d.ranges[i].slices[j].recipe);
+        free(d.ranges[i].slices);
+    }
     free(d.ranges);
     free(targets);
     return code;

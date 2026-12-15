@@ -479,3 +479,75 @@ done:
     sh_key_free(key);
     sh_cache_set_mods_root(NULL);
 }
+
+#include "pyramid_fixture.h"
+#include "modtransfer.h"
+
+static int mip_tail_served, mip_prefix_served;
+static int mip_route(SOCKET s, const char *method, const char *path, const char *body, size_t n)
+{
+    /* The stub is single threaded. Make an early L0 request retry so the
+     * tail response always finishes before the first byte of L0. */
+    if (!strcmp(path,"/data/0") && !mip_tail_served) {
+        stub_json(s,503,"{}");
+        return 1;
+    }
+    int result = fast_route(s,method,path,body,n);
+    if (!strcmp(path,"/data/1")) mip_tail_served = 1;
+    else if (!strcmp(path,"/data/0") && mip_tail_served) mip_prefix_served = 1;
+    return result;
+}
+
+static void test_mip_arrival(const char *top)
+{
+    puts("-- MEGA2 recipe and exception arrive before L0");
+    mip_fixture f = mip_board(0);
+    f.file[spk_u64(f.table+16*4)+15] ^= 1;
+    spk_span *plan = NULL;
+    CHECK(spk_plan(f.file,f.size,&plan)==1 && plan->synth);
+    spk_span spans[2] = {{0,f.prefix,0,f.base,SPK_MOD_MEGA2}, *plan};
+    spans[1].offset = f.prefix;
+    spans[1].size -= f.prefix;
+    memset(&fast,0,sizeof fast);
+    fast.nparts = 2;
+    CHECK(stub_start()>0);
+    g_stub.route = mip_route;
+    stub_url(fast.url,sizeof fast.url);
+    CHECK(modnet_set_base_url(fast.url));
+    char hash[65];
+    sh_mb_sha256_hex(f.file,f.size,hash);
+    sh_transfer_file target = {hash,f.size,sh_textf("%s\\pyramid.tmp",top)};
+    sh_text_buf b = {0};
+    sh_text_append_str(&b,"{\"ranges\":[");
+    size_t offset = 0;
+    for (int i=0; i<2; i++) {
+        fast_part *p = fast.parts+i;
+        p->bytes = malloc(f.size);
+        p->offset = offset;
+        p->get = 1; /* disable fast_route's extra retry */
+        p->size = spk_encode(f.file,f.size,spans+i,(uint8_t *)p->bytes,f.size);
+        CHECK(p->size);
+        sh_mb_sha256_hex(p->bytes,p->size,p->sha);
+        store_appendf(&b,"%s{\"url\":\"%s/data/%d\",\"offset\":%zu,\"size\":%zu,\"entries\":["
+                      "{\"offset\":%zu,\"stored_size\":%zu,\"stored_sha256\":\"%s\",\"codec\":\"spk1\","
+                      "\"raw_size\":%zu,\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}]}",
+                      i ? "," : "",fast.url,i,offset,p->size,offset,p->size,p->sha,
+                      f.size,hash,spans[i].offset,spans[i].size);
+        offset += p->size;
+    }
+    fast.parts[0].total = fast.parts[1].total = offset;
+    sh_text_append_str(&b,"]}");
+    mpj *doc = mpj_parse(b.p,strlen(b.p));
+    CHECK(doc && sh_transfer_get(doc,&target,1,NULL)==MODNET_OK);
+    CHECK(target.ready && mip_tail_served && mip_prefix_served);
+    CHECK(DeleteFileA(target.stage));
+    target.ready = 0;
+    fast.parts[1].bytes[64] ^= 1;
+    CHECK(sh_transfer_get(doc,&target,1,NULL)==MODNET_E_HASH && !target.ready);
+    DeleteFileA(target.stage);
+    stub_stop();
+    CHECK(modnet_set_base_url(NULL));
+    mpj_free(doc);
+    free(b.p); free(fast.parts[0].bytes); free(fast.parts[1].bytes);
+    free(target.stage); free(plan); free(f.file);
+}

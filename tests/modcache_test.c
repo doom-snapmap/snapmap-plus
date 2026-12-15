@@ -4230,6 +4230,7 @@ int main(void)
     printf("-- a local row whose mod is not here stands in (Q8)\n");
     test_local_standins(top);
     test_store_fetch(top);
+    test_mip_arrival(top);
     test_fast_batch(top, FAST_RAW);
     test_fast_batch(top, FAST_ZSTD);
     test_fast_batch(top, FAST_SPK1);
