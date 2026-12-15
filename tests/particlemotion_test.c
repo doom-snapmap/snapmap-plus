@@ -19,6 +19,135 @@ static int near3(const float a[3], const float b[3], float tol)
 
 static void put(uint8_t *stage, size_t off, float v) { memcpy(stage + off, &v, sizeof v); }
 
+static void volume_birth(void)
+{
+    uint8_t stage[SH_MOTION_STAGE_SIZE], copy[SH_MOTION_STAGE_SIZE], repeat[SH_MOTION_STAGE_SIZE];
+    const float radii[3] = {26.25f,31.5f,21.0f};
+    double sum_r2=0, sum_z2=0, sum_ax[3]={0};
+    int inside_half=0, near_shell=0, samples=8192, i, axis, outside=0;
+    memset(stage,93,sizeof stage);
+    stage[SH_MOTION_STAGE_FLAGS]=0;
+    memset(stage+SH_VOLUME_TYPE,0,4);
+    stage[SH_VOLUME_TYPE]=2;
+    stage[SH_VOLUME_RANDOM]=1;
+    memset(stage+SH_VOLUME_SIZES,0,60);
+    for (axis=0; axis<3; ++axis) {
+        size_t off=SH_VOLUME_SIZES+20*(size_t)axis;
+        memset(stage+off+12,0xff,4);
+        stage[off+16]=2; /* A compiled PARTICLE_CALC_GENERIC with no lookup tables. */
+    }
+    CHECK(!sh_volume_asked(NULL) && !sh_volume_asked(stage));
+    put(stage,SH_VOLUME_TAG_OFFSET,-32766.0f);
+    CHECK(sh_volume_asked(stage));
+    stage[SH_VOLUME_TYPE]=5; CHECK(!sh_volume_asked(stage)); stage[SH_VOLUME_TYPE]=2;
+    stage[SH_MOTION_STAGE_FLAGS]=SH_MOTION_STAGE_GPU; CHECK(!sh_volume_asked(stage)); stage[SH_MOTION_STAGE_FLAGS]=0;
+    stage[SH_VOLUME_SIZES+16]=3; CHECK(!sh_volume_asked(stage)); stage[SH_VOLUME_SIZES+16]=2;
+    stage[SH_VOLUME_SIZES+12]=0; CHECK(!sh_volume_asked(stage)); stage[SH_VOLUME_SIZES+12]=0xff;
+    stage[SH_VOLUME_SIZES+14]=0; CHECK(!sh_volume_asked(stage)); stage[SH_VOLUME_SIZES+14]=0xff;
+    for (axis=0; axis<3; ++axis) {
+        put(stage,SH_VOLUME_SIZES+20*axis,radii[axis]);
+        put(stage,SH_VOLUME_SIZES+20*axis+4,radii[axis]);
+    }
+    for (i=0; i<samples; ++i) {
+        float point[3], r2=0, z;
+        sh_volume_stage(stage,(uint32_t)i,copy);
+        for (axis=0; axis<3; ++axis) {
+            memcpy(&point[axis],copy+SH_VOLUME_SIZES+20*axis,4);
+            point[axis]/=radii[axis];
+            r2+=point[axis]*point[axis];
+            sum_ax[axis]+=point[axis];
+        }
+        outside+=r2>1.00001f;
+        sum_r2+=r2;
+        z=point[2]/sqrtf(fmaxf(r2,1e-12f)); sum_z2+=z*z;
+        inside_half+=r2<.25f;
+        near_shell+=r2>.81f;
+    }
+    CHECK(!outside && fabs(sum_r2/samples-.6)<.012 && fabs(sum_z2/samples-1./3)<.012);
+    CHECK(fabs((double)inside_half/samples-.125)<.014 && fabs((double)near_shell/samples-.271)<.018);
+    for (axis=0; axis<3; ++axis) CHECK(fabs(sum_ax[axis]/samples)<.015);
+    sh_volume_stage(stage,16,copy); sh_volume_stage(stage,16,repeat);
+    CHECK(!memcmp(copy,repeat,sizeof copy) && copy[SH_VOLUME_TYPE]==0 && copy[SH_VOLUME_RANDOM]==0);
+    for (axis=0; axis<3; ++axis) {
+        size_t off=SH_VOLUME_SIZES+20*(size_t)axis;
+        CHECK(!memcmp(copy+off+8,stage+off+8,12));
+        CHECK(!memcmp(copy+off,copy+off+4,4));
+    }
+    CHECK(!memcmp(stage,copy,SH_VOLUME_TYPE));
+    CHECK(!memcmp(stage+SH_VOLUME_RANDOM+1,copy+SH_VOLUME_RANDOM+1,sizeof stage-SH_VOLUME_RANDOM-1));
+    put(stage,SH_VOLUME_SIZES+4,2*radii[0]);
+    sh_volume_stage(stage,16,repeat);
+    CHECK(memcmp(repeat+SH_VOLUME_SIZES,copy+SH_VOLUME_SIZES,4)!=0);
+    CHECK(!memcmp(repeat+SH_VOLUME_SIZES+20,copy+SH_VOLUME_SIZES+20,40));
+}
+
+static void screen_size(void)
+{
+    uint8_t stage[SH_MOTION_STAGE_SIZE] = {0};
+    const int16_t tag = -32767;
+    const float limits[4] = {6,18,1,1}, vel[3] = {0,7,0}, radial[3] = {0,0,1};
+    const float center[3] = {40,60,80};
+    float samples[] = {3,12,36}, q[4][12], originals[4][12];
+    int i, j;
+    sh_motion motion;
+    CHECK(!sh_screen_asked(NULL) && !sh_screen_asked(stage));
+    memcpy(stage + SH_SCREEN_MARKER_OFFSET, &tag, sizeof tag);
+    CHECK(sh_screen_asked(stage));
+    stage[SH_MOTION_STAGE_ORIENTATION] = 3; CHECK(!sh_screen_asked(stage));
+    stage[SH_MOTION_STAGE_ORIENTATION] = 0;
+    stage[SH_MOTION_STAGE_FLAGS] = SH_MOTION_STAGE_GPU; CHECK(!sh_screen_asked(stage));
+    stage[SH_MOTION_STAGE_FLAGS] = 0;
+    stage[0x50] = 1; CHECK(!sh_screen_asked(stage)); stage[0x50] = 0;
+    memset(q, 19, sizeof q);
+    for (i = 0; i < 4; i++) {
+        q[i][0] = center[0] + (i & 1 ? 2.0f : -2.0f);
+        q[i][1] = center[1] + (i & 2 ? -1.0f : 1.0f);
+        q[i][2] = center[2];
+        ((uint8_t *)q[i])[0x1f] = 136;
+    }
+    memcpy(originals, q, sizeof q);
+    for (j = 0; j < 3; j++) {
+        float expected = j == 0 ? 2.0f : (j == 2 ? 0.5f : 1.0f);
+        float eye[3] = {40,60,80 - 3.0f*1080.0f/(0.7853999734f*samples[j])};
+        memcpy(q, originals, sizeof q);
+        sh_screen_quad((uint8_t *)q, eye, j == 1 ? radial : vel, limits, 1080, 16);
+        for (i = 0; i < 4; i++) {
+            uint8_t *bytes = (uint8_t *)q[i], *before = (uint8_t *)originals[i];
+            if (j == 1) CHECK(!memcmp(q[i], originals[i], sizeof q[i]));
+            else {
+                CHECK(fabsf(q[i][0] - center[0] - (i & 2 ? expected : -expected)) < 0.0001f);
+                CHECK(fabsf(q[i][1] - center[1] - (i & 1 ? 2*expected : -2*expected)) < 0.0001f);
+            }
+            CHECK(q[i][2] == center[2] && bytes[0x1f] == (j == 0 ? 21 : 136));
+            CHECK(!memcmp(bytes+12, before+12, 19) && !memcmp(bytes+32, before+32, 16));
+        }
+    }
+    memcpy(q, originals, sizeof q);
+    sh_screen_quad((uint8_t *)q, center, NULL, limits, 0, 16);
+    CHECK(!memcmp(q, originals, sizeof q));
+    sh_screen_quad((uint8_t *)q, center, NULL, limits, 1080, 16);
+    for (i = 0; i < 4; i++) CHECK(near3(q[i], center, 1e-6f) && ((uint8_t *)q[i])[0x1f] == 0);
+
+    put(stage, SH_MOTION_FIELD_ROTATIONVAR + 8, -1);
+    put(stage, SH_MOTION_FIELD_ROTATIONVAR + 4, 0.2f);
+    put(stage, SH_MOTION_FIELD_SPEED, 9.0f);
+    sh_motion_read(stage, &motion);
+    CHECK(motion.normalized_curl);
+    {
+        sh_motion_frame frame = {{0},{1,0,0},{0,1,0},{0,0,1}};
+        float p[3], v[3], p2[3], v2[3], birth[3] = {4,6,8}, v0[3] = {0};
+        float dt = 0.005f;
+        sh_motion_run(&motion, &frame, 12, dt, 1, 1, birth, v0, p, v);
+        CHECK(fabsf(sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]) - 9*dt) < 1e-5f);
+        motion.noise_speed = 90;
+        sh_motion_run(&motion, &frame, 492, dt, 1, 1, birth, v0, p2, v2);
+        CHECK(near3(v, v2, 1e-6f));
+    }
+    memset(stage + SH_SCREEN_MARKER_OFFSET, 0, sizeof tag);
+    sh_motion_read(stage, &motion);
+    CHECK(!motion.normalized_curl && motion.noise_drag == -1);
+}
+
 typedef struct { const char *name; float p[3], v[3]; } expect_t;
 
 /* A room for the planes: the floor at z = 0, a wall at x = 320 facing -x. */
@@ -64,6 +193,8 @@ int main(void)
     float p[3], v[3], want[3];
     int i;
     printf("particlemotion_test\n");
+    screen_size();
+    volume_birth();
 
     printf("-- which stage asks: vectorFieldGPU.repeat on a CPU stage\n");
     CHECK(!sh_motion_asked(NULL));

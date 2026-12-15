@@ -18,6 +18,7 @@ typedef struct sh_motion {
     float vortex_axis[3];            /* vectorFieldGPU.offset, in the emitter's axes */
     float vortex_falloff, vortex_speed, vortex_drag;   /* vectorFieldGPU.initialRotation */
     float noise_speed, noise_scale, noise_drag, noise_strength;   /* initialRotationVariation; rotationSpeed.x */
+    int normalized_curl;             /* screen-tagged stage, noise_drag == -1: spatial acceleration */
     float brownian;                  /* vectorFieldGPU.rotationSpeed.y, units / s^1.5 */
     float stretch;                   /* vectorFieldGPU.rotationSpeed.z: aligned quad length x speed x this */
     float attract_kind, attract_strength, attract_radius;   /* rotationSpeedVariation; kind 0-3 */
@@ -78,6 +79,24 @@ typedef struct sh_motion_frame {
 #define SH_MOTION_FIELD_STRENGTH     0x6D0
 #define SH_MOTION_FIELD_TIGHTNESS    0x6D4
 #define SH_MOTION_FIELD_REPEAT       0x6D8
+
+/* CPU POR_VIEW billboards opt in with texAnimationGPU.startFrame = -32767.
+ * colorGPU.finalColor.xy hold the min and max pixels, z the third half-extent
+ * divided by the first, and w = 1 aligns the first edge to simulated velocity. */
+#define SH_SCREEN_MARKER_OFFSET 0x604
+#define SH_SCREEN_PARAMETERS    0x5BC
+#define SH_SCREEN_VERTEX_BYTES  48
+/* colorGPU.initialOverbright = -32766 on a CPU PDIST_SPHERE. Its three
+ * distribution size val0/val1 pairs carry authored semiaxis intervals. */
+#define SH_VOLUME_TAG_OFFSET 0x5B8
+#define SH_VOLUME_TYPE       0xE8
+#define SH_VOLUME_SIZES      0xEC
+#define SH_VOLUME_RANDOM     0x128
+int sh_volume_asked(const uint8_t *stage);
+void sh_volume_stage(const uint8_t *stage, uint32_t seed, uint8_t *out);
+int sh_screen_asked(const uint8_t *stage);
+void sh_screen_quad(uint8_t *verts, const float eye[3], const float velocity[3],
+                    const float limits[4], int render_height, int alpha_floor);
 
 /* 1 when the stage at `stage` asks for simulated motion. */
 int sh_motion_asked(const uint8_t *stage);
@@ -163,7 +182,7 @@ uint32_t sh_family_seed(uint32_t salt, int p);
 uint32_t sh_family_salt(const float origin[3], const uint8_t *stage);
 /* Writes the next n particles the detour moves to the backend log, one "PARTICLES: trace" line each (at most 4,096;
  * 0 stops). */
-void sh_particlemotion_trace(long n);
+void sh_particlemotion_trace(long n, int trace_quad, uint32_t seed);
 /* Particles moved since the start. */
 long sh_particlemotion_moved(void);
 void sh_particlemesh_uv_stats(long *draws, long *limited, long *fallback, long *samples, double *mean_us);

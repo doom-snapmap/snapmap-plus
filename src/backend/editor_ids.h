@@ -18,6 +18,18 @@ static inline int sh_editor_id_valid(const char *id)
     return 1;
 }
 
+#define SH_BLOCKING_INSPECTOR_NAME "blocking_volume_model_inspector"
+#define SH_BLOCKING_INSPECTOR_REQUEST "generated/decls/snappropertyinspector_blockingvolumerendermodel/" SH_BLOCKING_INSPECTOR_NAME ".decl"
+
+static inline const char *sh_editor_blocking_category(const char *id)
+{
+    static const char prefix[] = "#str_snapeditor_blocking_category0";
+    if (id && !strcmp(id, "skyboxes")) return "#str_snapeditor_blocking_category05";
+    if (!id || strncmp(id, prefix, sizeof prefix - 1)) return NULL;
+    const char *digit = id + sizeof prefix - 1;
+    return *digit >= '1' && *digit <= '6' && !digit[1] ? id : NULL;
+}
+
 static inline int sh_editor_string_tag(const char *salt, const char *id, char *out, size_t cap)
 {
     const char *key = id && !_strnicmp(id, "#str_", 5) ? id + 5 : id;

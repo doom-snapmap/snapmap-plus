@@ -2066,6 +2066,25 @@ static void test_native_and_spelled(const char *tmp)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_editor_effect_and_material(const char *tmp)
+{
+    char folder[MAX_PATH];
+    sh_mb_bundle b;
+    snprintf(folder, sizeof folder, "%s\\night", tmp);
+    mt_write(folder, "mod.json", "{\"name\":\"Night\"}");
+    mt_write(folder, "entities\\fog.decl", "{ class = \"idEntityFx\"; edit = {} }");
+    mt_write(folder, "effects\\mist.decl", "{ edit = {} }");
+    mt_write(folder, "editor\\view.json", "{\"tiles\":{\"fog\":{\"entity\":\"entities/fog\",\"fx\":\"effects/mist\"}}}");
+    CHECK(sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b));
+    const sh_mb_file *tile = find_file(&b, "generated/decls/snapeditorentitydef/mods/" SALT "/fog.decl");
+    CHECK(tile && has_need(tile, "fx", "mods/" SALT "/mist"));
+    sh_mb_free(&b);
+    mt_write(folder, "editor\\view.json", "{\"blocking_materials\":{\"bad\":{\"material\":\"materials/night\","
+             "\"icon\":\"materials/icon\",\"title\":\"night\",\"description\":\"info\",\"category\":\"skies\"}}}");
+    CHECK(!sh_mb_build(folder, SALT, &FAKE_RESOLVER, &b) && strstr(sh_mb_first_cause(&b), "blocking_materials.bad"));
+    sh_mb_free(&b);
+}
+
 static void test_pickup_references(const char *tmp)
 {
     static const sh_mb_stock_ops ops = { NULL, fake_match, fake_identify, fake_verify, fake_read, fake_container_snap };
@@ -3422,6 +3441,7 @@ int main(int argc, char **argv)
     test_refusals(full, tmp);
     test_classes(full, tmp);
     test_native_and_spelled(tmp);
+    test_editor_effect_and_material(tmp);
     test_pickup_references(tmp);
     test_rekey();
     test_registries(full, tmp);

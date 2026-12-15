@@ -62,7 +62,7 @@ static int mb_tile_fields(const mpj *tile, const char *id, char **cause)
             continue;
         }
         if (!token && strcmp(key, "icon") && (!owned ||
-            (strcmp(key, "entity") && strcmp(key, "base") && strcmp(key, "template"))))
+            (strcmp(key, "entity") && strcmp(key, "base") && strcmp(key, "template") && strcmp(key, "fx"))))
             return mb_cause(cause, "editor tile %s: unexpected field %s", id, key);
         if (!v || !*v || (token ? !sh_editor_id_valid(!_strnicmp(v, "#str_", 5) ? v + 5 : v) :
                !sh_mb_check_request(v, NULL)))
@@ -263,6 +263,14 @@ static int mb_tile_build(mb_walk *w, const char *id, const mpj *tile, char **cau
         !mb_tile_set(tree, edit, "previewImage", mb_tile_string(tile, "icon"), 0, &changed)) {
         mb_cause(cause, "%s: invalid native editor template (%s)", id, *parse ? parse : "expected unique edit fields");
         goto done;
+    }
+    if (mpj_get(tile, "fx")) {
+        sh_dt_node *fx = sh_dt_ensure_block(tree, edit, "fxInfo");
+        if (!fx || !mb_tile_set(tree, fx, "fxDecl", mb_tile_string(tile, "fx"), 0, &changed) ||
+            !mb_tile_set(tree, fx, "startCondition", "FX_NONE", 0, &changed)) {
+            mb_cause(cause, "Tile %s needs one fxInfo block for its effect.", id);
+            goto done;
+        }
     }
     /* DOOM reads a row's inherited fields when it reaches edit. Appending
      * inherit afterwards loses the base flags, bounds and property sheets. */

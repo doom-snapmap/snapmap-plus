@@ -12,6 +12,8 @@
 #define PREVIEW_VIEWS 16
 #define WORLD_DEBUG_OFFSET 0x43218
 #define VIEW_MVP_OFFSET 4720
+#define VIEW_RENDER_HEIGHT_OFFSET 5308  /* idRenderView.renderHeight */
+#define VIEW_RENDER_EYE_OFFSET 2368     /* idRenderView.r.vieworg */
 #define DRAW_MATRIX_OFFSET 0xc84
 
 /* The native consumer reads a 48-byte line and this small list header. It
@@ -27,7 +29,12 @@ typedef struct preview_list {
     preview_line *data;
     int count, capacity;
 } preview_list;
-typedef struct preview_view { const void *view, *world; } preview_view;
+typedef struct preview_view {
+    const void *view, *world;
+    float eye[3];
+    int render_height;
+    ULONGLONG seen;
+} preview_view;
 
 typedef void (*render_stage_fn)(void *, const unsigned char *, unsigned char,
                                 unsigned char, void *, void *);
@@ -61,6 +68,31 @@ static draw_matrix_fn g_matrix;
 static draw_lines_fn g_draw;
 static draw_target_fn g_target;
 static volatile LONG g_ready, g_faulted;
+
+/* Particle jobs carry the camera origin but omit the render target dimensions.
+ * Pick its view or, between frames, the height shared by the current views. */
+int sh_nav_render_height(const float eye[3])
+{
+    ULONGLONG now = GetTickCount64(), newest = 0;
+    int height = 0, match = 0;
+    unsigned i;
+    if (!g_ready || g_faulted) return 0;
+    AcquireSRWLockShared(&g_preview_lock);
+    for (i = 0; i < PREVIEW_VIEWS; ++i) {
+        const preview_view *v = &g_views[i];
+        float dx, dy, dz;
+        if (!v->view || !v->render_height || now - v->seen > 250) continue;
+        if (!height) height = v->render_height;
+        else if (height != v->render_height) height = -1;
+        dx = eye[0] - v->eye[0]; dy = eye[1] - v->eye[1]; dz = eye[2] - v->eye[2];
+        if (dx*dx + dy*dy + dz*dz < 0.0001f && v->seen >= newest) {
+            newest = v->seen;
+            match = v->render_height;
+        }
+    }
+    ReleaseSRWLockShared(&g_preview_lock);
+    return match ? match : (height > 0 ? height : 0);
+}
 
 void sh_nav_preview_clear(void)
 {
@@ -210,11 +242,19 @@ static void preview_stage(void *self, const unsigned char *frame,
     __try {
         const void *view = *(const void *const *)(frame + 40);
         const void *world = *(const void *const *)(frame + 24);
+        int height = view ? *(const int *)((const uint8_t *)view + VIEW_RENDER_HEIGHT_OFFSET) : 0;
+        float eye[3] = {0};
         unsigned i;
+        if (height > 0 && height <= 32768)
+            memcpy(eye, (const uint8_t *)view + VIEW_RENDER_EYE_OFFSET, sizeof eye);
+        else height = 0;
         AcquireSRWLockExclusive(&g_preview_lock);
         for (i = 0; i < PREVIEW_VIEWS; i++) if (g_views[i].view == view) break;
         if (i == PREVIEW_VIEWS) i = g_next_view++ % PREVIEW_VIEWS;
         g_views[i].view = view; g_views[i].world = world;
+        g_views[i].render_height = height;
+        memcpy(g_views[i].eye, eye, sizeof eye);
+        g_views[i].seen = GetTickCount64();
         ReleaseSRWLockExclusive(&g_preview_lock);
     } __except (EXCEPTION_EXECUTE_HANDLER) { InterlockedExchange(&g_faulted, 1); }
     g_stage(self, frame, a, b, c, d);

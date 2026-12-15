@@ -2551,8 +2551,8 @@ static ae_apply_tree_fn g_apply_tree_tramp;
 static int ae_text_extract_rm_field(const char *text, int len, const char *field, char *out, size_t out_cap);
 
 #ifndef SH_APPLY_ENGINE_TESTING
-/* blocking_volume_model_inspector.decl lists exactly 216 entries: the 3 functional
- * material/snapmap/ dressings and 213 textures/snapmaps/hotspots/ dressings. Any other
+/* Stock has three functional materials and 213 hotspot dressings.
+ * Editor contributions extend that list. An unlisted
  * customMaterial on idVolume_Blocking fails the native inspector's lookup on Populate
  * (defaulting to index 0, entitybase_transparent) and would be clobbered on ObjectPropertiesApply
  * when FUN_14122aee0 sets se+0x160 |= 0x800 before GridApplyEntityTree. */
@@ -2563,7 +2563,7 @@ static int ae_is_listed_blocking_vol_material(const char *m)
         _stricmp(m, "material/snapmap/dynamic_block_solid") == 0 ||
         _stricmp(m, "material/snapmap/dynamic_block_textured") == 0)
         return 1;
-    return _strnicmp(m, "textures/snapmaps/hotspots/", 27) == 0;
+    return _strnicmp(m, "textures/snapmaps/hotspots/", 27) == 0 || sh_modserve_blocking_material_listed(m);
 }
 
 static void ae_preserve_unlisted_blocking_vol_material(void *entity)

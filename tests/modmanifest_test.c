@@ -591,6 +591,24 @@ static void save_closure(void)
     size_t n = 0;
     sh_modmanifest_list back = {0};
     printf("-- save closure through the serving layer\n");
+    {
+        static const installed skies[] = {
+            { "amber000", "Skies", "1", HASH_A, 123, { "mods/amber000/night", "mods/amber000/icons/night", NULL, NULL } }
+        };
+        static const char stock[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"snapmaps/volume_blocking\"}}]}";
+        static const char chosen[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"snapmaps/volume_blocking\","
+            "\"state\":{\"edit\":{\"renderModelInfo\":{\"customMaterial\":\"mods/amber000/night\"}}}}}]}";
+        g_installed = skies;
+        g_installed_count = 1;
+        sh_modmanifest_reset();
+        CHECK(!sh_modmanifest_on_save(stock, sizeof stock - 1, &n));
+        out = sh_modmanifest_on_save(chosen, sizeof chosen - 1, &n);
+        CHECK(out && sh_modmanifest_read(out, n, &back, NULL) == 1 && back.count == 1 &&
+              !strcmp(back.rows[0].salt, "amber000") && back.rows[0].name_count == 1);
+        sh_modmanifest_list_free(&back);
+        if (out) HeapFree(GetProcessHeap(), 0, out);
+        sh_modmanifest_reset();
+    }
     g_installed = INSTALLED;
     g_installed_count = 2;
 

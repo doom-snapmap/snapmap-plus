@@ -66,6 +66,30 @@ Italian players see that English text until you supply the corresponding keys in
 
 A simple tab ID like `equipment` belongs to its mod. Two mods may both display “Equipment” and still have independent tabs. For a tab that several mods deliberately share, each participating mod declares the same ID and supplies its own caption. The six Campaign Interactables packs each declare `"shared/campaign-interactables": { "title": "ci_tab" }` and put their visible tiles there. Each pack works on its own. A stock tab can be targeted by its existing `#str_…` category tag.
 
+On a tile that defines an `entity`, add `"fx": "effects/mist"` to start a preview at the tile's origin. This sets `edit.fxInfo.fxDecl` and `startCondition = "FX_NONE"`. The template can still specify the scale and attachment. In Play, an effect emitter uses its own `fxEffect`. A prop with an `fxDecl` needs a matching start event.
+
+### Blocking Volume materials
+
+To add a material to the native picker, include this section in a JSON file directly under `editor/`.
+
+```json
+{
+  "blocking_materials": {
+    "night": {
+      "material": "materials/night",
+      "icon": "materials/icons/night",
+      "title": "night_title",
+      "description": "night_desc",
+      "category": "skyboxes"
+    }
+  }
+}
+```
+
+Supply both material declarations and the two keys in `editor/strings/en.json`. A [sky material](graphics-sdk.md#a-sky-opening) opens a view through the volume. Use `skyboxes` for category 05 or the native category keys `#str_snapeditor_blocking_category01` through `#str_snapeditor_blocking_category06`.
+
+Refresh rebuilds the list after the game's entries, sorted by mod salt and then entry ID. A material appears once. The picker stays local. Choosing the material saves its mod-qualified name on the volume, so the map can carry the material and its images.
+
 An advanced tile can specify a native `template` under `editor/templates/`. This carries native features such as event wiring, animation or rendering data. The named JSON fields override the template. The installer keeps the original bytes of older tiles here so a migrated tile can reproduce its original build.
 
 ## Arrange a property sheet

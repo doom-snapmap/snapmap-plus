@@ -1520,7 +1520,14 @@ static void h_sh_particles(idCmdArgs *a)
     const char *sub = cmd_argc(a) > 1 ? cmd_argv(a, 1) : "";
     if (sub && !_stricmp(sub, "trace")) {
         long n = cmd_argc(a) > 2 ? strtol(cmd_argv(a, 2), NULL, 10) : 64;
-        sh_particlemotion_trace(n);
+        const char *arg = cmd_argc(a) > 3 ? cmd_argv(a, 3) : NULL;
+        char *end = NULL;
+        unsigned long long seed = arg ? _strtoui64(arg, &end, 10) : 0;
+        if (arg && (!*arg || *end || *arg == '-' || seed > UINT32_MAX)) {
+            sh_printf("Optional particle seed must be 0..4294967295.\n");
+            return;
+        }
+        sh_particlemotion_trace(n, arg != NULL, (uint32_t)seed);
         n = n < 0 ? 0 : (n > 4096 ? 4096 : n);
         sh_printf("tracing up to %ld simulated particles and timing up to %ld mesh flipbooks\n", n, n);
         return;
@@ -1627,7 +1634,7 @@ static void h_sh_overrides_off(idCmdArgs *a)
 
 static const cmd_entry CMD_TABLE[] = {
     { "sh_staticmodels",      (void *)h_sh_staticmodels, "What the static model guard has done since the start: render models rebuilt after a reloaded static model, drawn empty, and reloads moved to process heap 0 (also in the backend log)." },
-    { "sh_particles",         (void *)h_sh_particles, "What Snapmap+'s simulated particle motion has drawn since the start: particles moved, against the scene's surfaces, died on a surface, children drawn at their parent (also in the backend log). sh_particles trace N writes the next N simulated particles to the backend log." },
+    { "sh_particles",         (void *)h_sh_particles, "What Snapmap+'s simulated particle motion has drawn since the start: particles moved, against the scene's surfaces, died on a surface, children drawn at their parent (also in the backend log). sh_particles trace N writes up to 4096 simulated particles. An optional unsigned birth seed records up to eight matching screen quads before motion, after motion and after their screen-size adjustment. Use trace 0 to stop." },
     { "sh_perf",              (void *)h_sh_perf,     "Where frame time goes inside snapmap-plus. 'sh_perf reset' starts the counting again. 'sh_perf read' times reading the open map whole and entity by entity." },
     { "sh_rawmaps",           (void *)h_sh_rawmaps,   "Raw JSON map files: state, paths, load, save. Run with no arguments to see what is set, or 'sh_rawmaps help' (or '?') for every verb." },
     { "sh_type",             (void *)h_sh_type,     "Dumps a type's (enum/class) fields to the console and copies the text to your clipboard." },

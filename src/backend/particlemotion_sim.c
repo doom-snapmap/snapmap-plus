@@ -13,9 +13,81 @@ static float rd(const uint8_t *stage, size_t off)
     return v;
 }
 
+static float dot3(const float a[3], const float b[3])
+{
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+}
+
+/* Stock POR_VIEW corners are center -/+ width + height, then center -/+ width - height.
+ * The source culling shader uses the length of all three half-extents and radial eye
+ * distance. Below its minimum it enlarges the quad and reduces its linear alpha by area. */
+void sh_screen_quad(uint8_t *verts, const float eye[3], const float velocity[3],
+                    const float limits[4], int render_height, int alpha_floor)
+{
+    float *q[4], center[3], w[3], h[3], ray[3], width, height, depth, radius, pixel_world;
+    float ratio, energy, pixels, cs = 1.0f, sn = 0.0f;
+    int i, j;
+    if (render_height <= 0 || alpha_floor < 0 || alpha_floor >= 255 ||
+        !isfinite(limits[0]) || !isfinite(limits[1]) || !isfinite(limits[2]) ||
+        limits[0] < 0 || limits[1] <= 0 || limits[1] < limits[0] || limits[2] < 0) return;
+    for (i = 0; i < 4; i++) q[i] = (float *)(verts + i*SH_SCREEN_VERTEX_BYTES);
+    for (j = 0; j < 3; j++) {
+        center[j] = (q[0][j] + q[3][j])*0.5f;
+        w[j] = (q[1][j] - q[0][j])*0.5f;
+        h[j] = (q[0][j] - q[2][j])*0.5f;
+        ray[j] = center[j] - eye[j];
+    }
+    width = sqrtf(dot3(w,w)); height = sqrtf(dot3(h,h));
+    depth = width*limits[2];
+    radius = sqrtf(width*width + height*height + depth*depth);
+    pixel_world = sqrtf(dot3(ray,ray)) * (0.7853999734f / render_height);
+    if (!isfinite(radius) || !isfinite(pixel_world)) return;
+    ratio = 0.0f; energy = 0.0f;
+    if (radius > 0.0001f && pixel_world > 0.0001f) {
+        pixels = radius / pixel_world;
+        ratio = fminf(fmaxf(pixels, limits[0]), limits[1]) / pixels;
+        energy = pixels < limits[0] ? (pixels*pixels)/(limits[0]*limits[0]) : 1.0f;
+    }
+    if (velocity && limits[3] == 1.0f && width > 1e-6f && height > 1e-6f) {
+        float along = dot3(velocity,w)/width, across = dot3(velocity,h)/height;
+        float length = sqrtf(along*along + across*across);
+        if (length > 1e-6f) { cs = along/length; sn = across/length; }
+    }
+    if (ratio == 1.0f && cs == 1.0f && sn == 0.0f) return;
+    if (sn != 0.0f || cs != 1.0f) {
+        for (j = 0; j < 3; j++) {
+            float old_w = w[j], old_h = h[j];
+            w[j] = cs*old_w + sn*(width/height)*old_h;
+            h[j] = cs*old_h - sn*(height/width)*old_w;
+        }
+    }
+    for (i = 0; i < 4; ++i) {
+        uint8_t *alpha = verts + i*SH_SCREEN_VERTEX_BYTES + 0x1f;
+        if (energy < 1.0f) {
+            /* The native writer already remapped the source alpha past r_particlesMinAlpha. */
+            float source = alpha_floor + (*alpha / 255.0f)*(255 - alpha_floor);
+            float scaled = (source*energy - alpha_floor) * (255.0f / (255 - alpha_floor));
+            *alpha = (uint8_t)fmaxf(0.0f, scaled);
+        }
+        for (j = 0; j < 3; j++)
+            q[i][j] = center[j] + ratio*((i & 1 ? w[j] : -w[j]) + (i & 2 ? -h[j] : h[j]));
+    }
+}
+
 int sh_motion_asked(const uint8_t *stage)
 {
     return stage && stage[SH_MOTION_FIELD_REPEAT] && !(stage[SH_MOTION_STAGE_FLAGS] & SH_MOTION_STAGE_GPU);
+}
+
+int sh_screen_asked(const uint8_t *stage)
+{
+    int16_t marker;
+    int orientation;
+    if (!stage || (stage[SH_MOTION_STAGE_FLAGS] & SH_MOTION_STAGE_GPU)) return 0;
+    memcpy(&marker, stage + SH_SCREEN_MARKER_OFFSET, sizeof marker);
+    if (marker != -32767 || *(void *const *)(stage + 0x50)) return 0;
+    memcpy(&orientation, stage + SH_MOTION_STAGE_ORIENTATION, sizeof orientation);
+    return orientation == 0;
 }
 
 void sh_motion_read(const uint8_t *stage, sh_motion *m)
@@ -34,6 +106,7 @@ void sh_motion_read(const uint8_t *stage, sh_motion *m)
     m->noise_speed = rd(stage, SH_MOTION_FIELD_ROTATIONVAR);
     m->noise_scale = rd(stage, SH_MOTION_FIELD_ROTATIONVAR + 4);
     m->noise_drag = rd(stage, SH_MOTION_FIELD_ROTATIONVAR + 8);
+    m->normalized_curl = m->noise_drag == -1.0f && sh_screen_asked(stage);
     m->noise_strength = rd(stage, SH_MOTION_FIELD_SPEED);
     m->brownian = rd(stage, SH_MOTION_FIELD_SPEED + 4);
     m->stretch = rd(stage, SH_MOTION_FIELD_SPEED + 8);
@@ -211,6 +284,50 @@ static float uniform(uint32_t seed, uint32_t step, uint32_t axis)
 
 static float fract(float x) { return x - floorf(x); }
 
+int sh_volume_asked(const uint8_t *stage)
+{
+    int kind, axis;
+    if (!stage || (stage[SH_MOTION_STAGE_FLAGS] & SH_MOTION_STAGE_GPU) ||
+        rd(stage, SH_VOLUME_TAG_OFFSET) != -32766.0f) return 0;
+    memcpy(&kind, stage + SH_VOLUME_TYPE, sizeof kind);
+    if (kind != 2 || !stage[SH_VOLUME_RANDOM]) return 0;
+    for (axis = 0; axis < 3; ++axis) {
+        size_t off = SH_VOLUME_SIZES + 20*(size_t)axis;
+        int16_t tables[2];
+        memcpy(&kind, stage + off + 16, sizeof kind);
+        memcpy(tables, stage + off + 12, sizeof tables);
+        /* A compiled two-endpoint idParticleParm is GENERIC with two absent tables. */
+        if (kind != 2 || tables[0] != -1 || tables[1] != -1 ||
+            rd(stage,off+8) != 0 || !isfinite(rd(stage,off)) || !isfinite(rd(stage,off+4)))
+            return 0;
+    }
+    return 1;
+}
+
+void sh_volume_stage(const uint8_t *stage, uint32_t seed, uint8_t *out)
+{
+    float angle = 6.28318405f * uniform(seed, 107, 0);
+    float z = 2.0f * uniform(seed, 107, 1) - 1.0f;
+    float radial = sqrtf(fmaxf(0.0f, 1.0f-z*z));
+    float radius = powf(uniform(seed, 107, 2), 0.3333300054f);
+    float direction[3] = {radial*cosf(angle), radial*sinf(angle), z};
+    int axis;
+    memcpy(out, stage, SH_MOTION_STAGE_SIZE);
+    /* The fixed-rect origin evaluates these axis lengths natively before
+     * direction, offsets, custom paths, model transforms, and mesh/quad output. */
+    memset(out + SH_VOLUME_TYPE, 0, sizeof(int));
+    out[SH_VOLUME_RANDOM] = 0;
+    for (axis = 0; axis < 3; ++axis) {
+        size_t off = SH_VOLUME_SIZES + 20*(size_t)axis;
+        float a = rd(stage,off), b = rd(stage,off+4);
+        float extent = a + (b-a)*uniform(seed, 108, (uint32_t)axis);
+        float coordinate = direction[axis]*radius*extent;
+        /* Preserve the native constant evaluator and its absent table indices. */
+        memcpy(out + off, &coordinate, sizeof coordinate);
+        memcpy(out + off + 4, &coordinate, sizeof coordinate);
+    }
+}
+
 /* A uniform direction, with a radius drawn independently once at birth. */
 static void to_world(const sh_motion_frame *fr, const float local[3], float world[3]);
 
@@ -292,7 +409,13 @@ static int one_step(const sh_motion *m, const sh_motion_frame *fr, uint32_t seed
     float a[3], r[3], w[3], n[3], q[3], k, d2;
     int i, dead;
     for (i = 0; i < 3; i++) { a[i] = m->accel[i]; r[i] = p[i] - fr->origin[i]; }
-    if (m->noise_drag != 0.0f) {
+    if (m->normalized_curl) {
+        for (i = 0; i < 3; i++) q[i] = p[i] * m->noise_scale;
+        noise(q, n);
+        k = sqrtf(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
+        if (k > 1e-9f)
+            for (i = 0; i < 3; i++) a[i] += n[i] * (m->noise_strength / k);
+    } else if (m->noise_drag != 0.0f) {
         for (i = 0; i < 3; i++) q[i] = p[i] * m->noise_scale + t * m->noise_speed;
         noise(q, n);
         for (i = 0; i < 3; i++) a[i] += (n[i] * m->noise_strength - v[i]) * m->noise_drag;

@@ -20,7 +20,7 @@ static const char *view_light = "models/mapobjects/lights/bc_track_light.lwo";
 static const char *view_dust = "env/misc/dust_motes_a";
 static const char *filter_ent = "mods/filter/never_serialized";
 static const char *module_door = "mods/testroom/door_frame";
-static int entities, rooms, effects, worlds, view_lights, view_dusts, filters, doors;
+static int entities, rooms, effects, worlds, view_lights, view_dusts, filters, doors, skies;
 
 static void collect(void *ctx, const char *s)
 {
@@ -28,6 +28,7 @@ static void collect(void *ctx, const char *s)
     entities += !strcmp(s, entity);
     rooms += !strcmp(s, room);
     effects += !strcmp(s, fx);
+    skies += !strcmp(s, "mods/amber000/night");
     worlds += !strcmp(s, world_model);
     view_lights += !strcmp(s, view_light);
     view_dusts += !strcmp(s, view_dust);
@@ -101,8 +102,9 @@ int main(void)
     assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 1 && rooms == 1 &&
            view_lights == 0 && view_dusts == 0 && filters == 0);
     *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[1];  /* Redo */
-    *(const char **)(def + DECL_BLOB_B_OFF) = "effect = \"mods/testfx/glow\";";
-    assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 2 && rooms == 2 && effects == 1 &&
+    *(const char **)(def + DECL_BLOB_B_OFF) = "effect = \"mods/testfx/glow\"; "
+        "renderModelInfo = { customMaterial = \"mods/amber000/night\"; }";
+    assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 2 && rooms == 2 && effects == 1 && skies == 1 &&
            view_lights == 0 && view_dusts == 0 && filters == 0);
     memset(long_decl, ' ', sizeof long_decl - 50);
     strcpy_s(long_decl + sizeof long_decl - 50, 50, "effect = \"mods/testfx/glow\";");

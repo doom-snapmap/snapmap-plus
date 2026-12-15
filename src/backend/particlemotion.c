@@ -10,6 +10,10 @@
 
 #include "particlemotion.h"
 #include "particlemesh_uv.h"
+#include "engine_build.h"
+#include "engine_cvar_read.h"
+#include "engine_globals.h"
+#include "nav_preview.h"
 #include "script/script_api_common.h"
 #include "backend_log.h"
 #include "hook.h"
@@ -22,7 +26,7 @@
 #define GEN_BYTES      28      /* int index; float age, life, fraction, fraction; uint seed, seed */
 #define VERT_STRIDE    0x30
 #define LAUNCH_SPAN    (1.0f / 64.0f)   /* seconds between the two origins the launch velocity is taken from */
-#define CTX_COPY       0x100   /* the context bytes a parent's origin is asked with (the stage pointer first) */
+#define CTX_COPY       0x120   /* ParticleOrigin reads the final local offset at +0x114..+0x11c */
 #define CONTEXT_STOLEN 15      /* sub rsp,18h; mov eax,[r9]; mov r11,rcx; mov r10,[rsp+58h] */
 
 typedef uint64_t (*write_fn)(void **context, void *generation, void **cursor);
@@ -33,6 +37,9 @@ typedef void (*context_fn)(void *job, char sorted, const float *origin, const fl
 static write_fn g_write;
 static origin_fn g_origin;
 static context_fn g_context;
+static void *g_alpha_floor;
+static __declspec(thread) void *t_screen_context;
+static __declspec(thread) int t_render_height, t_alpha_floor;
 
 /* The fx item's scale of the stage this thread last built in its model's axes. The job builds the context and then
  * writes the particles on the same thread (VK 0x1419B1400), and the builder multiplies the axes by the scale only
@@ -45,6 +52,16 @@ static void context_detour(void *job, char sorted, const float *origin, const fl
                            const void *a6, const float *a7, void *context)
 {
     g_context(job, sorted, origin, axes, scale, a6, a7, context);
+    t_screen_context = NULL;
+    if (context && job && sh_screen_asked(*(const uint8_t **)context)) {
+        __try {
+            const float *world_eye = *(const float *const *)job;
+            if (world_eye && sh_engine_cvar_read_int(g_alpha_floor, &t_alpha_floor)) {
+                t_render_height = sh_nav_render_height(world_eye);
+                if (t_render_height > 0) t_screen_context = context;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { t_screen_context = NULL; }
+    }
     t_model_context = NULL;
     if (sorted || !scale || !context) return;
     __try {
@@ -62,6 +79,7 @@ static volatile LONG64 g_mesh_ticks;
 static volatile LONG g_said_local, g_say_local, g_said_planes;
 static volatile LONG g_trace;            /* particles still to be written to the log (sh_particles trace N) */
 static volatile LONG g_trace_ctx;        /* contexts still to be dumped with them (the first few of a trace) */
+static volatile LONG g_quad_traces, g_quad_seed;
 
 static void pm_log(const char *fmt, ...)
 {
@@ -246,6 +264,7 @@ static int parent_place(void **context, const uint8_t *child, const uint32_t *bo
 {
     const uint8_t *parent = sh_family_parent(child);
     uint8_t pctx[CTX_COPY];
+    __declspec(align(16)) uint8_t parent_volume[SH_MOTION_STAGE_SIZE];
     uint32_t prec[8];
     sh_motion_frame fr;
     float delta, plife, x;
@@ -266,12 +285,17 @@ static int parent_place(void **context, const uint8_t *child, const uint32_t *bo
     memcpy(&prec[3], &x, sizeof x);
     memcpy(&prec[4], &x, sizeof x);
     prec[5] = prec[6] = sh_family_seed(sh_family_salt(fr.origin, parent), p);
+    if (sh_volume_asked(parent)) {
+        sh_volume_stage(parent, prec[5], parent_volume);
+        *(const uint8_t **)pctx = parent_volume;
+    }
     p = flight((void **)pctx, parent, prec, delta, plife, NULL, NULL, at, vel, &have, NULL) ? 0 : 1;
     if (t_model_context == (void *)pctx) t_model_context = context;
     return p;
 }
 
-static void move_quad(void **context, const uint8_t *stage, const uint32_t *born, float *verts)
+static void move_quad(void **context, const uint8_t *stage, const uint32_t *born, float *verts,
+                      float velocity[3])
 {
     sh_motion m;
     sh_motion_frame fr;
@@ -291,10 +315,17 @@ static void move_quad(void **context, const uint8_t *stage, const uint32_t *born
     dead = flight(context, stage, born, age, life, parent == 1 ? from : NULL, parent_vel, p, v, &have, &start);
     if (g_trace > 0 && InterlockedDecrement(&g_trace) >= 0) {
         trace_line(stage, born, age, life, &start, pe, p, v, dead);
+        if (sh_screen_asked(stage)) {
+            const float *limits = (const float *)(stage + SH_SCREEN_PARAMETERS);
+            pm_log("PARTICLES: screen min=%.3f max=%.3f renderHeight=%d alphaFloor=%d normalizedCurl=%d filledSphere=%d",
+                   limits[0], limits[1], t_screen_context == context ? t_render_height : 0,
+                   t_screen_context == context ? t_alpha_floor : -1, m.normalized_curl, sh_volume_asked(stage));
+        }
         if (g_trace_ctx > 0 && InterlockedDecrement(&g_trace_ctx) >= 0) trace_context(context);
     }
     sh_motion_place(verts, VERT_STRIDE, *(const int *)(stage + SH_MOTION_STAGE_ORIENTATION) == 3, pe, p, v, eye,
                     m.stretch);
+    memcpy(velocity, v, sizeof v);
     if (dead) {                          /* killed on a surface: the particle is gone */
         fold(verts);
         InterlockedIncrement(&g_killed);
@@ -326,25 +357,25 @@ static int mesh_uv(void **context, const uint8_t *stage, const uint32_t *born, u
     return sh_mesh_uv_apply(stage, context[3], verts, count, quad, texture_size);
 }
 
-static uint64_t write_detour(void **context, void *generation, void **cursor)
+/* Retain the actual native draw stream for one selected birth before motion, before the screen clamp,
+ * and just before returning the vertices to the renderer. Every word carries its original bits. */
+static void trace_vertices(int sample, const char *phase, const uint8_t *verts)
 {
-    const uint8_t *stage = context ? (const uint8_t *)context[0] : NULL;
+    int corner;
+    for (corner = 0; corner < 4; ++corner) {
+        uint32_t w[12];
+        memcpy(w, verts + corner * VERT_STRIDE, sizeof w);
+        pm_log("PARTICLES: quad sample=%d phase=%s corner=%d words=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x",
+               sample, phase, corner, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+    }
+}
+
+static uint64_t write_particle(void **context, void *generation, void **cursor, const uint8_t *stage,
+                               int mesh, int motion, int screen)
+{
     uint32_t born[8];
     float *verts;
     uint64_t n;
-    int mesh = sh_mesh_uv_asked(stage), motion = sh_motion_asked(stage);
-    if ((!mesh && !motion) || !generation || !cursor) return g_write(context, generation, cursor);
-    if (motion && sh_family_role(stage) == 1) {
-        /* a parent: its seed is derived from its place, so its children can retrace it */
-        __try {
-            sh_motion_frame fr;
-            uint32_t s;
-            read_frame(context, &fr, NULL, NULL);
-            s = sh_family_seed(sh_family_salt(fr.origin, stage), (int)((uint32_t *)generation)[0]);
-            ((uint32_t *)generation)[5] = s;
-            ((uint32_t *)generation)[6] = s;
-        } __except (EXCEPTION_EXECUTE_HANDLER) { }
-    }
     memcpy(born, generation, GEN_BYTES);
     verts = (float *)cursor[0];
     n = g_write(context, generation, cursor);
@@ -353,7 +384,7 @@ static uint64_t write_detour(void **context, void *generation, void **cursor)
         LARGE_INTEGER begin, end;
         int timed = g_mesh_trace > 0 && InterlockedDecrement(&g_mesh_trace) >= 0;
         if (timed) QueryPerformanceCounter(&begin);
-        __try { status = mesh_uv(context, stage, born, (uint8_t *)verts, (int)n); }
+        __try { status = mesh_uv(context, (const uint8_t *)context[0], born, (uint8_t *)verts, (int)n); }
         __except (EXCEPTION_EXECUTE_HANDLER) { status = 0; }
         if (timed) {
             QueryPerformanceCounter(&end);
@@ -364,15 +395,76 @@ static uint64_t write_detour(void **context, void *generation, void **cursor)
         if (status == 2) InterlockedIncrement(&g_mesh_limited);
         if (!status) InterlockedIncrement(&g_mesh_fallback);
     }
-    if (motion && (int)n == 4 && verts) {
-        __try { move_quad(context, stage, born, verts); }
+    if ((motion || screen) && n == 4 && verts) {
+        float velocity[3] = {0};
+        int sample = -1;
+        if (screen && g_quad_traces > 0 && (uint32_t)g_quad_seed == born[5] && g_trace > 0)
+            sample = (int)InterlockedDecrement(&g_quad_traces);
+        __try {
+            if (sample >= 0) {
+                const float *eye = (const float *)((const uint8_t *)context + CTX_EYE);
+                float age;
+                memcpy(&age, &born[1], sizeof age);
+                pm_log("PARTICLES: quad sample=%d seed=%u stage=%p index=%u age=%.5f eye=%.6f,%.6f,%.6f model=%d",
+                       sample, born[5], (const void *)stage, born[0], age, eye[0], eye[1], eye[2], t_model_context == context);
+                if (t_model_context == context)
+                    pm_log("PARTICLES: quad sample=%d origin=%.6f,%.6f,%.6f axes=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f",
+                           sample, t_model_origin[0], t_model_origin[1], t_model_origin[2], t_model_axes[0], t_model_axes[1],
+                           t_model_axes[2], t_model_axes[3], t_model_axes[4], t_model_axes[5], t_model_axes[6], t_model_axes[7], t_model_axes[8]);
+                trace_vertices(sample, "authored", (const uint8_t *)verts);
+            }
+            if (motion) move_quad(context, stage, born, verts, velocity);
+            if (sample >= 0) trace_vertices(sample, "moved", (const uint8_t *)verts);
+            if (screen) sh_screen_quad((uint8_t *)verts, (const float *)((const uint8_t *)context + CTX_EYE),
+                                       velocity, (const float *)(stage + SH_SCREEN_PARAMETERS),
+                                       t_render_height, t_alpha_floor);
+            if (sample >= 0) trace_vertices(sample, "submitted", (const uint8_t *)verts);
+        }
         __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
     return n;
 }
 
-void sh_particlemotion_trace(long n)
+static uint64_t write_volume(void **context, void *generation, void **cursor, const uint8_t *stage,
+                             int mesh, int motion, int screen)
 {
+    __declspec(align(16)) uint8_t shape[SH_MOTION_STAGE_SIZE];
+    uint64_t n;
+    sh_volume_stage(stage, ((uint32_t *)generation)[5], shape);
+    /* The stage job owns this context on its stack. All native origin queries
+     * in this draw see the same birth. The decl and the other jobs keep their stage. */
+    context[0] = shape;
+    __try { n = write_particle(context, generation, cursor, stage, mesh, motion, screen); }
+    __finally { context[0] = (void *)stage; }
+    return n;
+}
+
+static uint64_t write_detour(void **context, void *generation, void **cursor)
+{
+    const uint8_t *stage = context ? (const uint8_t *)context[0] : NULL;
+    int mesh = sh_mesh_uv_asked(stage), motion = sh_motion_asked(stage), volume = sh_volume_asked(stage);
+    int screen = context && t_screen_context == context && sh_screen_asked(stage);
+    if ((!mesh && !motion && !screen && !volume) || !generation || !cursor) return g_write(context, generation, cursor);
+    if (motion && sh_family_role(stage) == 1) {
+        /* A parent uses the seed its children will recover to retrace this birth. */
+        __try {
+            sh_motion_frame fr;
+            uint32_t s;
+            read_frame(context, &fr, NULL, NULL);
+            s = sh_family_seed(sh_family_salt(fr.origin, stage), (int)((uint32_t *)generation)[0]);
+            ((uint32_t *)generation)[5] = s;
+            ((uint32_t *)generation)[6] = s;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
+    if (volume) return write_volume(context, generation, cursor, stage, mesh, motion, screen);
+    return write_particle(context, generation, cursor, stage, mesh, motion, screen);
+}
+
+void sh_particlemotion_trace(long n, int trace_quad, uint32_t seed)
+{
+    InterlockedExchange(&g_quad_traces, 0);
+    InterlockedExchange(&g_quad_seed, (LONG)seed);
+    if (trace_quad && n > 0) InterlockedExchange(&g_quad_traces, 8);
     InterlockedExchange(&g_trace, n < 0 ? 0 : (n > 4096 ? 4096 : n));
     InterlockedExchange(&g_trace_ctx, n > 0 ? 4 : 0);
     InterlockedExchange(&g_mesh_trace, 0);
@@ -435,6 +527,8 @@ int sh_particlemotion_install(const sig_result *results, size_t count, const uin
     size_t i;
     (void)results; (void)count;
     if (g_write) return 1;
+    g_alpha_floor = sh_engine_cvar_find((const void *)glb_resolve(module_base, "cvar_system_slot", NULL),
+                                        SH_IDCVAR_NAME_FOR_LOOKUP, "r_particlesMinAlpha");
     for (i = 0; i < 3; i++) {
         if (sh_sig_resolve_id(module_base, k_sig[i], &own[i]) != SIG_OK) {
             pm_log("PARTICLES: %s did not resolve on this executable; a stage's simulated motion is not drawn",

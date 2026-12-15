@@ -2086,6 +2086,36 @@ from its simulation program), so a converted stage moves as it does there.
 None of the 9,834 CPU stages the game ships writes `vectorFieldGPU`, so no
 stage of the game asks.
 
+A CPU `POR_VIEW` billboard can preserve its source screen-size limits with
+`texAnimationGPU.startFrame = -32767`. In `colorGPU.finalColor`, x and y
+give the minimum and maximum pixels, z gives the third half-extent divided
+by the first, and w = 1 turns its first edge along the simulated velocity
+projected into the view plane. Keep the stock CPU distance scale neutral.
+The vertex writer measures the three-dimensional half-extents after motion,
+using the native eye and render height. It scales the existing quad about its
+center and attenuates its linear alpha by the original-to-minimum area ratio.
+The existing render-stage callback supplies each view's dimensions. A job
+with an unknown viewport keeps the native quad dimensions. For this tag,
+`vectorFieldGPU.initialRotationVariation.roll = -1` selects spatial curl
+acceleration. Its yaw supplies frequency per world unit and
+`vectorFieldGPU.rotationSpeed.pitch` supplies acceleration in units per
+second squared. The directional field uses the existing procedural vortex
+noise. `sh_particles trace N` reports the measured height and alpha floor.
+An optional decimal birth seed records the four native vertex records for
+up to eight matching screen-size quads during that trace. Each sample includes
+the camera and model transform, the original vertices, the vertices after
+motion, and the vertices submitted after the size and alpha adjustment.
+
+A CPU `PDIST_SPHERE` stage with `distribution.random = true` can opt into a
+filled ellipsoid with `colorGPU.initialOverbright = -32766`. Each ordinary
+distribution size uses `val0` and `val1` for the semiaxis interval at birth.
+Use identical endpoints for a constant semiaxis. This contract uses constant
+parameters with zero variance. A random azimuth, uniform axial component
+and independent cube-root radius choose a point in the volume. The job uses
+that point as its native fixed rectangular offset for this birth, so the
+native stage still evaluates its animated paths, positional offsets, emitter
+transform, velocity direction, materials and geometry.
+
 A stage can also collide with the scene (`colorGPU.fadeColor.x`, its
 thickness, over 0). DOOM Eternal tests a particle against the screen's depth
 on the GPU; a CPU particle has no depth, and the particle jobs run off the game

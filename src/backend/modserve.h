@@ -155,6 +155,7 @@ int sh_modserve_module_served(const char *module_name);
  * the name, -1 when it serves it but the file cannot be read at its indexed size (the caller falls through to the
  * engine). A stock pointer's bytes come from the installed game through the stock reader (modstock.c). */
 int sh_modserve_open(const char *request, unsigned char **bytes, size_t *length);
+int sh_modserve_blocking_material_listed(const char *material);
 
 /* The bound entityDef's own admitted AI behavior, including same-mod inherits. Caller frees. */
 char *sh_modserve_enemy_behavior(const char *salt, const char *entitydef);

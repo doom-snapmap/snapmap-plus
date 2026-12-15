@@ -7,8 +7,13 @@ static const char *const ml_native[ML_FIELDS] = {
     "categoryNameTag", "displayNameTag", "displayDescriptionTag", "previewImage", "sortPriority"
 };
 
+typedef struct ml_material {
+    const char *id, *material, *icon, *title, *description, *category;
+} ml_material;
+
 typedef struct ms_layout_part {
     const char *request, *salt, *field[ML_FIELDS], *sheets, *settings;
+    ml_material *material;
     int owned;
 } ms_layout_part;
 
@@ -27,6 +32,8 @@ typedef struct ms_layout_memo {
 
 typedef struct ms_layout_row {
     const char *request, *field[ML_FIELDS];
+    ml_material *materials;
+    int material_count;
     sh_editor_sheet_source *sheets;
     size_t nsheets;
     uint64_t preferences;
@@ -42,7 +49,9 @@ static int ml_compare(const void *left, const void *right)
     int c = strcmp(a->request, b->request);
     if (c) return c;
     if (a->owned != b->owned) return a->owned - b->owned;
-    return strcmp(a->salt, b->salt);
+    c = strcmp(a->salt, b->salt);
+    if (c || !a->material || !b->material) return c;
+    return strcmp(a->material->id, b->material->id);
 }
 
 static char *ml_text(ms_index *x, const sh_json_object *obj, const char *key)
@@ -51,7 +60,7 @@ static char *ml_text(ms_index *x, const sh_json_object *obj, const char *key)
     return s ? ms_jstr(x, s, s + strlen(s), MS_ANY_SIZE) : NULL;
 }
 
-static const char *ml_token(ms_index *x, const char *salt, int field, const sh_json_object *entry)
+static const char *ml_token(ms_index *x, const char *salt, int field, const sh_json_object *entry, const char *key)
 {
     if (field == ML_ORDER) {
         const char *number = sh_json_object_get(entry, "order");
@@ -62,7 +71,7 @@ static const char *ml_token(ms_index *x, const char *salt, int field, const sh_j
         if (errno || *end || n < INT_MIN || n > INT_MAX) return NULL;
         return ms_strdup(x, number);
     }
-    char *id = ml_text(x, entry, ml_field[field]), *mapped = NULL;
+    char *id = ml_text(x, entry, key), *mapped = NULL;
     if (!id) return NULL;
     size_t cap = strlen(salt) + strlen(id) + 96;
     char *tag = ms_alloc(x, cap);
@@ -90,30 +99,52 @@ static int ml_collect(ms_index *x, const ms_bundle *b, ms_layout_part **parts, i
     if (!doc || !sh_json_parse_object(doc, strlen(doc), 32, &editor)) goto done;
     const char *settings = sh_json_object_get(&editor, "settings");
     if (settings) settings = ms_strdup(x, settings);
-    for (int sheets = 0; sheets < 2; sheets++) {
-        const char *map = sh_json_object_get(&editor, sheets ? "sheets" : "tiles");
+    static const char *const sections[] = { "tiles", "sheets", "blocking_materials" };
+    for (int section = 0; section < 3; section++) {
+        int sheets = section == 1;
+        const char *map = sh_json_object_get(&editor, sections[section]);
         if (!map || !sh_json_parse_object(map, strlen(map), 32, &rows)) continue;
         for (size_t i = 0; i < rows.count; i++) {
             const sh_json_member *m = &rows.members[i];
             if (!sh_editor_id_valid(m->key) || !sh_json_parse_object(m->value_json, strlen(m->value_json), 32, &entry)) continue;
-            int owned = !sheets && sh_json_object_get(&entry, "entity") != NULL;
+            int owned = !section && sh_json_object_get(&entry, "entity") != NULL;
             /* New tile bodies carry their intrinsic fields. Tab and order belong to the installed layout. */
             if (!owned || sh_json_object_get(&entry, "tab") || sh_json_object_get(&entry, "order")) {
                 if (!ms_grow((void **)parts, cap, *count + 1, sizeof **parts)) { ok = 0; goto done; }
                 ms_layout_part *p = &(*parts)[(*count)++];
                 memset(p, 0, sizeof *p);
+                p->salt = b->id;
+                if (section == 2) {
+                    ml_material *v = ms_alloc(x, sizeof *v);
+                    const char *category = sh_editor_blocking_category(ml_text(x, &entry, "category"));
+                    if (!v || !category) { ok = 0; goto done; }
+                    p->request = SH_BLOCKING_INSPECTOR_REQUEST;
+                    p->material = v;
+                    v->id = ms_strdup(x, m->key);
+                    v->material = ml_token(x, b->id, ML_ICON, &entry, "material");
+                    v->icon = ml_token(x, b->id, ML_ICON, &entry, "icon");
+                    v->title = ml_token(x, b->id, ML_TITLE, &entry, "title");
+                    v->description = ml_token(x, b->id, ML_DESCRIPTION, &entry, "description");
+                    char tag[64];
+                    snprintf(tag, sizeof tag, "\"%s\"", category);
+                    v->category = ms_strdup(x, tag);
+                    if (!v->id || !v->material || !v->icon || !v->title || !v->description || !v->category) {
+                        ok = 0; goto done;
+                    }
+                    sh_json_object_free(&entry);
+                    continue;
+                }
                 char *r = owned ? sh_textf(MS_TILE_PREFIX "mods/%s/%s.decl", b->id, m->key) :
                                   sh_textf(MS_TILE_PREFIX "%s.decl", m->key);
                 p->request = r ? ms_strdup(x, r) : NULL;
                 free(r);
                 if (!p->request) { ok = 0; goto done; }
                 ms_lower((char *)p->request);
-                p->salt = b->id;
                 p->owned = owned;
                 p->settings = settings;
                 if (sheets) p->sheets = ms_strdup(x, m->value_json);
                 else for (int j = 0; j < ML_FIELDS; j++)
-                    if (!owned || j == ML_TAB || j == ML_ORDER) p->field[j] = ml_token(x, b->id, j, &entry);
+                    if (!owned || j == ML_TAB || j == ML_ORDER) p->field[j] = ml_token(x, b->id, j, &entry, ml_field[j]);
             }
             sh_json_object_free(&entry);
         }
@@ -179,6 +210,13 @@ static int ml_build(ms_index *x)
         memset(row, 0, sizeof *row);
         row->provider = row->anchor = row->source = -1;
         row->request = parts[first].request;
+        if (parts[first].material) {
+            row->materials = ms_alloc(x, (size_t)(last-first) * sizeof *row->materials);
+            if (!row->materials) goto done;
+            for (int i = first; i < last; i++) row->materials[row->material_count++] = *parts[i].material;
+            first = last;
+            continue;
+        }
         row->sheets = ms_alloc(x, (size_t)(last-first) * sizeof *row->sheets);
         if (!row->sheets) goto done;
         const char *owner[ML_FIELDS] = {0};
@@ -202,7 +240,8 @@ static int ml_build(ms_index *x)
     /* Attach each known provider directly to its row. Names absent from the collection never become new tiles. */
     for (int i = 0; i < x->nfiles; i++) {
         ms_file *f = &x->files[i];
-        if (!f->request || strncmp(f->request, MS_TILE_PREFIX, sizeof MS_TILE_PREFIX - 1)) continue;
+        if (!f->request || (strncmp(f->request, MS_TILE_PREFIX, sizeof MS_TILE_PREFIX - 1) &&
+                           strcmp(f->request, SH_BLOCKING_INSPECTOR_REQUEST))) continue;
         int lo = 0, hi = x->nlayouts;
         while (lo < hi) {
             int mid = lo + (hi-lo)/2;
@@ -229,12 +268,13 @@ static int ml_build(ms_index *x)
         f->registry_keyed = r->provider < 0;
         f->request = r->request;
         f->reg = f->request + 16;
-        const char *name = f->request + sizeof MS_TILE_PREFIX - 1;
+        const char *name = r->material_count ? strrchr(f->request, '/') + 1 : f->request + sizeof MS_TILE_PREFIX - 1;
         f->pname = ms_strndup(x, name, strlen(name) - 5);
         if (!f->pname) goto done;
-        f->ptype = "snapEditorEntityDef";
+        f->ptype = r->material_count ? "snapPropertyInspector_BlockingVolumeRenderModel" : "snapEditorEntityDef";
         f->rank = ms_rank(f->ptype);
-        f->is_decl = f->is_sedef = f->is_shadow = 1;
+        f->is_decl = f->is_shadow = 1;
+        f->is_sedef = !r->material_count;
         f->body = (const unsigned char *)stock;
         f->body_len = len;
         f->alt_of = f->scope_alt = f->scope_last = -1;
@@ -327,6 +367,33 @@ static int ml_same_parents(ms_index *x, const ms_layout_memo *m)
     return 1;
 }
 
+/* The tree writer assigns dense indices and num. Keep the stock prefix and
+ * any native provider edits, then append one row per distinct material. */
+static int ml_append_materials(sh_dt *tree, sh_dt_node *edit, const ms_layout_row *r)
+{
+    sh_dt_node *list = sh_dt_child(edit, "renderModelInfoList");
+    if (!list || !list->list || list->num_delta) return -1;
+    int start = list->nkids;
+    for (int i = 0; i < r->material_count; i++) {
+        const ml_material *v = &r->materials[i];
+        int j;
+        for (j = 0; j < list->nkids; j++) {
+            const sh_dt_node *name = sh_dt_child(list->kids[j], "renderModelMaterial");
+            if (name && name->val && name->val_n == strlen(v->material) &&
+                !_strnicmp(name->val, v->material, name->val_n)) break;
+        }
+        if (j != list->nkids) continue;
+        sh_dt_node *item = sh_dt_member(tree, "item[0]", 1);
+        if (!item || !sh_dt_assign_scalar(tree, item, "renderModelMaterial", v->material) ||
+            !sh_dt_assign_scalar(tree, item, "renderModelIcon", v->icon) ||
+            !sh_dt_assign_scalar(tree, item, "displayNameId", v->title) ||
+            !sh_dt_assign_scalar(tree, item, "descriptionId", v->description) ||
+            !sh_dt_assign_scalar(tree, item, "categoryId", v->category) ||
+            !sh_dt_append(tree, list, item)) return -1;
+    }
+    return start != list->nkids;
+}
+
 static ms_body *ml_project(ms_index *x, ms_layout_row *r, int file, ms_body *base, int scoped)
 {
     if (file < 0) return NULL;
@@ -354,6 +421,7 @@ static ms_body *ml_project(ms_index *x, ms_layout_row *r, int file, ms_body *bas
     int changed = 0;
     if (tree) {
         sh_dt_node *edit = sh_dt_ensure_block(tree, sh_dt_root(tree), "edit");
+        if (edit && r->material_count) changed = ml_append_materials(tree, edit, r);
         for (int k = 0; edit && changed >= 0 && k < ML_FIELDS; k++)
             if (r->field[k]) changed |= ml_assign(tree, edit, ml_native[k], r->field[k]);
         if (edit && changed >= 0 && r->field[ML_TAB])
@@ -397,6 +465,28 @@ static ms_body *ml_project(ms_index *x, ms_layout_row *r, int file, ms_body *bas
     memo->next = r->memo;
     r->memo = memo;
     return result;
+}
+
+/* Consult the actual projected list, including native edits. A removed
+ * provider must immediately lose its listing, even if its decl is resident. */
+int sh_modserve_blocking_material_listed(const char *material)
+{
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    int found = 0;
+    if (!material || !*material || sh_modserve_open(SH_BLOCKING_INSPECTOR_REQUEST, &bytes, &len) != 1) return 0;
+    sh_dt *tree = sh_dt_parse((const char *)bytes, len, NULL, 0);
+    sh_dt_node *list = tree ? sh_dt_at(sh_dt_root(tree), "edit/renderModelInfoList") : NULL;
+    size_t n = strlen(material);
+    for (int i = 0; list && i < list->nkids; i++) {
+        sh_dt_node *v = sh_dt_child(list->kids[i], "renderModelMaterial");
+        if (v && v->val && v->val_n == n + 2 && *v->val == '"' && !_strnicmp(v->val + 1, material, n)) {
+            found = 1; break;
+        }
+    }
+    sh_dt_free(tree);
+    HeapFree(GetProcessHeap(), 0, bytes);
+    return found;
 }
 
 /* Select inheritance from the native rows of this scope before projecting any local sheet or tile edits. */

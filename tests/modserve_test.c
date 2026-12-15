@@ -7282,6 +7282,72 @@ static void test_owned_editor_layout(void)
     CHECK(sh_modserve_index_build(g_root) >= 0);
 }
 
+#define BOX_PICKER "generated/decls/snappropertyinspector_blockingvolumerendermodel/blocking_volume_model_inspector.decl"
+static const char box_stock[] =
+    "{ edit = { renderModelInfoList = { num = 1; item[0] = { renderModelMaterial = \"stock/stone\"; } } } }";
+
+static int box_id(void *ctx, const char *req, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    (void)ctx;
+    if (strcmp(req, BOX_PICKER)) return SH_MB_STOCK_ABSENT;
+    sh_mb_sha256_hex(box_stock, strlen(box_stock), sha);
+    if (size) *size = strlen(box_stock);
+    return SH_MB_STOCK_OK;
+}
+
+static int box_read(void *ctx, const char *req, const char *sha, unsigned char **bytes, size_t *len)
+{
+    (void)ctx; (void)sha;
+    if (strcmp(req, BOX_PICKER)) return SH_MB_STOCK_ABSENT;
+    *len = strlen(box_stock);
+    *bytes = HeapAlloc(GetProcessHeap(), 0, *len);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, box_stock, *len);
+    return SH_MB_STOCK_OK;
+}
+
+static void test_blocking_materials(void)
+{
+    char root[MAX_PATH], text[4096] = {0};
+    const char *doc = "{\"blocking_materials\":{\"night\":{\"material\":\"materials/night\","
+        "\"icon\":\"materials/icons/night\",\"category\":\"skyboxes\",\"title\":\"night\",\"description\":\"stars\"}}}";
+    sh_mb_stock_ops ops = {0};
+    ops.identify = box_id;
+    ops.read = box_read;
+    sh_mb_set_stock_ops(&ops);
+    snprintf(root, sizeof root, "%s\\..\\box-layout\\mods", g_root);
+    mkdirs(root);
+    make_bundle(root, "z", "amber000", '1', "", NULL, 0, NULL);
+    make_bundle(root, "a", "blue0000", '2', "", NULL, 0, NULL);
+    layout_doc(root, "z", doc);
+    layout_doc(root, "a", doc);
+    sh_modserve_scope_enable(1);
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(open_text(BOX_PICKER, text, sizeof text) == 1 && strstr(text, "num = 3;") &&
+          strstr(text, "stock/stone") && strstr(text, "item[2]") && strstr(text, "#str_amber000_stars") &&
+          strstr(text, "mods/blue0000/icons/night") && strstr(text, "#str_snapeditor_blocking_category05"));
+    const char *a = strstr(text, "mods/amber000/night"), *b = strstr(text, "mods/blue0000/night");
+    CHECK(a && b && a < b);
+    CHECK(sh_modserve_blocking_material_listed("MODS/amber000/night"));
+    CHECK(!sh_modserve_blocking_material_listed("mods/amber000/icons/night"));
+    sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(sh_modserve_scope_hashes(NULL, 0) == 0);
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(open_text(BOX_PICKER, text, sizeof text) == 0);
+    sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    layout_doc(root, "z", "{}");
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(!sh_modserve_blocking_material_listed("mods/amber000/night"));
+    CHECK(sh_modserve_blocking_material_listed("mods/blue0000/night"));
+    layout_doc(root, "a", "{}");
+    CHECK(sh_modserve_index_build(root) == 2 && !open_text(BOX_PICKER, text, sizeof text));
+    sh_mb_set_stock_ops(NULL);
+    sh_modserve_scope_enable(0);
+    CHECK(sh_modserve_index_build(g_root) >= 0);
+}
+
 static void test_editor_layout(void)
 {
     char root[MAX_PATH], text[8192], path[MAX_PATH], parked[MAX_PATH], ha[65], hb[65];
@@ -9116,6 +9182,7 @@ int main(void)
     test_mixed_editor_bundle();
     test_editor_tweak_composition();
     test_owned_editor_layout();
+    test_blocking_materials();
     test_editor_layout();
     test_all_baked_tile_merges();
     test_scope_providers();

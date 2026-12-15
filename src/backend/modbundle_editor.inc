@@ -46,6 +46,21 @@ static int mb_editor_locale(const char *code)
     return 1;
 }
 
+static int mb_blocking_material(const mpj *item, const char *id)
+{
+    static const char *const fields[] = { "material", "icon", "title", "description", "category" };
+    if (!sh_editor_id_valid(id) || item->n != 5) return 0;
+    for (int i = 0; i < 5; i++) {
+        const mpj *v = mpj_get(item, fields[i]);
+        if (!v || v->type != MPJ_STR || strlen(v->text) != v->len) return 0;
+        const char *s = v->text;
+        if (i == 4) return sh_editor_blocking_category(s) != NULL;
+        if (i < 2 && strncmp(s, "materials/", 10)) return 0;
+        if (!sh_editor_id_valid(i >= 2 && !_strnicmp(s, "#str_", 5) ? s + 5 : s)) return 0;
+    }
+    return 1;
+}
+
 static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, int catalog, char **cause)
 {
     wchar_t *path = mb_wjoin(dir, leaf);
@@ -83,7 +98,7 @@ static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, in
             const char *key = doc->keys[i];
             mpj *entries = doc->items[i];
             if (strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") &&
-                strcmp(key, "settings") && strcmp(key, "entity_properties")) {
+                strcmp(key, "settings") && strcmp(key, "entity_properties") && strcmp(key, "blocking_materials")) {
                 mb_cause(cause, "editor/%s: unknown section %s", file, key); goto done;
             }
             if (entries->type != MPJ_OBJ || !(target = mb_editor_object(editor, key))) {
@@ -93,6 +108,15 @@ static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, in
                 if (entries->items[j]->type != MPJ_OBJ) {
                     mb_cause(cause, "editor/%s: %s.%s must be an object", file, key, entries->keys[j]); goto done;
                 }
+            if (!strcmp(key, "blocking_materials")) {
+                for (int j = 0; j < entries->n; j++) {
+                    if (!mb_blocking_material(entries->items[j], entries->keys[j])) {
+                        mb_cause(cause, "editor/%s: blocking_materials.%s needs material and icon paths under materials/, "
+                                 "title and description keys, and a valid category.", file, entries->keys[j]);
+                        goto done;
+                    }
+                }
+            }
             if (!strcmp(key, "tabs")) {
                 for (int j = 0; j < entries->n; j++) {
                     const mpj *tab = entries->items[j], *title = mpj_get(tab, "title");

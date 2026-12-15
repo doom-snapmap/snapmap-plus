@@ -3183,6 +3183,7 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         sh_text_buf b = { NULL, 0, 0, 0 };
         char route[80], *resp = NULL, *up = NULL;
         modnet_result r;
+        ULONGLONG transfer_started;
         mpj *m;
         int code;
         memset(&u, 0, sizeof u);
@@ -3192,6 +3193,7 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         ws_pub_prog_set_unit(u.files, u.bytes);
         ws_pub_prog_stage("uploading", NULL);
         memset(&ust, 0, sizeof ust);
+        transfer_started = GetTickCount64();
         code = sh_cache_publish_unit(u.hash, &s, &pio, &ust, &up);
         if (code != MODNET_OK) {
             if (why) *why = sh_textf("The release could not be uploaded: %s", up ? up : modnet_code_text(code));
@@ -3199,6 +3201,9 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
             sh_unit_free(&u);
             goto done;
         }
+        ws_logf("MODS: workshop: release transfer %s (raw=%llu wire=%llu requests=%u archives=%u parts=%u elapsed_ms=%llu)",
+                salt, u.bytes, ust.bytes_sent, ust.requests, ust.archives, ust.parts,
+                GetTickCount64() - transfer_started);
         free(up);
         AcquireSRWLockExclusive(&g_pub_prog_lock);
         g_pub_prog.done_bytes = g_pub_prog.total_bytes;

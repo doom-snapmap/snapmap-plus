@@ -25,6 +25,8 @@ void sh_nav_preview_add_line_ex(const float start[3], const float end[3], const 
  * Drained on the Play idRenderWorld through native NavRenderLines with true
  * per-line hardware depth testing on Vulkan and OpenGL. */
 int  sh_nav_preview_ready(void);
+/* Actual height of the renderer target for the particle job's camera, or 0 when unknown. */
+int sh_nav_render_height(const float eye[3]);
 void sh_nav_preview_play_begin(void *render_world);
 void sh_nav_preview_play_add_line(const float start[3], const float end[3], const float rgba[4], int depth_test);
 void sh_nav_preview_play_publish(void);
