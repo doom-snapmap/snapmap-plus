@@ -1,42 +1,170 @@
-/* The cache's end-to-end loopback test. Replay exactly the packed bodies and offsets
- * offered by the client, with one transient failure on the final multipart slice. */
+/* Replay the client's packed bodies and offsets, including partial replies and corrupted frames. */
+#include <stdint.h>
+
+typedef enum fast_mode { FAST_RAW, FAST_ZSTD, FAST_SPK1, FAST_SAVINGS_FALLBACK } fast_mode;
+typedef enum fast_fault { FAST_GOOD, FAST_CORRUPT, FAST_BAD_HEADER, FAST_GAP, FAST_OVERSIZE } fast_fault;
+
 typedef struct fast_part {
     char *entries, *bytes;
     char sha[65];
     size_t size, offset, total;
-    int put, get;
+    int put, get, frames;
 } fast_part;
 
 static struct {
     char url[64], sha[4][65], hash[2][65];
     char *manifest[2];
-    fast_part parts[3];
-    int nparts, offers, plans, commits, corrupt, framed;
+    size_t sizes[4];
+    fast_part parts[4];
+    int nparts, offers, plans, commits;
+    fast_fault fault;
+    fast_mode mode;
 } fast;
+
+static void fast_le(unsigned char *dst, uint64_t value, unsigned n)
+{
+    for (unsigned i = 0; i < n; i++, value >>= 8) dst[i] = (unsigned char)value;
+}
+
+static unsigned char *fast_bank(size_t *size)
+{
+    enum { frames = 1800, payload = frames * 36, wem = 64 + payload, prefix = 52 };
+    *size = prefix + wem;
+    unsigned char *bank = calloc(1, *size);
+    if (!bank) return NULL;
+    memcpy(bank, "BKHD", 4);
+    fast_le(bank + 4, 16, 4);
+    fast_le(bank + 8, 113, 4);
+    fast_le(bank + 12, 1, 4);
+    memcpy(bank + 24, "DIDX", 4);
+    fast_le(bank + 28, 12, 4);
+    fast_le(bank + 32, 1, 4);
+    fast_le(bank + 40, wem, 4);
+    memcpy(bank + 44, "DATA", 4);
+    fast_le(bank + 48, wem, 4);
+    unsigned char *wave = bank + prefix;
+    memcpy(wave, "RIFF", 4);
+    fast_le(wave + 4, wem - 8, 4);
+    memcpy(wave + 8, "WAVEfmt ", 8);
+    fast_le(wave + 16, 24, 4);
+    fast_le(wave + 20, 2, 2);
+    fast_le(wave + 22, 1, 2);
+    fast_le(wave + 24, 48000, 4);
+    fast_le(wave + 28, 27000, 4);
+    fast_le(wave + 32, 36, 2);
+    fast_le(wave + 34, 4, 2);
+    fast_le(wave + 36, 6, 2);
+    fast_le(wave + 40, 4, 4);
+    memcpy(wave + 44, "JUNK", 4);
+    fast_le(wave + 48, 4, 4);
+    memcpy(wave + 56, "data", 4);
+    fast_le(wave + 60, payload, 4);
+    for (unsigned i = 0; i < frames; i++) {
+        unsigned char *block = wave + 64 + 36 * i;
+        fast_le(block, i % 128, 2);
+        block[2] = 48;
+        memset(block + 4, 0x88, 31);
+        block[35] = 0x08;
+    }
+    return bank;
+}
+
+static unsigned fast_page_size(unsigned page)
+{
+    return 16 + 60000 + (page % 31) * 17;
+}
+
+/* Version-2 header, sequential page table, and a full square's cell index.
+ * The synthetic plane bytes exercise the codec's verbatim mode. */
+static unsigned char *fast_mega2(unsigned pages, int random, size_t *size)
+{
+    enum { header = 0x170, cells = 349527 };
+    static const unsigned fields[] = {0xa63fbb21, 2, 16, 12, 245760, 245760, 2048, 2048,
+                                      61440, 61440, 512, 512, 2, 12};
+    size_t index = header, at = header;
+    uint32_t seed = 0x84321u;
+    for (unsigned p = 0; p < pages; p++) index += fast_page_size(p);
+    size_t table = index + 4 * cells;
+    *size = table + (size_t)pages * 16;
+    unsigned char *data = calloc(1, *size);
+    if (!data) return NULL;
+    for (unsigned i = 0; i < _countof(fields); i++) fast_le(data + 4 * i, fields[i], 4);
+    fast_le(data + 0x38, table, 8);
+    fast_le(data + 0x40, index, 8);
+    fast_le(data + 0x48, pages, 4);
+    fast_le(data + 0x4c, cells, 4);
+    for (unsigned level = 0, first = 0; level < 12; level++) {
+        unsigned side = max(512u >> level, 1u);
+        unsigned char *row = data + 0x50 + 24 * level;
+        fast_le(row + 8, side, 4);
+        fast_le(row + 12, side, 4);
+        fast_le(row + 16, first, 4);
+        fast_le(row + 20, side * side, 4);
+        first += side * side;
+    }
+    memset(data + index, 0xff, 4 * cells);
+    for (unsigned p = 0; p < pages; p++) {
+        unsigned len = fast_page_size(p);
+        unsigned char *page = data + at;
+        page[0] = page[1] = page[2] = 0x1e;
+        page[3] = 4;
+        page[4] = (unsigned char)((len - 16) >> 8);
+        page[5] = (unsigned char)(len - 16);
+        page[14] = 0x66;
+        page[15] = 0xff;
+        if (random) {
+            for (unsigned i = 16; i < len; i++) {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                page[i] = (unsigned char)seed;
+            }
+        } else {
+            memset(page + 16, (int)('a' + p % 19), len - 16);
+        }
+        fast_le(data + index + 4 * p, p, 4);
+        fast_le(data + table + 16 * p, at, 8);
+        fast_le(data + table + 16 * p + 8, len, 8);
+        at += len;
+    }
+    return data;
+}
 
 static void fast_offer(SOCKET s, const mpj *objects)
 {
     sh_text_buf b = {0};
     int seen = 0;
-    CHECK(objects && objects->type == MPJ_ARR && objects->n == 2);
+    CHECK(objects && objects->type == MPJ_ARR && objects->n >= 2 && objects->n <= 3);
     sh_text_append_str(&b, "{\"plan\":\"abcdef1234567890abcdef1234567890\",\"puts\":[");
     for (int i = 0; objects && i < objects->n; i++) {
         const mpj *o = objects->items[i], *entries = mpj_get(o, "entries"), *parts = mpj_get(o, "parts");
         size_t offset = 0;
+        int nframes = 0;
         for (int j = 0; entries && j < entries->n; j++) {
             const mpj *e = entries->items[j], *sha = mpj_get(e, "raw_sha256");
-            int large = fast.framed && mpj_str_is(sha, fast.sha[3]);
-            int compress = mpj_str_is(sha, fast.sha[0]) || large;
-            CHECK(mpj_str_is(mpj_get(e, "codec"), compress ? "zstd" : "raw"));
-            if (large) {
-                const mpj *frames = mpj_get(e, "frames");
-                CHECK(frames && frames->n == 3 && mpj_int(mpj_get(e, "stored_size")) < 8192);
-            } else if (compress) CHECK(mpj_int(mpj_get(e, "stored_size")) < 512);
-            else CHECK(mpj_str_is(mpj_get(e, "stored_sha256"), sha->text));
+            int file = 0;
+            while (file < 4 && !mpj_str_is(sha, fast.sha[file])) file++;
+            CHECK(file < 4);
+            const char *codec = file == 0 || (file == 3 && fast.mode == FAST_ZSTD) ? "zstd" :
+                                (file == 1 || file == 3) && fast.mode == FAST_SPK1 ? "spk1" : "raw";
+            CHECK(mpj_str_is(mpj_get(e, "codec"), codec));
+            const mpj *frames = mpj_get(e, "frames");
+            if (file == 3 && strcmp(codec, "raw")) {
+                nframes = frames ? frames->n : 0;
+                CHECK(entries->n == 1 && nframes >= 2 && mpj_int(mpj_get(e, "stored_size")) < (1 << 20));
+                if (fast.mode == FAST_ZSTD) CHECK(nframes == 3 && mpj_int(mpj_get(e, "stored_size")) < 8192);
+                if (fast.mode == FAST_SPK1 && nframes >= 2) {
+                    CHECK(mpj_int(mpj_get(frames->items[0], "raw_size")) % (16 << 20));
+                    CHECK(mpj_int(mpj_get(frames->items[0], "raw_size")) !=
+                          mpj_int(mpj_get(frames->items[nframes - 1], "raw_size")));
+                }
+            } else if (strcmp(codec, "raw")) {
+                CHECK(!frames && mpj_int(mpj_get(e, "stored_size")) < 8192);
+            } else CHECK(!frames && sha && mpj_str_is(mpj_get(e, "stored_sha256"), sha->text));
             seen++;
         }
         for (int j = 0; parts && j < parts->n; j++) {
-            if (fast.nparts >= 3) { CHECK(0); break; }
+            if (fast.nparts >= (int)_countof(fast.parts)) { CHECK(0); break; }
             int k = fast.nparts++;
             fast_part *part = &fast.parts[k];
             const mpj *p = parts->items[j];
@@ -45,14 +173,15 @@ static void fast_offer(SOCKET s, const mpj *objects)
             part->offset = offset;
             part->total = (size_t)mpj_int(mpj_get(o, "size"));
             part->size = (size_t)mpj_int(mpj_get(p, "size"));
+            part->frames = nframes;
             strcpy_s(part->sha, sizeof part->sha, mpj_get(p, "sha256")->text);
             store_appendf(&b, "%s{\"url\":\"%s/data/%d\",\"size\":%zu,\"sha256\":\"%s\"}",
                           k ? "," : "", fast.url, k, part->size, part->sha);
             offset += part->size;
         }
-        CHECK(offset == (size_t)mpj_int(mpj_get(o, "size")));
+        CHECK(offset == (size_t)mpj_int(mpj_get(o, "size")) && (!nframes || parts->n == 1));
     }
-    CHECK(seen == 4 && fast.nparts == (fast.framed ? 2 : 3));
+    CHECK(seen == 4);
     fast.offers++;
     sh_text_append_str(&b, "]}");
     stub_json(s, 200, b.p);
@@ -69,31 +198,44 @@ static void fast_download_plan(SOCKET s)
         sh_text_append_str(&b, "}");
     }
     sh_text_append_str(&b, "],\"ranges\":[");
+    int ranges = 0;
     for (int i = 0; i < fast.nparts; i++) {
         fast_part *p = &fast.parts[i];
-        if (fast.framed && i == 1) {
+        if (p->frames) {
             mpj *entries = mpj_parse(p->entries, strlen(p->entries));
             const mpj *e = entries->items[0], *frames = mpj_get(e, "frames");
+            const char *codec = mpj_get(e, "codec")->text;
             size_t stored = 0, raw = 0;
             for (int j = 0; frames && j < frames->n; j++) {
                 const mpj *f = frames->items[j];
                 size_t len = (size_t)mpj_int(mpj_get(f, "stored_size"));
                 size_t decoded = (size_t)mpj_int(mpj_get(f, "raw_size"));
                 const char *sha = mpj_get(f, "stored_sha256")->text;
-                store_appendf(&b, ",{\"url\":\"%s/data/%d\",\"object\":\"frames\",\"offset\":%zu,\"size\":%zu,"
+                char bad_sha[65];
+                if (!j && fast.fault == FAST_BAD_HEADER) {
+                    p->bytes[0] ^= 1;
+                    sh_mb_sha256_hex(p->bytes, len, bad_sha);
+                    p->bytes[0] ^= 1;
+                    sha = bad_sha;
+                }
+                size_t dst = raw + (j == 1 && fast.fault == FAST_GAP);
+                size_t frame = !j && fast.fault == FAST_OVERSIZE ? (32u << 20) + 1 : decoded;
+                store_appendf(&b, "%s{\"url\":\"%s/data/%d\",\"object\":\"frames\",\"offset\":%zu,\"size\":%zu,"
                               "\"sha256\":\"%s\",\"entries\":[{\"offset\":%zu,\"stored_size\":%zu,"
-                              "\"stored_sha256\":\"%s\",\"codec\":\"zstd\",\"raw_size\":33554439,"
+                              "\"stored_sha256\":\"%s\",\"codec\":\"%s\",\"raw_size\":%zu,"
                               "\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}]}",
-                              fast.url, i, stored, len, sha, stored, len, sha, fast.sha[3], raw, decoded);
+                              ranges++ ? "," : "", fast.url, i, stored, len, sha, stored, len,
+                              sha, codec, fast.sizes[3], fast.sha[3], dst, frame);
                 raw += decoded;
                 stored += len;
             }
-            CHECK(raw == 33554439 && stored == p->size);
+            CHECK(raw == fast.sizes[3] && stored == p->size);
             mpj_free(entries);
             continue;
         }
         store_appendf(&b, "%s{\"url\":\"%s/data/%d\",\"object\":\"pack/%zu\",\"offset\":%zu,"
-                      "\"size\":%zu,\"entries\":%s}", i ? "," : "", fast.url, i, p->total, p->offset, p->size, p->entries);
+                      "\"size\":%zu,\"entries\":%s}", ranges++ ? "," : "", fast.url, i,
+                      p->total, p->offset, p->size, p->entries);
     }
     sh_text_append_str(&b, "]}");
     fast.plans++;
@@ -150,7 +292,7 @@ static int fast_route(SOCKET s, const char *method, const char *path, const char
     } else {
         size_t start = p->offset, end = p->offset + p->size - 1;
         const char *range = strstr(g_stub.head, "bytes=");
-        if (fast.framed && index == 1) {
+        if (p->frames) {
             size_t from, to;
             if (!range || sscanf_s(range, "bytes=%zu-%zu", &from, &to) != 2 || from > to || to >= p->size) {
                 CHECK(0);
@@ -170,9 +312,12 @@ static int fast_route(SOCKET s, const char *method, const char *path, const char
                                 "Content-Length: %zu\r\nConnection: close\r\n\r\n", start, end, p->total, take);
         send(s, header, (int)strlen(header), 0);
         free(header);
-        if (fast.corrupt && p->offset) p->bytes[0] ^= 1;
+        if (fast.mode == FAST_SPK1 && p->frames && p->get == 1) take /= 2;
+        int corrupt = (fast.fault == FAST_CORRUPT && (p->offset || (p->frames && !start))) ||
+                      (fast.fault == FAST_BAD_HEADER && p->frames && !start);
+        if (corrupt) p->bytes[0] ^= 1;
         send(s, p->bytes + (start - p->offset), (int)take, 0);
-        if (fast.corrupt && p->offset) p->bytes[0] ^= 1;
+        if (corrupt) p->bytes[0] ^= 1;
     }
     return 1;
 }
@@ -192,14 +337,21 @@ static void fast_cache(const char *top, const char *tag)
     free(mods);
 }
 
-static void test_fast_batch(const char *top, int framed)
+static int fast_gets(void)
 {
+    int get = 0;
+    for (int i = 0; i < fast.nparts; i++) get += fast.parts[i].get;
+    return get;
+}
+
+static void test_fast_batch(const char *top, fast_mode mode)
+{
+    static const char *const modes[] = {"raw", "zstd", "spk1", "raw-gate"};
     memset(&fast, 0, sizeof fast);
-    fast.framed = framed;
-    printf("-- a shared Zstd pack and a striped file: exact PUTs, one slice retried, cancellation, corruption\n");
+    fast.mode = mode;
+    printf("-- Zstd sound bank and %s texture transfer: exact PUTs and canonical cached bytes\n", modes[mode]);
     const char *hashes[] = {fast.hash[0], fast.hash[1]};
-    const size_t sizes[] = {65536, 8192, 82, (32u << 20) + 7};
-    const char *paths[] = {"common.bimage", "small.mega2", "tiny.decl", framed ? "big.bimage" : "big.mega2"};
+    const char *paths[] = {"common.bnk", "small.mega2", "tiny.decl", mode == FAST_ZSTD ? "big.bimage" : "big.mega2"};
     sh_key *key = NULL;
     char *why = NULL;
     sh_cache_upload_stats st = {0};
@@ -209,13 +361,29 @@ static void test_fast_batch(const char *top, int framed)
     g_stub.large_body = 32u << 20;
     stub_url(fast.url, sizeof fast.url);
     CHECK(modnet_set_base_url(fast.url));
-    fast_cache(top, framed ? "frame-author" : "author");
+    char tag[64];
+    sprintf_s(tag, sizeof tag, "%s-author", modes[mode]);
+    fast_cache(top, tag);
+    fast.sizes[1] = 8192;
+    fast.sizes[2] = 82;
+    fast.sizes[3] = (32u << 20) + 7;
     for (int i = 0; i < 4; i++) {
-        char *bytes = malloc(sizes[i]), *src = sh_textf("%s\\blob%d", top, i);
-        memset(bytes, "xyBa"[i], sizes[i]);
-        sh_mb_sha256_hex(bytes, sizes[i], fast.sha[i]);
-        mt_put_file(src, bytes, sizes[i]);
-        CHECK(sh_cache_put_blob(src, fast.sha[i], sizes[i]));
+        unsigned char *bytes;
+        if (i == 0) bytes = fast_bank(&fast.sizes[i]);
+        else if (mode == FAST_SPK1 && (i == 1 || i == 3))
+            bytes = fast_mega2(i == 1 ? 4 : 600, 0, &fast.sizes[i]);
+        else if (mode == FAST_SAVINGS_FALLBACK && i == 3)
+            bytes = fast_mega2(511, 1, &fast.sizes[i]);
+        else {
+            bytes = malloc(fast.sizes[i]);
+            if (bytes) memset(bytes, "xyBa"[i], fast.sizes[i]);
+        }
+        CHECK(bytes);
+        if (!bytes) goto done;
+        char *src = sh_textf("%s\\blob%d", top, i);
+        sh_mb_sha256_hex(bytes, fast.sizes[i], fast.sha[i]);
+        mt_put_file(src, (const char *)bytes, fast.sizes[i]);
+        CHECK(sh_cache_put_blob(src, fast.sha[i], fast.sizes[i]));
         free(src);
         free(bytes);
     }
@@ -224,7 +392,7 @@ static void test_fast_batch(const char *top, int framed)
         sh_text_append_str(&b, "{\"files\":[");
         for (int j = 0; j < 4; j++) if (j == 0 || (j <= 2 ? !i : i))
             store_appendf(&b, "%s{\"path\":\"%s\",\"sha256\":\"%s\",\"size\":%zu}",
-                          j ? "," : "", paths[j], fast.sha[j], sizes[j]);
+                          j ? "," : "", paths[j], fast.sha[j], fast.sizes[j]);
         store_appendf(&b, "],\"format\":2,\"root\":{\"kind\":\"entity\",\"name\":\"object%d\"}}", i);
         fast.manifest[i] = b.p;
         sh_mb_sha256_hex(b.p, b.n, fast.hash[i]);
@@ -236,26 +404,46 @@ static void test_fast_batch(const char *top, int framed)
     if (why) fprintf(stderr, "transfer: %s\n", why);
     CHECK(st.held && fast.commits == 1 && fast.offers == 1);
     if (!st.held) goto done;
-    fast_cache(top, framed ? "frame-player" : "player");
+    sprintf_s(tag, sizeof tag, "%s-player", modes[mode]);
+    fast_cache(top, tag);
     CHECK(!sh_cache_fetch_units(hashes, 2, NULL, &fs));
     CHECK(fast.plans == 1 && fs.ranges && !fs.archive && fs.fetched == 4);
     for (int i = 0; i < fast.nparts; i++) {
-        CHECK(fast.parts[i].put == (fast.parts[i].offset ? 2 : 1));
-        CHECK(fast.parts[i].get == (framed && i == 1 ? 3 : fast.parts[i].put));
+        fast_part *p = &fast.parts[i];
+        CHECK(p->put == (p->offset ? 2 : 1));
+        CHECK(p->get == (p->frames ? p->frames + (mode == FAST_SPK1) : p->put));
     }
     CHECK(!sh_cache_fetch_units(hashes, 2, NULL, &fs) && !fs.fetched && fast.plans == 1);
     for (int i = 0; i < 4; i++) {
         char *file = sh_cache_blob_path(fast.sha[i]), digest[65];
         unsigned long long size;
-        CHECK(file && sh_mb_sha256_file(file, &size, digest) && size == sizes[i] && !strcmp(fast.sha[i], digest));
+        CHECK(file && sh_mb_sha256_file(file, &size, digest) && size == fast.sizes[i] && !strcmp(fast.sha[i], digest));
         free(file);
     }
-    if (framed) goto done;
-    fast_cache(top, "corrupt");
-    fast.corrupt = 1;
+    if (mode == FAST_SPK1) {
+        fast_cache(top, "spk1-corrupt");
+        fast.fault = FAST_CORRUPT;
+        CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
+        fast_cache(top, "spk1-bad-header");
+        fast.fault = FAST_BAD_HEADER;
+        CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
+        int gets = fast_gets();
+        fast_cache(top, "spk1-gap");
+        fast.fault = FAST_GAP;
+        CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
+        CHECK(fast_gets() == gets);
+        fast_cache(top, "spk1-oversize");
+        fast.fault = FAST_OVERSIZE;
+        CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
+        CHECK(fast_gets() == gets);
+        goto done;
+    }
+    if (mode != FAST_RAW) goto done;
+    fast_cache(top, "raw-corrupt");
+    fast.fault = FAST_CORRUPT;
     CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
-    fast.corrupt = 0;
-    fast_cache(top, "cancel");
+    fast.fault = FAST_GOOD;
+    fast_cache(top, "raw-cancel");
     volatile LONG cancel = 0;
     modnet_io io = {&cancel, fast_cancel, (void *)&cancel};
     CHECK(sh_cache_fetch_units(hashes, 2, &io, &fs) == -1 && cancel && !sh_cache_blob_path(fast.sha[3]));

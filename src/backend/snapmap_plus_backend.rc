@@ -2,3 +2,5 @@
 #define DLL_INTERNAL_NAME     "XINPUT1_4.dll"
 #define DLL_ORIGINAL_FILENAME "XINPUT1_4.dll"
 #include "../common/dll_versioninfo.rcinc"
+
+IDJXR_LICENSE RCDATA "../third_party/idjxr/LICENSE"

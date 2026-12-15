@@ -6748,15 +6748,19 @@ output path or changes the bytes used to derive a unit hash.
   The client sends the exact length and base64 `x-amz-checksum-sha256` to
   each granted URL. `POST /mods/upload-commit` sends the plan and ordered
   ETags and receipts. Only control requests carry publisher signatures.
-- `modtransfer.c` keeps tiny files (under 256 bytes), virtual textures
-  (`.mega2`), sound banks, and previously compressed image, audio and video
-  formats raw. Other files use Zstandard level 1 when stored bytes are less
-  than 95 percent of the original size. Files at least 32 MiB have their own
-  object with 32 MiB PUT parts. Large eligible files use independent 16 MiB
-  raw frames, so the decoder can seek directly to a frame even when an upload
-  part cut through it. One source pass computes both raw and stored digests.
-  Large compressed objects and excess small packs use delete-on-close scratch
-  files. The client retains up to 128 MiB of completed packs in memory.
+- `modtransfer.c` tries [SnapPack](snappack.md) on `.mega2` virtual textures
+  and Zstandard level 1 on other eligible files, including `.bnk` sound banks.
+  It keeps raw bytes for tiny files (under 256 bytes), listed compressed
+  media formats and files that fail the savings test. The full stored file
+  must be smaller than 95 percent of the raw size, rounded down.
+  Files at least 32 MiB and virtual textures over 16 MiB get their own
+  object. PUT parts cover up to 32 MiB each. Large Zstandard files have
+  independent 16 MiB raw frames and SnapPack groups whole pages into
+  variable-size frames. Frames can cross PUT part boundaries. The publisher
+  maps large textures read-only, checks their hash, then encodes batches of
+  up to ten frames. Large compressed objects and excess small packs use
+  delete-on-close scratch files. The client retains up to 128 MiB of
+  completed packs in memory.
 - `POST /mods/download-plan` covers all unresolved unit hashes together,
   including across multiple pinned map rows, plus known file hashes to
   exclude. The client accepts manifests only by the requested hash. It skips
@@ -6766,8 +6770,9 @@ output path or changes the bytes used to derive a unit hash.
   negotiation and ten transfer slots. Idle workers take the next pack, part
   or slice. A transient error retries that task with exponential backoff.
   Progress uses a per-task high-water mark so retries never count twice.
-- Raw entries stream into staging files. Compressed entries pass through
-  a streaming decoder and both stored and raw hash checks. Workers write
+- Raw entries stream into staging files. Workers stream Zstandard data
+  and buffer one SnapPack frame at a time. Each compressed span has a
+  stored digest and the reconstructed file has a raw digest. Workers write
   stripes at their final offsets in a preallocated file with overlapped I/O.
   A sequential SHA-256 check covers each reconstructed file before atomic
   promotion to `cache/content/files`. No temporary ZIP is needed.
@@ -6791,7 +6796,8 @@ Claims and status checks remain available on both paths.
   (`modnet_get_blob`), and `GET /mods/unit/<hash>/archive`, a ZIP of unit.json
   and every file or, with `?want=<base64url mask>`, only the files whose bit is
   set (bit i of the mask is the manifest's file i), also resumed
-  (`modnet_get_unit_archive`): a unit arrives in one request.
+  (`modnet_get_unit_archive`) fetch a unit in one request. A legacy request
+  that needs a SnapPack member returns HTTP 409 with an update prompt.
 - Publishing, all signed: `POST /mods/unit/<hash>/begin` with the manifest
   (the store answers that it holds the unit, or the blobs it lacks),
   `PUT /mods/unit/<hash>/archive` (a ZIP of unit.json and the missing files, at
