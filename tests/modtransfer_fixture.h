@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 typedef enum fast_mode { FAST_RAW, FAST_ZSTD, FAST_SPK1, FAST_SAVINGS_FALLBACK } fast_mode;
-typedef enum fast_fault { FAST_GOOD, FAST_CORRUPT, FAST_BAD_HEADER, FAST_GAP, FAST_OVERSIZE } fast_fault;
+typedef enum fast_fault { FAST_GOOD, FAST_CORRUPT, FAST_BAD_HEADER, FAST_GAP, FAST_OVERSIZE, FAST_SECOND_HASH } fast_fault;
 
 typedef struct fast_part {
     char *entries, *bytes;
@@ -71,7 +71,7 @@ static unsigned char *fast_bank(size_t *size)
 
 static unsigned fast_page_size(unsigned page)
 {
-    return 16 + 60000 + (page % 31) * 17;
+    return 16 + 6000 + (page % 31) * 17;
 }
 
 /* Version-2 header, sequential page table, and a full square's cell index.
@@ -145,8 +145,11 @@ static void fast_offer(SOCKET s, const mpj *objects)
             int file = 0;
             while (file < 4 && !mpj_str_is(sha, fast.sha[file])) file++;
             CHECK(file < 4);
-            const char *codec = file == 0 || (file == 3 && fast.mode == FAST_ZSTD) ? "zstd" :
-                                (file == 1 || file == 3) && fast.mode == FAST_SPK1 ? "spk1" : "raw";
+            /* Plain Zstandard beats SnapPack on the four-page directory.
+             * The larger directory benefits from the index transform. */
+            const char *codec = file == 0 ? "spk1" : file == 1 && fast.mode == FAST_SPK1 ? "zstd" :
+                                file == 3 && fast.mode == FAST_ZSTD ? "zstd" :
+                                file == 3 && fast.mode == FAST_SPK1 ? "spk1" : "raw";
             CHECK(mpj_str_is(mpj_get(e, "codec"), codec));
             const mpj *frames = mpj_get(e, "frames");
             if (file == 3 && strcmp(codec, "raw")) {
@@ -206,6 +209,8 @@ static void fast_download_plan(SOCKET s)
             const mpj *e = entries->items[0], *frames = mpj_get(e, "frames");
             const char *codec = mpj_get(e, "codec")->text;
             size_t stored = 0, raw = 0;
+            store_appendf(&b, "%s{\"url\":\"%s/data/%d\",\"object\":\"frames\",\"offset\":0,\"size\":%zu,\"entries\":[",
+                          ranges++ ? "," : "", fast.url, i, p->size);
             for (int j = 0; frames && j < frames->n; j++) {
                 const mpj *f = frames->items[j];
                 size_t len = (size_t)mpj_int(mpj_get(f, "stored_size"));
@@ -218,17 +223,18 @@ static void fast_download_plan(SOCKET s)
                     p->bytes[0] ^= 1;
                     sha = bad_sha;
                 }
+                if (j == 1 && fast.fault == FAST_SECOND_HASH) sha = fast.sha[0];
                 size_t dst = raw + (j == 1 && fast.fault == FAST_GAP);
                 size_t frame = !j && fast.fault == FAST_OVERSIZE ? (32u << 20) + 1 : decoded;
-                store_appendf(&b, "%s{\"url\":\"%s/data/%d\",\"object\":\"frames\",\"offset\":%zu,\"size\":%zu,"
-                              "\"sha256\":\"%s\",\"entries\":[{\"offset\":%zu,\"stored_size\":%zu,"
+                store_appendf(&b, "%s{\"offset\":%zu,\"stored_size\":%zu,"
                               "\"stored_sha256\":\"%s\",\"codec\":\"%s\",\"raw_size\":%zu,"
-                              "\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}]}",
-                              ranges++ ? "," : "", fast.url, i, stored, len, sha, stored, len,
+                              "\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}",
+                              j ? "," : "", stored, len,
                               sha, codec, fast.sizes[3], fast.sha[3], dst, frame);
                 raw += decoded;
                 stored += len;
             }
+            sh_text_append_str(&b, "]}");
             CHECK(raw == fast.sizes[3] && stored == p->size);
             mpj_free(entries);
             continue;
@@ -349,7 +355,7 @@ static void test_fast_batch(const char *top, fast_mode mode)
     static const char *const modes[] = {"raw", "zstd", "spk1", "raw-gate"};
     memset(&fast, 0, sizeof fast);
     fast.mode = mode;
-    printf("-- Zstd sound bank and %s texture transfer: exact PUTs and canonical cached bytes\n", modes[mode]);
+    printf("-- SnapPack sound bank and %s texture transfer: exact PUTs and canonical cached bytes\n", modes[mode]);
     const char *hashes[] = {fast.hash[0], fast.hash[1]};
     const char *paths[] = {"common.bnk", "small.mega2", "tiny.decl", mode == FAST_ZSTD ? "big.bimage" : "big.mega2"};
     sh_key *key = NULL;
@@ -371,9 +377,9 @@ static void test_fast_batch(const char *top, fast_mode mode)
         unsigned char *bytes;
         if (i == 0) bytes = fast_bank(&fast.sizes[i]);
         else if (mode == FAST_SPK1 && (i == 1 || i == 3))
-            bytes = fast_mega2(i == 1 ? 4 : 600, 0, &fast.sizes[i]);
+            bytes = fast_mega2(i == 1 ? 4 : 6000, 0, &fast.sizes[i]);
         else if (mode == FAST_SAVINGS_FALLBACK && i == 3)
-            bytes = fast_mega2(511, 1, &fast.sizes[i]);
+            bytes = fast_mega2(5000, 1, &fast.sizes[i]);
         else {
             bytes = malloc(fast.sizes[i]);
             if (bytes) memset(bytes, "xyBa"[i], fast.sizes[i]);
@@ -411,7 +417,7 @@ static void test_fast_batch(const char *top, fast_mode mode)
     for (int i = 0; i < fast.nparts; i++) {
         fast_part *p = &fast.parts[i];
         CHECK(p->put == (p->offset ? 2 : 1));
-        CHECK(p->get == (p->frames ? p->frames + (mode == FAST_SPK1) : p->put));
+        CHECK(p->get == (p->frames ? 1 + (mode == FAST_SPK1) : p->put));
     }
     CHECK(!sh_cache_fetch_units(hashes, 2, NULL, &fs) && !fs.fetched && fast.plans == 1);
     for (int i = 0; i < 4; i++) {
@@ -419,6 +425,11 @@ static void test_fast_batch(const char *top, fast_mode mode)
         unsigned long long size;
         CHECK(file && sh_mb_sha256_file(file, &size, digest) && size == fast.sizes[i] && !strcmp(fast.sha[i], digest));
         free(file);
+    }
+    if (mode == FAST_SPK1 || mode == FAST_ZSTD) {
+        fast_cache(top, mode == FAST_ZSTD ? "zstd-second-hash" : "spk1-second-hash");
+        fast.fault = FAST_SECOND_HASH;
+        CHECK(sh_cache_fetch_units(hashes, 2, NULL, &fs) > 0 && !sh_cache_blob_path(fast.sha[3]));
     }
     if (mode == FAST_SPK1) {
         fast_cache(top, "spk1-corrupt");

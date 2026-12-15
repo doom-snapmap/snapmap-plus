@@ -9,10 +9,34 @@ enum spk_module { SPK_MOD_SOLID, SPK_MOD_MEGA2, SPK_MOD_BIMAGE, SPK_MOD_GEOM, SP
 #define SPK_SLICE (32u * 1024u * 1024u)
 typedef struct spk_span {
     size_t offset, size;
-    unsigned first, pages;
+    unsigned first, pages;  /* MEGA2 page range */
+    unsigned module;
+    unsigned format, prefix, columns; /* split BIM mip */
 } spk_span;
 
-/* Free the returned plan. Zero means this member should travel raw. */
+/* One zero-initialized workspace per concurrent job. Reuse it for a pack,
+ * frame slot or range and release it even after early cancellation. */
+typedef struct spk_workspace {
+    struct ZSTD_CCtx_s *encoder;
+    struct ZSTD_DCtx_s *decoder;
+    struct spk_vlc *vlc;
+    uint32_t *lookup;
+    unsigned char *temp, *candidate;
+    size_t capacity, candidate_capacity;
+} spk_workspace;
+void spk_release(spk_workspace *work);
+size_t spk_encode_ctx(spk_workspace *work, const unsigned char *file, size_t size, const spk_span *span,
+                      unsigned char *dst, size_t cap);
+int spk_decode_ctx(spk_workspace *work, const unsigned char *src, size_t stored, unsigned char *dst, size_t raw);
+size_t spk_zpack(spk_workspace *work, const void *data, size_t len, unsigned char *out, size_t cap);
+
+/* For a single-frame member, compare the complete filtered frame with
+ * level-one Zstandard. Unrecognized virtual textures stay raw. */
+size_t spk_best(spk_workspace *work, const unsigned char *data, size_t size, unsigned char *dst,
+                size_t limit, int mega, int *filtered);
+size_t spk_saving_limit(size_t size);
+
+/* Free the returned plan. Zero leaves Zstandard or raw storage to the caller. */
 size_t spk_plan(const unsigned char *file, size_t size, spk_span **out);
 /* Returns the stored length including the header, or zero on failure. */
 size_t spk_encode(const unsigned char *file, size_t size, const spk_span *span, unsigned char *dst, size_t cap);

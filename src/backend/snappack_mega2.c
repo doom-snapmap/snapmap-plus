@@ -6,7 +6,8 @@
 
 #define HEADER 368
 #define CELLS 349527
-#define TARGET (8u<<20)
+#define TARGET (7u<<18)  /* 1.75 MiB */
+#define SINGLE (16u<<20)
 #define OPAQUE UINT32_MAX
 #define STANDARD_PAGE 8u
 #define COEFF_CODED(k) (1u<<(k))
@@ -38,15 +39,15 @@ size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out)
      * bytes, leaving the cheap, mostly empty index on the last slice. */
     size_t width = SPK_WORKERS*TARGET;
     size_t batches = (d.index+width/2)/width;
-    size_t slices = size <= 2*TARGET ? 1 : SPK_WORKERS*(batches ? batches : 1);
+    size_t slices = size <= SINGLE ? 1 : SPK_WORKERS*(batches ? batches : 1);
     size_t pos = HEADER, n = 0;
     for (unsigned i = 0; i < d.count; i++) {
         const uint8_t *row = file+d.table+16*i;
         size_t len = spk_u64(row+8);
-        if (pos != spk_u64(row) || !len || len > d.index-pos || len > TARGET) {
+        if (pos != spk_u64(row) || !len || len > d.index-pos || len > SINGLE/2) {
             /* Unusual order, gaps or a different table format. Preserve
              * a small member whole. A large one takes the raw path. */
-            if (size > 2*TARGET) { free(list); return 0; }
+            if (size > SINGLE) { free(list); return 0; }
             list[0].first = OPAQUE;
             n = 0;
             break;
@@ -61,7 +62,7 @@ size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out)
         list[n].pages++;
     }
     if (pos != d.index) {
-        if (size > 2*TARGET) { free(list); return 0; }
+        if (size > SINGLE) { free(list); return 0; }
         list[0].first = OPAQUE;
         list[0].pages = 0;
     }
@@ -112,7 +113,7 @@ static int get_var(bytes *s, uint32_t *x)
 
 enum { DC, LP_MASK, LP_MAG, CBP, HP_RUN_MAG, HP_EXCESS, NANS };
 enum { STRUCTURE = NANS, INDEX, VERBATIM, SIGNS, NSTREAMS };
-static const unsigned contexts[NANS] = {46,90,217,90,256,10};
+static const unsigned contexts[NANS] = {31,60,73,60,160,7};
 #define META (12+4*NSTREAMS)
 #define PREFIX 1
 #define TRAILER 2
@@ -123,14 +124,18 @@ typedef struct {
     spk_vlc *vlc;
     spk_plane plane;
     uint8_t check[65536];
+    spk_workspace *work;
+    const uint8_t *sign_input;
     size_t sign;
 } frame;
 
-static frame *begin_frame(void)
+static frame *begin_frame(spk_workspace *work)
 {
     frame *f = calloc(1,sizeof *f);
     if (f) {
-        f->vlc = spk_vlc_new();
+        f->work = work;
+        if (!work->vlc) work->vlc = spk_vlc_new();
+        f->vlc = work->vlc;
         if (!f->vlc) { free(f); return NULL; }
         for (int i = 0; i < NANS; i++) f->ans[i].contexts = contexts[i];
     }
@@ -144,16 +149,14 @@ static void drop_frame(frame *f)
             f->ans[i].block = b->previous;
             free(b);
         }
-        free(f->ans[i].lookup);
     }
     for (int i = STRUCTURE; i < NSTREAMS; i++) free(f->stream[i].ptr);
-    free(f->vlc);
     free(f);
 }
 
 static int reserve_plane(frame *f)
 {
-    static const unsigned max_tokens[] = {256*3,512,3840*3,512,61440,61440*3};
+    const unsigned max_tokens[] = {256*3,512,3840*3,512,f->plane.used,f->plane.used*3};
     for (int i = 0; i < NANS; i++)
         if (!spk_reserve(f->ans+i,max_tokens[i])) return 0;
     return 1;
@@ -182,8 +185,9 @@ SPK_INLINE unsigned signbit_io(frame *f, unsigned bit, int encode)
     size_t pos = f->sign++;
     bytes *s = f->stream+SIGNS;
     if ((pos>>3) >= s->size) { f->ans[DC].error = 1; return 0; }
-    if (encode) s->ptr[pos>>3] |= (uint8_t)(bit<<(pos&7));
-    return (s->ptr[pos>>3]>>(pos&7))&1;
+    if (!encode) return (f->sign_input[pos>>3]>>(pos&7))&1;
+    s->ptr[pos>>3] |= (uint8_t)(bit<<(pos&7));
+    return bit;
 }
 
 static int activity(unsigned n)
@@ -203,20 +207,20 @@ SPK_INLINE int coefficients(frame *f, int plane, int encode)
     spk_ans *s = f->ans;
     if (encode && !reserve_plane(f)) return 0;
     for (int m = 0; m < 256; m++) {
-        unsigned k = m&3, g = plane*3 + (k==3 ? 2 : !!k);
+        unsigned k = m&3, g = plane*2 + (k==3);
         int16_t *a = p->low[m];
         unsigned ctx = (g*5 + prev[k])*2;
         unsigned map = exchange(s+CBP,ctx,encode ? p->cbp[m]&255 : 0,encode);
         map |= exchange(s+CBP,ctx+1,encode ? p->cbp[m]>>8 : 0,encode)<<8;
-        p->cbp[m] = (uint16_t)map;
+        if (!encode) p->cbp[m] = (uint16_t)map;
         unsigned pop = __popcnt(map), act = prev[k] = activity(pop);
         ctx = g*5+act;
         unsigned dc = magnitude(s+DC,ctx,encode ? abs(a[0]) : 0,encode);
         if (dc > 32767) return 0;
         if (dc) {
             unsigned neg = signbit_io(f,encode && a[0]<0,encode);
-            a[0] = (int16_t)(neg ? -(int)dc : (int)dc);
-        } else a[0] = 0;
+            if (!encode) a[0] = (int16_t)(neg ? -(int)dc : (int)dc);
+        } else if (!encode) a[0] = 0;
         unsigned mask = 0;
         if (encode) for (int j = 1; j < 16; j++) mask |= (a[order[j]]!=0)<<(j-1);
         else memset(a+1,0,30);
@@ -225,7 +229,7 @@ SPK_INLINE int coefficients(frame *f, int plane, int encode)
         unsigned lpctx = g*5 + (energy>0)+(energy>3)+(energy>5)+(energy>7);
         mask = low | (exchange(s+LP_MASK,lpctx*2+1,mask>>8,encode)<<8);
         unsigned weight = __popcnt(mask) + act*2;
-        unsigned magctx = g*6 + (weight>3)+(weight>7)+(weight>11)+(weight>15)+(weight>19);
+        unsigned magctx = g*3 + (weight>6)+(weight>13);
         if (mask >= 32768) return 0;
         for (; mask; mask &= mask-1) {
             unsigned long j;
@@ -235,24 +239,28 @@ SPK_INLINE int coefficients(frame *f, int plane, int encode)
             unsigned mag = magnitude(s+LP_MAG,magctx*4+band,encode ? abs(*x)-1 : 0,encode);
             if (mag >= 32767) return 0;
             unsigned neg = signbit_io(f,encode && *x<0,encode);
-            *x = (int16_t)(neg ? -(int)(mag+1) : (int)(mag+1));
+            if (!encode) *x = (int16_t)(neg ? -(int)(mag+1) : (int)(mag+1));
         }
         unsigned recent = pop + energy*2;
         for (unsigned block = 0; block < pop; block++) {
             unsigned pos = 0, first = at;
             unsigned density = (recent>6)+(recent>11)+(recent>16)+(recent>21)+(recent>26)+(recent>31)+(recent>40);
-            unsigned base = ((k==3)*8+density)*16;
+            unsigned base = ((k==3)*8+density)*10;
             for (;;) {
                 unsigned z = encode ? p->hp[at] : 0;
                 unsigned m1 = z>>6;
-                unsigned t = exchange(s+HP_RUN_MAG,base+pos,(z&31) | ((m1<4 ? m1 : 4)<<5),encode);
+                /* Merge pairs early in the block. The last few positions
+                 * have distinct run limits and benefit from separate models. */
+                unsigned runctx = base + (pos < 10 ? (pos+1)/2 : pos-5);
+                unsigned t = exchange(s+HP_RUN_MAG,runctx,(z&31) | ((m1<4 ? m1 : 4)<<5),encode);
                 if (t >= 160) return 0;
                 unsigned mag = t>>5;
                 if (mag == 4) mag += magnitude(s+HP_EXCESS,g,m1-4,encode);
                 pos += 1+(t&15);
                 if (mag > 1023 || pos > 15 || (pos == 15 && !(t&16))) return 0;
                 unsigned sign = signbit_io(f,(z>>5)&1,encode);
-                p->hp[at++] = (uint16_t)((mag<<6) | (sign<<5) | (t&31));
+                if (!encode) p->hp[at] = (uint16_t)((mag<<6) | (sign<<5) | (t&31));
+                at++;
                 if (t&16) break;
             }
             unsigned n = at-first;
@@ -382,14 +390,14 @@ static size_t seal(frame *f, uint8_t *dst, size_t cap)
         size_t n = 0;
         bytes *b = f->stream+i;
         if (i < NANS) {
-            n = spk_ans_pack(f->ans+i,dst+pos,cap-pos);
+            n = spk_ans_pack(f->work,f->ans+i,dst+pos,cap-pos);
             if (!n) return 0;
         } else if (i == SIGNS) {
             n = (f->sign+7)/8;
             if (n > cap-pos) return 0;
             memcpy(dst+pos,b->ptr,n);
         } else if (b->pos) {
-            n = spk_zpack(b->ptr,b->pos,dst+pos,cap-pos);
+            n = spk_zpack(f->work,b->ptr,b->pos,dst+pos,cap-pos);
             if (!n) return 0;
         }
         spk_put32(dst+12+4*i,(unsigned)n);
@@ -400,21 +408,30 @@ static size_t seal(frame *f, uint8_t *dst, size_t cap)
 
 static int open_streams(frame *f, const uint8_t *src, size_t size, size_t raw, unsigned pages)
 {
+    /* One arena per reader. Every model overwrites all slots, including
+     * empty contexts, before any symbols from this frame are used. */
+    if (!f->work->lookup) {
+        size_t slots = 0;
+        for (int i = 0; i < NANS; i++) slots += contexts[i]*SPK_SLOTS;
+        f->work->lookup = malloc(slots*sizeof(uint32_t));
+        if (!f->work->lookup) return 0;
+    }
+    uint32_t *lookup = f->work->lookup;
     size_t pos = META;
     for (int i = 0; i < NSTREAMS; i++) {
         size_t n = spk_u32(src+12+4*i);
         if (n > size-pos) return 0;
         bytes *b = f->stream+i;
         if (i < NANS) {
-            if (!spk_ans_open(f->ans+i,src+pos,n)) return 0;
+            f->ans[i].lookup = lookup;
+            lookup += contexts[i]*SPK_SLOTS;
+            if (!spk_ans_open(f->work,f->ans+i,src+pos,n)) return 0;
         } else if (i == SIGNS) {
-            b->ptr = malloc(n+1);
-            if (!b->ptr) return 0;
-            memcpy(b->ptr,src+pos,n);
+            f->sign_input = src+pos;
             b->size = n;
         } else if (n) {
             size_t max = i == STRUCTURE ? HEADER+pages*16 : i == INDEX ? BITMAP+12*CELLS : raw;
-            b->ptr = spk_zopen(src+pos,n,max,&b->size);
+            b->ptr = spk_zopen(f->work,src+pos,n,max,&b->size);
             if (!b->ptr) return 0;
         } else {
             b->ptr = malloc(1);
@@ -437,7 +454,7 @@ static void delta_rows(uint8_t *file, size_t size, unsigned rows, int encode)
     }
 }
 
-size_t spk_mega_encode(const uint8_t *file, size_t size, const spk_span *span, uint8_t *dst, size_t cap,
+size_t spk_mega_encode(spk_workspace *work, const uint8_t *file, size_t size, const spk_span *span, uint8_t *dst, size_t cap,
                        unsigned *streams, unsigned *meta)
 {
     directory d;
@@ -447,17 +464,19 @@ size_t spk_mega_encode(const uint8_t *file, size_t size, const spk_span *span, u
     if (first != OPAQUE && (first > d.count || count > d.count-first)) return 0;
     if (first == OPAQUE && (span->offset || len != size)) return 0;
     unsigned flags = (!span->offset ? PREFIX : 0) | (span->offset+len == size ? TRAILER : 0);
-    frame *f = begin_frame();
+    frame *f = begin_frame(work);
     if (!f) return 0;
     bytes *m = f->stream+STRUCTURE, *idx = f->stream+INDEX, *lit = f->stream+VERBATIM;
     m->size = HEADER+count*16;
-    idx->size = flags&TRAILER ? BITMAP+12*CELLS : 1;
+    idx->size = flags&TRAILER ? BITMAP+5*CELLS+7*first : 1;
     lit->size = len;
     m->ptr = malloc(m->size);
     idx->ptr = malloc(idx->size);
     lit->ptr = malloc(len);
-    f->stream[SIGNS].ptr = calloc(len,1);
-    f->stream[SIGNS].size = len;
+    /* Sign bits use less than half the plane bytes on this profile.
+     * signbit_io bounds every access and declines atypical inputs. */
+    f->stream[SIGNS].size = (len+1)/2;
+    f->stream[SIGNS].ptr = calloc(f->stream[SIGNS].size,1);
     if (!m->ptr || !idx->ptr || !lit->ptr || !f->stream[SIGNS].ptr) goto done;
     if (first != OPAQUE) {
         size_t pos = span->offset;
@@ -488,7 +507,7 @@ size_t spk_mega_encode(const uint8_t *file, size_t size, const spk_span *span, u
         delta_rows(lit->ptr,len,rows,1);
         spk_put32(dst,LITERAL);
         spk_put32(dst+4,rows);
-        size_t n = spk_zpack(lit->ptr,len,dst+12,cap-12);
+        size_t n = spk_zpack(work,lit->ptr,len,dst+12,cap-12);
         if (n && n < len) spk_put32(dst+8,1);
         else {
             if (len > cap-12) { result = 0; goto done; }
@@ -508,18 +527,14 @@ done:
     return result;
 }
 
-int spk_mega_decode(const uint8_t *src, size_t size, uint8_t *dst, size_t raw, unsigned streams, unsigned meta)
+int spk_mega_decode(spk_workspace *work, const uint8_t *src, size_t size, uint8_t *dst, size_t raw, unsigned streams, unsigned meta)
 {
     if (size < 12) return 0;
     unsigned flags = spk_u32(src), first = spk_u32(src+4), count = spk_u32(src+8);
     if (flags == LITERAL) {
         if (streams != 1 || meta != 12 || first > raw/16 || count > 1) return 0;
         if (count) {
-            size_t n;
-            uint8_t *p = spk_zopen(src+12,size-12,raw,&n);
-            if (!p || n != raw) { free(p); return 0; }
-            memcpy(dst,p,raw);
-            free(p);
+            if (!spk_zdecode(work,src+12,size-12,dst,raw)) return 0;
         } else {
             if (size-12 != raw) return 0;
             memcpy(dst,src+12,raw);
@@ -532,7 +547,7 @@ int spk_mega_decode(const uint8_t *src, size_t size, uint8_t *dst, size_t raw, u
     size_t trail = flags&TRAILER ? CELLS*4+(first+count)*16 : 0;
     if (trail > raw) return 0;
     bytes out = {dst,0,raw-trail};
-    frame *f = begin_frame();
+    frame *f = begin_frame(work);
     int ok = 0;
     uint64_t offset = 0;
     if (!f) return 0;
@@ -552,8 +567,10 @@ int spk_mega_decode(const uint8_t *src, size_t size, uint8_t *dst, size_t raw, u
             offset += out.pos-start;
         }
     }
-    for (int i = 0; i < NANS; i++)
-        if (f->ans[i].state != 65536 || f->ans[i].next != f->ans[i].end || f->ans[i].error) goto done;
+    for (int i = 0; i < NANS; i++) {
+        if (f->ans[i].next != f->ans[i].end || f->ans[i].error) goto done;
+        for (unsigned k = 0; k < 4; k++) if (f->ans[i].state[k] != 65536) goto done;
+    }
     for (int i = STRUCTURE; i < SIGNS; i++) if (f->stream[i].pos != f->stream[i].size) goto done;
     ok = out.pos == out.size && (f->sign+7)/8 == f->stream[SIGNS].size;
 done:

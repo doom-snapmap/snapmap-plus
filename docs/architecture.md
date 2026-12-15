@@ -6748,19 +6748,22 @@ output path or changes the bytes used to derive a unit hash.
   The client sends the exact length and base64 `x-amz-checksum-sha256` to
   each granted URL. `POST /mods/upload-commit` sends the plan and ordered
   ETags and receipts. Only control requests carry publisher signatures.
-- `modtransfer.c` tries [SnapPack](snappack.md) on `.mega2` virtual textures
-  and Zstandard level 1 on other eligible files, including `.bnk` sound banks.
-  It keeps raw bytes for tiny files (under 256 bytes), listed compressed
-  media formats and files that fail the savings test. The full stored file
-  must be smaller than 95 percent of the raw size, rounded down.
-  Files at least 32 MiB and virtual textures over 16 MiB get their own
-  object. PUT parts cover up to 32 MiB each. Large Zstandard files have
-  independent 16 MiB raw frames and SnapPack groups whole pages into
-  variable-size frames. Frames can cross PUT part boundaries. The publisher
-  maps large textures read-only, checks their hash, then encodes batches of
-  up to ten frames. Large compressed objects and excess small packs use
-  delete-on-close scratch files. The client retains up to 128 MiB of
-  completed packs in memory.
+- `modtransfer.c` tries [SnapPack](snappack.md) on `.mega2` virtual
+  textures, `.bimage` images, `.bmodel`, `.dmodel` and `.bmd6model`
+  geometry, `.bmd6anim` clips and `.bnk` sound banks. All five
+  modules must beat level-one Zstandard after framing. All compressed
+  files must be strictly below 95 percent of the raw size. Other eligible
+  members use Zstandard from 256 bytes up. Scripts never use SnapPack.
+- Members of at least 32 MiB and format candidates over 16 MiB get
+  their own objects. Grouping large members together avoids splitting
+  ordinary packs at each intervening texture. PUT parts cover up to
+  32 MiB each. Zstandard stripes cover 16 MiB raw each. SnapPack divides
+  large images by block row and virtual textures by page. Frames can cross PUT boundaries. Two workers
+  prepare ordinary packs, retaining up to 16 MiB of completed packs.
+  Large candidates are mapped read-only one at a time. The publisher
+  checks the source digest, then schedules at most ten frame jobs and
+  24 MiB of input per batch. Completed frames and excess packs go to
+  delete-on-close scratch files.
 - `POST /mods/download-plan` covers all unresolved unit hashes together,
   including across multiple pinned map rows, plus known file hashes to
   exclude. The client accepts manifests only by the requested hash. It skips
@@ -6770,8 +6773,10 @@ output path or changes the bytes used to derive a unit hash.
   negotiation and ten transfer slots. Idle workers take the next pack, part
   or slice. A transient error retries that task with exponential backoff.
   Progress uses a per-task high-water mark so retries never count twice.
-- Raw entries stream into staging files. Workers stream Zstandard data
-  and buffer one SnapPack frame at a time. Each compressed span has a
+- Raw entries stream into staging files. The Worker coalesces adjacent
+  complete frames of an object up to 32 MiB. Readers stream Zstandard
+  data and reuse buffers sized for the largest stored and decoded
+  SnapPack frame in each range. Each compressed span has a
   stored digest and the reconstructed file has a raw digest. Workers write
   stripes at their final offsets in a preallocated file with overlapped I/O.
   A sequential SHA-256 check covers each reconstructed file before atomic

@@ -80,7 +80,7 @@ $null = Import-MsvcEnv $env:SNAPMAPPLUS_VCVARS_VER
 $slicerSources = Get-Content (Join-Path $repo 'src\migrator\sources.txt') | ForEach-Object { '..\src\' + $_.Replace('/', '\') }
 
 $tests = @(
-    @{ name = "snappack_test"; src = 'snappack_test.c ..\src\backend\snappack.c ..\src\backend\snappack_mega2.c ..\src\backend\snappack_vlc.c ..\src\third_party\zstd\zstd.c'; arg = "" }
+    @{ name = "snappack_test"; src = 'snappack_test.c ..\src\backend\snappack.c ..\src\backend\snappack_mega2.c ..\src\backend\snappack_vlc.c ..\src\backend\snappack_bimage.c ..\src\backend\snappack_geom.c ..\src\backend\snappack_anim.c ..\src\backend\snappack_audio.c ..\src\third_party\zstd\zstd.c'; arg = "" }
     @{ name = "xinput_proxy_dll"; src = '..\src\backend\xinput_proxy.c'; libs = '/DEF:..\src\backend\xinput1_4.def'; dll = $true; out = 'xinput_proxy\XINPUT1_4.dll'; buildOnly = $true; arg = "" }
     @{ name = "xinput_proxy_test"; src = 'xinput_proxy_test.c'; arg = (Join-Path $obj 'xinput_proxy\XINPUT1_4.dll') }
     @{ name = "raw_deflate_test"; src = 'raw_deflate_test.c ..\src\backend\raw_deflate.c'; arg = "" }
@@ -500,7 +500,7 @@ foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -F
 
 foreach ($test in $tests) {
     if ($test.src -match '\\modcache\.c(?: |$)') {
-        $test.src += ' ..\src\backend\modtransfer.c ..\src\backend\snappack.c ..\src\backend\snappack_mega2.c ..\src\backend\snappack_vlc.c ..\src\third_party\zstd\zstd.c'
+        $test.src += ' ..\src\backend\modtransfer.c ..\src\backend\snappack.c ..\src\backend\snappack_mega2.c ..\src\backend\snappack_vlc.c ..\src\backend\snappack_bimage.c ..\src\backend\snappack_geom.c ..\src\backend\snappack_anim.c ..\src\backend\snappack_audio.c ..\src\third_party\zstd\zstd.c'
     }
     if ($test.src -match '\\asset_export\.c(?: |$)') {
         $test.src += ' ..\src\backend\asset_glb_storage.c'

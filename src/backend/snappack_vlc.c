@@ -47,7 +47,7 @@ typedef struct {
     unsigned bits;
 } bitio;
 
-static int clamp(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
+SPK_INLINE int clamp(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
 
 static void init_books(spk_vlc *v, int n, int count, const signed char *codes, const signed char *delta)
 {
@@ -125,7 +125,7 @@ static void adapt(context *c)
 
 /* Per-channel id model. HP has no refinement bits in this profile, so
  * its model scale never changes the transmitted quantized integers. */
-static void update(model *m, int weighted)
+SPK_INLINE void update(model *m, int weighted)
 {
     int d = (weighted - 70) >> 2;
     if (d <= -8) {
@@ -161,12 +161,13 @@ SPK_INLINE void put(bitio *b, unsigned x, unsigned n)
 {
     b->acc = (b->acc << n) | x;
     b->bits += n;
-    if (b->bits >= 32) {
-        b->bits -= 32;
-        uint32_t w = _byteswap_ulong((uint32_t)(b->acc >> b->bits));
-        memcpy(b->buf + b->pos, &w, 4);
-        b->pos += 4;
-    }
+    /* Speculative word in the guarded buffer. A partial word gets
+     * overwritten until it fills, so only advance on a complete word. */
+    unsigned rem = b->bits & 31;
+    uint32_t w = _byteswap_ulong((uint32_t)(b->acc >> rem));
+    memcpy(b->buf+b->pos, &w, 4);
+    b->pos += (b->bits >> 5)*4;
+    b->bits = rem;
 }
 
 SPK_INLINE int read_code(bitio *b, huff *h)
@@ -233,7 +234,7 @@ SPK_INLINE int run_bits(bitio *b, huff *h, int maxrun, int run, int write)
 
 /* Scan positions are sufficient for HP. The adaptive permutation is
  * needed only for LP, where the refinement suffix uses natural order. */
-static int read_block(bitio *b, huff *h, huff *runs, int chroma, uint16_t *out)
+SPK_INLINE int read_block(bitio *b, huff *h, huff *runs, int chroma, uint16_t *out)
 {
     huff *idx = h + chroma*3;
     int x = read_code(b,idx);
@@ -260,7 +261,7 @@ static int read_block(bitio *b, huff *h, huff *runs, int chroma, uint16_t *out)
     }
 }
 
-static int write_block(bitio *b, huff *h, huff *runs, int chroma, const uint16_t *in, unsigned left)
+SPK_INLINE int write_block(bitio *b, huff *h, huff *runs, int chroma, const uint16_t *in, unsigned left)
 {
     static const int code[] = {0,6,2,7}, len[] = {1,3,2,3};
     huff *idx = h + chroma*3;
@@ -290,7 +291,7 @@ static int write_block(bitio *b, huff *h, huff *runs, int chroma, const uint16_t
     return 0;
 }
 
-static unsigned scan(context *c, unsigned i)
+SPK_INLINE unsigned scan(context *c, unsigned i)
 {
     unsigned k = c->order[i], t = ++c->total[i];
     if (t > c->total[i-1]) {
@@ -302,7 +303,7 @@ static unsigned scan(context *c, unsigned i)
     return k;
 }
 
-static int lowpass(bitio *b, context *c, int16_t a[][16], int channels, int write)
+SPK_INLINE int lowpass(bitio *b, context *c, int16_t a[][16], int channels, int write)
 {
     uint16_t block[3][15];
     int counts[3] = {0}, mask = 0, dc = 0;
@@ -400,7 +401,7 @@ static int lowpass(bitio *b, context *c, int16_t a[][16], int channels, int writ
     return 1;
 }
 
-static int pattern(bitio *b, huff *h, int v, int bias, int write)
+SPK_INLINE int pattern(bitio *b, huff *h, int v, int bias, int write)
 {
     static const uint8_t pop[] = {0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4};
     static const uint8_t len[] = {0,2,2,2,2,2,3,2,2,3,3,2,3,2,2,0};
@@ -421,7 +422,7 @@ static int pattern(bitio *b, huff *h, int v, int bias, int write)
     return n & 1 ? v ^ (1<<get(b,2)) : v;
 }
 
-static int ternary(bitio *b, int x, int write)
+SPK_INLINE int ternary(bitio *b, int x, int write)
 {
     if (write) {
         put(b,x == 1 ? 1 : 3-x,x == 1 ? 1 : 2);
@@ -430,7 +431,7 @@ static int ternary(bitio *b, int x, int write)
     return get(b,1) ? 1 : 3-(int)get(b,1);
 }
 
-static void cbp_bits(bitio *b, context *c, unsigned *diff, int channels, int write)
+SPK_INLINE void cbp_bits(bitio *b, context *c, unsigned *diff, int channels, int write)
 {
     static const uint8_t cat[] = {0,1,1,2,1,3,3,4,1,3,3,4,2,4,4,5};
     static const uint8_t code[] = {0,0,1,0,2,0,1,0,3,2,3,1,1,2,3,0};
@@ -466,7 +467,7 @@ static void cbp_bits(bitio *b, context *c, unsigned *diff, int channels, int wri
     }
 }
 
-static int highpass(bitio *b, context *c, spk_plane *p, int mb, int ch, int channels, int write, unsigned *used)
+SPK_INLINE int highpass(bitio *b, context *c, spk_plane *p, int mb, int ch, int channels, int write, unsigned *used)
 {
     unsigned d[3] = {0}, seed[3];
     uint16_t *cbp = p->cbp + 4*mb + ch;
@@ -510,7 +511,7 @@ static int highpass(bitio *b, context *c, spk_plane *p, int mb, int ch, int chan
     return 1;
 }
 
-static unsigned plane(spk_vlc *v, spk_plane *p, unsigned len, int write)
+SPK_INLINE unsigned plane(spk_vlc *v, spk_plane *p, unsigned len, int write)
 {
     context ctx[2];
     bitio b = {v->buf};
