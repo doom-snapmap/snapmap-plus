@@ -3,6 +3,19 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.15 -- 2026-12-15 (beta)
+
+**Custom Blocking Volume materials and visual effects**
+
+Mods can now add skyboxes and surface materials directly to Blocking Volumes, show live effect previews on custom tiles in the editor, and spawn spherical particle volumes evenly.
+
+### New
+- Mods can add custom skyboxes and surface materials directly to the Blocking Volume material picker without replacing built-in materials.
+- Custom editor tiles can play a live visual effect preview at their placement point while you build in the editor.
+
+### Fixed
+- Custom spherical particle effects spread evenly throughout their volume instead of clustering near the outer shell, and support plain numeric effect settings.
+
 ## v1.0.0-beta.14 -- 2026-12-14 (beta)
 
 **Faster mod transfers, smaller downloads, and live Toybox**
