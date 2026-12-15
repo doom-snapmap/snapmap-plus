@@ -1,4 +1,5 @@
 /* modserve_index.c -- index arena, bundle parsing, requirements, Script node row, conflicts and table. */
+#include "strcatalog.h"
 #include "modserve_internal.h"
 
 
@@ -769,7 +770,17 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                 }
             }
             ms_text_put(&extra, members++ ? "," : "{", 1);
-            ms_text_put(&extra, ks, (size_t)(ve - ks));
+            if (!strcmp(key, "strings") && (b->place || b->view)) {
+                /* Normalize a published unit in memory, leaving the pinned manifest and hash alone. */
+                mpj *table = mpj_parse_decoded(v, (size_t)(ve - v), MS_JSON_DEPTH);
+                size_t n = 0;
+                char *flat = sh_catalog_fold(table, 0, NULL) ? mpj_dump_canonical(table, &n, NULL, 0) : NULL;
+                mpj_free(table);
+                if (!flat) { ms_fail(b, "The mod's strings need a name and text for each label."); break; }
+                ms_text_put(&extra, "\"strings\":", 10);
+                ms_text_put(&extra, flat, n);
+                free(flat);
+            } else ms_text_put(&extra, ks, (size_t)(ve - ks));
         }
     }
     if (block_v) {
@@ -993,12 +1004,31 @@ static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
     const char *e = b->extra, *at = NULL;
     const char *pre = "", *post = "";
     int i, n = 0;
-    char probe[128];
+    const char *sv = NULL, *sve = NULL;
     if (!keys || !texts || count <= 0) return;
+    if (e) {
+        mpj_cursor c = { e, e + strlen(e) };
+        char key[64];
+        const char *v, *ve;
+        if (mpj_enter(&c, '{')) while (mpj_next(&c, '}')) {
+            if (!mpj_member(&c, key, sizeof key, &v, &ve)) break;
+            if (!strcmp(key, "strings")) { sv = v; sve = ve; }
+        }
+    }
     for (i = 0; i < count; ++i) {
         if (!keys[i] || !keys[i][0] || !texts[i]) continue;
-        _snprintf_s(probe, sizeof probe, _TRUNCATE, "\"%s\"", keys[i]);
-        if (e && strstr(e, probe)) continue;
+        /* A reference in another field is not a definition. */
+        if (sv && *sv == '{') {
+            mpj_cursor labels = { sv, sve };
+            char label[256];
+            const char *v, *ve;
+            int found = 0;
+            if (mpj_enter(&labels, '{')) while (mpj_next(&labels, '}')) {
+                if (!mpj_member(&labels, label, sizeof label, &v, &ve)) break;
+                if (!_stricmp(label, keys[i])) { found = 1; break; }
+            }
+            if (found) continue;
+        }
         if (n++) ms_text_put(&ins, ",", 1);
         ms_text_put(&ins, "\"", 1);
         ms_text_jstr(&ins, keys[i]);
@@ -1008,47 +1038,24 @@ static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
     }
     if (!n || ins.oom) { free(ins.p); return; }
     if (!e) {
-        ms_text_put(&out, "{\"strings\":{\"en\":{", 18);
+        ms_text_put(&out, "{\"strings\":{", 12);
         ms_text_put(&out, ins.p, ins.n);
-        ms_text_put(&out, "}}}", 3);
+        ms_text_put(&out, "}}", 2);
     } else {
-        mpj_cursor c = { e, e + strlen(e) };
-        char key[64];
-        const char *v, *ve, *sv = NULL, *sve = NULL;
-        if (mpj_enter(&c, '{')) while (mpj_next(&c, '}')) {
-            if (!mpj_member(&c, key, sizeof key, &v, &ve)) break;
-            if (!strcmp(key, "strings")) { sv = v; sve = ve; }
-        }
         if (!sv) {
             const char *close = e + strlen(e);
             while (close > e && close[-1] != '}') --close;
             if (close <= e) { free(ins.p); return; }
             at = close - 1;
-            pre = mpj_ws(e + 1, at) < at ? ",\"strings\":{\"en\":{" : "\"strings\":{\"en\":{";
-            post = "}}";
+            pre = mpj_ws(e + 1, at) < at ? ",\"strings\":{" : "\"strings\":{";
+            post = "}";
         } else if (*sv != '{') {
             ms_log("bundle '%s': its \"strings\" is not an object, so generated row titles were skipped", b->id);
             free(ins.p);
             return;
         } else {
-            mpj_cursor s = { sv, sve };
-            const char *ev = NULL, *eve = NULL;
-            if (mpj_enter(&s, '{')) while (mpj_next(&s, '}')) {
-                if (!mpj_member(&s, key, sizeof key, &v, &ve)) break;
-                if (!strcmp(key, "en")) { ev = v; eve = ve; }
-            }
-            if (ev && *ev == '{') {
-                at = ev + 1;
-                post = *mpj_ws(at, eve) == '}' ? "" : ",";
-            } else if (!ev) {
-                at = sv + 1;
-                pre = "\"en\":{";
-                post = *mpj_ws(at, sve) == '}' ? "}" : "},";
-            } else {
-                ms_log("bundle '%s': its \"strings\".\"en\" is not an object, so generated row titles were skipped", b->id);
-                free(ins.p);
-                return;
-            }
+            at = sv + 1;
+            post = *mpj_ws(at, sve) == '}' ? "" : ",";
         }
         ms_text_put(&out, e, (size_t)(at - e));
         ms_text_put(&out, pre, strlen(pre));
@@ -1062,7 +1069,7 @@ static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
     free(out.p);
 }
 
-/* The row's English strings joined into the bundle's "extra" strings.en
+/* The row's labels join the bundle's flat strings table
  * (strids.c reads them there), each only where the author has not written
  * that key. */
 static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node_row *row)

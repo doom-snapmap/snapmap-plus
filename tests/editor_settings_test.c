@@ -39,7 +39,6 @@ static int refreshes;
 int sh_modserve_editor_preferences_changed(void) { assert(config_writes); return 1; }
 int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out) { (void)out; ++refreshes; return 1; }
 void sh_editor_sheets_set_preferences(char *(*read)(void)) { char *p = read(); assert(p && !strcmp(p, "{}")); free(p); }
-const char *sh_strids_locale(void) { return "it"; }
 char *sh_strids_label(const char *tag) { (void)tag; return NULL; }
 int sh_settings_tab_register_group(const sh_settings_group *group)
 {
@@ -132,7 +131,7 @@ int main(void)
     /* Native panel only adds bool toggle rows (non-bool typed settings are skipped cleanly). */
     for (i = 0; i < ng; ++i) {
         sh_settings_group *g = &groups[i];
-        expect_name = i ? "Night mode" : "Guide";
+        expect_name = i ? "Night mode" : "Guides";
         assert(g->begin(g->user, NULL, NULL));
         g->populate(NULL, g->user);
         assert(*draft == i && *base == i);

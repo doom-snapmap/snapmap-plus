@@ -190,8 +190,8 @@ func TestLooseStringsAndEditorCatalogsRoundTripNoop(t *testing.T) {
 	if readF(t, modJSON) != origMod {
 		t.Fatalf("mod.json unexpectedly changed: %s", readF(t, modJSON))
 	}
-	if !isRegular(filepath.Join(data, "mods", "my-overrides", "editor", "strings", "en.json")) {
-		t.Fatal("loose strings were not migrated to editor/strings/en.json")
+	if !isRegular(filepath.Join(data, "mods", "my-overrides", "editor", "strings.json")) {
+		t.Fatal("loose strings were not migrated to editor/strings.json")
 	}
 }
 

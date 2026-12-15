@@ -9,43 +9,93 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
-var editorLocale = regexp.MustCompile(`^[a-z]{2,3}(-([A-Z]{2}|[0-9]{3}|[A-Z][a-z]{3}))*$`)
-var editorLanguageCodes = map[string]string{
-	"english": "en", "french": "fr", "german": "de", "italian": "it", "spanish": "es", "latin_spanish": "es-419",
-	"portuguese": "pt", "polish": "pl", "russian": "ru", "japanese": "ja", "chinese": "zh-Hant",
+// Compare file names and legacy bucket names without the machine's locale.
+func catalogOrder(a, b string) int {
+	if d := strings.Compare(strings.ToLower(a), strings.ToLower(b)); d != 0 {
+		return d
+	}
+	return strings.Compare(a, b)
 }
 
-func normalizeEditorLocale(raw string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", false
+func catalogKey(key string) string {
+	key = strings.ToLower(key)
+	if len(key) > 5 {
+		key = strings.TrimPrefix(key, "#str_")
 	}
-	if normal, ok := editorLanguageCodes[strings.ToLower(s)]; ok {
-		return normal, true
+	return key
+}
+
+// Earlier inputs win even when a later file uses another case or #str_.
+func mergeWords(dst, src map[string]string) {
+	seen := make(map[string]bool, len(dst))
+	for k := range dst {
+		seen[catalogKey(k)] = true
 	}
-	s = strings.ReplaceAll(s, "_", "-")
-	parts := strings.Split(s, "-")
-	parts[0] = strings.ToLower(parts[0])
-	for i := 1; i < len(parts); i++ {
-		seg := parts[i]
-		switch len(seg) {
-		case 2:
-			parts[i] = strings.ToUpper(seg)
-		case 4:
-			parts[i] = strings.ToUpper(seg[:1]) + strings.ToLower(seg[1:])
+	for _, key := range slices.Sorted(maps.Keys(src)) {
+		id := catalogKey(key)
+		if !seen[id] {
+			dst[key] = src[key]
+			seen[id] = true
 		}
 	}
-	code := strings.Join(parts, "-")
-	if !editorLocale.MatchString(code) || !filepath.IsLocal(code+".json") {
-		return "", false
+}
+
+// A published unit can mix direct labels with old tables. No bucket name
+// becomes a path. Preserve the direct value, then en, then other names.
+func catalogWords(table map[string]any) map[string]string {
+	words := map[string]string{}
+	var buckets []string
+	for _, k := range slices.Sorted(maps.Keys(table)) {
+		switch v := table[k].(type) {
+		case string:
+			words[k] = v
+		case map[string]any:
+			buckets = append(buckets, k)
+		}
 	}
-	return code, true
+	slices.SortFunc(buckets, func(a, b string) int {
+		if strings.EqualFold(a, "en") != strings.EqualFold(b, "en") {
+			if strings.EqualFold(a, "en") {
+				return -1
+			}
+			return 1
+		}
+		return catalogOrder(a, b)
+	})
+	for _, bucket := range buckets {
+		rows := map[string]string{}
+		for key, val := range table[bucket].(map[string]any) {
+			if text, ok := val.(string); ok {
+				rows[key] = text
+			}
+		}
+		mergeWords(words, rows)
+	}
+	return words
+}
+
+func catalogFiles(entries []os.DirEntry) []string {
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), ".json") {
+			names = append(names, e.Name())
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if strings.EqualFold(a, "en.json") != strings.EqualFold(b, "en.json") {
+			if strings.EqualFold(a, "en.json") {
+				return -1
+			}
+			return 1
+		}
+		return catalogOrder(a, b)
+	})
+	return names
 }
 
 // A converted mod and loose overrides can both contribute to the same staged author file.
@@ -97,7 +147,7 @@ func readEditorWords(raw []byte, report bool) (map[string]string, error) {
 	}
 	var words map[string]json.RawMessage
 	if json.Unmarshal(body, &words) != nil || words == nil {
-		return nil, fmt.Errorf("expected an object of translated strings")
+		return nil, fmt.Errorf("expected an object of names and text")
 	}
 	result := make(map[string]string, len(words))
 	for _, key := range slices.Sorted(maps.Keys(words)) {
@@ -137,79 +187,65 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 		if _, err = editorJSON(stringsRaw); err != nil {
 			return err
 		}
-		var catalogs map[string]json.RawMessage
-		if json.Unmarshal(stringsRaw, &catalogs) != nil || catalogs == nil {
-			return fmt.Errorf("expected language catalogs in mod.json strings")
+		var table map[string]any
+		if json.Unmarshal(stringsRaw, &table) != nil || table == nil {
+			return fmt.Errorf("expected an object in mod.json strings")
 		}
-		locales := make([]string, 0, len(catalogs))
-		for lang := range catalogs {
-			locales = append(locales, lang)
-		}
-		slices.Sort(locales)
-		mergedByCode := map[string]map[string]string{}
-		for _, lang := range locales {
-			words, err := editorWords(catalogs[lang])
-			if err != nil {
-				return fmt.Errorf("mod.json strings.%s: %w", lang, err)
-			}
-			code, ok := normalizeEditorLocale(lang)
-			if !ok {
-				return fmt.Errorf("cannot identify editor language %q in mod.json", lang)
-			}
-			if mergedByCode[code] == nil {
-				mergedByCode[code] = map[string]string{}
-			}
-			for _, key := range slices.Sorted(maps.Keys(words)) {
-				val := words[key]
-				if prev, exists := mergedByCode[code][key]; exists && prev != val {
-					ui.Warn("Duplicate language %q in mod.json strings disagrees on %q; keeping earlier value.", code, key)
-					continue
+		editor := filepath.Join(dir, "editor")
+		// A current author can keep a flat table inline without editor/.
+		if samePath(path, source) && !earlierPathExists(editor) {
+			flat := true
+			for _, v := range table {
+				if _, ok := v.(string); !ok {
+					flat = false
+					break
 				}
-				mergedByCode[code][key] = val
+			}
+			if flat {
+				return nil
 			}
 		}
-		// Validate and prepare every catalog write before mutating any staged file.
-		type stagedCatalog struct {
-			target, current string
-			body            []byte
+		target := filepath.Join(editor, "strings.json")
+		current, err := p.plannedAuthorFile(target)
+		if err != nil {
+			return err
 		}
-		var pending []stagedCatalog
-		for _, code := range slices.Sorted(maps.Keys(mergedByCode)) {
-			words := mergedByCode[code]
-			target := filepath.Join(dir, "editor", "strings", code+".json")
-			current, err := p.plannedAuthorFile(target)
-			if err != nil {
-				return err
-			}
-			old, err := os.ReadFile(current)
-			if err == nil {
-				existing, err := editorWords(old)
+		words := map[string]string{}
+		legacy := filepath.Join(editor, "strings")
+		if !plainPath(legacy) {
+			return fmt.Errorf("linked strings folder %s", legacy)
+		}
+		entries, err := os.ReadDir(legacy)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// Existing files win. Leave legacy files alone so older installations
+		// and user edits remain intact.
+		for _, name := range append([]string{""}, catalogFiles(entries)...) {
+			file := current
+			if name != "" {
+				file, err = p.plannedAuthorFile(filepath.Join(legacy, name))
 				if err != nil {
-					return fmt.Errorf("%s: %w", target, err)
+					return err
 				}
-				added := false
-				for _, key := range slices.Sorted(maps.Keys(words)) {
-					value := words[key]
-					previous, ok := existing[key]
-					if ok && previous != value {
-						ui.Warn("Kept existing translation for %q in %s (differs from mod.json).", key, target)
-						continue
-					}
-					added = added || !ok
-					existing[key] = value
-				}
-				if !added {
-					continue
-				}
-				words = existing
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return err
 			}
-			pretty, err := json.MarshalIndent(words, "", "  ")
+			old, err := os.ReadFile(file)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
-			pending = append(pending, stagedCatalog{target: target, current: current, body: append(pretty, '\n')})
+			existing, err := editorWords(old)
+			if err != nil {
+				return fmt.Errorf("%s: %w", file, err)
+			}
+			mergeWords(words, existing)
+		}
+		mergeWords(words, catalogWords(table))
+		pretty, err := json.MarshalIndent(words, "", "  ")
+		if err != nil {
+			return err
 		}
 		start, end := field.start, field.end
 		if i == 0 && len(fields) > 1 {
@@ -217,10 +253,8 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 		}
 		prefix := len(raw) - len(body)
 		next := append(slices.Clone(raw[:prefix+start]), body[end:]...)
-		for _, cat := range pending {
-			if err = p.updateAuthorFile(cat.target, cat.current, cat.body); err != nil {
-				return err
-			}
+		if err = p.updateAuthorFile(target, current, append(pretty, '\n')); err != nil {
+			return err
 		}
 		return p.updateAuthorFile(path, source, next)
 	}

@@ -146,12 +146,12 @@ func TestEarlierCookedSpellingsAndBorrowedSound(t *testing.T) {
 	}
 	var doc struct {
 		Companions map[string][]map[string]string
-		Strings    map[string]map[string]string
+		Strings    map[string]string
 	}
 	if err := json.Unmarshal([]byte(readF(t, filepath.Join(dst, "mod.json"))), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if rows := doc.Companions["entities/tile"]; len(rows) != 1 || rows[0]["entityDef"] != "entities/tile" || doc.Strings["en"]["tile"] != "Tile" {
+	if rows := doc.Companions["entities/tile"]; len(rows) != 1 || rows[0]["entityDef"] != "entities/tile" || doc.Strings["tile"] != "Tile" {
 		t.Fatalf("descriptor: %+v", doc)
 	}
 	if _, err := earlierAuthorPath("release-one", "generated/image/textures/mods/another-pack/tile.bimage"); err == nil {
@@ -374,7 +374,7 @@ func TestLooseOverridesResilienceAndPrecedence(t *testing.T) {
 	if !exists(filepath.Join(data, "strings", "de.json")) {
 		t.Fatal("malformed string file should be left untouched in source")
 	}
-	enCatalog := readF(t, filepath.Join(target, "editor", "strings", "en.json"))
+	enCatalog := readF(t, filepath.Join(target, "editor", "strings.json"))
 	if !strings.Contains(enCatalog, `"FromEnJson"`) || strings.Contains(enCatalog, `"FromStrids"`) || !strings.Contains(enCatalog, `"AlsoYes"`) {
 		t.Fatalf("en.json > strids.json precedence failed: %s", enCatalog)
 	}

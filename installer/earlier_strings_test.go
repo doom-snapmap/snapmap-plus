@@ -105,12 +105,9 @@ func TestLooseStringsFollowTheMapsThatNameThem(t *testing.T) {
 	run()
 
 	// The strings are "My overrides"' own catalog, each key the string it always was.
-	var en, fr map[string]string
-	catalog := filepath.Join(r.data, "mods", "my-overrides", "editor", "strings")
-	if err := json.Unmarshal([]byte(readF(t, filepath.Join(catalog, "en.json"))), &en); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(readF(t, filepath.Join(catalog, "fr.json"))), &fr); err != nil {
+	var en map[string]string
+	catalog := filepath.Join(r.data, "mods", "my-overrides", "editor", "strings.json")
+	if err := json.Unmarshal([]byte(readF(t, catalog)), &en); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"custom_hello": "Hello", "custom_bare": "Bare", "#swf_guis_bfgmarq3": "Sign", "snapentity_demon_baron": "Big", "Shout": "Loud", "legacy_line": "From strids"}
@@ -121,9 +118,6 @@ func TestLooseStringsFollowTheMapsThatNameThem(t *testing.T) {
 		if en[key] != text {
 			t.Fatalf("catalog key %q: %q in %v", key, en[key], en)
 		}
-	}
-	if fr["custom_hello"] != "Bonjour" || len(fr) != 1 {
-		t.Fatalf("translated catalog: %v", fr)
 	}
 	if exists(filepath.Join(r.data, "strings", "en.json")) || exists(filepath.Join(r.data, "strings", "strids.json")) {
 		t.Fatal("the loose strings were left behind")
@@ -148,10 +142,13 @@ func TestLooseStringsFollowTheMapsThatNameThem(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the support unit is not stored: %v", filepath.Base(file), err)
 		}
-		for _, key := range []string{`"custom_hello":"Hello"`, `"custom_hello":"Bonjour"`, `"#swf_guis_bfgmarq3":"Sign"`, `"snapentity_demon_baron":"Big"`, `"legacy_line":"From strids"`} {
+		for _, key := range []string{`"custom_hello":"Hello"`, `"#swf_guis_bfgmarq3":"Sign"`, `"snapentity_demon_baron":"Big"`, `"legacy_line":"From strids"`} {
 			if !strings.Contains(string(manifest), key) {
 				t.Fatalf("the support unit lacks %s: %s", key, manifest)
 			}
+		}
+		if strings.Contains(string(manifest), "Bonjour") {
+			t.Fatal("lower priority text in support unit")
 		}
 		if !strings.Contains(text, `"subtitleText":`) || strings.Contains(text, earlierSalt("my-overrides")+"_") {
 			t.Fatalf("%s: the map's own text changed: %s", filepath.Base(file), text)

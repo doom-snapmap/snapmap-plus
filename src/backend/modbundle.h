@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           38
+#define SH_MB_RULES           39
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -438,7 +438,7 @@ int  sh_mb_rekey_path(const char *rel, const char *from, const char *to, char **
  * are kept. malloc'd, or NULL when not a JSON object or salt is not a salt. */
 char *sh_mb_salt_modjson(const char *text, size_t n, const char *from, const char *salt, size_t *out_len);
 
-/* sh_mb_salt_strings returns the mod.json text with every "strings".<language> key lacking the "<salt>_" prefix
+/* sh_mb_salt_strings returns the mod.json text with every strings key lacking the "<salt>_" prefix
  * renamed "<salt>_<key>" (a leading "mods/<salt>/" or a copy's "<from>_" dropped; characters outside
  * [A-Za-z0-9_] made '_'); *keys (free with sh_mb_strkeys_free) lists each renamed key once. NULL when the text
  * is not a JSON object or salt is not a salt. */
@@ -697,10 +697,10 @@ int  sh_mb_need_companions(const char *type, const char *name, char *out[], int 
  * (lower-cased, malloc'd), NULL when no segment was removed. */
 char *sh_mb_strip_key(const char *in);
 
-/* English captions stored in a map. Free the catalog with sh_json_object_free and each title with free. */
+/* Authored captions stored in a map. Free the catalog with sh_json_object_free and each title with free. */
 struct sh_json_object;
-void sh_mb_row_strings(const char *extra, struct sh_json_object *english);
-char *sh_mb_row_title(const struct sh_json_object *english, const char *salt, const char *tag);
+void sh_mb_row_strings(const char *extra, struct sh_json_object *strings);
+char *sh_mb_row_title(const struct sh_json_object *strings, const char *salt, const char *tag);
 
 /* Tolerant decl reference scan (see modbundle.c for the keys). The callback
  * receives each reference; name is not NUL-terminated. */

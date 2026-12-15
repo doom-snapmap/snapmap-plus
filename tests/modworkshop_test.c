@@ -121,7 +121,7 @@ static void write_modjson(const char *folder, const char *salt, const char *name
     char text[2048];
     _snprintf_s(text, sizeof text, _TRUNCATE,
                 "{\n  \"name\": \"%s\",\n  \"description\": \"Props.\",\n%s"
-                "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\", \"lamp_name\": \"Lamp\" } },\n"
+                "  \"strings\": { \"it\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\", \"lamp_name\": \"Lamp\" } },\n"
                 "  \"snapmap-plus\": { \"format\": 2, \"salt\": \"%s\" }\n}\n",
                 name, renamed ? renamed : "", salt);
     mt_write(folder, "mod.json", text);
@@ -1157,6 +1157,7 @@ static void test_copies(void)
         /* #103 #5: copied mod folder is built immediately so it serves without manual Refresh */
         memset(&cb, 0, sizeof cb);
         CHECK(sh_mb_load_folder(cdir, &cb) && !cb.errors);
+        CHECK(cb.extra && strstr(cb.extra, "_crate_name\":\"Crate\"") && !strstr(cb.extra, "\"it\":{"));
         sh_mb_free(&cb);
         /* #103 #1: copied files are independent writable copies (NOT hardlinked to cache\content\files\) */
         _snprintf_s(cfile, sizeof cfile, _TRUNCATE, "%s\\entities\\crate.decl", cdir);

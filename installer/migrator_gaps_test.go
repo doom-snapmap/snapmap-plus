@@ -375,7 +375,7 @@ func TestG6OGSnapHakAndOpenSnapHakNonModdedData(t *testing.T) {
 	ogEnStrings := filepath.Join(ogHome, "strings", "en.json")
 	ogFrStrings := filepath.Join(ogHome, "strings", "fr.json")
 	writeF(t, ogEnStrings, `{"str_hello":"Hello"}`)
-	writeF(t, ogFrStrings, `{"str_hello":"Bonjour"}`)
+	writeF(t, ogFrStrings, `{"str_hello":"Bonjour","other":"Autre"}`)
 
 	// open-snaphak config.json with a retired key.
 	openHome := filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak")
@@ -401,11 +401,11 @@ func TestG6OGSnapHakAndOpenSnapHakNonModdedData(t *testing.T) {
 		t.Errorf("OG SnapHak original rawmap should remain untouched")
 	}
 
-	// Locale string catalogs migrated into my-overrides/editor/strings/.
-	if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings", "en.json")); !strings.Contains(got, `"Hello"`) {
+	// Legacy catalogs merge into one table.
+	if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings.json")); !strings.Contains(got, `"Hello"`) {
 		t.Errorf("en.json strings not migrated: %s", got)
 	}
-	if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings", "fr.json")); !strings.Contains(got, `"Bonjour"`) {
+	if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings.json")); !strings.Contains(got, `"Autre"`) || strings.Contains(got, "Bonjour") {
 		t.Errorf("fr.json strings not migrated: %s", got)
 	}
 
@@ -462,24 +462,21 @@ func TestG6OpenLibraryCopyAndPrecedence(t *testing.T) {
 func TestG6LegacyLocaleFiles(t *testing.T) {
 	r := newUpdateRig(t, "dev")
 	src := filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak", "strings")
-	writeF(t, filepath.Join(src, "pt_br.json"), `{"welcome":"Ola"}`)
+	writeF(t, filepath.Join(src, "pt_br.json"), `{"welcome":"Ola","ptOnly":"Unico"}`)
 	writeF(t, filepath.Join(src, "en.json"), `{"welcome":"Hello"}`)
 	writeF(t, filepath.Join(src, "strids.json"), `{"welcome":"Earlier","extra":"Extra"}`)
-	writeF(t, filepath.Join(src, "notes.json"), `{"welcome":"unrelated"}`)
+	writeF(t, filepath.Join(src, "notes.json"), `{"welcome":"unrelated","notesOnly":"Notes"}`)
 	writeF(t, filepath.Join(src, "it.json"), `[]`)
 	if err := convertEarlierData(r.doom, r.data); err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(r.data, "mods", "my-overrides", "editor", "strings")
-	english := readF(t, filepath.Join(dst, "en.json"))
-	if !strings.Contains(english, `"Hello"`) || !strings.Contains(english, `"Extra"`) || strings.Contains(english, "Earlier") ||
-		!strings.Contains(readF(t, filepath.Join(dst, "pt-BR.json")), `"Ola"`) {
-		t.Errorf("wrong locale or priority: %s", english)
+	dst := filepath.Join(r.data, "mods", "my-overrides", "editor", "strings.json")
+	var words map[string]string
+	if err := json.Unmarshal([]byte(readF(t, dst)), &words); err != nil || len(words) != 4 || words["welcome"] != "Hello" || words["extra"] != "Extra" || words["notesOnly"] != "Notes" || words["ptOnly"] != "Unico" {
+		t.Fatalf("merged labels %v, error %v", words, err)
 	}
-	for _, name := range []string{"it.json", "notes.json"} {
-		if !exists(filepath.Join(src, name)) || exists(filepath.Join(dst, name)) {
-			t.Errorf("moved unrelated %s", name)
-		}
+	if !exists(filepath.Join(src, "it.json")) || exists(filepath.Join(src, "notes.json")) {
+		t.Error("invalid table should stay, valid arbitrary filename should migrate")
 	}
 	if hasPendingOrPre10Content(r.doom, r.data) {
 		t.Error("unusable catalogs prompted for migration again")

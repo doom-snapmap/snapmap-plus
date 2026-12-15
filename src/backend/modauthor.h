@@ -72,7 +72,7 @@ typedef int (*sh_ma_game_key_fn)(const char *key, size_t n, const char **name, s
 char *sh_ma_text(const char *salt, const char *text, size_t len, sh_ma_key_fn own_key, void *ctx, size_t *out_len);
 
 /* The author's part of mod.json as the engine names it: sh_ma_text on every string, and every key of a `strings`
- * language object in the one spelling the string layer reads (strids.c): the mod's own <salt>_<name> ("#str_<name>"
+ * table in the one spelling the string layer reads (strids.c): the mod's own <salt>_<name> ("#str_<name>"
  * and "<name>" are one key), an edit of the row #str_<name> as <name>, an edit of the row #<name> as #<name>
  * (is_game_key classifies; "swf_x" for the game's "#swf_x" becomes "#swf_x"). Same return as sh_ma_text. */
 char *sh_ma_json(const char *salt, const char *text, size_t len, sh_ma_game_key_fn is_game_key, size_t *out_len);
@@ -80,12 +80,12 @@ char *sh_ma_json(const char *salt, const char *text, size_t len, sh_ma_game_key_
 /* sh_ma_json's strings keys back to the author's spelling (<salt>_<key> -> <key>); same return as sh_ma_text. */
 char *sh_ma_json_author_keys(const char *salt, const char *text, size_t len, size_t *out_len);
 
-/* The mod's own strings keys in mod.json's author text (every key of a `strings` language object that is_game_key
+/* The mod's own strings keys in mod.json's author text (every key of a `strings` table that is_game_key
  * classes as the mod's own, each as its name: no "#str_"), sorted, without duplicates: *keys malloc'd array of
  * malloc'd strings, *count. 1, or 0 when out of memory. Free with sh_ma_keys_free. */
 int sh_ma_string_keys(const char *text, size_t len, sh_ma_game_key_fn is_game_key, char ***keys, size_t *count);
 void sh_ma_keys_free(char **keys, size_t count);
-/* The first string one `strings` language object gives twice, under two spellings of its key ("#str_<name>" beside
+/* The first string one `strings` table gives twice, under two spellings of its key ("#str_<name>" beside
  * "<name>", "#swf_x" beside "swf_x"; keys compare without case): the row it names, malloc'd ("#str_<name>",
  * "#swf_x"). NULL when every key is a string of its own. */
 char *sh_ma_string_twice(const char *text, size_t len, sh_ma_game_key_fn is_game_key);

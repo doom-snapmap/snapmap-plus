@@ -751,7 +751,7 @@ func (p *migrationPlan) needsBackup() bool {
 }
 
 // compactNoopChanges drops any staged entry whose net effect reverted to Before (for example when
-// loose strings were spliced into mod.json and then extracted into editor/strings/*.json), keeping
+// loose strings were spliced into mod.json and then extracted into editor/strings.json), keeping
 // new-<i> files and destinations aligned so inspect() never rejects a Before == After item.
 func (p *migrationPlan) compactNoopChanges() error {
 	hasNoop := false

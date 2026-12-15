@@ -222,7 +222,20 @@ func authorModIdentity(doc map[string]any) (string, string, error) {
 }
 
 func earlierStringTables(doc map[string]any, n *earlierModNames) error {
-	langs, _ := doc["strings"].(map[string]any)
+	table, _ := doc["strings"].(map[string]any)
+	if table == nil {
+		return nil
+	}
+	langs := map[string]any{}
+	direct := map[string]any{}
+	for k, v := range table {
+		if _, ok := v.(map[string]any); ok {
+			langs[k] = v
+		} else {
+			direct[k] = v
+		}
+	}
+	langs[""] = direct
 	// A key written "#str_<name>" is the string <name>: the builder reads both spellings as one key. A key that
 	// begins with '#' and another prefix ("#swf_guis_bfgmarq3") is a whole key of the game's table and stays as
 	// written: the builder edits that row and never renames it.
@@ -302,6 +315,12 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 			delete(table, key)
 		}
 	}
+	delete(langs, "")
+	// A normalized direct key can also be a bucket name. Keep both sets
+	// separate until the last merge so that neither masks unrelated text.
+	words := catalogWords(direct)
+	mergeWords(words, catalogWords(langs))
+	doc["strings"] = words
 	return nil
 }
 

@@ -36,7 +36,7 @@ static int log_has(const char *needle)
 
 /* The fixture's build hash (format 2). A change here is a change of the
  * canonical form or of the fixture. */
-#define GOLDEN_HASH "15d4f5d04c5d0c1fcf75f44919911adb0fe1dec4ba852361e8b405148ff3fafe"
+#define GOLDEN_HASH "fa44a1d019c8a29f50c730caf4cc8ad2a9b1a29bdd5a2141cb1a62ebecf0be5e"
 
 /* The fixture with only the two blacklist gates as requirements: the
  * general requirements canonicalise them to this text and hash. */
@@ -530,7 +530,7 @@ static void test_fixture(const char *fixture, const char *tmp, int write_golden)
     f = find_file(&b, "generated/basemodel/md6/mods/alexrimp/imp_copy/assets/mesh/imp_copy.bmd6model");
     CHECK(f && !strcmp(f->ptype, "baseModel") && f->need_count == 0);
     /* An author key the builder does not know travels under extra. */
-    CHECK(b.extra && !strcmp(b.extra, "{\"strings\":{\"english\":{\"alexrimp_mod_alex_r2_imp\":\"Imp copy\"}}}"));
+    CHECK(b.extra && !strcmp(b.extra, "{\"strings\":{\"alexrimp_mod_alex_r2_imp\":\"Imp copy\"}}"));
     /* Format 2: no build counter, "id" the salt. */
     CHECK(strstr(b.canonical, "\"author\":\"alex\",\"extra\":{") == b.canonical + 1);
     CHECK(strstr(b.canonical, "\"format\":2,") && strstr(b.canonical, "\"id\":\"" SALT "\",") && !strstr(b.canonical, "\"build\""));
@@ -1105,7 +1105,7 @@ static void m_string_twice(const char *f)
 }
 static void m_strings_slash(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"mods/alexrimp/t\":\"x\"}}")); }
 static void m_strings_bare(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"en\":{\"has space\":\"x\"}}")); }
-static void m_strings_locale_traversal(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"../pwn\":{\"t\":\"x\"}}")); }
+static void m_strings_invalid_value(const char *f) { mt_write(f, "mod.json", DESC(",\"strings\":{\"older\":{\"t\":3}}")); }
 static void m_bad_version(const char *f) { mt_write(f, "mod.json", "{\"version\":\"1/2\",\"name\":\"x\"}"); }
 static void m_reserved(const char *f) { mt_write(f, "mod.json", DESC(",\"files\":[]")); }
 static void m_float(const char *f) { mt_write(f, "mod.json", DESC(",\"hud\":{\"scale\":1.5e1}")); }
@@ -1357,7 +1357,7 @@ static void test_refusals(const char *fixture, const char *tmp)
     refused(fixture, tmp, m_strings_outside, &RESOLVER, "the strings key mods/other/t is not one of the game's");
     refused(fixture, tmp, m_strings_slash, &RESOLVER, "the strings key mods/alexrimp/t is not one of the game's");
     refused(fixture, tmp, m_strings_bare, &RESOLVER, "the strings key has space is not one of the game's");
-    refused(fixture, tmp, m_strings_locale_traversal, &RESOLVER, "mod.json strings locale key must be");
+    refused(fixture, tmp, m_strings_invalid_value, &RESOLVER, "mod.json strings needs an object");
     /* Keys the game or Snapmap+ defines are string edits, unprefixed. */
     accepted(fixture, tmp, m_string_edits, &b);
     CHECK(b.errors == 0 && b.registries &&

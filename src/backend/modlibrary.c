@@ -2423,7 +2423,7 @@ static int ms_write_example(const wchar_t *dir, const char *escaped_name, char *
                              "  \"example_crate_desc\": \"A crate your new mod adds. Change it in the mod's files.\"\r\n}\r\n", escaped_name);
     int ok = strings && ms_example_file(dir, "entities/example_crate.decl", MS_EXAMPLE_DEF) &&
         ms_example_file(dir, "editor/templates/example_crate.decl", MS_EXAMPLE_TEMPLATE) &&
-        ms_example_file(dir, "editor/strings/en.json", strings) && ms_example_file(dir, "editor/toybox.json", layout);
+        ms_example_file(dir, "editor/strings.json", strings) && ms_example_file(dir, "editor/toybox.json", layout);
     free(strings);
     if (ok && rel_out) ok = (*rel_out = sh_text("editor/toybox.json")) != NULL;
     return ok;

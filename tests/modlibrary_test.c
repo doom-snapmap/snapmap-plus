@@ -919,7 +919,7 @@ static void test_new_mod(const char *tmp)
     t = slurp(folder, "mod.json", NULL);
     CHECK(t && !strstr(t, "\"strings\"") && strstr(t, "\"format\": 2") && strstr(t, salt));
     free(t);
-    t = slurp(folder, "editor/strings/en.json", NULL);
+    t = slurp(folder, "editor/strings.json", NULL);
     CHECK(t && strstr(t, "\"category\": \"Hell Guards\"") && strstr(t, "\"example_crate_name\""));
     free(t);
     t = slurp(folder, example, NULL);
@@ -943,7 +943,7 @@ static void test_new_mod(const char *tmp)
         CHECK(sh_ms_set_root(second));
         CHECK(HO2(imported, cause, sh_ms_install_from_folder(src, &GAME, HO_P(0), &st, NULL, HO_P(1))));
         _snprintf_s(dest, sizeof dest, _TRUNCATE, "%s\\%s", second, imported);
-        CHECK(mt_has(dest, "editor\\toybox.json") && mt_has(dest, "editor\\strings\\en.json") &&
+        CHECK(mt_has(dest, "editor\\toybox.json") && mt_has(dest, "editor\\strings.json") &&
               !mt_has(dest, "decls\\snapeditorentitydef\\example_crate.decl"));
         CHECK(sh_ms_sync(&GAME, &ss) && !ss.failed);
     }

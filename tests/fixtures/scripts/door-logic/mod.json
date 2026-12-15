@@ -1,6 +1,7 @@
 {
   "name": "Door Logic",
   "author": "Snapmap+",
+  "description": "doorlogc_script_node",
 
   "snapmap-plus": {
     "format": 2,

@@ -21,6 +21,7 @@ int sh_engine_dialog_ask(unsigned gdm_id, unsigned button_set, const char *text)
 { (void)gdm_id; (void)button_set; (void)text; return 0; }
 int sh_engine_dialog_poll(int ticket) { (void)ticket; return 0; }
 void sh_engine_dialog_release(int ticket) { (void)ticket; }
+int sh_strids_refresh_pending(void) { return -1; }
 void sh_commands_main_frame(void) {}
 void crash_report_frame_returned(void) {}
 void sh_player_cheats_frame(void) {}

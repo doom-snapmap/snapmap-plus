@@ -47,7 +47,7 @@ func TestEditorMigrationKeepsBindingsCatalogsAndCachedMapBytes(t *testing.T) {
 		t.Fatal("catalog location")
 	}
 	for path, want := range map[string][]string{
-		"editor/strings/en.json": {"Earlier edit", "Controls", "Switch"}, "editor/strings/it.json": {"Interruttore"},
+		"editor/strings.json": {"Earlier edit", "Controls", "Switch"}, "editor/strings/en.json": {"Earlier edit"},
 		"editor/imported-tiles.json": {"shared/campaign-interactables", "entities/panel", "editor/templates/panel.decl"},
 	} {
 		got := readF(t, filepath.Join(dir, path))
@@ -85,7 +85,7 @@ func TestEditorMigrationKeepsExistingCatalogOnKeyConflict(t *testing.T) {
 	if err := plan.commit(); err != nil {
 		t.Fatal(err)
 	}
-	got := readF(t, filepath.Join(dir, "editor", "strings", "en.json"))
+	got := readF(t, filepath.Join(dir, "editor", "strings.json"))
 	if !strings.Contains(got, `"a": "new"`) || !strings.Contains(got, `"b": "added"`) {
 		t.Fatalf("expected existing key kept and new key merged, got: %s", got)
 	}
@@ -97,39 +97,20 @@ func TestEditorMigrationKeepsExistingCatalogOnKeyConflict(t *testing.T) {
 	}
 }
 
-func TestEditorLocaleNormalizationMetadataAndAtomicStaging(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{"en_US", "en-US", true},
-		{"en-us", "en-US", true},
-		{"EN", "en", true},
-		{"zh_hant", "zh-Hant", true},
-		{"es_419", "es-419", true},
-		{"English", "en", true},
-		{"../evil", "", false},
-	} {
-		got, ok := normalizeEditorLocale(tc.in)
-		if ok != tc.ok || got != tc.want {
-			t.Errorf("normalizeEditorLocale(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
-		}
-	}
-
+func TestEditorCatalogMetadataAndAtomicStaging(t *testing.T) {
 	words, err := editorWords([]byte(`{"hello":"world","_meta":{"v":1},"count":42}`))
 	if err != nil || len(words) != 1 || words["hello"] != "world" {
 		t.Fatalf("editorWords did not skip non-string metadata cleanly: %v %v", words, err)
 	}
 
-	// mod.json with duplicate non-strings key and normalized locale en_US still migrates cleanly.
+	// mod.json with duplicate non-strings key and an older en_US table still migrates cleanly.
 	r := newUpdateRig(t, "dev")
 	dir := filepath.Join(r.data, "mods", "locale-mod")
 	writeF(t, filepath.Join(dir, "mod.json"), `{"name":"A","name":"B","strings":{"en_US":{"k":"Hello","_note":1}}}`)
 	if err := convertEarlierData("", r.data); err != nil {
 		t.Fatal(err)
 	}
-	got := readF(t, filepath.Join(dir, "editor", "strings", "en-US.json"))
+	got := readF(t, filepath.Join(dir, "editor", "strings.json"))
 	if !strings.Contains(got, `"k": "Hello"`) || strings.Contains(got, "_note") {
 		t.Fatalf("unexpected en-US catalog: %s", got)
 	}
@@ -158,5 +139,40 @@ func TestEditorTilesMergeExistingAndSkipCollidingTemplates(t *testing.T) {
 	}
 	if readF(t, filepath.Join(dir, "editor", "native", "generated", "decls", "snapeditorentitydef", "func", "dup.decl")) != "existing native" {
 		t.Fatal("colliding native decl was overwritten")
+	}
+}
+
+func TestFlatAndLegacyEditorLabels(t *testing.T) {
+	r := newUpdateRig(t, "dev")
+	root := filepath.Join(r.data, "mods")
+	flat := filepath.Join(root, "flat", "mod.json")
+	const inline = `{"name":"Flat","strings":{"label":"Cassa"}}`
+	writeF(t, flat, inline)
+	dir := filepath.Join(root, "mixed")
+	writeF(t, filepath.Join(dir, "mod.json"), `{"name":"Mixed","strings":{"c":"Direct","it":{"c":"Other","d":"Quattro","e":"Cinque"},"en":{"D":"Four"}}}`)
+	editor := filepath.Join(dir, "editor")
+	writeF(t, filepath.Join(editor, "strings.json"), `{"a":"First"}`)
+	for name, data := range map[string]string{
+		"en.json":      `{"#str_A":"Ignored","b":"Second"}`,
+		"italian.json": `{"B":"Ignored","f":"Sei"}`,
+		"strids.json":  `{"f":"Ignored","g":"Seven"}`,
+	} {
+		writeF(t, filepath.Join(editor, "strings", name), data)
+	}
+	if err := convertEarlierData("", r.data); err != nil {
+		t.Fatal(err)
+	}
+	if readF(t, flat) != inline || exists(filepath.Join(root, "flat", "editor")) {
+		t.Fatal("a flat inline table should stay in place")
+	}
+	if readF(t, filepath.Join(editor, "strings", "italian.json")) != `{"B":"Ignored","f":"Sei"}` {
+		t.Fatal("legacy file changed")
+	}
+	var got map[string]string
+	text := readF(t, filepath.Join(editor, "strings.json"))
+	if err := json.Unmarshal([]byte(text), &got); err != nil || len(got) != 7 || got["a"] != "First" ||
+		got["b"] != "Second" || got["c"] != "Direct" || got["D"] != "Four" || got["e"] != "Cinque" ||
+		got["f"] != "Sei" || got["g"] != "Seven" {
+		t.Fatalf("catalog precedence: %s", text)
 	}
 }

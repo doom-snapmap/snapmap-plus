@@ -10,6 +10,7 @@
 #include "../backend/engine_dialog.h"
 #include "../backend/patch.h"
 #include "../backend/commands.h"
+#include "../backend/strids.h"
 #include "fault_record.h"
 #include "crash_report.h"
 #include "../backend/hook.h"
@@ -380,6 +381,7 @@ static int64_t frame_detour(void *self)
     if (!g_armed && g_load_state_at && *(volatile int32_t *)g_load_state_at == 3)
         crash_report_frame_returned();
     if (!InterlockedCompareExchange(&g_armed, 0, 0)) sh_apply_prefab_poll_play();
+    (void)sh_strids_refresh_pending();  /* includes menus and Play after an off-thread index change */
     sh_commands_main_frame();    /* the first frame registers the console commands */
     sh_player_cheats_frame();    /* a cheat turned on survives the player's spawn */
     return result;

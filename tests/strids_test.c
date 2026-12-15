@@ -79,6 +79,7 @@ typedef struct fake_bundle {
     int edits_off;      /* its edits do not apply (another map, not declared) */
     int names_off;      /* its own names do not serve (inert: the map declares another build) */
     int listed;         /* the open map declares it */
+    int always;
 } fake_bundle;
 static fake_bundle g_bundles[640];
 static int g_nbundles, g_bundle_visits, g_bundle_refuse;
@@ -102,6 +103,8 @@ int sh_modserve_bundle_scope(const char *bundle_hash, sh_modserve_scope_info *ou
         if (bundle_hash && !strcmp(g_bundles[i].id, bundle_hash)) {
             out->names_live = !g_bundles[i].names_off;
             out->listed = g_bundles[i].listed;
+            out->scope = g_bundles[i].always ? SH_MODSERVE_SCOPE_ALWAYS : SH_MODSERVE_SCOPE_MAP;
+            out->shadows_live = !g_bundles[i].edits_off;
             return 1;
         }
     return 0;
@@ -150,7 +153,7 @@ static struct { void *rows; unsigned int count, capacity; } g_dictionary = {g_st
 static char *g_pool[CAP * 4];
 static int g_pool_count;
 static int g_sorts;
-static int g_sort_fault;
+static int g_sort_fault, g_sort_recurse;
 static int g_insert_refused;
 
 /* Record constructor order to reconstruct each appended key/value pair. */
@@ -291,6 +294,10 @@ static void fake_sort(void *ctx, void *rows, unsigned int count, unsigned int ra
 {
     (void)ctx;
     CHECK(radix == 0x20);
+    if (g_sort_recurse && g_hook_detour && count > 1) {
+        g_sort_recurse = 0;
+        g_hook_detour(ctx, rows, count / 2, radix);
+    }
     qsort(rows, count, 32, compare_record);
     g_sorts++;
     if (g_sort_fault) RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, NULL);
@@ -458,18 +465,18 @@ static void test_bundle_layer(void)
                     "alpha.mod already defines it") == 1);
     CHECK(log_count("REFUSED '#str_") == 2);   /* equal text and baked precedence are not conflicts */
     CHECK(count_key("same_key") == 1);
-    /* Only en; only admitted bundles. */
-    CHECK(count_key("fr_only") == 0 && count_key("gamma_name") == 0);
+    /* All text in admitted bundles. */
+    CHECK(count_key("fr_only") == 1 && count_key("gamma_name") == 0);
     CHECK(strstr(g_log, "STRINGS: runtime refresh complete: ") != NULL);
-    CHECK(strstr(g_log, " string entries (bundles 7, baked ") != NULL);
+    CHECK(strstr(g_log, " string entries (bundles 8, baked ") != NULL);
     CHECK(strstr(g_log, "supplied") == NULL);   /* quiet without the debug flag */
-    CHECK(g_dictionary.count == before + 6);    /* six new bundle keys */
+    CHECK(g_dictionary.count == before + 7);    /* seven new bundle keys */
 
     /* The per-bundle line, once per bundle per pass, only with the flag. */
     SetEnvironmentVariableA("SNAPMAP_PLUS_STRIDS_DEBUG", "1");
     g_log[0] = '\0';
     CHECK(rearm_strings() == 1);
-    CHECK(log_count("STRINGS: bundle alpha.mod supplied 5 string(s)") == 1);
+    CHECK(log_count("STRINGS: bundle alpha.mod supplied 6 string(s)") == 1);
     CHECK(log_count("STRINGS: bundle beta.mod supplied 1 string(s)") == 1);
     CHECK(log_count("STRINGS: bundle old.map supplied 1 string(s)") == 1);
     CHECK(log_count("supplied") == 3);
@@ -602,12 +609,12 @@ static void test_prefixed_and_named_strings(void)
     CHECK(!strcmp(raw_value("#str_line"), "Custom line") && !strstr(g_log, "REFUSED"));
     CHECK(g_dictionary.count == baseline + 2);   /* the added whole key and the one authored name */
     CHECK(sh_strids_scope_check() == 0);
-    /* the selected language's text of a whole key, English filling the rest */
+    /* a change in the game language leaves the selected text alone */
     test_language = "french";
     sh_strids_set_language_reader(read_language);
     CHECK(rearm_strings() == 1);
-    CHECK(!strcmp(raw_value("#swf_guis_bfgmarq3"), "MON SIGNE") && !strcmp(raw_value("#dlc_str_ammo_hellRazerGun"), "MY AMMO") &&
-          !strcmp(raw_value("#str_line"), "Ligne") && !strcmp(raw_value("#str_mapmod00_line"), "Ligne"));
+    CHECK(!strcmp(raw_value("#swf_guis_bfgmarq3"), "MY SIGN") && !strcmp(raw_value("#dlc_str_ammo_hellRazerGun"), "MY AMMO") &&
+          !strcmp(raw_value("#str_line"), "Custom line") && !strcmp(raw_value("#str_mapmod00_line"), "Custom line"));
     test_language = "english";
     CHECK(rearm_strings() == 1 && !strcmp(raw_value("#swf_guis_bfgmarq3"), "MY SIGN"));
     /* only the first mod stays declared: the second's name goes, the shared edit stays */
@@ -640,7 +647,27 @@ static void test_prefixed_and_named_strings(void)
 static const char *test_language;
 static char *read_language(void) { return _strdup(test_language); }
 
-static void test_localized_strings(void)
+static void test_editor_aliases(void)
+{
+    const fake_bundle mods[] = {
+        { "editor00", "", 0, 1, "{\"strings\":{\"editor00_line\":\"Editor\",\"editor00_hint\":\"Help\"}}", 0, 1, 0, 1 },
+        { "mapmod00", "", 1, 1, "{\"strings\":{\"it\":{\"mapmod00_line\":\"Mappa\"}}}", 0, 0, 1 }
+    };
+    int was_scope = g_scope_on;
+    g_scope_on = 1;
+    set_bundles(mods, 2);
+    CHECK(rearm_strings() && !strcmp(value_for("line"), "Mappa") && count_key("line") == 1);
+    CHECK(!strcmp(value_for("editor00_line"), "Editor") && !strcmp(value_for("hint"), "Help"));
+    g_bundles[1].listed = 0;
+    CHECK(sh_strids_scope_check() && rearm_strings() && !strcmp(value_for("line"), "Editor"));
+    g_bundles[0].edits_off = 1;
+    CHECK(sh_strids_scope_check() && rearm_strings() && !count_key("line") && !count_key("editor00_line"));
+    set_bundles(NULL, 0);
+    g_scope_on = was_scope;
+    CHECK(rearm_strings());
+}
+
+static void test_language_free_strings(void)
 {
     const char *key = "snapentity_category_demons";
     const fake_bundle mods[] = {
@@ -659,19 +686,19 @@ static void test_localized_strings(void)
     sh_strids_set_language_reader(read_language);
     set_bundles(mods, 2);
     CHECK(rearm_strings() && !strcmp(value_for(key), "Creatures"));
-    CHECK(!strcmp(value_for("amber000_tab"), "Equipment") && !count_key("amber000_only"));
+    CHECK(!strcmp(value_for("amber000_tab"), "Equipment") && count_key("amber000_only") == 1);
 
     /* Native reload interns the same key and supplies its Italian stock value. */
     g_dictionary.count = 0;
     fake_idstr_ctor(native + 16, "DEMONI");
     fake_insert(&g_dictionary, native);
     test_language = "italian";
-    CHECK(rearm_strings() && !strcmp(value_for(key), "Creature"));
-    CHECK(!strcmp(value_for("amber000_tab"), "Armamento") && !strcmp(value_for("blue0000_tab"), "Armamento"));
+    CHECK(rearm_strings() && !strcmp(value_for(key), "Creatures"));
+    CHECK(!strcmp(value_for("amber000_tab"), "Equipment") && !strcmp(value_for("blue0000_tab"), "Equipment"));
     CHECK(!strcmp(value_for("amber000_borrow"), "Pickup") && !strcmp(value_for("amber000_only"), "Vista"));
     set_bundles(mods + 1, 1);
     CHECK(rearm_strings() && !strcmp(value_for(key), "DEMONI") && !count_key("amber000_tab"));
-    CHECK(!strcmp(value_for("blue0000_tab"), "Armamento") && count_key("blue0000_tab") == 1);
+    CHECK(!strcmp(value_for("blue0000_tab"), "Equipment") && count_key("blue0000_tab") == 1);
     test_language = "unknown";
     CHECK(rearm_strings() && !strcmp(value_for("blue0000_tab"), "Equipment"));
     set_bundles(NULL, 0);
@@ -693,7 +720,7 @@ static void test_shared_tab_labels(void)
     test_language = "italian";
     sh_strids_set_language_reader(read_language);
     set_bundles(packs, 3);
-    CHECK(rearm_strings() && count_key(tag) == 1 && !strcmp(value_for(tag), "Interattivi"));
+    CHECK(rearm_strings() && count_key(tag) == 1 && !strcmp(value_for(tag), "Interactables"));
     set_bundles(packs + 1, 2);
     CHECK(rearm_strings() && count_key(tag) == 1 && !strcmp(value_for(tag), "Campaign"));
     set_bundles(packs + 2, 1);
@@ -993,7 +1020,9 @@ static void test_sort_hook_recovery(void)
         CHECK(sh_strids_refresh_pending() == -1);   /* nothing requested */
         sh_strids_request_refresh();
         visits = g_bundle_visits;
+        g_sort_recurse = 1;   /* a subrange at the same base must not queue another refresh */
         CHECK(sh_strids_refresh_pending() == 1);
+        CHECK(!g_sort_recurse);
         CHECK(g_bundle_visits == visits + 1);
         CHECK(count_key("later_name") == 1 && count_key("boot_name") == 0);
         CHECK(sh_strids_refresh_pending() == -1);
@@ -1117,7 +1146,8 @@ static int synthetic_main(void)
     test_bundle_layer();
     test_namespaced_keys();
     test_string_edits();
-    test_localized_strings();
+    test_language_free_strings();
+    test_editor_aliases();
     test_prefixed_and_named_strings();
     test_shared_tab_labels();
     test_scope_check_many_bundles();

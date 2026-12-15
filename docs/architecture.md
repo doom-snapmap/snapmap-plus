@@ -684,13 +684,18 @@ name ending `.md6mesh` or `.md6skl` become `md6/mods/<salt>/<rest>`, `collision/
 `mods/<salt>/<rest>`. Every other name is the game's and is left as written; `native:<name>` is written `<name>` (the
 installed archives hold 452 names under `effects/` and one under `particles/`, and none under the other prefixes),
 and so is the quoted name of `native("...")`, the Graphics SDK's other spelling of a DOOM name (`ma_in_native_call`).
-`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. Migration, build and serving match the key without regard to case, as DOOM does. The builder loads
-`editor/strings/<locale>.json` into its internal descriptor. A key of a `strings`
-language object is read in every form an author writes it (`sh_strkey_author`, `strkeys.h`): `#str_<name>` and
+`#str_<key>` of one of the mod's own strings keys becomes `#str_<salt>_<key>`. Migration, build and serving match the key without regard to case, as DOOM does. The builder folds
+`editor/strings.json` into one flat `strings` object in the descriptor, bundle extra and new units.
+Without `editor/`, authors put that object in `mod.json`. `strcatalog.h` merges older sources before
+name rewriting and unit slicing. The direct table wins, then `editor/strings/en.json`, then other JSON
+files under `editor/strings/` in case-insensitive filename order with a bytewise tie break. For older
+inline and received tables, direct entries win, then the `en` object, then other objects in the same
+order. Text unique to any source survives. Reading an old unit leaves its published bytes intact.
+A key of the flat object is read in every form an author writes it (`sh_strkey_author`, `strkeys.h`): `#str_<name>` and
 `<name>` are one key; `#<name>` with any other prefix is a whole key of the game's table. The engine form
 (`sh_ma_json`, the one place a key is normalized: the build, the cache load and the serving index all go through
 it) is `<name>` for an edit of the row `#str_<name>`, `#<name>` for an edit of a whole key (`#swf_guis_bfgmarq3`),
-and `<salt>_<name>` for a key that is the mod's own. One language giving a row twice (`x` and `#str_x`) fails the
+and `<salt>_<name>` for a key that is the mod's own. One table giving a row twice (`x` and `#str_x`) fails the
 build with a message naming the row (`sh_ma_string_twice`). The
 builder's own part is never rewritten, and `sh_ma_json_author_keys` turns a manifest's keys back for a received
 build's `mod.json`. Scripts are not rewritten: a script's names are resolved by its calls (`sh_script_check_name`).
@@ -1254,7 +1259,7 @@ Play and lobby reads always keep their pinned compositions.
 `sh_mods new` (`sh_ms_new_mod_example`): a folder `mods\<the name as a folder
 name>` (` (2)` when taken; never `maps`) with a new salt in its block, an
 example crate at `entities/example_crate.decl` and its Toybox row, and the row's
-strings in `editor/strings/en.json` keyed `category`, `example_crate_name` and
+strings in `editor/strings.json` keyed `category`, `example_crate_name` and
 `example_crate_desc` (referenced `#str_category`, ...; the engine is handed
 them with the salt); the scan that follows builds it.
 
@@ -1550,8 +1555,8 @@ shadow, a new one lives under `generated/swf/mods/<salt>/` with its atlas
 `MODS: swf: served <request> (<bundle>) at load state N` (the first 32).
 
 Display text reaches the engine's `#str_` table through `strids.c`, which reads
-two layers and keeps the first writer of each key (case-insensitive): the
-current language object in every admitted bundle's `strings`, with its `en` values filling missing keys (root folders
+two layers and keeps the first writer of each key without regard to case. The first layer
+is every admitted bundle`s flat `strings` table, independent of `sys_lang` (root folders
 before the content cache's compositions, then by salt, then folder, through
 `sh_modserve_each_bundle_extra`), then the baked defaults. Keys omit the
 `#str_` prefix decls use (a mod's own keys reach the table as `<salt>_<name>`,
@@ -1565,11 +1570,12 @@ does: the pass runs at map activation. In a map that declares the build, each
 of the mod's own keys also answers under the name its author wrote
 (`#str_<name>` beside `#str_<salt>_<name>`), because a map's own text (a
 subtitle, an objective typed into a logic node) is not rewritten by the name
-rule; the alias is retired with the map (`strids_named_live`), and when two
-mods of one map write one name the first stands. A mod's own keys come only from a
-build that serves its names for the open map (`sh_modserve_bundle_scope`
-`names_live`), so the root's build and a map's composition of one salt
-never compete: the map shows its own build's text. A string edit (a key the game or the
+rule. When several declared mods share an alias, the first stands. A local editor tweak
+(`SH_MODSERVE_SCOPE_ALWAYS`) keeps its own names and aliases while its editor overrides
+serve, including local Play without a map declaration. Explicit rows take priority over aliases,
+and a declared map alias takes priority over a local editor alias. Ordinary mods serve their own
+names only while `names_live` holds, so an installed build cannot displace the map`s build.
+A string edit (a key the game or the
 product defines, `strkeys.h`) applies only where its mod's edits apply
 (`sh_modserve_bundle_edits_live`: map scope off, the open map declares the
 build, or it is the editor-tweak class), so an editor-tweaks mod's string edits
@@ -1590,12 +1596,11 @@ map starts) and sorts it through the hooked sort; that drops the injected
 rows, so every later top-level sort the engine makes re-adds them (in the
 process heap) before it orders the table, and decls parsed and Toybox rows
 read after a rebuild find a mod's names. The player's own document of earlier releases,
-`%LOCALAPPDATA%\snapmap-plus\strings\strids.json`, is not read. The first injection runs after the boot index
-is built, so it already carries bundle strings. Every later index build
-(`sh_mods rescan`, an install, a fetched bundle) requests a
-refresh that re-reads the layers and re-sorts the table on the main thread: at
-once when the build ran there, otherwise at a main-thread declaration read,
-editor palette build or map activation. A pass first gathers every row
+`%LOCALAPPDATA%\snapmap-plus\strings\strids.json`, is not read. The first injection can precede the asynchronous boot index
+and contain only baked defaults. Publishing an index requests a refresh. Main-thread resource reads,
+editor and map passes and the main frame hook (including menus and Play) drain it. A native sort
+of the dictionary reinstates rows after a reload. A recursive sort of the same array must leave
+the refresh flag alone. A pass first gathers every row
 and plans the whole change (update a row it owns in place, adopt an existing
 game row keeping its original record, append a new one, retire one no layer
 supplies any more, restoring an adopted row's record) with all its memory;
@@ -3982,7 +3987,7 @@ an entry. Run `script_authority_test` and `weapon_sync_test` through
   bundle's block has `node`, the two decls are added to that bundle's files
   with their bytes written once under `cache\served\files\` by their own hash
   (as rewritten files are), the row needs the entityDef, and the strings join
-  the bundle's `strings.en` for the string layer unless the author wrote that
+  the bundle's `strings` for the string layer unless the author wrote that
   key. They are not in the manifest or the build hash, and archives never
   carry them: every machine that holds the build makes the same row from the
   salt, the mod's name and the category tag of its first Toybox row.

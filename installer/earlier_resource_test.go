@@ -399,8 +399,8 @@ func TestEarlierResourceSnapIndexPatchAndPackageResilience(t *testing.T) {
 	}
 	langs, _ := doc["strings"].(map[string]any)
 	fr, _ := langs["fr"].(map[string]any)
-	enUS, _ := langs["en-US"].(map[string]any)
+	enUS, _ := langs["en_US"].(map[string]any)
 	if fr["hi"] != "Bonjour" || enUS["hi"] != "Howdy" {
-		t.Fatalf("strings/<lang>.json were not mapped by locale: %+v", langs)
+		t.Fatalf("missing source string tables: %+v", langs)
 	}
 }

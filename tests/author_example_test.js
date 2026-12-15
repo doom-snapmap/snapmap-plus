@@ -10,7 +10,7 @@ const files = [...section.matchAll(/^\d+\. `([\w./-]+)`[^\n]*(?:\n(?!\d+\. |   `
 const watcher = guide.match(/^### Watching a volume\n[\s\S]*?^```lua\n([\s\S]*?)^```/m)[1];
 assert.deepEqual(files.map(file => file[1]), [
   'mod.json', 'entities/crate.decl', 'effects/crate_sparks.decl',
-  'editor/toybox.json', 'editor/strings/en.json', 'scripts/crate.lua',
+  'editor/toybox.json', 'editor/strings.json', 'scripts/crate.lua',
 ]);
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'smp-author-example-'));

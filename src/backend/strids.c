@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "strids.h"
+#include "strcatalog.h"
 #include "strids_baked.h"   /* the compiled-in canonical #str_ set (baked strids) */
 #include "hook.h"
 #include "backend_log.h"
@@ -283,6 +284,8 @@ typedef struct strids_want {
     size_t text_len;
     int owner, layer;
     int raw_key;              /* 1: id is the exact dictionary key ("#swf_...", any prefix but "#str_") */
+    size_t alias_offset;      /* authored name within id, deferred until all primary keys are known */
+    int alias_priority;
     int fallback_only;        /* 1: append only when absent from native dictionary; never adopt */
 } strids_want;
 static strids_want *g_want;
@@ -578,7 +581,7 @@ static int decode_pairs(const char *buf, size_t length, sh_json_object *pairs)
         buf += 3;
         length -= 3;
     }
-    if (!buf || !sh_json_parse_object(buf, length, 1, pairs)) goto invalid;
+    if (!buf || !sh_catalog_read(buf, pairs)) goto invalid;
     for (i = 0; i < pairs->count; i++) {
         sh_json_member *member = &pairs->members[i];
         size_t encoded_length = strlen(member->value_json), decoded_length = 0;
@@ -618,7 +621,6 @@ static void free_bundle_names(void)
 
 typedef struct strids_bundle_pass {
     int debug;
-    const char *locale;
 } strids_bundle_pass;
 
 static char *(*g_read_language)(void);
@@ -626,7 +628,6 @@ static char *(*g_read_language)(void);
 void sh_strids_set_language_reader(char *(*read_language)(void))
 {
     g_read_language = read_language;
-    sh_strids_request_refresh();
 }
 
 const char *sh_strids_locale(void)
@@ -644,11 +645,6 @@ const char *sh_strids_locale(void)
     return locale;
 }
 
-static int strids_pair_cmp(const void *left, const void *right)
-{
-    return _stricmp(((const sh_json_member *)left)->key, ((const sh_json_member *)right)->key);
-}
-
 /* The bundles with strings, and whether the last pass applied their own keys, their string edits and the authored
  * names of their own keys (sh_strids_scope_check). */
 typedef struct strids_scoped { char hash[65]; int own_live, edits_live, named_live; } strids_scoped;
@@ -662,22 +658,21 @@ static int strids_own_live(const char *hash)
 {
     sh_modserve_scope_info si;
     if (!sh_modserve_scope_enabled()) return 1;
-    return hash && sh_modserve_bundle_scope(hash, &si) && si.names_live;
+    return hash && sh_modserve_bundle_scope(hash, &si) &&
+           (si.names_live || (si.scope == SH_MODSERVE_SCOPE_ALWAYS && si.shadows_live));
 }
 
-/* A mod's own string also answers by the name its author gave it, #str_<name>, in a map that declares the build:
- * a map's own text (a subtitle, an objective, a HUD message typed into a logic node) names a string of a mod the map
- * uses the way the mod's decls do, and no rewrite reaches a map's text. Nowhere else (and never with map scope
- * off, when no map declares anything): the name is not the mod's alone, so outside the maps that use the mod it
- * stays undefined, as the game has it. */
+/* Map text is not rewritten. A local editor override can also contain
+ * literal tags and has no carrier row. Map aliases win on a shared name. */
 static int strids_named_live(const char *hash)
 {
     sh_modserve_scope_info si;
-    return sh_modserve_scope_enabled() && hash && sh_modserve_bundle_scope(hash, &si) && si.listed;
+    if (!sh_modserve_scope_enabled() || !hash || !sh_modserve_bundle_scope(hash, &si)) return 0;
+    if (si.listed) return 1;
+    return si.scope == SH_MODSERVE_SCOPE_ALWAYS && si.shadows_live ? 2 : 0;
 }
 
-static void strids_tab_labels(const char *salt, const sh_json_object *root, const sh_json_object *english,
-                              const sh_json_object *translated, int owner)
+static void strids_tab_labels(const char *salt, const sh_json_object *root, const sh_json_object *pairs, int owner)
 {
     sh_json_object editor = {0}, tabs = {0};
     const char *doc = sh_json_object_get(root, "editor");
@@ -694,8 +689,7 @@ static void strids_tab_labels(const char *salt, const sh_json_object *root, cons
             char *buf = malloc(n), *tag = malloc(n), *key = malloc(n);
             if (buf && tag && key && sh_json_decode_string(title, strlen(title), buf, n, NULL) &&
                 sh_editor_tab_tag(salt, m->key, tag, n) && sh_editor_string_tag(salt, buf, key, n)) {
-                const char *label = sh_strkey_value(translated, key + 5);
-                if (!label) label = sh_strkey_value(english, key + 5);
+                const char *label = sh_strkey_value(pairs, key + 5);
                 if (label) want_row(tag + 5, label, strlen(label), owner, STRIDS_LAYER_BUNDLE);
             }
             free(buf); free(tag); free(key);
@@ -707,12 +701,12 @@ done:
     sh_json_object_free(&editor);
 }
 
-/* Each key keeps its identity across languages. Missing translations use that mod's English text. */
+/* Every active dictionary receives the same authored text. */
 static void inject_bundle(void *context, const char *id, const char *hash, int place, const char *extra)
 {
     strids_bundle_pass *pass = (strids_bundle_pass *)context;
-    sh_json_object root = {0}, languages = {0}, pairs = {0}, translated = {0};
-    const char *strings, *english, *selected;
+    sh_json_object root = {0}, pairs = {0};
+    const char *strings;
     size_t before, name_cap, salt_len, i;
     char *name;
     int owner, edits = 0, live = 1, own, named;
@@ -721,15 +715,7 @@ static void inject_bundle(void *context, const char *id, const char *hash, int p
     if (!extra || !sh_json_parse_object(extra, strlen(extra), STRIDS_BUNDLE_JSON_DEPTH, &root)) goto done;
     strings = sh_json_object_get(&root, "strings");
     if (!strings) goto done;
-    if (*strings != '{' || !sh_json_parse_object(strings, strlen(strings), STRIDS_BUNDLE_JSON_DEPTH, &languages))
-        goto refused;
-    english = sh_json_object_get(&languages, "en");
-    selected = strcmp(pass->locale, "en") ? sh_json_object_get(&languages, pass->locale) : NULL;
-    if (!english && !selected) goto done;
-    if (english && !decode_pairs(english, strlen(english), &pairs)) goto refused;
-    if (selected && !decode_pairs(selected, strlen(selected), &translated)) goto refused;
-    if (translated.count > 1)
-        qsort(translated.members, translated.count, sizeof *translated.members, strids_pair_cmp);
+    if (!decode_pairs(strings, strlen(strings), &pairs)) goto refused;
     name_cap = strlen(id) + 1;
     if (g_bundle_names_n >= INT_MAX ||
         !strids_reserve((void **)&g_bundle_names, &g_bundle_names_capacity,
@@ -742,43 +728,35 @@ static void inject_bundle(void *context, const char *id, const char *hash, int p
     owner = (int)g_bundle_names_n;
     g_bundle_names[g_bundle_names_n++] = name;
     before = g_layer_rows[STRIDS_LAYER_BUNDLE];
-    if (!place) strids_tab_labels(id, &root, &pairs, &translated, owner);
+    if (!place) strids_tab_labels(id, &root, &pairs, owner);
     /* A key the game or the product defines, of any prefix, is an edit of that string and applies where the mod's
      * other edits do (an editor-tweak mod's in every map, any other mod's in maps that declare it). */
     for (i = 0; i < pairs.count; i++) edits |= sh_strkey_is_edit(pairs.members[i].key, pairs.members[i].key_length);
-    for (i = 0; i < translated.count; i++) edits |= sh_strkey_is_edit(translated.members[i].key, translated.members[i].key_length);
     live = edits ? sh_modserve_bundle_edits_live(hash) : 0;
     own = strids_own_live(hash);
-    named = own && strids_named_live(hash);
+    named = strids_named_live(hash);
     AcquireSRWLockExclusive(&g_scoped_lock);
     if (strids_reserve((void **)&g_scoped, &g_scoped_capacity, g_scoped_count + 1, sizeof *g_scoped)) {
         strids_scoped *s = &g_scoped[g_scoped_count++];
         strncpy_s(s->hash, sizeof s->hash, hash ? hash : "", _TRUNCATE);   /* a build hash: 64 hex digits */
         s->own_live = own;
         s->edits_live = edits ? live : -1;
-        s->named_live = strids_named_live(hash);
+        s->named_live = named;
     } else {
         g_pass_failed = 1;
     }
     ReleaseSRWLockExclusive(&g_scoped_lock);
-    for (i = 0; i < translated.count + pairs.count; i++) {
-        sh_json_member *member;
-        if (i < translated.count) member = &translated.members[i];
-        else {
-            member = &pairs.members[i - translated.count];
-            if (translated.count && bsearch(member, translated.members, translated.count,
-                                            sizeof *translated.members, strids_pair_cmp)) continue;
-        }
+    for (i = 0; i < pairs.count; i++) {
+        sh_json_member *member = &pairs.members[i];
+        size_t at = g_want_n;
         int edit = sh_strkey_is_edit(member->key, member->key_length);
         if (edit ? !live : !own) continue;
         want_row(member->key, member->value_json, strlen(member->value_json), owner,
                  STRIDS_LAYER_BUNDLE);
-        if (!edit && named && salt_len && member->key_length > salt_len + 1 &&
+        if (g_want_n > at && !edit && named && salt_len && member->key_length > salt_len + 1 &&
             !_strnicmp(member->key, id, salt_len) && member->key[salt_len] == '_') {
-            g_want_quiet = 1;
-            want_row(member->key + salt_len + 1, member->value_json, strlen(member->value_json), owner,
-                     STRIDS_LAYER_BUNDLE);
-            g_want_quiet = 0;
+            g_want[at].alias_offset = salt_len + 1;
+            g_want[at].alias_priority = named;
         }
     }
     if (pass && pass->debug) {
@@ -792,14 +770,12 @@ refused:
     {
         char line[256];
         _snprintf_s(line, sizeof line, _TRUNCATE,
-                    "STRINGS: REFUSED the strings of bundle %s: expected each selected language to be a JSON "
+                    "STRINGS: REFUSED the strings of bundle %s: expected a JSON "
                     "object of valid text strings and nonempty IDs", id);
         backend_log(line);
     }
 done:
-    sh_json_object_free(&translated);
     sh_json_object_free(&pairs);
-    sh_json_object_free(&languages);
     sh_json_object_free(&root);
 }
 
@@ -809,7 +785,6 @@ static void inject_bundles(void)
 {
     strids_bundle_pass pass;
     pass.debug = strids_debug();
-    pass.locale = sh_strids_locale();
     if (sh_modserve_each_bundle_extra(inject_bundle, &pass) < 0) {
         g_pass_failed = 1;
         backend_log("STRINGS: REFUSED: the bundle string layer could not be read (out of memory)");
@@ -857,6 +832,18 @@ static long inject_layers(void)
 
     /* Admitted bundles first. */
     inject_bundles();
+
+    /* Resolve aliases last so they cannot mask another mod's primary key.
+     * want_row may grow g_want. The strings themselves stay allocated. */
+    size_t primaries = g_want_n;
+    g_want_quiet = 1;
+    for (int priority = 1; priority <= 2; priority++)
+        for (size_t i = 0; i < primaries; i++) {
+            strids_want *w = &g_want[i];
+            if (w->alias_priority == priority)
+                want_row(w->id + w->alias_offset, w->text, w->text_len, w->owner, STRIDS_LAYER_BUNDLE);
+        }
+    g_want_quiet = 0;
 
     /* Baked defaults fill remaining keys. */
     for (size_t bi = 0; bi < B1_STRIDS_BAKED_COUNT; bi++)
@@ -929,7 +916,9 @@ static void reinject_in_sort(void **arr, uint32_t *count)
 {
     sh_process_heap_scope heap;
     if (!hook_is_installed((void *)g_sort_orig) || !g_table_desc || !g_insert || !g_hash || !g_idstr_ctor) return;
-    if (InterlockedCompareExchange(&g_refresh_busy, 1, 0)) return;   /* our own pass is sorting */
+    /* The native radix sort can call this detour again on a subrange at
+     * the same base. Queuing another pass here would refresh forever. */
+    if (InterlockedCompareExchange(&g_refresh_busy, 1, 0)) return;
     if (!g_heap_api || !sh_process_heap_enter(g_heap_api, &heap)) {
         InterlockedExchange(&g_refresh_busy, 0);
         sh_strids_request_refresh();
@@ -968,9 +957,10 @@ static void sh_sort_detour(void *ctx, void *arr, uint32_t count, uint32_t radix)
     if (g_sort_orig == NULL) return;   /* defensive: never happens once installed */
 
     LONG depth = InterlockedIncrement(&g_in_sort);
-    if (depth == 1 && InterlockedCompareExchange(&g_injected, 0, 0) != 0 && g_table_desc && sort_is_dictionary(arr))
+    int dictionary = depth == 1 && g_table_desc && sort_is_dictionary(arr);
+    if (dictionary && InterlockedCompareExchange(&g_injected, 0, 0) != 0)
         reinject_in_sort(&arr, &count);
-    else if (depth == 1 && InterlockedCompareExchange(&g_injected, 1, 0) == 0) {
+    else if (dictionary && InterlockedCompareExchange(&g_injected, 1, 0) == 0) {
         /* This top-level sort won the latch: append now and let this native sort order the enlarged table. */
         char summary[128], line[160];
         InterlockedExchange(&g_refresh_pending, 0);   /* this pass reads the published index */
@@ -1065,8 +1055,11 @@ int sh_strids_rearm(void)
     int ok;
     sh_process_heap_scope heap;
     if (!g_sort_orig || !hook_is_installed((void *)g_sort_orig) ||
-        !g_table_desc || !g_insert || !g_hash || !g_idstr_ctor ||
-        InterlockedCompareExchange(&g_refresh_busy, 1, 0)) return 0;
+        !g_table_desc || !g_insert || !g_hash || !g_idstr_ctor) return 0;
+    if (InterlockedCompareExchange(&g_refresh_busy, 1, 0)) {
+        sh_strids_request_refresh();
+        return 0;
+    }
     /* An append that grows the table allocates from the main thread's current heap (the list's resize asks for
      * heap -1), which in a map or the editor is the map heap, freed with the map while the game's string lookups
      * still read the table. Every runtime pass therefore runs in the process heap where the table lives, or not at all. */
@@ -1122,7 +1115,8 @@ int sh_strids_refresh_pending(void)
     if (!InterlockedCompareExchange(&g_refresh_pending, 0, 0)) return -1;
     /* Before the first injection there is nothing to refresh; that injection reads the published index itself. */
     if (!InterlockedCompareExchange(&g_injected, 0, 0)) return -1;
-    InterlockedExchange(&g_refresh_pending, 0);
+    if (InterlockedCompareExchange(&g_refresh_busy, 0, 0) ||
+        !InterlockedExchange(&g_refresh_pending, 0)) return -1;
     return sh_strids_rearm();
 }
 

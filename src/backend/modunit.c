@@ -2123,35 +2123,32 @@ static void uw_support_strings(uw *w, const mpj *root, uw_list *out)
     const mpj *strings = root ? mpj_get(root, "strings") : NULL;
     uw_list written = {0}, labels = {0};
     size_t i, s;
-    int k, j, scanned = 0;
-    for (k = 0; strings && strings->type == MPJ_OBJ && k < strings->n && !w->fail && !w->oom; k++) {
-        const mpj *lang = strings->items[k];
-        for (j = 0; lang && lang->type == MPJ_OBJ && j < lang->n && !w->fail && !w->oom; j++) {
-            const char *name;
-            size_t rn = 0, nn = 0;
-            char *raw = ub_unescape(lang->keys[j], &rn), *id;
-            int cls;
-            if (!raw) { w->oom = 1; break; }
-            cls = sh_strkey_author(raw, rn, &name, &nn);
-            id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
-            free(raw);
-            if (!id) { w->oom = 1; break; }
-            if (cls == SH_STRKEY_OWN && !scanned) {
-                scanned = 1;
-                for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
-                    const sh_mb_file *f = &b->files[i];
-                    const ur_file *r;
-                    if (f->absent || f->stock) continue;
-                    if (!f->is_decl && !f->is_module && sh_mb_script_request(f->request, NULL, NULL) <= 0) continue;
-                    if (!(r = ug_refs(w, i))) continue;
-                    for (s = 0; s < r->nstrings; s++) (void)uw_list_add(w, &written, r->strings[s].s, r->strings[s].n);
-                }
-                uw_editor_words(w, mpj_get(root, "editor"), &labels);
+    int j, scanned = 0;
+    for (j = 0; strings && strings->type == MPJ_OBJ && j < strings->n && !w->fail && !w->oom; j++) {
+        const char *name;
+        size_t rn = 0, nn = 0;
+        char *raw = ub_unescape(strings->keys[j], &rn), *id;
+        int cls;
+        if (!raw) { w->oom = 1; break; }
+        cls = sh_strkey_author(raw, rn, &name, &nn);
+        id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
+        free(raw);
+        if (!id) { w->oom = 1; break; }
+        if (cls == SH_STRKEY_OWN && !scanned) {
+            scanned = 1;
+            for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
+                const sh_mb_file *f = &b->files[i];
+                const ur_file *r;
+                if (f->absent || f->stock) continue;
+                if (!f->is_decl && !f->is_module && sh_mb_script_request(f->request, NULL, NULL) <= 0) continue;
+                if (!(r = ug_refs(w, i))) continue;
+                for (s = 0; s < r->nstrings; s++) (void)uw_list_add(w, &written, r->strings[s].s, r->strings[s].n);
             }
-            if (cls != SH_STRKEY_OWN || (!uw_list_has(&written, id) && !uw_list_has(&labels, id)))
-                (void)uw_list_add(w, out, id, strlen(id));
-            free(id);
+            uw_editor_words(w, mpj_get(root, "editor"), &labels);
         }
+        if (cls != SH_STRKEY_OWN || (!uw_list_has(&written, id) && !uw_list_has(&labels, id)))
+            (void)uw_list_add(w, out, id, strlen(id));
+        free(id);
     }
     uw_list_free(&written);
     uw_list_free(&labels);
@@ -2203,26 +2200,19 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
         if (skip || !v) continue;
         if (!strcmp(key, "strings") && v->type == MPJ_OBJ) {
             kept = mpj_new(MPJ_OBJ);
-            for (k = 0; kept && k < v->n; k++) {
-                mpj *lang = v->items[k], *keep = NULL;
-                if (!lang || lang->type != MPJ_OBJ) continue;
-                keep = mpj_new(MPJ_OBJ);
-                for (j = 0; keep && j < lang->n; j++) {
-                    /* a kept text writes #str_<name>, whichever way mod.json spells the key ("#str_<name>",
-                     * "<name>"); the support unit also takes what nothing of the mod shows */
-                    const char *name = NULL;
-                    size_t rn = 0, nn = 0;
-                    char *raw = ub_unescape(lang->keys[j], &rn), *id = NULL;
-                    int cls = raw ? sh_strkey_author(raw, rn, &name, &nn) : SH_STRKEY_OWN, want;
-                    if (raw) id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
-                    if (raw && !id) w->oom = 1;
-                    want = id && (uw_list_has(&w->strings, id) || uw_list_has(&travel, id));
-                    free(id);
-                    free(raw);
-                    if (want && !mpj_set(keep, lang->keys[j], mpj_clone(lang->items[j]))) w->oom = 1;
-                }
-                if (keep && keep->n) { if (!mpj_set(kept, v->keys[k], keep)) w->oom = 1; }
-                else mpj_free(keep);
+            for (j = 0; kept && j < v->n; j++) {
+                /* a kept text writes #str_<name>, whichever way mod.json spells the key ("#str_<name>",
+                 * "<name>"); the support unit also takes what nothing of the mod shows */
+                const char *name = NULL;
+                size_t rn = 0, nn = 0;
+                char *raw = ub_unescape(v->keys[j], &rn), *id = NULL;
+                int cls = raw ? sh_strkey_author(raw, rn, &name, &nn) : SH_STRKEY_OWN, want;
+                if (raw) id = cls == SH_STRKEY_RAW ? sh_textf("#%.*s", (int)nn, name) : sh_textn(name, nn);
+                if (raw && !id) w->oom = 1;
+                want = id && (uw_list_has(&w->strings, id) || uw_list_has(&travel, id));
+                free(id);
+                free(raw);
+                if (want && !mpj_set(kept, v->keys[j], mpj_clone(v->items[j]))) w->oom = 1;
             }
         } else if ((!strcmp(key, "hud") || !strcmp(key, "companions") || !strcmp(key, "scenes")) && v->type == MPJ_OBJ) {
             kept = mpj_new(MPJ_OBJ);

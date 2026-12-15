@@ -301,12 +301,8 @@ func (p *migrationPlan) isSpuriousMigratedModRow(mapWithoutCarrier []byte, row e
 		// A unit with no file still gives the map the strings its own text names (a subtitle, an objective).
 		if tables, _ := u.Mod["strings"].(map[string]any); len(tables) > 0 {
 			keys := map[string]bool{}
-			for _, table := range tables {
-				if rows, ok := table.(map[string]any); ok {
-					for key := range rows {
-						keys[key] = true
-					}
-				}
+			for key := range catalogWords(tables) {
+				keys[key] = true
 			}
 			if documentNamesString(mapWithoutCarrier, keys) {
 				return false

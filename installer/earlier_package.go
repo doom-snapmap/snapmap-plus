@@ -169,17 +169,8 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 					var keys []string
 					switch {
 					case folder == "strings":
-						code := "en"
-						if !strings.EqualFold(leaf, "strids.json") {
-							stem := strings.TrimSuffix(path.Base(inner), path.Ext(inner))
-							var ok bool
-							code, ok = normalizeEditorLocale(stem)
-							if !ok {
-								ui.Warn("Skipped unrecognized string catalog locale %s.", filename)
-								continue
-							}
-						}
-						keys = []string{"strings", code}
+						stem := strings.TrimSuffix(path.Base(inner), path.Ext(inner))
+						keys = []string{"strings", stem}
 					case folder == "hud":
 						keys = []string{"hud", "weapons"}
 						policy, _ = policy["weapons"].(map[string]any)

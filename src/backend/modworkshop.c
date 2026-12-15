@@ -2256,20 +2256,9 @@ static int ws_write_bytes(const char *path, const char *data, size_t len)
     return ok;
 }
 
-static int ws_locale_key_ok(const char *s, size_t n)
-{
-    size_t i;
-    if (!s || n == 0 || n > 32 || strlen(s) != n) return 0;
-    for (i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
-            return 0;
-    }
-    return 1;
-}
+#include "strcatalog.h"
 
-/* Unfold a Workshop release's folded mod.json ("editor" and locale "strings") into editor/*.json and
- * editor/strings/<locale>.json so an editable copy in mods\ builds cleanly under from_unit=0.
+/* Unfold the release into editable editor files, keeping strings inline if there is no editor folder.
  * Owned tiles (with "entity") are already compiled into decls/snapeditorentitydef/*.decl and are dropped
  * from editor/editor.json because their author templates are not shipped in release units. */
 static int ws_unfold_editor(const char *dir, const char *rename_to)
@@ -2290,6 +2279,11 @@ static int ws_unfold_editor(const char *dir, const char *rename_to)
             if (mpj_set(doc, "name", mpj_new_str(enc.p + 1))) dirty = 1;
         }
         free(enc.p);
+    }
+    mpj *strings = mpj_get(doc, "strings");
+    if (strings) {
+        if (!sh_catalog_fold(strings, 0, NULL)) { mpj_free(doc); free(mj); return 0; }
+        dirty = 1;
     }
     ed = mpj_get(doc, "editor");
     if (ed && ed->type == MPJ_OBJ) {
@@ -2324,28 +2318,22 @@ static int ws_unfold_editor(const char *dir, const char *rename_to)
             free(etext);
             free(ed_file);
             free(ed_dir);
-            /* When editor/ exists, locale strings must also live under editor/strings/<locale>.json. */
-            if (ok) {
-                mpj *strs = mpj_get(doc, "strings");
-                if (strs && strs->type == MPJ_OBJ && strs->n > 0) {
-                    char *sdir = sh_textf("%s\\editor\\strings", dir);
-                    if (!sdir || !ws_mkdirs(sdir)) ok = 0;
-                    for (i = 0; ok && i < strs->n; i++) {
-                        if (!strs->items[i] || strs->items[i]->type != MPJ_OBJ) continue;
-                        if (!ws_locale_key_ok(strs->keys[i], strs->klens[i])) { ok = 0; break; }
-                        size_t slen = 0;
-                        char *stext = mpj_dump(strs->items[i], &slen);
-                        char *sf = sh_textf("%s\\%s.json", sdir, strs->keys[i]);
-                        if (!stext || !sf || !ws_write_bytes(sf, stext, slen)) ok = 0;
-                        free(sf);
-                        free(stext);
-                    }
-                    free(sdir);
-                    if (ok) mpj_drop(doc, "strings");
-                }
-            }
         }
         mpj_free(ed_out);
+    }
+    if (ok && strings) {
+        char *dirpath = sh_textf("%s\\editor", dir);
+        if (!dirpath) ok = 0;
+        else if (ws_exists(dirpath)) {
+            size_t n = 0;
+            char *body = mpj_dump(strings, &n);
+            char *path = sh_textf("%s\\strings.json", dirpath);
+            ok = body && path && ws_write_bytes(path, body, n);
+            free(body);
+            free(path);
+            if (ok) mpj_drop(doc, "strings");
+        }
+        free(dirpath);
     }
     if (ok && dirty) {
         size_t dlen = 0;

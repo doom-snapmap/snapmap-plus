@@ -33,11 +33,11 @@ func TestEarlierSnapshotBuildFieldsAndDistinctStringKeys(t *testing.T) {
 	if salt != earlierSalt("old.id") || pinString(top, "example") != "#str_Label__" || top["requirements"] == nil {
 		t.Fatal(string(body))
 	}
-	var strs map[string]map[string]string
+	var strs map[string]string
 	if err = json.Unmarshal(top["strings"], &strs); err != nil {
 		t.Fatal(err)
 	}
-	if len(strs["en"]) != 3 || strs["en"]["Label"] != "Plain" || strs["en"]["Label__"] != "Padded" || strs["en"]["Solo"] != "Alone" || strs["fr"]["Label__"] != "Autre" {
+	if len(strs) != 3 || strs["Label"] != "Plain" || strs["Label__"] != "Padded" || strs["Solo"] != "Alone" {
 		t.Fatal(strs)
 	}
 	if got := readF(t, filepath.Join(dst, "native/generated/decls/entitydef/player/coop.decl")); got != `{ edit = { title = "#str_Label__"; plain = "#str_Label"; } }` {

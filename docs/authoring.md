@@ -80,7 +80,7 @@ snapmap-plus/
 |       +-- effects/
 |       +-- editor/
 |       |   +-- toybox.json
-|       |   \-- strings/en.json
+|       |   \-- strings.json
 |       +-- scripts/
 |       \-- .build/
 |           \-- manifest.json
@@ -149,14 +149,19 @@ its kind>.`
   the game writes them.
 - The game keeps a few names that begin like one of your folders (452 under `effects/`, one under `particles/`). To
   name one of those, write `native:` before it: `native:effects/explosion`.
-- Put English labels in `editor/strings/en.json` and translate individual keys in the corresponding language file.
-  An engine declaration refers to a key as `#str_<key>`. Reusing an existing game or Snapmap+ string key edits its caption.
-  A translation missing in the active language falls back to the English entry.
+- Put labels in `editor/strings.json` as one object, for example `{"crate_name":"Cassa stellata"}`.
+  Without an `editor/` folder, put the same object under `"strings"` in `mod.json`. An engine declaration
+  refers to a label as `#str_<key>`. Players see the text you wrote in every game language.
+  Reusing a game or Snapmap+ key edits its caption.
+- Existing folders still work. If you keep older files under `editor/strings/`, new entries in
+  `editor/strings.json` win. The builder fills missing keys from `en.json` and then the other JSON
+  files in alphabetical order, ignoring case. Older inline tables follow the same rule, with direct
+  text first, then `en`, then the other groups.
 - A strings key is read the same with or without its prefix: `crate_name` and `#str_crate_name` are one key (give it
-  once per language). A key of the game's is any key of its language table, whatever it begins with: `#str_...`,
+  once per file). A key of the game's is any key of its language table, whatever it begins with: `#str_...`,
   `#swf_...` (text a screen or a sign shows, such as `#swf_guis_bfgmarq3`), `#dlc_...`. Write it whole, or without
-  the `#`; a key that begins with `#` and is not `#str_` always names that row of the game's table. A string edit
-  applies in the maps that use the mod and nowhere else, in the editor and in Play.
+  the `#`; a key that begins with `#` and is not `#str_` always names that row of the game's table. String edits
+  apply where the mod is active. Local editor tweaks keep their labels in the editor and local Play.
 - Text typed into a map (a subtitle, an objective, a HUD message) can name one of the mod's strings as
   `#str_<key>`, exactly as the key is written here. The map must use the mod: place one of its objects, or turn on
   **Use in this map** for it in the Mods tab. A map carries the strings its text can name with the mod.
@@ -194,7 +199,7 @@ so the mod carries no binary file.
      entities\crate.decl
      effects\crate_sparks.decl
      editor\toybox.json
-     editor\strings\en.json
+     editor\strings.json
      scripts\crate.lua
    ```
 
@@ -255,7 +260,7 @@ so the mod carries no binary file.
    }
    ```
 
-6. `editor/strings/en.json` supplies the labels.
+6. `editor/strings.json` supplies the labels.
 
    ```json
    {

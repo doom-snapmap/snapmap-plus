@@ -32,6 +32,7 @@ int sh_engine_dialog_poll(int ticket) { (void)ticket; return SH_ENGINE_DIALOG_PE
 void sh_engine_dialog_release(int ticket) { (void)ticket; }
 sh_patch_status code_patch(void *at, const uint8_t *expect, const uint8_t *bytes, size_t n, sh_patch_handle *h)
 { (void)at; (void)expect; (void)bytes; (void)n; if (h) h->live = 1; return B2_PATCH_OK; }
+int sh_strids_refresh_pending(void) { return -1; }
 void sh_commands_main_frame(void) { main_frames++; }
 void sh_player_cheats_frame(void) { cheat_frames++; }
 void *hook_prepare(void *target, void *detour, size_t stolen)

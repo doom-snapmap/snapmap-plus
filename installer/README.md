@@ -315,9 +315,11 @@ step that has something to report.
    JSON and `rawmap.json` into missing destinations and leaves the originals
    intact. When the current profile has no `config.json`, it adopts a cleaned
    copy of the first supported legacy config. The originals stay in place.
-   Translated strings from `strings\<locale>.json` move to
-   `mods\my-overrides\editor\strings\` after backup. English entries in
-   `en.json` take precedence over the same keys in `strids.json`.
+   After backup, the installer combines loose `strings\*.json` files, including `strids.json`,
+   into `mods\my-overrides\editor\strings.json`. Each key has one text in every game language.
+   `en.json` supplies keys first, followed by remaining filenames in case-insensitive order.
+   Existing editor catalogs remain readable. Mods without an `editor` folder can keep a flat
+   `strings` object in `mod.json`.
 2. **From v0.2.1-beta.19** (its 2018 pair in an April 2024 folder, recorded or not,
    and packages under `overrides`). "Cleaning the DOOM folder" removes the 2018
    pair. The installer places the April 2024 pair and updates recognized override packages. On the

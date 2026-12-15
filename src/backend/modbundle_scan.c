@@ -1,6 +1,7 @@
 /* modbundle_scan.c -- hashing, path/name rules, script/bank/decl scanning (see modbundle.h). */
 #include "modbundle_internal.h"
 #include "file_digest.h"
+#include "strcatalog.h"
 
 /* ------------------------------------------------------------ SHA-256 ---- */
 
@@ -1962,28 +1963,22 @@ int sh_mb_need_companions(const char *type, const char *name, char **out, int ma
     return k;
 }
 
-void sh_mb_row_strings(const char *extra, sh_json_object *english)
+void sh_mb_row_strings(const char *extra, sh_json_object *strings)
 {
-    sh_json_object root = {0}, strings = {0};
-    memset(english, 0, sizeof *english);
-    if (extra && sh_json_parse_object(extra, strlen(extra), MB_JSON_DEPTH, &root)) {
-        const char *all = sh_json_object_get(&root, "strings");
-        if (all && sh_json_parse_object(all, strlen(all), MB_JSON_DEPTH, &strings)) {
-            const char *en = sh_json_object_get(&strings, "en");
-            if (en) (void)sh_json_parse_object(en, strlen(en), MB_JSON_DEPTH, english);
-        }
-    }
-    sh_json_object_free(&strings);
+    sh_json_object root = {0};
+    memset(strings, 0, sizeof *strings);
+    if (extra && sh_json_parse_object(extra, strlen(extra), MB_JSON_DEPTH, &root))
+        (void)sh_catalog_read(sh_json_object_get(&root, "strings"), strings);
     sh_json_object_free(&root);
 }
 
-char *sh_mb_row_title(const sh_json_object *english, const char *salt, const char *tag)
+char *sh_mb_row_title(const sh_json_object *strings, const char *salt, const char *tag)
 {
-    if (!tag || !english->count) return NULL;
+    if (!tag || !strings->count) return NULL;
     if (!_strnicmp(tag, "#str_", 5)) tag += 5;
     size_t prefix = strlen(salt);
-    for (size_t i = 0; i < english->count; i++) {
-        const sh_json_member *m = &english->members[i];
+    for (size_t i = 0; i < strings->count; i++) {
+        const sh_json_member *m = &strings->members[i];
         const char *k = m->key;
         if (_stricmp(k, tag) && (!prefix || _strnicmp(k, salt, prefix) || k[prefix] != '_' ||
             _stricmp(k + prefix + 1, tag))) continue;

@@ -621,8 +621,8 @@ char *sh_ma_text(const char *salt, const char *text, size_t len, sh_ma_key_fn ow
     return b.p;
 }
 
-/* A walk over JSON text: every string token, whether it is an object key, and whether it is a key of a language
- * object of the top-level "strings" object (depth 3: the root, strings, a language). */
+/* A walk over JSON text: every string token, whether it is an object key, and whether it is a string row.
+ * Retain depth 3 for reading historical manifests before their hash is checked. */
 typedef void (*ma_json_fn)(void *ctx, const char *s, size_t n, int is_key, int is_strings_key);
 
 static void ma_json_walk(const char *t, size_t len, ma_json_fn fn, void *ctx)
@@ -666,7 +666,11 @@ static void ma_json_walk(const char *t, size_t len, ma_json_fn fn, void *ctx)
             while (i < len && t[i] != '"') i += t[i] == '\\' && i + 1 < len ? 2 : 1;
             key = depth > 0 && depth <= MA_DEPTH && is_obj[depth - 1] && want_key[depth - 1];
             if (key && depth == 1) { top_key = t + s; top_n = i - s; }
-            if (!in_block) fn(ctx, t + s, i - s, key, key && depth == 3 && in_strings);
+            size_t next = i + 1;
+            if (key && in_strings && depth == 2)
+                while (next < len && strchr(" \r\n\t:", t[next])) next++;
+            if (!in_block) fn(ctx, t + s, i - s, key, key && in_strings &&
+                              (depth == 3 || (depth == 2 && next < len && t[next] == '"')));
             if (i < len) i++;
             continue;
         }
@@ -754,7 +758,7 @@ char *sh_ma_json(const char *salt, const char *text, size_t len, sh_ma_game_key_
     return b.p;
 }
 
-/* The inverse of the strings-key half of sh_ma_json: a key of a `strings` language object written <salt>_<key> back
+/* The inverse of the strings-key half of sh_ma_json: a key of a `strings` table written <salt>_<key> back
  * to <key>, for mod.json written from a build known only by its manifest (modbundle.c mb_author_synth). */
 static void ma_unkey_cb(void *vctx, const char *s, size_t n, int is_key, int is_strings_key)
 {
@@ -832,7 +836,7 @@ int sh_ma_string_keys(const char *text, size_t len, sh_ma_game_key_fn is_game_ke
     return 1;
 }
 
-/* ma_json_ctx for sh_ma_string_twice: keys holds the rows of the language object being walked. */
+/* ma_json_ctx for sh_ma_string_twice: keys holds the rows of the current table. */
 static void ma_twice_cb(void *vctx, const char *s, size_t n, int is_key, int is_strings_key)
 {
     ma_json_ctx *c = (ma_json_ctx *)vctx;
@@ -841,7 +845,7 @@ static void ma_twice_cb(void *vctx, const char *s, size_t n, int is_key, int is_
     char *row;
     int cls;
     if (c->oom || c->changed || !is_key) return;
-    if (!is_strings_key) {   /* another object begins: a language's keys are its own */
+    if (!is_strings_key) {   /* another object begins: start a fresh table */
         for (i = 0; i < c->nkeys; ++i) free(c->keys[i]);
         c->nkeys = 0;
         return;

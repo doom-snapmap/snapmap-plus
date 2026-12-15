@@ -72,16 +72,14 @@ func (a *earlierPlacements) unitsCarry(units map[string]string, tokens map[strin
 		}
 		var u struct {
 			Mod struct {
-				Strings map[string]map[string]json.RawMessage `json:"strings"`
+				Strings map[string]any `json:"strings"`
 			} `json:"mod"`
 		}
 		if json.Unmarshal(raw, &u) != nil {
 			return true
 		}
-		for _, table := range u.Mod.Strings {
-			for key := range table {
-				carried[earlierStringToken(key)] = true
-			}
+		for key := range catalogWords(u.Mod.Strings) {
+			carried[earlierStringToken(key)] = true
 		}
 	}
 	for token := range tokens {
@@ -161,18 +159,23 @@ func (a *earlierPlacements) addStrings(salt, folder string, keys []string) {
 	sort.Strings(o.Strings)
 }
 
-// The strings keys of a converted or installed mod folder: mod.json's "strings" and editor/strings/<locale>.json.
+// The strings keys of a converted or installed mod folder: inline, editor/strings.json and older catalogs.
 func modFolderStringKeys(folder string) []string {
 	seen := map[string]bool{}
 	if raw, err := os.ReadFile(filepath.Join(folder, "mod.json")); err == nil {
 		var doc struct {
-			Strings map[string]map[string]json.RawMessage `json:"strings"`
+			Strings map[string]any `json:"strings"`
 		}
 		if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &doc) == nil {
-			for _, table := range doc.Strings {
-				for key := range table {
-					seen[key] = true
-				}
+			for key := range catalogWords(doc.Strings) {
+				seen[key] = true
+			}
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(folder, "editor", "strings.json")); err == nil {
+		if words, err := editorWords(raw); err == nil {
+			for key := range words {
+				seen[key] = true
 			}
 		}
 	}

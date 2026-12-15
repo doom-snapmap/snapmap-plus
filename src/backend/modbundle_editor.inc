@@ -29,22 +29,7 @@ static int mb_editor_join(mpj *target, mpj *source, const char *file, char **cau
     return 1;
 }
 
-static int mb_editor_locale(const char *code)
-{
-    size_t first = strspn(code, "abcdefghijklmnopqrstuvwxyz");
-    const char *p = code + first;
-    if (first < 2 || first > 3) return 0;
-    while (*p) {
-        if (*p++ != '-') return 0;
-        size_t n = strcspn(p, "-");
-        int region = (n == 2 && strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == n) ||
-                     (n == 3 && strspn(p, "0123456789") == n);
-        int script = n == 4 && p[0] >= 'A' && p[0] <= 'Z' && strspn(p+1, "abcdefghijklmnopqrstuvwxyz") == 3;
-        if (!region && !script) return 0;
-        p += n;
-    }
-    return 1;
-}
+#include "strcatalog.h"
 
 static int mb_blocking_material(const mpj *item, const char *id)
 {
@@ -74,23 +59,11 @@ static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, in
                  file ? file : "?", reason ? reason : "missing or invalid file");
         goto done;
     }
-    if (catalog) {
-        char *locale = mb_strndup(file, strlen(file) - 5);
-        if (!locale) goto done;
-        if (!mb_editor_locale(locale)) {
-            mb_cause(cause, "editor/strings/%s needs a locale filename such as en.json, es-419.json or zh-Hant.json", file);
-            free(locale); goto done;
-        }
+    if (catalog || !_wcsicmp(leaf, L"strings.json")) {
         target = mb_editor_object(root, "strings");
-        if (target) target = mb_editor_object(target, locale);
-        free(locale);
-        if (!target) { mb_cause(cause, "%s conflicts with mod.json strings", file); goto done; }
-        for (int i = 0; i < doc->n; i++)
-            if (doc->items[i]->type != MPJ_STR || strlen(doc->items[i]->text) != doc->items[i]->len) {
-                mb_cause(cause, "editor/strings/%s: %s needs a text value", file, doc->keys[i]);
-                goto done;
-            }
-        ok = mb_editor_join(target, doc, file, cause);
+        if (!target) goto done;
+        ok = mpj_set(target, catalog ? file : "", doc);
+        doc = NULL;
     } else {
         mpj *editor = mb_editor_object(root, "editor");
         if (!editor) goto done;
@@ -204,20 +177,38 @@ static int mb_editor_conditions(const mpj *root, char **cause)
     return ok;
 }
 
+static int mb_fold_strings(mpj *root, int files, char **cause)
+{
+    mpj *strings = mpj_get(root, "strings");
+    const char *duplicate = NULL, *where = files ? "editor/strings.json" : "mod.json strings";
+    if (!strings || sh_catalog_fold(strings, files, &duplicate)) return 1;
+    if (duplicate) return mb_cause(cause, "%s gives %s twice. Keep one spelling of this key.", where, duplicate);
+    return mb_cause(cause, "%s needs an object with a name and text for each label.", where);
+}
+
 /* NULL with no cause means the untouched mod.json is already the effective source. */
 char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
 {
-    wchar_t *dir = mb_wjoin(folder, L"editor");
+    wchar_t *dir = folder ? mb_wjoin(folder, L"editor") : NULL;
     DWORD attr, err;
     mpj *root;
     mb_buf json = {0};
-    if (!dir) { mb_cause(cause, "out of memory"); return NULL; }
-    attr = GetFileAttributesW(dir);
-    err = GetLastError();
+    if (folder && !dir) { mb_cause(cause, "out of memory"); return NULL; }
+    attr = dir ? GetFileAttributesW(dir) : INVALID_FILE_ATTRIBUTES;
+    err = dir ? GetLastError() : ERROR_FILE_NOT_FOUND;
     if (attr == INVALID_FILE_ATTRIBUTES) {
-        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) mb_cause(cause, "cannot read the editor folder");
         free(dir);
-        return NULL;
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+            mb_cause(cause, "cannot read the editor folder");
+            return NULL;
+        }
+        root = mb_json_parse(source, len, cause);
+        if (!root) return NULL;
+        if (folder && mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
+        else if (mpj_get(root, "strings") && mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause))
+            *size = json.n;
+        mpj_free(root);
+        return json.p;
     }
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
         mb_cause(cause, "editor must be a real folder"); free(dir); return NULL;
@@ -226,9 +217,10 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
     if (root && root->type == MPJ_OBJ) {
         const mpj *inline_strings = mpj_get(root, "strings");
         if (inline_strings && inline_strings->type == MPJ_OBJ && inline_strings->n)
-            mb_cause(cause, "move mod.json strings into editor/strings/<locale>.json before using the editor folder");
+            mb_cause(cause, "move mod.json strings into editor/strings.json before using the editor folder");
         else if (mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
-        else if (mb_editor_scan(root, dir, 0, cause) && mb_editor_conditions(root, cause) && mb_json_canon(root, &json, cause) && !json.oom)
+        else if (mb_editor_scan(root, dir, 0, cause) && mb_fold_strings(root, 1, cause) &&
+                 mb_editor_conditions(root, cause) && mb_json_canon(root, &json, cause) && !json.oom)
             *size = json.n;
         else { free(json.p); json.p = NULL; }
     }

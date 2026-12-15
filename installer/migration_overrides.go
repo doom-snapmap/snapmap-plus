@@ -185,9 +185,8 @@ func (p *migrationPlan) targetConflicts(dst, src string) (bool, error) {
 	return old != "" && old != next, nil
 }
 
-// The prompt and the migration recognize the same catalogs. Read strids
-// last so explicit English translations take priority over older entries.
-func looseStringCatalogs(dir string, preview bool) (map[string]map[string]string, []string) {
+// The prompt and the migration use the same file order, including strids.json.
+func looseStringCatalogs(dir string, preview bool) (map[string]string, []string) {
 	if dir == "" || !plainPath(dir) {
 		return nil, nil
 	}
@@ -198,9 +197,9 @@ func looseStringCatalogs(dir string, preview bool) (map[string]map[string]string
 		}
 		return nil, nil
 	}
-	langPairs := map[string]map[string]string{}
+	labels := map[string]string{}
 	var files []string
-	add := func(code, path string) {
+	add := func(path string) {
 		if !plainPath(path) || !isRegular(path) {
 			return
 		}
@@ -221,41 +220,16 @@ func looseStringCatalogs(dir string, preview bool) (map[string]map[string]string
 		if len(words) == 0 {
 			return
 		}
-		if langPairs[code] == nil {
-			langPairs[code] = words
-		} else {
-			for _, id := range slices.Sorted(maps.Keys(words)) {
-				if current, ok := langPairs[code][id]; ok && current != words[id] {
-					ui.Warn("String %q in %s differs from a higher-priority catalog. Keeping the higher-priority value.", id, path)
-					continue
-				}
-				langPairs[code][id] = words[id]
-			}
-		}
+		mergeWords(labels, words)
 		files = append(files, path)
 	}
-	var strids string
-	for _, entry := range entries {
-		name := entry.Name()
-		ext := filepath.Ext(name)
-		if entry.IsDir() || !strings.EqualFold(ext, ".json") {
-			continue
-		}
-		if strings.EqualFold(name, "strids.json") {
-			strids = filepath.Join(dir, name)
-			continue
-		}
-		if code, ok := normalizeEditorLocale(strings.TrimSuffix(name, ext)); ok {
-			add(code, filepath.Join(dir, name))
-			if preview && len(files) > 0 {
-				return langPairs, files
-			}
+	for _, name := range catalogFiles(entries) {
+		add(filepath.Join(dir, name))
+		if preview && len(files) > 0 {
+			break
 		}
 	}
-	if strids != "" {
-		add("en", strids)
-	}
-	return langPairs, files
+	return labels, files
 }
 
 func (p *migrationPlan) loose(home string) error {
@@ -330,8 +304,8 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 			files = append(files, file)
 		}
 	}
-	langPairs, stringFiles := looseStringCatalogs(stringsDir, false)
-	if len(files) == 0 && len(policies) == 0 && len(langPairs) == 0 {
+	labels, stringFiles := looseStringCatalogs(stringsDir, false)
+	if len(files) == 0 && len(policies) == 0 && len(labels) == 0 {
 		return nil
 	}
 	overrideID, target, _, err := p.pickOverridesTarget()
@@ -349,8 +323,8 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 			return nil, nil, err
 		}
 		desc := map[string]any{"id": overrideID, "name": "My overrides"}
-		if len(langPairs) > 0 {
-			desc["strings"] = langPairs
+		if len(labels) > 0 {
+			desc["strings"] = labels
 		}
 		encoded, err := json.Marshal(desc)
 		if err != nil {
@@ -445,7 +419,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	if err != nil {
 		return err
 	}
-	if len(stagedFiles) == 0 && len(policies) == 0 && len(langPairs) == 0 {
+	if len(stagedFiles) == 0 && len(policies) == 0 && len(labels) == 0 {
 		return nil
 	}
 	converted := filepath.Join(temp, "converted")
@@ -492,7 +466,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 				goodPolicies = append(goodPolicies, file)
 			}
 		}
-		if len(goodFiles) == 0 && len(goodPolicies) == 0 && len(langPairs) == 0 {
+		if len(goodFiles) == 0 && len(goodPolicies) == 0 && len(labels) == 0 {
 			ui.Warn("No loose overrides could be translated from %s: %v.", root, err)
 			return nil
 		}
@@ -539,7 +513,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 		if json.Unmarshal(bytes.TrimPrefix(old, []byte{0xef, 0xbb, 0xbf}), &original) != nil {
 			return fmt.Errorf("could not read %s", descriptor)
 		}
-		if len(langPairs) > 0 || len(policies) > 0 {
+		if len(labels) > 0 || len(policies) > 0 {
 			var normalized earlierObject
 			raw, err := os.ReadFile(filepath.Join(converted, "mod.json"))
 			if err != nil {
@@ -576,35 +550,20 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 					}
 				}
 			}
-			if len(langPairs) > 0 {
-				var languages map[string]map[string]string
-				if raw := original["strings"]; raw != nil && json.Unmarshal(raw, &languages) != nil {
-					ui.Warn("Skipped merging strings into %s: invalid existing strings.", descriptor)
-				} else {
-					if languages == nil {
-						languages = map[string]map[string]string{}
-					}
-					var additions map[string]map[string]string
-					if json.Unmarshal(normalized["strings"], &additions) == nil {
-						for _, lang := range slices.Sorted(maps.Keys(additions)) {
-							words := additions[lang]
-							if languages[lang] == nil {
-								languages[lang] = map[string]string{}
-							}
-							for _, id := range slices.Sorted(maps.Keys(words)) {
-								val := words[id]
-								if current, ok := languages[lang][id]; ok && current != val {
-									ui.Warn("String %q differs from existing %s; keeping higher-priority value.", id, descriptor)
-									continue
-								}
-								languages[lang][id] = val
-							}
-						}
-						val, _ := json.Marshal(languages)
-						if updated, serr := earlierSetMember(newRaw, "strings", val); serr == nil {
-							newRaw = updated
-						}
-					}
+			if len(labels) > 0 {
+				var prior, added map[string]any
+				if raw := original["strings"]; raw != nil && json.Unmarshal(raw, &prior) != nil {
+					return fmt.Errorf("invalid strings in %s", descriptor)
+				}
+				if err = json.Unmarshal(normalized["strings"], &added); err != nil {
+					return err
+				}
+				words := catalogWords(prior)
+				mergeWords(words, catalogWords(added))
+				val, _ := json.Marshal(words)
+				newRaw, err = earlierSetMember(newRaw, "strings", val)
+				if err != nil {
+					return err
 				}
 			}
 			if !bytes.Equal(newRaw, old) {
@@ -683,7 +642,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	}); err != nil {
 		return err
 	}
-	if deferredDescriptor != "" && (transferred > 0 || len(langPairs) > 0 || len(policies) > 0) {
+	if deferredDescriptor != "" && (transferred > 0 || len(labels) > 0 || len(policies) > 0) {
 		if err = p.put(descriptor, deferredDescriptor, "Mods", false); err != nil {
 			return err
 		}

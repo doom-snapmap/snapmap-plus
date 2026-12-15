@@ -1025,7 +1025,7 @@ void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     size_t i;
     int any, first = 1;
     mpj *extra = NULL;
-    const mpj *strings = NULL, *en = NULL;
+    const mpj *strings = NULL;
     if (b->extra) extra = mb_json_parse(b->extra, strlen(b->extra), NULL);
     mb_put(&o, "{", 1);
     mb_registry_attach_tags(b, root, extra, &o, &first);   /* "attachmentTags" sorts first */
@@ -1041,15 +1041,14 @@ void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     if (any) { mb_put(&o, "]", 1); first = 0; }
     mb_registry_hands_subwebs(b, root, extra, &o, &first); /* then "handsSubwebs" */
     strings = extra ? mpj_get(extra, "strings") : NULL;
-    en = strings && strings->type == MPJ_OBJ ? mpj_get(strings, "en") : NULL;
-    if (en && en->type == MPJ_OBJ && en->n) {
+    if (strings && strings->type == MPJ_OBJ && strings->n) {
         /* A key the game or the product defines, of any prefix ("#swf_..." whole, "#str_<name>" as <name>), is an
          * edit of that string ("stringEdits"); every other key is the mod's own, named under its salt ("strings"). */
-        char **keys = (char **)calloc((size_t)en->n, sizeof(char *)), **edits = (char **)calloc((size_t)en->n, sizeof(char *));
+        char **keys = (char **)calloc((size_t)strings->n, sizeof(char *)), **edits = (char **)calloc((size_t)strings->n, sizeof(char *));
         size_t n = 0, ne = 0;
         int ei;
-        for (ei = 0; keys && edits && ei < en->n; ei++) {
-            char *k = mb_strndup(en->keys[ei], en->klens[ei]);
+        for (ei = 0; keys && edits && ei < strings->n; ei++) {
+            char *k = mb_strndup(strings->keys[ei], strings->klens[ei]);
             if (!k) continue;
             if (sh_strkey_is_edit(k, strlen(k))) edits[ne++] = k;
             else keys[n++] = k;

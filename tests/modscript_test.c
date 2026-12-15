@@ -855,7 +855,7 @@ static void extra_cb(void *context, const char *id, const char *hash, int place,
     (void)hash;
     (void)place;
     _snprintf_s(key, sizeof key, _TRUNCATE, "\"%s_script_node\":\"Script\"", s->salt);
-    if (id && !strcmp(id, s->salt) && extra && strstr(extra, key) && strstr(extra, "\"en\":{")) s->found = 1;
+    if (id && !strcmp(id, s->salt) && extra && strstr(extra, key) && strstr(extra, "\"strings\":{") && !strstr(extra, "\"en\":{")) s->found = 1;
 }
 
 static void test_fixtures(void)

@@ -1,5 +1,5 @@
 /* strids_baked.h -- the #str_ strings compiled into the backend DLL, injected by sh_strids under every admitted
- * mod's strings.en. Each { id, text } entry's id omits the leading "#str_"; only non-stock strings belong here. */
+ * mod's strings. Each { id, text } entry's id omits the leading "#str_"; only non-stock strings belong here. */
 #ifndef B1_STRIDS_BAKED_H
 #define B1_STRIDS_BAKED_H
 

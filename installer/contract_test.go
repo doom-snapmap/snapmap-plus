@@ -144,7 +144,7 @@ func TestContractFromSnapHak(t *testing.T) {
 		if readF(t, filepath.Join(home, "config.json")) != config || readF(t, filepath.Join(r.data, "config.json")) != `{"schema_version":1,"settings":{"theme":"dark"}}` {
 			t.Error("config adoption")
 		}
-		if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings", "en.json")); !strings.Contains(got, `"world"`) {
+		if got := readF(t, filepath.Join(r.data, "mods", "my-overrides", "editor", "strings.json")); !strings.Contains(got, `"world"`) {
 			t.Errorf("missing English text in %s", got)
 		}
 		backups, err := filepath.Glob(filepath.Join(pre10BackupsDir(r.data), "*", "legacy", "snaphak", "strings", "en.json"))

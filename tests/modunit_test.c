@@ -197,6 +197,34 @@ static void test_monitor_inheritance(const char *top)
     sh_mb_free(&b);
 }
 
+static void test_published_labels(const char *top)
+{
+    char folder[MAX_PATH * 2];
+    sh_mb_bundle b;
+    const char *tables[] = {
+        "{\"en\":{\"tile\":\"Frame\"}}", "{\"it\":{\"tile\":\"Frame\"}}",
+        "{\"z\":{\"tile\":\"Last\"},\"Aa\":{\"tile\":\"Frame\"}}",
+        "{\"it\":{\"tile\":\"Ignored\"},\"en\":{\"tile\":\"Frame\"}}",
+        "{\"it\":{\"tile\":\"Ignored\"},\"tile\":\"Frame\",\"en\":{\"#str_TILE\":\"Other\"}}",
+        "{\"tile\":\"Frame\"}"
+    };
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\published_text", top);
+    mt_write(folder, "entities\\crate.decl", "{ inherit = \"snapmaps/props/crate\"; edit = { } }");
+    /* Published releases contain the compiled row but not the author's template. */
+    mt_write(folder, "decls\\snapeditorentitydef\\frame.decl",
+             "{ edit = { entityDef = \"entities/crate\"; displayNameTag = \"#str_tile\"; } }");
+    for (size_t i = 0; i < sizeof tables / sizeof tables[0]; i++) {
+        char source[512];
+        _snprintf_s(source, sizeof source, _TRUNCATE, "{\"name\":\"Text\",\"strings\":%s,"
+                    "\"editor\":{\"tiles\":{\"frame\":{\"entity\":\"entities/crate\",\"title\":\"tile\","
+                    "\"template\":\"editor/templates/frame.decl\"}}}}", tables[i]);
+        mt_write(folder, "mod.json", source);
+        CHECK(sh_mb_build_composition(folder, SALT, &g_game, &b));
+        CHECK(b.extra && strstr(b.extra, "\"strings\":{\"" SALT "_tile\":\"Frame\"}"));
+        sh_mb_free(&b);
+    }
+}
+
 static void test_editor_source(const char *top)
 {
     char folder[MAX_PATH * 2], old_hash[65] = "", *source, *cause = NULL, *physical;
@@ -213,7 +241,10 @@ static void test_editor_source(const char *top)
     mt_write(folder, "entities\\crate.decl", "{ inherit = \"snapmaps/props/crate\"; edit = { } }");
     mt_write(folder, "editor\\templates\\frame.decl", native);
     mt_write(folder, "editor\\strings\\en.json", "{\"tile\":\"Frame\",\"tab\":\"Tools\",\"other\":\"Hidden\"}");
-    mt_write(folder, "editor\\strings\\it.json", "{\"tile\":\"Cornice\"}");
+    mt_write(folder, "editor\\strings\\it.json", "{\"tile\":\"Cornice\",\"second\":\"Secondo\"}");
+    mt_write(folder, "editor\\strings\\italian.json", "{\"tab\":\"Wrong\",\"third\":\"Terzo\",\"second\":\"Wrong\"}");
+    mt_write(folder, "editor\\strings\\strids.json", "{\"fourth\":\"Quarto\",\"third\":\"Wrong\"}");
+    mt_write(folder, "editor\\strings.json", "{\"#str_TAB\":\"Canonical\"}");
     mt_write(folder, "editor\\tiles.json", layout);
     mt_write(folder, "editor\\groups.json", "{\"tabs\":{\"shared/tools\":{\"title\":\"tab\"}},"
              "\"tiles\":{\"unknown/unknown\":{\"tab\":\"shared/tools\",\"order\":-4}}}");
@@ -222,6 +253,9 @@ static void test_editor_source(const char *top)
     if (!build(folder, &b)) { sh_mb_free(&b); return; }
     CHECK(sh_mb_write(&b, folder, &cause));
     CHECK(b.extra && strstr(b.extra, SALT "_tile") && strstr(b.extra, "\"unknown/unknown\""));
+    CHECK(b.extra && strstr(b.extra, "Canonical") && strstr(b.extra, "Secondo") && strstr(b.extra, "Terzo") &&
+          strstr(b.extra, "Quarto") && !strstr(b.extra, "Wrong") && !strstr(b.extra, "Tools") &&
+          !strstr(b.extra, "Cornice") && !strstr(b.extra, "\"en\":{"));
     physical = sh_mb_payload_path(folder, logical);
     source = physical ? (char *)sh_mb_read_file(physical, (size_t)-1, &len) : NULL;
     CHECK(physical && strstr(physical, ".build\\tile-") && source && !strcmp(source, native));
@@ -232,7 +266,7 @@ static void test_editor_source(const char *top)
     if (u.manifest) {
         CHECK(kept(&b, &u, "native/generated/decls/snapeditorentitydef/unknown/unknown.decl") == 0);
         CHECK(kept(&b, &u, logical) == 1 && kept(&b, &u, "entities/crate.decl") == 1);
-        CHECK(strstr(u.manifest, "Frame") && strstr(u.manifest, "Cornice") && !strstr(u.manifest, "Hidden") &&
+        CHECK(strstr(u.manifest, "Frame") && !strstr(u.manifest, "Cornice") && !strstr(u.manifest, "Hidden") &&
               !strstr(u.manifest, "shared/tools") && !strstr(u.manifest, "unknown/unknown") && !strstr(u.manifest, "editor/"));
         memcpy(old_hash, u.hash, sizeof old_hash);
     }
@@ -710,9 +744,9 @@ static void test_map_root(const char *top)
               !strstr(u.manifest, "\"layer\":3"));
         CHECK(strstr(u.manifest, "rules_name") && !strstr(u.manifest, "crate_name") && !strstr(u.manifest, "barrel_name"));
         /* and the strings nothing of the mod shows: the line a map's own text names and every edit of a game
-         * string, in each language that gives it; an editor label stays with the author's folder */
-        CHECK(strstr(u.manifest, "\"#str_subtitle_line\":\"Hold the line\"") && strstr(u.manifest, "Tenez la ligne") &&
-              strstr(u.manifest, "\"#swf_guis_bfgmarq3\":\"Sign\"") && strstr(u.manifest, "\"swf_guis_bfgmarq3\":\"Signe\"") &&
+         * string, once per key; an editor label stays with the author's folder */
+        CHECK(strstr(u.manifest, "\"#str_subtitle_line\":\"Hold the line\"") && !strstr(u.manifest, "Tenez la ligne") &&
+              strstr(u.manifest, "\"#swf_guis_bfgmarq3\":\"Sign\"") && !strstr(u.manifest, "Signe") &&
               strstr(u.manifest, "\"dlc_weapon_boomerang\":\"Mine\"") &&
               strstr(u.manifest, "\"#str_snapentity_demon_baron\":\"Big\"") && !strstr(u.manifest, "night_title"));
         if (!strstr(u.manifest, "subtitle_line")) fprintf(stderr, "  support manifest %s\n", u.manifest);
@@ -1982,6 +2016,7 @@ int main(void)
     if (!mt_temp_dir("modunit", top, sizeof top)) { fprintf(stderr, "no temp folder\n"); return 1; }
     sh_mb_set_script_check(script_ok);
     test_keys();
+    test_published_labels(top);
     test_editor_source(top);
     test_monitor_inheritance(top);
     test_closure(top);

@@ -1,3 +1,4 @@
+#include "strcatalog.h"
 #include "editor_settings.h"
 #include "editor_sheets.h"
 #include "editor_panel_schema.h"
@@ -222,7 +223,6 @@ typedef struct setting_row {
 
 typedef struct settings_group {
     int map_scope, failed;
-    const char *locale;
     sh_json_object prefs;
     setting_row *rows;
     size_t count, capacity;
@@ -258,7 +258,7 @@ static void release_rows(void *user)
 }
 
 static int collect_row(settings_group *g, const char *salt, const sh_json_member *m,
-                       const sh_json_object *en, const sh_json_object *local)
+                       const sh_json_object *strings)
 {
     sh_json_object fields = {0};
     char *title = NULL, *desc = NULL;
@@ -289,8 +289,7 @@ static int collect_row(settings_group *g, const char *salt, const sh_json_member
     r->label = ep_tag(salt, title);
     r->help = ep_tag(salt, desc ? desc : title);
     if (!r->key || !r->label || !r->help) goto done;
-    text = sh_strkey_value(local, r->label + 5);
-    if (!text) text = sh_strkey_value(en, r->label + 5);
+    text = sh_strkey_value(strings, r->label + 5);
     r->caption = sh_strids_label(r->label);
     if (!r->caption) r->caption = text ? ep_string(text) : _strdup(m->key);
     if (!r->caption) goto done;
@@ -310,7 +309,7 @@ done:
 static void collect(void *ctx, const char *salt, const char *hash, int place, const char *extra)
 {
     settings_group *g = (settings_group *)ctx;
-    sh_json_object root = {0}, ui = {0}, settings = {0}, strings = {0}, en = {0}, loc = {0};
+    sh_json_object root = {0}, ui = {0}, settings = {0}, strings = {0};
     size_t i;
     sh_modserve_scope_info scope;
     if (g->map_scope && sh_modserve_scope_enabled() &&
@@ -318,19 +317,15 @@ static void collect(void *ctx, const char *salt, const char *hash, int place, co
     if (g->failed || place || !ep_object(extra, &root) ||
         !ep_object(sh_json_object_get(&root, "editor"), &ui) ||
         !ep_object(sh_json_object_get(&ui, "settings"), &settings)) goto done;
-    ep_object(sh_json_object_get(&root, "strings"), &strings);
-    ep_object(sh_json_object_get(&strings, "en"), &en);
-    if (strcmp(g->locale, "en")) ep_object(sh_json_object_get(&strings, g->locale), &loc);
+    (void)sh_catalog_read(sh_json_object_get(&root, "strings"), &strings);
     for (i = 0; i < settings.count; ++i) {
-        if (!collect_row(g, salt, &settings.members[i], &en, &loc)) { g->failed = 1; break; }
+        if (!collect_row(g, salt, &settings.members[i], &strings)) { g->failed = 1; break; }
     }
 done:
     sh_json_object_free(&root);
     sh_json_object_free(&ui);
     sh_json_object_free(&settings);
     sh_json_object_free(&strings);
-    sh_json_object_free(&en);
-    sh_json_object_free(&loc);
 }
 
 static char *read_preferences(void)
@@ -373,20 +368,17 @@ void sh_editor_setting_list_free(sh_editor_setting_list *list)
 typedef struct typed_collect_ctx {
     int map_scope;
     int failed;
-    const char *locale;
     sh_json_object prefs;
     sh_editor_setting_list *out;
 } typed_collect_ctx;
 
-static char *resolve_localized(const char *tag, const sh_json_object *local,
-                               const sh_json_object *en, const char *fallback)
+static char *resolve_localized(const char *tag, const sh_json_object *strings, const char *fallback)
 {
     char *lbl = tag ? sh_strids_label(tag) : NULL;
     const char *text;
     if (lbl) return lbl;
     if (tag && !_strnicmp(tag, "#str_", 5)) {
-        text = sh_strkey_value(local, tag + 5);
-        if (!text) text = sh_strkey_value(en, tag + 5);
+        text = sh_strkey_value(strings, tag + 5);
         if (text) {
             lbl = ep_string(text);
             if (lbl) return lbl;
@@ -396,7 +388,7 @@ static char *resolve_localized(const char *tag, const sh_json_object *local,
 }
 
 static int collect_typed_row(typed_collect_ctx *ctx, const char *salt, const sh_json_member *m,
-                             const sh_json_object *en, const sh_json_object *local)
+                             const sh_json_object *strings)
 {
     sh_json_object fields = {0};
     sh_editor_setting_entry entry;
@@ -426,8 +418,8 @@ static int collect_typed_row(typed_collect_ctx *ctx, const char *salt, const sh_
     entry.label_tag = ep_tag(salt, title);
     entry.help_tag = ep_tag(salt, desc ? desc : title);
     if (!entry.key || !entry.salt || !entry.id || !entry.label_tag || !entry.help_tag) goto done;
-    entry.caption = resolve_localized(entry.label_tag, local, en, m->key);
-    entry.description = desc ? resolve_localized(entry.help_tag, local, en, "") : sh_text("");
+    entry.caption = resolve_localized(entry.label_tag, strings, m->key);
+    entry.description = desc ? resolve_localized(entry.help_tag, strings, "") : sh_text("");
     if (!entry.caption || !entry.description) goto done;
     raw_group = sh_json_object_get(&fields, "group");
     if (raw_group) entry.group = ep_string(raw_group);
@@ -469,7 +461,7 @@ done:
 static void collect_typed_cb(void *user, const char *salt, const char *hash, int place, const char *extra)
 {
     typed_collect_ctx *ctx = (typed_collect_ctx *)user;
-    sh_json_object root = {0}, ui = {0}, settings = {0}, strings = {0}, en = {0}, loc = {0};
+    sh_json_object root = {0}, ui = {0}, settings = {0}, strings = {0};
     sh_modserve_scope_info scope;
     size_t i;
     if (ctx->map_scope && sh_modserve_scope_enabled() &&
@@ -477,11 +469,9 @@ static void collect_typed_cb(void *user, const char *salt, const char *hash, int
     if (ctx->failed || place || !ep_object(extra, &root) ||
         !ep_object(sh_json_object_get(&root, "editor"), &ui) ||
         !ep_object(sh_json_object_get(&ui, "settings"), &settings)) goto done;
-    ep_object(sh_json_object_get(&root, "strings"), &strings);
-    ep_object(sh_json_object_get(&strings, "en"), &en);
-    if (strcmp(ctx->locale, "en")) ep_object(sh_json_object_get(&strings, ctx->locale), &loc);
+    (void)sh_catalog_read(sh_json_object_get(&root, "strings"), &strings);
     for (i = 0; i < settings.count; ++i) {
-        if (!collect_typed_row(ctx, salt, &settings.members[i], &en, &loc)) {
+        if (!collect_typed_row(ctx, salt, &settings.members[i], &strings)) {
             ctx->failed = 1;
             break;
         }
@@ -491,8 +481,6 @@ done:
     sh_json_object_free(&ui);
     sh_json_object_free(&settings);
     sh_json_object_free(&strings);
-    sh_json_object_free(&en);
-    sh_json_object_free(&loc);
 }
 
 int sh_editor_settings_collect_typed(int map_scope, sh_editor_setting_list *out)
@@ -502,7 +490,6 @@ int sh_editor_settings_collect_typed(int map_scope, sh_editor_setting_list *out)
     memset(out, 0, sizeof *out);
     memset(&ctx, 0, sizeof ctx);
     ctx.map_scope = map_scope != 0;
-    ctx.locale = sh_strids_locale();
     ctx.out = out;
     if (!ctx.map_scope) {
         char *raw = read_preferences();
@@ -660,7 +647,6 @@ static int begin_group(void *user, void *editor, void *map)
     (void)editor;
     (void)map;
     release_rows(g);
-    g->locale = sh_strids_locale();
     if (!g->map_scope) {
         char *raw = read_preferences();
         if (!ep_object(raw, &g->prefs)) {

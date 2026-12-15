@@ -1549,11 +1549,11 @@ typedef struct mb_sk_ctx {
     size_t n, cap;
     sh_mb_strkey *keys;
     size_t nkeys, kcap;
-    const char *lang, *lang_end;   /* the language object being walked */
+    const char *lang, *lang_end;   /* the current table or legacy group */
     int failed;
 } mb_sk_ctx;
 
-/* Whether the language object [lang, end) already has the key `name`. */
+/* Whether the current object [lang, end) already has the key `name`. */
 typedef struct mb_sk_find { const char *name; int hit; } mb_sk_find;
 static int mb_sk_find_cb(void *vctx, const char *key, size_t key_len, const char *value, const char *value_end)
 {
@@ -1659,20 +1659,26 @@ static int mb_sk_key(void *vctx, const char *key, size_t key_len, const char *va
     return 1;
 }
 
-static int mb_sk_language(void *vctx, const char *key, size_t key_len, const char *value, const char *value_end)
+static int mb_sk_label(void *vctx, const char *key, size_t key_len, const char *value, const char *value_end)
 {
     mb_sk_ctx *c = (mb_sk_ctx *)vctx;
-    (void)key; (void)key_len;
-    if (*value != '{') return 1;
+    if (*value != '{') return mb_sk_key(vctx, key, key_len, value, value_end);
+    const char *start = c->lang, *end = c->lang_end;
     c->lang = value;
     c->lang_end = value_end;
-    return mb_sk_members(value, value_end, mb_sk_key, vctx) != NULL;
+    int ok = mb_sk_members(value, value_end, mb_sk_key, vctx) != NULL;
+    c->lang = start;
+    c->lang_end = end;
+    return ok;
 }
 
 static int mb_sk_top(void *vctx, const char *key, size_t key_len, const char *value, const char *value_end)
 {
     if (key_len != 9 || memcmp(key, "\"strings\"", 9) || *value != '{') return 1;
-    return mb_sk_members(value, value_end, mb_sk_language, vctx) != NULL;
+    mb_sk_ctx *c = (mb_sk_ctx *)vctx;
+    c->lang = value;
+    c->lang_end = value_end;
+    return mb_sk_members(value, value_end, mb_sk_label, vctx) != NULL;
 }
 
 void sh_mb_strkeys_free(sh_mb_strkey *keys, size_t count)
