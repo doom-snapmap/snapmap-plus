@@ -235,6 +235,18 @@
       "pattern": "48 83 EC 28 48 83 B9 C8 01 00 00 00 48 8B D1 75 17 48 8B 51",
       "rva_vk": "0x1159300",
       "rva_gl": "0x11584F0"
+    },
+    {
+      "name": "VfSnapRenderSlotDecals",
+      "doc": "idSnapRenderWorld entity render-slot builder jumps to the allowsDecals write (+0x33) when slot->renderModel (+0x70) is NULL, dereferencing NULL+0x150 whenever an entity has _empty/missing model and allowsDecals=true.",
+      "pattern": [
+        "48 8B 4F 70 48 85 C9 74 2A 48 8B 83 E0 01 00 00 48 85 C0 74 07 48 89 81",
+        "18 01 00 00 48 8B 03 80 B8 72 02 00 00 00 75 0B 48 8B 47 70 80 88 51 01",
+        "00 00 08 48 8B 03 F6 80 D0 03 00 00 08 74 0B 48 8B 47 70 80 88 50 01 00",
+        "00 02"
+      ],
+      "rva_vk": "0x12ABA8E",
+      "rva_gl": "0x12AB16E"
     }
   ]
 }

@@ -2333,9 +2333,27 @@ done:
     return marked;
 }
 
-static int ms_gates_ok(const ms_index *x, const ms_file *f)
+/* Whether a file belongs to the part of a refresh asked for. A renderParm
+ * goes with the editor part, which runs first, so it is parsed before any
+ * material of either part resolves it (SH_MODSERVE_RANK_RENDERPARM). */
+static int ms_in_part(const ms_file *f, int part)
 {
-    return !ms_req_needs(ms_gate_of(x, f)) || ms_gates_live_for(x, f);
+    int editor = f->editor_closure != 0 || (f->is_decl && f->rank == SH_MODSERVE_RANK_RENDERPARM);
+    return part == SH_MODSERVE_PART_ALL || (part == SH_MODSERVE_PART_EDITOR) == editor;
+}
+
+/* Matches sh_modserve_plan_block_unmet: a bundle whose cvar lost to another declared mod still refreshes, and in the
+ * editor an undeclared mod's Toybox closure refreshes without its requirements (req_off) so live subscription/install
+ * replaces stand-in or older definitions before SnapPaletteBuild copies fields out of them. */
+static int ms_refresh_gates_ok(const ms_index *x, const ms_file *f, const ms_file *ef)
+{
+    const ms_bundle *b = ms_gate_of(x, ef);
+    if (!ms_req_needs(b) || ms_gates_live_for(x, ef)) return 1;
+    if (InterlockedCompareExchange((volatile LONG *)&b->req_lost_to, 0, 0)) return 1;
+    if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && ms_in_part(f, SH_MODSERVE_PART_EDITOR) &&
+        InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0))
+        return 1;
+    return 0;
 }
 
 /* A stand-in's own name (modserve.h SH_MODSERVE_STANDIN_DIR) once the open map declares a unit composition of its
@@ -2369,25 +2387,23 @@ static int ms_refresh_one(const ms_index *x, ms_file *f, int kind, sh_modserve_r
     /* A shadow the map scope withdrew goes back to the game's bytes, which need no gate. */
     it.kind = kind; it.shadow = f->is_shadow;
     it.gone = eff < 0;
-    it.gates_live = it.gone ? 1 : ms_gates_ok(x, ef);
+    it.gates_live = it.gone ? 1 : ms_refresh_gates_ok(x, f, ef);
     if (fn(context, &it) == 1) {
         InterlockedExchange(&f->refresh, 0);
-        /* What the engine holds is settled: not an early decl. */
+        /* What the engine holds is settled: not an early decl, unless it was refreshed ungated for editor preview or
+         * a lost requirement conflict and still needs a gated re-parse if a map later makes its requirements live. */
         if (kind == SH_MODSERVE_RF_DECL) {
-            InterlockedExchange(&f->reparse_tried, 1);
-            if (eff >= 0) InterlockedExchange((volatile LONG *)&x->files[eff].reparse_tried, 1);
+            if (!it.gone && ms_req_needs(ms_gate_of(x, ef)) && !ms_gates_live_for(x, ef) &&
+                (!f->is_shadow || InterlockedCompareExchange((volatile LONG *)&ef->opens, 0, 0) > 0)) {
+                if (InterlockedCompareExchange((volatile LONG *)&ef->opens, 0, 0) > 0)
+                    InterlockedExchange((volatile LONG *)&((ms_file *)ef)->opened_ungated, 1);
+            } else {
+                InterlockedExchange(&f->reparse_tried, 1);
+                if (eff >= 0) InterlockedExchange((volatile LONG *)&x->files[eff].reparse_tried, 1);
+            }
         }
     }
     return 1;
-}
-
-/* Whether a file belongs to the part of a refresh asked for. A renderParm
- * goes with the editor part, which runs first, so it is parsed before any
- * material of either part resolves it (SH_MODSERVE_RANK_RENDERPARM). */
-static int ms_in_part(const ms_file *f, int part)
-{
-    int editor = f->editor_closure != 0 || (f->is_decl && f->rank == SH_MODSERVE_RANK_RENDERPARM);
-    return part == SH_MODSERVE_PART_ALL || (part == SH_MODSERVE_PART_EDITOR) == editor;
 }
 
 int sh_modserve_each_refresh(sh_modserve_refresh_fn fn, void *context)
@@ -2503,7 +2519,7 @@ int sh_modserve_refresh_editor_pending(void)
         if (!InterlockedCompareExchange((volatile LONG *)&f->refresh, 0, 0)) continue;
         /* An item waiting for its bundle's gates is not applied now either. */
         eff = ms_scoped(x, i);
-        if (eff >= 0 && !ms_gates_ok(x, &x->files[eff])) continue;
+        if (eff >= 0 && !ms_refresh_gates_ok(x, f, &x->files[eff])) continue;
         if (eff < 0 && !f->is_shadow) continue;   /* a withdrawn name waits for a map that serves it */
         n++;
     }

@@ -100,6 +100,9 @@ static const void *g_model_check_returns[2];
 static __declspec(thread) const char *t_model_name;
 static __declspec(thread) unsigned t_model_check;
 static __declspec(thread) int t_editor_preview_pass;
+static __declspec(thread) int t_in_palette_before_build;
+static volatile LONG g_palette_wanted;
+static volatile LONG g_palette_reparse_dirty;
 static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
@@ -1290,7 +1293,7 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
         int n = sh_modserve_plan_split(plan, &kept, &rest);
         if (n > 0) {
             me_closure c;
-            int ra = -1, rb = 0, part = g_refresh_part;
+            int ra = -1, rb = 0, part = g_refresh_part, saved_preview = t_editor_preview_pass;
             int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
             me_closure_begin(&c);
             __try {
@@ -1302,7 +1305,7 @@ static int me_run(sh_modserve_plan *plan, const char *phase)
                 if (preview_scope) me_reload_ungated_ex(phase, 0, 1);
             } __finally {
                 g_refresh_part = part;
-                t_editor_preview_pass = 0;
+                t_editor_preview_pass = saved_preview;
             }
             sh_modserve_plan_merge_ready(plan, &kept);
             if (rest.count) {
@@ -1734,6 +1737,34 @@ static void me_weapon_family_after_reload(unsigned char *decl, const char *reque
     }
 }
 
+/* Whether the live built palette holds a row for `decl` (a snapEditorEntityDef, or the entityDef a row points at):
+ * SnapPaletteBuild copies model (+0x1a0), clipModelName, scale and bounds out of both at build time, so an in-place
+ * re-parse outside sh_modserve_palette_before_build leaves the built row stale until the palette rebuilds. */
+static int me_palette_uses_decl(const char *type, const void *decl)
+{
+    const unsigned char *palette;
+    void *entries = NULL;
+    int count = 0, is_sedef, i;
+    if (!decl || !type) return 0;
+    is_sedef = !_stricmp(type, "snapEditorEntityDef");
+    if (!is_sedef && _stricmp(type, "entityDef")) return 0;
+    palette = (const unsigned char *)sh_timeline_tile_palette();
+    if (!palette || !sh_read_ptr(palette + PAL_ENTRIES_OFF, &entries) || !entries ||
+        !sh_read_i32(palette + PAL_COUNT_OFF, &count) || count <= 0 || count > PAL_MAX)
+        return 0;
+    for (i = 0; i < count; ++i) {
+        const unsigned char *entry = (const unsigned char *)entries + (size_t)i * PAL_STRIDE;
+        void *sedef = NULL, *target = NULL;
+        if (!sh_read_ptr(entry, &sedef) || !sedef) continue;
+        if (is_sedef) {
+            if (sedef == decl) return 1;
+        } else if (sh_read_ptr((const unsigned char *)sedef + SEDEF_ENTITYDEF_OFF, &target) && target == decl) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int me_reparse_one(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
 {
     me_reparse *r = (me_reparse *)context;
@@ -1809,6 +1840,8 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
             }
             if (!r->inherited && !(d[RES_STATE_OFF] & 3) && !_stricmp(type, "snapEditorEntityDef"))
                 me_editor_root(r, d);
+            if (!t_in_palette_before_build && !(d[RES_STATE_OFF] & 3) && me_palette_uses_decl(type, d))
+                InterlockedExchange(&g_palette_reparse_dirty, 1);
         }
         result = 1;
     } __except (me_fault_filter(GetExceptionCode())) {
@@ -2376,6 +2409,7 @@ static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh
     if (g_mark_depth) { me_refresh_apply_part(phase, in_heap, out, g_refresh_part); return; }
     if (g_bound && me_on_main() == 1 && sh_modserve_refresh_editor_pending() > 0) {
         me_closure c;
+        int saved_preview = t_editor_preview_pass;
         int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
         me_closure_begin(&c);
         __try {
@@ -2384,7 +2418,7 @@ static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh
             me_closure_end(&c, phase, "editor rows' refresh");
             if (preview_scope) me_reload_ungated_ex(phase, in_heap, 1);
         } __finally {
-            t_editor_preview_pass = 0;
+            t_editor_preview_pass = saved_preview;
         }
         me_refresh_apply_part(phase, in_heap, out, SH_MODSERVE_PART_REST);
         return;
@@ -2411,7 +2445,6 @@ static volatile LONG g_refresh_watch;
 /* The editor side of a refresh (main thread, not in Play): new gameplay decls of mods in use are registered as a
  * map's activation would, and changed editor rows rebuild the live palette (the 'sh_mods palette rebuild' path).
  * With no palette yet, the first editor entry builds it with every row. */
-static volatile LONG g_palette_wanted;
 static volatile LONG g_refresh_listing;
 static volatile LONG g_palette_revision;
 static __declspec(thread) LONG g_building_revision;
@@ -2419,6 +2452,7 @@ static __declspec(thread) LONG g_building_revision;
 static int me_palette_pending(void)
 {
     return InterlockedCompareExchange(&g_palette_wanted, 0, 0) ||
+           InterlockedCompareExchange(&g_palette_reparse_dirty, 0, 0) ||
            InterlockedCompareExchange(&g_palette_revision, 0, 0) != sh_modserve_row_revision();
 }
 
@@ -2472,6 +2506,22 @@ static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
     }
 }
 
+static void me_rebuild_palette_after_reparse(const char *phase, sh_modserve_refresh *r)
+{
+    if (t_in_palette_before_build || !sh_timeline_tile_palette() ||
+        !InterlockedExchange(&g_palette_reparse_dirty, 0))
+        return;
+    if (modserve_palette_rebuild_requested()) {
+        if (r && r->palette == 0) r->palette = 1;
+        me_rlog("refresh: palette-referenced definitions changed; palette rebuilt at the %s", phase);
+    } else {
+        InterlockedExchange(&g_palette_wanted, 1);
+        if (r && r->palette == 0) r->palette = -1;
+        me_rlog("refresh: palette-referenced definitions changed; palette rebuild refused at the %s; "
+                "'sh_mods palette rebuild' retries it", phase);
+    }
+}
+
 static int me_refresh_main(void *context)
 {
     sh_modserve_refresh r;
@@ -2491,6 +2541,7 @@ static int me_refresh_main(void *context)
     if (r.palette >= 0 && d.pending) {
         me_refresh_apply("return to the editor", 0, &r);
         if (rows && sh_timeline_tile_palette()) me_keep_rows("return to the editor");
+        if (r.palette == 0) me_rebuild_palette_after_reparse("return to the editor", &r);
     }
     sh_modserve_last_diff(&d);
     me_rlog("refresh: deferred changes applied at the return to the editor: %d re-parsed, %d reloaded, %d registered, "
@@ -2593,6 +2644,7 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
         if (r.palette >= 0 && d.pending) {
             me_refresh_apply("rescan", 0, &r);
             if (rows && sh_timeline_tile_palette()) me_keep_rows("rescan");
+            if (r.palette == 0) me_rebuild_palette_after_reparse("rescan", &r);
             sh_modserve_last_diff(&d);
         }
     }
@@ -2704,6 +2756,15 @@ int sh_modserve_scope_apply(const char *phase)
     if (g_bound && d.pending) {
         me_refresh_apply(phase, 0, &r);
         me_reload_ungated(phase, 0);
+        if (!t_in_palette_before_build && !g_play_entry && me_in_play() != 1 &&
+            InterlockedCompareExchange(&g_palette_reparse_dirty, 0, 0) && sh_timeline_tile_palette()) {
+            if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR) {
+                me_rebuild_palette_after_reparse(phase, NULL);
+                if (me_palette_pending()) me_refresh_watch();
+            } else {
+                me_refresh_watch();
+            }
+        }
     }
     sh_modserve_last_diff(&d);
     me_log("scope: %s: %d decl(s) re-parsed, %d model(s) and image(s) reloaded, %d requirement cvar(s) changed, "
@@ -2908,36 +2969,44 @@ static int me_editor_rows(const char *phase, int first, int *todo)
     /* The pass's watermark covers its registration, the refresh its sources
      * publish, and the keeper (me_run neither splits nor nests another). */
     {
-        int part = g_refresh_part;
+        int part = g_refresh_part, saved_preview = t_editor_preview_pass;
+        int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
         if (!g_mark_depth++) me_lookups_open();
-        g_refresh_part = SH_MODSERVE_PART_ALL;
-        ready = me_run(&plan, phase);
-        g_refresh_part = part;
-    }
-    {
-        me_keep keep = { 0 };
-        sh_process_heap_scope heap = { 0 };
-        int refs = 0;
-        keep.mark = mark.ok ? &mark : NULL;
-        /* Inside process heap 0, as registration: an object created here outlives every map. */
-        if (sh_process_heap_enter(&g_heap, &heap)) {
-            __try { refs = sh_modserve_editor_refs(&plan, me_keep_ref, &keep); }
-            __finally { if (!sh_process_heap_leave(&heap)) me_log("%s: process heap scope did not balance", phase); }
+        __try {
+            if (preview_scope) t_editor_preview_pass = 1;
+            g_refresh_part = SH_MODSERVE_PART_ALL;
+            ready = me_run(&plan, phase);
+            g_refresh_part = part;
+            {
+                me_keep keep = { 0 };
+                sh_process_heap_scope heap = { 0 };
+                int refs = 0;
+                keep.mark = mark.ok ? &mark : NULL;
+                /* Inside process heap 0, as registration: an object created here outlives every map. */
+                if (sh_process_heap_enter(&g_heap, &heap)) {
+                    __try { refs = sh_modserve_editor_refs(&plan, me_keep_ref, &keep); }
+                    __finally { if (!sh_process_heap_leave(&heap)) me_log("%s: process heap scope did not balance", phase); }
+                }
+                if (refs && (keep.kept || keep.missing))
+                    me_log("%s: %d decl(s) editor rows point at kept for the session (%d created here, %d parsed here, %d older), %d already permanent, %d not found",
+                           phase, keep.kept, keep.created, keep.loaded, keep.older, keep.permanent, keep.missing);
+            }
+            g_mark_depth--;
+            if (mark.ok) {
+                sh_modserve_raised raised;
+                if (sh_modserve_watermark_raise(g_res_head, &mark, &raised) && raised.created)
+                    me_log("%s: %u resource(s) the rows' closure created kept for the session (%u new, %u lists): %s",
+                           phase, raised.raised, raised.created, raised.lists, raised.summary);
+                else if (!raised.lists) me_log("%s: resource lists could not be walked after the pass; closure not raised", phase);
+            }
+            sh_modserve_watermark_free(&mark);
+            if (!g_mark_depth) me_lookups_close(phase, "rows' closure");
+            if (preview_scope) me_reload_ungated_ex(phase, 0, 1);
+        } __finally {
+            g_refresh_part = part;
+            t_editor_preview_pass = saved_preview;
         }
-        if (refs && (keep.kept || keep.missing))
-            me_log("%s: %d decl(s) editor rows point at kept for the session (%d created here, %d parsed here, %d older), %d already permanent, %d not found",
-                   phase, keep.kept, keep.created, keep.loaded, keep.older, keep.permanent, keep.missing);
     }
-    g_mark_depth--;
-    if (mark.ok) {
-        sh_modserve_raised raised;
-        if (sh_modserve_watermark_raise(g_res_head, &mark, &raised) && raised.created)
-            me_log("%s: %u resource(s) the rows' closure created kept for the session (%u new, %u lists): %s",
-                   phase, raised.raised, raised.created, raised.lists, raised.summary);
-        else if (!raised.lists) me_log("%s: resource lists could not be walked after the pass; closure not raised", phase);
-    }
-    sh_modserve_watermark_free(&mark);
-    if (!g_mark_depth) me_lookups_close(phase, "rows' closure");
     me_keep_resources(phase, 0);
     for (i = 0; i < plan.count; ++i) {
         if (plan.steps[i].rank != SH_MODSERVE_RANK_SEDEF) continue;
@@ -2969,24 +3038,30 @@ static void me_pass_prelude(const char *phase)
 
 void sh_modserve_palette_before_build(void)
 {
-    int first = !InterlockedExchange(&g_editor_pass_done, 1), todo = 0;
-    if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
-    g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
-    InterlockedExchange(&g_palette_wanted, 0);
-    me_pass_prelude("editor");
-    if (!g_bound) return;
-    if (!sh_modserve_active()) { me_reparse_early("editor", 0); return; }
-    me_ensure_probe();
-    (void)sh_companions_ensure("editor");
-    /* A palette pass is the editor's: the PLAY mode a hub launch set at its launch boundary (modpublished.c),
-     * which nothing ends, must not refuse undeclared rows' sources here (the editor's tick resets it too). */
-    if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY && me_in_play() != 1 && me_on_main() == 1 &&
-        sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0)
-        (void)sh_modserve_scope_apply("editor");
-    int ready = me_editor_rows("editor", first, &todo);
-    if (ready < 0) g_building_revision = 0;
-    if (ready == SH_MODSERVE_RESTART_REQUIRED) return;
-    (void)me_refresh_direct_actors();
+    int first = !InterlockedExchange(&g_editor_pass_done, 1), todo = 0, saved_building = t_in_palette_before_build;
+    t_in_palette_before_build = 1;
+    __try {
+        if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
+        g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
+        InterlockedExchange(&g_palette_wanted, 0);
+        InterlockedExchange(&g_palette_reparse_dirty, 0);
+        me_pass_prelude("editor");
+        if (!g_bound) return;
+        if (!sh_modserve_active()) { me_reparse_early("editor", 0); return; }
+        me_ensure_probe();
+        (void)sh_companions_ensure("editor");
+        /* A palette pass is the editor's: the PLAY mode a hub launch set at its launch boundary (modpublished.c),
+         * which nothing ends, must not refuse undeclared rows' sources here (the editor's tick resets it too). */
+        if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY && me_in_play() != 1 && me_on_main() == 1 &&
+            sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0)
+            (void)sh_modserve_scope_apply("editor");
+        int ready = me_editor_rows("editor", first, &todo);
+        if (ready < 0) g_building_revision = 0;
+        if (ready == SH_MODSERVE_RESTART_REQUIRED) return;
+        (void)me_refresh_direct_actors();
+    } __finally {
+        t_in_palette_before_build = saved_building;
+    }
 }
 
 int sh_modserve_launch_preload(const char *why)
@@ -3681,7 +3756,14 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     me_log("%s: activated %d bundles (%d steps, %d ready, %d blocked, %d not installed) in %.1f ms", phase, n - unknown,
            plan.count, ready < 0 ? 0 : ready, plan.blocked, unknown, me_now_ms() - t0);
     sh_modserve_plan_free(&plan);
-    if (ready >= 0) me_sync_rows(bundle_hashes, n);
+    if (ready >= 0) {
+        me_sync_rows(bundle_hashes, n);
+        if (!t_in_palette_before_build && !g_play_entry && me_in_play() != 1 &&
+            InterlockedCompareExchange(&g_palette_reparse_dirty, 0, 0) && sh_timeline_tile_palette()) {
+            me_rebuild_palette_after_reparse(phase, NULL);
+            if (me_palette_pending()) me_refresh_watch();
+        }
+    }
     return ready;
 }
 

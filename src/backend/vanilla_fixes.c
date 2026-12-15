@@ -1251,6 +1251,11 @@ static const vf_lea_call_site g_vf_nop_call_sites[] = {
 #define VF_VMTR_LOOP_CMP_OFF 0x119u
 #define VF_VMTR_LOOP_IMM_OFF 0x11Bu
 
+/* idSnapRenderWorld entity render-slot builder checks slot->renderModel (+0x70) != NULL with JZ +0x2A (to +0x33),
+ * landing on the unguarded allowsDecals flag write (`OR byte ptr [RAX+0x150], 2`) instead of +0x4A. */
+#define VF_SIG_SNAP_RENDER_SLOT_DECALS SH_SIGNATURES[SH_SIG_VfSnapRenderSlotDecals]   /* src/sdk/sigs/backend/vanilla_fixes.json */
+#define VF_SNAP_DECALS_JZ_IMM_OFF 0x08u
+
 /* Allowlist-guarded near-relay print call sites (silences only exact stock entries, never mod/user errors). */
 enum {
     VF_RELAY_UNKNOWN_CMD = 0,
@@ -1296,6 +1301,34 @@ static int vf_check_vmtr_loop_site(const uint8_t *fn)
     return memcmp(b, exp, sizeof exp) == 0;
 }
 
+static int vf_check_snap_render_slot_decals_site(const uint8_t *site)
+{
+    uint8_t head[9], decals[23], next[10];
+    static const uint8_t exp_head[9] = {
+        0x48, 0x8B, 0x4F, 0x70, /* MOV RCX, [RDI+0x70] */
+        0x48, 0x85, 0xC9,       /* TEST RCX, RCX */
+        0x74, 0x2A              /* JZ +0x2A (-> +0x33) */
+    };
+    static const uint8_t exp_decals[23] = {
+        0x48, 0x8B, 0x03,                         /* MOV RAX, [RBX] */
+        0xF6, 0x80, 0xD0, 0x03, 0x00, 0x00, 0x08, /* TEST byte [RAX+0x3D0], 8 */
+        0x74, 0x0B,                               /* JZ +0x0B (-> +0x4A) */
+        0x48, 0x8B, 0x47, 0x70,                   /* MOV RAX, [RDI+0x70] */
+        0x80, 0x88, 0x50, 0x01, 0x00, 0x00, 0x02  /* OR byte [RAX+0x150], 2 */
+    };
+    static const uint8_t exp_next[10] = {
+        0x48, 0x8B, 0x03,                         /* MOV RAX, [RBX] */
+        0x83, 0xB8, 0xC8, 0x03, 0x00, 0x00, 0x03  /* CMP dword [RAX+0x3C8], 3 */
+    };
+    if (!site) return 0;
+    return sh_safe_read(site, head, sizeof head) &&
+           sh_safe_read(site + 0x33u, decals, sizeof decals) &&
+           sh_safe_read(site + 0x4Au, next, sizeof next) &&
+           memcmp(head, exp_head, sizeof exp_head) == 0 &&
+           memcmp(decals, exp_decals, sizeof exp_decals) == 0 &&
+           memcmp(next, exp_next, sizeof exp_next) == 0;
+}
+
 int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan_out)
 {
     sig_result r;
@@ -1327,6 +1360,8 @@ int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan
         !vf_check_restart_render_site((const uint8_t *)r.addr)) return 0;
     if (sig_resolve_one(module_base, &VF_SIG_VMTR_LOAD_LOOP, &r) != SIG_OK ||
         !vf_check_vmtr_loop_site((const uint8_t *)r.addr)) return 0;
+    if (sig_resolve_one(module_base, &VF_SIG_SNAP_RENDER_SLOT_DECALS, &r) != SIG_OK ||
+        !vf_check_snap_render_slot_decals_site((const uint8_t *)r.addr)) return 0;
 
     for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
         if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_nop_call_sites[i].sig], &r) != SIG_OK ||
@@ -1358,6 +1393,7 @@ static sh_patch_handle g_vf_threat_patch;
 static sh_patch_handle g_vf_swffont_patch;
 static sh_patch_handle g_vf_restart_render_patch;
 static sh_patch_handle g_vf_vmtr_loop_patch;
+static sh_patch_handle g_vf_snap_decals_patch;
 static sh_patch_handle g_vf_nop_call_patches[sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]];
 static sh_patch_handle g_vf_relay_patches[VF_RELAY_COUNT];
 static uint8_t        *g_vf_relay_page = NULL;
@@ -1484,7 +1520,7 @@ static int vf_nop_site(uint8_t *addr, size_t n, sh_patch_handle *h)
 int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const uint8_t *module_base)
 {
     int atlas_ok = 0, gm_ok = 0, vk_pipe_ok = 0, upg_ok = 0, dump_ok = 0, swf_ok = 0, threat_ok = 0, font_ok = 0;
-    int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0;
+    int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0, decals_null_ok = 0;
     char line[320];
     sig_result r;
     size_t i;
@@ -1632,6 +1668,16 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
                               &g_vf_vmtr_loop_patch) == B2_PATCH_OK);
     }
 
+    /* 10b. idSnapRenderWorld render-slot builder: include allowsDecals ([RAX+0x150] |= 2) inside the
+     *      slot->renderModel != NULL guard (JZ +0x2A -> JZ +0x41 to +0x4A) so _empty/missing models never crash. */
+    if (sig_resolve_one(module_base, &VF_SIG_SNAP_RENDER_SLOT_DECALS, &r) == SIG_OK &&
+        vf_check_snap_render_slot_decals_site((const uint8_t *)r.addr)) {
+        static const uint8_t orig1[1] = { 0x2A };
+        static const uint8_t fix1[1]  = { 0x41 };
+        decals_null_ok = (code_patch((uint8_t *)r.addr + VF_SNAP_DECALS_JZ_IMM_OFF, orig1, fix1, 1u,
+                                     &g_vf_snap_decals_patch) == B2_PATCH_OK);
+    }
+
     /* 11. Pure stock dev/noise single-call NOPs (Chroma "Found DLL methods!", Bink staticResource
      *     dtor, FX client ahead, shell_map envSuit/PVS, SnapMap ambientsh/influence/demonSpawner,
      *     hands reset null, scoreboard SWF no sound world, empty traversal entity). */
@@ -1651,9 +1697,9 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
 
     g_vf_early_installed = 1;
     _snprintf_s(line, sizeof line, _TRUNCATE,
-                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, clean_nops=%d/%u, relays=%d/%u)",
+                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, decals_null=%d, clean_nops=%d/%u, relays=%d/%u)",
                 atlas_ok, vk_pipe_ok, gm_ok, upg_ok, dump_ok, swf_ok, threat_ok, font_ok,
-                restart_ok, vmtr_ok, clean_nops,
+                restart_ok, vmtr_ok, decals_null_ok, clean_nops,
                 (unsigned)(sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]),
                 clean_relays, (unsigned)VF_RELAY_COUNT);
     backend_log(line);

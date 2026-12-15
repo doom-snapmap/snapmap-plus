@@ -3132,6 +3132,12 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfRestartRenderUnsync",
       "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
       0x1900730u, 0x18F9670u },
+    /* idSnapRenderWorld entity render-slot builder jumps to the allowsDecals write (+0x33) when slot->renderModel (+0x70) is NULL, dereferencing NULL+0x150 whenever an entity has _empty/missing model and allowsDecals=true. */
+    { "VfSnapRenderSlotDecals",
+      "48 8B 4F 70 48 85 C9 74 2A 48 8B 83 E0 01 00 00 48 85 C0 74 07 48 89 81 18 01 00 00 48 8B 03 80 "
+      "B8 72 02 00 00 00 75 0B 48 8B 47 70 80 88 51 01 00 00 08 48 8B 03 F6 80 D0 03 00 00 08 74 0B 48 "
+      "8B 47 70 80 88 50 01 00 00 02",
+      0x12ABA8Eu, 0x12AB16Eu },
     /* idResource::~idResource staticResource warning fired 16x when boot intro Bink videos unload. */
     { "VfStaticResDtor1",
       "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83 79 28 04 "
@@ -3394,8 +3400,8 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     8, 8, 8, 8, 8, 8, 8, 8, 4, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28,
     28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29,
     29, 29, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29,
-    8, 8, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
+    18, 18, 18, 18, 18, 18, 18, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29,
+    29, 8, 8, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {

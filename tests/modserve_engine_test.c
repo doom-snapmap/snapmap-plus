@@ -175,7 +175,7 @@ void sh_printf(const char *fmt, ...)
 void *sh_resolve_cmdsys(const sig_result *results, size_t n, const uint8_t *module_base)
 { (void)results; (void)n; (void)module_base; return NULL; }
 static unsigned char fe_palette[32], fe_palette_rows[2 * PAL_STRIDE];
-static unsigned char fe_new_sedef[SEDEF_NAME_OFF + sizeof(void *)];
+static unsigned char fe_new_sedef[SEDEF_ENTITYDEF_OFF + sizeof(void *)];
 static unsigned char fe_record[0x58 + sizeof(void *)];
 static int fe_has_palette, fe_rebuilds, fe_native_palette_callbacks, fe_holding;
 
@@ -1108,6 +1108,63 @@ static void test_boot_refreshes_an_existing_palette(void)
     mt_remove_tree(root);
 }
 
+static void test_reparse_of_palette_referenced_entitydef_rebuilds_palette(void)
+{
+    char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
+    sh_mb_bundle b1, b2;
+    sh_modserve_refresh r;
+    fe_res *ent;
+    int previous;
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    fe_reset();
+    CHECK(mt_temp_dir("palentdef", root, sizeof root));
+    g_source = fe_source;
+    g_render_system = &fe_render_slot;
+    snprintf(mod, sizeof mod, "%s\\pack", root);
+    mt_write(mod, "mod.json", "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"abcdefgh\"}}");
+    mt_write(mod, "entities\\placed.decl", "{ edit = { hideRenderModel = true; } }");
+    mt_write(mod, "decls\\snapeditorentitydef\\placed.decl", "{ edit = { entityDef = \"entities/placed\"; } }");
+    CHECK(sh_mb_build(mod, NULL, NULL, &b1) && sh_mb_write(&b1, mod, &why));
+    CHECK(sh_modserve_index_build(root) == 1);
+
+    ent = fe_add("mods/abcdefgh/placed", 4, 0);
+    CHECK(sh_modserve_open("generated/decls/entitydef/mods/abcdefgh/placed.decl", &bytes, &len) == 1);
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+
+    fe_has_palette = 1;
+    fe_native_palette_callbacks = 0;
+    *(void **)(fe_palette + PAL_ENTRIES_OFF) = fe_palette_rows;
+    *(int *)(fe_palette + PAL_COUNT_OFF) = 2;
+    *(void **)(fe_palette_rows + PAL_STRIDE) = fe_new_sedef;
+    *(const char **)(fe_new_sedef + SEDEF_NAME_OFF) = "mods/abcdefgh/placed";
+    *(void **)(fe_new_sedef + SEDEF_ENTITYDEF_OFF) = ent;
+    InterlockedExchange(&g_palette_revision, sh_modserve_row_revision());
+    InterlockedExchange(&g_palette_wanted, 0);
+    InterlockedExchange(&g_palette_reparse_dirty, 0);
+    InterlockedExchange(&g_editor_pass_done, 1);
+
+    /* Change ONLY entities\placed.decl (the snapEditorEntityDef row itself is untouched, so d.changed_rows == 0). */
+    mt_write(mod, "entities\\placed.decl", "{ edit = { hideRenderModel = false; } }");
+    free(why);
+    why = NULL;
+    CHECK(sh_mb_build(mod, NULL, NULL, &b2) && sh_mb_write(&b2, mod, &why));
+    CHECK(sh_modserve_index_rescan() == 1);
+
+    previous = fe_rebuilds;
+    memset(&r, 0, sizeof r);
+    CHECK(sh_modserve_refresh_after_rescan(&r) == 1);
+    CHECK(ent->loads == 1 && r.reparsed == 1 && r.palette == 1 && fe_rebuilds == previous + 1);
+    CHECK(!me_palette_pending());
+
+    *(void **)(fe_new_sedef + SEDEF_ENTITYDEF_OFF) = NULL;
+    fe_has_palette = 0;
+    sh_mb_free(&b1);
+    sh_mb_free(&b2);
+    free(why);
+    mt_remove_tree(root);
+}
+
 static DWORD WINAPI check_foreign_model_scope(LPVOID unused)
 {
     (void)unused;
@@ -1175,6 +1232,7 @@ int main(void)
     test_play_entry_activates_an_unactivated_listing();
     test_cold_boot_defers_weapon_inspector_until_editor_rows();
     test_boot_refreshes_an_existing_palette();
+    test_reparse_of_palette_referenced_entitydef_rebuilds_palette();
     if (g_failed) {
         fprintf(stderr, "modserve_engine_test: %d check(s) failed\n--- log ---\n%s", g_failed, g_log);
         return 1;

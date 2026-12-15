@@ -334,8 +334,18 @@ static void test_image(const char *path)
     CHECK(scratch_fn != NULL && mgr_slot != NULL && lod_bias != NULL);
     {
         int is_vk = -1;
+        const sig_result *decals = sig_lookup(results, total, "VfSnapRenderSlotDecals");
         CHECK(sh_vanilla_fixes_check_code_sites(base, &is_vk) == 1);
         CHECK(is_vk == (id->vulkan ? 1 : 0));
+        CHECK(decals && decals->status == SIG_OK && decals->addr != 0);
+        if (decals && decals->addr) {
+            const uint8_t *site = (const uint8_t *)decals->addr;
+            uintptr_t rva = (uintptr_t)(site - base);
+            CHECK(rva == (id->vulkan ? 0x12ABA8Eu : 0x12AB16Eu));
+            CHECK(site[7] == 0x74 && site[8] == 0x2A);
+            /* Patched JZ +0x41 (site + 9 + 0x41 == site + 0x4A) lands directly on the next null-safe block. */
+            CHECK(site[0x3D] == 0x74 && site[0x3E] == 0x0B && (0x3Fu + site[0x3E]) == (0x09u + 0x41u));
+        }
     }
     free(base);
 }

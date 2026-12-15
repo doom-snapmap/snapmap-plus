@@ -720,6 +720,7 @@ typedef enum sh_sig_id {
     SH_SIG_VfLoadMapDumpMem,
     SH_SIG_VfPvsOpenFailed,
     SH_SIG_VfRestartRenderUnsync,
+    SH_SIG_VfSnapRenderSlotDecals,
     SH_SIG_VfStaticResDtor1,
     SH_SIG_VfStaticResDtor2,
     SH_SIG_VfSwfFileNotFound,

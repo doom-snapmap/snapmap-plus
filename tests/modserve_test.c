@@ -8897,6 +8897,166 @@ static void test_play_cache_toybox(void)
     CHECK(!sh_modserve_palette_admit(view[0].pname, 1));
 }
 
+static int live_ws_refresh_visit(void *context, const sh_modserve_refresh_item *it)
+{
+    scope_seen *s = (scope_seen *)context;
+    size_t at = strlen(s->order);
+    _snprintf_s(s->order + at, sizeof s->order - at, _TRUNCATE, "%s:%s:gone=%d:gates=%d;",
+                it->bundle_id, it->name, it->gone, it->gates_live);
+    if (!it->gates_live) return 0;
+    if (!it->gone && it->request) {
+        char buf[128];
+        CHECK(open_text(it->request, buf, sizeof buf) == 1);
+    }
+    return 1;
+}
+
+static int live_ws_unopened_settle(void *context, const char *type, const char *name, const char *request,
+                                   const char *bundle_id)
+{
+    unopened_seen *u = (unopened_seen *)context;
+    size_t at = strlen(u->order);
+    (void)request;
+    _snprintf_s(u->order + at, sizeof u->order - at, _TRUNCATE, "%s:%s:%s;", type, name, bundle_id);
+    return 1;
+}
+
+/* Reproduces subscribing to a Workshop mod with blacklist cvar requirements after a 0-unit stand-in of the same salt
+ * had already served its entityDef earlier in the session: in Editor mode, the subscribed mod's Toybox closure
+ * refreshes immediately without waiting for map declaration (preventing SnapPaletteBuild from pairing real
+ * allowsDecals=true rows with stale stand-in _empty models), preserves opened_ungated so placement later re-parses
+ * under live gates, keeps gameplay-only undeclared mods gated, and refreshes req_lost_to losers without stalling. */
+static void test_live_workshop_toybox_refresh(void)
+{
+    static const char SHASH[] = "348b1e57ffb28a91348b1e57ffb28a91348b1e57ffb28a91348b1e57ffb28a91";
+    static const fx_file standin_comp[] = {
+        { "generated/decls/entitydef/mods/k8csmprp/giant_cosmic_cacodemon.decl",
+          SH_MODSERVE_STANDIN_CLASS("idEntity"), -1, "entityDef", "mods/k8csmprp/giant_cosmic_cacodemon", NULL, '1' },
+        { "generated/decls/snapeditorentitydef/mods/k8csmprp/" SH_MODSERVE_STANDIN_DIR "/giant_cosmic_cacodemon.decl",
+          "{ inherit = \"unknown/unknown\"; edit = { entityDef = \"mods/k8csmprp/giant_cosmic_cacodemon\"; allowsDecals = false; } }",
+          -1, "snapEditorEntityDef", "mods/k8csmprp/" SH_MODSERVE_STANDIN_DIR "/giant_cosmic_cacodemon",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/k8csmprp/giant_cosmic_cacodemon\"}]", '2' },
+    };
+    static const fx_file ws_real[] = {
+        { "generated/decls/entitydef/mods/k8csmprp/giant_cosmic_cacodemon.decl",
+          "entityDef real_caco { model = \"models/props/flesh/flesh_gore_nest_a.lwo\"; }", -1,
+          "entityDef", "mods/k8csmprp/giant_cosmic_cacodemon", NULL, '3' },
+        { "generated/decls/snapeditorentitydef/mods/k8csmprp/giant_cosmic_cacodemon.decl",
+          "{ inherit = \"prop/static/base\"; edit = { entityDef = \"mods/k8csmprp/giant_cosmic_cacodemon\"; } }", -1,
+          "snapEditorEntityDef", "mods/k8csmprp/giant_cosmic_cacodemon",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/k8csmprp/giant_cosmic_cacodemon\"}]", '4' },
+    };
+    static const fx_file game_v1[] = {
+        { "generated/decls/entitydef/mods/gonly000/helper.decl", "entityDef h1 {}", -1,
+          "entityDef", "mods/gonly000/helper", NULL, '5' },
+    };
+    static const fx_file game_v2[] = {
+        { "generated/decls/entitydef/mods/gonly000/helper.decl", "entityDef h2 {}", -1,
+          "entityDef", "mods/gonly000/helper", NULL, '6' },
+    };
+    static const fx_file win_mod[] = {
+        { "generated/decls/entitydef/mods/cwin0000/a.decl", "entityDef a {}", -1,
+          "entityDef", "mods/cwin0000/a", NULL, '7' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], content[MAX_PATH], standin_dir[MAX_PATH], text[128];
+    char h_ws[65], h_game1[65], h_game2[65], h_win[65];
+    const char *rows_init[2];
+    const char *rows_declared[2];
+    scope_seen seen;
+    unopened_seen u;
+    sh_modserve_gates gates;
+    int was_on = sh_modserve_scope_enabled(), was_mode = sh_modserve_scope_mode_get();
+
+    printf("-- live Workshop subscribe refreshes undeclared Toybox entityDefs before SnapPaletteBuild\n");
+    strcpy_s(top, sizeof top, g_root);
+    *strrchr(top, '\\') = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\livews\\mods", top);
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
+    _snprintf_s(standin_dir, sizeof standin_dir, _TRUNCATE, "%s\\%s", content, SHASH);
+    mkdirs(root);
+    mkdirs(content);
+
+    g_bundle_extra = NULL;
+    make_bundle(content, SHASH, "k8csmprp", 'a', NULL, standin_comp, 2, NULL);
+    g_bundle_extra = "\"requirements\": {\"cvars\": {\"r_fancy\": true}},\n  ";
+    make_bundle(root, "gonly000", "gonly000", 'b', NULL, game_v1, 1, NULL);
+    hash64('b', h_game1);
+    g_bundle_extra = "\"requirements\": {\"cvars\": {\"r_fancy\": false}},\n  ";
+    make_bundle(root, "cwin0000", "cwin0000", 'e', NULL, win_mod, 1, NULL);
+    hash64('e', h_win);
+    g_bundle_extra = NULL;
+
+    gates_reset(1, 1, SH_MODSERVE_GATE_SET);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 3);
+    memset(&seen, 0, sizeof seen);
+    (void)sh_modserve_each_refresh(scope_refresh, &seen);
+
+    /* 1. Earlier map parsed the 0-unit stand-in entityDef and gonly000's helper, then switched to an empty map. */
+    rows_init[0] = SHASH;
+    rows_init[1] = h_game1;
+    (void)sh_modserve_scope_set(rows_init, 2, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(open_text(standin_comp[0].path, text, sizeof text) == 1 && strstr(text, "snapmaps/unknown") != NULL);
+    CHECK(open_text(game_v1[0].path, text, sizeof text) == 1);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    memset(&seen, 0, sizeof seen);
+    (void)sh_modserve_each_refresh(scope_refresh, &seen);
+
+    /* 2. Subscribe to k8csmprp live (with blacklist requirements) while undeclared (req_off == 1); drop stand-in. */
+    remove_tree(standin_dir);
+    g_bundle_extra = "\"requirements\": {\"cvars\": {\"r_fancy\": true}},\n  ";
+    make_bundle(root, "k8csmprp", "k8csmprp", 'c', NULL, ws_real, 2, NULL);
+    hash64('c', h_ws);
+    make_bundle(root, "gonly000", "gonly000", 'd', NULL, game_v2, 1, NULL);
+    hash64('d', h_game2);
+    g_bundle_extra = NULL;
+
+    CHECK(sh_modserve_index_rescan() == 3);
+    /* Editor closure of k8csmprp is immediately pending and gates_live=1 even though undeclared (req_off=1). */
+    CHECK(sh_modserve_refresh_editor_pending() == 1);
+    memset(&seen, 0, sizeof seen);
+    CHECK(sh_modserve_each_refresh_part(live_ws_refresh_visit, &seen, SH_MODSERVE_PART_EDITOR) == 1);
+    CHECK(strstr(seen.order, "k8csmprp:mods/k8csmprp/giant_cosmic_cacodemon:gone=0:gates=1;") != NULL);
+    CHECK(sh_modserve_refresh_editor_pending() == 0);
+
+    /* Non-editor-closure undeclared mod gonly000 still waits for its requirement gates (gates=0). */
+    memset(&seen, 0, sizeof seen);
+    CHECK(sh_modserve_each_refresh_part(live_ws_refresh_visit, &seen, SH_MODSERVE_PART_REST) >= 1);
+    CHECK(strstr(seen.order, "gonly000:mods/gonly000/helper:gone=0:gates=0;") != NULL);
+
+    /* While k8csmprp is still undeclared (req_live=0), unopened_shadow does not spin on the preview-refreshed decl. */
+    memset(&u, 0, sizeof u);
+    (void)sh_modserve_each_unopened_shadow(live_ws_unopened_settle, &u);
+    CHECK(strstr(u.order, "giant_cosmic_cacodemon") == NULL);
+
+    /* 3. Once placed in a map so k8csmprp is declared and req_live=1, unopened_shadow offers it once under live gates. */
+    rows_declared[0] = h_ws;
+    CHECK(sh_modserve_scope_set(rows_declared, 1, 1) >= 1);
+    CHECK(sh_modserve_requirements_apply(&g_gates, "editor", &gates) == 1);
+    memset(&u, 0, sizeof u);
+    (void)sh_modserve_each_unopened_shadow(live_ws_unopened_settle, &u);
+    CHECK(strstr(u.order, "entityDef:mods/k8csmprp/giant_cosmic_cacodemon:k8csmprp;") != NULL);
+    memset(&u, 0, sizeof u);
+    (void)sh_modserve_each_unopened_shadow(live_ws_unopened_settle, &u);
+    CHECK(strstr(u.order, "giant_cosmic_cacodemon") == NULL);
+
+    /* 4. When cwin0000 (r_fancy=0) is declared ahead of gonly000 (r_fancy=1, req_lost_to!=0), gonly000's pending
+     *    refresh runs with gates=1 instead of waiting forever on a lost cvar conflict. */
+    rows_declared[0] = h_win;
+    rows_declared[1] = h_game2;
+    CHECK(sh_modserve_scope_set(rows_declared, 2, 1) >= 1);
+    CHECK(sh_modserve_requirements_apply(&g_gates, "map", &gates) >= 0);
+    memset(&seen, 0, sizeof seen);
+    CHECK(sh_modserve_each_refresh_part(live_ws_refresh_visit, &seen, SH_MODSERVE_PART_REST) == 1);
+    CHECK(strstr(seen.order, "gonly000:mods/gonly000/helper:gone=0:gates=1;") != NULL);
+
+    (void)sh_modserve_scope_mode(was_mode);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(was_on);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -8995,6 +9155,7 @@ int main(void)
     test_editor_blacklist_preview_permissions();
     test_pinned_source();
     test_play_cache_toybox();
+    test_live_workshop_toybox_refresh();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }
