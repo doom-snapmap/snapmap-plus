@@ -3,6 +3,21 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.16 -- 2026-12-15 (beta)
+
+**Simpler Workshop updates and automatic local map upgrades**
+
+Subscribed Workshop mods now keep one installed folder and wait for you to choose Update before downloading changed files. Local maps, rawmaps, and prefabs upgrade to your installed mods automatically and turn retired objects into selectable Unknown objects with a brief editor notice.
+
+### Improved
+- Installed Workshop subscriptions wait for you to choose Update under Subscribed before downloading changed files, applying updates in the menus or editor.
+- Keeping your own copy of a subscribed mod in your mods folder takes priority and removes the duplicate Workshop folder.
+- My Maps, rawmaps, and prefabs upgrade to your installed mods automatically, follow renamed objects, and show a brief editor notice.
+- Objects retired by an updated mod become selectable Unknown objects in place while unsupported wires, missing materials, and removed map rules clear.
+
+### Fixed
+- Opening a local map, rawmap, or prefab after updating an installed mod no longer stops over an older recorded version unless a custom room is missing.
+
 ## v1.0.0-beta.15 -- 2026-12-15 (beta)
 
 **Custom Blocking Volume materials and visual effects**
