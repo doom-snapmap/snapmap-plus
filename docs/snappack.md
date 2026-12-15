@@ -86,7 +86,9 @@ restores the row offset relative to the previous page end, initially 368.
 
 The author can run `tools/build_mega2.ps1` and then
 `build/mega2_canonicalize.exe input.mega2 new-output.mega2`. The output
-must be new. Baking changes the file digest. Publish the new file as its
+must be new. Pass a third argument pointing to the mod's `.build`
+directory to store a local recipe after a successful bake. Baking
+changes the file digest. Publish the new file as its
 own revision. Upload never rebakes an existing file. Ordinary textures
 and older boards retain their exact bytes. Use readers with recipe support
 before enabling this representation for a release.
@@ -132,13 +134,49 @@ The final directory uses the usual cell bitmap and ID deltas followed
 by the lengths of **all** pages. Large boards split at L0 and then near
 20 MiB of raw mip data per recipe. Every frame respects both 32 MiB limits.
 
-The receiver verifies each stored frame and stages the literals against
-the end of the span before its directory. It retains a mask per span.
-After range workers join, check table and span bounds, move literals to
-their final offsets, and reconstruct marked pages through the mapped
-staging file with a barrier per level. Ten workers share at most 640
-filtered child tiles (28.16 MiB including clamped endpoints). Verify the
-decoded CRC of each recipe, then the entire file SHA-256 before promotion.
+The receiver validates gap-free raw coverage before prioritizing the first
+and last requests of striped SnapPack files. The Worker can separate a
+compact tail from a long page sequence and group its middle frames into
+smaller ranges. This is a scheduling hint. A receiver accepts the same
+frames in ordinary coalesced ranges and in any arrival order.
+
+Each range owns disjoint spans of a writable staging view. The reader
+checks stored SHA-256, header and payload CRCs, decoded lengths and the
+decoded CRC of each ordinary frame. It stages literal exceptions just
+before the directory and keeps the mask for each recipe. Only a complete
+successful response publishes its spans under the download lock. A retry
+may replace private bytes and masks. It never rewrites a published span.
+
+The consumer waits for the header and the final span. It checks that the
+whole directory lies in that span before following the index. The table
+identifies the first upper page and the consumer links the complete
+recipe suffix backwards. It validates span boundaries and moves the
+exceptions into place. L0 IDs may follow material order. The consumer
+groups occupied L1 cells by the last byte required by their child rings,
+then waits for the verified prefix to reach each band. Completed ranges
+are remembered even if they arrived before the recipe. Higher levels
+read only finished levels. At most ten workers share one cache of 640
+filtered child tiles (28.15 MiB including clamped endpoints) per active
+striped board. Cancellation and transfer errors wake the consumer. All
+work joins before the mapping is released. Every recipe's decoded CRC
+and the whole file SHA-256 must agree before promotion.
+
+### Local pyramid recipes
+
+The baker can record all upper pages as canonical. A publisher that
+compares an existing board records the exact equality mask, including
+literal exceptions. The two lookup locations are
+`cache/content/pyramid/<sha256>.cache` and
+`.build/pyramid/<sha256>.cache`. The records stay local and use Windows
+user data protection. Each contains the raw SHA-256, size, integer rule
+version, first upper page ID, total page count and packed equality bits.
+An unreadable, stale or damaged record triggers ordinary page comparison.
+A cache write failure only costs time on the next publish.
+
+The publisher verifies bytes or checks a strict read-only handle identity
+before lookup. It still validates the board geometry and table. The
+existing `.build/verified.cache` format is unchanged. Its file identity
+alone says nothing about whether pages match the canonical rule.
 
 ## Modules 2 through 5
 
@@ -203,10 +241,11 @@ Other media, headers, alignment gaps and non-DATA sections stay literal.
 ## Integrity
 
 The publisher checks the original SHA-256 and applies the savings rule to
-the entire stored file, including headers. Every module must beat
-level-one Zstandard strictly. The comparison uses 16 MiB Zstandard
-stripes for files of at least 32 MiB and virtual textures over 16 MiB.
-Smaller files compete against one Zstandard frame. Ties favor Zstandard.
+the entire stored file, including headers. A virtual texture over
+16 MiB competes against raw storage, skipping Zstandard pricing.
+Other eligible files compete against level-one Zstandard. The comparison
+uses independent 16 MiB stripes for files of at least 32 MiB. Smaller
+files compete against one Zstandard frame. Ties favor Zstandard.
 Neither compressed representation is used at or above 95 percent of the
 original size. Unrecognized virtual textures stay raw.
 The store checks uploaded parts and frame headers.

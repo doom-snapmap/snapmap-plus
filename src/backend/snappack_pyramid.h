@@ -1,6 +1,7 @@
 #ifndef SH_SNAPPACK_PYRAMID_H
 #define SH_SNAPPACK_PYRAMID_H
 #include "snappack_hdp.h"
+#include "snappack.h"
 #define SPK_HEADER_BYTES 368u
 #define SPK_CELLS 349527u
 #define SPK_PAGE_CAP (16+3*65535+2048)
@@ -32,5 +33,5 @@ typedef struct spk_baker {
 } spk_baker;
 int spk_pyramid_bake(spk_board *board, spk_baker *writer);
 int spk_pyramid_match(spk_board *board, uint8_t *matches);
-int spk_pyramid_restore(spk_board *board, uint8_t *file, const uint8_t *matches);
+int spk_pyramid_restore(spk_board *board, uint8_t *file, const uint8_t *matches, spk_wait_fn wait, void *context);
 #endif

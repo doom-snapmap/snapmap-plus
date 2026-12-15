@@ -363,6 +363,13 @@ void sh_mb_note_verified(const wchar_t *path, unsigned long long size, const cha
     }
 }
 
+int sh_mb_handle_verified(void *h, unsigned long long size, const char sha[65])
+{
+    char digest[65];
+    unsigned long long actual = 0;
+    return mb_verified_digest(h, &actual, digest, 0, 1) && actual == size && !memcmp(sha, digest, 65);
+}
+
 int sh_mb_is_verified(const char *path, unsigned long long size, const char sha[65])
 {
     if (size < 256 * 1024) return 0;
@@ -370,10 +377,12 @@ int sh_mb_is_verified(const char *path, unsigned long long size, const char sha[
     HANDLE h = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
     free(w);
     if (h == INVALID_HANDLE_VALUE) return 0;
-    char digest[65];
-    unsigned long long actual = 0;
-    int ok = mb_verified_digest(h, &actual, digest, 0, 1) && actual == size && !memcmp(sha, digest, 65);
-    if (ok) (void)mb_verified_digest(h, &actual, digest, 1, 0);
+    int ok = sh_mb_handle_verified(h, size, sha);
+    if (ok) {
+        char digest[65];
+        memcpy(digest, sha, 65);
+        (void)mb_verified_digest(h, &size, digest, 1, 0);
+    }
     CloseHandle(h);
     return ok;
 }

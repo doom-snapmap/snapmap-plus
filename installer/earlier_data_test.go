@@ -134,6 +134,7 @@ func TestEarlierVariableMap(t *testing.T) {
 }
 
 func TestEarlierExport(t *testing.T) {
+	syntheticProcessGuard(t, false)
 	data := t.TempDir()
 	t.Setenv("LOCALAPPDATA", data)
 	file := filepath.Join(t.TempDir(), "Dropped Room.zip")

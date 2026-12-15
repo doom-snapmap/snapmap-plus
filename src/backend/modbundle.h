@@ -765,6 +765,7 @@ void sh_mb_sha256_hex(const void *data, size_t len, char out[SH_MB_HASH_HEX + 1]
 /* Hash a file (UTF-8 path). Returns 1 and sets *size. */
 /* Record the digest of a just-verified read-only file to reuse when building hardlinks. */
 void sh_mb_note_verified(const wchar_t *path, unsigned long long size, const char sha[65]);
+int  sh_mb_handle_verified(void *handle, unsigned long long size, const char sha[65]);
 int  sh_mb_is_verified(const char *path, unsigned long long size, const char sha[65]);
 /* Save the new immutable build's verified identities, or load a previous one with built == NULL. */
 void sh_mb_release_index(const char *folder, const sh_mb_bundle *built);

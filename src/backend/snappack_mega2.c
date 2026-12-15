@@ -16,7 +16,7 @@ typedef spk_directory directory;
 
 /* Split before the first mip. Full-resolution pages keep the normal
  * independent coding. Leave room for the largest legal directory. */
-static size_t mip_plan(const uint8_t *file, size_t size, spk_span **out)
+static size_t mip_plan(const uint8_t *file, size_t size, spk_span **out, const spk_recipe_cache *cache)
 {
     spk_board b;
     if (!spk_board_open(&b,file,size)) return 0;
@@ -25,10 +25,12 @@ static size_t mip_plan(const uint8_t *file, size_t size, spk_span **out)
     spk_span *list = calloc(1,capacity*sizeof *list+count);
     if (!list) return 0;
     uint8_t *matches = (uint8_t *)(list+capacity);
-    if (!spk_pyramid_match(&b,matches) || !memchr(matches+base,1,count-base)) {
+    int hit = cache && cache->exchange(cache->context,base,count,matches,0);
+    if ((!hit && !spk_pyramid_match(&b,matches)) || !memchr(matches+base,1,count-base)) {
         free(list);
         return 0;
     }
+    if (!hit && cache) cache->exchange(cache->context,base,count,matches,1);
     size_t n = 0;
     if (size < SPK_SLICE) {
         list[0].size = size;
@@ -53,13 +55,13 @@ static size_t mip_plan(const uint8_t *file, size_t size, spk_span **out)
     return n+1;
 }
 
-size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out)
+size_t spk_mega_plan(const uint8_t *file, size_t size, spk_span **out, const spk_recipe_cache *cache)
 {
     directory d;
     if (!spk_locate(&d,file,size) || spk_u32(file+12) != 12 ||
         spk_u32(file+16) != 245760 || spk_u32(file+20) != 245760 ||
         spk_u32(file+40) != 512 || spk_u32(file+44) != 512) return 0;
-    size_t mips = mip_plan(file,size,out);
+    size_t mips = mip_plan(file,size,out,cache);
     if (mips) return mips;
     spk_span *list = calloc((size_t)d.count+1,sizeof *list);
     if (!list) return 0;
@@ -592,7 +594,24 @@ spk_mip_part *spk_mip_stage(spk_workspace *w, const uint8_t *src, size_t stored,
     return part;
 }
 
+/* A malformed header must never steer a directory read into an
+ * unverified range still being written by another thread. */
+unsigned spk_mip_base(const uint8_t *file, size_t size, const spk_mip_part *last)
+{
+    directory d;
+    spk_board b;
+    if (!last || !(last->flags&TRAILER) || last->offset >= size || last->raw != size-last->offset ||
+        last->skip > last->raw || !spk_locate(&d,file,size) || d.index < last->offset+last->skip ||
+        d.count != last->first+last->count || !spk_board_open(&b,file,size)) return 0;
+    return b.start[1];
+}
+
 int spk_mip_finish(uint8_t *file, size_t size, const spk_mip_part *parts)
+{
+    return spk_mip_stream(file,size,parts,NULL,NULL);
+}
+
+int spk_mip_stream(uint8_t *file, size_t size, const spk_mip_part *parts, spk_wait_fn wait, void *context)
 {
     spk_board b;
     if (!parts || !spk_board_open(&b,file,size)) return 0;
@@ -623,7 +642,7 @@ int spk_mip_finish(uint8_t *file, size_t size, const spk_mip_part *parts)
         if (at != end) goto done;
         first = next;
     }
-    if (!spk_pyramid_restore(&b,file,matches)) goto done;
+    if (!spk_pyramid_restore(&b,file,matches,wait,context)) goto done;
     for (const spk_mip_part *p = parts; p; p = p->next)
         if (spk_crc(file+p->offset,p->raw) != p->crc) goto done;
     ok = 1;

@@ -96,10 +96,15 @@ static spk_filter *const filters[] = {NULL,NULL,spk_bimage,spk_geom,spk_anim,spk
 
 size_t spk_plan(const uint8_t *file, size_t size, spk_span **out)
 {
+    return spk_plan_cached(file,size,out,NULL);
+}
+
+size_t spk_plan_cached(const uint8_t *file, size_t size, spk_span **out, const spk_recipe_cache *cache)
+{
     *out = NULL;
     if (!file || size < 8) return 0;
     if (spk_u32(file) == 0xa63fbb21 && spk_u32(file+4) == 2) {
-        size_t count = spk_mega_plan(file,size,out);
+        size_t count = spk_mega_plan(file,size,out,cache);
         for (size_t i = 0; i < count; i++) (*out)[i].module = SPK_MOD_MEGA2;
         return count;
     }
@@ -228,7 +233,7 @@ size_t spk_best(spk_workspace *work, const uint8_t *data, size_t size, uint8_t *
         work->candidate_capacity = work->candidate ? cap : 0;
     }
     spk_span *plan = NULL;
-    size_t count = spk_plan(data,size,&plan);
+    size_t count = spk_plan_cached(data,size,&plan,work->recipes);
     if (mega && (count != 1 || plan->module != SPK_MOD_MEGA2)) {
         free(plan);
         return 0;

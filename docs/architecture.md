@@ -6751,7 +6751,8 @@ output path or changes the bytes used to derive a unit hash.
 - `modtransfer.c` tries [SnapPack](snappack.md) on `.mega2` virtual
   textures, `.bimage` images, `.bmodel`, `.dmodel` and `.bmd6model`
   geometry, `.bmd6anim` clips and `.bnk` sound banks. All five
-  modules must beat level-one Zstandard after framing. All compressed
+  modules compete against level-one Zstandard after framing except for
+  virtual textures over 16 MiB, whose fallback is raw. All compressed
   files must be strictly below 95 percent of the raw size. Other eligible
   members use Zstandard from 256 bytes up. Scripts never use SnapPack.
 - Members of at least 32 MiB and format candidates over 16 MiB get
@@ -6761,9 +6762,12 @@ output path or changes the bytes used to derive a unit hash.
   large images by block row and virtual textures by page. Frames can cross PUT boundaries. Two workers
   prepare ordinary packs, retaining up to 16 MiB of completed packs.
   Large candidates are mapped read-only one at a time. The publisher
-  checks the source digest, then schedules at most ten frame jobs and
-  24 MiB of input per batch. Completed frames and excess packs go to
-  delete-on-close scratch files.
+  checks the source digest or a strict verified handle identity before
+  consulting a user-protected [local pyramid recipe](snappack.md#local-pyramid-recipes).
+  Independent Zstandard price checks can run in parallel. A rolling window
+  admits up to ten encoders and 24 MiB of input, or a single larger frame.
+  The writer hashes frames in order and spills to delete-on-close scratch
+  while later frames encode. PUTs start once all checksums are available.
 - `POST /mods/download-plan` covers all unresolved unit hashes together,
   including across multiple pinned map rows, plus known file hashes to
   exclude. The client accepts manifests only by the requested hash. It skips
@@ -6778,13 +6782,15 @@ output path or changes the bytes used to derive a unit hash.
   data and reuse buffers sized for the largest stored and decoded
   SnapPack frame in each range. Each compressed span has a
   stored digest and the reconstructed file has a raw digest. Workers write
-  stripes at their final offsets in a preallocated file with overlapped I/O.
+  stripes at their final offsets in a preallocated file. Striped SnapPack
+  uses a shared writable view. Other stripes use overlapped writes.
   For [canonical MEGA2 boards](snappack.md#canonical-mega2-mip-recipes)
-  each range can stage its verified recipe and literal exceptions even
-  before L0 arrives. Once all writes finish, the client reconstructs
-  omitted pages from stored children in a writable view of the staging
-  file and checks the raw CRC of each span. The publisher recognizes
-  exact matches only. Converting a board is an explicit authoring step.
+  the client requests the header and tail early. A consumer outside the
+  network slots reconstructs one board at a time as verified page ranges
+  arrive. Each band waits on the child data it needs. The consumer checks
+  every recipe's decoded CRC. Its workers and the readers must finish
+  before unmapping, including after cancellation. Converting a board
+  remains an explicit authoring step.
   A sequential SHA-256 check covers each reconstructed file before atomic
   promotion to `cache/content/files`. No temporary ZIP is needed.
 - Workshop materialization can reuse a verified digest for a read-only

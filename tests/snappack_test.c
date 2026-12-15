@@ -280,6 +280,20 @@ static void check_division(void)
 #include <windows.h>
 #include "pyramid_fixture.h"
 
+typedef struct prefix_probe {
+    size_t limit;
+    unsigned calls, stop;
+} prefix_probe;
+
+static int verified_prefix(void *ctx, size_t end)
+{
+    prefix_probe *p = ctx;
+    CHECK(end <= p->limit);
+    if (!p->calls) CHECK(end == p->limit); /* reversed IDs put the first children last */
+    else CHECK(!end); /* the next level has no incoming dependencies */
+    return ++p->calls != p->stop;
+}
+
 static void check_pyramid(void)
 {
     mip_fixture f = mip_board(0);
@@ -340,6 +354,19 @@ static void check_pyramid(void)
             CHECK(part && !spk_decode(frame,n,out+sp[i].offset,sp[i].size));
         } else CHECK(spk_decode_ctx(&w,frame,n,out+sp[i].offset,sp[i].size));
     }
+    CHECK(spk_mip_base(out,f.size,part) == f.base);
+    size_t skip = part->skip;
+    part->skip = part->raw;
+    CHECK(!spk_mip_base(out,f.size,part));
+    part->skip = skip;
+    prefix_probe probe = {f.prefix,0,1};
+    CHECK(!spk_mip_stream(out,f.size,part,verified_prefix,&probe) && probe.calls==1);
+    probe.calls = 0;
+    probe.stop = 2;
+    CHECK(!spk_mip_stream(out,f.size,part,verified_prefix,&probe) && probe.calls==2);
+    probe.calls = probe.stop = 0;
+    CHECK(spk_mip_stream(out,f.size,part,verified_prefix,&probe) && probe.calls==2);
+    CHECK(!memcmp(out,f.file,f.size));
     CHECK(spk_mip_finish(out,f.size,part) && !memcmp(out,f.file,f.size));
     part->crc ^= 1;
     CHECK(!spk_mip_finish(out,f.size,part));

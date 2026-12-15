@@ -3,6 +3,9 @@
 #define SNAPMAP_PLUS_MODTRANSFER_H
 #include "modcache.h"
 #include "mp_json.h"
+#ifdef SH_TRANSFER_BENCH
+extern volatile long sh_transfer_recipe_hits, sh_transfer_recipe_checks, sh_transfer_early_bands;
+#endif
 
 typedef int (*sh_transfer_action)(void *context, size_t index, const modnet_io *io);
 int sh_transfer_parallel(size_t n, sh_transfer_action run, void *context, const modnet_io *io);

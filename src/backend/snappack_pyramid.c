@@ -3,6 +3,7 @@
 #include "snappack_pyramid.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <emmintrin.h>
 
 int spk_locate(spk_directory *d, const uint8_t *file, size_t n)
 {
@@ -73,9 +74,15 @@ static int decode(spk_hdp *h, const uint8_t *src, size_t len, spk_pixels pixels,
     if (planes < 3) return 1;
     int bits = (src[3]&8) && !(src[14]&32);
     if (pos + (bits ? 2048 : 0) != len) return 0;
-    for (unsigned y = 0; y < 128; y++) for (unsigned x = 0; x < 128; x++) {
+    /* Expand four cover bits in the blue byte of four RGBA pixels. */
+    const __m128i lane = _mm_set_epi32(8,4,2,1), blue = _mm_set1_epi32(0x00ff0000);
+    for (unsigned y = 0; y < 128; y++) for (unsigned x = 0; x < 128; x+=8) {
         unsigned v = bits ? src[pos+y*16+x/8] : (src[3]&8) ? src[15] : 255;
-        pixels[2][y][x][2] = (uint8_t)(0u-((v>>(x%8))&1));
+        for (unsigned i = 0; i < 8; i+=4) {
+            __m128i *row = (__m128i *)pixels[2][y][x+i];
+            __m128i mask = _mm_cmpeq_epi32(_mm_and_si128(_mm_set1_epi32(v>>i),lane),lane);
+            _mm_storeu_si128(row,_mm_or_si128(_mm_andnot_si128(blue,_mm_loadu_si128(row)),_mm_and_si128(mask,blue)));
+        }
     }
     return 1;
 }
@@ -103,9 +110,14 @@ size_t spk_page_encode(spk_hdp *h, const spk_pixels pixels, uint8_t *dst)
         }
         if (k != 3) continue;
         uint8_t *cover = dst+pos;
-        memset(cover,0,2048);
-        for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++)
-            cover[16*y+x/8] |= (pixels[2][y][x][2]>>7)<<(x%8);
+        for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x+=16) {
+            const __m128i *p = (const __m128i *)pixels[2][y][x];
+            __m128i a = _mm_packs_epi32(_mm_srai_epi32(_mm_slli_epi32(_mm_loadu_si128(p),8),31),
+                                        _mm_srai_epi32(_mm_slli_epi32(_mm_loadu_si128(p+1),8),31));
+            __m128i b = _mm_packs_epi32(_mm_srai_epi32(_mm_slli_epi32(_mm_loadu_si128(p+2),8),31),
+                                        _mm_srai_epi32(_mm_slli_epi32(_mm_loadu_si128(p+3),8),31));
+            spk_put16(cover+16*y+x/8,_mm_movemask_epi8(_mm_packs_epi16(a,b)));
+        }
         if (memcmp(cover,cover+1,2047)) {
             dst[3] |= 8;
             dst[14] = 64;
@@ -144,6 +156,8 @@ struct pool {
     spk_baker *baker;
     uint8_t *matches, *output;
     const uint8_t *restore;
+    spk_wait_fn wait;
+    void *context;
     tile *cache;
     unsigned *slot, ids[SLOTS], active[SLOTS], queue[SLOTS], epoch;
     parent jobs[BATCH];
@@ -151,7 +165,8 @@ struct pool {
     int probe, encoding;
     volatile LONG next, failed;
     worker *workers[SPK_WORKERS];
-    PTP_WORK task[SPK_WORKERS];
+    PTP_WORK task;
+    volatile LONG worker_index;
 };
 
 static const uint8_t *page(const spk_board *b, unsigned id, size_t *size)
@@ -159,6 +174,20 @@ static const uint8_t *page(const spk_board *b, unsigned id, size_t *size)
     const uint8_t *row = b->table+16*id;
     *size = spk_u64(row+8);
     return b->data+spk_u64(row);
+}
+
+/* Pair horizontally in 16-bit lanes. Keep all ten sum bits until
+ * the single half-up rounding step, including on replicated rows. */
+SPK_INLINE __m128i pair_sum(const void *ptr)
+{
+    __m128i v = _mm_loadu_si128((const __m128i *)ptr);
+    v = _mm_shuffle_epi32(v,_MM_SHUFFLE(3,1,2,0));
+    return _mm_add_epi16(_mm_unpacklo_epi8(v,_mm_setzero_si128()),_mm_unpackhi_epi8(v,_mm_setzero_si128()));
+}
+
+SPK_INLINE __m128i box(const void *a, const void *b)
+{
+    return _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(pair_sum(a),pair_sum(b)),_mm_set1_epi16(2)),2);
 }
 
 static int reduce(worker *w, unsigned slot)
@@ -180,10 +209,13 @@ static int reduce(worker *w, unsigned slot)
         uint8_t (*a)[4] = w->pixels[k][4+sy]+4;
         uint8_t (*b)[4] = (y < 0 || y == 60) ? a : w->pixels[k][5+sy]+4;
         uint8_t (*out)[4] = p->cache[slot][k][y+1]+1;
-        for (int x = 0; x < 60; x++) {
-            for (int c = 0; c < 4; c++)
-                out[x][c] = (uint8_t)((a[2*x][c]+a[2*x+1][c]+b[2*x][c]+b[2*x+1][c]+2)>>2);
-            if (k == 2) out[x][2] = out[x][2] ? 255 : 0;
+        for (int x = 0; x < 60; x+=4) {
+            __m128i v = _mm_packus_epi16(box(a+2*x,b+2*x),box(a+2*x+4,b+2*x+4));
+            if (k == 2) {
+                __m128i nonzero = _mm_andnot_si128(_mm_cmpeq_epi8(v,_mm_setzero_si128()),_mm_set1_epi32(0xff0000));
+                v = _mm_or_si128(v,nonzero);
+            }
+            _mm_storeu_si128((__m128i *)(out+x),v);
         }
         for (int x = -1; x <= 60; x+=61) {
             int sx = x < 0 ? left : left+width-1;
@@ -282,8 +314,8 @@ static int produce(worker *w, parent *j)
 
 static VOID CALLBACK run(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK task)
 {
-    worker *w = arg;
-    pool *p = w->owner;
+    pool *p = arg;
+    worker *w = p->workers[InterlockedIncrement(&p->worker_index)-1];
     (void)instance; (void)task;
     unsigned n = p->encoding ? p->count : p->inputs;
     while (!InterlockedCompareExchange(&p->failed,0,0)) {
@@ -300,12 +332,13 @@ static int dispatch(pool *p, int encode)
     p->encoding = encode;
     p->next = 0;
     unsigned count = encode ? p->count : p->inputs;
-    if (count == 1) run(NULL,p->workers[0],NULL);
+    p->worker_index = 0;
+    if (count <= 1) run(NULL,p,NULL);
     else {
         unsigned n = min(count,SPK_WORKERS);
-        for (unsigned i = 1; i < n; i++) SubmitThreadpoolWork(p->task[i]);
-        run(NULL,p->workers[0],NULL);
-        for (unsigned i = 1; i < n; i++) WaitForThreadpoolWorkCallbacks(p->task[i],FALSE);
+        for (unsigned i = 1; i < n; i++) SubmitThreadpoolWork(p->task);
+        run(NULL,p,NULL);
+        WaitForThreadpoolWorkCallbacks(p->task,FALSE);
     }
     return !p->failed;
 }
@@ -339,7 +372,15 @@ static int band(pool *p)
             p->queue[p->inputs++] = cursor++;
         }
     }
-    int ok = dispatch(p,0) && dispatch(p,1);
+    /* Only L1 reads incoming data. Higher levels consume completed
+     * bands of the preceding level, but still poll cancellation. */
+    size_t end = 0;
+    if (p->wait && p->level == 1) for (unsigned i = 0; i < p->inputs; i++) {
+        unsigned id = p->ids[p->queue[i]];
+        size_t next = spk_u64(p->b->table+16*(id+1));
+        if (next > end) end = next;
+    }
+    int ok = (!p->wait || p->wait(p->context,end)) && dispatch(p,0) && dispatch(p,1);
     for (unsigned i = 0; i < p->count; i++) {
         parent *j = p->jobs+i;
         if (p->baker && ok) ok = p->baker->append(p->baker->context,j->cell,j->id,j->bytes,j->size);
@@ -396,6 +437,65 @@ static int sample(pool *p)
     return 0;
 }
 
+/* L0 IDs can be grouped by material. A raster walk can need a page
+ * near EOF in its first band. Sort L1 by the last byte of its child
+ * ring, retaining raster locality within each group of nearby pages.
+ * Output offsets come from the validated table, independent of order. */
+typedef struct { size_t group; unsigned cell; } cell_order;
+static int earlier(const void *lhs, const void *rhs)
+{
+    const cell_order *a = lhs, *b = rhs;
+    if (a->group != b->group) return a->group < b->group ? -1 : 1;
+    return (int)a->cell-(int)b->cell;
+}
+
+static int level(pool *p, unsigned first, unsigned size)
+{
+    spk_board *b = p->b;
+    unsigned count = size*size, bound = 0;
+    cell_order *order = NULL;
+    if (p->level == 1 && p->wait) {
+        order = malloc((b->start[2]-b->start[1])*sizeof *order);
+        if (!order) return 0;
+        count = 0;
+        for (unsigned i = 0; i < size*size; i++) {
+            unsigned id = spk_u32(b->index+4*(first+i));
+            if (id == UINT32_MAX || (p->restore && !p->restore[id])) continue;
+            parent j = {first+i,id,i%size,i/size};
+            children(p,&j);
+            unsigned last = 0;
+            for (unsigned k = 0; k < 16; k++)
+                if (j.child[k] != UINT32_MAX && j.child[k] > last) last = j.child[k];
+            order[count].group = spk_u64(b->table+16*(last+1)) >> 21;
+            order[count++].cell = i;
+        }
+        qsort(order,count,sizeof *order,earlier);
+    }
+    int ok = 0;
+    for (unsigned k = 0; k < count; k++) {
+        /* With all source pages present, walk narrow vertical strips
+         * to retain the preceding row of children in the band cache. */
+        unsigned i = order ? order[k].cell : k;
+        if (!order && !p->baker && size > 32)
+            i = (k/(size*32))*32 + ((k/32)%size)*size + k%32;
+        unsigned id = spk_u32(b->index+4*(first+i));
+        if (id == UINT32_MAX || (p->restore && !p->restore[id])) continue;
+        parent j = {first+i,id,i%size,i/size};
+        unsigned n = children(p,&j);
+        if (!n) goto done;
+        if (p->count == BATCH || bound+n > SLOTS) {
+            if (!band(p)) goto done;
+            bound = 0;
+        }
+        bound += n;
+        p->jobs[p->count++] = j;
+    }
+    ok = band(p);
+done:
+    free(order);
+    return ok;
+}
+
 static int pyramid(pool *p)
 {
     spk_board *b = p->b;
@@ -407,8 +507,8 @@ static int pyramid(pool *p)
         if (!w) return 0;
         w->owner = p;
         w->h = NULL;
-        if (i && !(p->task[i] = CreateThreadpoolWork(run,w,NULL))) return 0;
     }
+    if (!(p->task = CreateThreadpoolWork(run,p,NULL))) return 0;
     memset(p->slot,255,b->start[12]*sizeof *p->slot);
     memset(p->ids,255,sizeof p->ids);
     if (p->matches) {
@@ -423,21 +523,7 @@ static int pyramid(pool *p)
         p->width = side(l-1);
         p->first = first;
         first += p->width*p->width;
-        unsigned size = side(l), bound = 0;
-        for (unsigned i = 0; i < size*size; i++) {
-            unsigned id = spk_u32(b->index+4*(first+i));
-            if (id == UINT32_MAX || (p->restore && !p->restore[id])) continue;
-            parent j = {first+i,id,i%size,i/size};
-            unsigned n = children(p,&j);
-            if (!n) return 0;
-            if (p->count == BATCH || bound+n > SLOTS) {
-                if (!band(p)) return 0;
-                bound = 0;
-            }
-            bound += n;
-            p->jobs[p->count++] = j;
-        }
-        if (!band(p)) return 0;
+        if (!level(p,first,side(l))) return 0;
         if (p->baker && l < 11 && !p->baker->advance(p->baker->context,b)) return 0;
     }
     return 1;
@@ -446,8 +532,8 @@ static int pyramid(pool *p)
 static int execute(pool *p)
 {
     int ok = pyramid(p);
+    if (p->task) CloseThreadpoolWork(p->task);
     for (unsigned i = 0; i < SPK_WORKERS; i++) {
-        if (p->task[i]) CloseThreadpoolWork(p->task[i]);
         if (p->workers[i]) spk_hdp_free(p->workers[i]->h);
         free(p->workers[i]);
     }
@@ -472,11 +558,13 @@ int spk_pyramid_match(spk_board *b, uint8_t *matches)
     return execute(&p);
 }
 
-int spk_pyramid_restore(spk_board *b, uint8_t *file, const uint8_t *matches)
+int spk_pyramid_restore(spk_board *b, uint8_t *file, const uint8_t *matches, spk_wait_fn wait, void *context)
 {
     pool p = {0};
     p.b = b;
     p.output = file;
     p.restore = matches;
+    p.wait = wait;
+    p.context = context;
     return execute(&p);
 }

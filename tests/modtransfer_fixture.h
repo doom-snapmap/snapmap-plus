@@ -483,24 +483,70 @@ done:
 #include "pyramid_fixture.h"
 #include "modtransfer.h"
 
-static int mip_tail_served, mip_prefix_served;
+#include "snappack_recipe.h"
+
+static void test_recipe_record(const char *top, const char *hash, size_t size, const uint8_t *mask)
+{
+    wchar_t *root = sh_mb_wpath(top);
+    uint8_t flags[6] = {0};
+    CHECK(root && spk_recipe_record(root,hash,size,3,6,(uint8_t *)mask,1));
+    CHECK(spk_recipe_record(root,hash,size,3,6,flags,0) && flags[3] && !flags[4] && flags[5]);
+    CHECK(!spk_recipe_record(root,hash,size+1,3,6,flags,0));
+    CHECK(!spk_recipe_record(root,hash,size,2,6,flags,0));
+    char digest[65];
+    memcpy(digest,hash,65);
+    digest[0] = digest[0]=='0' ? '1' : '0';
+    CHECK(!spk_recipe_record(root,digest,size,3,6,flags,0));
+    char *record = sh_textf("%s\\pyramid\\%s.cache",top,hash);
+    size_t n = 0;
+    unsigned char *data = sh_mb_read_file(record,8192,&n);
+    CHECK(data && n > 84);
+    if (data && n > 84) {
+        data[n-1] ^= 1;
+        mt_put_file(record,(const char *)data,n);
+        CHECK(!spk_recipe_record(root,hash,size,3,6,flags,0));
+        CHECK(spk_recipe_record(root,hash,size,3,6,NULL,1));
+        CHECK(spk_recipe_record(root,hash,size,3,6,flags,0) && flags[3] && flags[4] && flags[5]);
+    }
+    free(data); free(record); free(root);
+}
+
+enum mip_order { TAIL_FIRST, PREFIX_FIRST, CUT_PREFIX, CANCEL_PREFIX, ANY_ORDER };
+static int mip_tail_served, mip_prefix_served, mip_cut;
+static enum mip_order mip_order;
+static volatile LONG mip_cancel;
 static int mip_route(SOCKET s, const char *method, const char *path, const char *body, size_t n)
 {
-    /* The stub is single threaded. Make an early L0 request retry so the
-     * tail response always finishes before the first byte of L0. */
-    if (!strcmp(path,"/data/0") && !mip_tail_served) {
+    int prefix = !strcmp(path,"/data/0");
+    /* Defer one request on this single-threaded stub without depending
+     * on thread scheduling or the client's choice of initial request. */
+    if ((prefix && !mip_tail_served && mip_order != PREFIX_FIRST && mip_order != ANY_ORDER) ||
+        (!prefix && !mip_prefix_served && mip_order == PREFIX_FIRST)) {
         stub_json(s,503,"{}");
         return 1;
     }
+    if (prefix && !mip_cut && (mip_order == CUT_PREFIX || mip_order == CANCEL_PREFIX)) {
+        fast_part *p = fast.parts;
+        char *header = sh_textf("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-%zu/%zu\r\n"
+                                "Content-Length: %zu\r\nConnection: close\r\n\r\n",p->size-1,p->total,p->size);
+        send(s,header,(int)strlen(header),0);
+        free(header);
+        /* The first two complete frames are already in the staging view.
+         * None may become ready before the retry replaces the range. */
+        send(s,p->bytes,(int)p->size-1,0);
+        mip_cut = 1;
+        if (mip_order == CANCEL_PREFIX) InterlockedExchange(&mip_cancel,1);
+        return 1;
+    }
     int result = fast_route(s,method,path,body,n);
-    if (!strcmp(path,"/data/1")) mip_tail_served = 1;
-    else if (!strcmp(path,"/data/0") && mip_tail_served) mip_prefix_served = 1;
+    if (prefix) mip_prefix_served = 1;
+    else mip_tail_served = 1;
     return result;
 }
 
 static void test_mip_arrival(const char *top)
 {
-    puts("-- MEGA2 recipe and exception arrive before L0");
+    puts("-- MEGA2 mixed recipe, both orders, interrupted coalesced L0, cancellation and corrupt frames");
     mip_fixture f = mip_board(0);
     f.file[spk_u64(f.table+16*4)+15] ^= 1;
     spk_span *plan = NULL;
@@ -516,6 +562,7 @@ static void test_mip_arrival(const char *top)
     CHECK(modnet_set_base_url(fast.url));
     char hash[65];
     sh_mb_sha256_hex(f.file,f.size,hash);
+    test_recipe_record(top,hash,f.size,plan->synth);
     sh_transfer_file target = {hash,f.size,sh_textf("%s\\pyramid.tmp",top)};
     sh_text_buf b = {0};
     sh_text_append_str(&b,"{\"ranges\":[");
@@ -525,26 +572,72 @@ static void test_mip_arrival(const char *top)
         p->bytes = malloc(f.size);
         p->offset = offset;
         p->get = 1; /* disable fast_route's extra retry */
-        p->size = spk_encode(f.file,f.size,spans+i,(uint8_t *)p->bytes,f.size);
-        CHECK(p->size);
-        sh_mb_sha256_hex(p->bytes,p->size,p->sha);
-        store_appendf(&b,"%s{\"url\":\"%s/data/%d\",\"offset\":%zu,\"size\":%zu,\"entries\":["
-                      "{\"offset\":%zu,\"stored_size\":%zu,\"stored_sha256\":\"%s\",\"codec\":\"spk1\","
-                      "\"raw_size\":%zu,\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}]}",
-                      i ? "," : "",fast.url,i,offset,p->size,offset,p->size,p->sha,
-                      f.size,hash,spans[i].offset,spans[i].size);
+        sh_text_buf entries = {0};
+        for (unsigned j = 0; j < (i ? 1 : f.base); j++) {
+            spk_span span = spans[i];
+            if (!i) {
+                span.first = j;
+                span.pages = 1;
+                span.offset = j ? spk_u64(f.table+16*j) : 0;
+                span.size = spk_u64(f.table+16*(j+1))-span.offset;
+            }
+            unsigned char *dst = (unsigned char *)p->bytes+p->size;
+            size_t len = spk_encode(f.file,f.size,&span,dst,f.size-p->size);
+            CHECK(len);
+            sh_mb_sha256_hex(dst,len,p->sha);
+            store_appendf(&entries,"%s{\"offset\":%zu,\"stored_size\":%zu,\"stored_sha256\":\"%s\",\"codec\":\"spk1\","
+                          "\"raw_size\":%zu,\"raw_sha256\":\"%s\",\"raw_offset\":%zu,\"frame_size\":%zu}",
+                          j ? "," : "",offset+p->size,len,p->sha,f.size,hash,span.offset,span.size);
+            p->size += len;
+        }
+        store_appendf(&b,"%s{\"url\":\"%s/data/%d\",\"offset\":%zu,\"size\":%zu,\"entries\":[%s]}",
+                      i ? "," : "",fast.url,i,offset,p->size,entries.p);
+        free(entries.p);
         offset += p->size;
     }
     fast.parts[0].total = fast.parts[1].total = offset;
     sh_text_append_str(&b,"]}");
     mpj *doc = mpj_parse(b.p,strlen(b.p));
-    CHECK(doc && sh_transfer_get(doc,&target,1,NULL)==MODNET_OK);
-    CHECK(target.ready && mip_tail_served && mip_prefix_served);
-    CHECK(DeleteFileA(target.stage));
+    CHECK(doc);
+    modnet_io io = {&mip_cancel};
+    for (int pass = 0; pass < 12; pass++) {
+        mip_order = (enum mip_order)(pass%5);
+        mip_tail_served = mip_prefix_served = mip_cut = 0;
+        target.ready = 0;
+        InterlockedExchange(&mip_cancel,0);
+        int code = sh_transfer_get(doc,&target,1,&io);
+        if (mip_order == CANCEL_PREFIX) CHECK(mip_cut && code==MODNET_E_CANCELLED && !target.ready);
+        else {
+            CHECK(!code && target.ready && mip_tail_served && mip_prefix_served);
+            if (mip_order == CUT_PREFIX) CHECK(mip_cut);
+            size_t len = 0;
+            unsigned char *file = sh_mb_read_file(target.stage,f.size+1,&len);
+            CHECK(file && len == f.size && !memcmp(file,f.file,len));
+            free(file);
+        }
+        CHECK(DeleteFileA(target.stage));
+    }
     target.ready = 0;
+    mip_order = ANY_ORDER;
     fast.parts[1].bytes[64] ^= 1;
     CHECK(sh_transfer_get(doc,&target,1,NULL)==MODNET_E_HASH && !target.ready);
-    DeleteFileA(target.stage);
+    CHECK(DeleteFileA(target.stage));
+    fast.parts[1].bytes[64] ^= 1;
+    /* Repair the transport digest only. Each bad payload CRC still fails. */
+    for (int i=0; i<2; i++) {
+        mpj *range = mpj_get(doc,"ranges")->items[i];
+        mpj *entry = mpj_get(range,"entries")->items[0];
+        size_t len = (size_t)mpj_int(mpj_get(entry,"stored_size"));
+        char sha[65];
+        fast.parts[i].bytes[32] ^= 1;
+        sh_mb_sha256_hex(fast.parts[i].bytes,len,sha);
+        CHECK(mpj_set(entry,"stored_sha256",mpj_new_str(sha)));
+        CHECK(sh_transfer_get(doc,&target,1,NULL)==MODNET_E_HASH && !target.ready);
+        CHECK(DeleteFileA(target.stage));
+        fast.parts[i].bytes[32] ^= 1;
+        sh_mb_sha256_hex(fast.parts[i].bytes,len,sha);
+        CHECK(mpj_set(entry,"stored_sha256",mpj_new_str(sha)));
+    }
     stub_stop();
     CHECK(modnet_set_base_url(NULL));
     mpj_free(doc);

@@ -5,7 +5,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include "snappack_internal.h"
-#include "snappack_pyramid.h"
+#include "snappack_recipe.h"
+#include "file_digest.h"
 
 typedef struct {
     HANDLE file;
@@ -89,10 +90,28 @@ static int bake(spk_board b, HANDLE out)
     return ok;
 }
 
+static int record(HANDLE out, const wchar_t *root, const spk_board *b)
+{
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(out,&size)) return 0;
+    const uint8_t *file = map_read(out);
+    if (!file) return 0;
+    char sha[65];
+    sh_file_digest digest;
+    sh_file_digest_init(&digest,size.QuadPart);
+    int ok = 1;
+    for (size_t i = 0; ok && i < (size_t)size.QuadPart; i += SPK_SLICE)
+        ok = sh_file_digest_update(&digest,file+i,(DWORD)min(SPK_SLICE,(size_t)size.QuadPart-i));
+    ok = ok && sh_file_digest_final(&digest,sha);
+    sh_file_digest_drop(&digest);
+    UnmapViewOfFile(file);
+    return ok && spk_recipe_record(root,sha,size.QuadPart,b->start[1],b->start[12],NULL,1);
+}
+
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc != 3) {
-        fputs("Usage: mega2_canonicalize input.mega2 new-output.mega2\n",stderr);
+    if (argc != 3 && argc != 4) {
+        fputs("Usage: mega2_canonicalize input.mega2 new-output.mega2 [build-directory]\n",stderr);
         return 2;
     }
     HANDLE in = CreateFileW(argv[1],GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
@@ -105,6 +124,8 @@ int wmain(int argc, wchar_t **argv)
         HANDLE out = CreateFileW(argv[2],GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
         if (out != INVALID_HANDLE_VALUE) {
             ok = bake(b,out);
+            if (ok && argc == 4 && !record(out,argv[3],&b))
+                fputs("Could not cache the pyramid. Publish will check the pages again.\n",stderr);
             CloseHandle(out);
             if (!ok) DeleteFileW(argv[2]);
         } else fputs("Choose a new writable output path.\n",stderr);

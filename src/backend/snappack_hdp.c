@@ -4,6 +4,7 @@
  * sees input bits. Prediction and the transforms operate on fixed arrays. */
 #include "snappack_internal.h"
 #include "snappack_hdp.h"
+#include <emmintrin.h>
 #include "../third_party/idjxr/transform.h"
 
 struct spk_hdp {
@@ -80,10 +81,16 @@ static inline int gain(int x, int q16)
     return (int)(((int64_t)x*q16 + 32768)>>16);
 }
 
-static inline uint8_t clip(int x)
+/* Four adjacent samples have offsets 0,1,5,4 in a transform block. */
+SPK_INLINE __m128i samples(const int *p)
 {
-    x = (x+1027)>>3;
-    return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x);
+    __m128i v = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i *)p),_mm_loadl_epi64((const __m128i *)(p+4)));
+    return _mm_shuffle_epi32(v,_MM_SHUFFLE(2,3,1,0));
+}
+
+SPK_INLINE __m128i rounded(__m128i v, int bias)
+{
+    return _mm_srai_epi32(_mm_add_epi32(v,_mm_set1_epi32(bias)),3);
 }
 
 static inline int direction(int h, int v)
@@ -146,7 +153,10 @@ static inline int advance(hp_scan *s, unsigned i)
 
 static inline int quantize(int x, int qp, int offset)
 {
-    int v = (abs(x)+offset)/qp;
+    /* Standard QP 30 gives steps 60 and 128. Let the compiler use
+     * exact constant division, retaining the general coarser path. */
+    int n = abs(x)+offset;
+    int v = qp == 60 ? n/60 : qp == 128 ? n/128 : n/qp;
     return x < 0 ? -v : v;
 }
 
@@ -270,15 +280,17 @@ SPK_INLINE int spatial(spk_hdp *h, unsigned q, int encode)
 int spk_hdp_decode(spk_hdp *h, const uint8_t *src, size_t size, unsigned q, uint8_t *rgba)
 {
     if (q < 2 || q > 255 || !spk_unpack_q(h->vlc,&h->plane,src,size,q) || !spatial(h,q,0)) return 0;
-    for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++) {
-        int i = pixel(x,y), r = -h->data[1][i], b = h->data[2][i];
-        int g = h->data[0][i] - (r>>1);
-        r += g - ((b+1)>>1);
-        rgba[0] = clip(r);
-        rgba[1] = clip(g);
-        rgba[2] = clip(b+r);
-        rgba[3] = clip(h->data[3][i]+1); /* Separate alpha output rounds at +4. */
-        rgba += 4;
+    for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x+=4) {
+        int i = pixel(x,y);
+        __m128i r = _mm_sub_epi32(_mm_setzero_si128(),samples(h->data[1]+i));
+        __m128i b = samples(h->data[2]+i);
+        __m128i g = _mm_sub_epi32(samples(h->data[0]+i),_mm_srai_epi32(r,1));
+        r = _mm_sub_epi32(_mm_add_epi32(r,g),_mm_srai_epi32(_mm_add_epi32(b,_mm_set1_epi32(1)),1));
+        __m128i rg = _mm_packs_epi32(rounded(r,1027),rounded(g,1027));
+        __m128i ba = _mm_packs_epi32(rounded(_mm_add_epi32(b,r),1027),rounded(samples(h->data[3]+i),1028));
+        __m128i pairs = _mm_packus_epi16(_mm_unpacklo_epi16(rg,ba),_mm_unpackhi_epi16(rg,ba));
+        _mm_storeu_si128((__m128i *)rgba,_mm_unpacklo_epi8(pairs,_mm_srli_si128(pairs,8)));
+        rgba += 16;
     }
     return 1;
 }

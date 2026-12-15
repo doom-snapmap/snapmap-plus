@@ -5,6 +5,7 @@
 #include "modtransfer.h"
 #include "file_digest.h"
 #include "snappack.h"
+#include "snappack_recipe.h"
 #include "text.h"
 #include "../third_party/zstd/zstd.h"
 
@@ -351,8 +352,55 @@ static int mt_entry(mpj *entries, const mt_source *src, const char *sha, mt_size
            mpj_set(entry, "offset", mpj_new_int(offset)) && mpj_set(entry, "codec", mpj_new_str(mt_codec_names[codec]));
 }
 
-/* Compress straight into the pack. The output bound enforces the five-percent saving, even
- * on a file whose extension suggests otherwise. A raw entry is always an exact copy. */
+typedef struct mt_recipe {
+    const mt_source *src;
+    const char *path;
+} mt_recipe;
+
+#ifdef SH_TRANSFER_BENCH
+volatile long sh_transfer_recipe_hits, sh_transfer_recipe_checks, sh_transfer_early_bands;
+#endif
+
+/* The local source may be a mod member or a content-addressed blob.
+ * Only associate a build folder with an exact relative member suffix. */
+static wchar_t *mt_build_root(const mt_recipe *recipe)
+{
+    const char *path = recipe->path, *name = recipe->src->name;
+    size_t n = strlen(path), len = strlen(name);
+    if (n <= len || path[n-len-1] != '\\') return NULL;
+    for (size_t i = 0; i < len; i++) {
+        char c = name[i] == '/' ? '\\' : name[i];
+        if (path[n-len+i] != c) return NULL;
+    }
+    char *dir = sh_textf("%.*s.build", (int)(n-len), path);
+    wchar_t *root = dir ? sh_mb_wpath(dir) : NULL;
+    free(dir);
+    return root;
+}
+
+static int mt_recipe_exchange(void *context, unsigned base, unsigned count, uint8_t *matches, int save)
+{
+    const mt_recipe *recipe = context;
+    const mt_source *src = recipe->src;
+    char *root = sh_cache_root();
+    wchar_t *content = root ? sh_mb_wpath(root) : NULL;
+    free(root);
+    int hit = spk_recipe_record(content, src->sha, src->size, base, count, matches, save);
+    if (save || !hit) {
+        wchar_t *build = mt_build_root(recipe);
+        int local = spk_recipe_record(build, src->sha, src->size, base, count, matches, save);
+        if (!save && local) spk_recipe_record(content, src->sha, src->size, base, count, matches, 1);
+        hit |= local;
+        free(build);
+    }
+    free(content);
+#ifdef SH_TRANSFER_BENCH
+    if (!save) InterlockedIncrement(hit ? &sh_transfer_recipe_hits : &sh_transfer_recipe_checks);
+#endif
+    return hit;
+}
+
+/* Compress straight into the pack. The output bound enforces the five-percent saving. */
 static int mt_pack_members(mt_object *o, mpj *entries, const modnet_io *io, spk_workspace *work)
 {
     mt_size capacity = o->size;
@@ -365,10 +413,9 @@ static int mt_pack_members(mt_object *o, mpj *entries, const modnet_io *io, spk_
         if (mt_cancelled(io)) return MODNET_E_CANCELLED;
         char *path = sh_cache_file_source(src->sha, src->size);
         unsigned char *data = path ? sh_mb_read_file(path, (size_t)src->size + 1, &size) : NULL;
-        free(path);
-        if (!data || size != src->size) { free(data); return MODNET_E_LOCAL; }
+        if (!data || size != src->size) { free(path); free(data); return MODNET_E_LOCAL; }
         sh_mb_sha256_hex(data, size, digest);
-        if (strcmp(digest, src->sha)) { free(data); return MODNET_E_HASH; }
+        if (strcmp(digest, src->sha)) { free(path); free(data); return MODNET_E_HASH; }
         unsigned char *dest = o->pack + o->size;
         size_t used = 0;
         size_t limit = (size_t)spk_saving_limit(size);
@@ -376,7 +423,11 @@ static int mt_pack_members(mt_object *o, mpj *entries, const modnet_io *io, spk_
         int mega = mt_mega2(src);
         if ((mega || mt_filtered(src)) && size <= MT_FRAME && limit) {
             int filtered;
+            mt_recipe recipe = {src, path};
+            spk_recipe_cache cache = {&recipe, mt_recipe_exchange};
+            work->recipes = mega ? &cache : NULL;
             used = spk_best(work, data, size, dest, limit, mega, &filtered);
+            work->recipes = NULL;
             if (used) codec = filtered ? MT_SPK1 : MT_ZSTD;
         } else if (mt_compressible(src)) {
             used = spk_zpack(work, data, size, dest, limit);
@@ -384,6 +435,7 @@ static int mt_pack_members(mt_object *o, mpj *entries, const modnet_io *io, spk_
         }
         if (used) sh_mb_sha256_hex(dest, used, digest);
         else { memcpy(dest, data, size); used = size; }
+        free(path);
         free(data);
         if (!mt_entry(entries, src, digest, o->size, used, codec)) return MODNET_E_NOMEM;
         o->size += used;
@@ -560,33 +612,83 @@ done:
     return code;
 }
 
-typedef struct mt_spk_result {
-    unsigned char *bytes;
-    size_t size, capacity;
-    spk_workspace work;
-} mt_spk_result;
-
-typedef struct mt_spk_batch {
+typedef struct mt_encoder {
+    mt_pool pool;
+    PTP_WORK task;
     const unsigned char *data;
     size_t size;
-    const spk_span *spans;
-    mt_spk_result results[MT_WORKERS];
-} mt_spk_batch;
+    const spk_span *span;
+    unsigned char *bytes;
+    size_t stored, capacity;
+    spk_workspace work;
+} mt_encoder;
 
 static int mt_spk_encode(void *context, size_t i, const modnet_io *io)
 {
-    mt_spk_batch *batch = context;
-    const spk_span *span = &batch->spans[i];
-    mt_spk_result *result = &batch->results[i];
-    size_t cap = span->size + 64u * 1024u;
+    mt_encoder *slot = context;
+    size_t cap = slot->span->size + 64u * 1024u;
+    (void)i;
     if (mt_cancelled(io)) return MODNET_E_CANCELLED;
-    if (cap > result->capacity) {
-        free(result->bytes);
-        if (!(result->bytes = malloc(cap))) return MODNET_E_NOMEM;
-        result->capacity = cap;
+    if (cap > slot->capacity) {
+        free(slot->bytes);
+        if (!(slot->bytes = malloc(cap))) return MODNET_E_NOMEM;
+        slot->capacity = cap;
     }
-    result->size = spk_encode_ctx(&result->work, batch->data, batch->size, span, result->bytes, cap);
+    slot->stored = spk_encode_ctx(&slot->work, slot->data, slot->size, slot->span, slot->bytes, cap);
     return MODNET_OK;
+}
+
+/* Fill a rolling window of independent encoders. Drain in file order
+ * so the writer can hash and spill while the other slots still encode.
+ * No worker waits for a writer or holds a transfer slot across frames. */
+static int mt_encode_frames(mt_frames *f, const unsigned char *data, size_t size, const spk_span *spans,
+                            size_t count, const modnet_io *io)
+{
+    mt_encoder slots[MT_WORKERS] = {0};
+    size_t next = 0, pending = 0;
+    int code = MODNET_OK;
+    for (size_t i = 0; !code && f->active && i < count; i++) {
+        while (next < count && next - i < MT_WORKERS &&
+               (next == i || pending + spans[next].size <= 24u * MT_CHUNK)) {
+            mt_encoder *slot = slots + next % MT_WORKERS;
+            if (!slot->task) {
+                slot->data = data;
+                slot->size = size;
+                slot->pool.run = mt_spk_encode;
+                slot->pool.context = slot;
+                slot->pool.io = io;
+                slot->pool.count = 1;
+                slot->pool.background = modnet_on_bg_lane();
+                slot->task = CreateThreadpoolWork(mt_worker, &slot->pool, NULL);
+                if (!slot->task) { code = MODNET_E_NOMEM; goto done; }
+            }
+            slot->pool.next = 0;
+            slot->span = spans + next++;
+            pending += slot->span->size;
+            SubmitThreadpoolWork(slot->task);
+        }
+        mt_encoder *slot = slots + i % MT_WORKERS;
+        WaitForThreadpoolWorkCallbacks(slot->task, FALSE);
+        pending -= slot->span->size;
+        code = slot->pool.error;
+        if (!code) code = mt_frame_add(f, slot->bytes, slot->stored, slot->span->size);
+        /* Do not retain a large recipe allocation in every ring slot. */
+        if (slot->span->size > 24u * MT_CHUNK / MT_WORKERS) {
+            free(slot->bytes);
+            slot->bytes = NULL;
+            slot->capacity = 0;
+        }
+    }
+done:
+    for (unsigned i = 0; i < MT_WORKERS; i++) {
+        if (slots[i].task) {
+            WaitForThreadpoolWorkCallbacks(slots[i].task, TRUE);
+            CloseThreadpoolWork(slots[i].task);
+        }
+        free(slots[i].bytes);
+        spk_release(&slots[i].work);
+    }
+    return code;
 }
 
 static int mt_spk_source_hash(const unsigned char *data, size_t size, const char *sha, const modnet_io *io)
@@ -606,25 +708,35 @@ static int mt_spk_source_hash(const unsigned char *data, size_t size, const char
     return code;
 }
 
-/* Price exactly the representation the ordinary writer would send.
- * Large files use independent 16 MiB Zstandard frames. No candidate
- * payload needs to survive this pass. */
-static size_t mt_zstd_price(const unsigned char *data, size_t size, size_t chunk, const modnet_io *io)
+/* Price only representations eligible for Zstandard fallback. */
+typedef struct mt_price {
+    const unsigned char *data;
+    size_t size, chunk;
+    volatile LONG64 total;
+} mt_price;
+
+static int mt_price_frame(void *context, size_t i, const modnet_io *io)
 {
-    size_t total = 0;
-    size_t cap = ZSTD_compressBound(chunk);
+    mt_price *p = context;
+    size_t at = i * p->chunk, len = min(p->chunk, p->size - at);
+    if (mt_cancelled(io)) return MODNET_E_CANCELLED;
+    size_t cap = ZSTD_compressBound(len);
     unsigned char *buf = malloc(cap);
+    if (!buf) return MODNET_E_NOMEM;
     spk_workspace work = {0};
-    if (!buf) return 0;
-    for (size_t at = 0; at < size; at += chunk) {
-        if (mt_cancelled(io)) { total = 0; break; }
-        size_t n = spk_zpack(&work, data + at, min(chunk, size - at), buf, cap);
-        if (!n) { total = 0; break; }
-        total += n;
-    }
+    size_t n = spk_zpack(&work, p->data + at, len, buf, cap);
     spk_release(&work);
     free(buf);
-    return total;
+    if (!n) return MODNET_E_LOCAL;
+    InterlockedAdd64(&p->total, (LONG64)n);
+    return MODNET_OK;
+}
+
+static size_t mt_zstd_price(const unsigned char *data, size_t size, const modnet_io *io)
+{
+    mt_price p = {data, size, size < MT_PART ? size : MT_FRAME};
+    size_t n = 1 + (size - 1) / p.chunk;
+    return sh_transfer_parallel(n, mt_price_frame, &p, io) ? 0 : (size_t)p.total;
 }
 
 static int mt_snappack(mt_object *o, mpj *entries, const modnet_io *io)
@@ -635,10 +747,10 @@ static int mt_snappack(mt_object *o, mpj *entries, const modnet_io *io)
     HANDLE h = path ? CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL)
                     : INVALID_HANDLE_VALUE;
     free(path);
-    free(file);
-    if (h == INVALID_HANDLE_VALUE) return MODNET_E_LOCAL;
+    if (h == INVALID_HANDLE_VALUE) { free(file); return MODNET_E_LOCAL; }
     LARGE_INTEGER actual;
     if (!GetFileSizeEx(h, &actual) || (mt_size)actual.QuadPart != src->size) {
+        free(file);
         CloseHandle(h);
         return MODNET_E_LOCAL;
     }
@@ -650,42 +762,30 @@ static int mt_snappack(mt_object *o, mpj *entries, const modnet_io *io)
     if (data) {
         size_t size = (size_t)src->size;
         spk_span *spans = NULL;
-        code = mt_spk_source_hash(data, size, src->sha, io);
-        size_t count = code ? 0 : spk_plan(data, size, &spans);
+        mt_recipe recipe = {src, file};
+        spk_recipe_cache cache = {&recipe, mt_recipe_exchange};
+        if (!sh_mb_handle_verified(h, size, src->sha))
+            code = mt_spk_source_hash(data, size, src->sha, io);
+        size_t count = code ? 0 : spk_plan_cached(data, size, &spans, mega ? &cache : NULL);
         if (count && (spans->module == SPK_MOD_MEGA2) == mega) {
-            size_t chunk = !mega && size < MT_PART ? size : MT_FRAME;
-            size_t price = mt_zstd_price(data, size, chunk, io);
-            if (price) {
-                compress = price <= spk_saving_limit(size);
-                code = mt_frame_begin(&f, o);
-                f.limit = min(f.limit, price - 1);
+            if (mega) code = mt_frame_begin(&f, o);
+            else {
+                size_t price = mt_zstd_price(data, size, io);
+                if (price) {
+                    compress = price <= spk_saving_limit(size);
+                    code = mt_frame_begin(&f, o);
+                    f.limit = min(f.limit, price - 1);
+                }
             }
         }
-        mt_spk_batch batch = {data, size};
-        /* Keep at most one batch in flight. A split mip can be eight
-         * times larger than a typical page group, so budget by bytes. */
-        for (size_t i = 0; !code && f.active && i < count;) {
-            size_t n = 1, bytes = spans[i].size;
-            while (n < MT_WORKERS && i + n < count && bytes + spans[i + n].size <= 24u * MT_CHUNK)
-                bytes += spans[i + n++].size;
-            batch.spans = spans + i;
-            code = sh_transfer_parallel(n, mt_spk_encode, &batch, io);
-            for (size_t j = 0; !code && f.active && j < n; j++) {
-                mt_spk_result *result = &batch.results[j];
-                code = mt_frame_add(&f, result->bytes, result->size, spans[i + j].size);
-            }
-            i += n;
-        }
-        for (unsigned j = 0; j < MT_WORKERS; j++) {
-            free(batch.results[j].bytes);
-            spk_release(&batch.results[j].work);
-        }
+        if (!code && f.active) code = mt_encode_frames(&f, data, size, spans, count, io);
         if (!code && f.active) code = mt_frame_finish(&f, o, entries, MT_SPK1);
         free(spans);
         UnmapViewOfFile(data);
     }
     if (mapping) CloseHandle(mapping);
     CloseHandle(h);
+    free(file);
     mt_frame_drop(&f);
     if (mt_cancelled(io)) return MODNET_E_CANCELLED;
     if (code || f.active) return code;
@@ -922,7 +1022,10 @@ typedef struct mt_target {
     char sha[65];
     sh_transfer_file *file;
     HANDLE handle;
-    spk_mip_part *head, *tail;
+    unsigned char *view;
+    struct mt_slice *first, *last;
+    struct mt_target *next;
+    int snappack;
     mt_size covered;
     int striped;
 } mt_target;
@@ -934,18 +1037,25 @@ typedef struct mt_slice {
     mt_size dst, decoded;    /* exactly this span of its raw file */
     mt_codec codec;
     spk_mip_part *recipe;
+    struct mt_slice *prev, *next;
+    int ready, linked;
 } mt_slice;
 
 typedef struct mt_range {
     const char *url, *sha;
     mt_size offset, size;
     mt_slice *slices;
-    size_t n;
+    size_t n, ordinal;
+    int priority;
 } mt_range;
 
 typedef struct mt_download {
     mt_range *ranges;
     mt_progress progress;
+    SRWLOCK lock;
+    CONDITION_VARIABLE changed;
+    mt_target *boards;
+    int stopped, error;
 } mt_download;
 
 typedef struct mt_reader {
@@ -971,6 +1081,13 @@ static int mt_create(mt_target *t)
         LARGE_INTEGER size;
         size.QuadPart = (LONGLONG)t->file->size;
         if (!SetFilePointerEx(h, size, NULL, FILE_BEGIN) || !SetEndOfFile(h)) return MODNET_E_LOCAL;
+        if (t->snappack) {
+            HANDLE map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+            if (!map) return MODNET_E_LOCAL;
+            t->view = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+            CloseHandle(map);
+            if (!t->view) return MODNET_E_LOCAL;
+        }
     }
     return MODNET_OK;
 }
@@ -983,6 +1100,13 @@ static int mt_write(mt_reader *r, const mt_slice *s, const unsigned char *buf, D
     DWORD written = 0;
     if (r->written > s->decoded || n > s->decoded - r->written) return MODNET_E_PROTOCOL;
     if (!n) return 0;
+    if (t->view) {
+        /* The plan proved disjoint spans and the bounds above are
+         * relative to this span, including a recipe's skipped prefix. */
+        memcpy(t->view + offset, buf, n);
+        r->written += n;
+        return MODNET_OK;
+    }
     op.Offset = (DWORD)offset;
     op.OffsetHigh = (DWORD)(offset >> 32);
     op.hEvent = r->event;
@@ -1111,6 +1235,14 @@ static int mt_get(void *context, size_t i, const modnet_io *io)
         free(reader.spk);
         CloseHandle(reader.event);
     } while (code && mt_retry(&result, attempt++, io));
+    /* Commit a range once. Even the first frame in a retried coalesced
+     * response remains private until the entire response succeeds. */
+    if (!code) {
+        AcquireSRWLockExclusive(&d->lock);
+        for (size_t j = 0; j < range->n; j++) range->slices[j].ready = 1;
+        WakeConditionVariable(&d->changed);
+        ReleaseSRWLockExclusive(&d->lock);
+    }
     return mt_cancelled(io) ? MODNET_E_CANCELLED : code;
 }
 
@@ -1163,6 +1295,12 @@ static int mt_range_plan(mt_range *range, const mpj *item, mt_target *targets, s
             t->striped = 1;
         }
         t->covered += s->decoded;
+        if (s->codec == MT_SPK1) t->snappack = 1;
+        if (t->striped && t->snappack && (!s->dst || t->covered == raw)) range->priority = 1;
+        s->prev = t->last;
+        if (t->last) t->last->next = s;
+        else t->first = s;
+        t->last = s;
         range->n++;
     }
     return MODNET_OK;
@@ -1182,34 +1320,89 @@ static int mt_verify(void *ctx, size_t index, const modnet_io *io)
     return MODNET_OK;
 }
 
-/* Link recipes in plan order only after the range workers have joined.
- * A writable view of the staging handle avoids another file-sized buffer.
- * All views are gone before the ordinary file digest and cache promotion. */
-static int mt_reconstruct(mt_download *d, size_t ranges, mt_target *targets, size_t n, const modnet_io *io)
+/* The plan stays in raw order for validation. Reorder requests only
+ * after the slices have been linked, with ties in the original order. */
+static int mt_request_order(const void *lhs, const void *rhs)
 {
-    for (size_t i = 0; i < ranges; i++) for (size_t j = 0; j < d->ranges[i].n; j++) {
-        mt_slice *s = d->ranges[i].slices + j;
-        mt_target *t = s->target;
-        if (!s->recipe) continue;
-        if (t->tail) t->tail->next = s->recipe;
-        else t->head = s->recipe;
-        t->tail = s->recipe;
-    }
-    for (size_t i = 0; i < n; i++) {
-        mt_target *t = targets + i;
-        if (!t->head) continue;
-        if (mt_cancelled(io)) return MODNET_E_CANCELLED;
-        HANDLE map = CreateFileMappingW(t->handle, NULL, PAGE_READWRITE, 0, 0, NULL);
-        if (!map) return MODNET_E_LOCAL;
-        unsigned char *view = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
-        CloseHandle(map);
-        if (!view) return MODNET_E_LOCAL;
-        int ok = spk_mip_finish(view, t->file->size, t->head);
-        UnmapViewOfFile(view);
-        if (!ok) return MODNET_E_HASH;
-    }
-    return MODNET_OK;
+    const mt_range *a = lhs, *b = rhs;
+    if (a->priority != b->priority) return b->priority - a->priority;
+    return (a->ordinal > b->ordinal) - (a->ordinal < b->ordinal);
 }
+
+typedef struct mt_stream {
+    mt_download *download;
+    mt_slice *next;
+} mt_stream;
+
+static int mt_wait_slice(mt_download *d, const mt_slice *s)
+{
+    AcquireSRWLockExclusive(&d->lock);
+    while (!s->ready && !d->stopped && !mt_cancelled(d->progress.io))
+        SleepConditionVariableSRW(&d->changed, &d->lock, 100, 0);
+    int ok = s->ready && !d->stopped && !mt_cancelled(d->progress.io);
+    ReleaseSRWLockExclusive(&d->lock);
+    return ok;
+}
+
+static int mt_wait_prefix(void *ctx, size_t end)
+{
+    mt_stream *stream = ctx;
+    mt_download *d = stream->download;
+    if (mt_cancelled(d->progress.io)) return 0;
+    while (stream->next && stream->next->dst < end) {
+        mt_slice *s = stream->next;
+        if (!mt_wait_slice(d, s) || s->recipe || s->codec != MT_SPK1) return 0;
+        stream->next = s->next;
+    }
+#ifdef SH_TRANSFER_BENCH
+    if (end > SPK_HEADER_BYTES && stream->next) {
+        AcquireSRWLockShared(&d->lock);
+        for (mt_slice *s = stream->next; s; s = s->next) if (!s->ready) {
+            InterlockedIncrement(&sh_transfer_early_bands);
+            break;
+        }
+        ReleaseSRWLockShared(&d->lock);
+    }
+#endif
+    return 1;
+}
+
+static int mt_restore(mt_download *d, mt_target *t)
+{
+    mt_slice *s = t->last;
+    if (!mt_wait_slice(d, s)) return 0;
+    if (!s->recipe) return 1; /* ordinary striped SnapPack */
+    mt_stream stream = {d, t->first};
+    if (s->dst < SPK_HEADER_BYTES || !mt_wait_prefix(&stream, SPK_HEADER_BYTES)) return 0;
+    unsigned base = spk_mip_base(t->view, t->file->size, s->recipe);
+    if (!base) return 0;
+    spk_mip_part *head = NULL;
+    for (;;) {
+        if (!s || !mt_wait_slice(d, s) || !s->recipe || s->recipe->first < base) return 0;
+        s->recipe->next = head;
+        head = s->recipe;
+        s->linked = 1;
+        if (head->first == base) break;
+        s = s->prev;
+    }
+    return spk_mip_stream(t->view, t->file->size, head, mt_wait_prefix, &stream) &&
+           mt_wait_prefix(&stream, head->offset);
+}
+
+/* One consumer per batch, independent of the ten network slots. Keep
+ * only one decoded band cache live, even for a many-board release. */
+static DWORD WINAPI mt_reconstruct(void *ctx)
+{
+    mt_download *d = ctx;
+    for (mt_target *t = d->boards; t; t = t->next) {
+        if (!mt_restore(d, t)) {
+            d->error = mt_cancelled(d->progress.io) ? MODNET_E_CANCELLED : MODNET_E_HASH;
+            break;
+        }
+    }
+    return 0;
+}
+
 
 int sh_transfer_get(const mpj *plan, sh_transfer_file *files, size_t n, const modnet_io *io)
 {
@@ -1228,6 +1421,7 @@ int sh_transfer_get(const mpj *plan, sh_transfer_file *files, size_t n, const mo
     }
     qsort(targets, n, sizeof *targets, mt_hash_order);
     for (int i = 0; i < ranges->n; i++) {
+        d.ranges[i].ordinal = (size_t)i;
         code = mt_range_plan(&d.ranges[i], ranges->items[i], targets, n);
         if (code) goto done;
         if (d.ranges[i].n) d.progress.total += d.ranges[i].size;
@@ -1236,10 +1430,41 @@ int sh_transfer_get(const mpj *plan, sh_transfer_file *files, size_t n, const mo
         if (targets[i].covered != targets[i].file->size) { code = MODNET_E_PROTOCOL; goto done; }
         if ((code = mt_create(&targets[i])) != 0) goto done;
     }
+    mt_target **link = &d.boards;
+    for (int i = 0; i < ranges->n; i++) for (size_t j = 0; j < d.ranges[i].n; j++) {
+        mt_slice *s = d.ranges[i].slices + j;
+        if (s->target->view && !s->dst) {
+            *link = s->target;
+            link = &s->target->next;
+        }
+    }
+    HANDLE consumer = NULL;
+    if (d.boards) {
+        qsort(d.ranges, (size_t)ranges->n, sizeof *d.ranges, mt_request_order);
+        consumer = CreateThread(NULL, 0, mt_reconstruct, &d, 0, NULL);
+        if (!consumer) { code = MODNET_E_NOMEM; goto done; }
+    }
     code = sh_transfer_parallel((size_t)ranges->n, mt_get, &d, io);
-    if (!code) code = mt_reconstruct(&d, (size_t)ranges->n, targets, n, io);
+    if (consumer) {
+        AcquireSRWLockExclusive(&d.lock);
+        d.stopped = !!code;
+        WakeConditionVariable(&d.changed);
+        ReleaseSRWLockExclusive(&d.lock);
+        WaitForSingleObject(consumer, INFINITE);
+        CloseHandle(consumer);
+        if (!code) code = d.error;
+    }
+    /* Stray recipes outside a complete suffix are invalid, even if
+     * their decoded space happened to contain the expected bytes. */
+    for (int i = 0; !code && i < ranges->n; i++) for (size_t j = 0; j < d.ranges[i].n; j++) {
+        mt_slice *s = d.ranges[i].slices + j;
+        if (s->recipe && !s->linked) code = MODNET_E_HASH;
+    }
 done:
-    for (size_t i = 0; i < n; i++) if (targets[i].handle) CloseHandle(targets[i].handle);
+    for (size_t i = 0; i < n; i++) {
+        if (targets[i].view) UnmapViewOfFile(targets[i].view);
+        if (targets[i].handle) CloseHandle(targets[i].handle);
+    }
     if (!code) code = sh_transfer_parallel(n, mt_verify, targets, io);
     for (int i = 0; d.ranges && i < ranges->n; i++) {
         for (size_t j = 0; j < d.ranges[i].n; j++) free(d.ranges[i].slices[j].recipe);

@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force -Path $parent | Out-Null
 Push-Location $parent
 try {
     cl.exe /nologo /W3 /O2 /MT /I"$backend" "$backend\snappack_hdp.c" "$backend\snappack_vlc.c" `
-        "$backend\snappack_pyramid.c" "$PSScriptRoot\mega2_canonicalize.c" /Fe:"$Out"
+        "$backend\snappack_pyramid.c" "$backend\sha256.c" "$PSScriptRoot\mega2_canonicalize.c" /Fe:"$Out"
     if ($LASTEXITCODE) { throw 'Canonicalizer build failed' }
 } finally {
     Pop-Location
