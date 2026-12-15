@@ -1492,9 +1492,8 @@ static int uw_verify(uw *w, size_t i)
     const ur_file *r = w->g->refs[i];
     unsigned long long size = 0, mtime = 0, ks = 0, km = 0;
     int timed, known = 0;
-    size_t len = 0;
-    unsigned char *bytes;
-    char sha[SH_MB_HASH_HEX + 1];
+    unsigned long long len = 0;
+    char *path, sha[SH_MB_HASH_HEX + 1];
     if (w->verified && w->verified[i]) return 1;
     timed = uw_stat(w, f, &size, &mtime);
     if (r && r->mtime) { ks = r->size; km = r->mtime; known = 1; }
@@ -1504,9 +1503,14 @@ static int uw_verify(uw *w, size_t i)
         if (w->verified) w->verified[i] = 1;
         return 1;
     }
-    if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return 0; }
-    sh_mb_sha256_hex(bytes, len, sha);
-    free(bytes);
+    path = sh_mb_payload_path(w->folder, f->path);
+    for (char *p = path; p && *p; p++) if (*p == '/') *p = '\\';
+    if (!path || !sh_mb_sha256_file(path, &len, sha)) {
+        free(path);
+        uw_fail(w, "%s could not be read", f->path);
+        return 0;
+    }
+    free(path);
     if (len != f->size || strcmp(sha, f->blob) != 0) { uw_fail(w, "%s changed since the mod was built", f->path); return 0; }
     if (timed && size == len) ug_time_note(w, i, size, mtime);
     if (w->verified) w->verified[i] = 1;

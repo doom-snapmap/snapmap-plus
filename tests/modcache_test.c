@@ -2178,6 +2178,11 @@ static int store_route(SOCKET s, const char *method, const char *path, const cha
         stub_json(s, 200, out);
         return 1;
     }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/mods/download-plan") == 0) {
+        store_note(method, path);
+        stub_json(s, 404, "{}");
+        return 1;
+    }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/mods/units/manifests") == 0) {
         sh_text_buf out = { 0 };
         store_note(method, path);
@@ -2350,7 +2355,7 @@ static void test_store_fetch(const char *top)
     free(why);
     why = NULL;
     CHECK(g_store_asked == 1 && g_store_archives == 1);
-    CHECK(!strcmp(g_store_log, "POST /mods/units/manifests;GET /mods/unit/<hash>/archive;"));
+    CHECK(!strcmp(g_store_log, "POST /mods/download-plan;POST /mods/units/manifests;GET /mods/unit/<hash>/archive;"));
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_composed(prefab_row.build, &complete) && complete);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, prefab_row.build, "images\\crate_d.bimage"));
@@ -2908,6 +2913,7 @@ typedef struct dedup_store {
     size_t nunits;
     dedup_sha_stat *shas;
     size_t nshas;
+    int use_plan, plan_count;
     int fail_batch_status;        /* nonzero: return this status for POST /mods/units/manifests */
     int truncate_next_archive;    /* >0: truncate next full archive response mid-stream once */
     int cancel_after_archives;    /* >0: set *cancel_flag after serving this many non-range archives */
@@ -3032,6 +3038,29 @@ static int dedup_route(SOCKET s, const char *method, const char *path, const cha
 {
     size_t i, k;
     int n = 0;
+    if (g_dstore.use_plan && !strcmp(method, "POST") && !strcmp(path, "/mods/download-plan")) {
+        sh_text_buf out = {0};
+        mpj *request = mpj_parse(body, body_len);
+        const mpj *units = mpj_get(request, "units");
+        CHECK(units && units->n == DEDUP_NUNITS);
+        g_dstore.plan_count++;
+        sh_text_append_str(&out, "{\"ranges\":[],\"units\":[");
+        for (int j = 0; units && j < units->n; j++) {
+            for (k = 0; k < g_dstore.nunits; k++) {
+                const dedup_unit *u = &g_dstore.units[k];
+                if (!mpj_str_is(units->items[j], u->hash)) continue;
+                store_appendf(&out, "%s{\"hash\":\"%s\",\"state\":\"held\",\"manifest\":", j ? "," : "", u->hash);
+                store_append_json_str(&out, u->manifest, u->manifest_len);
+                sh_text_append_str(&out, "}");
+                break;
+            }
+        }
+        sh_text_append_str(&out, "]}");
+        stub_json(s, 200, out.p);
+        mpj_free(request);
+        free(out.p);
+        return 1;
+    }
     if (!strcmp(method, "POST") && !strcmp(path, "/mods/units")) {
         sh_text_buf out = { 0 };
         sh_text_append_str(&out, "{");
@@ -3369,6 +3398,37 @@ static void test_dedup_and_resilience(const char *top)
     CHECK(g_dstore.archive_reqs == 0 && g_dstore.blob_reqs == 0 && g_dstore.wire_payload_bytes == 0);
     CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
     sh_modmanifest_list_free(&list);
+
+    /* Two pinned views share one root. Fetch both with a single plan for the
+     * union, reuse the physical Workshop cache, and compose each view. */
+    {
+        char builds[2][65];
+        _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\map-batch\\mods", top);
+        mt_mkdirs_for(mods);
+        CreateDirectoryA(mods, NULL);
+        sh_cache_set_mods_root(mods);
+        sh_cache_set_local(NULL, NULL);
+        download(&rel_unit, &b, pack, 1);
+        for (int j = 0; j < 2; j++) {
+            sh_modmanifest_row view = {0};
+            size_t off = j ? DEDUP_NUNITS / 2 : 0;
+            strcpy_s(view.salt, sizeof view.salt, SALT);
+            CHECK(sh_modmanifest_row_pin(&view, roots + off, hashes + off, DEDUP_NUNITS / 2 + (j ? 0 : 1)));
+            CHECK(sh_modmanifest_row_set_name(&view, "Shared pack"));
+            strcpy_s(builds[j], 65, view.build);
+            memset(&list, 0, sizeof list);
+            CHECK(sh_modmanifest_list_add(&list, &view));
+            sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+            sh_modmanifest_list_free(&list);
+            sh_modmanifest_row_free(&view);
+        }
+        g_dstore.use_plan = 1;
+        CHECK(sh_cache_prepare_rows(builds, 2, &io) == 0);
+        CHECK(g_dstore.plan_count == 1 && !g_dstore.archive_reqs && !g_dstore.blob_reqs);
+        CHECK(sh_cache_composed(builds[0], &complete) && complete);
+        CHECK(sh_cache_composed(builds[1], &complete) && complete);
+        g_dstore.use_plan = 0;
+    }
 
     /* 1b. Active workshop\ release folder read-only local fallback (empty cache\content\files\, blobs in workshop\<id>\r-<16hex>\). */
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\ws-local\\mods", top);
@@ -4145,6 +4205,8 @@ static void test_sweep_format2_and_slot_precedence(const char *top)
     sh_cache_set_mods_root(NULL);
 }
 
+#include "modtransfer_fixture.h"
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -4168,6 +4230,8 @@ int main(void)
     printf("-- a local row whose mod is not here stands in (Q8)\n");
     test_local_standins(top);
     test_store_fetch(top);
+    test_fast_batch(top, 0);
+    test_fast_batch(top, 1);
     test_unit_format(top);
     test_view_only(top);
     test_stock_content(top);

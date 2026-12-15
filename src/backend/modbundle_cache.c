@@ -415,13 +415,30 @@ void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses)
     if (misses) *misses = c ? c->misses : 0;
 }
 
+void sh_mb_load_file_times(sh_mb_bundle *b, const char *folder)
+{
+    wchar_t *root;
+    if (!b || b->file_cache || !folder || !(root = sh_mb_wpath(folder))) return;
+    b->file_cache = calloc(1, sizeof(mb_cache));
+    if (b->file_cache) mb_cache_load((mb_cache *)b->file_cache, b, root);
+    free(root);
+}
+
 int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime)
 {
     const mb_cache *c = b ? (const mb_cache *)b->file_cache : NULL;
     const sh_mb_file *f;
     if (!c || file >= b->file_count || !size || !mtime) return 0;
     f = &b->files[file];
-    if (f->absent || !f->path || !mb_cache_time(c, f->path, f->size, mtime)) return 0;
+    if (f->absent || !f->path) return 0;
+    if (!mb_cache_time(c, f->path, f->size, mtime)) {
+        mb_fact key = {0};
+        const mb_fact *fact;
+        key.path = f->path;
+        if (!c->sorted || !(fact = bsearch(&key, c->v, c->sorted, sizeof *c->v, mb_fact_cmp)) ||
+            fact->size != f->size || strcmp(fact->sha, f->blob)) return 0;
+        *mtime = fact->mtime;
+    }
     *size = f->size;
     return 1;
 }

@@ -498,6 +498,9 @@ foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -F
 }
 
 foreach ($test in $tests) {
+    if ($test.src -match '\\modcache\.c(?: |$)') {
+        $test.src += ' ..\src\backend\modtransfer.c ..\src\third_party\zstd\zstd.c'
+    }
     if ($test.src -match '\\asset_export\.c(?: |$)') {
         $test.src += ' ..\src\backend\asset_glb_storage.c'
         if ($test.src -notmatch '\\sha256\.c(?: |$)') { $test.src += ' ..\src\backend\sha256.c' }

@@ -37,6 +37,7 @@
 #define MODCLAIM_REMOVED -2   /* moderation removed it; it cannot be uploaded again */
 
 typedef struct modclaim_plan {
+    struct sh_transfer_plan *transfer;          /* signed batch for the upload job */
     size_t n;
     char (*units)[MODNET_HASH_HEX + 1];
     int *state;                              /* MODCLAIM_*, per unit */

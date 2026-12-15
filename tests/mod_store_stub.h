@@ -27,6 +27,7 @@ typedef struct stub_state {
     volatile LONG stop;
     CRITICAL_SECTION cs;
     int requests;
+    size_t large_body;           /* opt into capturing full multipart PUTs */
     char last_method[8], last_path[200];
     char last_get[200];           /* the path of the last GET or HEAD */
     char fail_prefix[48];         /* the next request whose "METHOD path" starts with this ... */
@@ -94,7 +95,16 @@ static void stub_serve_one(SOCKET s)
             cl++;
             if (!_strnicmp(cl, "Content-Length:", 15)) { want = (size_t)strtoul(cl + 15, NULL, 10); break; }
         }
-        if (want > 16383 - (size_t)(body - head)) want = 16383 - (size_t)(body - head);
+        if (want > 16383 - (size_t)(body - head)) {
+            size_t offset = (size_t)(body - head);
+            if (want > g_stub.large_body) want = 16383 - offset;
+            else {
+                char *more = (char *)realloc(head, offset + want + 1);
+                if (!more) { free(head); return; }
+                head = more;
+                body = head + offset;
+            }
+        }
         while (have < want) {
             int r = recv(s, body + have, (int)(want - have), 0);
             if (r <= 0) break;

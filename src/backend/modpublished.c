@@ -338,7 +338,10 @@ static void pub_job_main(void *context)
     pub_job *job = context;
     job->failed_index = -1;
     g_running_job = job;
-    for (size_t i = 0; i < job->count; i++) {
+    if (job->count > 1 && g_ops.fetch_many) {
+        int rc = g_ops.fetch_many(g_ops.context, job->hashes, job->count, pub_progress, &job->cancel);
+        if (rc) { job->failed_index = 0; job->failed_code = rc; }
+    } else for (size_t i = 0; i < job->count; i++) {
         sh_modmanifest_row row;
         int rc;
         if (job->cancel) { job->failed_index = (int)i; job->failed_code = -2; break; }
@@ -1266,7 +1269,8 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
             now >= h->fetch_at && now - h->fetch_at < PUB_PROGRESS_GRACE_MS)
             return;
         h->progress_at = now;
-        if (!strcmp(job->salts[current], SH_MODMANIFEST_STOCK_SALT)) {
+        int batch = job->count > 1 && g_ops.fetch_many;
+        if (!batch && !strcmp(job->salts[current], SH_MODMANIFEST_STOCK_SALT)) {
             line = sh_text("Preparing campaign content from your DOOM files.");
             shown = sh_text("Preparing DOOM campaign content...");
         } else {
@@ -1277,9 +1281,14 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
             } else {
                 char bytes[48];
                 pub_progress_amount(bytes, sizeof bytes, done, total);
-                line = sh_textf("Getting this %s's mod content: %s (%ld of %zu), %s.", pub_thing(h->hook),
-                                job->names[current], current + 1, job->count, bytes);
-                shown = pub_progress_short(job->names[current], job->count, bytes);
+                if (batch) {
+                    line = sh_textf("Getting this %s's mod content (%zu mods), %s.", pub_thing(h->hook), job->count, bytes);
+                    shown = sh_textf("Getting mod content, %s.", bytes);
+                } else {
+                    line = sh_textf("Getting this %s's mod content: %s (%ld of %zu), %s.", pub_thing(h->hook),
+                                    job->names[current], current + 1, job->count, bytes);
+                    shown = pub_progress_short(job->names[current], job->count, bytes);
+                }
             }
         }
         if (line && shown) {
@@ -1303,7 +1312,7 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
                     else part = (unsigned long long)((double)udone * 1000.0 / (double)utotal);
                 }
                 code = sh_modlobby_progress_code((unsigned long long)current * 1000ull + (part > 1000ull ? 1000ull : part),
-                                                 (unsigned long long)job->count * 1000ull);
+                                                 (unsigned long long)(batch ? 1 : job->count) * 1000ull);
                 if (h->max_progress_code && code < h->max_progress_code) code = h->max_progress_code;
                 h->max_progress_code = code;
                 pub_report(h, code);
@@ -2368,6 +2377,14 @@ static int eng_worker_run(void *c, void (*job)(void *), void *ctx)
     return modnet_job_start("published-map fetch", eng_shim_run, NULL, NULL, NULL, NULL) == 1;
 }
 
+static int eng_fetch_many(void *c, const char (*hashes)[65], size_t count,
+                          sh_modpub_progress_fn progress, volatile int *cancel)
+{
+    modnet_io io = {(volatile long *)cancel, (modnet_progress_fn)progress};
+    (void)c;
+    return sh_cache_prepare_rows(hashes, count, &io);
+}
+
 /* A row's units into the content cache, composed (modcache.h): what cannot be had stands in. Worker thread. */
 static int eng_fetch_for(void *c, const sh_modmanifest_row *row, sh_modpub_progress_fn progress, volatile int *cancel)
 {
@@ -2833,7 +2850,7 @@ static const sh_modpub_ops ENG_OPS = {
     .on_main = eng_on_main, .row_state = eng_row_state, .rescan = eng_rescan, .activate = eng_activate,
     .can_ask = eng_can_ask, .ask = eng_ask, .poll = eng_poll, .release = eng_release, .screen = eng_screen, .editor_open = eng_editor_open,
     .busy = eng_busy, .worker_run = eng_worker_run,
-    .fetch_for = eng_fetch_for, .metadata_copy = eng_metadata_copy, .metadata_free = eng_metadata_free,
+    .fetch_many = eng_fetch_many, .fetch_for = eng_fetch_for, .metadata_copy = eng_metadata_copy, .metadata_free = eng_metadata_free,
     .metadata_ids = eng_metadata_ids, .hold_token = eng_hold_token, .owner_current = eng_owner_current,
     .host_matches = eng_host_matches, .hold_ui = eng_hold_ui, .drop_ui = eng_drop_ui, .resume = eng_resume,
     .log = eng_log, .print = eng_print, .launch_refused = eng_launch_refused,

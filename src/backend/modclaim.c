@@ -9,6 +9,7 @@
 #include "modclaim.h"
 #include "modkey.h"
 #include "modcache.h"
+#include "modtransfer.h"
 #include "modbundle.h"
 #include "mp_json.h"
 #include "backend_log.h"
@@ -645,6 +646,7 @@ void modclaim_plan_free(modclaim_plan *plan)
 {
     size_t i;
     if (!plan) return;
+    sh_transfer_free(plan->transfer);
     if (plan->unit_missing) {
         for (i = 0; i < plan->n; i++) free(plan->unit_missing[i]);
         free(plan->unit_missing);
@@ -824,7 +826,7 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
 {
     modnet_result r;
     modnet_signer signer;
-    int code = MODNET_OK, *states = NULL;
+    int code = MODNET_OK, *states = NULL, legacy = 0;
     size_t i, j, nbegin = 0, *begin_idx = NULL;
     char **manifests = NULL;
     modnet_begin_item *begin_items = NULL;
@@ -853,18 +855,44 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
         sh_cache_hold_unit(units[i]);
     }
     if (!modclaim_signer(&signer, NULL, why)) { free(states); modclaim_plan_free(plan); return MODNET_E_KEY; }
+    /* A complete local publish needs only the signed manifest exchange. The status route
+     * remains necessary when a map also carries remote-only pins or moderated units. */
+    manifests = calloc(n, sizeof *manifests);
+    begin_items = calloc(n, sizeof *begin_items);
+    if (!manifests || !begin_items) { code = MODNET_E_NOMEM; goto fail; }
+    for (i = 0; i < n; i++) {
+        size_t len = 0;
+        if (sh_cache_unit_state(units[i], NULL, NULL, NULL) != 1 ||
+            !(manifests[i] = sh_cache_manifest(units[i], &len))) break;
+        begin_items[i].hash = units[i];
+        begin_items[i].manifest = manifests[i];
+        begin_items[i].len = len;
+        nbegin++;
+    }
+    if (nbegin == n) {
+        code = sh_transfer_begin(begin_items, n, &signer, io, &plan->transfer, states, plan->bytes, why);
+        if (code == MODNET_OK) {
+            for (i = 0; i < n; i++) {
+                plan->state[i] = states[i] ? MODCLAIM_HELD : MODCLAIM_MISSING;
+                if (!states[i]) plan->missing++;
+                plan->missing_bytes += plan->bytes[i];
+            }
+            goto finish;
+        }
+        if (code != MODNET_E_NOT_FOUND && code != MODNET_E_BLOCKED) goto fail;
+        legacy = code == MODNET_E_NOT_FOUND;
+        if (why) { free(*why); *why = NULL; }
+    }
+    for (i = 0; i < nbegin; i++) { free(manifests[i]); manifests[i] = NULL; }
+    nbegin = 0;
     do code = modnet_unit_status(units, n, states, io, &r);
     while (code != MODNET_OK && mc_wait(&r, code, attempt++, io));
     if (code != MODNET_OK) {
         mc_why(why, "%s", r.message ? r.message : modnet_code_text(code));
-        free(states);
-        modclaim_plan_free(plan);
-        return code;
+        goto fail;
     }
 
     begin_idx = (size_t *)calloc(n, sizeof *begin_idx);
-    manifests = (char **)calloc(n, sizeof *manifests);
-    begin_items = (modnet_begin_item *)calloc(n, sizeof *begin_items);
     if (!begin_idx || !manifests || !begin_items) {
         code = MODNET_E_NOMEM;
         goto fail;
@@ -890,6 +918,24 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
         nbegin++;
     }
 
+    /* A map can combine remote-only pins and new local content. Once status has
+     * accounted for the pins, offer all remaining local manifests together. */
+    if (nbegin && !legacy) {
+        memset(states, 0, n * sizeof *states);
+        code = sh_transfer_begin(begin_items, nbegin, &signer, io, &plan->transfer, states, plan->bytes, why);
+        if (code == MODNET_OK) {
+            /* Move the compact list back to map order, from the end to avoid overlap. */
+            for (j = nbegin; j-- > 0;) {
+                size_t ui = begin_idx[j];
+                plan->state[ui] = states[j] ? MODCLAIM_HELD : MODCLAIM_MISSING;
+                if (!states[j]) plan->missing++;
+                plan->missing_bytes += plan->bytes[j];
+                if (ui != j) { plan->bytes[ui] = plan->bytes[j]; plan->bytes[j] = 0; }
+            }
+            goto finish;
+        }
+        if (code != MODNET_E_NOT_FOUND) goto fail;
+    }
     if (nbegin > 0) {
         begin_outs = (modnet_begin_unit_out *)calloc(nbegin, sizeof *begin_outs);
         if (!begin_outs) { code = MODNET_E_NOMEM; goto fail; }
@@ -991,6 +1037,7 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
         begin_outs = NULL;
     }
 
+finish:
     mc_claim_sha_set_free(&seen_blobs);
     for (j = 0; j < nbegin; j++) free(manifests[j]);
     free(manifests);
@@ -1111,6 +1158,7 @@ int modclaim_upload(const modclaim_plan *plan, const modnet_io *io, char **why)
 
     if (!modclaim_signer(&signer, NULL, why)) return MODNET_E_KEY;
     if (!plan || !plan->n) return MODNET_OK;
+    if (plan->transfer) return sh_transfer_send(plan->transfer, &signer, io, NULL, why);
     memset(&prog, 0, sizeof prog);
     memset(&mine, 0, sizeof mine);
     prog.outer = outer_io;

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "modcache.h"
+#include "modtransfer.h"
 #include "mod_paths.h"
 #include "composition_path.h"
 #include "modmanifest.h"
@@ -485,7 +486,11 @@ static int mc_put_blob_locked(const char *from, const char *sha, unsigned long l
         mc_delete(from);
         ok = 1;
     }
-    if (ok && (w = sh_mb_wpath(dest)) != NULL) { SetFileAttributesW(w, FILE_ATTRIBUTE_READONLY); free(w); }
+    if (ok && (w = sh_mb_wpath(dest)) != NULL) {
+        SetFileAttributesW(w, FILE_ATTRIBUTE_READONLY);
+        sh_mb_note_verified(w, size, sha);
+        free(w);
+    }
     free(dir);
     free(dest);
     return ok;
@@ -708,6 +713,7 @@ static int mc_local_build_visit(const char *folder, void *context)
     memset(&b, 0, sizeof b);
     if (sh_mb_load_folder(folder, &b) && b.validated) {
         size_t i;
+        sh_mb_load_file_times(&b, folder);
         for (i = 0; i < b.file_count; i++) {
             const sh_mb_file *f = &b.files[i];
             if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
@@ -723,6 +729,12 @@ static int mc_local_build_visit(const char *folder, void *context)
             g_local[g_nlocal].size = f->size;
             g_local[g_nlocal].path = sh_mb_payload_path(folder, f->path);
             mc_slashes(g_local[g_nlocal].path);
+            unsigned long long stamp = 0;
+            if (sh_mb_cache_time(&b, i, &g_local[g_nlocal].checked_size, &stamp) && stamp) {
+                g_local[g_nlocal].checked_time.dwLowDateTime = (DWORD)stamp;
+                g_local[g_nlocal].checked_time.dwHighDateTime = (DWORD)(stamp >> 32);
+                g_local[g_nlocal].checked = 1;
+            }
             if (g_local[g_nlocal].path) g_nlocal++;
         }
     }
@@ -3032,7 +3044,7 @@ int sh_cache_compose_now(const char *chash, int cause, char **why)
     return mc_compose(chash, NULL, cause ? cause : SH_CACHE_ABSENT_OFFLINE, why, NULL, MC_LOAD);
 }
 
-static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units);
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units, int legacy);
 static int mc_row_snapshot_units(const char *chash, mc_row *snapshot);
 static void mc_row_snapshot_units_free(mc_row *snapshot);
 
@@ -3050,7 +3062,7 @@ int sh_cache_prepare_prefab(const sh_modmanifest_list *rows, const modnet_io *io
             int code = MODNET_E_NOMEM;
             preloaded_n = snapshot.n;
             causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
-            if (!snapshot.n || causes) code = mc_fetch_row(&snapshot, io, causes, &preloaded);
+            if (!snapshot.n || causes) code = mc_fetch_row(&snapshot, io, causes, &preloaded, 0);
             mc_row_snapshot_units_free(&snapshot);
             if (code != MODNET_OK) {
                 size_t u;
@@ -3695,7 +3707,7 @@ static DWORD WINAPI mc_fetch_worker(LPVOID context)
     return 0;
 }
 
-int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st)
+static int mc_legacy_fetch(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st)
 {
     mc_unit u;
     mc_unit_progress pr;
@@ -4324,6 +4336,7 @@ static int mc_blob_map_add_carrier(mc_blob_map *m, const char *sha, unsigned lon
     while (m->slots[idx]) {
         mc_unique_blob *ub = &m->items[m->slots[idx] - 1];
         if (!memcmp(ub->sha, sha, SH_MB_HASH_HEX)) {
+            if (ub->size != size) return 0;
             /* Duplicate SHA within the same unit: keep only its first file index in that unit. */
             if (ub->first.ui == ui) return 1;
             for (k = 0; k < ub->ncarriers - 1; k++) if (ub->more[k].ui == ui) return 1;
@@ -4388,6 +4401,213 @@ static void mc_unit_refresh_sources(mc_unit *u)
     if (nmiss == 0) u->state = 1;
 }
 
+/* A Workshop release is materialized from physical cache files only. A local build can supply
+ * bytes without a download, but never becomes a hardlink target for a release. */
+static int mc_verify_cached(void *context, size_t i, const modnet_io *io)
+{
+    mc_file *f = &((mc_unit *)context)->files[i];
+    (void)io;
+    if (f->source && f->cached) {
+        if (sh_mb_is_verified(f->source, f->size, f->sha)) return MODNET_OK;
+        free(f->source);
+        f->source = mc_blob_verified_path(f->sha, f->size);
+    }
+    return MODNET_OK;
+}
+
+static int mc_physical_unit(mc_unit *u, sh_cache_fetch_stats *st, const modnet_io *io)
+{
+    if (u->state < 0) return MODNET_OK;
+    if (!mc_product_ok(u)) { u->state = -2; return MODNET_OK; }
+    if (!mc_game_ok(u)) { u->cause = SH_CACHE_ABSENT_GAME; return MODNET_OK; }
+    int code = sh_transfer_parallel(u->nfiles, mc_verify_cached, u, io);
+    if (code) return code;
+    u->state = 1;
+    for (size_t i = 0; i < u->nfiles; i++) {
+        mc_file *f = &u->files[i];
+        if (mc_io_cancelled(io)) return MODNET_E_CANCELLED;
+        if ((!f->cached && f->source) || (f->cached && !f->source)) {
+            free(f->source);
+            f->source = NULL;
+            if (mc_import_local(f)) {
+                f->source = mc_blob_sized_path(f->sha, f->size);
+                if (st) st->imported++;
+            }
+        }
+        if (!f->source) u->state = 0;
+    }
+    return MODNET_OK;
+}
+
+static int mc_receive_ranges(const mpj *plan, mc_blob_map *missing, const modnet_io *io, sh_cache_fetch_stats *st)
+{
+    static volatile LONG sequence;
+    if (!missing->n) return MODNET_OK;
+    sh_transfer_file *files = calloc(missing->n, sizeof *files);
+    char *dir = mc_path("partial");
+    int code = MODNET_E_LOCAL;
+    if (!files || !dir || !mc_mkdirs(dir)) goto done;
+    if (st) { st->lacking = missing->n; st->ranges = 1; }
+    for (size_t i = 0; i < missing->n; i++) {
+        files[i].sha = missing->items[i].sha;
+        files[i].size = missing->items[i].size;
+        files[i].stage = sh_textf("%s\\%s.%lu.%ld.range", dir, files[i].sha, GetCurrentProcessId(),
+                                  InterlockedIncrement(&sequence));
+        if (!files[i].stage) { code = MODNET_E_NOMEM; goto done; }
+    }
+    code = sh_transfer_get(plan, files, missing->n, io);
+    for (size_t i = 0; i < missing->n; i++) {
+        sh_transfer_file *file = &files[i];
+        if (!file->ready) continue;
+        AcquireSRWLockShared(&g_disk);
+        int ok = mc_put_blob_locked(file->stage, file->sha, file->size);
+        ReleaseSRWLockShared(&g_disk);
+        if (ok && st) { st->fetched++; st->bytes += file->size; }
+        if (ok) { free(file->stage); file->stage = NULL; }
+        else if (!code) code = MODNET_E_LOCAL;
+    }
+done:
+    for (size_t i = 0; files && i < missing->n; i++) if (files[i].stage) {
+        mc_delete(files[i].stage);
+        free(files[i].stage);
+    }
+    free(files);
+    free(dir);
+    return code;
+}
+
+/* The same batch serves Workshop, map play and the lobby. Only manifests requested by hash and
+ * accepted by the ordinary cache parser can add a target. Range metadata supplies no local paths.
+ * MODNET_E_NOT_FOUND is reserved for a legacy store that lacks the plan route. */
+static int mc_batch_fetch(mc_unit *units, size_t n, int *causes, const unsigned char *stock, int physical,
+                          const modnet_io *io, sh_cache_fetch_stats *st)
+{
+    const char **ask = calloc(n, sizeof *ask), **exclude = NULL;
+    size_t count = 0, known = 0;
+    mc_sha_set requested = {0}, cached = {0};
+    mc_blob_map missing = {0};
+    mpj *plan = NULL;
+    int code = MODNET_OK, offline = 0;
+    if (!ask) return MODNET_E_NOMEM;
+    for (size_t i = 0; i < n; i++) {
+        mc_unit *u = units + i;
+        if (physical && (code = mc_physical_unit(u, st, io)) != MODNET_OK) goto done;
+        if (u->cause) causes[i] = u->cause;
+        if (u->state == -2) causes[i] = SH_CACHE_ABSENT_NEWER;
+        if (causes[i] || u->state == 1) continue;
+        int add = mc_sha_set_add(&requested, u->hash);
+        if (add < 0) { code = MODNET_E_NOMEM; goto done; }
+        if (add) ask[count++] = u->hash;
+        for (size_t k = 0; k < u->nfiles; k++) {
+            mc_file *f = &u->files[k];
+            if (f->source && mc_sha_set_add(&cached, f->sha) < 0) { code = MODNET_E_NOMEM; goto done; }
+        }
+    }
+    if (!count) goto done;
+    if (cached.n && !(exclude = calloc(cached.n, sizeof *exclude))) { code = MODNET_E_NOMEM; goto done; }
+    for (size_t i = 0; i < cached.cap; i++) if (*cached.slots[i]) exclude[known++] = cached.slots[i];
+    code = sh_transfer_query(ask, count, exclude, known, io, &plan, &offline);
+    if (code) goto done;
+    const mpj *rows = mpj_get(plan, "units");
+    if (!rows || rows->type != MPJ_ARR || (size_t)rows->n != count) { code = MODNET_E_PROTOCOL; goto done; }
+    for (size_t i = 0; i < n; i++) {
+        mc_unit *u = units + i;
+        if (causes[i] || u->state == 1) continue;
+        const mpj *row = NULL;
+        for (int j = 0; j < rows->n; j++) {
+            if (mpj_str_is(mpj_get(rows->items[j], "hash"), u->hash)) { row = rows->items[j]; break; }
+        }
+        const mpj *state = mpj_get(row, "state"), *m = mpj_get(row, "manifest");
+        if (mpj_str_is(state, "removed")) { causes[i] = SH_CACHE_ABSENT_REMOVED; continue; }
+        if (mpj_str_is(state, "missing")) { causes[i] = SH_CACHE_ABSENT_NOT_IN_STORE; continue; }
+        if (!mpj_str_is(state, "held") || !m || m->type != MPJ_STR) { code = MODNET_E_PROTOCOL; goto done; }
+        if (u->state < 0) {
+            char hash[65];
+            memcpy(hash, u->hash, sizeof hash);
+            char digest[65];
+            sh_mb_sha256_hex(m->text, m->len, digest);
+            if (strcmp(digest, hash)) { code = MODNET_E_HASH; goto done; }
+            if (!sh_cache_put_manifest(hash, m->text, m->len)) { code = MODNET_E_LOCAL; goto done; }
+            mc_unit_free(u);
+            mc_unit_load(u, hash);
+            if (st) st->manifest = 1;
+            if (physical && (code = mc_physical_unit(u, st, io)) != MODNET_OK) goto done;
+        }
+        if (u->cause) causes[i] = u->cause;
+        else if (u->state == -2 || !mc_product_ok(u) || (stock && stock[i] &&
+            (!u->kind || strcmp(u->kind, "stock") || !u->root || !*u->root || u->nfiles))) {
+            u->state = -2;
+            causes[i] = SH_CACHE_ABSENT_NEWER;
+        } else if (u->state < 0) causes[i] = SH_CACHE_ABSENT_UNREACHABLE;
+        else if (!physical && !mc_game_ok(u)) causes[i] = SH_CACHE_ABSENT_GAME;
+        if (causes[i]) continue;
+        for (size_t f = 0; f < u->nfiles; f++) {
+            mc_file *file = &u->files[f];
+            if (!file->source && !mc_blob_map_add_carrier(&missing, file->sha, file->size, i, f)) {
+                code = MODNET_E_NOMEM;
+                goto done;
+            }
+        }
+    }
+    code = mc_receive_ranges(plan, &missing, io, st);
+    if (code == MODNET_E_NOT_FOUND) code = MODNET_E_UNAVAILABLE;
+done:
+    mc_sha_set_free(&requested);
+    mc_sha_set_free(&cached);
+    mc_blob_map_free(&missing);
+    mpj_free(plan);
+    free(ask);
+    free(exclude);
+    if (code && code != MODNET_E_NOT_FOUND && code != MODNET_E_NOMEM && code != MODNET_E_CANCELLED) {
+        int cause = offline ? SH_CACHE_ABSENT_OFFLINE : code == MODNET_E_LOCAL ? SH_CACHE_ABSENT_DISK : sh_cache_net_cause(code);
+        mc_logf("MODS: content: the transfer failed (%s)", modnet_code_text(code));
+        for (size_t i = 0; i < n; i++) if (!causes[i] && units[i].state != 1) causes[i] = cause;
+        code = MODNET_OK;
+    }
+    return code;
+}
+
+int sh_cache_fetch_units(const char *const *hashes, size_t n, const modnet_io *io, sh_cache_fetch_stats *st)
+{
+    int cause = 0;
+    if (st) memset(st, 0, sizeof *st);
+    if (!n) return 0;
+    for (size_t i = 0; i < n; i++) if (!hashes || !mc_hex64(hashes[i])) return SH_CACHE_ABSENT_NOT_IN_STORE;
+    mc_unit *units = calloc(n, sizeof *units);
+    int *causes = calloc(n, sizeof *causes);
+    if (!units || !causes) { free(units); free(causes); return SH_CACHE_ABSENT_DISK; }
+    for (size_t i = 0; i < n; i++) {
+        sh_cache_hold_unit(hashes[i]);
+        mc_unit_load(units + i, hashes[i]);
+    }
+    int code = mc_batch_fetch(units, n, causes, NULL, 1, io, st);
+    if (code == MODNET_E_NOT_FOUND) {
+        for (size_t i = 0; i < n && !cause; i++) {
+            sh_cache_fetch_stats s;
+            cause = mc_legacy_fetch(hashes[i], io, &s);
+            if (st) {
+                st->manifest |= s.manifest; st->archive |= s.archive;
+                st->fetched += s.fetched; st->bytes += s.bytes;
+                st->lacking += s.lacking; st->imported += s.imported;
+            }
+        }
+    } else if (code) cause = code == MODNET_E_CANCELLED ? -1 : SH_CACHE_ABSENT_DISK;
+    for (size_t i = 0; i < n; i++) {
+        if (!cause) cause = causes[i];
+        mc_unit_free(units + i);
+        sh_cache_release_unit(hashes[i]);
+    }
+    free(units);
+    free(causes);
+    return cause;
+}
+
+int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st)
+{
+    return sh_cache_fetch_units(&hash, 1, io, st);
+}
+
+
 /* The one fetch, for a map's row and a prefab's:
  *   0. Tier 0B (Offline Local Cryptographic Derivation): derive missing unit manifests from locally installed built
  *      bundles matching snapshot->salt (mods\ + active workshop\ releases) via sh_unit_of_many; 0 network calls when
@@ -4399,7 +4619,7 @@ static void mc_unit_refresh_sources(mc_unit *u)
  *      LPT-balance shared blobs across carrying units, split any >32 MiB & >16-file unit into 4 disjoint ?want=
  *      sub-masks, and download across 6 parallel threads (Stage B1) + deduplicated per-blob repair (Stage B2).
  *   3. Reuse loaded mc_unit array directly into mc_compose_with_units (1 manifest load per unit instead of 3). */
-static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units)
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units, int legacy)
 {
     const char **need_hashes = NULL;
     size_t *need_ui = NULL, nneed_m = 0, ntodo = 0;
@@ -4440,6 +4660,17 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     ntodo = 0;
     for (i = 0; i < snapshot->n; i++) if (all_units[i].state != 1) ntodo++;
     if (!ntodo) goto handoff;
+
+    if (!legacy) {
+        unsigned char *is_stock = calloc(snapshot->n, sizeof *is_stock);
+        if (!is_stock) { code = MODNET_E_NOMEM; goto done; }
+        if (!strcmp(snapshot->salt, SH_MODMANIFEST_STOCK_SALT)) memset(is_stock, 1, snapshot->n);
+        code = mc_batch_fetch(all_units, snapshot->n, causes, is_stock, 0, io, NULL);
+        free(is_stock);
+        if (code == MODNET_OK) goto handoff;
+        if (code != MODNET_E_NOT_FOUND) goto done;
+        code = MODNET_OK;
+    }
 
     /* ---- Tier 1 / Phase A: 1-RTT manifest-first fetch (no redundant POST /mods/units preflight) ---- */
     need_ui = (size_t *)calloc(snapshot->n, sizeof *need_ui);
@@ -4754,7 +4985,7 @@ done:
     return code;
 }
 
-int sh_cache_prepare(const char *chash, const modnet_io *io)
+static int mc_prepare_one(const char *chash, const modnet_io *io, int legacy)
 {
     mc_row snapshot;
     mc_unit *preloaded = NULL;
@@ -4768,7 +4999,7 @@ int sh_cache_prepare(const char *chash, const modnet_io *io)
     /* Fetch checks every source once and hands the inspected units to compose, even on a warm hit. */
     causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
     if (snapshot.n && !causes) { code = MODNET_E_NOMEM; goto done; }
-    if ((code = mc_fetch_row(&snapshot, io, causes, &preloaded)) != MODNET_OK) goto done;
+    if ((code = mc_fetch_row(&snapshot, io, causes, &preloaded, legacy)) != MODNET_OK) goto done;
     ok = mc_compose_with_units(chash, causes, SH_CACHE_ABSENT_UNREACHABLE, &why, NULL, MC_LOAD, &preloaded, preloaded_n);
     if (!ok) { mc_logf("MODS: content: the map's row could not be composed: %s", why ? why : "?"); code = -1; }
 done:
@@ -4780,6 +5011,92 @@ done:
     free(why);
     free(causes);
     mc_row_snapshot_units_free(&snapshot);
+    return code;
+}
+
+int sh_cache_prepare(const char *chash, const modnet_io *io)
+{
+    return mc_prepare_one(chash, io, 0);
+}
+
+/* The map can span several mods. Derive local sources per mod, then deduplicate all
+ * remaining units and ranges across mod boundaries. Keep the snapshots pinned until
+ * composition so a concurrent sweep cannot strand a successful fetch. */
+int sh_cache_prepare_rows(const char (*hashes)[65], size_t count, const modnet_io *io)
+{
+    if (!count) return MODNET_OK;
+    if (count == 1) return sh_cache_prepare(*hashes, io);
+    mc_row *rows = calloc(count, sizeof *rows);
+    mc_unit *units = NULL;
+    unsigned char *stock = NULL;
+    int *causes = NULL, code = MODNET_E_NOMEM;
+    size_t total = 0, offset = 0;
+    if (!rows) return code;
+    for (size_t j = 0; j < count; j++) {
+        mc_row *r = &rows[j];
+        if (!mc_row_snapshot_units(hashes[j], r)) continue;
+        for (size_t i = 0; i < r->n; i++) sh_cache_hold_unit(r->units[i]);
+        if (r->n > SIZE_MAX - total) goto done;
+        total += r->n;
+    }
+    if (!total) { code = MODNET_OK; goto done; }
+    if (!(units = calloc(total, sizeof *units)) || !(stock = calloc(total, sizeof *stock)) ||
+        !(causes = calloc(total, sizeof *causes))) goto done;
+    for (size_t j = 0; j < count; j++) {
+        mc_row *r = &rows[j];
+        int needs = 0;
+        if (!r->n) continue;
+        if (!strcmp(r->salt, SH_MODMANIFEST_STOCK_SALT)) memset(stock + offset, 1, r->n);
+        for (size_t i = 0; i < r->n; i++) {
+            mc_load_row_unit(units + offset + i, r, i);
+            if (units[offset + i].state != 1) needs = 1;
+        }
+        if (needs) {
+            mc_tier0b_derive_local(r, units + offset, io);
+            if (mc_io_cancelled(io)) { code = MODNET_E_CANCELLED; goto done; }
+            mc_tier0c_recover_archives(r, units + offset, io);
+            if (mc_io_cancelled(io)) { code = MODNET_E_CANCELLED; goto done; }
+        }
+        offset += r->n;
+    }
+    code = mc_batch_fetch(units, total, causes, stock, 0, io, NULL);
+    if (code == MODNET_E_NOT_FOUND) {
+        code = MODNET_OK;
+        for (size_t j = 0; j < count; j++) {
+            int rc = mc_prepare_one(hashes[j], io, 1);
+            if (rc == MODNET_E_CANCELLED || rc == MODNET_E_NOMEM) { code = rc; break; }
+        }
+        goto done;
+    }
+    if (code) goto done;
+    offset = 0;
+    for (size_t j = 0; j < count; j++) {
+        size_t n = rows[j].n;
+        char *why = NULL;
+        if (!n) continue;
+        mc_unit *owned = calloc(n, sizeof *owned);
+        if (!owned) { code = MODNET_E_NOMEM; goto done; }
+        memcpy(owned, units + offset, n * sizeof *owned);
+        memset(units + offset, 0, n * sizeof *owned);
+        for (size_t i = 0; i < n; i++) if (!causes[offset + i]) mc_unit_refresh_sources(owned + i);
+        if (!mc_compose_with_units(hashes[j], causes + offset, SH_CACHE_ABSENT_UNREACHABLE, &why, NULL,
+                                   MC_LOAD, &owned, n))
+            mc_logf("MODS: content: the map's row could not be composed: %s", why ? why : "?");
+        for (size_t i = 0; owned && i < n; i++) mc_unit_free(owned + i);
+        free(owned);
+        free(why);
+        offset += n;
+    }
+done:
+    for (size_t i = 0; units && i < total; i++) mc_unit_free(units + i);
+    for (size_t j = 0; j < count; j++) {
+        for (size_t i = 0; i < rows[j].n; i++) sh_cache_release_unit(rows[j].units[i]);
+        mc_row_snapshot_units_free(rows + j);
+    }
+    free(causes);
+    free(stock);
+    free(units);
+    free(rows);
     return code;
 }
 
@@ -6457,5 +6774,52 @@ done:
 int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const modnet_io *io, sh_cache_upload_stats *stats,
                           char **why)
 {
-    return sh_cache_publish_unit_known(hash, NULL, 0, 0, signer, io, stats, why);
+    return sh_cache_publish_units(&hash, 1, signer, io, stats, why);
+}
+
+int sh_cache_publish_units(const char *const *hashes, size_t n, const modnet_signer *signer, const modnet_io *io,
+                           sh_cache_upload_stats *stats, char **why)
+{
+    modnet_begin_item *items;
+    sh_transfer_plan *plan = NULL;
+    int code = MODNET_OK;
+    if (why) *why = NULL;
+    if (stats) memset(stats, 0, sizeof *stats);
+    if (!n) return MODNET_OK;
+    if (!hashes) return MODNET_E_ARG;
+    for (size_t i = 0; i < n; i++) if (!mc_hex64(hashes[i])) return MODNET_E_ARG;
+    if (!(items = calloc(n, sizeof *items))) return MODNET_E_NOMEM;
+    for (size_t i = 0; i < n; i++) {
+        sh_cache_hold_unit(hashes[i]);
+        items[i].hash = hashes[i];
+        items[i].manifest = sh_cache_manifest(hashes[i], &items[i].len);
+        if (!items[i].manifest) code = MODNET_E_ARG;
+    }
+    if (code) {
+        if (why) *why = sh_text("the unit's manifest is not here");
+    } else {
+        code = sh_transfer_begin(items, n, signer, io, &plan, NULL, NULL, why);
+        if (!code) code = sh_transfer_send(plan, signer, io, stats, why);
+        else if (code == MODNET_E_NOT_FOUND) {
+            for (size_t i = 0; i < n; i++) {
+                sh_cache_upload_stats s = {0};
+                code = sh_cache_publish_unit_known(hashes[i], NULL, 0, 0, signer, io, &s, why);
+                if (stats) {
+                    stats->requests += s.requests;
+                    stats->archives += s.archives;
+                    stats->parts += s.parts;
+                    stats->bytes_sent += s.bytes_sent;
+                    stats->held = s.held;
+                }
+                if (code) break;
+            }
+        }
+    }
+    sh_transfer_free(plan);
+    for (size_t i = 0; i < n; i++) {
+        free((void *)items[i].manifest);
+        sh_cache_release_unit(hashes[i]);
+    }
+    free(items);
+    return code;
 }

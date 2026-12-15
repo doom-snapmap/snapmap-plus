@@ -734,10 +734,7 @@ static int mp_job_run(void *context, const modnet_io *io)
     case JOB_FETCH:
         /* A map copied to My Maps before its content came: the content of each of its rows (`units` holds the rows'
          * composition hashes) goes into the cache, so the kept map opens offline. */
-        for (i = 0; i < job->nunits && job->code == MODNET_OK; i++) {
-            int rc = sh_cache_prepare(job->units[i], io);
-            if (rc == MODNET_E_CANCELLED) job->code = rc;
-        }
+        if (sh_cache_prepare_rows(job->units, job->nunits, io) == MODNET_E_CANCELLED) job->code = MODNET_E_CANCELLED;
         break;
     case JOB_PRECOMPOSE:
         /* Tier 0A: local-only pre-compose of the author's newly pinned rows (0 network calls). */

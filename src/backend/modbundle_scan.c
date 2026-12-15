@@ -1,27 +1,17 @@
 /* modbundle_scan.c -- hashing, path/name rules, script/bank/decl scanning (see modbundle.h). */
 #include "modbundle_internal.h"
+#include "file_digest.h"
 
 /* ------------------------------------------------------------ SHA-256 ---- */
 
 void sh_mb_sha256_hex(const void *data, size_t len, char out[SH_MB_HASH_HEX + 1])
 {
     sh_sha256 s;
-    BCRYPT_HASH_HANDLE hash = NULL;
-    if (len >= 64 && len <= ULONG_MAX &&
-        BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, NULL, 0, NULL, 0, 0) >= 0) {
-        unsigned char digest[32];
-        int ok = BCryptHashData(hash, (PUCHAR)data, (ULONG)len, 0) >= 0 &&
-                 BCryptFinishHash(hash, digest, sizeof digest, 0) >= 0;
-        BCryptDestroyHash(hash);
-        if (ok) {
-            static const char hex[] = "0123456789abcdef";
-            for (size_t i = 0; i < sizeof digest; i++) {
-                out[2 * i] = hex[digest[i] >> 4];
-                out[2 * i + 1] = hex[digest[i] & 15];
-            }
-            out[SH_MB_HASH_HEX] = 0;
-            return;
-        }
+    if (len >= 64 && len <= ULONG_MAX) {
+        sh_file_digest d;
+        sh_file_digest_init(&d, len);
+        if (sh_file_digest_update(&d, data, (DWORD)len) && sh_file_digest_final(&d, out)) return;
+        sh_file_digest_drop(&d);
     }
     sh_sha256_init(&s);
     sh_sha256_update(&s, data, len);
@@ -306,6 +296,136 @@ void mb_head_feed(mb_head *hd, const unsigned char *p, size_t n)
 }
 
 
+/* Remember large read-only cache files after the manifest's SHA has been checked. Building
+ * the hardlinked release still opens each file (denying writes) and compares Windows file
+ * identity, birth, length and write time. A copy, edit, eviction or collision just costs a
+ * hash. Never skip spell scanning or a caller's explicit request to hash a file. */
+typedef struct mb_verified {
+    BY_HANDLE_FILE_INFORMATION info;
+    LARGE_INTEGER changed;
+    int loaded;
+    char sha[65];
+} mb_verified;
+
+static mb_verified g_verified[4096];
+static SRWLOCK g_verified_lock = SRWLOCK_INIT;
+
+static mb_verified *mb_verified_slot(const BY_HANDLE_FILE_INFORMATION *f)
+{
+    unsigned pos = f->nFileIndexLow ^ f->nFileIndexHigh ^ f->dwVolumeSerialNumber;
+    return &g_verified[pos % _countof(g_verified)];
+}
+
+static int mb_verified_digest(HANDLE h, unsigned long long *bytes, char digest[65], int record, int strict)
+{
+    BY_HANDLE_FILE_INFORMATION f;
+    if (!GetFileInformationByHandle(h, &f) || !(f.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ||
+        (!f.nFileIndexLow && !f.nFileIndexHigh)) return 0;
+    unsigned long long size = ((unsigned long long)f.nFileSizeHigh << 32) | f.nFileSizeLow;
+    if (size < 256 * 1024) return 0;
+    FILE_BASIC_INFO basic;
+    if (!GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic)) return 0;
+    mb_verified *slot = mb_verified_slot(&f);
+    if (record) {
+        if (*bytes != size) return 0;
+        AcquireSRWLockExclusive(&g_verified_lock);
+        slot->info = f;
+        slot->changed = basic.ChangeTime;
+        slot->loaded = 0;
+        memcpy(slot->sha, digest, 65);
+        ReleaseSRWLockExclusive(&g_verified_lock);
+        return 1;
+    }
+    AcquireSRWLockShared(&g_verified_lock);
+    const BY_HANDLE_FILE_INFORMATION *old = &slot->info;
+    int hit = slot->sha[0] && old->nFileIndexLow == f.nFileIndexLow && old->nFileIndexHigh == f.nFileIndexHigh &&
+              old->dwVolumeSerialNumber == f.dwVolumeSerialNumber && old->nFileSizeLow == f.nFileSizeLow &&
+              old->nFileSizeHigh == f.nFileSizeHigh && !CompareFileTime(&old->ftCreationTime, &f.ftCreationTime) &&
+              !CompareFileTime(&old->ftLastWriteTime, &f.ftLastWriteTime) &&
+              ((!strict && !slot->loaded) || (basic.ChangeTime.QuadPart && slot->changed.QuadPart == basic.ChangeTime.QuadPart));
+    if (hit) {
+        memcpy(digest, slot->sha, 65);
+        if (bytes) *bytes = size;
+    }
+    ReleaseSRWLockShared(&g_verified_lock);
+    return hit;
+}
+
+void sh_mb_note_verified(const wchar_t *path, unsigned long long size, const char sha[65])
+{
+    if (size < 256 * 1024) return;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        char digest[65];
+        memcpy(digest, sha, 65);
+        (void)mb_verified_digest(h, &size, digest, 1, 0);
+        CloseHandle(h);
+    }
+}
+
+int sh_mb_is_verified(const char *path, unsigned long long size, const char sha[65])
+{
+    if (size < 256 * 1024) return 0;
+    wchar_t *w = sh_mb_wpath(path);
+    HANDLE h = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    char digest[65];
+    unsigned long long actual = 0;
+    int ok = mb_verified_digest(h, &actual, digest, 0, 1) && actual == size && !memcmp(sha, digest, 65);
+    if (ok) (void)mb_verified_digest(h, &actual, digest, 1, 0);
+    CloseHandle(h);
+    return ok;
+}
+
+/* Keep one optional verification index beside the immutable release build. Use only
+ * identities we can still open read-only, and include filesystem change time after
+ * making the hardlinks. Missing, stale or torn indexes cause normal verification. */
+void sh_mb_release_index(const char *folder, const sh_mb_bundle *built)
+{
+    wchar_t *root = sh_mb_wpath(folder);
+    if (!root) return;
+    wchar_t *name = mb_file_wpath(root, ".build/verified.cache");
+    if (!name) { free(root); return; }
+    HANDLE file = CreateFileW(name, built ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL,
+                              built ? CREATE_NEW : OPEN_EXISTING, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD n = 0;
+        if (built) {
+            for (size_t i = 0; i < built->file_count; i++) {
+                const sh_mb_file *f = &built->files[i];
+                if (f->stock || f->absent || f->size < 256 * 1024 || !f->blob[0]) continue;
+                wchar_t *path = mb_file_wpath(root, f->path);
+                HANDLE h = path ? CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL)
+                                : INVALID_HANDLE_VALUE;
+                free(path);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                FILE_BASIC_INFO basic;
+                mb_verified row = {0};
+                int ok = GetFileInformationByHandle(h, &row.info) && (row.info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) &&
+                         GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic);
+                CloseHandle(h);
+                if (!ok) continue;
+                row.changed = basic.ChangeTime;
+                memcpy(row.sha, f->blob, 65);
+                if (!WriteFile(file, &row, sizeof row, &n, NULL) || n != sizeof row) break;
+            }
+        } else {
+            mb_verified row;
+            while (ReadFile(file, &row, sizeof row, &n, NULL) && n == sizeof row) {
+                if (row.sha[64] || strspn(row.sha, "0123456789abcdef") != 64) continue;
+                AcquireSRWLockExclusive(&g_verified_lock);
+                row.loaded = 1;
+                *mb_verified_slot(&row.info) = row;
+                ReleaseSRWLockExclusive(&g_verified_lock);
+            }
+        }
+        CloseHandle(file);
+    }
+    free(name);
+    free(root);
+}
+
 /* The file cache's records (see "the file cache" below). */
 
 static int mb_hash_wfile(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1])
@@ -319,27 +439,36 @@ int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[
     HANDLE h;
     unsigned char *buf;
     DWORD got;
-    sh_sha256 s;
+    sh_file_digest s;
     unsigned long long total = 0;
     int ok = 1;
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                     FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!sp && hd && mb_verified_digest(h, size, out, 0, 0)) {
+        ok = ReadFile(h, hd->bytes, sizeof hd->bytes, &got, NULL);
+        if (ok) hd->len = got;
+        CloseHandle(h);
+        return ok;
+    }
     buf = (unsigned char *)malloc(MB_READ_CHUNK);
     if (!buf) { CloseHandle(h); return 0; }
-    sh_sha256_init(&s);
+    sh_file_digest_init(&s, MB_READ_CHUNK);
     for (;;) {
         if (!ReadFile(h, buf, MB_READ_CHUNK, &got, NULL)) { ok = 0; break; }
         if (got == 0) break;
-        sh_sha256_update(&s, buf, got);
+        if (!sh_file_digest_update(&s, buf, got)) { ok = 0; break; }
         if (sp) mb_spell_feed(sp, buf, got);
         if (hd) mb_head_feed(hd, buf, got);
         total += got;
     }
     free(buf);
+    if (ok) {
+        ok = sh_file_digest_final(&s, out);
+        if (ok && !sp && !hd) (void)mb_verified_digest(h, &total, out, 1, 0);
+    } else sh_file_digest_drop(&s);
     CloseHandle(h);
     if (!ok) return 0;
-    sh_sha256_hex(&s, out, SH_MB_HASH_HEX);
     if (size) *size = total;
     return 1;
 }

@@ -928,6 +928,7 @@ static int ws_materialize(const char *id, const char *unit, char **why)
         ReleaseSRWLockExclusive(&g_materialize_lock);
         goto done;
     }
+    sh_mb_release_index(tmp, &out);
     sh_mb_free(&out);
     ws_rmtree(dir);   /* a folder that did not load is made again */
     wt = ws_w(tmp);
@@ -2053,6 +2054,11 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
     g_dl.seq = h->seq;
     g_dl.total = h->bytes;
     ReleaseSRWLockExclusive(&g_lock);
+    if (s->active.seq) {
+        char *previous = sh_ws_release_dir(s->id, s->active.unit);
+        if (previous) sh_mb_release_index(previous, NULL);
+        free(previous);
+    }
     cause = sh_cache_fetch_unit(h->unit, &dio, &fs);
     AcquireSRWLockExclusive(&g_lock);
     g_dl.on = 0;
@@ -2082,7 +2088,7 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
     st->downloaded_units++;
     st->bytes += fs.bytes;
     ws_logf("MODS: workshop: %s release %lld: %zu file(s) fetched (%s), %zu from local mods, %llu bytes", s->id, h->seq,
-            fs.fetched, fs.archive ? "one archive" : "file by file", fs.imported, fs.bytes);
+            fs.fetched, fs.ranges ? "parallel ranges" : fs.archive ? "one archive" : "file by file", fs.imported, fs.bytes);
     if (ws_materialize(s->id, h->unit, &why) <= 0) {
         if (transient) *transient = 1;
         ws_logf("MODS: workshop: %s release %lld could not be made: %s", s->id, h->seq, why ? why : "?");
@@ -3120,6 +3126,7 @@ static int ws_release_of(const char *folder, sh_unit *u, char *salt, char **why)
     strcpy_s(salt, SH_WS_ID_LEN + 1, b.id);
     memset(&env, 0, sizeof env);
     env.game = g_unit_game;
+    sh_mb_load_file_times(&b, folder);
     ok = sh_unit_release(&b, folder, &env, u, why);
     sh_mb_free(&b);
     if (ok && !sh_cache_put_manifest(u->hash, u->manifest, u->manifest_len)) {

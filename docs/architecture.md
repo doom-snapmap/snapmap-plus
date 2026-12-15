@@ -6733,6 +6733,58 @@ retired and return 410.
 only, plain http for a loopback host; no redirects). Every request carries the
 User-Agent `snapmap-plus/<version>` ("dev" for a local build).
 
+### Transfer plans
+
+Workshop releases and maps use the same file cache. A unit still names each
+**raw** file by its length and SHA-256. Transfer metadata never chooses an
+output path or changes the bytes used to derive a unit hash.
+
+- For a publish, `modclaim.c` and `modcache.c` send a signed
+  `POST /mods/upload-plan` containing the unit hashes and canonical manifest
+  strings. A map with pins missing locally first asks the status of those pins.
+  The store names the missing files once across the batch. The second signed
+  plan describes only those files, in packs or standalone objects, with raw
+  and stored lengths and SHA-256, codec, offsets and ordered PUT checksums.
+  The client sends the exact length and base64 `x-amz-checksum-sha256` to
+  each granted URL. `POST /mods/upload-commit` sends the plan and ordered
+  ETags and receipts. Only control requests carry publisher signatures.
+- `modtransfer.c` keeps tiny files (under 256 bytes), virtual textures
+  (`.mega2`), sound banks, and previously compressed image, audio and video
+  formats raw. Other files use Zstandard level 1 when stored bytes are less
+  than 95 percent of the original size. Files at least 32 MiB have their own
+  object with 32 MiB PUT parts. Large eligible files use independent 16 MiB
+  raw frames, so the decoder can seek directly to a frame even when an upload
+  part cut through it. One source pass computes both raw and stored digests.
+  Large compressed objects and excess small packs use delete-on-close scratch
+  files. The client retains up to 128 MiB of completed packs in memory.
+- `POST /mods/download-plan` covers all unresolved unit hashes together,
+  including across multiple pinned map rows, plus known file hashes to
+  exclude. The client accepts manifests only by the requested hash. It skips
+  fully local ranges, validates coverage, requests exact HTTP byte ranges,
+  and requires matching 206 replies. The same HTTP code handles store tickets
+  and presigned R2 targets. The process shares a WinHTTP session with HTTP/2
+  negotiation and ten transfer slots. Idle workers take the next pack, part
+  or slice. A transient error retries that task with exponential backoff.
+  Progress uses a per-task high-water mark so retries never count twice.
+- Raw entries stream into staging files. Compressed entries pass through
+  a streaming decoder and both stored and raw hash checks. Workers write
+  stripes at their final offsets in a preallocated file with overlapped I/O.
+  A sequential SHA-256 check covers each reconstructed file before atomic
+  promotion to `cache/content/files`. No temporary ZIP is needed.
+- Workshop materialization can reuse a verified digest for a read-only
+  hardlink by matching the volume and file ID, size, creation time and last
+  write time. The optional `.build/verified.cache` in an installed release
+  also records the filesystem change time after linking. A later update
+  reuses an entry only when all fields and the manifest hash match. A miss
+  triggers a fresh SHA-256. The existing build cache supplies size and write
+  time checks when publishing a locally built release.
+
+### Compatibility and claims
+
+A missing plan route (HTTP 404) selects the legacy protocol for that batch.
+An error after accepting a plan never restarts a bulk transfer as an archive.
+Claims and status checks remain available on both paths.
+
 - `POST /mods/units`: each hash's state (held, missing, removed), in batches of
   4,096 (`modnet_unit_status`).
 - `GET /mods/blob/<sha>`, resumed by Range from the bytes a partial file holds
@@ -6752,7 +6804,7 @@ User-Agent `snapmap-plus/<version>` ("dev" for a local build).
   starts the upload again, up to four starts in one call, each sending only what
   the store lacks. Each part's `PUT` is signed over that part's own SHA-256
   (route `/mods/blob/<sha>/parts/<n>`), so the store meters it to the key that
-  sent it. `sh_cache_publish_unit` drives these.
+  sent it. The legacy path in `sh_cache_publish_unit_known` drives these.
 - Claims, signed: `POST /mods/map/claim {ref, units, secret, rev}` answers the
   claim's rev (409 with the stored rev when `rev` was stale, or without one when
   a unit is missing; 451 with the units moderation removed, the claim holding the

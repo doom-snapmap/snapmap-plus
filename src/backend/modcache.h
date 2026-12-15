@@ -78,17 +78,17 @@ int   sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *
 /* Where a file with this SHA-256 and size is on this computer: its blob, else a local mod's file with those bytes (D21);
  * malloc'd, NULL when neither. An export reads a unit's files from it (SPEC 5.16). */
 char *sh_cache_file_source(const char *sha, unsigned long long size);
-/* One unit into the cache for the Workshop's background lane: its manifest (two ranges of its archive) when it is not
- * here, then the files this computer lacks, each alone when SH_CACHE_PER_BLOB_MAX or fewer, else one archive of
- * them (a mask), each resumed from partial\ and checked by its SHA-256 before its rename into files\; a file a
- * local mod holds is copied in. 0 when every file is in files\, -1 cancelled, else an SH_CACHE_ABSENT_ cause. */
+/* Workshop and tool downloads need physical files. Fetch missing ranges in one shared plan or fall
+ * back to the legacy archive and individual blobs. 0 ready, -1 cancelled, else SH_CACHE_ABSENT_*. */
 #define SH_CACHE_PER_BLOB_MAX 64
 typedef struct sh_cache_fetch_stats {
     int manifest;                /* the manifest was fetched */
     int archive;                 /* the lacking files came in one archive */
+    int ranges;                  /* a shared plan supplied parallel ranges */
     size_t lacking, fetched, imported;
     unsigned long long bytes;
 } sh_cache_fetch_stats;
+int   sh_cache_fetch_units(const char *const *hashes, size_t count, const modnet_io *io, sh_cache_fetch_stats *st);
 int   sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st);
 /* Write a manifest whose SHA-256 is `hash`. 1 written or already there; 0 when the bytes are not the unit's. */
 int   sh_cache_put_manifest(const char *hash, const void *bytes, size_t len);
@@ -147,6 +147,8 @@ int   sh_cache_compose_now(const char *chash, int cause, char **why);
  * A map's row (the gate's fetch) composes with stand-ins for what stayed absent. Returns 0 when a composition is on
  * disk (the map loads), else a MODNET_E_ code. */
 int   sh_cache_prepare(const char *chash, const modnet_io *io);
+/* Prepare all the rows of a map using one shared transfer plan. */
+int   sh_cache_prepare_rows(const char (*hashes)[65], size_t count, const modnet_io *io);
 /* A prefab's rows are placed whole or not at all: each is composed only when every unit is here, then indexed. `io`
  * (NULL: none) carries the caller's cancel and progress. 1 ready; 0 with the refusal's clause in *why (malloc'd). */
 int   sh_cache_prepare_prefab(const struct sh_modmanifest_list *rows, const modnet_io *io, char **why);
@@ -251,6 +253,8 @@ typedef struct sh_cache_upload_stats {
 /* Send the unit `hash` the store lacks (its manifest here, its files in the cache or a local mod): begin, then
  * the missing files in archives of at most one request each (a larger file in parts), then complete. Units are
  * verified by hash. MODNET_OK when the store holds it; else a MODNET_E_ code with *why. */
+int   sh_cache_publish_units(const char *const *hashes, size_t count, const modnet_signer *signer, const modnet_io *io,
+                             sh_cache_upload_stats *stats, char **why);
 int   sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const modnet_io *io, sh_cache_upload_stats *stats,
                             char **why);
 /* Upload a unit whose missing blob set may already be known from a batch begin (`begun` = 1 skips calling begin again). */

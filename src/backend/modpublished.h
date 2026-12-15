@@ -153,6 +153,8 @@ typedef struct sh_modpub_ops {
     int  (*worker_run)(void *c, void (*job)(void *), void *job_context);   /* 1 started */
     /* Fetch the row's units into the content cache and compose it (modcache.h sh_cache_prepare). Worker thread;
      * stops early when *cancel is set; 0 ok (what could not be had stands in), else a MODNET_E_ code. */
+    int  (*fetch_many)(void *c, const char (*hashes)[65], size_t count,
+                       sh_modpub_progress_fn progress, volatile int *cancel);
     int  (*fetch_for)(void *c, const sh_modmanifest_row *row, sh_modpub_progress_fn progress, volatile int *cancel);
     void *(*metadata_copy)(void *c, const void *metadata);
     void (*metadata_free)(void *c, void *copy);

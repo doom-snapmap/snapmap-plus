@@ -1,6 +1,8 @@
 /* modnet.c -- see modnet.h. WinHTTP client for the mod store. */
 #include <windows.h>
 #include <winhttp.h>
+#include <wincrypt.h>
+#pragma comment(lib, "crypt32.lib")
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,8 +51,8 @@
 #define MN_WIDEN2(x)    L##x
 #define MN_WIDEN(x)     MN_WIDEN2(x)
 #define MN_AGENT        L"snapmap-plus/" MN_WIDEN(SNAPMAP_PLUS_VERSION)
-#define MN_CHUNK        (256u * 1024u)
-#define MN_UPLOAD_CHUNK (512u * 1024u)
+#define MN_CHUNK        (1024u * 1024u)
+#define MN_UPLOAD_CHUNK (2u * MN_CHUNK)
 #define MN_MAX_CONNS_PER_SERVER 16
 #define MN_BLOB_PART_THREADS    4
 #define MN_ERROR_BODY   (64u * 1024u)
@@ -359,7 +361,9 @@ static int mn_open_session_locked(int stream, char *why, size_t why_cap)
     }
     {
         DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
-        DWORD max_conns = MN_MAX_CONNS_PER_SERVER;
+        DWORD max_conns = MN_MAX_CONNS_PER_SERVER, rd = MN_CHUNK, wr = MN_UPLOAD_CHUNK;
+        (void)WinHttpSetOption(session, WINHTTP_OPTION_READ_BUFFER_SIZE, &rd, sizeof rd);
+        (void)WinHttpSetOption(session, WINHTTP_OPTION_WRITE_BUFFER_SIZE, &wr, sizeof wr);
         (void)WinHttpSetOption(session, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof http2);
         (void)WinHttpSetOption(session, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &max_conns, sizeof max_conns);
         (void)WinHttpSetOption(session, WINHTTP_OPTION_MAX_CONNS_PER_1_0_SERVER, &max_conns, sizeof max_conns);
@@ -413,6 +417,10 @@ typedef struct mn_req {
     int head;                      /* HEAD: no body is read */
     int progress_upload;           /* report upload byte progress even for an in-memory body */
     unsigned long long *length;    /* the response's declared Content-Length, when it has one */
+    int absolute;                  /* data plane only, URL includes its query */
+    modnet_consume_fn consume;      /* exact 206 stream; callback returns a MODNET_* code */
+    void *consume_ctx;
+    char **etag, **receipt;
 } mn_req;
 
 static int mn_cancelled(const modnet_io *io)
@@ -535,7 +543,8 @@ static void CALLBACK mn_stream_callback(HINTERNET req, DWORD_PTR context, DWORD 
     }
     s->status = status;
     s->error = status == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR ? ((WINHTTP_ASYNC_RESULT *)info)->dwError : 0;
-    s->bytes = status == WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE ? *(DWORD *)info : len;
+    s->bytes = status == WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE || status == WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE
+        ? *(DWORD *)info : len;
     SetEvent(s->ready);
 }
 
@@ -543,6 +552,7 @@ static int mn_stream_attach(mn_stream *s, HINTERNET req)
 {
     DWORD_PTR context = (DWORD_PTR)s;
     DWORD flags = WINHTTP_CALLBACK_FLAG_SENDREQUEST_COMPLETE | WINHTTP_CALLBACK_FLAG_HEADERS_AVAILABLE |
+                  WINHTTP_CALLBACK_FLAG_WRITE_COMPLETE |
                   WINHTTP_CALLBACK_FLAG_DATA_AVAILABLE | WINHTTP_CALLBACK_FLAG_READ_COMPLETE |
                   WINHTTP_CALLBACK_FLAG_REQUEST_ERROR | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING;
     s->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -572,12 +582,55 @@ static int mn_completion(mn_stream *s, BOOL started, DWORD expected, const char 
     }
 }
 
+/* WinHTTP pools physical connections inside each session by origin. Open one logical request
+ * per worker and leave the signed path and query untouched, including percent escapes. */
+static int mn_target(const wchar_t *url, wchar_t **host, INTERNET_PORT *port, int *secure, wchar_t **path)
+{
+    static const wchar_t suffix[] = L".r2.cloudflarestorage.com";
+    URL_COMPONENTS u = {0};
+    size_t n;
+    u.dwStructSize = sizeof u;
+    u.dwHostNameLength = u.dwUrlPathLength = u.dwUserNameLength = u.dwPasswordLength = (DWORD)-1;
+    if (wcspbrk(url, L"\r\n\t #\\") || !WinHttpCrackUrl(url, 0, 0, &u) || u.dwUserNameLength || u.dwPasswordLength ||
+        !(n = u.dwHostNameLength) || !u.dwUrlPathLength || *u.lpszUrlPath != L'/') return 0;
+    *host = (wchar_t *)calloc(n + 1, sizeof **host);
+    if (!*host) return 0;
+    wmemcpy(*host, u.lpszHostName, n);
+    *secure = u.nScheme == INTERNET_SCHEME_HTTPS;
+    *port = u.nPort;
+    if (!*secure && (u.nScheme != INTERNET_SCHEME_HTTP || !mn_is_loopback(g_host) || !mn_is_loopback(*host))) return 0;
+    if (*secure && !(*port == g_port && g_secure && !_wcsicmp(g_host, *host)) &&
+        !(*port == INTERNET_DEFAULT_HTTPS_PORT && n > wcslen(suffix) && !_wcsicmp(*host + n - wcslen(suffix), suffix)))
+        return 0;
+    *path = _wcsdup(u.lpszUrlPath);
+    return *path != NULL;
+}
+
+static char *mn_header(HINTERNET req, const wchar_t *name, int unquote)
+{
+    DWORD bytes = 0;
+    wchar_t *v;
+    char *out = NULL;
+    WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, name, NULL, &bytes, WINHTTP_NO_HEADER_INDEX);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !bytes || !(v = (wchar_t *)malloc(bytes))) return NULL;
+    if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, name, v, &bytes, WINHTTP_NO_HEADER_INDEX)) {
+        size_t len = wcslen(v), start = 0;
+        if (unquote && len >= 2 && v[0] == L'"' && v[len - 1] == L'"') { start++; v[len - 1] = 0; }
+        out = sh_textf("%ls", v + start);
+    }
+    free(v);
+    return out;
+}
+
 /* One HTTP exchange. MODNET_OK means a complete response arrived (any
  * status, in r->status); the body is returned malloc'd and NUL-terminated. */
 static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, const modnet_io *io, modnet_result *r)
 {
     HINTERNET conn = NULL, req = NULL;
-    wchar_t *path = NULL, *wroute = NULL, *headers = NULL, *ct = NULL;
+    wchar_t *path = NULL, *wroute = NULL, *headers = NULL, *ct = NULL, *host = NULL;
+    INTERNET_PORT port;
+    int secure;
+    unsigned char *chunkbuf = NULL;
     int units;
     char why[160];
     DWORD status = 0, size, policy, features;
@@ -585,7 +638,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
     size_t got = 0, cap = 0;
     unsigned long long declared = 0, cap_bytes, retained = 0, full = 0;
     int code = MODNET_OK, have_declared = 0, decomp_on = 0;
-    mn_stream download = {0}, *stream = q->sink ? &download : NULL;
+    mn_stream download = {0}, *stream = q->sink || q->absolute ? &download : NULL;
 
     *resp = NULL;
     *resp_len = 0;
@@ -603,12 +656,19 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         free(wroute);
         return mn_fail(r, MODNET_E_CONFIG, "%s", why[0] ? why : "no mod store address");
     }
-    path = sh_wtextf(L"%s%s", g_prefix, wroute);
+    port = g_port;
+    secure = g_secure;
+    if (q->absolute) {
+        if (!mn_target(wroute, &host, &port, &secure, &path)) {
+            code = mn_fail(r, MODNET_E_PROTOCOL, "the transfer URL is not a store or R2 address");
+            goto done;
+        }
+    } else path = sh_wtextf(L"%s%s", g_prefix, wroute);
     if (!path) { code = mn_fail(r, MODNET_E_ARG, "out of memory"); goto done; }
-    conn = WinHttpConnect(g_sessions[stream != NULL], g_host, g_port, 0);
+    conn = WinHttpConnect(g_sessions[stream != NULL], host ? host : g_host, port, 0);
     if (!conn) { code = mn_winhttp_error(r, "connect"); goto done; }
     req = WinHttpOpenRequest(conn, q->verb, path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                             g_secure ? WINHTTP_FLAG_SECURE : 0);
+                             (secure ? WINHTTP_FLAG_SECURE : 0) | (q->absolute ? WINHTTP_FLAG_ESCAPE_DISABLE : 0));
     if (!req) { code = mn_winhttp_error(r, "open request"); goto done; }
     if (stream && !mn_stream_attach(stream, req)) { code = mn_winhttp_error(r, "prepare download"); goto done; }
     /* The store never redirects; following one could send content elsewhere. */
@@ -642,42 +702,39 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
     if (stream) stream->last_progress = GetTickCount64();
     if (q->content_type && q->body_len) {
         size_t off = 0;
-        unsigned char *chunkbuf = NULL;
         if (q->body_file) {
             LARGE_INTEGER from;
             from.QuadPart = (LONGLONG)q->body_offset;
             chunkbuf = (unsigned char *)malloc(MN_UPLOAD_CHUNK);
             if (!chunkbuf) { code = mn_fail(r, MODNET_E_NOMEM, NULL); goto done; }
             if (!SetFilePointerEx(q->body_file, from, NULL, FILE_BEGIN)) {
-                free(chunkbuf);
                 code = mn_fail(r, MODNET_E_ARG, "the archive file cannot be read (error %lu)", GetLastError());
                 goto done;
             }
         }
         while (off < q->body_len) {
-            DWORD chunk = (DWORD)((q->body_len - off) > MN_UPLOAD_CHUNK ? MN_UPLOAD_CHUNK : (q->body_len - off)), wrote = 0;
-            const unsigned char *from = q->body + off;
-            if (mn_cancelled(io)) { free(chunkbuf); code = mn_fail(r, MODNET_E_CANCELLED, NULL); goto done; }
+            DWORD step = q->absolute ? MN_UPLOAD_CHUNK : MN_CHUNK / 2;
+            DWORD chunk = (DWORD)((q->body_len - off) > step ? step : (q->body_len - off)), wrote = 0;
+            const unsigned char *from = q->body ? q->body + off : NULL;
+            if (mn_cancelled(io)) { code = mn_fail(r, MODNET_E_CANCELLED, NULL); goto done; }
             if (chunkbuf) {
                 DWORD rd = 0;
                 if (!ReadFile(q->body_file, chunkbuf, chunk, &rd, NULL) || rd != chunk) {
-                    free(chunkbuf);
                     code = mn_fail(r, MODNET_E_ARG, "the archive file changed while it was sent");
                     goto done;
                 }
                 from = chunkbuf;
             }
-            if (!WinHttpWriteData(req, from, chunk, &wrote) || wrote != chunk) {
-                free(chunkbuf);
-                code = mn_winhttp_error(r, "upload");
-                goto done;
-            }
+            code = mn_completion(stream, WinHttpWriteData(req, from, chunk, stream ? NULL : &wrote),
+                                 WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE, "upload", io, r);
+            if (code != MODNET_OK) goto done;
+            if (stream) { wrote = stream->bytes; stream->last_progress = GetTickCount64(); }
+            if (wrote != chunk) { code = mn_fail(r, MODNET_E_NET, "short upload"); goto done; }
             off += wrote;
             r->sent += wrote;
             /* Progress follows an archive's or media upload's bytes, never a small JSON body. */
             if (io && io->progress && (q->body_file || q->progress_upload)) io->progress(io->context, off, q->body_len);
         }
-        free(chunkbuf);
     }
     code = mn_completion(stream, WinHttpReceiveResponse(req, NULL), WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, "response", io, r);
     if (code != MODNET_OK) goto done;
@@ -731,7 +788,22 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, L"X-Mod-Scripts", sv, &n, WINHTTP_NO_HEADER_INDEX))
             *q->scripts = (unsigned)wcstoul(sv, NULL, 10);
     }
-    if (q->sink && status == 206) {
+    if (q->etag && status < 300) {
+        *q->etag = mn_header(req, L"ETag", 1);
+        *q->receipt = mn_header(req, L"X-Transfer-Receipt", 0);
+        if (!*q->etag || !**q->etag) { code = mn_fail(r, MODNET_E_PROTOCOL, "missing upload receipt"); goto done; }
+    }
+    if (q->consume && status < 300) {
+        unsigned long long length;
+        if (status != 206 || !mn_download_range(req, q->retained, &length, &full) ||
+            length != q->max_response || (have_declared && declared != length)) {
+            code = mn_fail(r, MODNET_E_PROTOCOL, "the store sent a different transfer range");
+            goto done;
+        }
+        have_declared = 1;
+        declared = length;
+        full = length;
+    } else if (q->sink && status == 206) {
         unsigned long long length;
         if (!mn_download_range(req, q->retained, &length, &full) || (have_declared && length != declared)) {
             code = mn_fail(r, MODNET_E_PROTOCOL, "the store sent a different byte range");
@@ -765,13 +837,29 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         goto done;
     }
     if (q->sink && have_declared && status < 300) cap_bytes = declared;
-    if (q->sink && status < 300) cap = MN_CHUNK + 1;   /* one chunk at a time, written out */
+    if ((q->sink || q->consume) && status < 300) cap = MN_CHUNK + 1;   /* one chunk at a time, written out */
     else cap = (size_t)(have_declared && declared < cap_bytes ? declared : (cap_bytes < 65536 ? cap_bytes : 65536)) + 1;
     buf = (unsigned char *)malloc(cap);
     if (!buf) { code = mn_fail(r, MODNET_E_NOMEM, NULL); goto done; }
     for (;;) {
         DWORD avail = 0, rd = 0;
         if (mn_cancelled(io)) { code = mn_fail(r, MODNET_E_CANCELLED, NULL); goto done; }
+        if (q->consume && status < 300) {
+            /* QueryDataAvailable can report only one small receive buffer. Read directly instead. */
+            code = mn_completion(stream, WinHttpReadData(req, buf, MN_CHUNK, NULL),
+                                 WINHTTP_CALLBACK_STATUS_READ_COMPLETE, "download", io, r);
+            if (code != MODNET_OK) goto done;
+            rd = stream->bytes;
+            if (!rd) break;
+            if (rd > declared - got) { code = mn_fail(r, MODNET_E_PROTOCOL, "range too long"); goto done; }
+            code = q->consume(q->consume_ctx, buf, rd);
+            if (code != MODNET_OK) goto done;
+            got += rd;
+            r->received += rd;
+            stream->last_progress = GetTickCount64();
+            if (io && io->progress) io->progress(io->context, got, declared);
+            continue;
+        }
         code = mn_completion(stream, WinHttpQueryDataAvailable(req, stream ? NULL : &avail),
                              WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE, "download", io, r);
         if (code != MODNET_OK) goto done;
@@ -782,7 +870,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
             code = mn_fail(r, MODNET_E_TOO_LARGE, "the response is larger than %llu bytes", cap_bytes);
             goto done;
         }
-        if (stream && status < 300) {
+        if (q->sink && status < 300) {
             DWORD put, want = avail > MN_CHUNK ? MN_CHUNK : avail;
             code = mn_completion(stream, WinHttpReadData(req, buf, want, NULL),
                                  WINHTTP_CALLBACK_STATUS_READ_COMPLETE, "download", io, r);
@@ -828,7 +916,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         code = mn_fail(r, MODNET_E_PROTOCOL, "the response ended early (%zu of %llu bytes)", got, declared);
         goto done;
     }
-    if (q->sink && status < 300) got = 0;   /* the body went to the file */
+    if ((q->sink || q->consume) && status < 300) got = 0;   /* the body went to the file */
     buf[got] = 0;
     *resp = buf;
     *resp_len = got;
@@ -836,6 +924,8 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
 done:
     if (req) WinHttpCloseHandle(req);
     if (download.attached) WaitForSingleObject(download.closed, INFINITE);
+    free(host);
+    free(chunkbuf);
     if (download.closed) CloseHandle(download.closed);
     if (download.ready) CloseHandle(download.ready);
     free(buf);
@@ -1072,6 +1162,108 @@ static wchar_t *mn_sign(const modnet_signer *signer, const char *method, const c
         return NULL;
     }
     return headers;
+}
+
+int modnet_transfer_post(const char *route, const char *body, size_t len, const modnet_signer *signer,
+                         char **response, size_t *response_len, const modnet_io *io, modnet_result *r)
+{
+    mn_req q = {0};
+    char sha[65];
+    wchar_t *headers = NULL;
+    double t0;
+    int code;
+    mn_begin(r, &t0);
+    if (len > MAXDWORD) return mn_end(r, t0, MODNET_E_TOO_LARGE);
+    if (signer) {
+        sh_mb_sha256_hex(body, len, sha);
+        if (!(headers = mn_sign(signer, "POST", route, sha, r))) return mn_end(r, t0, MODNET_E_KEY);
+    }
+    q.verb = L"POST";
+    q.route = route;
+    q.body = (const unsigned char *)body;
+    q.body_len = len;
+    q.content_type = "application/json";
+    q.headers = headers;
+    q.receive_ms = MN_COMPLETE_MS;
+    q.max_response = (size_t)-1;
+    code = mn_exchange(&q, (unsigned char **)response, response_len, io, r);
+    free(headers);
+    if (!code && (r->status < 200 || r->status >= 300))
+        code = mn_status_fail(r, (unsigned char *)*response, *response_len, route);
+    return mn_end(r, t0, code);
+}
+
+int modnet_transfer_get(const char *url, unsigned long long offset, size_t len, modnet_consume_fn consume,
+                        void *context, const modnet_io *io, modnet_result *r)
+{
+    mn_req q = {0};
+    unsigned char *response = NULL;
+    size_t n = 0;
+    wchar_t range[96];
+    double t0;
+    int code;
+    mn_begin(r, &t0);
+    if (!url || !consume || !len || offset > (size_t)-1 - len) return mn_end(r, t0, MODNET_E_ARG);
+    swprintf_s(range, _countof(range), L"Range: bytes=%llu-%llu\r\n", offset, offset + len - 1);
+    q.verb = L"GET";
+    q.route = url;
+    q.absolute = 1;
+    q.headers = range;
+    q.retained = offset;
+    q.max_response = len;
+    q.consume = consume;
+    q.consume_ctx = context;
+    code = mn_exchange(&q, &response, &n, io, r);
+    if (!code && r->status != 206) code = mn_status_fail(r, response, n, "download");
+    free(response);
+    return mn_end(r, t0, code);
+}
+
+int modnet_transfer_put(const char *url, const char *sha, const void *bytes, const char *file,
+                        unsigned long long offset, size_t len, char **etag, char **receipt,
+                        const modnet_io *io, modnet_result *r)
+{
+    mn_req q = {0};
+    unsigned char digest[32], *response = NULL;
+    wchar_t b64[45], headers[96];
+    DWORD size = sizeof digest;
+    size_t n = 0;
+    double t0;
+    int code;
+    mn_begin(r, &t0);
+    *etag = *receipt = NULL;
+    if (!url || !modnet_valid_hash(sha) || (!file && !bytes && len) || len > MAXDWORD ||
+        !CryptStringToBinaryA(sha, 64, CRYPT_STRING_HEXRAW, digest, &size, NULL, NULL))
+        return mn_end(r, t0, MODNET_E_ARG);
+    size = _countof(b64);
+    if (!CryptBinaryToStringW(digest, sizeof digest, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, b64, &size))
+        return mn_end(r, t0, MODNET_E_ARG);
+    swprintf_s(headers, _countof(headers), L"x-amz-checksum-sha256: %s\r\n", b64);
+    q.verb = L"PUT";
+    q.route = url;
+    q.absolute = 1;
+    q.headers = headers;
+    q.content_type = "application/octet-stream";
+    q.progress_upload = 1;
+    q.body = (const unsigned char *)bytes;
+    q.body_len = len;
+    q.body_offset = offset;
+    q.max_response = MN_SMALL_BODY;
+    q.etag = etag;
+    q.receipt = receipt;
+    if (file) {
+        wchar_t *w = sh_mb_wpath(file);
+        if (!w) return mn_end(r, t0, MODNET_E_NOMEM);
+        q.body_file = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+        free(w);
+        if (q.body_file == INVALID_HANDLE_VALUE) return mn_end(r, t0, MODNET_E_LOCAL);
+    }
+    code = mn_exchange(&q, &response, &n, io, r);
+    if (q.body_file) CloseHandle(q.body_file);
+    if (!code && (r->status < 200 || r->status >= 300)) code = mn_status_fail(r, response, n, "upload");
+    free(response);
+    return mn_end(r, t0, code);
 }
 
 /* A small signed JSON POST: the answer in *resp (malloc'd). */
@@ -2427,6 +2619,8 @@ static int mn_bg_gate(const modnet_io *io)
     /* a cancel that came while it waited holds even when the foreground finished in the same moment */
     return mn_cancelled(io) ? MODNET_E_CANCELLED : MODNET_OK;
 }
+
+int modnet_background_gate(const modnet_io *io) { return mn_bg_gate(io); }
 
 static DWORD WINAPI mn_bg_thread(LPVOID unused)
 {

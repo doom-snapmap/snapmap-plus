@@ -129,6 +129,17 @@ typedef struct modnet_signer {
     void *context;
 } modnet_signer;
 
+/* Fast transfers. Plans and commits go to the configured store only. The capability URL receives
+ * only the exact range or the checksum header, with neither publisher credentials nor cookies. */
+typedef int (*modnet_consume_fn)(void *context, const unsigned char *bytes, size_t size);
+int modnet_transfer_post(const char *route, const char *body, size_t len, const modnet_signer *signer,
+                         char **response, size_t *response_len, const modnet_io *io, modnet_result *result);
+int modnet_transfer_get(const char *url, unsigned long long offset, size_t len, modnet_consume_fn consume,
+                        void *context, const modnet_io *io, modnet_result *result);
+int modnet_transfer_put(const char *url, const char *sha, const void *bytes, const char *file,
+                        unsigned long long offset, size_t len, char **etag, char **receipt,
+                        const modnet_io *io, modnet_result *result);
+
 /* The clock the v2 transcript signs (Unix seconds); tests set their own (NULL restores time()). */
 void modnet_set_clock(long long (*now)(void));
 long long modnet_unix_now(void);
@@ -283,5 +294,7 @@ void modnet_foreground_want(int delta);
 unsigned modnet_bg_yields(void);
 /* 1 on a background lane thread. */
 int  modnet_on_bg_lane(void);
+/* A pool worker carrying a background job yields before taking a transfer slot. */
+int modnet_background_gate(const modnet_io *io);
 
 #endif /* SNAPMAP_PLUS_MODNET_H */

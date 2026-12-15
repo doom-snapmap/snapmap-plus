@@ -189,6 +189,9 @@ void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses);
 
 /* The size and write time file `file` of a build had when the build took its hash: 1 with both, 0 when the bundle
  * was not built here or the file is none of the folder's (a pointer the build derived). */
+/* Reopen the builder's file facts for a loaded build. Only exact path, size and hash matches
+ * supply a timestamp to sh_mb_cache_time; the caller must still stat the file. */
+void sh_mb_load_file_times(sh_mb_bundle *b, const char *folder);
 int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime);
 
 /* 1 when a file at `request` is pixels or audio samples (.bimage, .pages, .mega2, .wav): bytes that spell no name
@@ -760,6 +763,11 @@ int  sh_mb_rp_permutation(const char *request, char **program, char mask[17]);
 /* SHA-256 as 64 lowercase hex characters. */
 void sh_mb_sha256_hex(const void *data, size_t len, char out[SH_MB_HASH_HEX + 1]);
 /* Hash a file (UTF-8 path). Returns 1 and sets *size. */
+/* Record the digest of a just-verified read-only file to reuse when building hardlinks. */
+void sh_mb_note_verified(const wchar_t *path, unsigned long long size, const char sha[65]);
+int  sh_mb_is_verified(const char *path, unsigned long long size, const char sha[65]);
+/* Save the new immutable build's verified identities, or load a previous one with built == NULL. */
+void sh_mb_release_index(const char *folder, const sh_mb_bundle *built);
 int  sh_mb_sha256_file(const char *path, unsigned long long *size,
                        char out[SH_MB_HASH_HEX + 1]);
 
