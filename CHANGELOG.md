@@ -3,6 +3,19 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.17 -- 2026-12-15 (beta)
+
+**Language-free mod strings and editor override fixes**
+
+Mod labels and captions now use a single plain string table without language tags so players see the mod author's text regardless of their DOOM language setting. Existing language-folder mods still load automatically, and local editor override labels stay visible in Play.
+
+### Improved
+- Mod authors write one flat table of keys and text without language codes, and players see those labels in whichever game language DOOM uses.
+- Existing language-folder string files and already-published mods load and combine automatically without manual edits.
+
+### Fixed
+- Custom strings from non-English mod catalogs and local editor overrides appear instead of blank labels across game languages and during local Play.
+
 ## v1.0.0-beta.16 -- 2026-12-15 (beta)
 
 **Simpler Workshop updates and automatic local map upgrades**
