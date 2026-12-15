@@ -3,6 +3,21 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.14 -- 2026-12-14 (beta)
+
+**Faster mod transfers, smaller downloads, and live Toybox**
+
+Workshop mods and published maps now upload and download in parallel with smaller compressed transfers, and newly subscribed mods appear in their Toybox tabs without restarting DOOM.
+
+### Improved
+- Workshop publishing, subscription sync, map publishing, and co-op lobby downloads transfer files in parallel without temporary archive copies.
+- Mod textures, virtual textures, 3D models, animations, and soundbanks compress automatically before transfer and reconstruct the exact original files on download.
+- Large virtual-texture packs transfer full-detail textures and rebuild distant detail levels during download, shrinking large Workshop uploads and downloads.
+
+### Fixed
+- Newly subscribed or updated mods refresh their Toybox tabs and 3D previews live in the editor without requiring a game restart.
+- Browsing Toybox tabs that include objects with an empty or missing 3D model and decals enabled no longer crashes DOOM on Vulkan or OpenGL.
+
 ## v1.0.0-beta.13 -- 2026-12-14 (beta)
 
 **Fix stock template map publishing**
