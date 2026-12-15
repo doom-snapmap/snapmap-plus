@@ -37,10 +37,8 @@ static void (*g_browser)(const char *url);
 static long long (*g_clock_ms)(void);
 static char *g_notices;                        /* newline-separated sentences for the Mods tab */
 static volatile LONG g_sync_running, g_sync_done, g_sync_rescan, g_sync_again;
-static volatile LONG g_ready_said;               /* the editor's "ready" notice for this sync's releases was said */
 static SRWLOCK g_known_lock = SRWLOCK_INIT;
 static SRWLOCK g_materialize_lock = SRWLOCK_INIT;
-static volatile LONG g_materialize_seq;
 static char *g_known;                            /* ",<id>,<id>,"; NULL before the first sync */
 static long long g_known_checked;
 static long long g_last_sync_ms;                 /* timestamp of last sync start or finish */
@@ -196,7 +194,6 @@ void sh_ws_reset(void)
     InterlockedExchange(&g_sync_done, 0);
     InterlockedExchange(&g_sync_rescan, 0);
     InterlockedExchange(&g_sync_again, 0);
-    InterlockedExchange(&g_ready_said, 0);
     ws_pub_prog_clear();
 }
 
@@ -241,11 +238,11 @@ char *sh_ws_root(void)
     return r;
 }
 
-char *sh_ws_release_dir(const char *id, const char *unit)
+char *sh_ws_release_dir(const char *id)
 {
     char *root, *dir;
-    if (!sh_ws_id_valid(id) || !ws_hex64(unit) || !(root = sh_ws_root())) return NULL;
-    dir = sh_textf("%s\\%s\\r-%.16s", root, id, unit);
+    if (!sh_ws_id_valid(id) || !(root = sh_ws_root())) return NULL;
+    dir = sh_textf("%s\\%s", root, id);
     free(root);
     return dir;
 }
@@ -418,28 +415,10 @@ static int ws_listing_of(const char *word)
     return SH_WS_LISTED;
 }
 
-static void ws_roots_add(char ***roots, size_t *n, const char *root, int *oom)
-{
-    char **grown = (char **)realloc(*roots, (*n + 1) * sizeof **roots);
-    char *copy = sh_text(root);
-    if (!grown || !copy) { free(copy); if (grown) *roots = grown; *oom = 1; return; }
-    *roots = grown;
-    (*roots)[(*n)++] = copy;
-}
-
-void sh_ws_roots_free(char **roots, size_t n)
-{
-    size_t i;
-    for (i = 0; roots && i < n; i++) free(roots[i]);
-    free(roots);
-}
-
 static void ws_sub_free(sh_ws_sub *s)
 {
     free(s->name);
     free(s->published);
-    sh_ws_roots_free(s->removed_roots, s->nremoved);
-    sh_ws_roots_free(s->changed_roots, s->nchanged);
     memset(s, 0, sizeof *s);
 }
 
@@ -472,16 +451,6 @@ static void ws_release_read(const mpj *o, sh_ws_release *r)
     r->bytes = (unsigned long long)ws_int(o, "bytes");
 }
 
-static void ws_roots_read(const mpj *a, char ***roots, size_t *n, int *oom)
-{
-    int i;
-    for (i = 0; a && a->type == MPJ_ARR && i < a->n; i++) {
-        char *d = ws_dec(a->items[i]);
-        if (d) ws_roots_add(roots, n, d, oom);
-        free(d);
-    }
-}
-
 /* Parse the section's text into `out` (appended). 1, 0 not an object. */
 static int ws_parse(const char *json, sh_ws_list *out)
 {
@@ -499,15 +468,11 @@ static int ws_parse(const char *json, sh_ws_list *out)
         if (!s.name || !s.name[0]) { free(s.name); s.name = sh_text(s.id); }
         s.subscribed = !mpj_str_is(mpj_get(e, "state"), "unsubscribed");
         s.changed_at = ws_int(e, "changed_at");
-        s.ask = mpj_str_is(mpj_get(e, "updates"), "ask");
         s.owned = ws_int(e, "owned") != 0;
         ws_release_read(mpj_get(e, "active"), &s.active);
-        ws_release_read(mpj_get(e, "previous"), &s.previous);
-        ws_release_read(mpj_get(e, "staged"), &s.staged);
-        s.breaking = ws_int(e, "breaking") != 0;
-        ws_roots_read(mpj_get(e, "removed_roots"), &s.removed_roots, &s.nremoved, &oom);
-        ws_roots_read(mpj_get(e, "changed_roots"), &s.changed_roots, &s.nchanged, &oom);
-        s.paused_seq = ws_int(e, "paused_seq");
+        if (ws_hex64(ws_str(e, "head_unit")))
+            strcpy_s(s.head_unit, sizeof s.head_unit, ws_str(e, "head_unit"));
+        s.head_bytes = (unsigned long long)ws_int(e, "head_bytes");
         s.head_seq = ws_int(e, "head_seq");
         pm = ws_str(e, "product_min");
         if (pm && strlen(pm) < sizeof s.product_min) strcpy_s(s.product_min, sizeof s.product_min, pm);
@@ -549,15 +514,6 @@ static void ws_put_release(sh_text_buf *b, const char *key, const sh_ws_release 
     ws_putf(b, ",\"%s\":{\"bytes\":%llu,\"seq\":%lld,\"unit\":\"%s\"}", key, r->bytes, r->seq, r->unit);
 }
 
-static void ws_put_roots(sh_text_buf *b, const char *key, char **roots, size_t n)
-{
-    size_t i;
-    if (!n) return;
-    ws_putf(b, ",\"%s\":[", key);
-    for (i = 0; i < n; i++) { if (i) ws_put(b, ","); ws_put_str(b, roots[i]); }
-    ws_put(b, "]");
-}
-
 static int ws_id_cmp(const void *a, const void *b) { return strcmp(((const sh_ws_sub *)a)->id, ((const sh_ws_sub *)b)->id); }
 
 /* The section's text (malloc'd), entries by id, keys sorted. */
@@ -573,15 +529,12 @@ static char *ws_format(sh_ws_list *l)
         ws_putf(&b, "\"%s\":{", s->id);
         ws_putf(&b, "\"changed_at\":%lld", s->changed_at);
         ws_put_release(&b, "active", &s->active);
-        if (s->breaking && s->staged.seq) ws_put(&b, ",\"breaking\":1");
-        if (s->staged.seq) ws_put_roots(&b, "changed_roots", s->changed_roots, s->nchanged);
+        if (s->head_unit[0]) ws_putf(&b, ",\"head_unit\":\"%s\",\"head_bytes\":%llu", s->head_unit, s->head_bytes);
         if (s->head_seq) ws_putf(&b, ",\"head_seq\":%lld", s->head_seq);
         if (s->listing != SH_WS_LISTED) ws_putf(&b, ",\"listing\":\"%s\"", g_listing_words[s->listing]);
         ws_put(&b, ",\"name\":");
         ws_put_str(&b, s->name ? s->name : s->id);
         if (s->owned) ws_put(&b, ",\"owned\":1");
-        if (s->paused_seq) ws_putf(&b, ",\"paused_seq\":%lld", s->paused_seq);
-        ws_put_release(&b, "previous", &s->previous);
         if (s->product_min[0]) { ws_put(&b, ",\"product_min\":"); ws_put_str(&b, s->product_min); }
         if (s->npublished) {
             size_t k;
@@ -589,11 +542,9 @@ static char *ws_format(sh_ws_list *l)
             for (k = 0; k < s->npublished; k++) ws_putf(&b, "%s\"%s\":%lld", k ? "," : "", s->published[k].local, s->published[k].seq);
             ws_put(&b, "}");
         }
-        if (s->staged.seq) ws_put_roots(&b, "removed_roots", s->removed_roots, s->nremoved);
-        ws_put_release(&b, "staged", &s->staged);
         ws_putf(&b, ",\"state\":\"%s\"", s->subscribed ? "subscribed" : "unsubscribed");
         if (s->turn_off) ws_put(&b, ",\"turn_off\":1");
-        ws_putf(&b, ",\"updates\":\"%s\"}", s->ask ? "ask" : "auto");
+        ws_put(&b, "}");
     }
     ws_put(&b, "}");
     if (b.oom) { free(b.p); return NULL; }
@@ -885,61 +836,42 @@ static int ws_move_dir(const wchar_t *src, const wchar_t *dst, DWORD *err_out)
     return 0;
 }
 
-/* The release `unit` of `id` as its folder, from the cache alone: 1 built (now or already), 0 the cache lacks the
- * manifest or a file, -1 the folder could not be made (*why). A half-made folder is never left: it is made beside
- * and renamed in. */
+/* Build the next folder out of sight of both the serving index and local blob lookup.
+ * The unit marker is written last. A crash during assembly can never activate a partial tree. */
 static int ws_materialize(const char *id, const char *unit, char **why)
 {
-    char *dir = sh_ws_release_dir(id, unit), *tmp = NULL, *manifest = NULL;
+    char *dir = sh_ws_release_dir(id), *tmp = dir ? sh_textf("%s.tmp", dir) : NULL, *manifest = NULL;
     size_t len = 0;
     ws_src src;
     sh_mb_bundle out;
     sh_mb_resolver r = ws_resolver();
-    wchar_t *wt = NULL, *wd = NULL;
-    DWORD merr = 0;
-    LONG seq;
     int rc = -1;
     memset(&src, 0, sizeof src);
     memset(&out, 0, sizeof out);
     if (why) *why = NULL;
-    if (!dir) { if (why) *why = sh_text("out of memory"); return -1; }
-    if (ws_built(dir)) { free(dir); return 1; }
+    if (!tmp) { if (why) *why = sh_text("out of memory"); goto done; }
     if (sh_cache_unit_state(unit, NULL, NULL, NULL) != 1 || !(manifest = sh_cache_manifest(unit, &len))) {
-        free(dir);
-        return 0;
-    }
-    src.m = mpj_parse(manifest, len);
-    seq = InterlockedIncrement(&g_materialize_seq);
-    tmp = sh_textf("%s.part-%lu-%lu-%ld", dir, GetCurrentProcessId(), GetCurrentThreadId(), (long)seq);
-    if (!src.m || !tmp || !ws_src_init(&src, src.m)) { if (why) *why = sh_text("out of memory"); goto done; }
-    AcquireSRWLockExclusive(&g_materialize_lock);
-    if (ws_built(dir)) {
-        ReleaseSRWLockExclusive(&g_materialize_lock);
-        rc = 1;
+        rc = 0;
         goto done;
     }
+    src.m = mpj_parse(manifest, len);
+    if (!src.m || !ws_src_init(&src, src.m)) { if (why) *why = sh_text("out of memory"); goto done; }
     ws_rmtree(tmp);
     {
         char *parent = sh_text(tmp), *cut;
         if (parent && (cut = strrchr(parent, '\\')) != NULL) { *cut = 0; ws_mkdirs(parent); }
         free(parent);
     }
-    if (!sh_unit_materialize_release(manifest, len, ws_source, &src, g_resolver_set ? &r : NULL, tmp, &out, why)) {
-        ReleaseSRWLockExclusive(&g_materialize_lock);
+    if (!sh_unit_materialize_release(manifest, len, ws_source, &src, g_resolver_set ? &r : NULL, tmp, &out, why))
+        goto done;
+    if (strcmp(out.id, id)) {
+        if (why) *why = sh_text("The Workshop sent a different mod. Check for updates and try again.");
+        sh_mb_free(&out);
         goto done;
     }
     sh_mb_release_index(tmp, &out);
     sh_mb_free(&out);
-    ws_rmtree(dir);   /* a folder that did not load is made again */
-    wt = ws_w(tmp);
-    wd = ws_w(dir);
-    if (!wt || !wd || !ws_move_dir(wt, wd, &merr)) {
-        ReleaseSRWLockExclusive(&g_materialize_lock);
-        if (why && !*why) *why = sh_textf("the release folder could not be put in place (error %lu)", merr);
-        ws_rmtree(tmp);
-        goto done;
-    }
-    ReleaseSRWLockExclusive(&g_materialize_lock);
+    if (!sh_mb_build_file_write(tmp, "workshop.unit", unit, MODNET_HASH_HEX)) goto done;
     rc = 1;
 done:
     if (rc < 0 && tmp) ws_rmtree(tmp);
@@ -952,65 +884,79 @@ done:
     free(manifest);
     free(tmp);
     free(dir);
-    free(wt);
-    free(wd);
     return rc;
 }
 
-/* Every folder of `id` but those of `keep` (`n` units). */
-static void ws_prune(const char *id, const char *const *keep, size_t n)
+static int ws_read_mod_salt(const char *dir, char salt_out[SH_SALT_LEN + 1]);
+
+/* The serving index does not exist at boot, and may be stale after Explorer changes.
+ * Read just the descriptors, once per walk, including mods in organizing folders. */
+static int ws_shadow_visit(void *context, const char *folder, const char *name)
 {
-    char *root = sh_ws_root(), *dir = root ? sh_textf("%s\\%s", root, id) : NULL, *pat = dir ? sh_textf("%s\\r-*", dir) : NULL;
-    wchar_t *wpat = ws_w(pat);
-    WIN32_FIND_DATAW fd;
-    HANDLE h = wpat ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            char *leaf = sh_mb_utf8(fd.cFileName), *full;
-            size_t k;
-            int kept = 0;
-            for (k = 0; leaf && k < n; k++)
-                if (keep[k] && ws_hex64(keep[k]) && !strncmp(leaf + 2, keep[k], 16) && strlen(leaf) == 18) kept = 1;
-            if (leaf && !kept && (full = sh_textf("%s\\%s", dir, leaf)) != NULL) { ws_rmtree(full); free(full); }
-            free(leaf);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    if (!n && dir) ws_rmtree(dir);
-    free(wpat);
-    free(pat);
-    free(dir);
-    free(root);
+    char salt[SH_SALT_LEN + 1];
+    sh_ws_sub *s;
+    (void)name;
+    if (ws_read_mod_salt(folder, salt) && (s = ws_find((sh_ws_list *)context, salt)) != NULL)
+        s->shadowed = 1;
+    return 0;
 }
 
-static void ws_prune_sub(const sh_ws_sub *s)
+static void ws_shadows(sh_ws_list *l)
 {
-    const char *keep[3];
+    if (l->count) (void)sh_ms_walk(ws_shadow_visit, l);
+}
+
+static int ws_ready(const char *dir, const char *unit)
+{
     size_t n = 0;
-    if (s->subscribed) {
-        if (s->active.seq) keep[n++] = s->active.unit;
-        if (s->previous.seq) keep[n++] = s->previous.unit;
-        if (s->staged.seq) keep[n++] = s->staged.unit;
-    }
-    ws_prune(s->id, keep, n);
+    unsigned char *mark = unit[0] ? sh_mb_build_file_read(dir, "workshop.unit", &n) : NULL;
+    int ok = mark && n == MODNET_HASH_HEX && !memcmp(mark, unit, n);
+    free(mark);
+    return ok;
+}
+
+static int ws_installed(const sh_ws_sub *s)
+{
+    char *dir = s->active.seq ? sh_ws_release_dir(s->id) : NULL;
+    int ok = dir && ws_built(dir);
+    free(dir);
+    return ok;
+}
+
+static int ws_allowed(const sh_ws_sub *s)
+{
+    return s && s->subscribed && !s->shadowed && !s->turn_off && s->listing < SH_WS_UNPUBLISHED &&
+           s->head_seq > 0 && s->head_unit[0] && sh_ws_product_ok(s->product_min);
+}
+
+/* A completed download can wait here for Play or a lobby to end. The folder's
+ * final marker is the source of truth, including when Studio is reopened. */
+static int ws_pending(const sh_ws_sub *s)
+{
+    char *dir = sh_ws_release_dir(s->id), *tmp = dir ? sh_textf("%s.tmp", dir) : NULL;
+    int pending = tmp && ws_ready(tmp, s->head_unit);
+    free(tmp);
+    free(dir);
+    return pending;
+}
+
+static int ws_move(const char *from, const char *to)
+{
+    wchar_t *src = ws_w(from), *dst = ws_w(to);
+    int ok = src && dst && ws_move_dir(src, dst, NULL);
+    free(src);
+    free(dst);
+    return ok;
 }
 
 /* ------------------------------------------------------------------ subscribe */
 
-typedef struct ws_sub_ctx { const char *id, *name; int on, ask; } ws_sub_ctx;
+typedef struct ws_sub_ctx { const char *id, *name; int on; } ws_sub_ctx;
 
 static void ws_clear_releases(sh_ws_sub *s)
 {
     memset(&s->active, 0, sizeof s->active);
-    memset(&s->previous, 0, sizeof s->previous);
-    memset(&s->staged, 0, sizeof s->staged);
-    s->breaking = 0;
-    sh_ws_roots_free(s->removed_roots, s->nremoved);
-    sh_ws_roots_free(s->changed_roots, s->nchanged);
-    s->removed_roots = s->changed_roots = NULL;
-    s->nremoved = s->nchanged = 0;
     s->turn_off = 0;
-    s->paused_seq = 0;
 }
 
 static int ws_subscribe_edit(sh_ws_list *l, void *context)
@@ -1053,161 +999,23 @@ static void ws_known_drop(const char *id)
 
 int sh_ws_subscribe(const char *id, const char *name)
 {
-    ws_sub_ctx c = { id, name, 1, 0 };
+    ws_sub_ctx c = { id, name, 1 };
     if (!sh_ws_id_valid(id)) return -1;
     return ws_edit(ws_subscribe_edit, &c);
 }
 
 int sh_ws_unsubscribe(const char *id)
 {
-    ws_sub_ctx c = { id, NULL, 0, 0 };
+    ws_sub_ctx c = { id, NULL, 0 };
     int r;
     if (!sh_ws_id_valid(id)) return -1;
     r = ws_edit(ws_subscribe_edit, &c);
     if (r > 0) {
         ws_known_drop(id);
-        sh_cache_local_changed();
-        /* Rescan before pruning so live g_index never points at a deleted folder; off-main calls defer
-         * pruning to sh_ws_poll at the next safe menu point. */
-        if (!g_rescan || g_rescan() >= 0) ws_prune(id, NULL, 0);
-        else {
-            InterlockedExchange(&g_sync_rescan, 1);
-            InterlockedExchange(&g_sync_done, 1);
-        }
-        sh_cache_sweep_async();
-    }
-    return r;
-}
-
-static int ws_ask_edit(sh_ws_list *l, void *context)
-{
-    ws_sub_ctx *c = (ws_sub_ctx *)context;
-    sh_ws_sub *s = ws_find(l, c->id);
-    if (!s) return -1;
-    if (s->ask == c->ask) return 0;
-    s->ask = c->ask;
-    return 1;
-}
-
-int sh_ws_set_ask(const char *id, int ask)
-{
-    ws_sub_ctx c = { id, NULL, 0, ask ? 1 : 0 };
-    int r = sh_ws_id_valid(id) ? ws_edit(ws_ask_edit, &c) : -1;
-    if (r > 0 && !c.ask) {
-        InterlockedExchange(&g_ready_said, 0);
+        InterlockedExchange(&g_sync_rescan, 1);
         InterlockedExchange(&g_sync_done, 1);
     }
     return r;
-}
-
-/* ------------------------------------------------------------------ the brake */
-
-/* The Workshop's roots of a release manifest (api/workshop.js rootsOf): author paths of entities/,
- * decls/snapeditorentitydef/ and map-modules/ decls without ".decl", rules/<id>; each with its file's hash. */
-typedef struct ws_root { char *name; char sha[MODNET_HASH_HEX + 1]; } ws_root;
-
-static int ws_root_cmp(const void *a, const void *b) { return _stricmp(((const ws_root *)a)->name, ((const ws_root *)b)->name); }
-
-static const mpj *ws_obj_get_ci(const mpj *obj, const char *key)
-{
-    int i;
-    if (!obj || obj->type != MPJ_OBJ || !key) return NULL;
-    for (i = 0; i < obj->n; i++)
-        if (obj->keys[i] && !_stricmp(obj->keys[i], key)) return obj->items[i];
-    return NULL;
-}
-
-static int ws_roots_of(const char *manifest, size_t len, ws_root **out, size_t *n, mpj **renamed_doc)
-{
-    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
-    static const char *const lists[] = { "files", "game" };
-    size_t l;
-    int i, oom = 0;
-    *out = NULL;
-    *n = 0;
-    if (!m) return 0;
-    for (l = 0; l < 2 && !oom; l++) {
-        const mpj *a = mpj_get(m, lists[l]);
-        for (i = 0; a && a->type == MPJ_ARR && i < a->n && !oom; i++) {
-            const char *at = ws_str(a->items[i], "at"), *path = at ? at : ws_str(a->items[i], "path"),
-                       *sha = ws_str(a->items[i], "sha256");
-            size_t pl = path ? strlen(path) : 0;
-            char *name = NULL;
-            if (!path || !sha) continue;
-            if ((!strncmp(path, "entities/", 9) || !strncmp(path, "decls/snapeditorentitydef/", 26) ||
-                 (!strncmp(path, "map-modules/", 12) && strncmp(path, "map-modules/palettes/", 21))) &&
-                pl > 5 && !strcmp(path + pl - 5, ".decl") &&
-                !(path[0] == 'e' ? pl == 9 + 5 : path[0] == 'd' ? pl == 26 + 5 : pl == 12 + 5))
-                name = sh_textn(path, pl - 5);
-            else if (!strncmp(path, "rules/", 6) && pl > 16 && !strcmp(path + pl - 10, "/rule.json") &&
-                     !memchr(path + 6, '/', pl - 16))
-                name = sh_textn(path, pl - 10);
-            if (!name) continue;
-            {
-                ws_root *grown = (ws_root *)realloc(*out, (*n + 1) * sizeof *grown);
-                if (!grown) { free(name); oom = 1; break; }
-                *out = grown;
-                (*out)[*n].name = name;
-                strncpy_s((*out)[*n].sha, sizeof (*out)[*n].sha, sha, _TRUNCATE);
-                (*n)++;
-            }
-        }
-    }
-    if (*n > 1) qsort(*out, *n, sizeof **out, ws_root_cmp);
-    if (renamed_doc) *renamed_doc = m;
-    else mpj_free(m);
-    return !oom;
-}
-
-static void ws_roots_list_free(ws_root *r, size_t n)
-{
-    size_t i;
-    for (i = 0; r && i < n; i++) free(r[i].name);
-    free(r);
-}
-
-static const ws_root *ws_root_find(const ws_root *r, size_t n, const char *name)
-{
-    ws_root key;
-    key.name = (char *)name;
-    return n ? (const ws_root *)bsearch(&key, r, n, sizeof *r, ws_root_cmp) : NULL;
-}
-
-static int ws_str_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
-
-int sh_ws_compare(const char *old_manifest, size_t old_len, const char *new_manifest, size_t new_len,
-                  char ***removed, size_t *nremoved, char ***changed, size_t *nchanged)
-{
-    ws_root *before = NULL, *after = NULL;
-    size_t nb = 0, na = 0, i;
-    mpj *doc = NULL;
-    const mpj *mod, *ren;
-    int oom = 0;
-    *removed = *changed = NULL;
-    *nremoved = *nchanged = 0;
-    if (old_manifest && !ws_roots_of(old_manifest, old_len, &before, &nb, NULL)) return 0;
-    if (!ws_roots_of(new_manifest, new_len, &after, &na, &doc)) { ws_roots_list_free(before, nb); return 0; }
-    mod = doc ? mpj_get(doc, "mod") : NULL;
-    ren = mod ? mpj_get(mod, "renamed") : NULL;
-    for (i = 0; i < nb && !oom; i++) {
-        const ws_root *a = ws_root_find(after, na, before[i].name);
-        const mpj *to = ws_obj_get_ci(ren, before[i].name);
-        if (a) { if (strcmp(a->sha, before[i].sha)) ws_roots_add(changed, nchanged, before[i].name, &oom); }
-        else if (to && to->type == MPJ_STR && ws_root_find(after, na, to->text)) ws_roots_add(changed, nchanged, before[i].name, &oom);
-        else ws_roots_add(removed, nremoved, before[i].name, &oom);
-    }
-    if (*nremoved > 1) qsort(*removed, *nremoved, sizeof **removed, ws_str_cmp);
-    if (*nchanged > 1) qsort(*changed, *nchanged, sizeof **changed, ws_str_cmp);
-    ws_roots_list_free(before, nb);
-    ws_roots_list_free(after, na);
-    mpj_free(doc);
-    if (oom) {
-        sh_ws_roots_free(*removed, *nremoved);
-        sh_ws_roots_free(*changed, *nchanged);
-        *removed = *changed = NULL;
-        *nremoved = *nchanged = 0;
-    }
-    return !oom;
 }
 
 void sh_ws_impacts_free(sh_ws_impacts *im)
@@ -1283,20 +1091,9 @@ static char *ws_map_name(const char *local_id)
 typedef struct ws_scan {
     const char *id;
     const sh_mb_bundle *b;             /* the active release's build */
-    const char *const *roots;          /* NULL: any object */
-    size_t n;
-    const char *const *removed;
-    size_t nremoved;
     sh_ws_impacts *out;
     int oom;
 } ws_scan;
-
-static int ws_in(const char *const *list, size_t n, const char *s)
-{
-    size_t i;
-    for (i = 0; list && i < n; i++) if (!_stricmp(list[i], s)) return 1;
-    return 0;
-}
 
 static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const char *local_id, const char *fallback_name)
 {
@@ -1308,8 +1105,7 @@ static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const cha
         if (strcmp(row->salt, sc->id) || row->pinned) continue;   /* a pinned row keeps its own release */
         for (k = 0; k < row->name_count && !sc->oom; k++) {
             char *root = sc->b ? sh_unit_object_root(sc->b, row->names[k]) : NULL, *label;
-            if (!root || (sc->roots && !ws_in(sc->roots, sc->n, root))) { free(root); continue; }
-            if (ws_in(sc->removed, sc->nremoved, root)) im.removed = 1;
+            if (!root) continue;
             label = sh_modmanifest_row_label(row, row->names[k]);
             {
                 char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);
@@ -1326,8 +1122,6 @@ static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const cha
             if (!rn || strncmp(rn, "rule/", 5) || !rn[5]) continue;
             root = sh_textf("rules/%s", rn + 5);
             if (!root) { sc->oom = 1; break; }
-            if (sc->roots && !ws_in(sc->roots, sc->n, root)) { free(root); continue; }
-            if (ws_in(sc->removed, sc->nremoved, root)) im.removed = 1;
             {
                 char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);
                 if (!grown) { sc->oom = 1; free(root); break; }
@@ -1343,8 +1137,10 @@ static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const cha
     {
         sh_ws_impact *grown = (sh_ws_impact *)realloc(sc->out->maps, (sc->out->count + 1) * sizeof *grown);
         if (!grown || !im.local_id || !im.map) {
-            sh_ws_impacts tmp = { &im, 1 };
-            sh_ws_impacts_free(&tmp);
+            for (k = 0; k < im.nobjects; k++) free(im.objects[k]);
+            free(im.objects);
+            free(im.map);
+            free(im.local_id);
             if (grown) sc->out->maps = grown;
             sc->oom = 1;
             return;
@@ -1366,8 +1162,7 @@ static void ws_scan_map(void *context, const char *local_id, const char *item_id
     sh_modmanifest_list_free(&rows);
 }
 
-int sh_ws_maps_placing(const char *id, const char *const *roots, size_t n, const char *const *removed,
-                       size_t nremoved, sh_ws_impacts *out)
+int sh_ws_maps_placing(const char *id, sh_ws_impacts *out)
 {
     sh_ws_list l;
     const sh_ws_sub *s;
@@ -1382,18 +1177,14 @@ int sh_ws_maps_placing(const char *id, const char *const *roots, size_t n, const
     memset(&open_rows, 0, sizeof open_rows);
     if (!sh_ws_id_valid(id) || sh_ws_read(&l) < 0) return -1;
     s = sh_ws_find(&l, id);
-    if (s && s->active.seq && (dir = sh_ws_release_dir(id, s->active.unit)) != NULL && !sh_mb_load_folder(dir, &b))
+    if (s && s->active.seq && (dir = sh_ws_release_dir(id)) != NULL && !sh_mb_load_folder(dir, &b))
         sh_mb_free(&b), memset(&b, 0, sizeof b);
     memset(&sc, 0, sizeof sc);
     sc.id = id;
     sc.b = b.id[0] ? &b : NULL;
-    sc.roots = roots;
-    sc.n = n;
-    sc.removed = removed;
-    sc.nremoved = nremoved;
     sc.out = out;
     got = sh_saved_maps_each(ws_scan_map, &sc, &bad);
-    /* Also include the currently open unsaved map so placed objects not yet written to disk trip the brake. */
+    /* Also include the currently open unsaved map for objects not yet written to disk. */
     if (got >= 0 && !sc.oom && sh_modmanifest_current(&open_rows) > 0)
         ws_scan_rows(&sc, &open_rows, "", "Current open map");
     sh_modmanifest_list_free(&open_rows);
@@ -1405,26 +1196,6 @@ int sh_ws_maps_placing(const char *id, const char *const *roots, size_t n, const
 }
 
 /* ------------------------------------------------------------------ boot */
-
-/* A staged release that may become active without asking: complete, harmless, automatic, not paused, and one this
- * product serves. */
-static int ws_may_promote(const sh_ws_sub *s, int built)
-{
-    return s->subscribed && s->staged.seq && !s->breaking && !s->ask && !s->turn_off &&
-           !(s->paused_seq && s->staged.seq <= s->paused_seq) && built;
-}
-
-static void ws_promote(sh_ws_sub *s)
-{
-    if (s->active.seq && strcmp(s->active.unit, s->staged.unit)) s->previous = s->active;
-    s->active = s->staged;
-    memset(&s->staged, 0, sizeof s->staged);
-    s->breaking = 0;
-    sh_ws_roots_free(s->removed_roots, s->nremoved);
-    sh_ws_roots_free(s->changed_roots, s->nchanged);
-    s->removed_roots = s->changed_roots = NULL;
-    s->nremoved = s->nchanged = 0;
-}
 
 static int ws_turn_off(sh_ws_sub *s)
 {
@@ -1440,59 +1211,116 @@ static int ws_turn_off(sh_ws_sub *s)
     return 1;
 }
 
-static int ws_boot_edit(sh_ws_list *l, void *context)
+/* The only writers of a canonical directory are boot and the main-thread safe point.
+ * .old is a rename journal, never a serving area. Recovery finishes a completed switch
+ * or restores the original tree if the second rename never happened. */
+static int ws_apply_folder(sh_ws_sub *s, const char *dir, const char *tmp, const char *old, int boot)
 {
-    size_t i;
     int changed = 0;
-    (void)context;
-    for (i = 0; i < l->count; i++) {
-        sh_ws_sub *s = &l->subs[i];
-        char *dir = NULL, *why = NULL;
-        /* Process pending turn_off even on unsubscribed tombstones (cross-PC unsubscribe before safe poll). */
-        if (ws_turn_off(s)) { changed++; continue; }
-        if (!s->subscribed) continue;
-        if (s->staged.seq) {
-            int built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
-            if (!built && ws_materialize(s->id, s->staged.unit, &why) > 0) built = 1;
-            free(why);
-            why = NULL;
-            free(dir);
-            dir = NULL;
-            if (ws_may_promote(s, built)) {
-                if (s->active.seq)
-                    ws_logf("MODS: workshop: %s release %lld becomes active at start (release %lld kept to roll back)", s->id,
-                            s->staged.seq, s->active.seq);
-                else ws_logf("MODS: workshop: %s release %lld becomes active at start", s->id, s->staged.seq);
-                ws_promote(s);
-                changed++;
+    if (!s->subscribed || s->turn_off || s->listing == SH_WS_REMOVED || s->shadowed) {
+        changed = s->active.seq || ws_exists(dir) || ws_exists(tmp) || ws_exists(old);
+        if (!ws_turn_off(s)) ws_clear_releases(s);
+        ws_rmtree(tmp);
+        ws_rmtree(dir);
+        ws_rmtree(old);
+        return changed;
+    }
+    if (ws_exists(old)) {
+        if (!ws_exists(dir) && !ws_move(old, dir)) return -1;
+        if (ws_exists(dir)) ws_rmtree(old);
+    }
+    if (boot && s->active.seq && ws_exists(dir) && !ws_built(dir)) {
+        char *legacy = sh_textf("%s\\r-%.16s", dir, s->active.unit);
+        if (legacy && ws_built(legacy)) {
+            char *from = sh_textf("%s\\r-%.16s", old, s->active.unit);
+            int ok = from && ws_move(dir, old) && ws_move(from, dir);
+            free(from);
+            if (!ok) {
+                if (!ws_exists(dir)) (void)ws_move(old, dir);
+                free(legacy);
+                return -1;
             }
+            ws_rmtree(old);
+            changed = 1;
         }
-        /* An active folder deleted on disk is linked again from the cache, without the network. */
-        if (s->active.seq) {
-            int r = ws_materialize(s->id, s->active.unit, &why);
-            if (r == 0) ws_logf("MODS: workshop: %s release %lld is not in the cache; the background lane gets it", s->id,
-                                s->active.seq);
-            else if (r < 0) ws_logf("MODS: workshop: %s release %lld could not be linked: %s", s->id, s->active.seq,
-                                    why ? why : "?");
-            free(why);
-        }
+        free(legacy);
+    }
+    if (ws_exists(tmp)) {
+        if (ws_allowed(s) && ws_ready(tmp, s->head_unit) && ws_built(tmp)) {
+            int had = ws_exists(dir);
+            if (had && !ws_move(dir, old)) return -1;
+            if (!ws_move(tmp, dir)) {
+                if (had) (void)ws_move(old, dir);
+                return -1;
+            }
+            changed = 1;
+        } else ws_rmtree(tmp);
+    }
+    if (ws_allowed(s) && (changed || boot || strcmp(s->active.unit, s->head_unit)) &&
+        ws_ready(dir, s->head_unit) && ws_built(dir)) {
+        if (strcmp(s->active.unit, s->head_unit) || s->active.seq != s->head_seq) changed = 1;
+        s->active.seq = s->head_seq;
+        strcpy_s(s->active.unit, sizeof s->active.unit, s->head_unit);
+        s->active.bytes = s->head_bytes;
+    } else if (boot && !ws_built(dir) && (s->active.seq || ws_exists(dir))) {
+        /* Missing active or only stale legacy folders. Fetch the latest head on sync. */
+        ws_rmtree(dir);
+        ws_clear_releases(s);
+        changed = 1;
     }
     return changed;
 }
 
-int sh_ws_boot(void)
+static int ws_apply(int boot)
 {
+    const char *mods = sh_ms_root();
     sh_ws_list l;
-    size_t i;
-    int r = ws_edit(ws_boot_edit, NULL);
-    sh_cache_local_changed();
-    /* Folders of what is no longer kept go (unsubscribed, rolled past, taken down). */
-    if (sh_ws_read(&l) >= 0) {
-        for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]);
-        sh_ws_list_free(&l);
+    int changed = 0, failed = 0;
+    if (!mods) return -1;
+    sh_mb_record_lock(mods);
+    if (ws_load_locked(mods, &l) < 0) { sh_mb_record_unlock(); return -1; }
+    ws_shadows(&l);
+    for (size_t i = 0; i < l.count; i++) {
+        sh_ws_sub *s = &l.subs[i];
+        char *dir = sh_ws_release_dir(s->id);
+        char *tmp = dir ? sh_textf("%s.tmp", dir) : NULL;
+        char *old = dir ? sh_textf("%s.old", dir) : NULL;
+        int r = old && tmp ? ws_apply_folder(s, dir, tmp, old, boot) : -1;
+        if (r > 0) {
+            ws_logf("MODS: workshop: %s %s (release %lld)", s->id,
+                    s->shadowed ? "uses the copy in mods" : s->active.seq ? "installed" : "cleared", s->active.seq);
+            changed++;
+        } else if (r < 0) {
+            failed = 1;
+            ws_notice("Snapmap+ could not replace a Workshop folder. Close files in that folder and check for updates.");
+        }
+        free(tmp);
+        free(old);
+        free(dir);
     }
-    return r;
+    /* Canonicalize legacy records even when the active folder was already absent. */
+    if ((changed || (boot && l.count)) && !ws_save_locked(mods, &l)) {
+        /* Keep the previous directory until the next pass can confirm the marker. */
+        ws_notice("The Workshop could not save your subscriptions. Check for updates to try again.");
+        failed = 1;
+    }
+    sh_mb_record_unlock();
+    if (changed && !failed) {
+        for (size_t i = 0; i < l.count; i++) {
+            char *dir = sh_ws_release_dir(l.subs[i].id);
+            char *old = dir ? sh_textf("%s.old", dir) : NULL;
+            if (old) ws_rmtree(old);
+            free(old);
+            free(dir);
+        }
+    }
+    sh_ws_list_free(&l);
+    if (changed || boot) sh_cache_local_changed();
+    if (changed) sh_cache_sweep_async();
+    return failed && !changed ? -1 : changed;
 }
+
+int sh_ws_boot(void) { return ws_apply(1); }
 
 size_t sh_ws_each_active(sh_ws_folder_fn fn, void *context)
 {
@@ -1503,36 +1331,12 @@ size_t sh_ws_each_active(sh_ws_folder_fn fn, void *context)
         const sh_ws_sub *s = &l.subs[i];
         char *dir;
         if (!s->subscribed || !s->active.seq || s->turn_off) continue;
-        if ((dir = sh_ws_release_dir(s->id, s->active.unit)) != NULL && ws_built(dir)) {
+        if ((dir = sh_ws_release_dir(s->id)) != NULL && ws_built(dir)) {
             if (fn) fn(context, s->id, dir);
             n++;
         }
         free(dir);
     }
-    sh_ws_list_free(&l);
-    return n;
-}
-
-size_t sh_ws_held(char (**out)[MODNET_HASH_HEX + 1])
-{
-    sh_ws_list l;
-    size_t i, n = 0;
-    *out = NULL;
-    if (sh_ws_read(&l) <= 0) return 0;
-    if ((*out = calloc(l.count * 3 + 1, sizeof **out)) != NULL)
-        for (i = 0; i < l.count; i++) {
-            const sh_ws_sub *s = &l.subs[i];
-            const sh_ws_release *releases[] = { &s->active, &s->previous, &s->staged };
-            if (!s->subscribed) continue;
-            for (size_t k = 0; k < sizeof releases / sizeof releases[0]; k++) {
-                const sh_ws_release *r = releases[k];
-                char *dir;
-                if (!r->seq) continue;
-                dir = sh_ws_release_dir(s->id, r->unit);
-                if (!dir || !ws_built(dir)) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, r->unit);
-                free(dir);
-            }
-        }
     sh_ws_list_free(&l);
     return n;
 }
@@ -1790,27 +1594,18 @@ static int ws_sync_account(const modnet_io *io, sh_ws_sync_stats *st)
         if (!sub && !(sub = ws_add(&l, id))) break;
         if (sub->subscribed == on && sub->changed_at == at) continue;
         if (on && !sub->subscribed) {
-            /* Clean re-subscribe transition: drop any stale turn_off/active/previous/staged/removed listing state. */
+            /* Clean re-subscribe transition: drop stale local installation state. */
             ws_clear_releases(sub);
             if (sub->listing == SH_WS_REMOVED || sub->listing == SH_WS_MISSING) sub->listing = SH_WS_LISTED;
         }
         sub->subscribed = on;
         sub->changed_at = at;
         if (!on) {
-            /* Keep sub->active intact until sh_ws_poll reaches a safe menu point (matching takedown handling),
-             * so background account sync never drops an active Workshop release mid-Play or mid-Editor. */
+            /* Leave cleanup for sh_ws_poll outside Play or a lobby. */
             if (sub->active.seq) {
                 sub->turn_off = 1;
                 InterlockedExchange(&g_sync_rescan, 1);
             }
-            memset(&sub->staged, 0, sizeof sub->staged);
-            memset(&sub->previous, 0, sizeof sub->previous);
-            sub->breaking = 0;
-            sh_ws_roots_free(sub->removed_roots, sub->nremoved);
-            sh_ws_roots_free(sub->changed_roots, sub->nchanged);
-            sub->removed_roots = sub->changed_roots = NULL;
-            sub->nremoved = sub->nchanged = 0;
-            sub->paused_seq = 0;
         }
         changed++;
         st->merged_in++;
@@ -1864,43 +1659,7 @@ typedef struct ws_head {
     unsigned long long bytes;
     char product_min[41];
     char *name;
-    char **removed_roots, **changed_roots;
-    size_t nremoved, nchanged;
 } ws_head;
-
-/* One staged release's verdict and record: under the store lock, re-read, so a choice made meanwhile stays. */
-typedef struct ws_stage_ctx {
-    const ws_head *h;
-    char expected_active[MODNET_HASH_HEX + 1];
-    int breaking;
-    char **removed, **changed;
-    size_t nremoved, nchanged;
-    int skipped;
-} ws_stage_ctx;
-
-static int ws_stage_edit(sh_ws_list *l, void *context)
-{
-    ws_stage_ctx *c = (ws_stage_ctx *)context;
-    sh_ws_sub *s = ws_find(l, c->h->id);
-    size_t i;
-    int oom = 0;
-    if (!s || !s->subscribed || s->turn_off || s->listing == SH_WS_REMOVED) { c->skipped = 1; return 0; }
-    if (s->active.seq && !strcmp(s->active.unit, c->h->unit)) { c->skipped = 1; return 0; }
-    if (s->staged.seq && !strcmp(s->staged.unit, c->h->unit)) { c->skipped = 1; return 0; }
-    if (s->paused_seq && c->h->seq <= s->paused_seq) { c->skipped = 1; return 0; }
-    if (strcmp(s->active.seq ? s->active.unit : "", c->expected_active)) { c->skipped = 1; return 0; }
-    s->staged.seq = c->h->seq;
-    strcpy_s(s->staged.unit, sizeof s->staged.unit, c->h->unit);
-    s->staged.bytes = c->h->bytes;
-    s->breaking = c->breaking;
-    sh_ws_roots_free(s->removed_roots, s->nremoved);
-    sh_ws_roots_free(s->changed_roots, s->nchanged);
-    s->removed_roots = s->changed_roots = NULL;
-    s->nremoved = s->nchanged = 0;
-    for (i = 0; i < c->nremoved; i++) ws_roots_add(&s->removed_roots, &s->nremoved, c->removed[i], &oom);
-    for (i = 0; i < c->nchanged; i++) ws_roots_add(&s->changed_roots, &s->nchanged, c->changed[i], &oom);
-    return oom ? -1 : 1;
-}
 
 typedef struct ws_heads_ctx { ws_head *heads; size_t n; } ws_heads_ctx;
 
@@ -1911,7 +1670,7 @@ static int ws_unpublished(int listing)
 
 static char *ws_kept_notice(const sh_ws_sub *s)
 {
-    return sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+    return sh_textf("%s is no longer on the Workshop. Your installed copy stays on this computer.", s->name);
 }
 
 /* The heads' facts that need no download: names, listings, product_min, takedowns. */
@@ -1942,23 +1701,21 @@ static int ws_heads_edit(sh_ws_list *l, void *context)
             if (s->owned) { s->owned = 0; changed++; }
             if (!s->subscribed && s->head_seq) { s->head_seq = 0; changed++; }
         }
-        /* A listing can disappear and restart at release 1 entirely between syncs. A familiar rollback
-         * target is still paused. A different unit in a new sequence must be allowed through the brake. */
-        if (s->paused_seq && (gone || (h->seq > 0 && h->seq < s->paused_seq && h->unit[0] &&
-            strcmp(h->unit, s->active.unit) && strcmp(h->unit, s->previous.unit)))) {
-            s->paused_seq = 0;
-            changed++;
-        }
-        if (h->listing == SH_WS_REMOVED && (s->active.seq || s->staged.seq || s->previous.seq) && !s->turn_off) {
+        if (h->listing == SH_WS_REMOVED && s->active.seq && !s->turn_off) {
             s->turn_off = 1;
             changed++;
         } else if (s->subscribed && h->listing != SH_WS_REMOVED && s->turn_off) {
             s->turn_off = 0;
             changed++;
         }
-        if (!gone && h->seq && s->head_seq != h->seq) { s->head_seq = h->seq; changed++; }
-        if (strcmp(s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min)) {
-            strcpy_s(s->product_min, sizeof s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min);
+        if (s->head_seq != h->seq || s->head_bytes != h->bytes || strcmp(s->head_unit, h->unit)) {
+            s->head_seq = h->seq;
+            s->head_bytes = h->bytes;
+            strcpy_s(s->head_unit, sizeof s->head_unit, h->unit);
+            changed++;
+        }
+        if (strcmp(s->product_min, h->product_min)) {
+            strcpy_s(s->product_min, sizeof s->product_min, h->product_min);
             changed++;
         }
     }
@@ -1999,11 +1756,6 @@ static int ws_heads(const char *const *ids, size_t n, ws_head **out, size_t *cou
         h->bytes = (unsigned long long)ws_int(e, "bytes");
         if (pm && strlen(pm) < sizeof h->product_min) strcpy_s(h->product_min, sizeof h->product_min, pm);
         h->name = ws_dec(mpj_get(e, "name"));
-        {
-            int oom = 0;
-            ws_roots_read(mpj_get(e, "removed_roots"), &h->removed_roots, &h->nremoved, &oom);
-            ws_roots_read(mpj_get(e, "changed_roots"), &h->changed_roots, &h->nchanged, &oom);
-        }
     }
     mpj_free(m);
     return MODNET_OK;
@@ -2014,13 +1766,10 @@ static void ws_heads_free(ws_head *h, size_t n)
     size_t i;
     for (i = 0; h && i < n; i++) {
         free(h[i].name);
-        sh_ws_roots_free(h[i].removed_roots, h[i].nremoved);
-        sh_ws_roots_free(h[i].changed_roots, h[i].nchanged);
     }
     free(h);
 }
 
-/* One new head: download, materialize, brake, stage. MODNET_OK, MODNET_E_CANCELLED, or a failure. */
 /* One transfer's progress into the release's: a transfer that starts again from fewer bytes is a new one. */
 static void ws_dl_progress(void *context, unsigned long long done, unsigned long long total)
 {
@@ -2028,21 +1777,19 @@ static void ws_dl_progress(void *context, unsigned long long done, unsigned long
     AcquireSRWLockExclusive(&g_lock);
     if (done < g_dl.cur) g_dl.base += g_dl.cur;
     g_dl.cur = done;
+    /* The transfer plan knows how much remains after local reuse. */
+    if (total) g_dl.total = g_dl.base + total;
     if (g_dl.base + g_dl.cur > g_dl.total) g_dl.total = g_dl.base + g_dl.cur;
     ReleaseSRWLockExclusive(&g_lock);
     if (outer && outer->progress) outer->progress(outer->context, done, total);
 }
 
-static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *io, sh_ws_sync_stats *st, int *transient)
+static int ws_download(const sh_ws_sub *s, const modnet_io *io, sh_ws_sync_stats *st, int *transient)
 {
     sh_cache_fetch_stats fs;
-    ws_stage_ctx c;
-    char *why = NULL, *old = NULL, *now = NULL;
-    size_t olen = 0, nlen = 0;
-    int cause, rc = MODNET_OK;
+    char *why = NULL;
+    int cause;
     modnet_io dio;
-    memset(&c, 0, sizeof c);
-    c.h = h;
     memset(&dio, 0, sizeof dio);
     if (io) dio = *io;
     dio.progress = ws_dl_progress;
@@ -2051,22 +1798,20 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
     memset(&g_dl, 0, sizeof g_dl);
     g_dl.on = 1;
     strcpy_s(g_dl.id, sizeof g_dl.id, s->id);
-    g_dl.seq = h->seq;
-    g_dl.total = h->bytes;
+    g_dl.seq = s->head_seq;
+    g_dl.total = s->head_bytes;
     ReleaseSRWLockExclusive(&g_lock);
     if (s->active.seq) {
-        char *previous = sh_ws_release_dir(s->id, s->active.unit);
-        if (previous) sh_mb_release_index(previous, NULL);
-        free(previous);
+        char *current = sh_ws_release_dir(s->id);
+        if (current) sh_mb_release_index(current, NULL);
+        free(current);
+        sh_cache_local_changed();
     }
-    cause = sh_cache_fetch_unit(h->unit, &dio, &fs);
-    AcquireSRWLockExclusive(&g_lock);
-    g_dl.on = 0;
-    ReleaseSRWLockExclusive(&g_lock);
+    cause = sh_cache_fetch_unit(s->head_unit, &dio, &fs);
     if (cause < 0) return MODNET_E_CANCELLED;
     if (cause) {
         if (cause == SH_CACHE_ABSENT_DISK) {
-            char *line = sh_textf("Not enough disk space to download %s release %lld.", s->name ? s->name : s->id, h->seq);
+            char *line = sh_textf("Not enough disk space to download %s.", s->name ? s->name : s->id);
             ws_notice(line);
             free(line);
             return MODNET_E_LOCAL;
@@ -2082,66 +1827,93 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
             return MODNET_E_BLOCKED;
         }
         if (transient) *transient = 1;
-        ws_logf("MODS: workshop: %s release %lld did not download (absence cause %d)", s->id, h->seq, cause);
+        ws_logf("MODS: workshop: %s release %lld did not download (absence cause %d)", s->id, s->head_seq, cause);
         return MODNET_E_NET;
     }
     st->downloaded_units++;
     st->bytes += fs.bytes;
-    ws_logf("MODS: workshop: %s release %lld: %zu file(s) fetched (%s), %zu from local mods, %llu bytes", s->id, h->seq,
+    ws_logf("MODS: workshop: %s release %lld: %zu file(s) fetched (%s), %zu from local mods, %llu bytes", s->id, s->head_seq,
             fs.fetched, fs.ranges ? "parallel ranges" : fs.archive ? "one archive" : "file by file", fs.imported, fs.bytes);
-    if (ws_materialize(s->id, h->unit, &why) <= 0) {
+    if (ws_materialize(s->id, s->head_unit, &why) <= 0) {
         if (transient) *transient = 1;
-        ws_logf("MODS: workshop: %s release %lld could not be made: %s", s->id, h->seq, why ? why : "?");
+        ws_logf("MODS: workshop: %s release %lld could not be made: %s", s->id, s->head_seq, why ? why : "?");
         free(why);
         return MODNET_E_LOCAL;
     }
-    /* The brake: what the release changes or removes against the active one, and the local maps placing it.
-     * Prefer comparing the active and new manifests directly (covers multi-release jumps); if the active manifest
-     * was swept from the cache, fetch it first before falling back. */
-    if (s->active.seq) strcpy_s(c.expected_active, sizeof c.expected_active, s->active.unit);
-    now = sh_cache_manifest(h->unit, &nlen);
-    if (s->active.seq) {
-        old = sh_cache_manifest(s->active.unit, &olen);
-        if (!old && modnet_get_unit_manifest(s->active.unit, &old, &olen, io, NULL) == MODNET_OK && old)
-            (void)sh_cache_put_manifest(s->active.unit, old, olen);
+    return MODNET_OK;
+}
+
+/* Serialize folder writers, never the game thread. Re-read the record after queuing:
+ * a moved local copy, a new head or an unsubscribe can invalidate the original request. */
+static int ws_fetch(const char *id, const char *unit, int manual, const modnet_io *io,
+                    sh_ws_sync_stats *st, int *transient)
+{
+    int rc = MODNET_OK;
+    sh_ws_list l;
+    const sh_ws_sub *s;
+    char *dir = sh_ws_release_dir(id), *tmp = dir ? sh_textf("%s.tmp", dir) : NULL;
+    AcquireSRWLockExclusive(&g_materialize_lock);
+    if (!tmp || sh_ws_read(&l) < 0) { rc = MODNET_E_LOCAL; goto done; }
+    ws_shadows(&l);
+    s = sh_ws_find(&l, id);
+    if (ws_allowed(s) && !strcmp(s->head_unit, unit) &&
+        (!ws_installed(s) || (manual && strcmp(s->active.unit, unit))) &&
+        !(ws_ready(tmp, unit) && ws_built(tmp))) {
+        sh_cache_hold_unit(unit);
+        rc = ws_download(s, io, st, transient);
+        sh_cache_release_unit(unit);
+        AcquireSRWLockExclusive(&g_lock);
+        g_dl.on = 0;
+        ReleaseSRWLockExclusive(&g_lock);
     }
-    if (s->active.seq && !old) {
-        size_t k;
-        int oom = 0;
-        for (k = 0; k < h->nremoved; k++) ws_roots_add(&c.removed, &c.nremoved, h->removed_roots[k], &oom);
-        for (k = 0; k < h->nchanged; k++) ws_roots_add(&c.changed, &c.nchanged, h->changed_roots[k], &oom);
-        /* The server diff only covers the preceding release. A sequence restart also has no usable base. */
-        if (h->seq != s->active.seq + 1) {
-            sh_ws_impacts im;
-            if (sh_ws_maps_placing(s->id, NULL, 0, NULL, 0, &im) > 0) {
-                c.breaking = 1;
-                st->breaking++;
-                sh_ws_impacts_free(&im);
-            }
-        }
-    } else if (now && old) {
-        (void)sh_ws_compare(old, olen, now, nlen, &c.removed, &c.nremoved, &c.changed, &c.nchanged);
-    }
-    if (s->active.seq && !c.breaking && (c.nremoved || c.nchanged)) {
-        sh_ws_impacts im;
-        char **all = (char **)calloc(c.nremoved + c.nchanged + 1, sizeof *all);
-        size_t k, n = 0;
-        for (k = 0; all && k < c.nremoved; k++) all[n++] = c.removed[k];
-        for (k = 0; all && k < c.nchanged; k++) all[n++] = c.changed[k];
-        if (all && sh_ws_maps_placing(s->id, (const char *const *)all, n, (const char *const *)c.removed, c.nremoved, &im) > 0) {
-            c.breaking = 1;
-            st->breaking++;
-            sh_ws_impacts_free(&im);
-        }
-        free(all);
-    }
-    if (ws_edit(ws_stage_edit, &c) < 0) rc = MODNET_E_LOCAL;
-    else if (!c.skipped) st->staged++;
-    sh_ws_roots_free(c.removed, c.nremoved);
-    sh_ws_roots_free(c.changed, c.nchanged);
-    free(old);
-    free(now);
+    sh_ws_list_free(&l);
+done:
+    free(tmp);
+    free(dir);
+    ReleaseSRWLockExclusive(&g_materialize_lock);
+    InterlockedExchange(&g_sync_done, 1);
     return rc;
+}
+
+typedef struct ws_request {
+    char id[SH_WS_ID_LEN + 1], unit[MODNET_HASH_HEX + 1];
+} ws_request;
+
+static int ws_update_job(void *context, const modnet_io *io)
+{
+    const ws_request *req = context;
+    sh_ws_sync_stats st = {0};
+    return ws_fetch(req->id, req->unit, 1, io, &st, NULL);
+}
+
+static void ws_update_done(void *context, int result)
+{
+    free(context);
+    if (result != MODNET_OK && result != MODNET_E_CANCELLED && result != MODNET_E_BLOCKED)
+        ws_notice("The Workshop update did not finish. Check for updates and try again.");
+}
+
+int sh_ws_update_now(const char *id, char **why)
+{
+    sh_ws_list l = {0};
+    const sh_ws_sub *s;
+    ws_request *req;
+    int ok = 0;
+    if (why) *why = NULL;
+    if (sh_ws_id_valid(id) && sh_ws_read(&l) > 0) {
+        ws_shadows(&l);
+        s = sh_ws_find(&l, id);
+        if (ws_allowed(s) && strcmp(s->active.unit, s->head_unit) && ws_installed(s) && !ws_pending(s) &&
+            (req = calloc(1, sizeof *req)) != NULL) {
+            strcpy_s(req->id, sizeof req->id, id);
+            strcpy_s(req->unit, sizeof req->unit, s->head_unit);
+            ok = modnet_bg_submit("Workshop update", ws_update_job, ws_update_done, req);
+            if (!ok) free(req);
+        }
+    }
+    sh_ws_list_free(&l);
+    if (!ok && why) *why = sh_text("The update is unavailable. Check for updates and try again.");
+    return ok ? 1 : -1;
 }
 
 int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
@@ -2180,69 +1952,37 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
         st->heads += count;
         hc.heads = heads;
         hc.n = count;
-        (void)ws_edit(ws_heads_edit, &hc);
+        sh_ws_list cur;
+        if (ws_edit(ws_heads_edit, &hc) < 0 || sh_ws_read(&cur) < 0) {
+            ws_heads_free(heads, count);
+            rc = MODNET_E_LOCAL;
+            break;
+        }
+        ws_shadows(&cur);
         for (k = 0; k < count; k++) {
             const ws_head *hd = &heads[k];
-            sh_ws_list cur;
-            const sh_ws_sub *s = NULL;
-            memset(&cur, 0, sizeof cur);
-            /* Re-read current state before each head so concurrent user choices (Update, Roll back, Unsubscribe)
-             * are respected instead of using the pre-sync snapshot. */
-            if (sh_ws_read(&cur) >= 0) s = sh_ws_find(&cur, hd->id);
+            const sh_ws_sub *s = sh_ws_find(&cur, hd->id);
+            int one;
             if (hd->listing == SH_WS_UNPUBLISHED ||
                 (hd->listing == SH_WS_MISSING && s && s->subscribed && s->active.seq)) st->unpublished++;
             if (hd->listing == SH_WS_REMOVED) st->removed++;
-            if (!s || !s->subscribed || s->turn_off || s->listing == SH_WS_REMOVED ||
-                ws_unpublished(hd->listing) || !hd->unit[0]) {
-                sh_ws_list_free(&cur);
-                continue;
-            }
-            if (!strcmp(hd->unit, s->active.unit) || !strcmp(hd->unit, s->staged.unit)) { sh_ws_list_free(&cur); continue; }
-            if (s->paused_seq && hd->seq <= s->paused_seq) { sh_ws_list_free(&cur); continue; }   /* rolled back: wait for a newer release */
-            if (!sh_ws_product_ok(hd->product_min)) {
-                char *line = sh_textf("%s release %lld needs a newer Snapmap+. Run the installer to update.", s->name, hd->seq);
-                ws_notice(line);
-                free(line);
-                st->too_new++;
-                sh_ws_list_free(&cur);
-                continue;
-            }
-            {
-                int one;
-                /* The download's own hold ends before materialization and the record write. */
-                sh_cache_hold_unit(hd->unit);
-                one = ws_stage_head(s, hd, io, st, &transient_fail);
-                sh_cache_release_unit(hd->unit);
-                sh_ws_list_free(&cur);
-                if (one == MODNET_E_CANCELLED) { rc = one; break; }
-                if (one != MODNET_OK && rc == MODNET_OK) rc = one;
-            }
+            if (!s || !s->subscribed || s->shadowed || s->turn_off || s->listing >= SH_WS_UNPUBLISHED) continue;
+            if (!sh_ws_product_ok(s->product_min)) { st->too_new++; continue; }
+            if (!ws_allowed(s) || ws_installed(s)) continue;
+            one = ws_fetch(s->id, s->head_unit, 0, io, st, &transient_fail);
+            if (one == MODNET_E_CANCELLED) { rc = one; break; }
+            if (one != MODNET_OK && rc == MODNET_OK) rc = one;
         }
+        sh_ws_list_free(&cur);
         ws_heads_free(heads, count);
         if (rc == MODNET_E_CANCELLED) break;
     }
-    /* An active release this computer lacks (a deleted folder whose cache was swept): downloaded again.
-     * Re-read the record so a mod just marked removed or unsubscribed is never re-downloaded. */
     if (rc != MODNET_E_CANCELLED) {
         sh_ws_list fresh;
         char *synced_ids = NULL;
         int have_fresh = sh_ws_read(&fresh) > 0;
         if (have_fresh) {
             size_t len = 1;
-            for (i = 0; i < fresh.count; i++) {
-                const sh_ws_sub *s = &fresh.subs[i];
-                char *why = NULL;
-                if (!s->subscribed || !s->active.seq || s->turn_off || s->listing == SH_WS_REMOVED ||
-                    ws_materialize(s->id, s->active.unit, &why) != 0) { free(why); continue; }
-                sh_cache_hold_unit(s->active.unit);
-                if (sh_cache_fetch_unit(s->active.unit, io, NULL) == 0 && ws_materialize(s->id, s->active.unit, &why) > 0) {
-                    sh_cache_local_changed();
-                    InterlockedExchange(&g_sync_rescan, 1);
-                    ws_logf("MODS: workshop: %s release %lld was downloaded again", s->id, s->active.seq);
-                }
-                sh_cache_release_unit(s->active.unit);
-                free(why);
-            }
             /* Record exactly the subscriptions this sync processed that are still subscribed, so website-merged
              * failures respect retry backoff while concurrent snapmapplus:// subscribes/unsubscribes stay visible. */
             for (i = 0; i < n; i++) len += strlen(ids[i]) + 1;
@@ -2283,15 +2023,12 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
             }
             ReleaseSRWLockExclusive(&g_known_lock);
         }
-        if (st->staged || st->removed || st->merged_in) {
-            InterlockedExchange(&g_ready_said, 0);
-            InterlockedExchange(&g_sync_done, 1);
-        }
+        InterlockedExchange(&g_sync_done, 1);
     }
     free((void *)ids);
     sh_ws_list_free(&l);
-    ws_logf("MODS: workshop: sync: %zu head(s), %zu staged (%zu breaking), %zu unpublished, %zu removed, %zu too new, "
-            "%llu bytes%s", st->heads, st->staged, st->breaking, st->unpublished, st->removed, st->too_new, st->bytes,
+    ws_logf("MODS: workshop: sync: %zu head(s), %zu downloaded, %zu unpublished, %zu removed, %zu too new, "
+            "%llu bytes%s", st->heads, st->downloaded_units, st->unpublished, st->removed, st->too_new, st->bytes,
             st->linked ? ", account merged" : "");
     st->code = rc;
     return rc;
@@ -2306,7 +2043,6 @@ static int ws_sync_job(void *context, const modnet_io *io)
 static void ws_sync_done(void *context, int result)
 {
     (void)context;
-    InterlockedExchange(&g_ready_said, 0);
     InterlockedExchange(&g_sync_done, 1);
     InterlockedExchange(&g_sync_running, 0);
     if (InterlockedExchange(&g_sync_again, 0) && result != MODNET_E_CANCELLED)
@@ -2350,24 +2086,26 @@ static int ws_new_subscription(void)
     return fresh;
 }
 
-/* 1 when any subscribed mod is listed and compatible with this product, yet has neither an active nor a staged
- * release (e.g. a transient download or materialization failure). */
-static int ws_has_unfetched_sub(void)
+/* A descriptor can move in or out of mods, or a Workshop folder can disappear,
+ * independently of subscription changes and without a linked account. */
+static int ws_folder_changed(void)
 {
     sh_ws_list l;
-    size_t i;
-    int found = 0;
+    int changed = 0;
     if (sh_ws_read(&l) <= 0) return 0;
-    for (i = 0; i < l.count; i++) {
+    ws_shadows(&l);
+    for (size_t i = 0; i < l.count && !changed; i++) {
         const sh_ws_sub *s = &l.subs[i];
-        if (s->subscribed && !s->turn_off && !s->active.seq && !s->staged.seq &&
-            s->listing == SH_WS_LISTED && !s->product_min[0]) {
-            found = 1;
-            break;
+        if (!s->subscribed) continue;
+        if (s->shadowed) changed = s->active.seq != 0;
+        else if (ws_allowed(s)) {
+            char *dir = sh_ws_release_dir(s->id);
+            changed = !s->active.seq || !ws_exists(dir);
+            free(dir);
         }
     }
     sh_ws_list_free(&l);
-    return found;
+    return changed;
 }
 
 int sh_ws_sync_start(void)
@@ -2396,50 +2134,9 @@ int sh_ws_sync_running(void) { return InterlockedCompareExchange(&g_sync_running
 
 /* ------------------------------------------------------------------ safe swaps */
 
-typedef struct ws_poll_ctx {
-    int editor;
-    int say_ready;
-    int deferred;
-} ws_poll_ctx;
-
-static int ws_poll_edit(sh_ws_list *l, void *context)
-{
-    size_t i;
-    int changed = 0;
-    ws_poll_ctx *c = (ws_poll_ctx *)context;
-    for (i = 0; i < l->count; i++) {
-        sh_ws_sub *s = &l->subs[i];
-        char *dir;
-        int built;
-        if (s->turn_off) {
-            if (c->editor) { c->deferred++; continue; }
-            if (ws_turn_off(s)) { changed++; continue; }
-        }
-        if (!s->subscribed) continue;
-        if (!s->staged.seq) continue;
-        built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
-        free(dir);
-        if (!ws_may_promote(s, built)) continue;
-        if (c->editor && s->active.seq) {
-            c->deferred++;
-            if (c->say_ready) {
-                char *line = sh_textf("%s release %lld is ready. It is used when you return to the menus or restart DOOM.",
-                                      s->name, s->staged.seq);
-                ws_notice(line);
-                free(line);
-            }
-            continue;
-        }
-        ws_promote(s);
-        changed++;
-    }
-    return changed;
-}
-
 int sh_ws_poll(void)
 {
-    int where, editor, r;
-    ws_poll_ctx pc;
+    int r, rescan;
     long long now = ws_now_ms();
     if (!InterlockedCompareExchange(&g_sync_running, 0, 0)) {
         int want_sync = 0;
@@ -2460,7 +2157,9 @@ int sh_ws_poll(void)
             g_known_checked = now;
             ReleaseSRWLockExclusive(&g_known_lock);
             if (known && g_safe && g_safe() != SH_WS_SAFE_NEVER &&
-                (ws_new_subscription() || (g_signer && ws_link_recheck_needed()))) {
+                (ws_new_subscription() ||
+                 (!retry_needed && !InterlockedCompareExchange(&g_sync_done, 0, 0) && ws_folder_changed()) ||
+                 (g_signer && ws_link_recheck_needed()))) {
                 ws_sync_reset_backoff();
                 want_sync = 1;
                 reason = "refreshing subscriptions in the background";
@@ -2468,7 +2167,7 @@ int sh_ws_poll(void)
         }
         /* 2. Transient failure retry (exponential backoff 30 s -> 60 s -> 120 s -> 300 s) outside Play. */
         if (!want_sync && retry_needed && now >= retry_at && g_safe && g_safe() != SH_WS_SAFE_NEVER) {
-            if (ws_has_unfetched_sub() || sh_ws_linked()) {
+            if (sh_ws_linked()) {
                 want_sync = 1;
                 reason = "retrying Workshop sync after transient failure";
             } else {
@@ -2509,204 +2208,18 @@ int sh_ws_poll(void)
         }
     }
     if (!InterlockedCompareExchange(&g_sync_done, 0, 0)) return 0;
-    where = g_safe ? g_safe() : SH_WS_SAFE_NEVER;
-    if (where == SH_WS_SAFE_NEVER) return 0;          /* Play, a lobby, a match: the swap waits */
-    editor = where == SH_WS_SAFE_EDITOR;
-    if (editor) {
-        /* First-time subscriptions (active.seq == 0) activate immediately in the editor; in-place updates
-         * (active.seq > 0) and takedowns wait for the menus, with "ready" said once per sync. */
-        if (InterlockedExchange(&g_ready_said, 1)) return 0;
-    } else {
-        InterlockedExchange(&g_sync_done, 0);
-        InterlockedExchange(&g_ready_said, 0);
-    }
-    memset(&pc, 0, sizeof pc);
-    pc.editor = editor;
-    pc.say_ready = 1;
-    r = ws_edit(ws_poll_edit, &pc);
-    if (editor && r >= 0 && !pc.deferred && !InterlockedCompareExchange(&g_sync_rescan, 0, 0)) {
-        InterlockedExchange(&g_sync_done, 0);
-        InterlockedExchange(&g_ready_said, 0);
-    }
-    {
-        int need_rescan = r > 0 || (!editor && InterlockedExchange(&g_sync_rescan, 0) != 0);
-        if (need_rescan) {
-            sh_ws_list l;
-            size_t i;
-            sh_cache_local_changed();
-            if (g_rescan) (void)g_rescan();
-            if (sh_ws_read(&l) >= 0) { for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]); sh_ws_list_free(&l); }
-        }
-    }
+    if (!g_safe || g_safe() == SH_WS_SAFE_NEVER) return 0;
+    if (!TryAcquireSRWLockExclusive(&g_materialize_lock)) return 0;
+    InterlockedExchange(&g_sync_done, 0);
+    rescan = InterlockedExchange(&g_sync_rescan, 0);
+    r = ws_apply(0);
+    ReleaseSRWLockExclusive(&g_materialize_lock);
+    if ((r > 0 || rescan) && g_rescan && g_rescan() < 0)
+        ws_notice("Press Refresh in the Mods tab to load your Workshop changes.");
     return r < 0 ? 0 : r;
 }
 
-/* ------------------------------------------------------------------ choices */
-
-typedef struct ws_choice_ctx { const char *id; int kind; char *why; } ws_choice_ctx;
-enum { WS_UPDATE = 1, WS_ROLLBACK };
-
-static int ws_choice_edit(sh_ws_list *l, void *context)
-{
-    ws_choice_ctx *c = (ws_choice_ctx *)context;
-    sh_ws_sub *s = ws_find(l, c->id);
-    if (!s || !s->subscribed) { c->why = sh_text("You are not subscribed to this mod."); return -1; }
-    if (c->kind == WS_UPDATE) {
-        char *dir = s->staged.seq ? sh_ws_release_dir(s->id, s->staged.unit) : NULL;
-        int built = dir && ws_built(dir);
-        free(dir);
-        if (!s->staged.seq) { c->why = sh_textf("%s has no newer release here yet.", s->name); return -1; }
-        if (!built) { c->why = sh_textf("%s release %lld is still downloading.", s->name, s->staged.seq); return -1; }
-        ws_promote(s);
-        s->paused_seq = 0;
-        return 1;
-    }
-    if (!s->previous.seq) { c->why = sh_textf("%s has no earlier release on this computer.", s->name); return -1; }
-    {
-        char *dir = sh_ws_release_dir(s->id, s->previous.unit);
-        int built = dir && ws_built(dir);
-        if (!built) {
-            char *mwhy = NULL;
-            if (ws_materialize(s->id, s->previous.unit, &mwhy) > 0) built = 1;
-            free(mwhy);
-        }
-        free(dir);
-        if (!built) {
-            c->why = sh_textf("%s release %lld is no longer on this computer.", s->name, s->previous.seq);
-            return -1;
-        }
-    }
-    {
-        sh_ws_release old_active = s->active;
-        s->active = s->previous;
-        s->previous = old_active;
-        if (s->active.seq < old_active.seq) {
-            /* Rolling back to an older release: pause automatic updates up to the release rolled back from,
-             * without permanently locking out newer releases (e.g. an already-staged release > old_active.seq). */
-            s->paused_seq = old_active.seq;
-        } else if (!s->paused_seq || s->active.seq >= s->paused_seq || (s->head_seq && s->active.seq >= s->head_seq)) {
-            /* Rolling forward (undoing a rollback): lift the pause. */
-            s->paused_seq = 0;
-        }
-        memset(&s->staged, 0, sizeof s->staged);
-        s->breaking = 0;
-        sh_ws_roots_free(s->removed_roots, s->nremoved);
-        sh_ws_roots_free(s->changed_roots, s->nchanged);
-        s->removed_roots = s->changed_roots = NULL;
-        s->nremoved = s->nchanged = 0;
-    }
-    return 1;
-}
-
-static int ws_choice(const char *id, int kind, char **why)
-{
-    ws_choice_ctx c = { id, kind, NULL };
-    int r;
-    if (why) *why = NULL;
-    if (!sh_ws_id_valid(id)) { if (why) *why = sh_text("That is not a Workshop mod."); return -1; }
-    r = ws_edit(ws_choice_edit, &c);
-    if (r < 0 && !c.why) c.why = sh_text("Snapmap+ could not write its record of your mods.");
-    if (why) *why = c.why;
-    else free(c.why);
-    if (r > 0) {
-        sh_cache_local_changed();
-        if (g_rescan) (void)g_rescan();
-    }
-    return r;
-}
-
-int sh_ws_update_now(const char *id, char **why) { return ws_choice(id, WS_UPDATE, why); }
-int sh_ws_roll_back(const char *id, char **why) { return ws_choice(id, WS_ROLLBACK, why); }
-
-/* Build a minimal synthetic map JSON carrying a row's placed moduleName and entity inherit names so sh_modpin_row
- * records custom snapModule bounds/portals and sh_modmanifest_content_for sees placed names. */
-static char *ws_synth_map_json(const sh_modmanifest_row *const *rows, size_t count, size_t *out_len)
-{
-    sh_text_buf b = { NULL, 0, 0, 0 };
-    size_t r, k, ninst = 0, nent = 0;
-    if (out_len) *out_len = 0;
-    ws_put(&b, "{\"instances\":[");
-    for (r = 0; r < count; r++) {
-        for (k = 0; k < rows[r]->name_count; k++) {
-            const char *nm = rows[r]->names[k];
-            if (!nm || _strnicmp(nm, "maps/modules/mods/", 18)) continue;
-            if (ninst++) ws_put(&b, ",");
-            ws_put(&b, "{\"moduleName\":");
-            ws_put_str(&b, nm);
-            ws_put(&b, "}");
-        }
-    }
-    ws_put(&b, "],\"entities\":[");
-    for (r = 0; r < count; r++) {
-        for (k = 0; k < rows[r]->name_count; k++) {
-            const char *nm = rows[r]->names[k];
-            if (!nm || !_strnicmp(nm, "maps/modules/mods/", 18)) continue;
-            if (nent++) ws_put(&b, ",");
-            ws_put(&b, "{\"inherit\":");
-            ws_put_str(&b, nm);
-            ws_put(&b, "}");
-        }
-    }
-    ws_put(&b, "]}");
-    if (b.oom || (!ninst && !nent)) { free(b.p); return NULL; }
-    if (out_len) *out_len = b.n;
-    return b.p;
-}
-
-int sh_ws_keep_open_map(const char *id, char **why)
-{
-    sh_modmanifest_list rows, pinned;
-    sh_modpin_row_result res;
-    size_t i;
-    int rc = 0;
-    if (why) *why = NULL;
-    memset(&rows, 0, sizeof rows);
-    memset(&pinned, 0, sizeof pinned);
-    memset(&res, 0, sizeof res);
-    if (!sh_ws_id_valid(id)) return -1;
-    sh_modmanifest_current(&rows);
-    for (i = 0; i < rows.count; i++) {
-        sh_modmanifest_row *row = &rows.rows[i];
-        const sh_modmanifest_row *one = row;
-        size_t slen = 0;
-        char *synth;
-        int st;
-        if (strcmp(row->salt, id) || row->pinned) continue;
-        synth = ws_synth_map_json(&one, 1, &slen);
-        /* the active release serves the row now: its units are what the map keeps */
-        st = sh_modpin_row(row, synth, slen, NULL, &res);
-        free(synth);
-        if (st != SH_MODPIN_PINNED) {
-            if (why) *why = sh_text("This map could not be kept on the current release of the mod.");
-            free(res.why);
-            rc = -1;
-            break;
-        }
-        free(res.why);
-        res.why = NULL;
-        if (sh_modmanifest_current_replace_local(id, row) <= 0 || !sh_modmanifest_list_add(&pinned, row)) {
-            if (why) *why = sh_text("out of memory");
-            rc = -1;
-            break;
-        }
-        rc = 1;
-    }
-    if (rc > 0 && pinned.count) {
-        const sh_modmanifest_row **ptrs = (const sh_modmanifest_row **)calloc(pinned.count, sizeof *ptrs);
-        size_t slen = 0;
-        char *synth = NULL;
-        if (ptrs) {
-            for (i = 0; i < pinned.count; i++) ptrs[i] = &pinned.rows[i];
-            synth = ws_synth_map_json(ptrs, pinned.count, &slen);
-            free((void *)ptrs);
-        }
-        sh_modmanifest_content_for(synth, slen, &pinned);
-        free(synth);
-    }
-    sh_modmanifest_list_free(&pinned);
-    sh_modmanifest_list_free(&rows);
-    return rc;
-}
+/* ------------------------------------------------------------------ editable copies */
 
 static char *ws_active_dir(const char *id, char **name, char **why)
 {
@@ -2717,7 +2230,7 @@ static char *ws_active_dir(const char *id, char **name, char **why)
     if (!sh_ws_id_valid(id) || sh_ws_read(&l) < 0) { if (why) *why = sh_text("That is not a Workshop mod."); return NULL; }
     s = sh_ws_find(&l, id);
     if (!s || !s->subscribed || !s->active.seq) { if (why) *why = sh_text("No release of this mod is on this computer."); }
-    else if (!(dir = sh_ws_release_dir(id, s->active.unit)) || !ws_built(dir)) {
+    else if (!(dir = sh_ws_release_dir(id)) || !ws_built(dir)) {
         free(dir);
         dir = NULL;
         if (why) *why = sh_textf("%s is still downloading.", s->name);
@@ -2995,7 +2508,11 @@ int sh_ws_edit_here(const char *id, char **name_out, char **why)
     free(root);
     free(name);
     free(dir);
-    if (ok && g_rescan) (void)g_rescan();
+    if (ok) {
+        /* The new editable folder shadows this subscription. Prune and rescan at the safe point. */
+        InterlockedExchange(&g_sync_rescan, 1);
+        InterlockedExchange(&g_sync_done, 1);
+    }
     return ok;
 }
 
@@ -3038,66 +2555,6 @@ int sh_ws_note_published(const char *local_id, const char *const *salts, size_t 
         int r = ws_edit(ws_pub_edit, &c);
         return r < 0 ? -1 : r > 0;
     }
-}
-
-/* ------------------------------------------------------------------ renames at load */
-
-int sh_ws_map_loaded(const struct sh_modmanifest_list *rows, const char *const *names, size_t count)
-{
-    sh_ws_list l;
-    size_t r, k, i;
-    int found = 0;
-    (void)names;
-    (void)count;
-    if (!rows || !rows->count || sh_ws_read(&l) <= 0) return 0;
-    for (r = 0; r < rows->count; r++) {
-        const sh_modmanifest_row *row = &rows->rows[r];
-        const sh_ws_sub *s = sh_ws_find(&l, row->salt);
-        char *dir, *mj;
-        unsigned char *text;
-        size_t len = 0;
-        mpj *m;
-        const mpj *ren;
-        int here = 0;
-        if (!s || !s->subscribed || !s->active.seq || row->pinned) continue;
-        if (!(dir = sh_ws_release_dir(s->id, s->active.unit))) continue;
-        mj = sh_textf("%s\\mod.json", dir);
-        text = mj ? sh_mb_read_file(mj, 1u << 22, &len) : NULL;
-        m = text ? mpj_parse((const char *)text, len) : NULL;
-        ren = m ? mpj_get(m, "renamed") : NULL;
-        for (k = 0; ren && ren->type == MPJ_OBJ && k < row->name_count; k++) {
-            /* a placed engine name mods/<salt>/<rest> may be an entityDef, Toybox row, or module root */
-            const char *n = row->names[k], *rest = NULL;
-            char *roots[3] = { NULL, NULL, NULL };
-            size_t pre = 5 + SH_WS_ID_LEN + 1;
-            if (!_strnicmp(n, "mods/", 5) && !_strnicmp(n + 5, s->id, SH_WS_ID_LEN) && n[pre - 1] == '/') rest = n + pre;
-            else if (!_strnicmp(n, "maps/modules/mods/", 18) && !_strnicmp(n + 18, s->id, SH_WS_ID_LEN) &&
-                     n[18 + SH_WS_ID_LEN] == '/') rest = n + 18 + SH_WS_ID_LEN + 1;
-            if (!rest) continue;
-            roots[0] = sh_textf("entities/%s", rest);
-            roots[1] = sh_textf("map-modules/%s", rest);
-            roots[2] = sh_textf("decls/snapeditorentitydef/%s", rest);
-            for (i = 0; i < 3; i++)
-                if (roots[i] && ws_obj_get_ci(ren, roots[i])) { here++; break; }
-            free(roots[0]);
-            free(roots[1]);
-            free(roots[2]);
-        }
-        if (here) {
-            char *line = here == 1
-                ? sh_textf("%s renamed 1 object this map places; it loads as the renamed object.", s->name)
-                : sh_textf("%s renamed %d objects this map places; they load as the renamed objects.", s->name, here);
-            ws_notice(line);
-            free(line);
-            found += here;
-        }
-        mpj_free(m);
-        free(text);
-        free(mj);
-        free(dir);
-    }
-    sh_ws_list_free(&l);
-    return found;
 }
 
 /* ------------------------------------------------------------------ publish */
@@ -3378,9 +2835,6 @@ int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, ch
 
 /* ------------------------------------------------------------------ the Mods tab */
 
-static int (*g_shadow)(const char *id);
-void sh_ws_set_shadow(int (*fn)(const char *id)) { g_shadow = fn; }
-
 int sh_ws_downloading(char id[SH_WS_ID_LEN + 1], long long *seq, unsigned long long *done, unsigned long long *total)
 {
     int on;
@@ -3398,35 +2852,6 @@ int sh_ws_downloading(char id[SH_WS_ID_LEN + 1], long long *seq, unsigned long l
 
 static unsigned long long ws_mb(unsigned long long bytes) { return (bytes + (1u << 20) - 1) >> 20; }
 
-/* The objects the staged release changes and removes that local maps place (distinct names). */
-static void ws_affect_counts(const sh_ws_sub *s, size_t *changed, size_t *removed)
-{
-    sh_ws_impacts im;
-    size_t i, k, j;
-    *changed = *removed = 0;
-    for (j = 0; j < 2; j++) {
-        char **roots = j ? s->removed_roots : s->changed_roots;
-        size_t n = j ? s->nremoved : s->nchanged, count = 0;
-        char **seen = NULL;
-        if (!n || sh_ws_maps_placing(s->id, (const char *const *)roots, n, NULL, 0, &im) <= 0) continue;
-        seen = (char **)calloc(1, sizeof *seen);
-        for (i = 0; i < im.count; i++)
-            for (k = 0; k < im.maps[i].nobjects; k++) {
-                size_t m;
-                char **grown;
-                for (m = 0; m < count && strcmp(seen[m], im.maps[i].objects[k]); m++) {}
-                if (m < count) continue;
-                if (!(grown = (char **)realloc(seen, (count + 1) * sizeof *grown))) continue;
-                seen = grown;
-                seen[count++] = im.maps[i].objects[k];
-            }
-        free(seen);
-        if (j) *removed = count;
-        else *changed = count;
-        sh_ws_impacts_free(&im);
-    }
-}
-
 char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
 {
     char dl_id[SH_WS_ID_LEN + 1];
@@ -3438,45 +2863,28 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
     if (s->turn_off || s->listing == SH_WS_REMOVED) {
         st = "removed";
         out = sh_textf("%s was removed from the Workshop and turned off on this computer.", s->name);
-    } else if (g_shadow && g_shadow(s->id) == 1) {
+    } else if (s->shadowed) {
         st = "shadowed";
-        out = sh_textf("You have your own copy of %s in your mods folder. Snapmap+ uses your copy.", s->name);
+        out = sh_text("Your copy in mods is used");
     } else if (sh_ws_downloading(dl_id, &dl_seq, &done, &total) && !strcmp(dl_id, s->id)) {
         st = "downloading";
-        out = total ? sh_textf("Getting %s release %lld: %llu of %llu MB.", s->name, dl_seq, ws_mb(done), ws_mb(total))
-                    : sh_textf("Getting %s release %lld.", s->name, dl_seq);
+        out = total ? sh_textf("Downloading (%llu of %llu MB)", ws_mb(done), ws_mb(total))
+                    : sh_text("Downloading");
+    } else if (ws_allowed(s) && ws_pending(s)) {
+        st = "applying";
+        out = sh_text("Update will load in the editor or menus.");
     } else if (ws_unpublished(s->listing) && s->active.seq) {
         st = "unpublished";
         out = ws_kept_notice(s);
-    } else if (s->product_min[0] && s->head_seq > s->active.seq) {
+    } else if (!sh_ws_product_ok(s->product_min) && strcmp(s->active.unit, s->head_unit)) {
         st = "newer";
-        out = sh_textf("%s release %lld needs a newer Snapmap+. Run the installer to update.", s->name, s->head_seq);
-    } else if (s->staged.seq && s->breaking) {
-        size_t c = 0, r = 0;
-        ws_affect_counts(s, &c, &r);
-        st = "affects";
-        if (c && r)
-            out = sh_textf("%s release %lld changes %zu object%s and removes %zu that your maps place. See the list.",
-                           s->name, s->staged.seq, c, c == 1 ? "" : "s", r);
-        else if (r)
-            out = sh_textf("%s release %lld removes %zu object%s that your maps place. See the list.", s->name,
-                           s->staged.seq, r, r == 1 ? "" : "s");
-        else
-            out = sh_textf("%s release %lld changes %zu object%s that your maps place. See the list.", s->name,
-                           s->staged.seq, c ? c : 1, c == 1 || !c ? "" : "s");
-    } else if (s->staged.seq) {
-        st = "ready";
-        out = s->ask ? sh_textf("%s release %lld is ready. Press Update now to use it.", s->name, s->staged.seq)
-                     : sh_textf("%s release %lld is ready. It is used when you return to the menus or restart DOOM.",
-                                s->name, s->staged.seq);
-
-    } else if (s->paused_seq && s->active.seq) {
-        st = "paused";
-        out = sh_textf("%s is rolled back to release %lld. Automatic updates wait for a newer release.", s->name,
-                       s->active.seq);
+        out = sh_textf("%s needs a newer Snapmap+. Run the installer to update.", s->name);
+    } else if (ws_allowed(s) && strcmp(s->active.unit, s->head_unit) && ws_installed(s)) {
+        st = "available";
+        out = sh_text("");
     } else if (s->active.seq) {
         st = "current";
-        out = sh_textf("%s is up to date (release %lld).", s->name, s->active.seq);
+        out = sh_textf("%s is up to date.", s->name);
     } else {
         st = "waiting";
         out = ws_unpublished(s->listing)
@@ -3518,7 +2926,7 @@ static void wsu_impacts(sh_text_buf *b, const char *key, const sh_ws_impacts *im
         if (i) ws_put(b, ",");
         ws_put(b, "{\"map\":");
         ws_put_str(b, im->maps[i].map);
-        ws_putf(b, ",\"removed\":%s,\"objects\":[", im->maps[i].removed ? "true" : "false");
+        ws_put(b, ",\"objects\":[");
         for (k = 0; k < im->maps[i].nobjects; k++) { if (k) ws_put(b, ","); ws_put_str(b, im->maps[i].objects[k]); }
         ws_put(b, "]}");
     }
@@ -3546,6 +2954,7 @@ static void wsu_list(sh_text_buf *b)
     }
     ws_put(b, "],\"subs\":[");
     if (sh_ws_read(&l) < 0) memset(&l, 0, sizeof l);
+    ws_shadows(&l);
     for (i = 0, n = 0; i < l.count; i++) {
         const sh_ws_sub *s = &l.subs[i];
         const char *state = "";
@@ -3557,13 +2966,11 @@ static void wsu_list(sh_text_buf *b)
         ws_put_str(b, s->id);
         ws_put(b, ",\"name\":");
         ws_put_str(b, s->name);
-        ws_putf(b, ",\"release\":%lld,\"staged\":%lld,\"previous\":%lld,\"size\":%llu", s->active.seq, s->staged.seq,
-                s->previous.seq, s->active.bytes ? s->active.bytes : s->staged.bytes);
+        ws_putf(b, ",\"release\":%lld,\"size\":%llu,\"headBytes\":%llu", s->active.seq, s->active.bytes, s->head_bytes);
         ws_putf(b, ",\"state\":\"%s\",\"sentence\":", state);
         ws_put_str(b, sentence ? sentence : "");
-        ws_putf(b, ",\"ask\":%s,\"owned\":%s,\"breaking\":%s,\"paused\":%s,\"canUpdate\":%s,\"canRollBack\":%s}",
-                s->ask ? "true" : "false", s->owned ? "true" : "false", s->breaking && s->staged.seq ? "true" : "false",
-                s->paused_seq ? "true" : "false", s->staged.seq ? "true" : "false", s->previous.seq ? "true" : "false");
+        ws_putf(b, ",\"owned\":%s,\"updateAvailable\":%s}", s->owned ? "true" : "false",
+                !strcmp(state, "available") ? "true" : "false");
         free(sentence);
     }
     /* Published maps that pin an older release than the one available: "uses release 6; release 8 is available". */
@@ -3572,7 +2979,6 @@ static void wsu_list(sh_text_buf *b)
         const sh_ws_sub *s = &l.subs[i];
         long long latest = s->active.seq;
         if (!s->subscribed || s->turn_off || s->listing >= SH_WS_UNPUBLISHED) continue;
-        if (s->staged.seq > latest) latest = s->staged.seq;
         if (s->head_seq > latest) latest = s->head_seq;
         for (k = 0; k < s->npublished; k++) {
             char *map;
@@ -3779,7 +3185,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             ReleaseSRWLockExclusive(&g_link_lock);
             wsu_say(message, why ? why : "The code expired. Press Link this PC to get a new one.");
         }
-    } else if (kind == SH_WS_UI_READ && (!strcmp(verb, "unsubscribePreview") || !strcmp(verb, "impact"))) {
+    } else if (kind == SH_WS_UI_READ && !strcmp(verb, "unsubscribePreview")) {
         sh_ws_list l;
         const sh_ws_sub *s;
         sh_ws_impacts im;
@@ -3787,21 +3193,13 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         if (sh_ws_read(&l) < 0 || !(s = sh_ws_find(&l, id)) || !s->subscribed) {
             wsu_say(message, "You are not subscribed to this mod.");
         } else {
-            int got;
-            if (!strcmp(verb, "impact")) {
-                char **all = (char **)calloc(s->nremoved + s->nchanged + 1, sizeof *all);
-                size_t k, n = 0;
-                for (k = 0; all && k < s->nremoved; k++) all[n++] = s->removed_roots[k];
-                for (k = 0; all && k < s->nchanged; k++) all[n++] = s->changed_roots[k];
-                got = all && n ? sh_ws_maps_placing(id, (const char *const *)all, n, (const char *const *)s->removed_roots,
-                                                    s->nremoved, &im) : 0;
-                free(all);
-                ws_putf(&b, ",\"release\":%lld,\"staged\":%lld", s->active.seq, s->staged.seq);
-            } else got = sh_ws_maps_placing(id, NULL, 0, NULL, 0, &im);
+            ws_shadows(&l);
+            int got = s->shadowed ? 0 : sh_ws_maps_placing(id, &im);
             if (got < 0) wsu_say(message, "Snapmap+ could not read your maps. Try again.");
             else {
                 ws_putf(&b, ",\"id\":\"%s\",\"name\":", s->id);
                 ws_put_str(&b, s->name);
+                if (s->shadowed) ws_put(&b, ",\"shadowed\":true");
                 wsu_impacts(&b, "maps", &im);
                 ok = 1;
             }
@@ -3825,20 +3223,12 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         if ((r = sh_ws_unsubscribe(id)) < 0) wsu_say(message, "Snapmap+ could not write its record of your mods.");
         else {
             if (r > 0) (void)sh_ws_sync_start();
-            wsu_say(message, r ? "Unsubscribed. Maps that place its objects show stand-ins until you subscribe again." : "");
+            wsu_say(message, r ? "Unsubscribed." : "");
             *changed = r > 0;
             ok = 1;
         }
-    } else if (kind == SH_WS_UI_CHANGE && (!strcmp(verb, "update") || !strcmp(verb, "rollback"))) {
-        r = !strcmp(verb, "update") ? sh_ws_update_now(id, &why) : sh_ws_roll_back(id, &why);
-        if (r < 0) wsu_say(message, why ? why : "That could not be done. Try again.");
-        else {
-            wsu_say(message, !strcmp(verb, "update") ? "Updated." : "Rolled back. Automatic updates of this mod wait for a newer release.");
-            *changed = r > 0;
-            ok = 1;
-        }
-    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "ask")) {
-        if (sh_ws_set_ask(id, nf > 2 && f[2][0] == '1') < 0) wsu_say(message, "Snapmap+ could not write its record of your mods.");
+    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "update")) {
+        if (sh_ws_update_now(id, &why) < 0) wsu_say(message, why ? why : "Check for updates and try again.");
         else ok = 1;
     } else if (kind == SH_WS_UI_CHANGE && (!strcmp(verb, "copy") || !strcmp(verb, "edit"))) {
         char *name = NULL;
@@ -3847,7 +3237,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         else {
             char *line = !strcmp(verb, "copy")
                 ? sh_textf("%s is in your mods now, as a mod of your own.", name ? name : "Your copy")
-                : sh_textf("%s is in your mods now. Your folder serves instead of the Workshop's release.", name ? name : "The mod");
+                : sh_textf("%s is in your mods now. Your folder serves instead of the Workshop download.", name ? name : "The mod");
             wsu_say(message, line);
             free(line);
             if (name) { ws_put(&b, ",\"key\":"); ws_put_str(&b, name); }
@@ -3906,22 +3296,22 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             }
             if (total_imgs == 0) {
                 line = res.created
-                    ? sh_textf("Published release %lld to the Workshop.%s", res.seq,
+                    ? sh_textf("Published to the Workshop.%s",
                                res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
-                    : sh_textf("The Workshop already has this release (release %lld).", res.seq);
+                    : sh_text("The Workshop already has these files.");
             } else if (failed == 0) {
                 line = res.created
-                    ? sh_textf("Published release %lld to the Workshop (%zu screenshot%s uploaded).%s",
-                               res.seq, uploaded, uploaded == 1 ? "" : "s",
+                    ? sh_textf("Published to the Workshop (%zu screenshot%s uploaded).%s",
+                               uploaded, uploaded == 1 ? "" : "s",
                                res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
-                    : sh_textf("The Workshop already has this release (release %lld); uploaded %zu screenshot%s.",
-                               res.seq, uploaded, uploaded == 1 ? "" : "s");
+                    : sh_textf("The Workshop already has these files; uploaded %zu screenshot%s.",
+                               uploaded, uploaded == 1 ? "" : "s");
             } else {
                 line = res.created
-                    ? sh_textf("Published release %lld (%zu of %zu screenshots uploaded: %s).",
-                               res.seq, uploaded, total_imgs, first_err ? first_err : "upload failed")
-                    : sh_textf("The Workshop already has this release (release %lld) (%zu of %zu screenshots uploaded: %s).",
-                               res.seq, uploaded, total_imgs, first_err ? first_err : "upload failed");
+                    ? sh_textf("Published to the Workshop (%zu of %zu screenshots uploaded: %s).",
+                               uploaded, total_imgs, first_err ? first_err : "upload failed")
+                    : sh_textf("The Workshop already has these files (%zu of %zu screenshots uploaded: %s).",
+                               uploaded, total_imgs, first_err ? first_err : "upload failed");
             }
             free(first_err);
             wsu_say(message, line);
@@ -3934,14 +3324,6 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         ws_pub_prog_clear();
         free(notes);
         free(folder);
-    } else if (kind == SH_WS_UI_MAP && !strcmp(verb, "keep")) {
-        r = sh_ws_keep_open_map(id, &why);
-        if (r < 0) wsu_say(message, why ? why : "The map could not be kept on this release.");
-        else {
-            wsu_say(message, r ? "This map keeps the release it uses now, whatever you update." : "This map does not place that mod.");
-            *changed = r > 0;
-            ok = 1;
-        }
     } else wsu_say(message, "Unknown Workshop request.");
     free(why);
     while (nf) free(f[--nf]);

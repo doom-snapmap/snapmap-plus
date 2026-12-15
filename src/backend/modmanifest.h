@@ -17,7 +17,7 @@
 /* A row is compact JSON, one shape in a map, a rawmap and a prefab:
  *   pinned {"mod":"<salt>","name","size","units":{"<root>":"<unit>"},"unavailable"?,"roots":["map"]?,"modules"?,
  *           "choices"?,"labels"?}
- *   local  {"mod":"<salt>","name","size","local":true,"roots":["<root>",...],"choices"?,"labels"?}
+ *   local  {"mod":"<salt>","name","size","local":true,"build"?,"roots":["<root>",...],"choices"?,"labels"?}
  * A root is what the map asks of the mod (modunit.h): a name the map spells (an object it places, an asset an
  * entity's edit names), or "map", the mod's map unit. A local row lists its
  * roots; a pinned row names each root's unit, and "roots":["map"] beside them only when the map chose the mod
@@ -28,7 +28,7 @@
 #define SH_MODMANIFEST_RETIRED_MEMBERS { "names", "attached", "objects", "whole" }
 typedef struct sh_modmanifest_row {
     char salt[SH_MODMANIFEST_SALT_CAP];          /* the mod */
-    char build[SH_MODMANIFEST_HASH_CAP];         /* its canonical manifest's SHA-256 */
+    char build[SH_MODMANIFEST_HASH_CAP];         /* local bundle at save (empty for older rows), or pinned composition */
     char *name;            /* display only: malloc'd, NULL for none (sh_modmanifest_row_name) */
     unsigned long long size;
     char **names;          /* the placed names among its roots; malloc'd strings, owned by the row */
@@ -175,7 +175,7 @@ const char *sh_modmanifest_content_text(size_t *length);
  * a load does before its rows resolve. A rawmap's mod check calls it before its hold, which fetches a pinned row's
  * units only when the content cache knows the row. */
 void sh_modmanifest_content_for(const char *json, size_t length, const struct sh_modmanifest_list *rows);
-/* The placeholder build of a local row (64 zeros): it never names a build, so the resolver takes the local folder. */
+/* Resolver probe for a local folder without a recorded build. Never written to a map. */
 #define SH_MODMANIFEST_LOCAL_BUILD "0000000000000000000000000000000000000000000000000000000000000000"
 
 /* 1 when `text` is exactly 64 lowercase hex characters. */

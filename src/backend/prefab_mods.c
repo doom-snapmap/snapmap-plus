@@ -9,6 +9,7 @@
 
 #include "prefab_mods.h"
 #include "modmanifest.h"
+#include "modlocal.h"
 #include "modunit.h"
 #include "modpublished.h"
 #include "modexport.h"
@@ -405,6 +406,7 @@ static int pm_pinned_here(const sh_modmanifest_row *row)
 {
     size_t k;
     int complete = 0;
+    if (!sh_modmanifest_row_is_stock(row) && sh_modserve_salt_area(row->salt)) return 1;
     if (!row->pinned || !row->unit_count) return 0;
     if (sh_cache_composed(row->build, &complete) && complete) return 1;
     for (k = 0; k < row->unit_count; k++) if (sh_cache_unit_state(row->units[k], NULL, NULL, NULL) != 1) return 0;
@@ -1502,11 +1504,43 @@ static void pm_out(sh_module_prefab_call *call, const char *text)
     sh_iface_text_set(&call->out, text ? text : "");
 }
 
+/* Resolution and the native paste are separate requests. Only a matching
+ * paste on this editor session can claim its notice. */
+static char *pm_notice, *pm_body;
+static int pm_editor;
+static SRWLOCK pm_notice_lock = SRWLOCK_INIT;
+
+static void pm_remember(int editor, const char *body, char *notice)
+{
+    AcquireSRWLockExclusive(&pm_notice_lock);
+    free(pm_notice);
+    free(pm_body);
+    pm_notice = notice;
+    pm_body = notice ? sh_text(body) : NULL;
+    pm_editor = editor;
+    ReleaseSRWLockExclusive(&pm_notice_lock);
+}
+
+char *sh_prefab_mods_take_notice(int editor, const char *body)
+{
+    char *notice = NULL;
+    AcquireSRWLockExclusive(&pm_notice_lock);
+    if (editor == pm_editor && pm_body && body && !strcmp(pm_body, body)) {
+        notice = pm_notice;
+        pm_notice = NULL;
+        free(pm_body);
+        pm_body = NULL;
+    }
+    ReleaseSRWLockExclusive(&pm_notice_lock);
+    return notice;
+}
+
 typedef struct pm_resolve_job {
     const char *text;
     size_t len;
-    const sh_modmanifest_list *rows;
+    sh_modmanifest_list *rows;
     const char *name;
+    char *edited;
     int result, seq, resume, editor;
     char *msg;               /* malloc'd, or NULL */
 } pm_resolve_job;
@@ -1527,7 +1561,29 @@ static int pm_resolve_job_main(void *ctx)
             return 1;
         }
     }
-    j->result = pm_resolve_in_map(j->text, j->len, j->rows, j->name, j->editor, &j->seq, &j->msg);
+    char err[512], *notice = NULL;
+    size_t length = 0;
+    pm_remember(0, NULL, NULL);
+    if (!sh_modlocal_prepare(j->text, j->len, j->rows, j->name, &j->edited, &length, &notice, err, sizeof err)) {
+        j->result = SH_PREFAB_MODS_REFUSED;
+        j->msg = sh_text(err);
+        return 1;
+    }
+    /* A build-only change still binds the notice to this exact body. Native
+     * comments can otherwise differ between the checked and pasted copies. */
+    if (notice && !j->edited) {
+        j->edited = sh_text(j->text);
+        if (!j->edited) {
+            free(notice);
+            j->result = SH_PREFAB_MODS_REFUSED;
+            j->msg = sh_text("Snapmap+ ran out of memory preparing the prefab.");
+            return 1;
+        }
+    }
+    const char *body = j->edited ? j->edited : j->text;
+    j->result = pm_resolve_in_map(body, length, j->rows, j->name, j->editor, &j->seq, &j->msg);
+    if (j->result == SH_PREFAB_MODS_PLACE && notice) pm_remember(j->editor, body, notice);
+    else free(notice);
     return 1;
 }
 
@@ -1630,6 +1686,7 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
         if (!o->call_main || !o->call_main(pm_resolve_job_main, &job)) {
             free(engine);
             sh_modmanifest_list_free(&rows);
+            free(job.edited);
             free(job.msg);
             pm_out(call, "The game did not answer, so this prefab's mods could not be checked. Try again.");
             return SH_PREFAB_MODS_NO_ANSWER;
@@ -1637,7 +1694,12 @@ int sh_prefab_mods_slot(struct sh_module_prefab_call *call)
         free(engine);
         sh_modmanifest_list_free(&rows);
         call->seq = job.seq;
-        pm_out(call, job.msg);
+        /* On success return the exact checked bytes through the existing owned
+         * output. Do not rewrite a library file or the resume comparison key. */
+        if (job.result == SH_PREFAB_MODS_PLACE && job.edited) {
+            if (!sh_iface_text_set(&call->out, job.edited)) job.result = SH_PREFAB_MODS_REFUSED;
+        } else pm_out(call, job.msg);
+        free(job.edited);
         free(job.msg);
         return job.result;
     }

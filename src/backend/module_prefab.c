@@ -32,6 +32,7 @@
 #include "backend_log.h"
 #include "process_heap_scope.h"
 #include "prefab_mods.h"
+#include "editor_toast.h"
 #include "modscope.h"
 
 
@@ -496,12 +497,21 @@ static void mp_commit(unsigned char *ed, const char *label)
 
 /* The placement could not be grabbed: keep it, as one undo step, where it
  * landed, and have the navigation follow it as an accepted one does. */
+static char *g_place_notice;
+static void mp_placed_notice(int accepted)
+{
+    if (accepted && g_place_notice) sh_editor_toast("Snapmap+", g_place_notice);
+    free(g_place_notice);
+    g_place_notice = NULL;
+}
+
 static void mp_keep_unmoved(unsigned char *ed, const char *why)
 {
     mp_commit(ed, "Place Module Prefab");
     mp_logf("MODPREFAB: placement kept where it landed (%d module(s)); navigation update requested", g_added);
     sh_apply_engine_nav_request_update();
     mp_finish(1, why);
+    mp_placed_notice(1);
     sh_modscope_prefab_finished();
     InterlockedExchange(&g_phase, MP_IDLE);
 }
@@ -679,7 +689,9 @@ void sh_module_prefab_tick(void *editor)
     }
     if (phase == MP_GRABBED) {
         if (state == 1 && current == 3) return;     /* still holding it */
-        if (mp_undo_cursor(ed) != g_grab_cursor) {
+        int accepted = mp_undo_cursor(ed) != g_grab_cursor;
+        mp_placed_notice(accepted);
+        if (accepted) {
             mp_logf("MODPREFAB: placement accepted (%d module(s)); navigation update requested", g_added);
             sh_apply_engine_nav_request_update();
         } else {
@@ -1001,6 +1013,8 @@ static int mp_place(sh_module_prefab_call *call)
         return 0;
     }
     g_place_context = call->editor_context;
+    free(g_place_notice);
+    g_place_notice = sh_prefab_mods_take_notice(call->editor_context, call->text);
     g_merged = merged;
     g_original = c->json;
     g_first = first; g_added = added;

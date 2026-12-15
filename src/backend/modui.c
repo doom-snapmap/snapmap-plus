@@ -38,6 +38,8 @@
 #include "script/script_api_table.gen.h"   /* SH_API_EXCLUSIVE_HOOKS */
 
 #include "modpublish.h"
+#include "modpublished.h"
+#include "editor_toast.h"
 
 /* ------------------------------------------------------------------ state */
 
@@ -2351,14 +2353,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             }
             mu_kstr(b, "build", x->hash, 0);
             if (at >= 0) mu_put_rules(b, mp, x, &m->list.items[at]);
-            {
-                /* 5.10: a row of another version than the installed mod offers Update. */
-                const char *other = mu_update_name(m, mp, x->id);
-                char *line = other ? sh_textf("This map uses another version of %s than the one you have.",
-                                              other[0] ? other : "this mod") : NULL;
-                mu_kstr(b, "update", line ? line : "", 0);
-                free(line);
-            }
             mu_putn(b, "}", 1);
         }
         mu_putn(b, "]", 1);
@@ -2468,7 +2462,6 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_KEY: return "publishingKey";
     case SH_MODS_ACT_WORKSHOP: return "workshop";
     case SH_MODS_ACT_WORKSHOP_READ: return "workshopRead";
-    case SH_MODS_ACT_WORKSHOP_MAP: return "workshopMap";
     default: return "unknown";
     }
 }
@@ -2746,57 +2739,77 @@ static int mu_pin_current_rule(const char *salt)
 
 static int mu_workshop(int action, const char *arg)
 {
-    int kind = action == SH_MODS_ACT_WORKSHOP_READ ? 1 : action == SH_MODS_ACT_WORKSHOP_MAP ? 2 : 0;
+    int kind = action == SH_MODS_ACT_WORKSHOP_READ;
     char *message = NULL, *members = NULL, cause[300];
     int changed = 0, ok;
     mu_buf extra;
     if (!g_ws_ui) return mu_simple_result(action, 0, "The Workshop is not available in this game.");
-    if (action != SH_MODS_ACT_WORKSHOP_READ && mu_busy(cause, sizeof cause)) {
+    if (action != SH_MODS_ACT_WORKSHOP_READ && (!arg || strncmp(arg, "update\t", 7)) &&
+        mu_busy(cause, sizeof cause)) {
         char *msg = sh_textf("Not now: %s.", cause);
         ok = mu_simple_result(action, 0, msg ? msg : "Not now.");
         free(msg);
         return ok;
-    }
-    if (action == SH_MODS_ACT_WORKSHOP_MAP) {
-        /* Sync any entities placed since the last save into g_current before pinning the open map's row. */
-        mu_model m;
-        mu_map mp;
-        mu_record rec;
-        size_t i;
-        if (mu_model_build(&m)) {
-            mu_record_load(&m, &rec);
-            mu_map_build(&mp, &m, &rec);
-            for (i = 0; i < mp.rows.count; i++)
-                if (!mp.rows.rows[i].pinned) (void)sh_modmanifest_current_add_row(&mp.rows.rows[i]);
-            mu_map_free(&mp);
-            mu_record_free(&rec);
-        }
-        mu_model_free(&m);
     }
     ok = g_ws_ui(kind, arg ? arg : "", &message, &members, &changed);
     if (ok < 0) { free(message); free(members); return -1; }
     memset(&extra, 0, sizeof extra);
     if (members) mu_puts(&extra, members);
     free(members);
-    {
-        if (action == SH_MODS_ACT_WORKSHOP_MAP && ok == 1 && changed) {
-            (void)sh_modscope_apply_current("workshop keep");
-            sh_modscope_note_changed();
-            mu_mark_modified("Keep Workshop Release");
-            changed = 0;   /* applied on main thread directly; no deferred apply pass needed */
-        } else if (changed) sh_modscope_note_changed();
-        ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
-    }
+    if (changed) sh_modscope_note_changed();
+    ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
     free(message);
     return ok;
 }
+
+/* A hub install waits for editor entry by design. In the editor a removed name
+ * can remain registered even when the reload queue is empty. Only changes that
+ * actually require a restart should ask the player to restart. */
+#if !defined(SH_MODUI_PURE) || defined(SH_MODUI_TESTING)
+static char *mu_workshop_sentence(const sh_modserve_refresh *rf, const sh_modserve_diff *diff, int editor)
+{
+    if (rf->state < 0) return NULL;
+    const sh_modui_engine *e = mu_engine();
+    if (rf->needs_restart || (e->restart_banks && e->restart_banks(NULL, NULL) > g_restart_said))
+        return mu_refresh_sentence(rf);
+    if (!editor || rf->state == 0) return NULL;
+    if (diff->gone_names)
+        return sh_text("Some items were removed from this mod. Reopen the map to refresh it.");
+    if (rf->palette <= 0 && (diff->added_rows || diff->changed_rows || diff->gone_rows))
+        return sh_text("Reopen the map to refresh the Toybox.");
+    if (rf->needs_map_reload || rf->pending || rf->failed || rf->state == 2)
+        return sh_text("Reopen the map to load the remaining Workshop changes.");
+    return NULL;
+}
+#endif
+
+#ifdef SH_MODUI_TESTING
+char *sh_modui_test_workshop_sentence(const sh_modserve_refresh *rf, const sh_modserve_diff *diff, int editor)
+{
+    return mu_workshop_sentence(rf, diff, editor);
+}
+#endif
 
 int sh_modui_refresh_now(void)
 {
     sh_modserve_refresh rf;
     char why[200] = "";
     if (!mu_on_main()) return -1;
-    return mu_apply(&rf, why, sizeof why);
+    int result = mu_apply(&rf, why, sizeof why);
+#ifndef SH_MODUI_PURE
+    if (result >= 0) {
+        sh_modserve_diff diff = {0};
+        int editor = sh_modscope_editor_shows_map() == 1;
+        sh_modserve_last_diff(&diff);
+        char *sentence = mu_workshop_sentence(&rf, &diff, editor);
+        if (sentence) {
+            if (editor) sh_editor_toast(SH_EDITOR_TOAST_TITLE, sentence);
+            else sh_modpublished_notice(sentence);   /* restart required */
+            free(sentence);
+        }
+    }
+#endif
+    return result;
 }
 
 /* SH_MODS_ACT_APPLY, on the main thread: the game's part of the file action
@@ -5352,7 +5365,6 @@ int sh_modui_run(int action, const char *arg)
         return mu_map_update(arg, NULL);
     case SH_MODS_ACT_WORKSHOP:
     case SH_MODS_ACT_WORKSHOP_READ:
-    case SH_MODS_ACT_WORKSHOP_MAP:
         return mu_workshop(action, arg);
     default:
         return mu_simple_result(action, 0, "Unknown action.");

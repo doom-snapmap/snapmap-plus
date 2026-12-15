@@ -111,7 +111,7 @@ func TestMergeSubscriptionIntoAbsentRecord(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	want := `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","changed_at":1700000000123,"name":"Big & <Gun>","updates":"auto"}}}`
+	want := `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","changed_at":1700000000123,"name":"Big & <Gun>"}}}`
 	if string(out) != want {
 		t.Fatalf("got  %s\nwant %s", out, want)
 	}
@@ -139,7 +139,7 @@ func TestMergeSubscriptionKeepsOtherSectionsAndFields(t *testing.T) {
 	}
 	e := subscriptionEntry(t, out, "abcdefgh")
 	if e["state"] != "subscribed" || e["changed_at"] != float64(42) || e["name"] != "Gun" ||
-		e["updates"] != "ask" || e["owned"] != float64(1) || e["published"] == nil || e["custom"] != true {
+		e["updates"] != nil || e["owned"] != float64(1) || e["published"] == nil || e["custom"] != true {
 		t.Fatalf("entry = %#v", e)
 	}
 	for _, cleared := range staleResetKeys {
@@ -331,7 +331,7 @@ func TestSubscribeLinkYesWritesTheSubscription(t *testing.T) {
 		t.Fatalf("dialog text %q", (*asked)[0])
 	}
 	e := subscriptionEntry(t, []byte(readF(t, record)), "abcdefgh")
-	if e["state"] != "subscribed" || e["name"] != "Big Gun" || e["updates"] != "auto" || e["changed_at"] == nil {
+	if e["state"] != "subscribed" || e["name"] != "Big Gun" || e["updates"] != nil || e["changed_at"] == nil {
 		t.Fatalf("entry = %#v", e)
 	}
 }

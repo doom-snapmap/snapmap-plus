@@ -134,8 +134,14 @@ Each installed mod contributes the fields it explicitly sets. One mod can move U
 
 A new tile's own `tab` and `order` are its defaults. Another installed mod can override either field. Removing that mod restores the tile owner's choice.
 
+## Opening a map or placing a prefab
+
+My Maps, rawmaps and prefabs use your installed copy of a mod. A folder in mods takes priority over a Workshop subscription. Choose **Update** in Workshop to install the latest release. Your maps pick it up when you open them.
+
+If the author removed an object, the editor keeps its position and name on an Unknown object. You can replace it or delete it. Connections that still work remain in place. A removed room stops the load so you can restore the mod that supplied it. Save to keep the changes. If the entire mod is missing, temporary stand-ins preserve the original objects' names until you install it again.
+
 ## What a published map downloads
 
-A published map records the exact slices for its placed objects and any mods the author enabled map-wide. Play and Edit use the same slices. For example, placing the Crucible from Campaign Interactables includes its entity, interaction and animation dependencies, as well as its own Toybox icon and description. Someone who opens a copy to edit or remix can identify that same placed object. Files already in the player's cache can be reused.
+A published map records the exact slices for its placed objects and any mods the author enabled map-wide. Community Play and co-op keep those slices even after the author updates the Workshop listing. For example, placing the Crucible from Campaign Interactables includes its entity, interaction and animation dependencies, as well as its own Toybox icon and description. Someone who opens a copy to edit or remix can identify that same placed object. Files already in the player's cache can be reused.
 
 The player's Toybox layout, custom property sheets and editor preferences come from locally installed mods. Playing a map leaves those choices alone. A map-scoped gameplay setting travels with the map and its script.

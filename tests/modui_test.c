@@ -1074,6 +1074,37 @@ int main(int argc, char **argv)
     }
     g_main = 1;
 
+    printf("-- Workshop: quiet in menus, deferred editor changes, restart advice only when required\n");
+    {
+        sh_modserve_refresh rf = {0};
+        sh_modserve_diff diff = {0};
+        char *msg;
+        rf.state = 2;
+        rf.pending = 1;
+        CHECK(!sh_modui_test_workshop_sentence(&rf, &diff, 0));
+        msg = sh_modui_test_workshop_sentence(&rf, &diff, 1);
+        CHECK(msg && strstr(msg, "Reopen"));
+        free(msg);
+        rf.state = 1;
+        rf.pending = 0;
+        CHECK(!sh_modui_test_workshop_sentence(&rf, &diff, 1));
+        diff.gone_names = 1;
+        diff.gone_rows = 1;
+        msg = sh_modui_test_workshop_sentence(&rf, &diff, 1);
+        CHECK(msg && strstr(msg, "removed") && !strstr(msg, "restart"));
+        free(msg);
+        diff.gone_names = 0;
+        msg = sh_modui_test_workshop_sentence(&rf, &diff, 1);
+        CHECK(msg && strstr(msg, "Toybox"));
+        free(msg);
+        rf.palette = 1;
+        CHECK(!sh_modui_test_workshop_sentence(&rf, &diff, 1));
+        rf.needs_restart = 1;
+        msg = sh_modui_test_workshop_sentence(&rf, &diff, 0);
+        CHECK(msg && strstr(msg, "restart DOOM"));
+        free(msg);
+    }
+
     printf("-- Refresh: always says what a change still needs (a restart, the next map open), else nothing\n");
     g_refresh_mode = 1;
     g_refreshes = 0;
@@ -1561,7 +1592,7 @@ int main(int argc, char **argv)
             /* The installed version would change what the row serves: the map row offers the update. */
             g_row_differs = 1;
             doc = list_doc();
-            CHECK(has(doc, "\"update\":\"This map uses another version of R2 Imp copy than the one you have.\""));
+            CHECK(!has(doc, "\"update\":\"This map uses another version of R2 Imp copy than the one you have.\""));
             CHECK(doc_prose_ok(doc));
             free(doc);
             /* The installed version lacks an object the map places: refused, nothing moves. */

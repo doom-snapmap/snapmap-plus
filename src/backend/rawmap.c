@@ -26,6 +26,7 @@
 #include "backend_log.h"
 #include "map_carrier.h"
 #include "modmanifest.h"
+#include "modlocal.h"
 #include "modserve.h"
 #include "modcache.h"
 #include "modexport.h"   /* a .zip rawmap is an export that carries its mods */
@@ -251,6 +252,7 @@ char *sh_rawmap_load_path(void) { return resolve_source_path(); }
 char *sh_rawmap_default_path(void) { return default_rawmap_path(); }
 
 static void rawmap_tell(const char *text);
+static void tell_hold(const char *title, char *text, int console_only);
 
 /* A held load's text (for a .zip, the map its import returned), kept so the resumed load parses it instead
  * of reading the source again. Ready only once the hold resumed (sh_rawmap_reopen_after_mods); any other
@@ -632,7 +634,23 @@ static void carrier_describe_guarded(const sh_carrier_view *view)
 /* Prepare the chosen JSON before native parsing: refuse a map in an earlier shape (*refused set, NULL
  * returned), else rebuild navigation state, read the "snapmap-plus" member's data and strip the member last.
  * Returns an owned process-heap buffer or NULL to use the original. */
-static char *prepare_map_buffer(const char *json, int *refused, char **published, int local_editor_read)
+static char *g_prepared_notice;
+
+/* Rebuild the carrier in the same buffer as the edited entities. The reload's
+ * missing-content check, the engine and any later launch gate must agree. */
+static int local_map_text(const char *json, size_t len, sh_modmanifest_list *rows, char **out, size_t *size,
+                          char **notice, char *err, size_t cap)
+{
+    char *edited = NULL;
+    size_t n;
+    if (!sh_modlocal_prepare(json, len, rows, NULL, &edited, &n, notice, err, cap)) return 0;
+    *out = sh_modmanifest_write(edited ? edited : json, n, rows, size, err, cap);
+    free(edited);
+    return *out != NULL;
+}
+
+static char *prepare_map_buffer(const char *json, int *refused, char **published, int local_editor_read,
+                                int reload, char **notice)
 {
     sh_carrier_view view;
     sh_modmanifest_list rows = {0};
@@ -655,6 +673,18 @@ static char *prepare_map_buffer(const char *json, int *refused, char **published
             return NULL;
         }
     }
+    if (local_editor_read && rows.count && !reload) {
+        char err[512] = "";
+        if (!local_map_text(json, len, &rows, published, &len, notice, err, sizeof err)) {
+            sh_modmanifest_list_free(&rows);
+            sh_modmanifest_load_refuse(err[0] ? err : RAWMAP_CHECK_FAULTED);
+            *refused = 1;
+            return NULL;
+        }
+        json = *published;
+        sh_carrier_view_read(json, len, &view);
+    }
+    if (reload && g_prepared_notice) *notice = sh_text(g_prepared_notice);
     if (local_editor_read) sh_modmanifest_restore_editor_pins(&rows);
     carrier_describe_guarded(&view);
     sh_navmesh_build_from_map(json, len, &view.nav);
@@ -738,6 +768,8 @@ static void prepared_drop(void)
     char *p = (char *)InterlockedExchangePointer((PVOID volatile *)&g_prepared, NULL);
     if (p) HeapFree(GetProcessHeap(), 0, p);
     g_prepared_len = 0;
+    free(g_prepared_notice);
+    g_prepared_notice = NULL;
     free(g_prepared_path);
     g_prepared_path = NULL;
 }
@@ -747,7 +779,10 @@ static void prepared_drop(void)
 static int rawmap_reload_refused(char *sentence, const char *state, const char *path, size_t len, int mods, char **why)
 {
     const char *said = sentence ? sentence : "The rawmap was not opened.";
-    rawmap_tell(said);
+    /* DOOM ignores a second toast while the first is visible. A small ZIP can
+     * finish in the next frame. Reserve the native message for the outcome. */
+    if (!strcmp(state, "importing")) tell_hold("Rawmap", sh_text(said), 1);
+    else rawmap_tell(said);
     RAWMAP_DIAG(0, state, path, 0, said, len, mods);
     (void)state; (void)len; (void)mods;
     if (why) { free(*why); *why = sentence; }
@@ -793,7 +828,34 @@ int sh_rawmap_prepare_reload(char **why)
         return rc;
     }
     free(cause);
+    /* Keep the original while held. A retry must compare against the same saved
+     * build, and the folder may have changed while other mods downloaded. */
+    char *original = NULL;
+    size_t original_len = len;
+    sh_modmanifest_list local = {0};
+    unsigned rejected = 0;
+    sh_modmanifest_read(text, len, &local, &rejected);
+    if (local.count && !rejected && sh_map_old_shape(text, len) == SH_MAP_OLD_NONE) {
+        char err[512] = "", *upgraded = NULL;
+        if (!local_map_text(text, len, &local, &upgraded, &len, &g_prepared_notice, err, sizeof err)) {
+            sh_modmanifest_list_free(&local);
+            HeapFree(GetProcessHeap(), 0, text);
+            rc = rawmap_reload_refused(sh_text(err[0] ? err : RAWMAP_CHECK_FAULTED), "refused", path, len, 0, why);
+            free(path);
+            return rc;
+        }
+        original = text;
+        text = upgraded;
+    }
+    sh_modmanifest_list_free(&local);
     missing = rawmap_missing_guarded(text, len, &rows);
+    if (original) {
+        if (missing && !g_read_resumed && missing != RAWMAP_MISSING_FAULTED) {
+            HeapFree(GetProcessHeap(), 0, text);
+            text = original;
+            len = original_len;
+        } else HeapFree(GetProcessHeap(), 0, original);
+    }
     if (missing == RAWMAP_MISSING_FAULTED) {
         HeapFree(GetProcessHeap(), 0, text);
         rc = rawmap_reload_refused(sh_textf("%s was not opened: %s", name, RAWMAP_CHECK_FAULTED), "refused", path, len,
@@ -895,16 +957,16 @@ int sh_rawmap_reopen_after_mods(char **note)
 }
 
 /* Parse the chosen bytes after preparation and record the map's render settings. */
-static int deser_prepared(const char *json, void *out_map, int local_editor_read)
+static int deser_prepared(const char *json, void *out_map, int local_editor_read, int reload)
 {
-    char *prepared = NULL, *published = NULL;
+    char *prepared = NULL, *published = NULL, *notice = NULL;
     int refused = 0;
     /* A read that is not a published map's is the editor's: a row whose build is gone is served by another
      * build of its salt. */
     sh_modmanifest_set_editor_load(g_parse_kind == SH_MODPUB_PARSE_OTHER);
     sh_cache_published_probe(g_parse_kind != SH_MODPUB_PARSE_OTHER);
     __try {
-        prepared = prepare_map_buffer(json, &refused, &published, local_editor_read);
+        prepared = prepare_map_buffer(json, &refused, &published, local_editor_read, reload, &notice);
     } __finally {
         sh_cache_published_probe(0);
         sh_modmanifest_set_editor_load(0);
@@ -915,6 +977,7 @@ static int deser_prepared(const char *json, void *out_map, int local_editor_read
          * map is sound, so the engine's "damaged" notice and replace offer are dismissed. */
         shield_note_refused_load();
         sh_map_settings_loaded(0);
+        free(notice);
         sh_modpublished_parse_seen(g_parse_kind, json, out_map, 0);
         if (published) HeapFree(GetProcessHeap(), 0, published);
         return 0;
@@ -924,6 +987,8 @@ static int deser_prepared(const char *json, void *out_map, int local_editor_read
     sh_map_settings_loaded(rc);
     /* Record which read this was, the map it filled and its text for the published-map and offline-play gates. */
     sh_modpublished_parse_seen(g_parse_kind, json, out_map, rc);
+    if (rc && notice) sh_modpublished_editor_upgrade(notice);
+    else free(notice);
     if (rc) {
         /* A new map actually loaded: invalidate the previous map's save target and cut grid models,
          * and select the newly loaded map's render/bounds settings. Refused or failed parses leave
@@ -968,7 +1033,7 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
         backend_log(line ? line : "RAWMAP: opening the rawmap");
         free(line);
         /* The checked text stays held until the reload ends, so a second parse in the same LoadMap sees it. */
-        rc = deser_prepared(g_prepared, out_map, 1);
+        rc = deser_prepared(g_prepared, out_map, 1, 1);
         if (rc) {
             /* The open map came from a rawmap, which is what the branch answer keys off. */
             open_borrow_reset();
@@ -981,10 +1046,10 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
     char *copy = local ? local_copy_for_parse(json) : NULL;
     int result;
     if (!copy) {
-        result = deser_prepared(json, out_map, local);
+        result = deser_prepared(json, out_map, local, 0);
     } else {
         __try {
-            result = deser_prepared(copy, out_map, local);
+            result = deser_prepared(copy, out_map, local, 0);
         } __finally {
             free(copy);
         }
@@ -1135,7 +1200,7 @@ void sh_rawmap_set_notify(void (*toast)(const char *title, const char *text), vo
 static SRWLOCK g_tell_lock = SRWLOCK_INIT;
 static char *g_tell;                        /* the sentence, whole (malloc'd), or NULL */
 static volatile LONG g_tell_pending;
-static volatile LONG g_tell_console_only;   /* the page shows its own toast for this one */
+static volatile LONG g_tell_console_only;   /* a page message or import progress */
 static const char *volatile g_tell_title = "Rawmap";
 
 /* Hold `text` (malloc'd, taken) as the sentence the main tick says. */

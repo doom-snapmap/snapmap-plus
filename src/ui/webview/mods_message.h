@@ -67,7 +67,6 @@ inline const wchar_t *action_name(int action)
     case SH_MODS_ACT_KEY:                return L"publishingKey";
     case SH_MODS_ACT_WORKSHOP:           return L"workshop";
     case SH_MODS_ACT_WORKSHOP_READ:      return L"workshopRead";
-    case SH_MODS_ACT_WORKSHOP_MAP:       return L"workshopMap";
     default:                             return L"";
     }
 }
@@ -80,7 +79,7 @@ inline int action_code(const std::wstring &name)
                                  SH_MODS_ACT_MAP_ADD, SH_MODS_ACT_CHOOSE, SH_MODS_ACT_FILES, SH_MODS_ACT_FILE_TEXT,
                                  SH_MODS_ACT_NEW_MOD, SH_MODS_ACT_CONTENT, SH_MODS_ACT_MAP_UPDATE, SH_MODS_ACT_KEY,
                                  SH_MODS_ACT_EDITOR_IDS, SH_MODS_ACT_MAP_RULE, SH_MODS_ACT_WORKSHOP,
-                                 SH_MODS_ACT_WORKSHOP_READ, SH_MODS_ACT_WORKSHOP_MAP };
+                                 SH_MODS_ACT_WORKSHOP_READ };
     for (int code : codes)
         if (!name.empty() && name == action_name(code)) return code;
     return 0;

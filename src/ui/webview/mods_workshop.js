@@ -1,40 +1,29 @@
 /* mods_workshop.js -- the Mods tab's Workshop window: the mods this computer subscribes to (one hairline row each,
    with a per-row More menu), browsing with cover thumbnails and a mod detail screenshot gallery, Link this PC,
-   Publish to the Workshop / Publish update with optional screenshots (up to 8), breaking release impact, and
-   published maps behind a release. Backend: backend/modworkshop.c sh_ws_ui through the Mods slot's three actions
-   (workshop, workshopRead, workshopMap). All text goes through textContent. Browser global plus CommonJS test
-   export, pure ASCII. */
+   publishing with optional screenshots, and published maps behind a release. Backend: backend/modworkshop.c
+   sh_ws_ui through workshop and workshopRead. All text goes through textContent. */
 var modsWorkshop = (function () {
   var PAGES = {subscribed: 'Subscribed', browse: 'Browse', account: 'This PC'};
-  var PAGE_SUB = {subscribed: 'Mods you subscribe to update by themselves; you choose when a release changes your maps.',
+  var PAGE_SUB = {subscribed: 'New subscriptions download automatically. Choose Update when a mod has changes.',
                   browse: 'Find mods other players published and subscribe to them.',
                   account: 'Link this PC to your Workshop account.'};
   var MEDIA_ORIGIN = 'https://www.snapmapplus.com';
   var MAX_IMAGES = 8;
-  /* A subscription's state as a pill ONLY for non-current, non-ready states: [tone, text, icon].
-     Up-to-date is quiet; Update ready uses a subtle blue dot with tooltip. */
-  var STATE_PILL = {affects: ['danger', 'Breaking update', ''],
-                    downloading: ['accent', 'Downloading', ''], paused: ['', 'Paused', 'pause'],
-                    newer: ['warn', 'Needs a newer Snapmap+', ''], unpublished: ['warn', 'Not on the Workshop', ''],
-                    removed: ['warn', 'Removed', ''], shadowed: ['', 'Your copy is used', ''],
+  var STATE_PILL = {newer: ['warn', 'Needs a newer Snapmap+', ''], unpublished: ['warn', 'Not on the Workshop', ''],
+                    removed: ['warn', 'Removed', ''],
                     waiting: ['', 'Waiting', '']};
   /* The verbs each action carries (backend/modworkshop.h SH_WS_UI_*). */
-  var READ_VERBS = ['list', 'browse', 'detail', 'linkStart', 'linkPoll', 'impact', 'unsubscribePreview', 'sync'];
-  var CHANGE_VERBS = ['subscribe', 'unsubscribe', 'update', 'rollback', 'ask', 'copy', 'edit', 'publish'];
-  var MAP_VERBS = ['keep'];
+  var READ_VERBS = ['list', 'browse', 'detail', 'linkStart', 'linkPoll', 'unsubscribePreview', 'sync'];
+  var CHANGE_VERBS = ['subscribe', 'unsubscribe', 'update', 'copy', 'edit', 'publish'];
   var BUSY_TEXT = {subscribe: 'Subscribing...', unsubscribe: 'Unsubscribing...', update: 'Updating...',
-                   rollback: 'Rolling back...', copy: 'Copying it into your mods...', edit: 'Copying it into your mods...',
-                   publish: 'Publishing to the Workshop...', keep: 'Keeping the map on its release...',
+                   copy: 'Copying it into your mods...', edit: 'Copying it into your mods...',
+                   publish: 'Publishing to the Workshop...',
                    browse: 'Reading the Workshop...', linkStart: 'Starting the link...',
                    sync: 'Checking for updates...'};
   var EMPTY_SUBSCRIBED = 'You are not subscribed to any Workshop mod. Find one under Browse.';
   var LINK_TEXT = 'Link this PC to your Workshop account so your subscriptions follow you to every computer you use.';
   var LINKED_TEXT = 'This PC is linked to your Workshop account. Your subscriptions follow you to every computer you link.';
-  var REPUBLISH_TEXT = 'Open the map in the SnapMap editor and publish it again: the published copy then uses the release ' +
-                       'you have now.';
-  var IMPACT_HEAD = 'What this release changes in your maps';
-  var IMPACT_LINE = 'Update moves every map to the new release: a changed object uses its new version, and a removed one ' +
-                    'shows a stand-in. Keep the open map on its release to have it play exactly as before.';
+  var REPUBLISH_TEXT = 'Open the map in the SnapMap editor and publish it again to update the published copy.';
   var UNSUBSCRIBE_LINE = 'These maps place objects of this mod. After you unsubscribe they show stand-ins until you ' +
                          'subscribe again.';
 
@@ -71,8 +60,7 @@ var modsWorkshop = (function () {
      the backend does not know. Release notes (publish field index 2) escape \, \n, and \t; other fields strip raw
      tabs and newlines to spaces so paths keep their backslashes intact. */
   function request(verb, fields) {
-    var action = READ_VERBS.indexOf(verb) >= 0 ? 'workshopRead' : CHANGE_VERBS.indexOf(verb) >= 0 ? 'workshop'
-               : MAP_VERBS.indexOf(verb) >= 0 ? 'workshopMap' : '';
+    var action = READ_VERBS.indexOf(verb) >= 0 ? 'workshopRead' : CHANGE_VERBS.indexOf(verb) >= 0 ? 'workshop' : '';
     if (!action) return null;
     var parts = [verb].concat(arr(fields).map(function (f, i) {
       if (verb === 'publish' && i === 2) return escapeNotes(f);
@@ -80,15 +68,14 @@ var modsWorkshop = (function () {
     }));
     return {cmd: 'modsAction', action: action, arg: parts.join('\t')};
   }
-  function isWorkshopAction(action) { return action === 'workshop' || action === 'workshopRead' || action === 'workshopMap'; }
+  function isWorkshopAction(action) { return action === 'workshop' || action === 'workshopRead'; }
   function verbOf(arg) { var s = str(arg); var t = s.indexOf('\t'); return t < 0 ? s : s.slice(0, t); }
 
   function normSub(s) {
     s = obj(s) || {};
-    return {id: str(s.id), name: str(s.name) || str(s.id), release: num(s.release), staged: num(s.staged),
-            previous: num(s.previous), size: num(s.size), state: str(s.state), sentence: str(s.sentence),
-            ask: s.ask === true, owned: s.owned === true, breaking: s.breaking === true, paused: s.paused === true,
-            canUpdate: s.canUpdate === true, canRollBack: s.canRollBack === true};
+    return {id: str(s.id), name: str(s.name) || str(s.id), release: num(s.release), size: num(s.size),
+            headBytes: num(s.headBytes), state: str(s.state), sentence: str(s.sentence),
+            owned: s.owned === true, updateAvailable: s.updateAvailable === true};
   }
   function normPublished(p) {
     p = obj(p) || {};
@@ -124,33 +111,29 @@ var modsWorkshop = (function () {
     return {id: str(x.id), name: str(x.name) || str(x.id), summary: str(x.summary), author: author,
             release: num(x.head_seq || x.release), subscribers: num(x.subscribers), cover: str(x.cover), media: media};
   }
-  function normImpact(d) {
+  function normPreview(d) {
     d = obj(d) || {};
-    return {id: str(d.id), name: str(d.name), release: num(d.release), staged: num(d.staged),
+    return {id: str(d.id), name: str(d.name), shadowed: d.shadowed === true,
             maps: arr(d.maps).map(function (m) {
               m = obj(m) || {};
-              return {map: str(m.map) || 'A map without a name', removed: m.removed === true, objects: arr(m.objects).map(str)};
+              return {map: str(m.map) || 'A map without a name', objects: arr(m.objects).map(str)};
             })};
   }
   function publishedText(p) {
-    return p.map + ' uses release ' + p.uses + ' of ' + p.mod + '; release ' + p.latest + ' is available.';
+    return p.map + ' was published before the latest update to ' + p.mod + '.';
   }
   function releaseText(s) {
-    var parts = [];
-    if (s.release) parts.push('Release ' + s.release);
-    var size = formatSize(s.size);
-    if (size) parts.push(size);
-    return parts.join(', ');
+    return formatSize(s.size);
   }
 
   function create(env) {
     var doc = env.document, byId = env.byId;
     var st = {open: false, page: 'subscribed', list: normList(null), known: false, busy: '', browse: null, query: '',
-              link: null, impact: null, impactId: '', confirm: null, publishMod: null, opener: null, closeBtn: null,
+              link: null, confirm: null, publishMod: null, opener: null, closeBtn: null,
               status: '', tone: '', errVerb: '', focusKey: '', busyFocus: '', bodyEl: null, renderedPage: '', queryDraft: null,
               pubLabel: '', pubNotes: '', pubImages: [], pubProgress: null, publishTargetKey: '', pubProgEls: null,
               openMenuId: '', storeOrigin: '',
-              listFailed: false, listErr: '', browseFailed: false, browseErr: '', impactFailed: false, impactErr: '',
+              listFailed: false, listErr: '', browseFailed: false, browseErr: '',
               detailId: '', detailSeed: null, detail: null, detailFailed: false, detailIdx: 0};
     var pollTimer = null;
     var dlTimer = null;
@@ -324,7 +307,7 @@ var modsWorkshop = (function () {
         st.errVerb = '';
       }
       st.openMenuId = '';
-      if (page && (PAGES[page] || page === 'impact' || page === 'unsubscribe' || page === 'publish' || page === 'detail')) st.page = page;
+      if (page && (PAGES[page] || page === 'unsubscribe' || page === 'publish' || page === 'detail')) st.page = page;
       else if (st.busy === 'publish' && st.publishMod) st.page = 'publish';
       if (opener !== undefined) st.opener = opener;
       st.focusKey = '';
@@ -364,11 +347,7 @@ var modsWorkshop = (function () {
       render();
     }
     function pageHeading() {
-      var s, name;
-      if (st.page === 'impact') {
-        s = subById(st.impactId);
-        return {title: IMPACT_HEAD, sub: (s ? s.name : 'This mod') + ': the maps and objects its new release changes.'};
-      }
+      var name;
       if (st.page === 'unsubscribe') {
         name = st.confirm ? st.confirm.name : '';
         return {title: name ? 'Unsubscribe from ' + name : 'Unsubscribe',
@@ -378,7 +357,7 @@ var modsWorkshop = (function () {
       if (st.page === 'publish') {
         var m = st.publishMod, release = m ? ownedRelease(m.salt) : 0;
         return {title: release ? 'Publish update' : 'Publish to the Workshop',
-                sub: !m ? '' : release ? m.name + ' is on the Workshop at release ' + release + '.'
+                sub: !m ? '' : release ? m.name + ' is published on the Workshop.'
                                        : m.name + ' is not on the Workshop yet.'};
       }
       if (st.page === 'detail') {
@@ -491,7 +470,6 @@ var modsWorkshop = (function () {
       if (st.page === 'subscribed') renderSubscribed(body);
       else if (st.page === 'browse') renderBrowse(body);
       else if (st.page === 'account') renderAccount(body);
-      else if (st.page === 'impact') renderImpact(body, acts);
       else if (st.page === 'unsubscribe') renderUnsubscribe(body, acts);
       else if (st.page === 'publish') renderPublish(body, acts);
       else if (st.page === 'detail') renderDetail(body, acts);
@@ -517,11 +495,10 @@ var modsWorkshop = (function () {
     }
 
     /* ---- Subscribed: single hairline-divided list with per-row More (...) popup menu */
-    function menuItem(text, cls, fn, role, checked) {
+    function menuItem(text, cls, fn) {
       var b = el('button', cls || '', text);
       b.type = 'button';
-      b.setAttribute('role', role || 'menuitem');
-      if (role === 'menuitemcheckbox') b.setAttribute('aria-checked', checked ? 'true' : 'false');
+      b.setAttribute('role', 'menuitem');
       b.disabled = !!st.busy;
       b.addEventListener('click', function () {
         closeRowMenus(false);
@@ -539,29 +516,16 @@ var modsWorkshop = (function () {
       var main = el('div', 'mods-ws-sub-main');
       var top = el('div', 'mods-ws-head');
       var name = el('span', 'mods-ws-name', s.name);
-      if (s.state === 'ready') {
-        var utip = s.staged ? 'Update ready (v' + s.staged + ')' : 'Update ready';
-        name.title = s.name + ' -- ' + utip;
-        top.appendChild(name);
-        var udot = el('span', 'mods-ws-update-dot');
-        udot.setAttribute('role', 'img');
-        udot.title = utip;
-        udot.setAttribute('aria-label', utip);
-        top.appendChild(udot);
-      } else {
-        name.title = s.name;
-        top.appendChild(name);
-        var sp = STATE_PILL[s.state];
-        if (sp) top.appendChild(pill(sp[1], sp[0], sp[2]));
-      }
+      name.title = s.name;
+      top.appendChild(name);
+      var sp = STATE_PILL[s.state];
+      if (sp) top.appendChild(pill(sp[1], sp[0], sp[2]));
       main.appendChild(top);
 
       var meta = el('div', 'st-dot-meta mods-ws-meta-line');
-      if (s.release) meta.appendChild(el('span', '', 'Release ' + s.release));
       var sz = formatSize(s.size);
       if (sz) meta.appendChild(el('span', '', sz));
-      if (s.owned) meta.appendChild(el('span', 'mods-ws-yours', 'Yours'));
-      if (s.ask) meta.appendChild(el('span', 'mods-ws-manual', 'Manual updates'));
+      if (s.owned && s.state !== 'shadowed') meta.appendChild(el('span', 'mods-ws-yours', 'Yours'));
       if (meta.firstChild) main.appendChild(meta);
 
       if (s.state !== 'current' && s.sentence) {
@@ -570,13 +534,9 @@ var modsWorkshop = (function () {
       row.appendChild(main);
 
       var side = el('div', 'mods-ws-sub-side');
-      if (s.breaking) {
-        side.appendChild(iconButton('eye', 'mods-ws-act-btn mods-ws-review-btn', function () { showImpact(s); },
-          s.staged ? 'Review changes (v' + s.staged + ')' : 'Review changes', 'review'));
-      }
-      if (s.canUpdate) {
-        side.appendChild(iconButton('download', 'primary mods-ws-act-btn mods-ws-update-btn', function () { send('update', [s.id]); },
-          s.staged ? 'Update to v' + s.staged : 'Update', 'update'));
+      if (s.updateAvailable) {
+        side.appendChild(button('Update', 'st-btn small mods-ws-update-btn', function () { send('update', [s.id]); },
+          'Update ' + s.name + (s.headBytes ? ' (' + formatSize(s.headBytes) + ')' : '')));
       }
 
       var wrap = el('div', 'mods-ws-more-wrap');
@@ -594,19 +554,13 @@ var modsWorkshop = (function () {
       menu.setAttribute('role', 'menu');
       menu.setAttribute('aria-label', 'Actions for ' + s.name);
       menu.hidden = st.openMenuId !== s.id;
-      menu.appendChild(menuItem('Ask before updating', '', function () {
-        send('ask', [s.id, s.ask ? '0' : '1']);
-      }, 'menuitemcheckbox', s.ask));
-      if (s.canRollBack) {
-        menu.appendChild(menuItem('Roll back', '', function () { send('rollback', [s.id]); }));
+      if (s.release && s.state !== 'shadowed') {
+        if (s.owned) menu.appendChild(menuItem('Edit this mod here', '', function () { send('edit', [s.id]); }));
+        menu.appendChild(menuItem('Make my own copy', '', function () { send('copy', [s.id]); }));
+        var sep = el('div', 'menu-sep');
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
       }
-      if (s.owned) {
-        menu.appendChild(menuItem('Edit this mod here', '', function () { send('edit', [s.id]); }));
-      }
-      menu.appendChild(menuItem('Make my own copy', '', function () { send('copy', [s.id]); }));
-      var sep = el('div', 'menu-sep');
-      sep.setAttribute('role', 'separator');
-      menu.appendChild(sep);
       menu.appendChild(menuItem('Unsubscribe...', 'danger', function () { send('unsubscribePreview', [s.id]); }));
 
       moreBtn.addEventListener('click', function (e) {
@@ -681,7 +635,7 @@ var modsWorkshop = (function () {
         ph.appendChild(el('span', 'st-card-title', 'Your published maps'));
         pcard.appendChild(ph);
         var pb = el('div', 'st-card-body');
-        pb.appendChild(el('div', 'st-note', 'These maps use an older release of a mod than the one you have now.'));
+        pb.appendChild(el('div', 'st-note', 'These published maps were uploaded before a mod update.'));
         pcard.appendChild(pb);
         st.list.published.forEach(function (p) {
           fkCtx = 'pub:' + p.map + ':' + p.mod;
@@ -693,7 +647,7 @@ var modsWorkshop = (function () {
             st.tone = 'ok';
             st.errVerb = '';
             render();
-          }, 'Republish: how to have ' + p.map + ' use release ' + p.latest, 'republish'));
+          }, 'Republish: how to update ' + p.map + ' with the latest ' + p.mod, 'republish'));
           row.appendChild(ctl);
           pcard.appendChild(row);
         });
@@ -802,7 +756,6 @@ var modsWorkshop = (function () {
         main.appendChild(name);
         if (m.summary) main.appendChild(el('div', 'mods-ws-res-summary', m.summary));
         var meta = el('div', 'st-dot-meta mods-ws-res-meta');
-        meta.appendChild(el('span', '', 'Release ' + m.release));
         meta.appendChild(el('span', '', plural(m.subscribers, 'subscriber')));
         main.appendChild(meta);
         row.appendChild(main);
@@ -903,7 +856,6 @@ var modsWorkshop = (function () {
 
       var meta = el('div', 'st-dot-meta');
       if (d.author) meta.appendChild(el('span', '', 'by ' + d.author));
-      if (d.release) meta.appendChild(el('span', '', 'Release ' + d.release));
       meta.appendChild(el('span', '', plural(d.subscribers, 'subscriber')));
       wrap.appendChild(meta);
 
@@ -935,7 +887,7 @@ var modsWorkshop = (function () {
       }, 1500);
     }
     function syncDlPoll() {
-      var downloading = st.open && st.list.subs.some(function (s) { return s.state === 'downloading'; });
+      var downloading = st.open && st.list.subs.some(function (s) { return s.state === 'downloading' || s.state === 'applying'; });
       var wasDownloading = dlTimer !== null;
       if (downloading) {
         stopSyncPoll();
@@ -950,11 +902,8 @@ var modsWorkshop = (function () {
       stopDlPoll();
       if (syncWatchId) {
         var watched = subById(syncWatchId);
-        if (watched && watched.state !== 'waiting' && !(watched.state === 'ready' && !watched.release)) {
-          stopSyncPoll();
-        }
-      } else if (wasDownloading && st.open &&
-                 st.list.subs.some(function (s) { return s.state === 'ready' && !s.release && !s.ask; })) {
+        if (watched && watched.state !== 'waiting' && !watched.updateAvailable) stopSyncPoll();
+      } else if (wasDownloading && st.open && st.list.subs.some(function (s) { return s.updateAvailable; })) {
         startSyncPoll(3);
       }
     }
@@ -1046,12 +995,7 @@ var modsWorkshop = (function () {
       return p;
     }
 
-    /* ---- Impact & Unsubscribe: single hairline-divided card */
-    function showImpact(s) {
-      st.impactId = s.id; st.impact = null; st.impactFailed = false; st.impactErr = ''; st.page = 'impact';
-      render();
-      send('impact', [s.id], true);
-    }
+    /* ---- Unsubscribe: maps that use this subscription */
     function subhead(body, text) {
       var row = el('div', 'st-subhead');
       fkCtx = 'subhead';
@@ -1067,7 +1011,6 @@ var modsWorkshop = (function () {
         var row = el('div', 'mods-ws-impact-row mods-ws-impact');
         var top = el('div', 'mods-ws-map-head');
         top.appendChild(el('span', 'mods-ws-map-name', m.map));
-        if (m.removed) top.appendChild(pill('Shows a stand-in', 'warn'));
         row.appendChild(top);
         if (m.objects.length) {
           var chips = el('div', 'mods-ws-chips');
@@ -1084,40 +1027,12 @@ var modsWorkshop = (function () {
       card.appendChild(list);
       return card;
     }
-    function renderImpact(body, acts) {
-      var s = subById(st.impactId);
-      subhead(body, s ? s.sentence : '');
-      fkCtx = 'impact';
-      if (!st.impact) {
-        if (st.impactFailed) {
-          var retryImp = button('Retry', 'st-btn', function () {
-            st.impactFailed = false; st.impactErr = ''; render(); send('impact', [st.impactId], true);
-          }, 'Try reading your maps again');
-          body.appendChild(emptyState('triangle-alert', 'Could not read your maps',
-            st.impactErr || 'Could not read your maps.', retryImp));
-        } else {
-          body.appendChild(emptyState('', '', 'Reading your maps...'));
-        }
-        fkCtx = '';
-        return;
-      }
-      var im = st.impact;
-      if (im.maps.length) body.appendChild(mapListCard(im.maps));
-      body.appendChild(el('div', 'st-note', IMPACT_LINE));
-      acts.appendChild(button('Update', 'st-btn primary', function () { send('update', [st.impactId]); },
-        'Move every map to release ' + im.staged));
-      if (im.release) acts.appendChild(button('Keep the open map on release ' + im.release, 'st-btn', function () {
-        send('keep', [st.impactId]);
-      }, 'The map open in the editor keeps release ' + im.release + ' of this mod, whatever you update'));
-      if (s && s.canRollBack) acts.appendChild(button('Roll back', 'st-btn', function () { send('rollback', [st.impactId]); },
-        'Go back to release ' + s.previous + ' and pause automatic updates of this mod'));
-      fkCtx = '';
-    }
     function renderUnsubscribe(body, acts) {
       var c = st.confirm;
       if (!c) return;
       subhead(body, '');
-      if (c.maps.length) {
+      if (c.shadowed) body.appendChild(el('div', 'st-note', 'Your copy in mods will still be used.'));
+      else if (c.maps.length) {
         body.appendChild(banner('warn', 'triangle-alert', UNSUBSCRIBE_LINE));
         body.appendChild(mapListCard(c.maps));
       } else body.appendChild(el('div', 'st-note', 'None of your maps place objects of ' + c.name + '.'));
@@ -1220,7 +1135,7 @@ var modsWorkshop = (function () {
       if (p.stage === 'checking') return 'Checking files...';
       if (p.stage === 'uploading') return p.totalFiles > 0 ? 'Uploading files (' + p.doneFiles + ' / ' + p.totalFiles + ')...' : 'Uploading files...';
       if (p.stage === 'screenshots') return p.mediaTotal > 0 ? 'Uploading screenshots (' + p.mediaDone + ' / ' + p.mediaTotal + ')...' : 'Uploading screenshots...';
-      if (p.stage === 'finalizing') return 'Publishing release...';
+      if (p.stage === 'finalizing') return 'Finishing publish...';
       return p.label || 'Publishing to the Workshop...';
     }
     function applyPublishProgress(els, p) {
@@ -1301,7 +1216,7 @@ var modsWorkshop = (function () {
       var unlinked = st.known && !st.list.linked;
       var publishing = st.busy === 'publish' || !!(st.pubProgress && st.pubProgress.active);
       body.appendChild(el('div', 'mods-ws-intro', release
-        ? 'Publish ' + m.name + ' as its next release.'
+        ? 'Replace the Workshop download for ' + m.name + ' with your current files.'
         : 'Publish ' + m.name + ' to the Workshop so anyone can subscribe to it.'));
       if (unlinked) {
         var nl = banner('warn', 'triangle-alert', 'This PC is not linked to your Workshop account yet. Link it first, then publish.');
@@ -1314,21 +1229,6 @@ var modsWorkshop = (function () {
       }
       if (publishing) renderPublishProgress(body);
       var form = el('div', 'mods-ws-form-flat');
-      var label = el('input');
-      label.type = 'text';
-      label.placeholder = 'Spring update';
-      label.value = st.pubLabel;
-      label.disabled = !!st.busy;
-      label.setAttribute('data-fk', 'pubLabel');
-      label.addEventListener('input', function () { st.pubLabel = str(label.value); });
-      field(form, 'modsWorkshopLabel', 'Release name', "Players see this name in the Workshop's release list.", label);
-      var notes = el('textarea');
-      notes.placeholder = 'Fixed the door that would not open';
-      notes.value = st.pubNotes;
-      notes.disabled = !!st.busy;
-      notes.setAttribute('data-fk', 'pubNotes');
-      notes.addEventListener('input', function () { st.pubNotes = str(notes.value); });
-      field(form, 'modsWorkshopNotes', 'What changed', 'A few words on what is new or fixed.', notes);
       renderScreenshotsField(form, unlinked);
       body.appendChild(form);
       body.appendChild(el('div', 'st-note', release
@@ -1341,7 +1241,7 @@ var modsWorkshop = (function () {
         st.publishTargetKey = m.key;
         st.pubProgress = {active: true, stage: 'packaging', doneBytes: 0, totalBytes: 0,
                           doneFiles: 0, totalFiles: 0, mediaDone: 0, mediaTotal: paths.length, label: ''};
-        if (!send('publish', [m.key, str(label.value).trim(), str(notes.value).trim()].concat(paths))) {
+        if (!send('publish', [m.key, '', ''].concat(paths))) {
           st.pubProgress = null;
           st.publishTargetKey = '';
         }
@@ -1357,7 +1257,7 @@ var modsWorkshop = (function () {
     }
     function ownedRelease(salt) { var k = str(salt).toLowerCase(); return st.list.owned[k] || 0; }
     function updatesReady() {
-      return st.list.subs.some(function (s) { return s.breaking || s.canUpdate; });
+      return st.list.subs.some(function (s) { return s.updateAvailable; });
     }
 
     function onImagesPicked(d) {
@@ -1417,14 +1317,6 @@ var modsWorkshop = (function () {
             if (!st.detailId || det.id === st.detailId) { st.detail = det; st.detailFailed = false; }
           }
         }
-        else if (has(data, 'maps') && st.page === 'impact') {
-          var impData = normImpact(data);
-          if (!st.impactId || (impData.id ? impData.id === st.impactId : r.m.arg === 'impact\t' + st.impactId)) {
-            st.impact = impData;
-            st.impactFailed = false;
-            st.impactErr = '';
-          }
-        }
         else if (data.linked === true) { stopPoll(); st.link = null; st.status = message; st.tone = 'ok'; st.errVerb = ''; refreshList(); }
         else if (!ok && r.verb === 'linkPoll' && pollTimer !== null && d.data) { stopPoll(); st.link = null; st.status = message; st.tone = 'err'; st.errVerb = 'linkPoll'; }
         else if (!ok && r.verb === 'detail') {
@@ -1440,13 +1332,6 @@ var modsWorkshop = (function () {
         else if (!ok && r.verb === 'browse') {
           if (!st.browse) { st.browseFailed = true; st.browseErr = message || 'Could not read the Workshop.'; }
           if (message && st.open) { st.status = message; st.tone = 'err'; st.errVerb = 'browse'; }
-        }
-        else if (!ok && r.verb === 'impact') {
-          if (st.page === 'impact' && r.m.arg === 'impact\t' + st.impactId) {
-            st.impactFailed = true;
-            st.impactErr = message || 'Could not read your maps.';
-            if (message && st.open) { st.status = message; st.tone = 'err'; st.errVerb = 'impact'; }
-          }
         }
         else if (!ok && message && st.open) { st.status = message; st.tone = 'err'; st.errVerb = r.verb; }
         render();
@@ -1473,6 +1358,9 @@ var modsWorkshop = (function () {
       }
       else if (verb === 'sync') {
         if (ok) {
+          /* The busy indicator already said we were checking. The refreshed
+             rows show the outcome, so no stale progress line in the footer. */
+          message = '';
           refreshList();
           startSyncPoll();
         }
@@ -1490,8 +1378,7 @@ var modsWorkshop = (function () {
         }
       } else if (verb === 'unsubscribePreview') {
         if (ok) {
-          var imp = normImpact(data);
-          st.confirm = {id: imp.id, name: imp.name, maps: imp.maps};
+          st.confirm = normPreview(data);
           st.page = 'unsubscribe';
           if (!st.open) open('unsubscribe');
         }
@@ -1508,8 +1395,11 @@ var modsWorkshop = (function () {
             if (st.page === 'publish') st.page = 'subscribed';
           }
         }
-      } else if (verb === 'unsubscribe' || verb === 'update' || verb === 'rollback' || verb === 'keep') {
-        if (ok && (st.page === 'unsubscribe' || st.page === 'impact')) { st.page = 'subscribed'; st.confirm = null; }
+      } else if (ok && verb === 'update') {
+        startSyncPoll(10, r.m.arg.split('\t')[1]);
+      } else if (ok && verb === 'unsubscribe' && st.page === 'unsubscribe') {
+        st.page = 'subscribed';
+        st.confirm = null;
       }
       st.status = message;
       st.tone = ok ? (message ? 'ok' : '') : 'err';
@@ -1517,7 +1407,7 @@ var modsWorkshop = (function () {
       /* Avoid duplicate feedback: when the modal is open its footer shows st.status; toast only when closed. */
       if (message && verb !== 'browse' && !st.open) env.toast(message, ok ? 'ok' : 'err');
       if (d.applyPending) env.toast('The game has not taken the change yet; press Refresh to bring it in.', 'warn');
-      if (ok && CHANGE_VERBS.concat(MAP_VERBS).indexOf(verb) >= 0) refreshList();
+      if (ok && CHANGE_VERBS.indexOf(verb) >= 0) refreshList();
       if (env.changed) env.changed();
       render();
       return true;
@@ -1632,16 +1522,16 @@ var modsWorkshop = (function () {
       linkState: function () { return {known: st.known, linked: st.list.linked, linking: !!(st.link && st.link.code)}; },
       state: function () { return {open: st.open, page: st.page, list: st.list, known: st.known, busy: st.busy,
                                    browse: st.browse, detail: st.detail, detailIdx: st.detailIdx,
-                                   link: st.link, impact: st.impact, confirm: st.confirm, pubImages: st.pubImages.slice(),
+                                   link: st.link, confirm: st.confirm, pubImages: st.pubImages.slice(),
                                    pubProgress: st.pubProgress, publishMod: st.publishMod,
-                                   listFailed: st.listFailed, browseFailed: st.browseFailed, impactFailed: st.impactFailed,
+                                   listFailed: st.listFailed, browseFailed: st.browseFailed,
                                    openMenuId: st.openMenuId, status: st.status, tone: st.tone,
                                    pending: pending ? pending.verb : '', queued: queue.length}; }
     };
   }
 
   return {create: create, request: request, normList: normList, normBrowse: normBrowse, normDetail: normDetail,
-          normImpact: normImpact, publishedText: publishedText, releaseText: releaseText, mediaUrl: mediaUrl,
+          normPreview: normPreview, publishedText: publishedText, releaseText: releaseText, mediaUrl: mediaUrl,
           isWorkshopAction: isWorkshopAction, verbOf: verbOf, REPUBLISH_TEXT: REPUBLISH_TEXT, MAX_IMAGES: MAX_IMAGES};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = modsWorkshop;

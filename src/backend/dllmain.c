@@ -149,9 +149,7 @@ static int boot_stock_exists(void *context, const char *request)
     return sh_modstock_exists(request);
 }
 
-/* A pinned row's composition on disk with every unit present (modmanifest.h sh_modmanifest_set_whole). */
-/* Where a Workshop swap may happen now: never in Play, a lobby or a match; "ready" while the editor shows a map;
- * in the menus at once (modworkshop.h sh_ws_poll). Main thread. */
+/* Only a settled editor or the menus may switch Workshop folders. */
 static int boot_ws_safe_point(void)
 {
     int shows;
@@ -175,18 +173,7 @@ static size_t boot_ws_source(sh_modserve_workshop_fn fn, void *context)
     return sh_ws_each_active((sh_ws_folder_fn)fn, context);
 }
 
-/* A subscription the mods folder serves instead (your own copy, or Edit this mod here). */
-static int boot_ws_shadow(const char *id) { return sh_modserve_salt_area(id) == SH_MODSERVE_AREA_MODS; }
-
-/* Every map load: the content cache's step, then the Workshop's renames (one notice). */
-static void boot_on_load(const struct sh_modmanifest_list *rows, char *const *placed, size_t count)
-{
-    sh_cache_on_load(rows, placed, count);
-    if (rows && rows->count) (void)sh_ws_map_loaded(rows, (const char *const *)placed, count);
-}
-
-/* Run the boot cache sweep before starting Workshop sync so boot sweep never deletes in-flight
- * manifests or blobs from ws_stage_head before they commit to mods\snapmap-plus.json. */
+/* Sweep before syncing so downloads can populate the cache directly. */
 static DWORD WINAPI boot_sweep_and_sync(LPVOID unused)
 {
     (void)unused;
@@ -410,24 +397,22 @@ static void install_features(const sig_result *results, size_t db)
     /* A new serving table may change a module's shipped navigation. */
     sh_modserve_set_index_listener(sh_nav_bake_invalidate_sources);
     sh_editor_settings_prepare();
-    /* The Workshop (modworkshop.h): with no network, a harmless staged release is promoted and each active release's
-     * folder is relinked from the cache, then the serving index reads mods\ and workshop\ (mods\ first). */
+    /* Recover interrupted switches and migrate subscriptions before the first index. */
     {
         sh_mb_resolver ws_r;
         memset(&ws_r, 0, sizeof ws_r);
         ws_r.stock = boot_stock_exists;
         sh_cache_set_store_root(sh_ms_root);
+        sh_cache_set_library(sh_prefab_mods_kept);
         sh_ws_set_product_version(modnet_version());
         sh_ws_set_resolver(&ws_r);
         sh_ws_set_safe_point(boot_ws_safe_point);
         sh_ws_set_signer(boot_ws_signer);
         sh_ws_set_rescan(sh_modui_refresh_now);
-        sh_ws_set_shadow(boot_ws_shadow);
         sh_modui_set_workshop(sh_ws_ui);
         sh_modpublish_set_published_listener(sh_ws_note_published);
         sh_modserve_set_workshop_source(boot_ws_source);
         sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
-        sh_cache_set_held_releases(sh_ws_held);
         (void)sh_ws_boot();
     }
     (void)sh_modserve_index_boot();
@@ -441,11 +426,9 @@ static void install_features(const sig_result *results, size_t db)
         (void)sh_ms_boot_sync(&boot_r, sh_modserve_boot_finished, 1);
         /* The map content cache (modcache.h): compositions build as the store builds, the index admits them, and
          * every load composes its rows' units; at start the cache drops what no kept map names. */
-        sh_cache_set_store_root(sh_ms_root);
-        sh_cache_set_library(sh_prefab_mods_kept);
         sh_cache_set_resolver(&boot_r);
         sh_cache_set_rescan(sh_modserve_index_rescan);
-        sh_modmanifest_set_content(boot_on_load);
+        sh_modmanifest_set_content(sh_cache_on_load);
         sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
         sh_modmanifest_set_stock_field(sh_mb_stock_field);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);

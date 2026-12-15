@@ -33,6 +33,9 @@ int sh_modpublished_classify(const void *return_address);
  * of read, those rows and, when a named build is missing, a copy of the text for a later resume. A parse while a
  * hold is pending abandons the hold; parses this module issues are ignored, and off the main thread it only
  * invalidates the record. */
+/* A successful local read can become Play instead. Transfer the malloc'd notice
+ * to the editor-open gate, which discards it for every non-editor launch. */
+void sh_modpublished_editor_upgrade(char *notice);
 void sh_modpublished_parse_seen(int kind, const char *text, void *out_map, int parsed);
 
 typedef struct sh_modpublished_parse_info {

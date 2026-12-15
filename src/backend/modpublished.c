@@ -25,6 +25,7 @@
  * worker modnet.c's, one job at a time; both are adapted below, inside the engine section. */
 #ifndef SH_MODPUBLISHED_PURE
 #include "modnet.h"
+#include "editor_toast.h"
 #endif
 
 #define PUB_GDM_ID          0x29u   /* GDM_CONFIRM_VIDEO_CHANGES: a Yes/No body of our own text */
@@ -118,9 +119,21 @@ static ULONGLONG g_open_idle_since;
 /* The content notice the parse's stand-ins made (modcache.h), taken by the gate: said when the map goes through with
  * nothing to fetch, dropped when a hold fetches. malloc'd, or NULL. */
 static char *g_pass_notice;
+static char *g_editor_upgrade;
+
+void sh_modpublished_editor_upgrade(char *notice)
+{
+    free(g_editor_upgrade);
+    g_editor_upgrade = notice;
+    if (notice) {
+        g_notes_held = 1;
+        g_notes_frame = g_frame;
+    }
+}
 
 static void pub_notes_gated(void)
 {
+    sh_modpublished_editor_upgrade(NULL);
     free(g_pass_notice);
     g_pass_notice = NULL;
     g_open_owed = 0;   /* a gate took this load: no pending read waits for the editor */
@@ -684,8 +697,9 @@ void sh_modpublished_parse_seen(int kind, const char *text, void *out_map, int p
     if (InterlockedCompareExchange(&g_resuming, 0, 0)) { (void)sh_modmanifest_load_notes_flush(0); return; }
     if (!pub_on_main()) { g_record.valid = 0; return; }
     pub_record_clear(&g_record);
+    sh_modpublished_editor_upgrade(NULL);
     g_open_owed = 0;   /* another load: a read waiting for the editor is over (this load's notices replace it) */
-    g_notes_held =sh_modmanifest_load_notes_pending() > 0 || (g_ops.content_pending && g_ops.content_pending(g_ops.context));
+    g_notes_held = sh_modmanifest_load_notes_pending() > 0 || (g_ops.content_pending && g_ops.content_pending(g_ops.context));
     g_notes_frame = g_frame;
     /* Equal bytes are only a possible repeat. The completion supplies the item
      * and revision, which can change even when the map text did not. */
@@ -2010,6 +2024,10 @@ static void pub_open_owed_poll(void)
     if (shows != 0) {
         /* The editor shows the map (or that cannot be told: it is taken as the editor's). */
         g_open_owed = 0;
+#ifndef SH_MODPUBLISHED_PURE
+        if (shows > 0 && g_editor_upgrade) sh_editor_toast("Snapmap+", g_editor_upgrade);
+#endif
+        sh_modpublished_editor_upgrade(NULL);
         if (!g_reopen_asked && pub_editor_fetch()) {
             /* The open's notice is the store's answer (pub_editor_fetched). */
         } else if (g_ops.content_notice) {
@@ -2030,6 +2048,7 @@ static void pub_open_owed_poll(void)
     if (!g_open_idle_since) g_open_idle_since = now;
     g_open_idle_polls++;
     if (g_open_idle_polls < PUB_OPEN_IDLE_POLLS || now - g_open_idle_since < PUB_OPEN_IDLE_MS) return;
+    sh_modpublished_editor_upgrade(NULL);
     /* Not the editor's: the hub read a map after its play (the lobby, RECOMMEND MAP); it says nothing there. */
     g_open_owed = 0;
     g_reopen_asked = 0;
@@ -2165,6 +2184,7 @@ void sh_modpub_test_reset(void)
     memset(&g_cold, 0, sizeof g_cold);
     InterlockedExchange(&g_migrated_due, 0);
     pub_notice_clear(); g_notice_ticket = 0; g_notice_waited = 0;
+    sh_modpublished_editor_upgrade(NULL);
     free(g_pass_notice); g_pass_notice = NULL;
     InterlockedExchange(&g_resuming, 0);
     g_reopen_asked = 0;

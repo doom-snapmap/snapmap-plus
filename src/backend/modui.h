@@ -105,6 +105,9 @@ int  sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call);
 #define sh_modui_test_launch_state    sh_modscope_test_launch_state
 /* The Mods tab's sentence for a build or store cause (malloc'd; NULL for none). */
 char *sh_modui_test_plain_cause(const char *cause);
+struct sh_modserve_diff;
+char *sh_modui_test_workshop_sentence(const struct sh_modserve_refresh *rf,
+                                       const struct sh_modserve_diff *diff, int editor);
 #endif
 
 #ifdef __cplusplus

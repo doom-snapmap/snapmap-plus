@@ -1,7 +1,6 @@
 /* modworkshop_test.c -- the Workshop on this computer (modworkshop.h) against a store stub on 127.0.0.1: subscribe,
- * the background sync's heads, manifest ranges and per-file downloads, release folders, boot promotion, the brake and
- * its choices, rollback, takedowns, the product_min guard, renames, the account merge, the device link, publish with a
- * salt another author holds, the cache sweep's protection, and recovery at every step a crash can stop. */
+ * metadata checks, explicit updates, local folders, migration, recovery, takedowns, product_min, renames,
+ * accounts, publishing and cache reuse. */
 #include "heap_out.h"
 #include "mod_store_stub.h"
 #include "mod_test_util.h"
@@ -301,6 +300,7 @@ static int archive_reply(SOCKET s, int rel, const char *want)
 
 static int g_browse_gets, g_detail_gets, g_media_posts, g_media_fail;
 static int g_account_forbid, g_sync_delay_ms, g_fail_unit_503;
+static int g_probe_update, g_seen_progress, g_refetched;
 static size_t g_media_len;
 static char g_browse_path[256], g_media_ct[128], g_release_body[2048], g_live_progress[512];
 
@@ -358,6 +358,15 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
         _snprintf_s(file, sizeof file, _TRUNCATE, "%s\\%.64s", g_srv, path + 11);
         if (!(p = read_all(file, &n))) { stub_json(s, 404, "{\"error\":\"not found\"}"); return 1; }
         g_blob_gets++;
+        if (g_probe_update) {
+            char sha[65], dl_id[SH_WS_ID_LEN + 1];
+            long long seq = 0;
+            unsigned long long done = 0, total = 0;
+            _snprintf_s(sha, sizeof sha, _TRUNCATE, "%.64s", path + 11);
+            if (strstr(g_rel[0].manifest, sha)) g_refetched++;
+            if (sh_ws_downloading(dl_id, &seq, &done, &total) && !strcmp(dl_id, SALT) && seq == 2 && total)
+                g_seen_progress = 1;
+        }
         send_bytes(s, 200, p, n, NULL);
         free(p);
         return 1;
@@ -456,25 +465,7 @@ static int load(void)
     if (sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, SALT)) != NULL) {
         g_sub = *s;
         g_sub.name = NULL;
-        g_sub.removed_roots = g_sub.changed_roots = NULL;
-        g_sub.nremoved = s->nremoved;
-        g_sub.nchanged = s->nchanged;
         found = 1;
-    }
-    sh_ws_list_free(&l);
-    return found;
-}
-
-static int has_root(const char *list_root, int removed)
-{
-    sh_ws_list l;
-    const sh_ws_sub *s;
-    size_t i;
-    int found = 0;
-    if (sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, SALT)) != NULL) {
-        char **r = removed ? s->removed_roots : s->changed_roots;
-        size_t n = removed ? s->nremoved : s->nchanged;
-        for (i = 0; i < n; i++) if (!strcmp(r[i], list_root)) found = 1;
     }
     sh_ws_list_free(&l);
     return found;
@@ -482,7 +473,8 @@ static int has_root(const char *list_root, int removed)
 
 static int dir_of(int rel, char *out, size_t cap)
 {
-    char *d = sh_ws_release_dir(SALT, g_rel[rel].unit);
+    char *d = sh_ws_release_dir(SALT);
+    (void)rel;
     if (!d) return 0;
     strcpy_s(out, cap, d);
     free(d);
@@ -611,9 +603,7 @@ static int ui(int kind, const char *arg, char **message, char **members, int *ch
 
 static void test_words(void)
 {
-    char **removed = NULL, **changed = NULL;
-    size_t nr = 0, nc = 0;
-    printf("-- ids, versions and the Workshop's roots\n");
+    printf("-- ids and versions\n");
     CHECK(sh_ws_id_valid("wkshop01") && sh_ws_id_valid("a0000000"));
     CHECK(!sh_ws_id_valid("0kshop01") && !sh_ws_id_valid("wkshop0") && !sh_ws_id_valid("wkshop011") && !sh_ws_id_valid("Wkshop01"));
     sh_ws_set_product_version("dev");
@@ -622,29 +612,6 @@ static void test_words(void)
     CHECK(sh_ws_product_ok("") && sh_ws_product_ok(NULL) && sh_ws_product_ok("1.2.0") && sh_ws_product_ok("v1.1.9"));
     CHECK(!sh_ws_product_ok("1.3.0") && !sh_ws_product_ok("1.2.1") && !sh_ws_product_ok("2.0"));
     sh_ws_set_product_version(NULL);
-    {
-        static const char a[] =
-            "{\"files\":[{\"path\":\"entities/crate.decl\",\"sha256\":\"11\"},{\"path\":\"entities/barrel.decl\",\"sha256\":\"22\"},"
-            "{\"path\":\"decls/snapeditorentitydef/crate_row.decl\",\"sha256\":\"33\"},{\"path\":\"map-modules/palettes/x.decl\",\"sha256\":\"44\"},"
-            "{\"path\":\"map-modules/rooms/hall.decl\",\"sha256\":\"55\"},{\"path\":\"rules/doors/rule.json\",\"sha256\":\"66\"},"
-            "{\"path\":\"meshes/models/crate.bmodel\",\"sha256\":\"77\"},{\"path\":\"entities/old_lamp.decl\",\"sha256\":\"88\"}],"
-            "\"game\":[{\"path\":\"generated/x\",\"at\":\"entities/stocky.decl\",\"sha256\":\"99\"}]}";
-        static const char b[] =
-            "{\"mod\":{\"renamed\":{\"entities/old_lamp\":\"entities/lamp\"}},"
-            "\"files\":[{\"path\":\"entities/crate.decl\",\"sha256\":\"1x\"},"
-            "{\"path\":\"decls/snapeditorentitydef/crate_row.decl\",\"sha256\":\"33\"},{\"path\":\"map-modules/palettes/x.decl\",\"sha256\":\"4x\"},"
-            "{\"path\":\"map-modules/rooms/hall.decl\",\"sha256\":\"55\"},{\"path\":\"meshes/models/crate.bmodel\",\"sha256\":\"7x\"},"
-            "{\"path\":\"entities/lamp.decl\",\"sha256\":\"88\"}],"
-            "\"game\":[{\"path\":\"generated/x\",\"at\":\"entities/stocky.decl\",\"sha256\":\"99\"}]}";
-        CHECK(sh_ws_compare(a, strlen(a), b, strlen(b), &removed, &nr, &changed, &nc));
-        /* barrel and the rule are gone; crate changed; the renamed lamp is a change; a palette or a mesh is no root */
-        CHECK(nr == 2 && !strcmp(removed[0], "entities/barrel") && !strcmp(removed[1], "rules/doors"));
-        CHECK(nc == 2 && !strcmp(changed[0], "entities/crate") && !strcmp(changed[1], "entities/old_lamp"));
-        sh_ws_roots_free(removed, nr);
-        sh_ws_roots_free(changed, nc);
-        /* a first release: nothing changed or removed */
-        CHECK(sh_ws_compare(NULL, 0, b, strlen(b), &removed, &nr, &changed, &nc) && !nr && !nc);
-    }
 }
 
 static void test_record_words(void)
@@ -659,10 +626,7 @@ static void test_record_words(void)
     sh_mb_record_unlock();
     CHECK(sh_ws_read(&l) == 1 && l.count == 1);
     s = sh_ws_find(&l, "cccccccc");
-    CHECK(s && s->subscribed && s->changed_at == 5 && !s->ask && s->name && !strcmp(s->name, "Caf\xc3\xa9 \"props\"") && !s->active.seq);
-    sh_ws_list_free(&l);
-    CHECK(sh_ws_set_ask("cccccccc", 1) == 1);
-    CHECK(sh_ws_read(&l) == 1 && (s = sh_ws_find(&l, "cccccccc")) && s->ask && !strcmp(s->name, "Caf\xc3\xa9 \"props\""));
+    CHECK(s && s->subscribed && s->changed_at == 5 && s->name && !strcmp(s->name, "Caf\xc3\xa9 \"props\"") && !s->active.seq);
     sh_ws_list_free(&l);
     CHECK(sh_ws_unsubscribe("cccccccc") == 1);
     CHECK(sh_ws_read(&l) == 1 && (s = sh_ws_find(&l, "cccccccc")) && !s->subscribed && s->changed_at == g_now);
@@ -690,14 +654,16 @@ static void test_subscribe_and_sync(void)
     /* a sync with no release yet: the heads only */
     g_head = -1;
     g_heads_requests = 0;
-    CHECK(sync_now(&st) == MODNET_OK && st.heads == 1 && !st.staged && g_heads_requests == 1);
+    CHECK(sync_now(&st) == MODNET_OK && st.heads == 1 && !st.downloaded_units && g_heads_requests == 1);
     CHECK(load() && g_sub.listing == SH_WS_MISSING);
     g_head = 0;
     g_blob_gets = g_range_gets = 0;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && st.downloaded_units == 1 && !st.breaking);
+    CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1);
     CHECK(g_range_gets >= 2 && g_blob_gets >= 3);
-    CHECK(load() && g_sub.staged.seq == 1 && !strcmp(g_sub.staged.unit, g_rel[0].unit) && !g_sub.active.seq &&
+    CHECK(load() && g_sub.head_seq == 1 && !strcmp(g_sub.head_unit, g_rel[0].unit) && !g_sub.active.seq &&
           g_sub.listing == SH_WS_LISTED);
+    CHECK(!folder_built(0));
+    CHECK(sh_ws_boot() == 1);
     CHECK(folder_built(0));
     /* the release folder is read-only links to the cache, with a real mod.json */
     CHECK(dir_of(0, d, sizeof d));
@@ -710,16 +676,48 @@ static void test_subscribe_and_sync(void)
     free(n);
     /* a second sync: nothing new, nothing downloaded */
     g_blob_gets = g_range_gets = 0;
-    CHECK(sync_now(&st) == MODNET_OK && !st.staged && !g_blob_gets && !g_range_gets);
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units && !g_blob_gets && !g_range_gets);
     /* subscribing never writes to mods\ but the record */
     CHECK(count_entries(g_mods) == 1);
-    /* the boot: the staged release becomes active in one write */
-    CHECK(sh_ws_boot() == 1);
-    CHECK(load() && g_sub.active.seq == 1 && !g_sub.staged.seq && !g_sub.previous.seq);
+    CHECK(load() && g_sub.active.seq == 1);
     CHECK(sh_ws_each_active(NULL, NULL) == 1);
 }
 
-/* A subscriber has cleared the entire content cache after installing release 1. */
+static int file_info(const char *path, BY_HANDLE_FILE_INFORMATION *info)
+{
+    HANDLE h = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int ok = GetFileInformationByHandle(h, info);
+    CloseHandle(h);
+    return ok;
+}
+
+/* A retained path must be a second name for these exact bytes, not a fresh copy. */
+static char *check_workshop_link(const char *path)
+{
+    char hash[SH_MB_HASH_HEX + 1];
+    unsigned long long size;
+    BY_HANDLE_FILE_INFORMATION a, b;
+    if (!sh_mb_sha256_file(path, &size, hash)) { CHECK(0); return NULL; }
+    char *blob = sh_cache_blob_path(hash);
+    CHECK(blob && file_info(path, &a) && file_info(blob, &b) && a.nNumberOfLinks >= 2 &&
+          (a.dwFileAttributes & FILE_ATTRIBUTE_READONLY) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+          a.nFileIndexLow == b.nFileIndexLow && a.nFileIndexHigh == b.nFileIndexHigh);
+    return blob;
+}
+
+/* Simulate a cache name removed by an older build, with the read-only Workshop file intact. */
+static void drop_cache_link(const char *path)
+{
+    char *blob = check_workshop_link(path);
+    if (blob) {
+        CHECK(SetFileAttributesA(blob, FILE_ATTRIBUTE_NORMAL) && DeleteFileA(blob));
+        CHECK(SetFileAttributesA(path, FILE_ATTRIBUTE_READONLY));
+        free(blob);
+    }
+}
+
+/* A subscriber with a missing cache link can still publish from the Workshop folder. */
 static void test_workshop_pin(void)
 {
     char d[MAX_PATH * 2], path[MAX_PATH * 2];
@@ -735,6 +733,7 @@ static void test_workshop_pin(void)
     int complete = 0, gets = g_blob_gets, ranges = g_range_gets;
     CHECK(dir_of(0, d, sizeof d));
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", d);
+    drop_cache_link(path);
     expected = sh_mb_read_file(path, 1u << 20, &n);
     sh_modserve_set_workshop_source(sh_ws_each_active);
     sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
@@ -751,7 +750,7 @@ static void test_workshop_pin(void)
     CHECK(sh_cache_composed(row.build, &complete) && complete);
     CHECK(g_blob_gets == gets && g_range_gets == ranges);
     sh_cache_preview_clear(&preview);
-    CHECK(!preview.bytes_removed && !preview.bytes_kept);
+    CHECK(!preview.bytes_removed && preview.bytes_kept > 0);
     CHECK(sh_modserve_index_build(g_mods) >= 1);
     (void)sh_modserve_scope_set(pins, 1, 1);
     (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
@@ -768,88 +767,134 @@ static void test_workshop_pin(void)
     sh_modmanifest_row_free(&row);
     sh_modmanifest_list_free(&list);
     free(pr.why);
+    CHECK(sh_cache_sweep_kept(1, NULL));
+    free(check_workshop_link(path));
 }
 
 static void test_recovery(void)
 {
-    char d[MAX_PATH * 2], part[MAX_PATH * 2];
+    char d[MAX_PATH * 2], old[MAX_PATH * 2], part[MAX_PATH * 2], *txt;
     sh_ws_sync_stats st;
-    printf("-- a deleted folder is no unsubscribe; a crash's leftovers go\n");
-    remove_release(0);
-    CHECK(!folder_built(0) && sh_ws_each_active(NULL, NULL) == 0);
-    CHECK(sh_ws_boot() == 0);                 /* linked again from the cache: no record change */
-    CHECK(folder_built(0) && load() && g_sub.subscribed && g_sub.active.seq == 1);
-    /* a half-made folder of a crashed process, beside the release */
+    printf("-- migrate legacy installs, recover interrupted swaps and refetch missing folders\n");
     CHECK(dir_of(0, d, sizeof d));
-    _snprintf_s(part, sizeof part, _TRUNCATE, "%s.part-99999", d);
-    CreateDirectoryA(part, NULL);
+    _snprintf_s(old, sizeof old, _TRUNCATE, "%s.old", d);
+    _snprintf_s(part, sizeof part, _TRUNCATE, "%s\\r-%.16s", d, g_rel[0].unit);
+    CHECK(MoveFileA(d, old) && CreateDirectoryA(d, NULL) && MoveFileA(old, part));
+    mt_write(d, "r-aaaaaaaaaaaaaaaa\\junk", "old");
+    txt = sh_textf("{\"" SALT "\":{\"state\":\"subscribed\",\"name\":\"Crates\",\"changed_at\":%lld,"
+                   "\"active\":{\"seq\":1,\"unit\":\"%s\",\"bytes\":%llu},\"updates\":\"ask\","
+                   "\"paused_seq\":2,\"previous\":{},\"staged\":{},\"breaking\":1}}",
+                   g_now, g_rel[0].unit, g_rel[0].bytes);
+    sh_mb_record_lock(g_mods);
+    CHECK(sh_mb_record_put(g_mods, SH_WS_SECTION, txt));
+    sh_mb_record_unlock();
+    free(txt); txt = NULL;
+    CHECK(sh_ws_boot() == 1 && !mt_exists(part) && !mt_exists(old) && folder_built(0));
+    sh_mb_record_lock(g_mods);
+    CHECK(sh_mb_record_get(g_mods, SH_WS_SECTION, &txt) == 1 && txt && !strstr(txt, "staged") &&
+          !strstr(txt, "previous") && !strstr(txt, "updates") && !strstr(txt, "paused_seq") && !strstr(txt, "breaking"));
+    sh_mb_record_unlock();
+    free(txt);
+    _snprintf_s(part, sizeof part, _TRUNCATE, "%s.tmp", d);
     mt_write(part, "mod.json", "{}");
-    CHECK(mt_exists(part));
-    (void)sh_ws_boot();
-    CHECK(!mt_exists(part) && folder_built(0));
-    /* the folder and the cache's files gone: the boot cannot link it; the sync downloads it again */
+    CHECK(MoveFileA(d, old));
+    CHECK(sh_ws_boot() >= 0 && !mt_exists(part) && !mt_exists(old) && folder_built(0));
     remove_release(0);
-    {
-        sh_cache_sweep_stats sw;
-        sh_cache_set_held_releases(NULL);
-        memset(&sw, 0, sizeof sw);
-        CHECK(sh_cache_sweep_kept(1, &sw));
-        size_t gone = 0;
-        CHECK(!sh_cache_manifest(g_rel[0].unit, &gone));
-    }
-    (void)sh_ws_boot();
-    CHECK(!folder_built(0) && load() && g_sub.subscribed && g_sub.active.seq == 1);
-    g_blob_gets = 0;
-    CHECK(sync_now(&st) == MODNET_OK && g_blob_gets >= 3);
-    CHECK(folder_built(0));
-    /* A complete folder owns its links. Clear cache can remove the other names and the manifest. */
-    sh_cache_set_held_releases(sh_ws_held);
+    CHECK(sh_ws_boot() >= 0 && load() && !g_sub.active.seq && g_sub.subscribed);
+    mt_write(d, "r-ffffffffffffffff\\legacy", "stale");
+    CHECK(sh_ws_boot() >= 0 && !mt_exists(d));
+    CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1);
+    CHECK(sh_ws_poll() == 1 && folder_built(0));
+    /* The active snapshot holds both names of its links, including across Clear cache. */
     {
         sh_cache_sweep_stats sw;
         sh_cache_sweep_stats preview;
         char p[MAX_PATH * 2];
+        /* The asynchronous sweep can run here too. Check the settled result, independent of which call won. */
+        CHECK(sh_cache_sweep_kept(1, &sw) && sw.bytes_kept > 0);
         sh_cache_preview_clear(&preview);
-        CHECK(!preview.unreadable && preview.bytes_removed > 0 && preview.bytes_kept == 0);
-        CHECK(sh_cache_sweep_kept(1, &sw) && sw.bytes_removed == preview.bytes_removed && !sw.bytes_kept);
-        CHECK(!sh_cache_manifest_exists(g_rel[0].unit) && folder_built(0));
+        CHECK(!preview.unreadable && preview.bytes_kept == sw.bytes_kept && !preview.bytes_removed);
+        CHECK(sh_cache_manifest_exists(g_rel[0].unit) && folder_built(0));
         CHECK(dir_of(0, d, sizeof d));
         _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\entities\\crate.decl", d);
-        CHECK(mt_exists(p) && (GetFileAttributesA(p) & FILE_ATTRIBUTE_READONLY));
+        free(check_workshop_link(p));
+        drop_cache_link(p);
+        CHECK(sh_cache_sweep_kept(1, NULL));
+        free(check_workshop_link(p));
     }
 }
 
-static void test_harmless_update(void)
+static void update_now(void)
 {
-    char *t;
+    CHECK(sh_ws_update_now(SALT, NULL) == 1);
+    CHECK(modnet_bg_wait(20000));
+    CHECK(sh_ws_poll() == 1);
+}
+
+static void test_explicit_update(void)
+{
+    char *t, dir[MAX_PATH * 2], path[MAX_PATH * 2];
+    BY_HANDLE_FILE_INFORMATION before, after;
+    HANDLE file;
     int r2;
-    printf("-- a harmless update: staged, ready in the editor, swapped in the menus; a rename's alias\n");
+    printf("-- check metadata, reuse unchanged bytes and swap only outside Play\n");
     add_object(g_author, SALT, "lamp", NULL);
     write_modjson(g_author, SALT, "Crates", "  \"renamed\": { \"entities/old_crate\": \"entities/crate\" },\n");
     r2 = release_now();
     CHECK(r2 == 1);
     g_head = r2;
     g_rescans = 0;
+    CHECK(dir_of(0, dir, sizeof dir));
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", dir);
+    file = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetFileInformationByHandle(file, &before));
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    g_blob_gets = g_range_gets = g_archive_gets = 0;
     CHECK(sync_on_lane());
-    CHECK(load() && g_sub.staged.seq == 2 && !g_sub.breaking && g_sub.active.seq == 1);
-    /* Play, a lobby, a match: nothing moves */
+    CHECK(load() && g_sub.head_seq == 2 && g_sub.active.seq == 1);
+    CHECK(!g_blob_gets && !g_range_gets && !g_archive_gets);
+    CHECK(sh_ws_poll() == 0 && g_rescans == 0);
+    /* A failed request never removes the old files or starts an automatic retry. */
+    g_fail_unit_503 = 1;
+    CHECK(sh_ws_update_now(SALT, NULL) == 1 && modnet_bg_wait(20000));
+    CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 1 && folder_built(0));
+    t = notices();
+    CHECK(t && strstr(t, "did not finish"));
+    free(t);
+    g_fail_unit_503 = 0;
+    CHECK(sync_on_lane() && sh_ws_poll() == 0 && !g_blob_gets && !g_range_gets);
     g_where = SH_WS_SAFE_NEVER;
+    drop_cache_link(path);
+    g_probe_update = 1;
+    CHECK(sh_ws_update_now(SALT, NULL) == 1 && modnet_bg_wait(20000));
+    g_probe_update = 0;
+    CHECK(g_blob_gets > 0 && g_seen_progress && !g_refetched && !g_archive_gets);
     CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 1);
-    /* the editor shows a map: "ready", once */
+    CHECK(sh_ws_update_now(SALT, NULL) < 0);
+    {
+        const char *state = NULL;
+        t = sh_ws_state_sentence(&g_sub, &state);
+        CHECK(t && !strcmp(state, "applying") && strstr(t, "editor or menus"));
+        free(t);
+    }
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s.tmp", dir);
+    CHECK(mt_exists(path));
+    CHECK(sh_cache_sweep_kept(1, NULL));
+    CHECK(sh_cache_manifest_exists(g_rel[0].unit) && sh_cache_manifest_exists(g_rel[1].unit));
     g_where = SH_WS_SAFE_EDITOR;
-    CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 1);
-    t = notices();
-    CHECK(t && strstr(t, "Crates release 2 is ready."));
-    free(t);
-    CHECK(sh_ws_poll() == 0);
-    t = notices();
-    CHECK(!t);
-    free(t);
-    /* the menus: the swap, then the Refresh path */
+    CHECK(sh_ws_poll() == 1 && g_rescans == 1 && !mt_exists(path));
+    CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 2);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s.old", dir);
+    CHECK(!mt_exists(path));
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", dir);
+    file = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetFileInformationByHandle(file, &after));
+    CHECK(before.nFileIndexLow == after.nFileIndexLow && before.nFileIndexHigh == after.nFileIndexHigh);
+    CHECK(sh_cache_sweep_kept(1, NULL));
+    CHECK(!sh_cache_manifest_exists(g_rel[0].unit) && sh_cache_manifest_exists(g_rel[1].unit));
+    free(check_workshop_link(path));
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     g_where = SH_WS_SAFE_MENU;
-    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
-    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && !g_sub.staged.seq);
-    CHECK(sh_ws_poll() == 0);   /* once per sync */
-    CHECK(folder_built(0) && folder_built(1));
     /* the rename: the release folder serves the old name through an alias the author never wrote */
     {
         char d[MAX_PATH * 2], p[MAX_PATH * 2];
@@ -859,74 +904,30 @@ static void test_harmless_update(void)
         CHECK(t && strstr(t, "inherit = \"mods/" SALT "/crate\";"));
         free(t);
     }
-    {
-        sh_modmanifest_list rows;
-        sh_modmanifest_row row;
-        char *names[1];
-        memset(&rows, 0, sizeof rows);
-        memset(&row, 0, sizeof row);
-        strcpy_s(row.salt, sizeof row.salt, SALT);
-        names[0] = "mods/" SALT "/old_crate";
-        row.names = names;
-        row.name_count = 1;
-        rows.rows = &row;
-        rows.count = 1;
-        CHECK(sh_ws_map_loaded(&rows, NULL, 0) == 1);
-        t = notices();
-        CHECK(t && strstr(t, "Crates renamed 1 object this map places"));
-        free(t);
-        names[0] = "mods/" SALT "/crate";
-        CHECK(sh_ws_map_loaded(&rows, NULL, 0) == 0);
-        /* truncated module prefix without trailing slash must not read out of bounds */
-        names[0] = "maps/modules/mods/" SALT;
-        CHECK(sh_ws_map_loaded(&rows, NULL, 0) == 0);
-    }
 }
 
-static char *pin_folder_for(void *ctx, const sh_modmanifest_row *row)
-{
-    (void)row;
-    return ctx ? _strdup((const char *)ctx) : NULL;
-}
-
-static void test_brake(void)
+static void test_overwrite(void)
 {
     const char *placed[] = { "mods/" SALT "/barrel", "mods/" SALT "/crate" };
     sh_ws_sync_stats st;
-    sh_ws_impacts im;
-    char *why = NULL;
     int r3, r4;
-    printf("-- the brake: a release that removes what a map places waits for the player\n");
+    printf("-- explicit overwrite, unsubscribe preview and same-salt authored copy\n");
     write_map("0123456789ABCDEF0123", placed, 2);
     drop_object(g_author, "barrel");
     add_object(g_author, SALT, "crate", "\t\tcolor = \"1 0 0\";\n");
     r3 = release_now();
     CHECK(r3 == 2);
     g_head = r3;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && st.breaking == 1);
-    CHECK(load() && g_sub.staged.seq == 3 && g_sub.breaking);
-    CHECK(has_root("entities/barrel", 1) && has_root("entities/crate", 0));
-    /* the boot and the menus leave a breaking release staged */
-    CHECK(sh_ws_boot() == 0 && load() && g_sub.active.seq == 2 && g_sub.staged.seq == 3);
-    CHECK(sync_on_lane() && sh_ws_poll() == 0 && load() && g_sub.active.seq == 2);
-    /* the Mods tab: the state sentence counts what the maps place, the impact lists them */
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+    CHECK(sh_ws_boot() == 0 && load() && g_sub.active.seq == 2 && g_sub.head_seq == 3);
     {
         char *msg = NULL, *mem = NULL;
         int ch = 0;
         CHECK(ui(SH_WS_UI_READ, "list", &msg, &mem, &ch) == 1 && !ch && mem);
-        CHECK(mem && strstr(mem, "\"state\":\"affects\"") &&
-              strstr(mem, "Crates release 3 changes 1 object and removes 1 that your maps place. See the list."));
-        CHECK(mem && strstr(mem, "\"breaking\":true") && strstr(mem, "\"canUpdate\":true") && strstr(mem, "\"linked\":false"));
-        free(msg); free(mem); msg = mem = NULL;
-        CHECK(ui(SH_WS_UI_READ, "impact\t" SALT, &msg, &mem, NULL) == 1 && mem &&
-              strstr(mem, "\"maps\":[{\"map\":\"Warehouse\",\"removed\":true,\"objects\":[") &&
-              strstr(mem, "\"release\":2,\"staged\":3"));
+        CHECK(mem && strstr(mem, "\"updateAvailable\":true") && strstr(mem, "\"headBytes\":") &&
+              strstr(mem, "\"linked\":false") && !strstr(mem, "\"staged\""));
         free(msg); free(mem); msg = mem = NULL;
         CHECK(ui(SH_WS_UI_READ, "unsubscribePreview\t" SALT, &msg, &mem, NULL) == 1 && mem && strstr(mem, "Warehouse"));
-        free(msg); free(mem); msg = mem = NULL;
-        CHECK(ui(SH_WS_UI_READ, "impact\tzzzzzzzz", &msg, &mem, NULL) == 0 && msg && strstr(msg, "not subscribed"));
-        free(msg); free(mem); msg = mem = NULL;
-        CHECK(ui(SH_WS_UI_MAP, "keep\t" SALT, &msg, &mem, &ch) == 1 && !ch && strstr(msg, "does not place"));
         free(msg); free(mem); msg = mem = NULL;
         CHECK(ui(SH_WS_UI_READ, "nonsense", &msg, &mem, NULL) == 0 && msg && msg[0]);
         free(msg); free(mem);
@@ -937,132 +938,49 @@ static void test_brake(void)
             CHECK(sh_ws_note_published("0123456789ABCDEF0123", salts, 2) == 0);   /* already so */
             CHECK(sh_ws_note_published("not an id!", salts, 2) == 0);
         }
+        msg = mem = NULL;
+        CHECK(ui(SH_WS_UI_CHANGE, "update\t" SALT, &msg, &mem, &ch) == 1 && !ch);
+        free(msg); free(mem);
+        CHECK(modnet_bg_wait(20000) && sh_ws_poll() == 1);
+        CHECK(load() && g_sub.active.seq == 3);
     }
-    /* the impact: the map and what it places */
     {
-        const char *roots[] = { "entities/barrel", "entities/crate" };
-        const char *removed[] = { "entities/barrel" };
-        CHECK(sh_ws_maps_placing(SALT, roots, 2, removed, 1, &im) == 1);
-        CHECK(im.count == 1 && !strcmp(im.maps[0].map, "Warehouse") && im.maps[0].removed && im.maps[0].nobjects == 2);
-        sh_ws_impacts_free(&im);
-        /* Unsubscribe's list: every object of the mod */
-        CHECK(sh_ws_maps_placing(SALT, NULL, 0, NULL, 0, &im) == 1 && !im.maps[0].removed);
-        sh_ws_impacts_free(&im);
-    }
-    /* Active, previous and staged are all built. Only a missing folder needs its unit held. */
-    {
-        char (*held)[MODNET_HASH_HEX + 1] = NULL;
-        CHECK(sh_ws_held(&held) == 0);
+        char d[MAX_PATH * 2], p[MAX_PATH * 2], authored[MAX_PATH * 2];
+        char *msg = NULL, *mem = NULL;
+        CHECK(dir_of(r3, d, sizeof d));
+        CHECK(sh_cache_sweep_kept(1, NULL));
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\entities\\lamp.decl", d);
+        free(check_workshop_link(p));   /* unchanged */
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\entities\\crate.decl", d);
+        char *held = check_workshop_link(p); /* changed */
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\entities\\barrel.decl", d);
+        CHECK(!mt_exists(p));
+        _snprintf_s(authored, sizeof authored, _TRUNCATE, "%s\\nested\\mine", g_mods);
+        add_object(authored, SALT, "mine", NULL);
+        write_modjson(authored, SALT, "Mine too", NULL);
+        CHECK(sh_ws_boot() == 1 && !mt_exists(d) && mt_exists(authored));
+        CHECK(sh_cache_sweep_kept(1, NULL));
+        CHECK(!sh_cache_manifest_exists(g_rel[r3].unit) && held && !mt_exists(held));
         free(held);
-        remove_release(0);
-        CHECK(sh_ws_held(&held) == 1 && held && !strcmp(held[0], g_rel[0].unit));
-        free(held);
-    }
-    /* Update (the Mods tab's): the staged release becomes active; what it removed stands in */
-    {
-        char *msg = NULL, *mem = NULL;
-        int ch = 0;
-        g_rescans = 0;
-        CHECK(ui(SH_WS_UI_CHANGE, "update\t" SALT, &msg, &mem, &ch) == 1 && ch && !strcmp(msg, "Updated.") && g_rescans == 1);
-        free(msg); free(mem); msg = mem = NULL;
-        /* the published map still uses release 2; release 3 is available */
-        CHECK(ui(SH_WS_UI_READ, "list", &msg, &mem, NULL) == 1 && mem &&
-              strstr(mem, "\"published\":[{\"map\":\"Warehouse\",\"mod\":\"Crates\",\"uses\":2,\"latest\":3}]") &&
-              strstr(mem, "Crates is up to date (release 3)."));
+        add_object(g_author, SALT, "chair", NULL);
+        r4 = release_now();
+        g_head = r4;
+        g_range_gets = g_blob_gets = 0;
+        CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units && !g_range_gets && !g_blob_gets);
+        CHECK(ui(SH_WS_UI_READ, "list", &msg, &mem, NULL) == 1 && mem && strstr(mem, "Your copy in mods is used"));
         free(msg); free(mem);
-    }
-    CHECK(load() && g_sub.active.seq == 3 && g_sub.previous.seq == 2 && !g_sub.staged.seq && !g_sub.breaking);
-    CHECK(sh_ws_update_now(SALT, &why) == -1 && why && strstr(why, "no newer release"));
-    free(why); why = NULL;
-    /* Roll back: active and previous swap; automatic updates wait for a release newer than 3 */
-    CHECK(sh_ws_roll_back(SALT, &why) == 1 && !why);
-    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 3 && g_sub.paused_seq == 3);
-    {
-        char *msg = NULL, *mem = NULL;
-        CHECK(ui(SH_WS_UI_READ, "list", &msg, &mem, NULL) == 1 && mem &&
-              strstr(mem, "Crates is rolled back to release 2. Automatic updates wait for a newer release.") &&
-              strstr(mem, "\"canRollBack\":true") && strstr(mem, "\"published\":[{"));
+        msg = mem = NULL;
+        CHECK(ui(SH_WS_UI_READ, "unsubscribePreview\t" SALT, &msg, &mem, NULL) == 1 && mem &&
+              strstr(mem, "\"shadowed\":true") && !strstr(mem, "Warehouse"));
         free(msg); free(mem);
-    }
-    CHECK(sync_now(&st) == MODNET_OK && !st.staged && load() && !g_sub.staged.seq);
-    (void)sh_ws_boot();
-    CHECK(folder_built(r3) && folder_built(1) && !folder_built(0));   /* release 1 is no longer kept */
-    /* a newer release: staged again (breaking against release 2) */
-    add_object(g_author, SALT, "chair", NULL);
-    r4 = release_now();
-    g_head = r4;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
-    CHECK(load() && g_sub.staged.seq == 4 && g_sub.breaking);
-    /* ask: every update waits (the Mods tab's switch) */
-    {
-        char *msg = NULL, *mem = NULL;
-        CHECK(ui(SH_WS_UI_CHANGE, "ask\t" SALT "\t1", &msg, &mem, NULL) == 1);
-        free(msg); free(mem); msg = mem = NULL;
-        CHECK(load() && g_sub.ask);
-        /* browse: the store's page, as it answered */
-        g_browse_gets = 0;
-        CHECK(ui(SH_WS_UI_READ, "browse\tcrates", &msg, &mem, NULL) == 1 && mem && g_browse_gets == 1 &&
-              strstr(mem, ",\"browse\":{\"mods\":[{\"id\":\"" SALT "\"") && strstr(g_browse_path, "q=crates"));
-        free(msg); free(mem);
-    }
-    CHECK(sh_ws_update_now(SALT, &why) == 1);
-    CHECK(load() && g_sub.active.seq == 4 && g_sub.ask && g_sub.paused_seq == 0);
-    CHECK(sh_ws_set_ask(SALT, 0) == 1);
-    /* no open map: nothing is kept */
-    CHECK(sh_ws_keep_open_map(SALT, &why) == 0);
-    /* Keep the open map on active release when the map has TWO local mods: ONLY SALT becomes pinned, OTHER stays local! */
-    {
-        sh_modmanifest_row r1, r2;
-        sh_modmanifest_list cur;
-        char d[MAX_PATH * 2];
-        const char *kept_names[] = { "mods/" SALT "/crate" };
-        memset(&r1, 0, sizeof r1);
-        memset(&r2, 0, sizeof r2);
-        memset(&cur, 0, sizeof cur);
-        strcpy_s(r1.salt, sizeof r1.salt, SALT);
-        strcpy_s(r1.build, sizeof r1.build, SH_MODMANIFEST_LOCAL_BUILD);
-        CHECK(sh_modmanifest_row_add_name(&r1, "mods/" SALT "/crate"));
-        strcpy_s(r2.salt, sizeof r2.salt, OTHER);
-        strcpy_s(r2.build, sizeof r2.build, SH_MODMANIFEST_LOCAL_BUILD);
-        CHECK(sh_modmanifest_row_add_name(&r2, "mods/" OTHER "/thing"));
-        sh_modmanifest_reset();
-        CHECK(sh_modmanifest_current_add_row(&r1) == 1);
-        CHECK(sh_modmanifest_current_add_row(&r2) == 1);
-        sh_modmanifest_row_free(&r1);
-        sh_modmanifest_row_free(&r2);
-        CHECK(dir_of(r4, d, sizeof d));
-        {
-            /* modpin's folder + game hooks return the active release folder for SALT */
-            sh_modpin_set_folder(pin_folder_for, d);
-            sh_modpin_set_game(game_where, NULL);
-            CHECK(sh_ws_keep_open_map(SALT, &why) == 1 && !why);
-            sh_modpin_set_folder(NULL, NULL);
-            sh_modpin_set_game(NULL, NULL);
-        }
-        CHECK(sh_modmanifest_current(&cur) == 2);
-        CHECK(!strcmp(cur.rows[0].salt, SALT) && cur.rows[0].pinned && cur.rows[0].unit_count >= 1);
-        CHECK(!strcmp(cur.rows[1].salt, OTHER) && !cur.rows[1].pinned &&
-              !strcmp(cur.rows[1].build, SH_MODMANIFEST_LOCAL_BUILD));
-        /* reversible via sh_modmanifest_current_make_local */
-        CHECK(sh_modmanifest_current_make_local(SALT, SH_MODMANIFEST_LOCAL_BUILD, kept_names, 1) == 1);
-        sh_modmanifest_list_free(&cur);
-        CHECK(sh_modmanifest_current(&cur) == 2 && !cur.rows[0].pinned && !cur.rows[1].pinned);
-        sh_modmanifest_list_free(&cur);
-        sh_modmanifest_reset();
-    }
-    /* Map Rules (rule/<id> -> rules/<id>) are detected by sh_ws_maps_placing for the brake and Unsubscribe */
-    {
-        char rdir[MAX_PATH * 2];
-        const char *rule_placed[] = { "rule/hardcore" };
-        const char *rule_roots[] = { "rules/hardcore" };
-        sh_ws_impacts rim;
-        write_map("11223344556677889900", rule_placed, 1);
-        CHECK(sh_ws_maps_placing(SALT, rule_roots, 1, rule_roots, 1, &rim) == 1);
-        CHECK(rim.count == 1 && !strcmp(rim.maps[0].map, "Warehouse") && rim.maps[0].removed &&
-              rim.maps[0].nobjects == 1 && !strcmp(rim.maps[0].objects[0], "rules/hardcore"));
-        sh_ws_impacts_free(&rim);
-        _snprintf_s(rdir, sizeof rdir, _TRUNCATE, "%s\\76561198000000001\\SNAPMAPS11223344556677889900", g_saves);
-        mt_remove_tree(rdir);
+        CHECK(sh_ws_update_now(SALT, NULL) < 0 && !mt_exists(d));
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\moved", g_top);
+        CHECK(sh_ws_poll() == 0);
+        CHECK(MoveFileA(authored, p));
+        g_now += 15000;
+        (void)sh_ws_poll();
+        CHECK(modnet_bg_wait(20000));
+        CHECK(sh_ws_poll() == 1 && load() && g_sub.active.seq == 4 && folder_built(r4));
     }
 }
 
@@ -1077,19 +995,20 @@ static void test_guards_and_takedowns(void)
     g_head = r5;
     g_product_min = "99.0.0";
     sh_ws_set_product_version("1.0.0");
-    CHECK(sync_now(&st) == MODNET_OK && !st.staged && st.too_new == 1);
-    CHECK(load() && !g_sub.staged.seq && !strcmp(g_sub.product_min, "99.0.0") && g_sub.active.seq == 4);
-    t = notices();
-    CHECK(t && strstr(t, "needs a newer Snapmap+"));
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units && st.too_new == 1);
+    CHECK(load() && !strcmp(g_sub.product_min, "99.0.0") && g_sub.active.seq == 4);
+    g_sub.name = "Crates";
+    t = sh_ws_state_sentence(&g_sub, NULL);
+    CHECK(sh_ws_update_now(SALT, NULL) < 0 && t && strstr(t, "needs a newer Snapmap+"));
     free(t);
     g_product_min = "";
     sh_ws_set_product_version(NULL);
     /* unpublished: the release this computer has is kept */
     g_state = "unpublished";
-    CHECK(sync_now(&st) == MODNET_OK && st.unpublished == 1 && !st.staged);
+    CHECK(sync_now(&st) == MODNET_OK && st.unpublished == 1 && !st.downloaded_units);
     CHECK(load() && g_sub.listing == SH_WS_UNPUBLISHED && g_sub.active.seq == 4 && !g_sub.product_min[0]);
     t = notices();
-    CHECK(t && strstr(t, "Crates is no longer on the Workshop. You keep release 4."));
+    CHECK(t && strstr(t, "Crates is no longer on the Workshop. Your installed copy stays on this computer."));
     free(t);
     CHECK(sh_ws_each_active(NULL, NULL) == 1);
     /* The same disappearance reported as missing is not another notice. */
@@ -1100,51 +1019,30 @@ static void test_guards_and_takedowns(void)
         const char *state = NULL;
         char *why = NULL;
         t = sh_ws_state_sentence(&g_sub, &state);
-        CHECK(t && !strcmp(state, "unpublished") && strstr(t, "You keep release 4."));
+        CHECK(t && !strcmp(state, "unpublished") && strstr(t, "Your installed copy stays on this computer."));
         free(t);
-        /* Rollback, a fresh disappearance, then a new v1 with the same salt. */
+        /* A replacement can restart its numbering. Content identity still controls the update. */
         g_state = "listed";
-        g_head = 3;
-        CHECK(sync_now(&st) == MODNET_OK && !st.staged);
-        CHECK(sh_ws_roll_back(SALT, &why) == 1 && load() && g_sub.paused_seq == 4);
-        g_head = -1;
-        CHECK(sync_now(&st) == MODNET_OK && st.unpublished == 1);
-        CHECK(load() && !g_sub.paused_seq && !g_sub.turn_off && g_sub.active.seq == 2);
-        t = notices();
-        CHECK(t && strstr(t, "You keep release 2."));
-        free(t);
-        CHECK(sync_now(&st) == MODNET_OK && !notices());
         g_head = r5;
         g_rel[r5].seq = 1;
-        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
-        CHECK(sh_ws_update_now(SALT, &why) == 1 && load() && g_sub.active.seq == 1 &&
-              !strcmp(g_sub.active.unit, g_rel[r5].unit));
-        /* If the listing vanished between polls, a lower sequence with a new unit also resumes updates. */
+        CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+        update_now();
+        CHECK(load() && g_sub.active.seq == 1 && !strcmp(g_sub.active.unit, g_rel[r5].unit));
         g_rel[r5].seq = 5;
         g_head = 3;
-        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
-        CHECK(sh_ws_update_now(SALT, &why) == 1 && sh_ws_roll_back(SALT, &why) == 1);
-        CHECK(load() && g_sub.paused_seq == 4);
-        g_head = r5;
-        g_rel[r5].seq = 1;
-        CHECK(sync_now(&st) == MODNET_OK && !st.staged && load() && g_sub.paused_seq == 4);
-        g_head = 0;
-        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && !g_sub.paused_seq);
-        CHECK(sh_ws_update_now(SALT, &why) == 1 && load() && !strcmp(g_sub.active.unit, g_rel[0].unit));
-        g_rel[r5].seq = 5;
-        g_head = 3;
-        CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && sh_ws_update_now(SALT, &why) == 1);
+        CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+        update_now();
         free(why);
     }
     /* removed: off at the next safe point, folders gone */
     g_state = "removed";
     CHECK(sync_on_lane());
     CHECK(load() && g_sub.turn_off && g_sub.active.seq == 4);
-    g_where = SH_WS_SAFE_EDITOR;
+    g_where = SH_WS_SAFE_NEVER;
     CHECK(sh_ws_poll() == 0 && load() && g_sub.turn_off);
     g_where = SH_WS_SAFE_MENU;
     CHECK(sh_ws_poll() == 1);
-    CHECK(load() && !g_sub.turn_off && !g_sub.active.seq && !g_sub.previous.seq && g_sub.subscribed);
+    CHECK(load() && !g_sub.turn_off && !g_sub.active.seq && g_sub.subscribed);
     CHECK(sh_ws_each_active(NULL, NULL) == 0 && !folder_built(3));
     t = notices();
     CHECK(t && strstr(t, "Crates was removed from the Workshop and turned off on this computer."));
@@ -1165,9 +1063,9 @@ static void test_archive(void)
     r = release_now();
     g_head = r;
     g_archive_gets = g_blob_gets = 0;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1);
     CHECK(g_archive_gets == 1 && g_blob_gets == 0);
-    CHECK(load() && g_sub.staged.seq == r + 1 && folder_built(r));
+    CHECK(load() && g_sub.head_seq == r + 1 && !folder_built(r));
     CHECK(sh_ws_boot() == 1 && load() && g_sub.active.seq == r + 1);
 }
 
@@ -1240,9 +1138,9 @@ static void test_copies(void)
 {
     char *name = NULL, *why = NULL, p[MAX_PATH * 2];
     printf("-- Make my own copy, Edit this mod here, Unsubscribe\n");
-    /* the account's sync staged release 1 again (the store's head went back): the player takes it */
-    CHECK(load() && g_sub.staged.seq == 1);
-    CHECK(sh_ws_update_now(SALT, &why) == 1);
+    /* The account's sync found release 1 again. The player takes it. */
+    CHECK(load() && g_sub.head_seq == 1);
+    update_now();
     CHECK(load() && g_sub.active.seq == 1 && folder_built(0));
     CHECK(sh_ws_make_copy(SALT, &name, &why) == 1);
     if (why) { fprintf(stderr, "copy: %s\n", why); free(why); why = NULL; }
@@ -1288,6 +1186,13 @@ static void test_copies(void)
     if (name && strcmp(name, "Crates")) fprintf(stderr, "edit here named %s\n", name);
     CHECK(name && !strcmp(name, "Crates"));
     free(name); name = NULL;
+    CHECK(sh_ws_poll() == 1 && !folder_built(0));
+    {
+        char copy[MAX_PATH * 2];
+        _snprintf_s(copy, sizeof copy, _TRUNCATE, "%s\\Crates", g_mods);
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\edited", g_top);
+        CHECK(MoveFileA(copy, p));
+    }
     /* Unsubscribe: the folders go; the record keeps a tombstone for the account */
     g_now += 1000;
     CHECK(sh_ws_unsubscribe(SALT) == 1);
@@ -1444,7 +1349,7 @@ static void test_regressions_and_progress(void)
     char *msg = NULL, *mem = NULL, *why = NULL, *t = NULL;
     int changed = 0;
     sh_ws_sync_stats st;
-    printf("-- regressions: publishProgress, sync verb, multiline notes, g_sync_again, rollback, cross-PC unsub, ask=0, recheck\n");
+    printf("-- regressions: publishProgress, sync verb, multiline notes, g_sync_again, cross-PC unsub, recheck\n");
 
     /* 1. publishProgress when idle reports active:false with exact schema */
     CHECK(ui(SH_WS_UI_READ, "publishProgress", &msg, &mem, &changed) == 1 && !changed);
@@ -1491,27 +1396,10 @@ static void test_regressions_and_progress(void)
     CHECK(g_heads_requests >= 2);
     CHECK(sh_ws_boot() >= 0 && load() && g_sub.active.seq == 1);
 
-    /* 6. sh_ws_set_ask(id, 0) sets g_sync_done so sh_ws_poll promotes an already-staged release immediately */
-    CHECK(sh_ws_set_ask(SALT, 1) == 1);
     g_head = 1;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
-    CHECK(load() && g_sub.active.seq == 1 && g_sub.staged.seq == 2 && g_sub.ask);
-    g_where = SH_WS_SAFE_MENU;
-    CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 1);
-    CHECK(sh_ws_set_ask(SALT, 0) == 1);
-    CHECK(sh_ws_poll() == 1 && load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && !g_sub.staged.seq);
-
-    /* 7. sh_ws_roll_back: (a) does not lock out newer staged release; (b) rolling forward clears paused_seq */
-    g_head = 2; /* release 3 (breaking against Warehouse) */
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 &&
-          g_sub.staged.seq == 3);
-    CHECK(sh_ws_roll_back(SALT, &why) == 1 && !why);
-    /* paused_seq must be 2 (old active), NOT 3 (staged/head), so release 3 is NOT permanently locked out */
-    CHECK(load() && g_sub.active.seq == 1 && g_sub.previous.seq == 2 && g_sub.paused_seq == 2);
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.staged.seq == 3);
-    /* Rolling forward back to 2 clears paused_seq */
-    CHECK(sh_ws_roll_back(SALT, &why) == 1 && !why);
-    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && g_sub.paused_seq == 0);
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+    update_now();
+    CHECK(load() && g_sub.active.seq == 2);
 
     /* 8. Cross-PC unsubscribe: boot clears turn_off without false takedown notice, and re-subscribe works cleanly */
     g_now += 5000;
@@ -1529,7 +1417,7 @@ static void test_regressions_and_progress(void)
     strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
     CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
     g_head = 0;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.staged.seq == 1 && !g_sub.turn_off);
+    CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1 && load() && g_sub.head_seq == 1 && !g_sub.turn_off);
 
     /* 9. Post-key-restore workshop.recheck updates sh_ws_linked() on sh_ws_sync() */
     sh_mb_record_lock(g_mods);
@@ -1569,11 +1457,10 @@ static void test_regressions_and_progress(void)
         CHECK(g_release_posts == 2 && bres.resalted && strcmp(bres.id, bsalt) != 0);
     }
 
-    /* 11. Open unsaved map + case-insensitive root match in sh_ws_maps_placing */
+    /* 11. Open unsaved map in sh_ws_maps_placing */
     {
         sh_modmanifest_row orow;
         sh_ws_impacts oim;
-        const char *uroots[] = { "ENTITIES/CRATE" };
         CHECK(sh_ws_boot() >= 0);
         memset(&orow, 0, sizeof orow);
         strcpy_s(orow.salt, sizeof orow.salt, SALT);
@@ -1582,12 +1469,12 @@ static void test_regressions_and_progress(void)
         sh_modmanifest_reset();
         CHECK(sh_modmanifest_current_add_row(&orow) == 1);
         sh_modmanifest_row_free(&orow);
-        CHECK(sh_ws_maps_placing(SALT, uroots, 1, uroots, 1, &oim) >= 1);
+        CHECK(sh_ws_maps_placing(SALT, &oim) >= 1);
         {
             size_t mi;
             int saw_open = 0;
             for (mi = 0; mi < oim.count; mi++)
-                if (!strcmp(oim.maps[mi].map, "Current open map") && oim.maps[mi].removed) saw_open = 1;
+                if (!strcmp(oim.maps[mi].map, "Current open map")) saw_open = 1;
             CHECK(saw_open);
         }
         sh_ws_impacts_free(&oim);
@@ -1689,7 +1576,7 @@ static void test_toybox_live_sync_and_materialize(void)
     sh_ws_sync_stats st;
     char *t, *expected_dir, found_dir[MAX_PATH * 2];
     int where = g_where, before_heads, r_big, r_oob, i;
-    printf("-- editor first-time promotion, active update deferral, linked-account poll, 503 retry, O(N log N) materialize\n");
+    printf("-- editor first-time promotion, explicit updates, linked-account poll, 503 retry, O(N log N) materialize\n");
 
     /* 1. First-time subscription (active.seq == 0) promotes immediately in SH_WS_SAFE_EDITOR and fires g_rescans == 1 */
     CHECK(sh_ws_unsubscribe(SALT) >= 0);
@@ -1699,30 +1586,26 @@ static void test_toybox_live_sync_and_materialize(void)
     g_head = 0;
     g_rescans = 0;
     CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
-    CHECK(load() && !g_sub.active.seq && g_sub.staged.seq == 1);
+    CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1);
+    CHECK(load() && !g_sub.active.seq && g_sub.head_seq == 1);
     CHECK(sh_ws_poll() == 1 && g_rescans == 1);
-    CHECK(load() && g_sub.active.seq == 1 && !g_sub.staged.seq);
+    CHECK(load() && g_sub.active.seq == 1);
     found_dir[0] = 0;
     CHECK(sh_ws_each_active(collect_active_folder, found_dir) == 1);
-    expected_dir = sh_ws_release_dir(SALT, g_rel[0].unit);
+    expected_dir = sh_ws_release_dir(SALT);
     CHECK(expected_dir && !_stricmp(found_dir, expected_dir));
     free(expected_dir);
     CHECK(sh_ws_poll() == 0);   /* g_sync_done cleared when nothing remained deferred */
 
-    /* 2. Existing active release update (active.seq == 1 -> release 2) STILL defers in SH_WS_SAFE_EDITOR and promotes on MENU */
+    /* Metadata alone leaves the current release intact. An explicit update takes effect in the editor. */
     g_head = 1;
     g_rescans = 0;
     t = notices(); free(t);
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
     CHECK(sh_ws_poll() == 0 && g_rescans == 0);
-    CHECK(load() && g_sub.active.seq == 1 && g_sub.staged.seq == 2);
-    t = notices();
-    CHECK(t && strstr(t, "Crates release 2 is ready. It is used when you return to the menus or restart DOOM."));
-    free(t);
-    g_where = SH_WS_SAFE_MENU;
-    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
-    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && !g_sub.staged.seq);
+    CHECK(load() && g_sub.active.seq == 1 && g_sub.head_seq == 2);
+    update_now();
+    CHECK(g_rescans == 1 && load() && g_sub.active.seq == 2);
 
     /* 3. Linked-account periodic background sync picks up a new server-side subscription without restart */
     CHECK(sh_ws_unsubscribe(SALT) == 1);
@@ -1753,14 +1636,14 @@ static void test_toybox_live_sync_and_materialize(void)
     (void)sh_ws_poll();
     CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 1);
     CHECK(sh_ws_poll() == 1 && g_rescans == 1);
-    CHECK(load() && g_sub.subscribed && g_sub.active.seq == 1 && !g_sub.staged.seq);
+    CHECK(load() && g_sub.subscribed && g_sub.active.seq == 1);
     strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
 
-    /* 4. Transient HTTP 503 failure on ws_stage_head retries after exponential backoff (30 s -> 60 s) and activates */
+    /* 4. Transient HTTP 503 failure on first download retries after exponential backoff (30 s -> 60 s) and activates */
     CHECK(sh_ws_unsubscribe(SALT) == 1);
     {
+    (void)sh_ws_poll();
         sh_cache_sweep_stats sw;
-        sh_cache_set_held_releases(NULL);
         memset(&sw, 0, sizeof sw);
         CHECK(sh_cache_sweep_kept(1, &sw));
     }
@@ -1769,8 +1652,8 @@ static void test_toybox_live_sync_and_materialize(void)
     g_where = SH_WS_SAFE_EDITOR;
     g_fail_unit_503 = 1;
     g_rescans = 0;
-    CHECK(sync_now(&st) == MODNET_E_NET && !st.staged);
-    CHECK(load() && g_sub.subscribed && !g_sub.active.seq && !g_sub.staged.seq && g_sub.listing == SH_WS_LISTED);
+    CHECK(sync_now(&st) == MODNET_E_NET && !st.downloaded_units);
+    CHECK(load() && g_sub.subscribed && !g_sub.active.seq && g_sub.listing == SH_WS_LISTED);
     before_heads = g_heads_requests;
     /* Before 30 s first backoff: must not retry */
     g_now += 29000;
@@ -1780,7 +1663,7 @@ static void test_toybox_live_sync_and_materialize(void)
     g_now += 2000;
     (void)sh_ws_poll();
     CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 1);
-    CHECK(load() && !g_sub.active.seq && !g_sub.staged.seq);
+    CHECK(load() && !g_sub.active.seq);
     /* Server recovers; before 60 s second backoff: must wait */
     g_fail_unit_503 = 0;
     g_now += 35000;
@@ -1791,8 +1674,7 @@ static void test_toybox_live_sync_and_materialize(void)
     (void)sh_ws_poll();
     CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 2);
     CHECK(sh_ws_poll() == 1 && g_rescans == 1);
-    CHECK(load() && g_sub.active.seq == 1 && !g_sub.staged.seq);
-    sh_cache_set_held_releases(sh_ws_held);
+    CHECK(load() && g_sub.active.seq == 1);
 
     /* 5. Materialization ws_source parity across hundreds of files: both sorted (in-order) and reversed (out-of-order) */
     for (i = 0; i < 80; i++) {
@@ -1803,7 +1685,8 @@ static void test_toybox_live_sync_and_materialize(void)
     r_big = release_now();
     CHECK(r_big > 0);
     g_head = r_big;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+    update_now();
     CHECK(folder_built(r_big));
     verify_release_files(r_big, 250);
     /* Build an out-of-order manifest (reversed files array) with a fresh unit hash and verify every file matches */
@@ -1815,7 +1698,8 @@ static void test_toybox_live_sync_and_materialize(void)
     sh_mb_sha256_hex(g_rel[r_oob].manifest, g_rel[r_oob].len, g_rel[r_oob].unit);
     g_rel[r_oob].bytes = g_rel[r_big].bytes;
     g_head = r_oob;
-    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(sync_now(&st) == MODNET_OK && !st.downloaded_units);
+    update_now();
     CHECK(folder_built(r_oob));
     verify_release_files(r_oob, 250);
 
@@ -1880,8 +1764,8 @@ int main(void)
     test_subscribe_and_sync();
     test_recovery();
     test_workshop_pin();
-    test_harmless_update();
-    test_brake();
+    test_explicit_update();
+    test_overwrite();
     test_guards_and_takedowns();
     test_archive();
     test_account();

@@ -4,6 +4,7 @@
 #define AE_MARSHAL_GRACE_MS 30
 #include <assert.h>
 #include "../src/backend/apply_engine.c"
+void sh_editor_toast(const char *title, const char *text) { (void)title; (void)text; }
 
 /* The published-map gates poll from the same frame; tested in modpublished_test. */
 void sh_modpublished_poll(void) {}

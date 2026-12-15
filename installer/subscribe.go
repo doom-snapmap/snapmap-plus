@@ -379,6 +379,11 @@ func deleteMember(ms []jsonMember, name string) []jsonMember {
 // staleResetKeys are the release/takedown fields cleared when re-subscribing to an unsubscribed or
 // turned-off/removed entry so the game downloads fresh state instead of staying stuck off.
 var staleResetKeys = []string{
+	"updates",
+	"head_unit",
+	"head_bytes",
+	"head_seq",
+	"product_min",
 	"turn_off",
 	"listing",
 	"active",
@@ -469,9 +474,6 @@ func mergeSubscription(record []byte, id, name string, changedAt int64) (next []
 	entry = setMember(entry, "state", jsonText("subscribed"))
 	entry = setMember(entry, "changed_at", []byte(fmt.Sprint(changedAt)))
 	entry = setMember(entry, "name", jsonText(name))
-	if _, ok := memberValue(entry, "updates"); !ok {
-		entry = setMember(entry, "updates", jsonText("auto"))
-	}
 	subs = setMember(subs, id, encodeMembers(entry))
 	root = setMember(root, "subscriptions", encodeMembers(subs))
 	return encodeMembers(root), true, nil

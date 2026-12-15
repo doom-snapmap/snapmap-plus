@@ -214,7 +214,8 @@ typedef struct sh_cache_sweep_stats {
  * the game's own, under %LOCALAPPDATA%\id Software\DOOM\base\doomsnapmaps). Tests set their own. */
 void  sh_cache_set_map_folders(const char *saved, const char *published);
 /* References: every unit a kept map names (local saves, cloud copies, published-map texts unless
- * `drop_played`), the open map's rows, library prefabs, and `held` (uploads in progress). Removes manifests no reference names,
+ * `drop_played`), the open map's rows, library prefabs, installed Workshop snapshots, and `held`
+ * (uploads in progress). Removes manifests no reference names,
  * then unneeded blobs (including verified local duplicates), then unused compositions, then partial downloads no
  * reference names that nothing wrote for an hour. A kept map whose text does not read, or a folder that cannot
  * be listed, may use anything, so the sweep then removes nothing. Never touches a local mod's files, never runs
@@ -235,10 +236,7 @@ int   sh_cache_report(sh_cache_line_fn fn, void *context);
 /* The storage line alone (malloc'd). */
 char *sh_cache_storage_line(void);
 
-/* Workshop releases awaiting materialization (count, *out malloc'd). Server claims are independent of local GC. */
-typedef size_t (*sh_cache_held_fn)(char (**out)[SH_CACHE_HASH_HEX + 1]);
-void  sh_cache_set_held_releases(sh_cache_held_fn fn);
-/* sh_cache_sweep with the Workshop provider. */
+/* Sweep with the open map, saved maps, prefab library, installed Workshop snapshots and transfers. */
 int   sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out);
 /* Read-only Clear cache plan. bytes_removed and bytes_kept count each payload blob once.
  * If unreadable is nonzero the split is unknown and clearing is unavailable. */

@@ -669,21 +669,27 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
         if (!mm_member_text(&object, "mod", mod, sizeof mod, 1)) { MM_ERR("row has no valid mod"); goto done; }
         ml = strlen(mod);
         if (ml == SH_MODMANIFEST_SALT_LEN) {
-            /* A local row follows its folder: the build it was saved from is not part of it. */
+            /* A local build describes the last save. Only units pin content. */
             memcpy(out->salt, mod, SH_MODMANIFEST_SALT_LEN + 1);
-            strcpy_s(out->build, sizeof out->build, SH_MODMANIFEST_LOCAL_BUILD);
         } else {
             MM_ERR("row has no valid mod");
             goto done;
         }
-        if (!mm_salt_ok(out->salt) || !sh_modmanifest_valid_hash(out->build, strlen(out->build))) {
+        if (!mm_salt_ok(out->salt)) {
             MM_ERR("row has no valid mod");
             goto done;
         }
         if (ml == SH_MODMANIFEST_SALT_LEN) {
             /* A pinned row names its roots' units; a local row says "local": true. */
             const char *local = sh_json_object_get(&object, "local"), *objects = sh_json_object_get(&object, "units");
-            if (!(local && !strcmp(local, "true"))) {
+            if (local && !strcmp(local, "true")) {
+                if (sh_json_object_get(&object, "build") &&
+                    (!mm_member_text(&object, "build", out->build, sizeof out->build, 0) ||
+                     (out->build[0] && !sh_modmanifest_valid_hash(out->build, strlen(out->build))))) {
+                    MM_ERR("row '%s' has an invalid build", out->salt);
+                    goto done;
+                }
+            } else {
                 sh_json_object oo = {0};
                 const char **roots = NULL, **units = NULL;
                 char **owned = NULL;
@@ -806,7 +812,7 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
     const char *p;
     if (out_length) *out_length = 0;
     if (!row) return NULL;
-    if (!mm_salt_ok(row->salt) || !sh_modmanifest_valid_hash(row->build, strlen(row->build)))
+    if (!mm_salt_ok(row->salt) || ((row->pinned || row->build[0]) && !sh_modmanifest_valid_hash(row->build, strlen(row->build))))
         return NULL;
     /* The namespace, then a pinned row's units or a local row's roots. */
     mm_put(&t, "{\"mod\":\"", 8);
@@ -853,6 +859,10 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
     } else {
         size_t n = 0;
         mm_put(&t, ",\"local\":true", 13);
+        if (row->build[0] && strcmp(row->build, SH_MODMANIFEST_LOCAL_BUILD)) {
+            mm_put(&t, ",\"build\":", 9);
+            mm_put_quoted(&t, row->build);
+        }
         mm_put(&t, ",\"roots\":[", 10);
         if (row->uses_map) { mm_put_quoted(&t, SH_UNIT_ROOT_MAP); n++; }
         for (i = 0; i < row->rule_count; i++) {
@@ -3057,6 +3067,7 @@ static void mm_save_keep_absent(mm_save_ctx *ctx)
             const sh_modmanifest_row *c = &cur.rows[k];
             if (c->pinned || strcmp(c->salt, r->salt)) continue;
             if (!r->modules && c->modules && !(r->modules = sh_text(c->modules))) ctx->failed = 1;
+            if (standin_only) strcpy_s(r->build, sizeof r->build, c->build);
             if (c->size) r->size = c->size;
             if (!sh_modmanifest_row_name(r)[0] && c->name) (void)sh_modmanifest_row_set_name(r, c->name);
             break;

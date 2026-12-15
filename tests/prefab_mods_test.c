@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "../src/backend/prefab_mods.h"
+#include "../src/backend/modlocal.h"
 #include "../src/backend/prefab_block.h"
 #include "../src/backend/modpublished.h"
 #include "../src/backend/modcache.h"
@@ -266,6 +267,9 @@ static int install_mod(const char *src, const char *salt, const char *name, cons
     int ok;
     _snprintf_s(json, sizeof json, _TRUNCATE,
                 "{\"name\":\"%s\",\"snapmap-plus\":{\"format\":2,\"salt\":\"%s\"}}", name, salt);
+    if (!strcmp(salt, "testdoor"))
+        strcpy_s(json, sizeof json, "{\"name\":\"test.door\",\"snapmap-plus\":{\"format\":2,\"salt\":\"testdoor\"},"
+                 "\"renamed\":{\"entities/old_door\":\"entities/door\",\"entities/old\":\"entities/missing\"}}");
     mt_write(src, "mod.json", json);
     mt_write(src, decl_rel, decl);
     memset(&b, 0, sizeof b);
@@ -535,18 +539,18 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
     _snprintf_s(meta, sizeof meta, _TRUNCATE, "%s\\Door.meta.json", lib);
     CHECK(put_file(prefab, OBJECT_PREFAB));
     CHECK(sh_prefab_mods_record(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, prefab, &view) == 1);
-    CHECK(view && strstr(view, "\"desc\":\"\"") && strstr(view, LOCAL_ROW) && !strstr(view, door->build));
+    CHECK(view && strstr(view, "\"desc\":\"\"") && strstr(view, LOCAL_ROW) && strstr(view, door->build));
     free(view);
     CHECK(engine_bytes_are(prefab, OBJECT_PREFAB) && !mt_exists(meta));
     text = slurp(prefab, &len);
     CHECK(text && len > sizeof OBJECT_PREFAB && !memcmp(text, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2));   /* engine keys first */
     blk = block_of(text, len);
-    CHECK(!strncmp(blk, BLOCK_HEAD, sizeof BLOCK_HEAD - 1) && strstr(blk, LOCAL_ROW) && !strstr(blk, door->build) &&
+    CHECK(!strncmp(blk, BLOCK_HEAD, sizeof BLOCK_HEAD - 1) && strstr(blk, LOCAL_ROW) && strstr(blk, door->build) &&
           !strstr(blk, "summary"));
     /* the member a map carries, at its format, with the map's row shape */
     CHECK(strstr(text, ",\n\"snapmap-plus\":{\"format\":3,") && !strstr(text, "snapmapPlus") &&
-          strstr(blk, "\"local\":true,\"roots\":[\"mods/testdoor/door\"]"));
-    CHECK(sh_prefab_mods_rows_of(text, len, NULL, &rows) == 1 && !strcmp(rows.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD) &&
+          strstr(blk, "\"roots\":[\"mods/testdoor/door\"]"));
+    CHECK(sh_prefab_mods_rows_of(text, len, NULL, &rows) == 1 && !strcmp(rows.rows[0].build, door->build) &&
           rows.rows[0].name_count == 1);
     sh_modmanifest_list_free(&rows);
     /* The block's own strings are not placed names. */
@@ -605,7 +609,7 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         CHECK(file && count == 1 && sh_mp_is_module_file(file, fl));
         blk = block_of(file, fl);
         CHECK(strstr(blk, "\"summary\":{\"kind\":\"modules\",\"moduleCount\":1}") && strstr(blk, LOCAL_ROW));
-        CHECK(view && strstr(view, "\"kind\":\"modules\"") && strstr(view, "\"moduleCount\":1") && strstr(view, LOCAL_ROW) && !strstr(view, door->build));
+        CHECK(view && strstr(view, "\"kind\":\"modules\"") && strstr(view, "\"moduleCount\":1") && strstr(view, LOCAL_ROW) && strstr(view, door->build));
         {
             size_t sl = 0;
             char *s = sh_prefab_mods_strip_copy(file, fl, &sl);
@@ -1263,6 +1267,16 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     CHECK(sh_modpin_row(&row, NULL, 0, NULL, &res) == SH_MODPIN_PINNED && row.pinned);
     free(res.why);
     CHECK(sh_modpin_row_differs(&row) == 0);
+    {
+        sh_modmanifest_list local = {0};
+        char *edited, *notice;
+        size_t size = 0;
+        CHECK(sh_modmanifest_list_add(&local, &row));
+        CHECK(sh_modlocal_prepare(MAP_PUB, sizeof MAP_PUB - 1, &local, NULL, &edited, &size, &notice, err, sizeof err));
+        CHECK(!edited && !local.rows[0].pinned && local.rows[0].build[0] && !notice);
+        free(edited); free(notice);
+        sh_modmanifest_list_free(&local);
+    }
     memset(&rows, 0, sizeof rows);
     CHECK(sh_modmanifest_list_add(&rows, &row));
     pinned_text = sh_modmanifest_write(MAP_PUB, sizeof MAP_PUB - 1, &rows, &pl, err, sizeof err);
@@ -1283,6 +1297,16 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     CHECK(sh_ms_sync(NULL, NULL));
     CHECK(sh_modserve_index_rescan() >= 1);
     CHECK(sh_modpin_row_differs(&row) == 1);
+    {
+        sh_modmanifest_list local = {0};
+        char *edited, *notice;
+        size_t size = 0;
+        CHECK(sh_modmanifest_list_add(&local, &row));
+        CHECK(sh_modlocal_prepare(MAP_PUB, sizeof MAP_PUB - 1, &local, NULL, &edited, &size, &notice, err, sizeof err));
+        CHECK(!edited && !local.rows[0].pinned && local.rows[0].build[0] && notice && strstr(notice, "installed version"));
+        free(edited); free(notice);
+        sh_modmanifest_list_free(&local);
+    }
     CHECK(cur.count && sh_modpin_row_differs(&cur.rows[0]) == 1);
     sh_modmanifest_list_free(&cur);
     memset(&cur, 0, sizeof cur);
@@ -2620,6 +2644,44 @@ static void pinned_row_provides_and_conflict(void)
     sh_modmanifest_list_free(&list);
 }
 
+static void installed_policy(const sh_modmanifest_row *door)
+{
+    const char *gone = "{\"entities\":[{\"uniqueId\":1,\"entityDef\":{\"inherit\":\"MODS/TESTDOOR/old\"}},"
+                       "{\"uniqueId\":2,\"entityDef\":{\"inherit\":\"mods/testdoor/door\"}}]}";
+    const char *mat = "{\"entities\":[{\"uniqueId\":1,\"entityDef\":{\"inherit\":\"snapmaps/volume/blocking\","
+                      "\"state\":{\"edit\":{\"customMaterial\":\"mods/testdoor/gone\"}}}}]}";
+    const char *room = MODULE_PREFAB("maps/modules/mods/testdoor/retired.decl");
+    char err[512], *notice, *edit;
+    size_t n;
+    sh_modmanifest_list l = {0};
+    CHECK(sh_modmanifest_list_add(&l, door));
+    l.rows[0].build[0] = 0;
+    CHECK(sh_modlocal_prepare(OBJECT_PREFAB, strlen(OBJECT_PREFAB), &l, NULL, &edit, &n, &notice, err, sizeof err));
+    CHECK(!notice && !edit && l.rows[0].name_count == 1 && !strcmp(l.rows[0].build, door->build));
+    const char *renamed = "{\"entities\":[{\"uniqueId\":1,\"entityDef\":{\"inherit\":\"mods/testdoor/old_door\"}}]}";
+    CHECK(sh_modlocal_prepare(renamed, strlen(renamed), &l, "Door", &edit, &n, &notice, err, sizeof err));
+    CHECK(edit && strstr(edit, "mods/testdoor/door") && !strstr(edit, "old_door") && !notice);
+    free(edit);
+    memset(l.rows[0].build, 'e', 64);
+    CHECK(sh_modlocal_prepare(OBJECT_PREFAB, strlen(OBJECT_PREFAB), &l, NULL, &edit, &n, &notice, err, sizeof err));
+    CHECK(!edit && notice && !strcmp(notice, "Updated test.door in this map to the installed version."));
+    free(notice);
+    CHECK(sh_modlocal_prepare(gone, strlen(gone), &l, "Kit", &edit, &n, &notice, err, sizeof err));
+    CHECK(edit && n == strlen(edit) && strstr(edit, "snapmaps/unknown") && strstr(edit, "mods/testdoor/door"));
+    CHECK(notice && !strcmp(notice, "Placed Kit using the installed version of test.door (1 retired object converted to Unknown)."));
+    free(edit); free(notice);
+    CHECK(sh_modmanifest_row_add_rule(&l.rows[0], "rule/retired"));
+    CHECK(sh_modlocal_prepare(mat, strlen(mat), &l, NULL, &edit, &n, &notice, err, sizeof err));
+    CHECK(edit && strstr(edit, "\"customMaterial\":\"\"") && !l.rows[0].rule_count && notice && strstr(notice, "2 retired items reset"));
+    free(edit); free(notice);
+    CHECK(!sh_modlocal_prepare(room, strlen(room), &l, "Rooms", &edit, &n, &notice, err, sizeof err));
+    CHECK(!notice && !edit && strstr(err, "test.door") && strstr(err, "retired"));
+    strcpy_s(l.rows[0].salt, sizeof l.rows[0].salt, "absent01");
+    CHECK(sh_modlocal_prepare(gone, strlen(gone), &l, NULL, &edit, &n, &notice, err, sizeof err));
+    CHECK(!notice && !edit && !strcmp(l.rows[0].salt, "absent01"));
+    sh_modmanifest_list_free(&l);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], src[MAX_PATH * 2], storeA[MAX_PATH * 2], libA[MAX_PATH * 2];
@@ -2648,6 +2710,7 @@ int main(int argc, char **argv)
     names();
     block();
     comments(libA);
+    installed_policy(&door);
     recording(libA, &door);
     status(&door);
     resolving(&door);

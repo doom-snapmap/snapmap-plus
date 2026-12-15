@@ -180,6 +180,8 @@ void  sh_prefab_mods_command(int argc, const char *const *argv);
 struct sh_module_prefab_call;
 /* The details and mods operations of the module_prefab slot (snapmap_plus_iface.h): MODS_RECORD, MODS_STATUS,
  * MODS_RESOLVE, MODS_POLL, META_WRITE, META_READ, EXPORT and IMPORT. Returns 0 for any other op. */
+/* Malloc-owned upgrade notice for this exact native placement, or NULL. */
+char *sh_prefab_mods_take_notice(int editor, const char *body);
 int   sh_prefab_mods_slot(struct sh_module_prefab_call *call);
 
 #ifndef SH_PREFAB_MODS_PURE

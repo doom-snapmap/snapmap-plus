@@ -1795,9 +1795,6 @@
   .mods-inmap-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-width: 0; }
   .mods-inmap-status { min-width: 0; color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
   .mods-inmap-status.muted { color: var(--muted); }
-  .mods-inmap-update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
-    padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); color: var(--text); font-size: 11px; line-height: 1.4; }
-  .mods-inmap-update-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
   .mods-rules-block { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
   .mods-insp .mods-rules-head { margin: 0; color: var(--muted); font-size: 10.5px; font-weight: 600; }
   .mods-insp .mods-rules { display: flex; flex-direction: column; gap: 0; margin: 0; }
@@ -1871,7 +1868,6 @@
   .mods-ws-modal .st-tabs .tab { flex: none; }
   .mods-ws-modal .mods-ws-tab-count { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1; }
   .mods-ws-modal .mods-ws-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
-  .mods-ws-update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
   .mods-ws-modal input[type=text]:focus-visible, .mods-ws-modal textarea:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
   .mods-ws-muted { padding: 18px 4px; color: var(--muted); text-align: center; line-height: 1.45; }
 
@@ -1880,23 +1876,20 @@
   .mods-ws-subs { flex: none; display: flex; flex-direction: column; min-width: 0; }
   .mods-ws-row { display: flex; align-items: flex-start; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--border); min-width: 0; }
   .mods-ws-row:first-child { border-top: 0; }
-  .mods-ws-row[data-state="affects"] { box-shadow: inset 3px 0 0 var(--dangerText); }
   .mods-ws-row[data-state="newer"], .mods-ws-row[data-state="removed"] { box-shadow: inset 3px 0 0 var(--warnText); }
   .mods-ws-sub-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .mods-ws-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
   .mods-ws-name { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
-  .mods-ws-yours, .mods-ws-manual { font-size: 10.5px; color: var(--muted); }
+  .mods-ws-yours { font-size: 10.5px; color: var(--muted); }
   .mods-ws-sentence { color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-  .mods-ws-row[data-state="affects"] .mods-ws-sentence, .mods-ws-row[data-state="removed"] .mods-ws-sentence,
+  .mods-ws-row[data-state="removed"] .mods-ws-sentence,
   .mods-ws-row[data-state="newer"] .mods-ws-sentence { color: var(--warnText); }
   .mods-ws-sub-side { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: center; }
-  .mods-ws-act-btn { width: 26px; height: 26px; padding: 0; flex: none; }
   .mods-ws-more-wrap { position: relative; display: inline-flex; }
   .mods-ws-more-btn { width: 26px; height: 26px; padding: 0; }
   .mods-ws-more-menu { position: absolute; right: 0; left: auto; top: 28px; min-width: 196px; z-index: 40; }
   .mods-ws-more-menu.mods-ws-more-up { top: auto; bottom: 28px; }
-  .mods-ws-more-menu button[role="menuitem"]::before { content: ""; width: 12px; flex: 0 0 12px; }
   .mods-ws-more-menu button.danger { color: var(--dangerText); }
   .mods-ws-more-menu button.danger:hover, .mods-ws-more-menu button.danger:focus-visible { background: var(--dangerBg); color: var(--dangerText); }
   .mods-ws-empty { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 4px 0 28px; min-height: 160px; }
@@ -1971,7 +1964,7 @@
   .mods-ws-key-copy { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .mods-ws-key-title { font-size: 11.5px; font-weight: 600; color: var(--text); }
 
-  /* Sub-pages: impact, unsubscribe, publish (with optional 8-slot screenshots strip). */
+  /* Sub-pages: unsubscribe, publish (with optional 8-slot screenshots strip). */
   .mods-ws-subtext { flex: 1 1 auto; min-width: 0; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
   .mods-ws-impact-list { display: flex; flex-direction: column; }
   .mods-ws-impact-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); min-width: 0; }

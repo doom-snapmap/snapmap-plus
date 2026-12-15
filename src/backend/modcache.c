@@ -628,6 +628,7 @@ typedef struct mc_local {
     char *path;
     unsigned long long checked_size;   /* the size and write time the file had when its SHA-256 was last checked */
     FILETIME checked_time;
+    int workshop;                      /* immutable Workshop files can be hard-linked back into the cache */
     int checked;                       /* 1 the bytes were the recorded SHA-256 then, -1 they were not */
 } mc_local;
 static mc_local *g_local;
@@ -704,7 +705,7 @@ static void mc_walk_mods(const char *dir, int at_root, int depth,
     free(pattern);
 }
 
-typedef struct mc_local_build_ctx { size_t cap; } mc_local_build_ctx;
+typedef struct mc_local_build_ctx { size_t cap; int workshop; } mc_local_build_ctx;
 
 static int mc_local_build_visit(const char *folder, void *context)
 {
@@ -726,6 +727,7 @@ static int mc_local_build_visit(const char *folder, void *context)
             }
             memset(&g_local[g_nlocal], 0, sizeof g_local[g_nlocal]);
             strcpy_s(g_local[g_nlocal].sha, sizeof g_local[g_nlocal].sha, f->blob);
+            g_local[g_nlocal].workshop = ctx->workshop;
             g_local[g_nlocal].size = f->size;
             g_local[g_nlocal].path = sh_mb_payload_path(folder, f->path);
             mc_slashes(g_local[g_nlocal].path);
@@ -765,14 +767,16 @@ static char *mc_workshop_dir_from_mods(const char *mods_root)
     return ws;
 }
 
-/* Visit active Workshop release folders (<data>\workshop\<id>\r-<unit16>\) as a read-only local fallback.
- * Orphaned, staged, rolled-back and disabled folders cannot back a pin. */
-static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const char *folder, void *ctx), void *ctx)
+/* The sweep and local lookup share one interpretation of the subscription record.
+ * Only an active folder can serve a file. The sweep also protects downloads waiting
+ * for a safe point, without ever publishing those folders to local lookup. */
+typedef int (*mc_subscription_fn)(const char *id, const char *folder, const char *active, const mpj *sub, void *ctx);
+static int mc_subscriptions(const char *mods_root, mc_subscription_fn visit, void *ctx)
 {
     char *ws = mc_workshop_dir_from_mods(mods_root);
     char *json = NULL;
     int rc;
-    if (!ws || !mc_dir_exists(ws)) { free(ws); return; }
+    if (!ws || !mc_dir_exists(ws)) { free(ws); return 1; }
     rc = sh_mb_record_get(mods_root, "subscriptions", &json);
     if (rc == 1 && json) {
         mpj *doc = mpj_parse(json, strlen(json));
@@ -787,20 +791,41 @@ static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const ch
                 const mpj *off = sub ? mpj_get(sub, "turn_off") : NULL;
                 char *folder;
                 int stop = 0;
-                if (!id || !id[0] || !st || !mpj_str_is(st, "subscribed") || (off && mpj_int(off)) ||
-                    !unit || unit->type != MPJ_STR ||
-                    !mc_hex64(unit->text))
-                    continue;
-                folder = sh_textf("%s\\%s\\r-%.16s", ws, id, unit->text);
-                if (folder && mc_dir_exists(folder) && mc_has_descriptor(folder)) stop = visit(folder, ctx);
+                if (!id || !sh_salt_valid(id, strlen(id)) || !st || !mpj_str_is(st, "subscribed") ||
+                    (off && mpj_int(off)) || mpj_str_is(mpj_get(sub, "listing"), "removed")) continue;
+                folder = sh_textf("%s\\%s", ws, id);
+                if (!folder) { rc = -1; break; }
+                const char *active = unit && unit->type == MPJ_STR && mc_hex64(unit->text) &&
+                                     mc_dir_exists(folder) && mc_has_descriptor(folder) ? unit->text : NULL;
+                stop = visit(id, folder, active, sub, ctx);
                 free(folder);
                 if (stop) break;
             }
-        }
+        } else rc = -1;
         mpj_free(doc);
         free(json);
     }
     free(ws);
+    return rc >= 0;
+}
+
+typedef struct mc_folder_visit {
+    int (*fn)(const char *folder, void *ctx);
+    void *ctx;
+} mc_folder_visit;
+
+static int mc_active_folder(const char *id, const char *folder, const char *active, const mpj *sub, void *ctx)
+{
+    mc_folder_visit *walk = ctx;
+    (void)id;
+    (void)sub;
+    return active && walk->fn(folder, walk->ctx);
+}
+
+static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const char *folder, void *ctx), void *ctx)
+{
+    mc_folder_visit walk = {visit, ctx};
+    (void)mc_subscriptions(mods_root, mc_active_folder, &walk);
 }
 
 /* Every built mod folder under the mods root (including organizing subfolders; never a dot folder or mods\maps\) plus
@@ -812,6 +837,7 @@ static void mc_local_build_locked(const char *root)
     GetSystemTimeAsFileTime(&g_local_built_at);
     if (root) {
         mc_walk_mods(root, 1, 0, mc_local_build_visit, &ctx);
+        ctx.workshop = 1;
         mc_walk_workshop_active(root, mc_local_build_visit, &ctx);
     }
     if (g_nlocal) qsort(g_local, g_nlocal, sizeof *g_local, mc_local_cmp);
@@ -862,7 +888,7 @@ static int mc_local_stale_locked(const char *root)
 }
 
 /* A file of the list by SHA-256 and size, its bytes checked (malloc'd path), or NULL. Lock held exclusively. */
-static char *mc_local_lookup_locked(const char *sha, unsigned long long size)
+static char *mc_local_lookup_locked(const char *sha, unsigned long long size, int *workshop)
 {
     mc_local key;
     const mc_local *hit;
@@ -873,13 +899,15 @@ static char *mc_local_lookup_locked(const char *sha, unsigned long long size)
     idx = (size_t)(hit - g_local);
     while (idx > 0 && !strcmp(g_local[idx - 1].sha, sha)) idx--;
     for (; idx < g_nlocal && !strcmp(g_local[idx].sha, sha); idx++) {
-        if (g_local[idx].size == size && mc_local_verified(&g_local[idx]))
+        if (g_local[idx].size == size && mc_local_verified(&g_local[idx])) {
+            if (workshop) *workshop = g_local[idx].workshop;
             return sh_text(g_local[idx].path);
+        }
     }
     return NULL;
 }
 
-static char *mc_local_lookup(const char *sha, unsigned long long size, int refresh)
+static char *mc_local_lookup(const char *sha, unsigned long long size, int refresh, int *workshop)
 {
     char *out = NULL, *root;
     int ready;
@@ -892,7 +920,7 @@ static char *mc_local_lookup(const char *sha, unsigned long long size, int refre
     if (fn) return fn(ctx, sha, size);
     AcquireSRWLockExclusive(&g_lock);
     ready = g_local_ready;
-    if (ready) out = mc_local_lookup_locked(sha, size);
+    if (ready) out = mc_local_lookup_locked(sha, size, workshop);
     ReleaseSRWLockExclusive(&g_lock);
     if (ready && (out || !refresh)) return out;
 
@@ -904,7 +932,7 @@ static char *mc_local_lookup(const char *sha, unsigned long long size, int refre
         mc_local_clear_locked();
         mc_local_build_locked(root);
     }
-    out = mc_local_lookup_locked(sha, size);
+    out = mc_local_lookup_locked(sha, size, workshop);
     ReleaseSRWLockExclusive(&g_lock);
     if (root) sh_mb_record_unlock();
     free(root);
@@ -913,7 +941,7 @@ static char *mc_local_lookup(const char *sha, unsigned long long size, int refre
 
 static char *mc_local_find(const char *sha, unsigned long long size)
 {
-    return mc_local_lookup(sha, size, 1);
+    return mc_local_lookup(sha, size, 1, NULL);
 }
 
 /* Where a file's bytes are here: a blob of the right size, else a local mod's file (malloc'd), else NULL. */
@@ -3478,23 +3506,42 @@ static void mc_unit_progress_fn(void *context, unsigned long long done, unsigned
     if (p->outer && p->outer->progress) p->outer->progress(p->outer->context, p->base + done, p->total);
 }
 
-/* A file the cache lacks that a local mod holds with those bytes: copied into files\ (checked as any blob), so a
- * release folder links the cache's bytes and never a mod folder's. 1 held. */
-static int mc_import_local(const mc_file *f)
+/* Restore a swept link from an immutable Workshop snapshot. Verify the temporary
+ * link before publishing, even if the folder swapped during the scan. Downloads
+ * may copy when links are unavailable. A sweep never allocates duplicate bytes. */
+static int mc_import_path(const char *from, const char *sha, unsigned long long size, int workshop, int sweep)
 {
-    char *from = mc_local_find(f->sha, f->size), *part = NULL, *dir = mc_path("partial");
-    wchar_t *wf = NULL, *wp = NULL;
     int ok = 0;
-    if (from && dir && mc_mkdirs(dir) && (part = mc_path("partial\\%s.%lu.local", f->sha, GetCurrentThreadId())) != NULL &&
-        (wf = sh_mb_wpath(from)) != NULL && (wp = sh_mb_wpath(part)) != NULL && CopyFileW(wf, wp, FALSE)) {
-        SetFileAttributesW(wp, FILE_ATTRIBUTE_NORMAL);
-        ok = sh_cache_put_blob(part, f->sha, f->size);
+    char *part = NULL, *dir = mc_path("partial");
+    wchar_t *wf = NULL, *wp = NULL;
+    if (from && dir && mc_mkdirs(dir) && (part = mc_path("partial\\%s.%lu.local", sha, GetCurrentThreadId())) != NULL &&
+        (wf = sh_mb_wpath(from)) != NULL && (wp = sh_mb_wpath(part)) != NULL) {
+        DWORD attrs = GetFileAttributesW(wf);
+        int linked;
+        if (GetFileAttributesW(wp) != INVALID_FILE_ATTRIBUTES) mc_delete(part);
+        linked = workshop && attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) &&
+                 !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && CreateHardLinkW(wp, wf, NULL);
+        if (linked || (!sweep && CopyFileW(wf, wp, TRUE))) {
+            if (!linked) SetFileAttributesW(wp, FILE_ATTRIBUTE_NORMAL);
+            /* The sweep already owns g_disk exclusively. */
+            ok = sweep ? mc_put_blob_verify(part, sha, size) && mc_put_blob_locked(part, sha, size)
+                       : sh_cache_put_blob(part, sha, size);
+            if (!ok) mc_delete(part);
+        }
     }
-    free(from);
     free(dir);
     free(part);
     free(wf);
     free(wp);
+    return ok;
+}
+
+static int mc_import_local(const mc_file *f)
+{
+    int workshop = 0;
+    char *from = mc_local_lookup(f->sha, f->size, 1, &workshop);
+    int ok = mc_import_path(from, f->sha, f->size, workshop, 0);
+    free(from);
     return ok;
 }
 
@@ -5629,12 +5676,66 @@ static void mc_kept_read(mc_kept *k, int drop_played)
     free(published);
 }
 
+typedef struct mc_workshop_refs {
+    mc_set *units, *blobs;
+    int preview;
+} mc_workshop_refs;
+
+/* Older installations may have lost the cache name of a link, and even the
+ * release manifest. Recreate only the missing cache name, without writing to
+ * the canonical file or to any editable folder. Called with g_disk exclusive. */
+static void mc_restore_workshop_link(const char *folder, const sh_mb_file *file)
+{
+    char *dest = mc_path("files\\%.2s\\%s", file->blob, file->blob);
+    if (dest && !mc_exists(dest, NULL)) {
+        char *src = sh_mb_payload_path(folder, file->path);
+        mc_slashes(src);
+        (void)mc_import_path(src, file->blob, file->size, 1, 1);
+        free(src);
+    }
+    free(dest);
+}
+
+static int mc_workshop_marker(const char *folder, const char *unit)
+{
+    size_t len = 0;
+    unsigned char *mark = folder && mc_dir_exists(folder) ? sh_mb_build_file_read(folder, "workshop.unit", &len) : NULL;
+    int matches = mark && len == SH_CACHE_HASH_HEX && !memcmp(mark, unit, len);
+    free(mark);
+    return matches;
+}
+
+static int mc_keep_workshop(const char *id, const char *folder, const char *active, const mpj *sub, void *context)
+{
+    mc_workshop_refs *refs = context;
+    const mpj *head = mpj_get(sub, "head_unit");
+    if (head && head->type == MPJ_STR && mc_hex64(head->text) && (!active || strcmp(head->text, active))) {
+        char *tmp = sh_textf("%s.tmp", folder);
+        /* The safe point can move tmp to folder after the record was read. */
+        if (mc_workshop_marker(tmp, head->text) || mc_workshop_marker(folder, head->text))
+            mc_set_add(refs->units, head->text);
+        free(tmp);
+    }
+    if (active) {
+        sh_mb_bundle b = {0};
+        mc_set_add(refs->units, active);
+        if (sh_mb_load_folder(folder, &b) && b.validated && !b.errors && !strcmp(b.id, id)) {
+            for (size_t i = 0; i < b.file_count; i++) {
+                const sh_mb_file *f = b.files + i;
+                if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
+                mc_set_add(refs->blobs, f->blob);
+                if (!refs->preview) mc_restore_workshop_link(folder, f);
+            }
+        }
+        sh_mb_free(&b);
+    }
+    return 0;
+}
+
 #define MC_PARTIAL_IDLE_S 3600ull   /* a partial download nobody wrote for this long is not running */
 
-static sh_cache_held_fn g_held_releases;
-
-static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int include_providers,
-                        int preview, sh_cache_sweep_stats *out)
+static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int preview,
+                        sh_cache_sweep_stats *out)
 {
     mc_kept kept;
     mc_set blobs = { 0 }, required = { 0 };
@@ -5676,18 +5777,24 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
     }
 
     AcquireSRWLockExclusive(&g_disk);
-    /* Re-read held providers and union in-flight units/compositions under g_disk so concurrent downloads, publishes,
-     * and Workshop syncs never have manifests or blobs swept mid-flight. */
-    if (include_providers) {
-        char (*prel)[SH_CACHE_HASH_HEX + 1] = NULL;
-        size_t nr = g_held_releases ? g_held_releases(&prel) : 0;
-        for (i = 0; prel && i < nr; i++) mc_set_add(&required, prel[i]);
-        free(prel);
-    }
+    /* Snapshot transfers before looking for completed Workshop folders. A transfer
+     * releases its hold only after writing the temporary folder's final marker. */
     AcquireSRWLockShared(&g_lock);
     for (i = 0; i < g_ninflight_units; i++) mc_set_add(&required, g_inflight_units[i].hash);
     for (i = 0; i < g_ninflight_comps; i++) mc_set_add(&kept.comps, g_inflight_comps[i].hash);
     ReleaseSRWLockShared(&g_lock);
+    {
+        char *mods = mc_mods_root();
+        mc_workshop_refs refs = { &required, &blobs, preview };
+        int ok = !mods || mc_subscriptions(mods, mc_keep_workshop, &refs);
+        free(mods);
+        if (!ok) {
+            ReleaseSRWLockExclusive(&g_disk);
+            st.unreadable++;
+            if (!preview) mc_logf("MODS: content: the sweep kept all files because subscriptions could not be read");
+            goto done;
+        }
+    }
     /* The files no unit carries that a kept composition's view names (a stand-in's text) stay in the blob store. */
     names = sdir ? mc_list(sdir, "*", 1, &n) : NULL;
     for (i = 0; names && i < n; i++) {
@@ -5758,10 +5865,10 @@ static int mc_sweep_run(int drop_played, const char *const *held, size_t held_co
             memset(&u, 0, sizeof u);
             if ((u.bytes = sh_cache_manifest(hash, &u.len)) != NULL && mc_unit_parse(&u))
                 for (f = 0; f < u.nfiles; f++) {
-                    /* A transfer or an unbuilt release needs the physical blob. Saved rows need the bytes
+                    /* A transfer or an installed release needs the physical blob. Saved rows need the bytes
                      * only once. Never drop a stand-in or a blob already marked by another unit. */
                     const mc_file *file = &u.files[f];
-                    char *local = must_keep ? NULL : mc_local_lookup(file->sha, file->size, 0);
+                    char *local = must_keep ? NULL : mc_local_lookup(file->sha, file->size, 0, NULL);
                     if (!local) mc_set_add(&blobs, file->sha);
                     free(local);
                 }
@@ -6155,22 +6262,19 @@ int sh_cache_report(sh_cache_line_fn fn, void *context)
     return lines;
 }
 
-/* An unbuilt Workshop release needs physical blobs until its own links exist. */
-void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
-
 int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, held, held_count, 0, 0, out);
+    return mc_sweep_run(drop_played, held, held_count, 0, out);
 }
 
 int sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out)
 {
-    return mc_sweep_run(drop_played, NULL, 0, 1, 0, out);
+    return sh_cache_sweep(drop_played, NULL, 0, out);
 }
 
 void sh_cache_preview_clear(sh_cache_sweep_stats *out)
 {
-    (void)mc_sweep_run(1, NULL, 0, 1, 1, out);
+    (void)mc_sweep_run(1, NULL, 0, 1, out);
 }
 
 /* The sweep at start and after a map is deleted or a mod uninstalled, off the calling thread. */

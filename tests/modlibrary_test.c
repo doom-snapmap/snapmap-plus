@@ -1652,7 +1652,7 @@ static void test_foreign_workshop_salt_rotation(const char *tmp)
     sh_ms_list list;
     const sh_ms_entry *e;
 
-    printf("-- foreign Workshop salt rotation: non-owned Workshop salts rotate on both Install and folder scan; owned Workshop salts stay\n");
+    printf("-- foreign Workshop salt rotation: explicit imports get a new salt, existing local folders keep theirs\n");
     _snprintf_s(user, sizeof user, _TRUNCATE, "%s\\ws_salt_user", tmp);
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\mods", user);
     _snprintf_s(ws_disk, sizeof ws_disk, _TRUNCATE, "%s\\workshop\\diskws01", user);
@@ -1678,18 +1678,18 @@ static void test_foreign_workshop_salt_rotation(const char *tmp)
     CHECK(e && strcmp(e->salt, "frgnws01") != 0 && strcmp(e->salt, "diskws01") != 0 && strcmp(e->salt, "ownws001") != 0);
     sh_ms_list_free(&list);
 
-    /* 2. Manual Explorer unzip directly into mods\ carrying a non-owned workshop\<salt> folder salt rotates on sh_ms_sync. */
+    /* 2. Manual Explorer unzip directly into mods\ carrying a non-owned workshop\<salt> folder salt keeps it on sh_ms_sync. */
     _snprintf_s(manual, sizeof manual, _TRUNCATE, "%s\\manual_unzip", root);
     mt_write(manual, "mod.json",
              "{\"name\":\"Manual Unzip\",\"version\":\"1.0.0\",\"snapmap-plus\":{\"format\":2,\"salt\":\"diskws01\"}}");
     mt_write(manual, "entities\\item.decl",
              "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tedit = {\r\n\t\tdecl = \"mods/diskws01/item\";\r\n\t}\r\n}\r\n");
     memset(&ss, 0, sizeof ss);
-    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.resalted == 1);
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.resalted == 0);
     CHECK(sh_ms_enumerate(&list));
     e = find_entry(&list, "manual_unzip");
     CHECK(e && e->loaded && sh_salt_valid(e->salt, strlen(e->salt)));
-    CHECK(e && strcmp(e->salt, "diskws01") != 0 && strcmp(e->salt, "frgnws01") != 0 && strcmp(e->salt, "ownws001") != 0);
+    CHECK(e && !strcmp(e->salt, "diskws01"));
     sh_ms_list_free(&list);
 
     /* 3. Author's own Workshop mod ("owned": 1) keeps its salt on scan and rebuild. */

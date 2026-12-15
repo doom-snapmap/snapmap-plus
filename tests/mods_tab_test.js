@@ -1059,13 +1059,8 @@ test('In this map: a copy of the mod the map holds as published says so; another
   const u = live(d);
   u.ui.select('alex.r2-imp');
   im = inMap(u);
-  assert.equal(im.box.all('mods-inmap-update-text')[0].textContent, d.map.mods[0].update, 'compact 1-line update notice');
-  assert.deepEqual(im.buttons.map(b => b.textContent), ['Remove from map', 'Update']);
-  const upBtn = im.box.all('mods-inmap-update')[0].tags('button')[0];
-  assert.equal(upBtn.textContent, 'Update');
-  assert.equal(upBtn.title, 'Use the version of R2 Imp copy you have installed for every object of it in this map');
-  upBtn.click();
-  assert.deepEqual(u.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0], {cmd: 'modsAction', action: 'mapUpdate', arg: 'alexrimp'});
+  assert.equal(im.box.all('mods-inmap-update-text').length, 0);
+  assert.deepEqual(im.buttons.map(b => b.textContent), ['Remove from map']);
   /* a mod that is not used has neither line */
   u.ui.select('Arena Gates');
   assert.deepEqual(inMap(u).buttons, []);
@@ -1776,7 +1771,7 @@ test('the setting: Play Maps Whose Mods Include Scripts is a checkbox item of th
   assert.ok(!/modsScripted/.test(source), 'no modsScriptedMaps id in the tab\'s code');
 });
 
-test('the map modal: a mod whose map row is another version than the installed one offers Update', () => {
+test('the map modal ignores obsolete manual version offers', () => {
   const doc = clone(v4);
   const sentence = 'This map uses another version of R2 Imp copy than the one you have.';
   doc.map.mods[0].update = sentence;
@@ -1784,16 +1779,8 @@ test('the map modal: a mod whose map row is another version than the installed o
   h.nodes.modsMapBtn.click();
   const mr = h.nodes.modsMapHost.all('mods-map-row');
   assert.ok(mr.length >= 2);
-  /* the row with `update` shows the sentence and the button; the others show neither */
-  assert.ok(mr[0].textContent.indexOf(sentence) >= 0, 'the sentence');
-  const buttons = h.nodes.modsMapHost.tags('button').filter(b => b.textContent === 'Update');
-  assert.equal(buttons.length, 1, 'one Update button, on the row that has update');
-  assert.ok(mr[1].textContent.indexOf('another version') < 0 && mr[1].textContent.indexOf('Update') < 0);
-  const before = h.sent.length;
-  buttons[0].click();
-  const sent = h.sent.slice(before).filter(m => m.cmd === 'modsAction');
-  assert.equal(sent.length >= 1, true);
-  assert.deepEqual(sent[0], {cmd: 'modsAction', action: 'mapUpdate', arg: doc.map.mods[0].salt});
+  assert.ok(!modalText(h).includes(sentence));
+  assert.equal(h.nodes.modsMapHost.tags('button').filter(b => b.textContent === 'Update').length, 0);
   /* a map with no row that has update shows no Update button */
   const plain = live(clone(v4));
   plain.nodes.modsMapBtn.click();
@@ -2111,7 +2098,7 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   pub.click();
   assert.deepEqual(calls.pop(), ['publish', 'alex.r2-imp', 'alexrimp']);
   h.ui.select('Arena Gates');
-  assert.ok(h.nodes.modsDetail.all('mods-hero-meta')[0].textContent.indexOf('Workshop release 4') >= 0);
+  assert.ok(h.nodes.modsDetail.all('mods-hero-meta')[0].textContent.indexOf('On Workshop') >= 0);
   assert.equal(h.nodes.modsPublishBtn.textContent, 'Publish update');
   h.ui.select('Broken Barrels');
   assert.ok(!h.nodes.modsPublishBtn, 'a mod that needs attention is not published');

@@ -598,7 +598,7 @@ static void ui_apply_place_module_prefab(const std::string &name, const std::str
 }
 
 static bool ui_resolve_prefab_mods(const std::string &name, const std::string &folder, int context, int resume_seq,
-                                    const std::string &body, int &out_result, std::string &out_message)
+                                    std::string &body, int &out_result, std::string &out_message)
 {
     std::string path, msg;
     if (!context || !SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
@@ -627,8 +627,11 @@ static bool ui_resolve_prefab_mods(const std::string &name, const std::string &f
     call.name = name.c_str();
     int r = ui_module_prefab_call(&call, &msg);
     ui_log(("load-prefab: mods of '" + name + "' resolve=" + std::to_string(r) + " seq=" +
-            std::to_string(call.seq) + " (" + msg + ")").c_str());
-    if (r == 1) return true;
+            std::to_string(call.seq)).c_str());
+    if (r == 1) {
+        if (!msg.empty()) body.swap(msg);
+        return true;
+    }
     if (r == 2 && call.seq > 0) {
         g_mods_wait_seq = call.seq;
         g_mods_wait_context = context;

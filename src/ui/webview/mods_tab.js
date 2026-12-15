@@ -36,7 +36,7 @@ var modsTab = (function () {
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
   var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
-                 'modFiles', 'modFileText', 'content', 'mapUpdate', 'mapRule'];
+                 'modFiles', 'modFileText', 'content', 'mapRule'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
   /* What each file of a mod is to the game, as one phrase (the backend's "class"). */
@@ -406,7 +406,7 @@ var modsTab = (function () {
     return {key: str(m.key), salt: str(m.salt), name: str(m.name), state: str(m.state) || 'missing',
             placedEntities: names, placedCount: Math.max(num(m.placedCount), names.length),
             references: normRefs(m.references), size: num(m.size), usesMap: bool(m.usesMap),
-            nothingPlaced: bool(m.nothingPlaced), update: str(m.update),
+            nothingPlaced: bool(m.nothingPlaced),
             /* the objects of it the map places, as the Toybox names them; placed modules; written with units */
             objects: normNames(m.objects), placedModules: num(m.placedModules), pinned: bool(m.pinned),
             rules: normRules(m.rules)};
@@ -1002,7 +1002,7 @@ var modsTab = (function () {
                      mapRemoveModPreview: 'Reading what removing it changes...', uninstallPreview: 'Reading what uninstalling it changes...',
                      mapRemoveMod: 'Removing the mod from the map...', uninstall: 'Uninstalling...',
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
-                     mapUpdate: 'Updating the map to your version...', mapRule: 'Changing the map rule...',
+                     mapRule: 'Changing the map rule...',
                      content: 'Clearing cached map content...'};
     /* The same two steps on a mod that needs attention, said as what happens to its folder (REMOVE_FOLDER). */
     var FOLDER_BUSY_TEXT = {uninstallPreview: 'Reading what removing it changes...', uninstall: 'Removing the folder...'};
@@ -1148,17 +1148,6 @@ var modsTab = (function () {
       box.appendChild(stLine);
       if ((!inMapState(s) || s.state === 'listed') && s.line) box.appendChild(el('div', 'mods-line muted', s.line));
       if (e && e.pinned) box.appendChild(el('div', 'mods-line muted', MAP_LINES.published));
-      if (e && e.update) {
-        var ub = el('div', 'mods-inmap-update');
-        ub.appendChild(el('span', 'mods-inmap-update-text', e.update));
-        btn = el('button', 'btn st-btn small', 'Update');
-        btn.type = 'button';
-        btn.title = 'Use the version of ' + title(b) + ' you have installed for every object of it in this map';
-        btn.disabled = !!busy;
-        btn.addEventListener('click', function () { act('mapUpdate', e.salt); });
-        ub.appendChild(btn);
-        box.appendChild(ub);
-      }
       renderRules(box, b, e);
     }
     /* The mod's map rules in the open map: one switch each with its name and what it does. */
@@ -1644,7 +1633,7 @@ var modsTab = (function () {
       if (b.author) meta.appendChild(el('span', '', 'by ' + b.author));
       if (b.editorRows > 0) meta.appendChild(el('span', '', plural(b.editorRows, 'Toybox row')));
       if (b.scripts) meta.appendChild(el('span', '', 'Runs scripts'));
-      if (release) meta.appendChild(el('span', '', 'Workshop release ' + release));
+      if (release) meta.appendChild(el('span', '', 'On Workshop'));
       meta.appendChild(el('span', '', carriedText(b)));
       hero.appendChild(meta);
       if (b.description) hero.appendChild(el('p', 'mods-detail-desc', b.description));
@@ -1657,7 +1646,7 @@ var modsTab = (function () {
       var bar = el('div', 'st-toolbar mods-hero-actions');
       if (env.workshop && b.state === 'ready') {
         var pub = textButton('btn primary st-btn mods-publish', release ? 'Publish update' : 'Publish to the Workshop',
-          release ? 'Publish your changes as the next release; only the files that changed are sent'
+          release ? 'Update this mod on the Workshop; only the files that changed are sent'
                   : 'Publish this mod to the Workshop so anyone can subscribe to it');
         pub.id = 'modsPublishBtn';
         pub.disabled = !!busy;
@@ -1941,7 +1930,7 @@ var modsTab = (function () {
       if (r.usesMap) row.setAttribute('data-uses-map', 'true');
       if (r.references.length) text.appendChild(el('div', 'mods-map-uses', 'Also used by ' + r.references.map(refText).join(', ')));
       if (r.pinned) text.appendChild(el('div', 'mods-map-uses', MAP_LINES.published));
-      if (r.update) text.appendChild(el('div', 'mods-map-uses', r.update));
+
       row.appendChild(text);
       var name = modName(r.key, r.name);
       var rawName = str(r.name).trim();
@@ -1954,8 +1943,6 @@ var modsTab = (function () {
         if (workshopBusy()) getBtn.disabled = true;
         row.appendChild(getBtn);
       }
-      if (r.update) row.appendChild(modalButton('Update', '', function () { act('mapUpdate', r.salt); },
-        'Use the version of ' + name + ' you have installed for every object of it in this map'));
       /* Remove from map where the block offers it: a mod the map uses as a whole, or whose objects it places. */
       if (r.usesMap || placedObjects(r)) row.appendChild(modalButton(REMOVE_TEXT, 'danger', function () {
         modal.from = 'map';

@@ -20,6 +20,8 @@
 #include "modpublish.h"
 #include "modscope.h"
 #include "modworkshop.h"
+#include "prefab_mods.h"
+#include "editor_toast.h"
 #include "typeinfo.h"
 #include "ui_bridge.h"
 #include "iface_engine.h"
@@ -235,6 +237,10 @@ static volatile LONG        g_place_decided;
 static const char *volatile  g_place_reason = "";  /* one of the g_place_why phrases, or "" */
 static const char          *g_place_why;          /* game thread: the staged-only cause */
 static int                  g_paste_finishing;
+static char *g_paste_notice;
+static void *g_paste_cursor;
+static int g_paste_count, g_paste_context;
+static int ae_undo_mark(const uint8_t *ed, void **cursor, int *count);
 static volatile LONG        g_paste_watch;        /* 0 none, 1 queued, 2 held */
 static volatile ULONGLONG   g_paste_queued_at;
 /* A Load/Place armed the native paste. When its boxes arrive and one carries the AI Navigation tick, the same update
@@ -1455,10 +1461,19 @@ static int ae_run_item(int kind, int id, const char *text)
 #else
     if (!text) return 0;
     if (kind == 2) {
+        const uint8_t *session = ae_editor_session();
+        free(g_paste_notice);
+        g_paste_notice = session && ae_undo_mark(session, &g_paste_cursor, &g_paste_count)
+            ? sh_prefab_mods_take_notice(id, text) : NULL;
+        g_paste_context = id;
         int pr = ae_mkcmd_instantiate(text);
         g_place_reason = pr == AE_PASTE_ARMED ? "" : (g_place_why ? g_place_why : "");
         InterlockedExchange(&g_place_decided, pr);
-        if (pr != AE_PASTE_ARMED) sh_modscope_prefab_finished();
+        if (pr != AE_PASTE_ARMED) {
+            free(g_paste_notice);
+            g_paste_notice = NULL;
+            sh_modscope_prefab_finished();
+        }
         if (pr == AE_PASTE_ARMED) {
             g_paste_finishing = 1;
             g_nav_place_tick = GetTickCount64();
@@ -3915,6 +3930,17 @@ void sh_apply_prefab_poll_play(void)
         if (!InterlockedCompareExchange(&g_paste_watch, 0, 0)) {
             g_paste_finishing = 0;
             sh_modscope_prefab_finished();
+            if (g_paste_notice) {
+                void *cursor;
+                int count;
+                const uint8_t *session = ae_editor_session();
+                if (session && g_paste_context == sh_editor_frame_map_context() &&
+                    ae_undo_mark(session, &cursor, &count) &&
+                    (cursor != g_paste_cursor || count != g_paste_count))
+                    sh_editor_toast("Snapmap+", g_paste_notice);
+                free(g_paste_notice);
+                g_paste_notice = NULL;
+            }
         }
     }
     ae_nav_refresh_poll();

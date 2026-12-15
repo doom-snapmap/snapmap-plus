@@ -136,7 +136,10 @@ function Invoke-CbCompile {
     }
     if ($stale.Count) {
         $srcArgs = ($stale | ForEach-Object { '"' + $_ + '"' }) -join " "
-        cmd /c "cd /d `"$WorkDir`" && cl /c /MP $Flags /Fo$ObjDirArg $srcArgs > `"$Log`" 2>&1"
+        # A clean backend build can exceed cmd.exe's command length before the link step.
+        $rsp = Join-Path $ObjDir "sources.rsp"
+        [System.IO.File]::WriteAllText($rsp, $srcArgs)
+        cmd /c "cd /d `"$WorkDir`" && cl /c /MP $Flags /Fo$ObjDirArg @`"$rsp`" > `"$Log`" 2>&1"
         $exit = $LASTEXITCODE
         Get-Content $Log | Write-Host
         if ($exit -ne 0) { throw "cl failed (exit $exit) -- see $Log" }

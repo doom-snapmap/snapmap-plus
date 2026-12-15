@@ -9,6 +9,15 @@
 #include <string.h>
 
 #include "../src/backend/rawmap.c"
+/* No serving index in this harness. Installed-folder resolution runs in prefab_mods_test. */
+int sh_modlocal_prepare(const char *text, size_t len, sh_modmanifest_list *rows, const char *prefab,
+                        char **edited, size_t *size, char **notice, char *err, size_t cap)
+{
+    (void)text; (void)rows; (void)prefab; (void)err; (void)cap;
+    *edited = *notice = NULL; *size = len;
+    return 1;
+}
+
 #include "saved_map_fixture.h"
 #include <process.h>
 
@@ -998,7 +1007,7 @@ static int r_row_state(void *c, const sh_modmanifest_row *row, const char *subje
     (void)c; (void)subject;
     if (cause) *cause = NULL;
     if (R.fault) *(volatile int *)(uintptr_t)R.fault = 0;
-    return (row->pinned || !strcmp(row->build, SH_MODMANIFEST_LOCAL_BUILD)) && R.installed ? SH_MODPUB_ROW_SERVED : SH_MODPUB_ROW_MISSING;
+    return (row->pinned || !row->build[0] || !strcmp(row->build, SH_MODMANIFEST_LOCAL_BUILD)) && R.installed ? SH_MODPUB_ROW_SERVED : SH_MODPUB_ROW_MISSING;
 }
 static int r_rescan(void *c) { (void)c; return 1; }
 static int r_activate(void *c, const sh_modmanifest_list *rows) { (void)c; return (int)rows->count; }
@@ -1262,7 +1271,7 @@ static void a_rawmap_open_takes_its_own_rows_and_then_its_own_id(void)
     sh_rawmap_set_edit_id_reader(fake_edit_id);
     /* The editor has a map open whose row pins a build. */
     CHECK(sh_deser_detour(MOD_MAP, (void *)1) == 1);
-    CHECK(sh_modmanifest_current(&cur) == 1 && !strcmp(cur.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD));
+    CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].build[0]);
     sh_modmanifest_list_free(&cur);
     /* A rawmap without rows opened over it: none of the borrowed map's rows stays. */
     CHECK(write_file("rawmap_own_rows.json", plain, staged, sizeof staged));
@@ -1288,7 +1297,7 @@ static void a_rawmap_open_takes_its_own_rows_and_then_its_own_id(void)
     CHECK(write_file("rawmap_own_rows2.json", MOD_MAP, staged, sizeof staged));
     CHECK(sh_rawmap_swap_set_source(staged));
     CHECK(open_through_reload(plain) == 1 && strstr(g_parsed, "RAWMAP_MARK") != NULL);
-    CHECK(sh_modmanifest_current(&cur) == 1 && !strcmp(cur.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD));
+    CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].build[0]);
     sh_modmanifest_list_free(&cur);
     sh_rawmap_set_branch_tag(1);
     g_fake_edit_id[0] = 0;
@@ -1326,7 +1335,7 @@ static void a_refused_zip_tells_the_player_why(void)
     sh_rawmap_poll_main();   /* the import note */
     transport_settle();      /* the refusal, whole */
     CHECK(R.prints == 2 && !strcmp(R.print, want) && strstr(R.print, "backend log") == NULL);
-    CHECK(R.toasts == 2 && !strcmp(R.toast, want));
+    CHECK(R.toasts == 1 && !strcmp(R.toast, want));   /* progress leaves the toast slot for the outcome */
     CHECK(g_prepared == NULL && !g_in_reload);
 
     printf("-- a .json that is missing: Windows' reason, worded\n");

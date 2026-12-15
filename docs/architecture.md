@@ -1030,7 +1030,7 @@ These backend files share the work:
   "choices"?,"labels"?}`: the salt names the mod, the units name the content by
   root, and the composition hash of the units is the row's build. A local row
   is `{"mod":"<salt>","name","size","local":true,"roots":[...],"choices"?,
-  "labels"?}` and carries no build. **Use in this map** is the root `map` in a
+  "build"?, "labels"?}` and follows its installed folder. **Use in this map** is the root `map` in a
   local row's `roots`; a pinned row says it with nothing but the map root among
   its units, or with `"roots":["map"]` beside them when it also places
   something (a pin gives every row of a mod its map unit, so that unit alone
@@ -1202,14 +1202,11 @@ or `sh_mods new`; there is no folder watcher. Under the store lock it:
    `<salt>_<stem>` by the serving index, never renamed in the folder. A folder name that is a salt of the store names that mod; renaming a
    folder changes nothing. A file that cannot be read refuses the folder alone
    with that cause (`MODS: store: <folder> refused: ...`);
-2. settles a salt two root folders carry (a copied folder) or a salt belonging
-   to a non-owned Workshop mod (`subscriptions` without `"owned": 1` or
-   `workshop\<salt>` on disk): for duplicate local folders, the folder the
-   record's `salts` section names (the one that held it at the last scan)
-   keeps it, else the folder created first, never the build time (an Explorer
-   copy carries the same `built`); every duplicate or non-owned Workshop copy
-   is salted anew with `from` the old salt (Workshop `subscriptions` and
-   `workshop\*` salts are reserved so `ms_new_salt` never draws one);
+2. settles duplicate local salts. The folder the record's `salts` section names
+   keeps its salt, otherwise the first folder created keeps it. Copies get
+   fresh salts. An existing folder in mods shadows a subscription of the
+   same salt. Explicit Install of another publisher's Workshop mod makes a
+   separately salted copy. The allocator reserves subscribed salts too.
 3. builds every root folder whose build manifest is missing, or whose recorded tree hash (`sh_mb_tree_hash`: the
    author's bytes and the size and time of every file in the mod's folders) or rules
    (`SH_MB_RULES`) differ from the folder's, or whose last build failed
@@ -1248,17 +1245,11 @@ salt already holds that build nothing is copied (`present`), else its carried
 files and `mod.json` are copied beside the others under its own name and
 verified, and when the root already holds the salt the arriving copy gets a
 new salt and is built under it (`resalted`: the arriving folder is the newer
-copy whatever its `built`). A local row (the player's own map) follows the root folders with no
-prompt: every row is activated through the build the resolver below answers,
-the root folder of the row's salt (a local row carries no build), and the next
-save writes the rows again from the serving index. The map scope's listing
-holds that served build (`mu_listing_set` asks `sh_modserve_row_build`), so
-everything the scope declares comes from the root's build: its decls,
-registries, scripts, virtual-texture boards, strings and banks. A local row carries
-no build, so a load has nothing to log about it, and no notice
-interrupts an author who rebuilds a mod while iterating. A pinned row is listed
-at its composition, and a build at the root never stands in for it. There is no
-upgrade action and there are no aliases.
+copy whatever its `built`). A local row follows the installed folder. Its recorded
+build tells the editor when to announce a change. The serving index supplies
+the actual build and the next save records it. This selects its declarations,
+registries, scripts, virtual textures, strings and banks together. Published
+Play and lobby reads always keep their pinned compositions.
 
 `sh_mods new` (`sh_ms_new_mod_example`): a folder `mods\<the name as a folder
 name>` (` (2)` when taken; never `maps`) with a new salt in its block, an
@@ -1277,8 +1268,7 @@ resolver"), and nothing about the map's origin changes the answer:
   by the composition hash, its build) only: a local mod never stands in for
   a map's units, whatever is installed;
 - a local row (the player's own map) resolves to the root folder of its
-  salt; a local row carries no build, so the root's one build of the salt is the
-  one;
+  salt, even when the recorded build differs, then to its Workshop folder,
 - a local row whose folder is not on this computer resolves to the cache's
   stand-in composition of its salt (a row of no units, named by the composition
   hash of none), which stands in for the map's objects of that mod with one
@@ -5980,12 +5970,11 @@ the placement applies its map requirements, and cancelling releases the temporar
   internet, or import the prefab's .zip export." (or that the mod was removed
   from the mod store, is not in it, needs a newer Snapmap+, or that the disk
   is full);
-- with every row here, a pinned row joins the open map as one of its own rows,
-  composed from the content cache (`sh_cache_prepare_prefab`, `pm_join_pinned`); when
-  the map already uses another version of that mod (one version per map),
-  the installed version serves the prefab's objects if it carries them all,
-  else the placement is refused ("Prefab <name> was not placed: this map uses
-  another version of <mod> than the one the prefab carries."). A local row is
+- the placement job checks installed rows on the game thread before deciding
+  which pins still need content. It returns the edited body through the same
+  interface call that approves placement. A missing salt keeps its pins and
+  joins the map through the cache. Conflicting pinned compositions without an
+  installed copy still require a consistent set of units. A local row is
   activated through the build that serves it (`modserve_activate_bundles`); what
   the prefab places of it then enters the map's own row at the next save, as
   any placed object does. A row whose roots hold `map` (the prefab's map used
@@ -6386,12 +6375,29 @@ source and skips that repair. A store answer that names a
 newer minimum version raises one notice, "A newer Snapmap+ is available; run
 the Snapmap+ installer to update." (`modnet_newer_needed`), after the job.
 
-Workshop sync checks the heads of subscriptions and locally owned listings.
-A missing or unpublished listing clears ownership and the rollback pause,
-leaves the active release installed and tells the subscriber once. A lower
-release number with a different unit from both the active and previous
-release also clears the pause, so a new listing can start at release 1 between
-syncs. Update comparisons can fetch an evicted active manifest from the store.
+### Workshop updates
+
+A listing has one live unit. Its publisher replaces the head and pays for
+the distinct files of that head. Published maps keep their own claims on
+the units they use. A missing or unpublished listing leaves the installed
+copy usable. A moderation removal takes it out of service.
+
+The client compares head and active unit hashes. A metadata check downloads
+content only for a subscribed, compatible mod with no installed copy. The
+Subscribed page offers **Update** for a changed head. It indexes matching
+files first and downloads only missing content. A folder in `mods` takes
+precedence, keeps the subscription and removes its duplicate Workshop
+tree. Losing that folder makes the next sync fetch the head.
+
+`modworkshop.c` builds a temporary sibling with read-only links into
+`cache\content\files` (verified copies where linking fails), a real
+`mod.json` and `.build` directory. The main thread switches it into
+`workshop\<salt>` at boot, in the menus or in the settled editor. Play and
+lobbies wait. The old directory is a rename journal for crash recovery.
+On boot an existing active `r-<unit16>` folder can be promoted in place.
+The record keeps active and remote metadata. Obsolete release choices and
+unused folders disappear on migration. A swap requests a rescan and a cache
+sweep. A matching Workshop file is also a local source for pinned units.
 
 ### Units
 
@@ -6488,49 +6494,31 @@ setting defaults. A `version` or a note never moves a hash.
 
 ### The map content cache
 
-Rows (`modmanifest.h`): a pinned row names the unit
-of each of its roots (`"units"`); a local row (`"local": true`) follows the
-local folder of its namespace and names no unit and no build until a publish
-or an export pins it. Format 1 rows (`"mod":"<salt>@<build>"`) are an earlier
-shape and are refused. A save
-computes no unit: a pinned row the open map serves through its composition
-keeps its units; a row a local folder serves is written as a local row.
+Format 3 records the canonical folder hash as `build` on local rows.
+A legacy local row has no recorded identity. A pinned row names a unit for
+each root. Its composition hash cannot be compared directly to a folder hash.
+`sh_modpin_row_differs` compares the selected units with the installed files.
 
-The version rule (`mm_save_version`): a map holds one version of each mod.
-When a save finds a mod both in a pinned row and in a local row (an object
-placed from the installed version, which the editor's overlay offers),
-every placed object of that mod moves to the installed version: the two rows
-become one local row, the open map's rows follow, and the save says "This map
-now uses the version of Eternal Demons you have installed for all 3 of its
-objects." When the installed version
-lacks an object the pinned row places, nothing moves yet and the notice
-names the object; the objects placed from the installed version then show in
-the editor only. The two outcomes are said two ways
-(`sh_modmanifest_set_version_notices`, bound in `modpublish.c`): a move that
-lost nothing needs no answer, so it is the editor's own top-right toast titled
-"Snapmap+" and the same line in the in-game console (`editor_toast.h`
-`sh_editor_toast`), with nothing in the Snapmap+ window; a version the map had
-to keep, because an object would go missing, is the blocking notice
-(`sh_modpublished_notice`) and a console line. `sh_editor_toast(title, text)` is
-the one call for any product notice of the first kind: it prints
-"<title>: <text>" and shows the toast through the interface's toast slot, which
-also writes the backend log's TOAST line. The Mods tab's This map view offers the same move without a
-placement: a pinned row of a mod whose installed version would change a unit the row pins (`sh_modpin_row_differs`: the unit of one of its roots, computed from the installed build, differs from the pinned one, the installed build lacks the root, or it now has a map unit the row does not name) says "This
-map uses another version of Eternal Demons than the one you have." with
-**Update** (`mapUpdate`, `sh_modmanifest_current_make_local`), which refuses
-when the installed version lacks a placed object. The engine reports no
-placement, so the rule runs wherever the open map's placed names are read live
-(`sh_modmanifest_version_rule` from `mu_listing_live`: a Mods tab change, the
-editor's Play) and at every save. The rule finds the pair by reading each
-placed name through the builds the map lists, so the listing has to be the
-map's own when it runs. The window's Place in map lists its paste's builds in
-place of the map's before the paste is staged (`ae_prepare_paste_content`), from
-rows in which the two have already become one; it keeps the map's listing
-(`sh_modserve_scope_prefab_keep`), and the end of the paste
-(`sh_modscope_prefab_finished`) sets it again before the live listing is
-computed (`sh_modserve_scope_prefab_restore`). An object placed that way then
-moves the mod with the same toast as one placed from the Toybox, and a cancelled
-paste leaves the map on the version it had.
+`sh_modlocal_prepare` runs on private input before My Maps Edit or Play,
+rawmap reload and object or module placement. A local folder or active
+Workshop copy replaces the row before any old-unit fetch. Absent local mods
+keep their identifiers through virtual stand-ins. Other pins still use the
+content cache. Published Play and lobby reads bypass this conversion.
+
+`modupgrade.c` follows valid renames before replacing a retired placement
+with `idEntity` / `snapmaps/unknown`. The entity ID, display name, transform,
+clip size and render color survive. The two reference tables retain a
+zero-length row at that ID. The wire pass removes outgoing connections and
+unsupported incoming actions, preserving sibling destinations. A missing
+Blocking Volume material resets to the default. Retired rules drop out.
+A missing room refuses the operation before installation because it owns
+level geometry. A subsequent save derives the roots from the new scene.
+
+The editor queues one native toast for changed recorded builds or retirement.
+Map notices wait for the open map. Paste notices belong to the checked body
+and editor context and wait for acceptance. Cancelling a paste leaves the
+map alone. The existing live listing and save checks still reconcile objects
+placed after a map was opened.
 
 `modcache.c` keeps one cache per machine at `cache\content\`: each file once
 in `files\<sha[0:2]>\<sha>` (read-only, checked when it arrives), manifests in
@@ -6612,13 +6600,11 @@ since a map saved offline exists only there; the cloud copies in the game's
 `saved-maps` whose item id does not already have a signed local `savegame.user`
 slot; `rawmaps\` and `.local` JSON maps; and, unless the player chose Clear
 cache, `published-maps`), the open map's, the units and compositions named by
-prefabs in the library, in-flight units and unbuilt Workshop releases
-(`sh_cache_sweep_kept`, `sh_ws_held`). A built release has its own read-only
-links. Only the active release can supply a pinned map. If a saved unit has
-a verified installed source, the sweep can unlink its redundant cache copy.
-It preserves stand-in texts, files without another source and physical blobs
-needed by transfers or unbuilt releases. The sweep removes compositions no
-kept map or library prefab uses (one being made or replaced is left alone unless nothing has written it
+prefabs in the library, in-flight units and active Workshop files.
+A sweep can drop a redundant copy when a verified local file remains available.
+It preserves stand-in texts, files without another source and files needed by
+transfers. The sweep removes compositions no kept map or library prefab uses
+(one being made or replaced is left alone unless nothing has written it
 for an hour, and so is a partial download that long), then partial downloads
 whose unit or file nothing names. The sweep also runs, off the calling thread
 (`sh_cache_sweep_async`), after a map is unpublished (purging its

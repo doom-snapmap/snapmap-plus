@@ -5916,12 +5916,12 @@ static void test_workshop_area(void)
     mkdirs(ws);
     g_bundle_name = "Doors Pack";
     make_bundle(root, "My doors", "kown0000", 'a', NULL, mine, 1, NULL);
-    make_bundle(ws, "kown0000\\r-bbbbbbbbbbbbbbbb", "kown0000", 'b', NULL, release, 1, NULL);
+    make_bundle(ws, "kown0000", "kown0000", 'b', NULL, release, 1, NULL);
     g_bundle_name = "Crates";
-    make_bundle(ws, "wsonly00\\r-cccccccccccccccc", "wsonly00", 'c', NULL, only, 1, NULL);
+    make_bundle(ws, "wsonly00", "wsonly00", 'c', NULL, only, 1, NULL);
     g_bundle_name = NULL;
-    _snprintf_s(g_ws_folders[0], sizeof g_ws_folders[0], _TRUNCATE, "%s\\kown0000\\r-bbbbbbbbbbbbbbbb", ws);
-    _snprintf_s(g_ws_folders[1], sizeof g_ws_folders[1], _TRUNCATE, "%s\\wsonly00\\r-cccccccccccccccc", ws);
+    _snprintf_s(g_ws_folders[0], sizeof g_ws_folders[0], _TRUNCATE, "%s\\kown0000", ws);
+    _snprintf_s(g_ws_folders[1], sizeof g_ws_folders[1], _TRUNCATE, "%s\\wsonly00", ws);
     sh_modserve_set_workshop_source(ws_source);
     sh_modserve_scope_enable(0);
     log_clear();

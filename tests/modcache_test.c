@@ -410,9 +410,9 @@ static void test_rows(void)
     strcpy_s(local.build, sizeof local.build, "3333333333333333333333333333333333333333333333333333333333333333");
     CHECK(sh_modmanifest_row_add_name(&local, "mods/" SALT "/crate"));
     v = sh_modmanifest_format_value(&local, &len);
-    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"\",\"size\":0,\"local\":true,\"roots\":[\"mods/" SALT "/crate\"]}"));
+    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"\",\"size\":0,\"local\":true,\"build\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"roots\":[\"mods/" SALT "/crate\"]}"));
     CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && !back.pinned && !back.uses_map &&
-          !strcmp(back.build, SH_MODMANIFEST_LOCAL_BUILD));
+          !strcmp(back.build, local.build));
     free(v);
     sh_modmanifest_row_free(&back);
     /* A format 1 row ("<salt>@<build>") is an earlier shape and is not read. */
@@ -1627,17 +1627,6 @@ static void test_stock_content(const char *top)
     sh_mb_set_stock_ops(NULL);
 }
 
-/* An unbuilt Workshop release is kept by the sweep through a bound provider; a composition
- * folder still being built ("<chash>.staging-...") is removed only when nothing wrote it for an hour. */
-static char g_held_hash[SH_CACHE_HASH_HEX + 1];
-static size_t held_provider(char (**out)[SH_CACHE_HASH_HEX + 1])
-{
-    *out = (char (*)[SH_CACHE_HASH_HEX + 1])malloc(sizeof **out);
-    if (!*out) return 0;
-    strcpy_s((*out)[0], sizeof **out, g_held_hash);
-    return 1;
-}
-
 static void age_path(const char *path)
 {
     FILETIME old_time;
@@ -1675,9 +1664,8 @@ static void test_sweep_held(const char *top)
     download(&crate, &b, pack, 1);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
 
-    /* No kept map names it, but an unbuilt release does: the sweep through the provider keeps it. */
-    strcpy_s(g_held_hash, sizeof g_held_hash, crate.hash);
-    sh_cache_set_held_releases(held_provider);
+    /* The Workshop holds an in-flight unit until its own links exist. */
+    sh_cache_hold_unit(crate.hash);
     CHECK(sh_cache_sweep_kept(0, &st) && st.units_removed == 0);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_sweep_kept(1, &st) && st.units_removed == 0 && sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
@@ -1699,8 +1687,8 @@ static void test_sweep_held(const char *top)
     CHECK(GetFileAttributesA(aged) == INVALID_FILE_ATTRIBUTES);    /* nothing wrote it for an hour */
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
 
-    /* Without the provider the same sweep removes the unit nothing else names. */
-    sh_cache_set_held_releases(NULL);
+    /* The finished snapshot no longer needs a second set of links in the cache. */
+    sh_cache_release_unit(crate.hash);
     CHECK(sh_cache_sweep_kept(0, &st) && st.units_removed == 1);
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == -1);
     CHECK(GetFileAttributesA(fresh) != INVALID_FILE_ATTRIBUTES);   /* still being built */
@@ -3430,10 +3418,10 @@ static void test_dedup_and_resilience(const char *top)
         g_dstore.use_plan = 0;
     }
 
-    /* 1b. Active workshop\ release folder read-only local fallback (empty cache\content\files\, blobs in workshop\<id>\r-<16hex>\). */
+    /* 1b. Active workshop\ release folder read-only local fallback (empty cache\content\files\, blobs in workshop\<id>\). */
     _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\ws-local\\mods", top);
     _snprintf_s(ws_root, sizeof ws_root, _TRUNCATE, "%s\\dedup\\ws-local\\workshop", top);
-    _snprintf_s(ws_rel, sizeof ws_rel, _TRUNCATE, "%s\\" SALT "\\r-%.16s", ws_root, rel_unit.hash);
+    _snprintf_s(ws_rel, sizeof ws_rel, _TRUNCATE, "%s\\" SALT, ws_root);
     mt_mkdirs_for(mods);
     CreateDirectoryA(mods, NULL);
     mt_mkdirs_for(ws_rel);
@@ -3450,7 +3438,7 @@ static void test_dedup_and_resilience(const char *top)
         sh_cache_set_mods_root(mods);
         sh_cache_local_changed();
         found = sh_cache_file_source(shared_big_sha, shared_big_size);
-        CHECK(found != NULL && strstr(found, "workshop\\" SALT "\\r-") != NULL);
+        CHECK(found != NULL && strstr(found, "workshop\\" SALT "\\") != NULL);
         free(found);
         dedup_reset_counters();
         memset(&list, 0, sizeof list);

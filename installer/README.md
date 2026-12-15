@@ -159,12 +159,15 @@ non-zero exit, before any network request or dialog. A valid link then:
 4. Under the mods folder's named lock (the one `src/common/store_lock.h`
    describes), sets `subscriptions.<id>` in `mods\snapmap-plus.json` to
    `"state":"subscribed"`, `"changed_at"` (Unix milliseconds) and `"name"`,
-   adds `"updates":"auto"` when absent, and keeps the entry's other fields and
-   every other section unchanged. An entry already subscribed is not rewritten.
+   clears stale release and takedown fields on resubscription and keeps other
+   fields and sections. An entry already subscribed is not rewritten.
    A record that is not a JSON object is refused and left as it is. The new record
    is written beside the old one, flushed and moved over it in one step.
 
-Snapmap+ fetches the mod the next time DOOM starts, or at once when it is running.
+Snapmap+ downloads a new subscription at startup or while DOOM runs. If the
+same mod is in `mods\`, Snapmap+ uses that copy and skips the download. For
+installed Workshop mods, choose **Update** in the Workshop to get a new release.
+
 ## Output
 
 Everything the installer prints goes through `out.go`. Each phase (detecting DOOM,
