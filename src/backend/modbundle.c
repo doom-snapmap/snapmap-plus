@@ -3119,3 +3119,77 @@ int sh_mb_record_put(const char *mods_root, const char *section, const char *jso
     return ok;
 }
 
+static int mb_section_in_list(const char *key, size_t klen, const char *const *sections, size_t count)
+{
+    size_t j;
+    if (klen == 6 && memcmp(key, "format", 6) == 0) return 0;
+    for (j = 0; j < count; j++) {
+        const char *s = sections[j];
+        if (s && s[0] && strlen(s) == klen && memcmp(key, s, klen) == 0) return 1;
+    }
+    return 0;
+}
+
+int sh_mb_record_prune(const char *mods_root, const char *const *sections, size_t count)
+{
+    wchar_t *path;
+    mpj *root;
+    mb_buf o = {0};
+    char *pretty = NULL, *name = NULL, why[MB_REC_WHY] = "";
+    int i, state, ok = 0;
+    unsigned dropped = 0;
+    if (!mods_root || !mods_root[0]) return 0;
+    if (!sections || !count) return 1;
+    if (!(path = mb_record_path(mods_root))) return 0;
+    sh_mb_record_lock(mods_root);
+    root = mb_record_read(path, &state, why);
+    if (state == 0) {
+        sh_mb_record_unlock();
+        free(path);
+        return 1;
+    }
+    if (state < 0) {
+        sh_mb_record_unlock();
+        mpj_free(root);
+        free(path);
+        return 0;
+    }
+    for (i = 0; root && i < root->n; i++)
+        if (mb_section_in_list(root->keys[i], root->klens[i], sections, count)) dropped++;
+    if (!dropped) {
+        sh_mb_record_unlock();
+        mpj_free(root);
+        free(path);
+        return 1;
+    }
+    name = mb_record_name(path);
+    mb_puts(&o, "{\"format\":1");
+    for (i = 0; root && i < root->n; i++) {
+        if (root->klens[i] == 6 && memcmp(root->keys[i], "format", 6) == 0) continue;
+        if (mb_section_in_list(root->keys[i], root->klens[i], sections, count)) continue;
+        mb_put(&o, ",", 1);
+        mb_put_jstr(&o, root->keys[i], root->klens[i]);
+        mb_put(&o, ":", 1);
+        if (!mb_json_canon(root->items[i], &o, NULL)) o.oom = 1;
+    }
+    mb_put(&o, "}", 1);
+    if (!o.oom) pretty = mb_pretty(o.p, o.n);
+    if (pretty) {
+        ok = mb_write_wfile(path, pretty, strlen(pretty));
+        if (ok) mb_rec_log("MODS: record: %s: %u retired section(s) removed", name ? name : SH_MB_RECORD_FILE, dropped);
+        else {
+            DWORD err = GetLastError();
+            _snprintf_s(why, sizeof why, _TRUNCATE, err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED
+                        ? "another program has it open" : "Windows error %lu", err);
+            mb_rec_log("MODS: record: %s: retired sections could not be removed (%s)", name ? name : SH_MB_RECORD_FILE, why);
+        }
+    }
+    sh_mb_record_unlock();
+    free(pretty);
+    free(o.p);
+    free(name);
+    mpj_free(root);
+    free(path);
+    return ok;
+}
+

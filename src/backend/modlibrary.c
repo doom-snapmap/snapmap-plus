@@ -461,6 +461,7 @@ static int ms_retire(const wchar_t *path, const wchar_t *root, char **why)
 
 static int  ms_store_mod_folder(const wchar_t *path, const wchar_t *root);
 static int  ms_store_listed_folder(const wchar_t *path, const wchar_t *root);
+static void ms_salts_drop_folder(const char *rel);
 
 static void ms_log_discard(const char *folder, int r, const char *why)
 {
@@ -479,6 +480,7 @@ int sh_ms_remove_folder(const char *folder)
         root = ms_wroot();
         w = folder ? sh_mb_wpath(folder) : NULL;
         if (root && w) r = ms_retire(w, root, &why);
+        if (r) ms_salts_drop_folder(ms_rel(folder));
         ms_log_discard(folder, r, why);
         free(root);
         free(w);
@@ -505,6 +507,7 @@ int sh_ms_delete_mod_folder(const char *folder, char **cause)
         else if ((r = ms_retire(w, root, &why)) == 0)
             ms_cause(cause, "%s could not be deleted completely: %s", ms_rel(folder), ms_why(GetLastError(), ms_rel(folder), 1, 0));
         else if (r == SH_MS_DELETED) ms_cause(cause, "%s", why ? why : "");
+        if (r) ms_salts_drop_folder(ms_rel(folder));
         ms_log_discard(folder, r, why);
         free(root);
         free(w);
@@ -2333,6 +2336,46 @@ static void ms_salts_note(const char *const *salts, const char *const *names, si
     mpj_free(doc);
 }
 
+static void ms_salts_drop_folder(const char *rel)
+{
+    const char *rootu = sh_ms_root();
+    mpj *was;
+    char *out;
+    size_t rlen;
+    int i, changed = 0;
+    if (!rootu || !rel || !rel[0]) return;
+    rlen = strlen(rel);
+    sh_mb_record_lock(rootu);
+    was = ms_salts_record();
+    for (i = was ? was->n - 1 : -1; i >= 0; i--) {
+        const mpj *v = was->items[i];
+        char *held = v && v->type == MPJ_STR && v->text ? ms_pl_decode(v->text) : NULL;
+        int drop = held && (!_stricmp(held, rel) || (!_strnicmp(held, rel, rlen) && held[rlen] == '\\'));
+        free(held);
+        if (drop && mpj_drop(was, was->keys[i])) changed = 1;
+    }
+    if (changed && (out = mpj_dump(was, NULL)) != NULL) {
+        (void)sh_mb_record_put(rootu, MS_SALTS_SECTION, was->n ? out : NULL);
+        free(out);
+    }
+    mpj_free(was);
+    sh_mb_record_unlock();
+}
+
+/* Pre-format-2 record sections left behind by older betas before overrides, snapshots, cache aliases and legacy
+ * claims were retired. */
+static const char *const MS_RETIRED_SECTIONS[] = {
+    "aliases", "asked", "cache", "claims", "converted", "downloads", "editorOnly",
+    "layout", "loose", "migration", "pending", "places", "removed", "renamed", "snapshots"
+};
+
+static void ms_record_prune_retired(void)
+{
+    const char *rootu = sh_ms_root();
+    if (!rootu) return;
+    (void)sh_mb_record_prune(rootu, MS_RETIRED_SECTIONS, sizeof MS_RETIRED_SECTIONS / sizeof MS_RETIRED_SECTIONS[0]);
+}
+
 /* ---------------------------------------------------------- new mod ---- */
 
 /* A top-level folder of a mod (modauthor.h): its files' names are written lower case at install, as the build records them. */
@@ -3274,13 +3317,14 @@ static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, 
         }
         free(keep);
     }
-    /* Each salt's folder, for the next scan's copy rule. */
+    /* Each salt's folder, for the next scan's copy rule, plus one-pass retirement of legacy record sections. */
+    ms_record_prune_retired();
     {
         const char **salts = n ? (const char **)malloc(n * sizeof *salts) : NULL, **names = n ? (const char **)malloc(n * sizeof *names) : NULL;
         size_t k = 0;
         for (i = 0; salts && names && i < n; i++)
             if (v[i].state == SH_MB_DESC_BUILT && v[i].salt[0]) { salts[k] = v[i].salt; names[k] = v[i].name; k++; }
-        if (salts && names) ms_salts_note(salts, names, k);
+        if (!n || (salts && names)) ms_salts_note(salts, names, k);
         free(salts);
         free(names);
     }
@@ -3432,6 +3476,56 @@ void sh_ms_test_boot_rearm(void)
 }
 #endif
 
+static void ms_boot_housekeep(void)
+{
+    wchar_t *root = ms_wroot();
+    ms_found_list found;
+    const char **salts = NULL, **names = NULL;
+    char (*salt_buf)[SH_SALT_LEN + 1] = NULL, **name_buf = NULL;
+    size_t i, k = 0;
+    if (!root) return;
+    if (!ms_exists(root)) { free(root); return; }
+    modlibrary_lock();
+    __try {
+        ms_record_prune_retired();
+        ms_find_store(&found, root);
+        if (found.count) {
+            salts = (const char **)malloc(found.count * sizeof *salts);
+            names = (const char **)malloc(found.count * sizeof *names);
+            salt_buf = (char (*)[SH_SALT_LEN + 1])calloc(found.count, sizeof *salt_buf);
+            name_buf = (char **)calloc(found.count, sizeof *name_buf);
+        }
+        for (i = 0; salts && names && salt_buf && name_buf && i < found.count; i++) {
+            char *rel = sh_mb_utf8(found.items[i].rel), *u = sh_mb_utf8(found.items[i].folder);
+            sh_mb_bundle b;
+            if (rel && u && sh_mb_descriptor_state(ms_plain(u)) == SH_MB_DESC_BUILT) {
+                (void)sh_mb_load_folder(ms_plain(u), &b);
+                if (sh_salt_valid(b.id, strlen(b.id))) {
+                    strcpy_s(salt_buf[k], sizeof salt_buf[k], b.id);
+                    name_buf[k] = rel;
+                    salts[k] = salt_buf[k];
+                    names[k] = name_buf[k];
+                    rel = NULL;
+                    k++;
+                }
+                sh_mb_free(&b);
+            }
+            free(rel);
+            free(u);
+        }
+        if (!found.count || (salts && names && salt_buf && name_buf)) ms_salts_note(salts, names, k);
+        for (i = 0; name_buf && i < k; i++) free(name_buf[i]);
+        free(name_buf);
+        free(salt_buf);
+        free((void *)salts);
+        free((void *)names);
+        ms_found_free(&found);
+    } __finally {
+        modlibrary_unlock();
+        free(root);
+    }
+}
+
 static void ms_boot_run(int pending, int yield)
 {
     sh_ms_sync_stats st;
@@ -3439,6 +3533,7 @@ static void ms_boot_run(int pending, int yield)
     int n = -1;
     if (pending < 0) pending = sh_ms_sync_pending();
     if (pending <= 0) {
+        ms_boot_housekeep();
         if (g_boot_finish) (void)g_boot_finish(0);
         return;
     }

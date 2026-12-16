@@ -365,10 +365,10 @@ int  sh_mb_load_folder(const char *folder, sh_mb_bundle *out);
  * Returns 1 and the hex. */
 int  sh_mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1]);
 
-/* <mods_root>\snapmap-plus.json, the product's one file under mods\: {"format": 1, "claims", "links",
- * "pending", "places", "salts", ...}, each section owned by one module and read and written whole. A write is a
- * read, a replace of that section and a write-through rename under the mods folder's named lock
- * (sh_mb_record_lock; store_lock.h), which a caller may also hold around its own read-modify-write. A file
+/* <mods_root>\snapmap-plus.json, the product's one file under mods\: {"format": 1, "links", "map-claims",
+ * "map-pending", "publishing-key", "salts", "subscriptions", "workshop"}, each section owned by one module and read
+ * and written whole. A write is a read, a replace of that section and a write-through rename under the mods folder's
+ * named lock (sh_mb_record_lock; store_lock.h), which a caller may also hold around its own read-modify-write. A file
  * another program holds is waited for up to a second; a file that is not JSON is moved aside (logged) and a new
  * one started, and one that cannot be read is never replaced. */
 #define SH_MB_RECORD_FILE "snapmap-plus.json"
@@ -392,6 +392,8 @@ int  sh_mb_record_get(const char *mods_root, const char *section, char **json_ou
  * "MODS: record:" line naming the file when the record cannot be read or the
  * section's last get failed. */
 int  sh_mb_record_put(const char *mods_root, const char *section, const char *json);
+/* Remove any of `sections[0..count-1]` present in the record in a single pass; does nothing when absent or clean. */
+int  sh_mb_record_prune(const char *mods_root, const char *const *sections, size_t count);
 /* The player-facing sentence for the last record read or write this thread could not make: the file's full
  * path, why, and the next step. A flow that writes the record clears it at start and adds it to its result when
  * sh_mb_record_why returns non-NULL. */

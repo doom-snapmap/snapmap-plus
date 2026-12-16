@@ -1705,6 +1705,73 @@ static void test_foreign_workshop_salt_rotation(const char *tmp)
     sh_ms_list_free(&list);
 }
 
+static void test_record_housekeeping(const char *tmp)
+{
+    static const char *const RETIRED[] = {
+        "aliases", "asked", "cache", "claims", "converted", "downloads", "editorOnly",
+        "layout", "loose", "migration", "pending", "places", "removed", "renamed", "snapshots"
+    };
+    static const char *const ACTIVE[][2] = {
+        { "workshop", "{\"linked\":true}" },
+        { "subscriptions", "{\"ownws001\":{\"name\":\"My Mod\",\"state\":\"subscribed\"}}" },
+        { "publishing-key", "{\"offer\":\"done\"}" },
+        { "links", "{\"item-1\":\"local-1\"}" },
+        { "map-claims", "{\"item-1\":{\"rev\":1}}" },
+        { "map-pending", "{}" }
+    };
+    char root[MAX_PATH], dir[MAX_PATH * 2], salt[SH_SALT_LEN + 1], cause[300], *text = NULL;
+    sh_ms_sync_stats ss;
+    size_t i;
+    int usable = 0;
+
+    printf("-- record housekeeping: retired sections and deleted folders leave mods\\snapmap-plus.json automatically\n");
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\rechouse\\mods", tmp);
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\keeper", root);
+    CreateDirectoryA(root, NULL);
+    CHECK(sh_ms_set_root(root));
+    make_small_mod(dir, "keeper");
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.salted == 1);
+    CHECK(entry_of("keeper", salt, NULL, &usable) && usable && salt[0]);
+    CHECK(sh_ms_sync_pending() == 0);
+
+    /* 1. Even when all live folders are already built (pending == 0), boot sync strips retired sections and stale salts. */
+    for (i = 0; i < sizeof RETIRED / sizeof RETIRED[0]; i++)
+        CHECK(sh_mb_record_put(root, RETIRED[i], "{\"legacy\":1}"));
+    for (i = 0; i < sizeof ACTIVE / sizeof ACTIVE[0]; i++)
+        CHECK(sh_mb_record_put(root, ACTIVE[i][0], ACTIVE[i][1]));
+    {
+        char seeded_salts[160];
+        _snprintf_s(seeded_salts, sizeof seeded_salts, _TRUNCATE, "{\"%s\":\"keeper\",\"ghostslt\":\"deleted-mod\"}", salt);
+        CHECK(sh_mb_record_put(root, "salts", seeded_salts));
+    }
+    CHECK(sh_ms_boot_sync(&RESOLVER, NULL, 0) == 0);
+    for (i = 0; i < sizeof RETIRED / sizeof RETIRED[0]; i++)
+        CHECK(sh_mb_record_get(root, RETIRED[i], NULL) == 0);
+    for (i = 0; i < sizeof ACTIVE / sizeof ACTIVE[0]; i++) {
+        CHECK(sh_mb_record_get(root, ACTIVE[i][0], &text) == 1 && text && !strcmp(text, ACTIVE[i][1]));
+        free(text);
+        text = NULL;
+    }
+    CHECK(sh_mb_record_get(root, "salts", &text) == 1 && text && strstr(text, salt) && !strstr(text, "ghostslt"));
+    free(text);
+    text = NULL;
+
+    /* 2. sh_ms_sync also prunes retired sections, and deleting the last mod clears "salts" completely. */
+    CHECK(sh_mb_record_put(root, "snapshots", "{\"old\":\"old@0123456789abcdef\"}"));
+    CHECK(sh_mb_record_put(root, "cache", "{\"aa\":\"bb\"}"));
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0);
+    CHECK(sh_mb_record_get(root, "snapshots", NULL) == 0 && sh_mb_record_get(root, "cache", NULL) == 0);
+
+    CHECK(HO(cause, sh_ms_delete_mod_folder(dir, HO_P(0))) != 0);
+    CHECK(sh_mb_record_get(root, "salts", NULL) == 0);
+
+    make_small_mod(dir, "keeper2");
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && sh_mb_record_get(root, "salts", NULL) == 1);
+    mt_remove_tree(dir);
+    CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.failed == 0 && ss.folders == 0);
+    CHECK(sh_mb_record_get(root, "salts", NULL) == 0);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], fixture[MAX_PATH], got[MAX_PATH];
@@ -1751,6 +1818,7 @@ int main(int argc, char **argv)
     test_map_open_waits_for_publication();
     test_boot_release(tmp);
     test_foreign_workshop_salt_rotation(tmp);
+    test_record_housekeeping(tmp);
     sh_ms_set_root(NULL);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modlibrary_test: %d failure(s)\n", failures); return 1; }
