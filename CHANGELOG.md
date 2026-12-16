@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.18 -- 2026-12-16 (beta)
+
+**Campaign boss encounters and custom enemy improvements**
+
+Campaign boss mods now support multi-phase boss combat, scaled health thresholds, and grounded Spider Mastermind pillars in SnapMap. Custom enemies also gain choice property switches and shared behavior for SnapMap orders, damage buffs, team fights, and BFG stun.
+
+### New
+- Modded objects can offer multi-choice property switches alongside true-or-false switches.
+- Campaign boss encounters support multi-phase boss fights and scale their phase health thresholds with SnapMap health modifiers.
+
+### Improved
+- Custom scripted enemies share built-in handling for SnapMap orders, defend radius, hidden state, teleport entrances, team targeting, search, and helper cleanup.
+- Scripted enemy attacks and launched projectiles scale automatically with SnapMap damage modifiers and damage buffs.
+
+### Fixed
+- Spider Mastermind boss encounters raise cover pillars flush from the floor instead of floating above it.
+- Co-op BFG tendrils stun custom enemies reliably, and combining multiple AI mods preserves behavior transition order.
+
 ## v1.0.0-beta.17 -- 2026-12-15 (beta)
 
 **Language-free mod strings and editor override fixes**
