@@ -186,6 +186,17 @@ static int mb_fold_strings(mpj *root, int files, char **cause)
     return mb_cause(cause, "%s needs an object with a name and text for each label.", where);
 }
 
+/* A materialized unit already stores the effective editor source beside its compiled decls. */
+static int mb_materialized_editor_source(const wchar_t *folder, const mpj *root)
+{
+    mpj *manifest = mb_read_manifest(folder, mb_identity(mpj_get(root, SH_MB_BLOCK_KEY)));
+    const mpj *units = manifest ? mpj_get(manifest, "units_of") : NULL;
+    int ok = units && units->type == MPJ_ARR && units->n > 0;
+    for (int i = 0; ok && i < units->n; i++) ok = mb_is_hex64(units->items[i]);
+    mpj_free(manifest);
+    return ok;
+}
+
 /* NULL with no cause means the untouched mod.json is already the effective source. */
 char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
 {
@@ -204,8 +215,10 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
         }
         root = mb_json_parse(source, len, cause);
         if (!root) return NULL;
-        if (folder && mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
-        else if (mpj_get(root, "strings") && mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause))
+        if (folder && mpj_get(root, "editor")) {
+            if (!mb_materialized_editor_source(folder, root))
+                mb_cause(cause, "move mod.json editor definitions into editor/*.json");
+        } else if (mpj_get(root, "strings") && mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause))
             *size = json.n;
         mpj_free(root);
         return json.p;
@@ -216,6 +229,11 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
     root = mb_json_parse(source, len, cause);
     if (root && root->type == MPJ_OBJ) {
         const mpj *inline_strings = mpj_get(root, "strings");
+        if (mpj_get(root, "editor") && mb_materialized_editor_source(folder, root)) {
+            mpj_free(root);
+            free(dir);
+            return NULL;
+        }
         if (inline_strings && inline_strings->type == MPJ_OBJ && inline_strings->n)
             mb_cause(cause, "move mod.json strings into editor/strings.json before using the editor folder");
         else if (mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");

@@ -1708,6 +1708,49 @@ static void test_toybox_live_sync_and_materialize(void)
     g_where = where;
 }
 
+static char *folded_release_file(void *folder, const char *path)
+{
+    return sh_mb_payload_path(folder, path);
+}
+
+static void test_folded_editor_release(void)
+{
+    char author[MAX_PATH * 2], installed[MAX_PATH * 2], *why = NULL;
+    sh_mb_bundle built = {0}, staged = {0}, loaded = {0};
+    sh_unit release = {0};
+    sh_unit_env env = {0};
+    env.game = game_where;
+    _snprintf_s(author, sizeof author, _TRUNCATE, "%s\\folded_author", g_top);
+    _snprintf_s(installed, sizeof installed, _TRUNCATE, "%s\\folded_workshop", g_top);
+    add_object(author, SALT, "crate", NULL);
+    mt_delete(author, "decls\\snapeditorentitydef\\crate_row.decl");
+    mt_write(author, "mod.json", "{\"name\":\"Folded Editor\",\"snapmap-plus\":{\"format\":2,\"salt\":\"" SALT "\"}}");
+    mt_write(author, "editor\\tiles.json", "{\"tiles\":{\"folded\":{\"entity\":\"entities/crate\","
+             "\"template\":\"editor/templates/folded.decl\",\"title\":\"folded_title\","
+             "\"description\":\"folded_desc\"}}}");
+    mt_write(author, "editor\\strings.json", "{\"folded_title\":\"Folded Crate\",\"folded_desc\":\"A folded Workshop tile.\"}");
+    mt_write(author, "editor\\templates\\folded.decl", "{ edit = { entityDef = \"entities/crate\"; sortPriority = 77; } }");
+    if (!sh_mb_build(author, SALT, &g_game, &built) || !sh_mb_write(&built, author, &why)) {
+        const char *cause = why ? why : sh_mb_first_cause(&built);
+        fprintf(stderr, "Folded author build: %s\n", cause ? cause : "unknown error");
+        CHECK(0);
+        goto done;
+    }
+    free(why); why = NULL;
+    CHECK(sh_unit_release(&built, author, &env, &release, &why));
+    free(why); why = NULL;
+    CHECK(sh_unit_materialize_release(release.manifest, release.manifest_len, folded_release_file, author,
+                                      &g_game, installed, &staged, &why));
+    CHECK(sh_mb_load_folder(installed, &loaded) && loaded.validated && !strcmp(staged.hash, loaded.hash));
+    CHECK(loaded.extra && strstr(loaded.extra, "A folded Workshop tile."));
+done:
+    free(why);
+    sh_mb_free(&loaded);
+    sh_mb_free(&staged);
+    sh_mb_free(&built);
+    sh_unit_free(&release);
+}
+
 int main(void)
 {
     char url[64], cache[MAX_PATH * 2], saved[MAX_PATH * 2], played[MAX_PATH * 2];
@@ -1776,6 +1819,7 @@ int main(void)
     test_outside_subscription();
     test_regressions_and_progress();
     test_toybox_live_sync_and_materialize();
+    test_folded_editor_release();
 
     g_stub.route = NULL;
     modnet_bg_cancel();

@@ -291,6 +291,13 @@ int sh_script_api_world_trace(const float from[3], const float to[3], float end[
 
 static void test_spider(void)
 {
+    float groups[2][0x28 / sizeof(float)] = {{0}};
+    float neighbor[2][0x28 / sizeof(float)] = {{0}};
+    AT(void *, actor, 0xb670) = groups;
+    AT(int, actor, 0xb678) = AT(int, actor, 0xb67c) = 2;
+    AT(void *, other, 0xb670) = neighbor;
+    AT(int, other, 0xb678) = AT(int, other, 0xb67c) = 2;
+    groups[0][2] = groups[1][2] = neighbor[0][2] = neighbor[1][2] = .01f;
     for (int i = 0; i < 100; ++i) {
         float *p = (float *)(spider + 0x3338 + 0x38 * i);
         p[0] = (float)i;
@@ -300,9 +307,21 @@ static void test_spider(void)
     bind_actor(spider, stock);
     spider_spawn(spider);
     CHECK(!traces);
+    CHECK(groups[0][2] == .01f && groups[1][2] == .01f);
     bind_actor(spider, config);
+    AT(float, actor, 0xc2b4) = .5f;
     spider_spawn(spider);
     CHECK(traces == 100);
+    CHECK(groups[0][2] == 1e-6f && groups[1][2] == 1e-6f);
+    AT(int, spider, 0x2b30) = 1;
+    spider_update(spider);
+    CHECK(groups[0][2] == 1e-6f && groups[1][2] == 1e-6f);
+    AT(int, spider, 0x2b30) = 2;
+    spider_update(spider);
+    CHECK(groups[0][2] == 1.0f && groups[1][2] == 1.0f);
+    AT(int, spider, 0x2b30) = 0;
+    spider_update(spider);
+    CHECK(groups[0][2] == 1e-6f && groups[1][2] == 1e-6f);
     for (int i = 0; i < 100; ++i)
         CHECK(AT(float, spider, 0x3340 + i * 0x38) == (i == 1 ? -64 : i == 2 || i == 3 ? 16 : 0));
     strike(spider_damage, spider, 1);
@@ -314,6 +333,9 @@ static void test_spider(void)
     spider[0x4982] = 1;
     strike(spider_damage, spider, 1);
     CHECK(group == 0 && threshold == -1 && actor[0xbf88] == 0x20);
+    CHECK(groups[0][2] == 1.0f && groups[1][2] == 1.0f);
+    CHECK(neighbor[0][2] == .01f && neighbor[1][2] == .01f);
+    AT(void *, actor, 0xb670) = AT(void *, other, 0xb670) = NULL;
 }
 
 static unsigned char helpers[8][0x3e0];

@@ -235,6 +235,19 @@ static void guard_damage(void *component, float amount, uintptr_t a, uintptr_t b
     }
 }
 
+static void spider_sync_threshold(const unsigned char *c)
+{
+    unsigned char *actor = mod_actor(c);
+    if (!actor) return;
+    /* Same-decl Spiders hold separate live arrays. CanSyncAttack checks this
+     * ratio before the execution-only requirements can see wounded cover. */
+    unsigned char *groups = *(void **)(actor + 0xb670);
+    int count = *(int *)(actor + 0xb678), capacity = *(int *)(actor + 0xb67c);
+    if (!groups || count <= 0 || count > capacity) return;
+    float ratio = (c[0x4982] || *(const int *)(c + 0x2b30) == 2) ? 1.0f : 1e-6f;
+    for (int i = 0; i < count; ++i) *(float *)(groups + (size_t)i * 0x28 + 8) = ratio;
+}
+
 /* Slot 11 builds a 10x10 grid from horizontal traces. The Z copied
  * from spawnPosition is the encounter's raised insertion point. Each
  * pillar interpolates to the selected grid point for 600 ms. Correct
@@ -245,6 +258,7 @@ static void spider_spawn(void *component)
     int i;
     g_spider_spawn(c);
     if (!mod_actor(c)) return;
+    spider_sync_threshold(c);
     for (i = 0; i < 100; ++i) {
         float *p = (float *)(c + 0x3338 + i * 0x38);
         float start[3] = { p[0], p[1], p[2] + 48.0f };
@@ -259,6 +273,7 @@ static void spider_update(void *component)
 {
     refresh_max(component, 0x2b40);
     g_spider_update(component);
+    spider_sync_threshold(component);
 }
 
 /* The last damage threshold queues wounded cover and turns off health
@@ -293,6 +308,7 @@ static void spider_damage(void *component, float amount, uintptr_t a, uintptr_t 
         g_mod_damage = prior;
         if (single && *(int *)(c + 0x2b30) == 1) *(int *)(c + 0x2b30) = 0;
         if (*(void **)(c + 0x10) == view) *(void **)(c + 0x10) = original;
+        spider_sync_threshold(c);
     }
 }
 

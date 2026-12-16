@@ -1576,8 +1576,10 @@ static void test_release(const char *top)
     mt_write(folder, "mod.json",
              "{\n  \"name\": \"Crates and barrels\",\n  \"description\": \"Props.\",\n  \"author\": \"tester\",\n"
              "  \"renamed\": { \"entities/old_crate\": \"entities/crate\" },\n"
-             "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\" } },\n"
              "  \"snapmap-plus\": { \"format\": 2, \"salt\": \"" SALT "\" }\n}\n");
+    mt_write(folder, "editor\\tiles.json", "{\"tiles\":{\"named_crate\":{\"entity\":\"entities/crate\","
+             "\"title\":\"crate_name\",\"description\":\"crate_desc\"}}}");
+    mt_write(folder, "editor\\strings.json", "{\"crate_name\":\"Crate\",\"crate_desc\":\"A supply crate.\"}");
     if (!build(folder, &b)) return;
     CHECK(sh_unit_release(&b, folder, &env, &u, &why));
     if (why) { fprintf(stderr, "release: %s\n", why); free(why); why = NULL; }
@@ -1603,12 +1605,12 @@ static void test_release(const char *top)
     /* the cache: every file by its own path, as content\files would hold it by hash */
     for (i = 0; i < b.file_count; i++) {
         unsigned char *bytes;
-        char from[MAX_PATH * 2], *q;
+        char *from, *q;
         size_t n = 0;
         if (b.files[i].stock || b.files[i].absent) continue;
-        _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\%s", folder, b.files[i].path);
-        for (q = from; *q; q++) if (*q == '/') *q = '\\';
-        bytes = sh_mb_read_file(from, 1u << 26, &n);
+        from = sh_mb_payload_path(folder, b.files[i].path);
+        bytes = from ? sh_mb_read_file(from, 1u << 26, &n) : NULL;
+        free(from);
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\%s", cache, b.files[i].path);
         for (q = path; *q; q++) if (*q == '/') *q = '\\';
         mt_mkdirs_for(path);
@@ -1624,6 +1626,12 @@ static void test_release(const char *top)
     CHECK(sh_unit_materialize_release(u.manifest, u.manifest_len, source_of, &ctx, &g_game, dest, &out, &why));
     if (why) { fprintf(stderr, "materialize: %s\n", why); free(why); why = NULL; }
     CHECK(!strcmp(out.id, SALT) && !out.errors);
+    {
+        sh_mb_bundle loaded;
+        CHECK(sh_mb_load_folder(dest, &loaded) && loaded.validated && !strcmp(out.hash, loaded.hash));
+        CHECK(loaded.extra && strstr(loaded.extra, "A supply crate.") && strstr(loaded.extra, "named_crate"));
+        sh_mb_free(&loaded);
+    }
     /* a real mod.json with the release's salt in the block; the carried files are read-only links */
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\mod.json", dest);
     text = (char *)sh_mb_read_file(path, 1u << 20, &len);
